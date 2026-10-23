@@ -46,7 +46,7 @@ def test_renders_line_from_snapshot(repo: Path) -> None:
 def test_full_pending_shown_only_when_pending(repo: Path) -> None:
     assert "full pending" not in _line(repo, _snap(full_pending=False))
     assert _line(repo, _snap(full_pending=True, full_pending_reasons=("uv.lock",))) == (
-        "plumb ▲ drift · SR 12/14 ok · 2 waiting on a judge · 1 stale · full pending")
+        "plumb ▲ drift · SR 12/14 ok · 2 waiting on a judge · 1 stale · full pending (run: plumb tests run --full)")
 
 
 def test_missing_snapshot(repo: Path) -> None:
