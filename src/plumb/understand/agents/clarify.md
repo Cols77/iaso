@@ -49,7 +49,9 @@ Decide:
   suggestion. The one exception: when two or more gaps would each pass that test, mark all of
   them blocking and the owner is offered a short spec session instead of the questions.
 - Write every question as the one decision, with the recommended suggestion first and a
-  one-line consequence for each suggestion.
+  one-line consequence for each suggestion. Use the person's own vocabulary, never the names of
+  internals (hooks, plugins, statuses, hashes, files, modules); each consequence says what the
+  choice changes for the person, in what they would see or be able to do.
 - Set a gap's `diagram` to true only when the question is about which parts talk to which, an
   order of steps, or where something lives. For wording or scope it is false.
 - `answers`: when the message clearly answers a question just put to the person (it picks one

@@ -171,6 +171,19 @@ def test_ex6_short_answer_premise_holds_the_question(repo: Path, write_record) -
     assert "question" in system.lower()
 
 
+def test_prompts_ask_in_the_owners_words() -> None:
+    """field-questions-in-implementation-terms: questions use the owner's vocabulary and each
+    option says what changes for them."""
+    import plumb.understand as understand
+
+    agents = Path(understand.__file__).parent / "agents"
+    for name in ("judge.md", "clarify.md"):
+        text = " ".join((agents / name).read_text(encoding="utf-8").lower().split())
+        assert "vocabulary" in text, name
+        assert "hooks, plugins, statuses, hashes" in text, name
+        assert "changes for the" in text, name
+
+
 def test_assumptions_shown_not_judged(world: Path) -> None:
     core = open_core(world)
     entry = entry_of(build_job(core, ["INT-001"]), "INT-001")

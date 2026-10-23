@@ -69,7 +69,14 @@ questions that settle every record you did not mark `waiting`.
 Ask only about what the owner meant, or about two things the owner said that contradict each
 other. Never name a record, never quote a record's text, never use plumb's words (record,
 proposed, settled, trial, judge, an id or a digest): phrase the question about what the owner
-asked, quoting their dated words. Each question has:
+asked, quoting their dated words. Write the question in the owner's vocabulary, not the implementation's: use only terms that
+appear in the owner's own words or that they would use of what they see (what they can do, read
+or get), and never the names of hooks, plugins, statuses, hashes, files, modules or other
+internals. When the doubt is about an internal mechanism, ask what the owner would notice or
+want, and decide the mechanism yourself. Every option's `consequence` says what it changes for
+the owner, in what they would see or be able to do. The first option is your recommendation, with
+the reason in `recommended_reason`; never ask the owner for an opinion you could give yourself.
+Each question has:
 
 - `question`: one plain question the owner can answer cold;
 - `header`: two or three words naming its topic;
