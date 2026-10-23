@@ -134,7 +134,18 @@ def cmd_init(command: str, argv: list[str]) -> int:
         from plumb.present import owner_text
 
         kept = [line for line in git_lines if "was kept" in line or "not installed" in line]
-        emit([owner_text.INIT_DONE] + kept, False)
+        summary = [owner_text.INIT_DONE] + kept
+        if changed or git_lines:
+            summary.append(owner_text.INIT_RESTART)
+        from plumb.config import load_config
+
+        try:
+            backend = str(load_config(root).judgment.backend).strip().lower()
+        except Exception:  # an unreadable config is reported by the commands that need it
+            backend = ""
+        if backend != "jev":
+            summary.append(owner_text.INIT_JEV_UNSET)
+        emit(summary, False)
         return 0
     if args.as_json:
         emit({"root": str(root), "changed": changed, "git": git_lines}, True)

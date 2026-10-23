@@ -43,8 +43,22 @@ def test_claude_dir_untouched(tmp_path: Path, plugin_home: Path,
     assert (root / ".plumb" / "config.yaml").is_file()
     assert not (root / ".claude").exists()
     assert not (root / "CLAUDE.md").exists()
-    assert out.strip() == owner_text.INIT_DONE
-    assert _init(root, capsys).strip() == owner_text.INIT_DONE  # idempotent
+    assert out.splitlines()[0] == owner_text.INIT_DONE
+    assert _init(root, capsys).splitlines()[0] == owner_text.INIT_DONE  # idempotent
+
+
+def test_init_ends_with_one_summary_of_open_pieces(tmp_path: Path, plugin_home: Path,
+                                                   capsys: pytest.CaptureFixture[str]) -> None:
+    """field-init-not-guided: init names what is still open (restart, JEV) in one summary,
+    so none of it is found by failing."""
+    root = git_repo(tmp_path / "repo")
+    out = _init(root, capsys)
+    assert owner_text.INIT_RESTART in out
+    assert owner_text.INIT_JEV_UNSET in out
+    assert out.splitlines()[0] == owner_text.INIT_DONE
+    again = _init(root, capsys)
+    assert owner_text.INIT_RESTART not in again  # nothing new was written
+    assert owner_text.INIT_JEV_UNSET in again
 
 
 def test_git_hooks_written(tmp_path: Path, plugin_home: Path,

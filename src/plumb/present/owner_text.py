@@ -186,7 +186,11 @@ FF_HOLD_REMOVED = "plumb: merges into {branch} may fast-forward again"
 # -- the plugin (SP7 4, SR-082 to SR-084)
 INIT_DONE = ("plumb now follows this repository. It will show what you asked for, keep the work "
              "tied to it and check merges and pushes.")
-COMMIT_MSG_INSTALLED = ("plumb: each commit is checked for the requirement it says it serves")
+INIT_RESTART = ("plumb: restart the session once so the new hooks take effect; /plumb intent "
+                "works after that")
+INIT_JEV_UNSET = ("plumb: the judge (JEV) is not configured yet; say \"set up JEV\" to choose the "
+                  "backend and where its key lives")
+COMMIT_MSG_INSTALLED =("plumb: each commit is checked for the requirement it says it serves")
 FOREIGN_COMMIT_MSG_HOOK = ("plumb: your own commit-msg hook was kept; say \"call plumb from my "
                            "commit-msg hook\" to add the check of the requirement each commit "
                            "serves")
