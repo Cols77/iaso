@@ -427,6 +427,9 @@ class AfterTests:
     # SR-114: what Opus found for each link Sonnet says changed (see ``_diagnosis_item``)
     diagnoses: list[dict[str, Any]] = field(default_factory=list)
     unreachable: str = ""   # SR-174: why no model could judge (the check waits, nothing decided)
+    # SR-300 EX-3: the refused links whose change went to the owner as one question: handled,
+    # so no debug case (SR-325 is for a step that fails, not for one that asks)
+    asked: list[str] = field(default_factory=list)
 
 
 def _segment(text: str, qualname: str | None) -> str | None:
@@ -756,6 +759,7 @@ def _ask_owner(core: Core, result: AfterTests, record: Record | None, target: Re
                      "description": f'Does: "{target.title}" goes back to what it said when you '
                                     "answered. Leaves undone: the work that changed it is not "
                                     "applied."}]})
+    result.asked.append(link.id)
     result.refused.append((link.id, f"{refusal}; one question to the owner through the "
                            f"question tool; on \"it still holds\", plumb repin {link.id}"))
 
