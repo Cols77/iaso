@@ -5,7 +5,9 @@ recommend, depth, status``, then the body in plain words with an optional mermai
 starts as an idea (DEC-207): a title, one line of why and the depth the agent recommends, with
 no body (``idea``). The owner's press in the band accepts it at a depth (``accepted``) or
 declines it (``declined``, never proposed again); only an accepted idea is written (``new``),
-at the chosen depth, then read (``opened``, ``known``, ``deeper``). A study proposed ahead of
+at the chosen depth, then read (``opened``, ``known``, ``deeper``). The press is logged
+(``study-choice``); an idea whose file says accepted or declined with no such press is an idea
+again (``unpressed``): only the owner chooses. A study proposed ahead of
 the owner's waiting questions (SR-336) holds their keys in ``serves`` and belongs to no loop step.
 A written study keeps the records it was written from (SR-360, DEC-335) in ``records``, each
 with its content hash; when one changes, ``changed`` names it and the band offers a rewrite at
@@ -36,6 +38,7 @@ OFFERED = ("md", "diagrams")
 MARKS = {"opened": "opened", "known": "known", "deeper": "deeper"}
 PICTURE_LIMIT = 65536
 FIRST = "study_first.json"     # the session's 'Study it first' choice (SR-336)
+CHOICE = "study-choice"        # the log kind of the owner's press on an idea (report-386acc31)
 _LINE = re.compile(r"^\s*-\s*(knows|needs)\s*:\s*(.+?)\s*$", re.IGNORECASE)
 _SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,79}")
 
@@ -233,10 +236,44 @@ def choose(root: Path, slug: str, depth: str | None) -> dict[str, Any]:
     if depth is not None and depth not in OFFERED:
         raise ValueError(f"the depth is one of {', '.join(OFFERED)}"
                          + (" (video studies are not available yet)" if depth == "video" else ""))
+    status = "accepted" if depth else "declined"
     _write(folder(root) / f"{slug}.md", _front({
-        **_fields(found), "depth": depth or "",
-        "status": "accepted" if depth else "declined"}) + found["body"])
+        **_fields(found), "depth": depth or "", "status": status}) + found["body"])
+    from plumb.api import open_core
+
+    # the press itself, with the marker in force: what makes the file's status a choice
+    open_core(root).log_append("events", CHOICE, {"slug": slug, "status": status,
+                                                  "depth": depth or ""})
     return get(root, slug)
+
+
+def _pressed(root: Path) -> set[tuple[str, str, str]]:
+    """The choices the panel pressed: ``(slug, status, depth)`` of each ``study-choice`` entry
+    logged without the agent marker."""
+    from plumb import log
+    from plumb.paths import PlumbPaths
+
+    return {(str(e.payload.get("slug")), str(e.payload.get("status")),
+             str(e.payload.get("depth") or ""))
+            for e in log.read(PlumbPaths(Path(root)), "events", kinds=[CHOICE])
+            if e.marker == "none"}
+
+
+def unpressed(root: Path) -> list[str]:
+    """report-386acc31: an idea the file says is accepted or declined while the owner pressed
+    no such choice on the band (an edit of the file, never ``choose``) is an idea again, so the
+    band offers it and the owner picks. The slugs set back."""
+    held = [s for s in studies(root) if s["status"] in ("accepted", "declined")]
+    if not held:
+        return []
+    pressed = _pressed(root)
+    out = []
+    for s in held:
+        if (s["slug"], s["status"], s.get("depth") or "") not in pressed:
+            _write(folder(root) / f"{s['slug']}.md", _front({
+                **_fields(s), "depth": "", "status": "idea"}) + s["body"])
+            out.append(s["slug"])
+    return out
 
 
 def accepted(root: Path) -> list[dict[str, Any]]:

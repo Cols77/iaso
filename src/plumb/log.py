@@ -64,6 +64,7 @@ LOCAL_KINDS = frozenset({
     "verdict", "trial", "card-press", "card-settled", "card-withdrawn", "gate", "read-entry",
     "job-note", "triage", "merge-evidence", "repin", "relink", "unlink", "eval-run", "jev-setup",
     "intent-gate", "intent-done", "card-unsettled",
+    "study-choice",     # the owner's press on a study idea; the studies stay on the machine too
 })
 
 _KIND_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")

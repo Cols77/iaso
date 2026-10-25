@@ -188,6 +188,9 @@ def run(command: str, argv: list[str]) -> int:
         return int(exc.code) if isinstance(exc.code, int) else EXIT_USAGE
     root = resolve_root(args.root)
     try:
+        if args.verb in ("propose", "add", "list", "candidates"):
+            # report-386acc31: only the owner's press on the band is a choice on an idea
+            study.unpressed(root)
         if args.verb == "propose":
             from plumb.api import open_core
             from plumb.understand import cmd_intent
