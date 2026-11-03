@@ -285,6 +285,38 @@ def test_a_reworded_question_falls_back_to_the_one_open_question(
 
 
 @pytest.mark.sr("SR-212")
+def test_a_reworded_question_is_matched_by_the_one_open_question_with_that_option(
+        world: Path, hook_input) -> None:
+    """Case eval-33509da8: two open questions with different options; the agent reworded
+    one and the owner picked an option only that question offers: the answer settles it."""
+    judge_asks(world, (ASK, ["SR-001"]), ("Should the admin pages load faster too?",
+                                          ["INT-001"]))
+    questions = judge.questions_path(world, SESSION)
+    raw = files.read_json(questions)
+    raw[1]["options"] = [{"label": "Admin too", "description": "Yes."},
+                         {"label": "Public only", "description": "No."}]
+    files.write_json_atomic(questions, raw)
+    answer(world, hook_input, "And the admin pages?", "Admin too",
+           options=[{"label": "Admin too", "description": "Yes."},
+                    {"label": "Public only", "description": "No."}])
+    assert [r["id"] for r in logged(world)[0]["asked"]["records"]] == ["INT-001"]
+    assert [q["question"] for q in judge.unanswered(open_core(world), SESSION)] == [ASK]
+
+
+@pytest.mark.sr("SR-212")
+def test_a_reworded_question_is_matched_by_its_words_when_options_are_shared(
+        world: Path, hook_input) -> None:
+    """Case eval-33509da8: two open questions offering the same options; the agent reworded
+    one close to its words: the answer settles that one, not neither."""
+    judge_asks(world, (ASK, ["SR-001"]), ("Should the admin pages load faster too?",
+                                          ["INT-001"]))
+    answer(world, hook_input, "Should every public page load faster?", "Every page")
+    assert [r["id"] for r in logged(world)[0]["asked"]["records"]] == ["SR-001"]
+    assert [q["question"] for q in judge.unanswered(open_core(world), SESSION)] == [
+        "Should the admin pages load faster too?"]
+
+
+@pytest.mark.sr("SR-212")
 def test_an_unmatched_answer_gives_the_one_line(world: Path, hook_input) -> None:
     """Two open questions, the agent asked something else: the answer is logged without
     ``asked``, no judge job is queued, and ``clarify --wait`` says the one line."""
