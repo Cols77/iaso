@@ -5,6 +5,11 @@
   "additionalProperties": false,
   "required": ["entries"],
   "properties": {
+    "talked_about": {
+      "type": "array",
+      "description": "The ids of the `stated` records the agent's last message actually talked about.",
+      "items": {"type": "string"}
+    },
     "entries": {
       "type": "array",
       "description": "One entry for each shown record and each open card question the message answers; nothing for the ones it does not touch.",
