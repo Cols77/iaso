@@ -1,0 +1,44 @@
+"""report-480d900f: a merge conflict answered through the question tool is applied."""
+
+from __future__ import annotations
+
+import io
+from pathlib import Path
+
+import pytest
+from mergedriver.mdhelpers import THEIRS_STATEMENT, conflicted, events, parse
+
+from plumb.api import open_core
+from plumb.hosts.claude_code import question_answer
+from plumb.mergedriver import conflicts
+
+pytestmark = pytest.mark.sr("SR-212")
+SR = ".plumb/requirements/SR-005.md"
+
+
+def _ask(repo: Path, hook_input, question: str, answer: str) -> None:
+    asked = {"questions": [{"question": question, "header": "Conflict", "multiSelect": False,
+                            "options": [{"label": "main's", "description": ""},
+                                        {"label": "feat-x's", "description": ""}]}]}
+    payload = hook_input("PostToolUse", tool_name="AskUserQuestion", tool_input=asked,
+                         tool_response={"questions": asked["questions"],
+                                        "answers": {question: answer}})
+    assert question_answer.main(stdin=io.StringIO(payload), stdout=io.StringIO(),
+                                root=repo) == 0
+
+
+def test_a_conflict_answered_through_the_question_tool_is_applied(repo: Path,
+                                                                  hook_input) -> None:
+    ic = conflicted(repo)
+    title = conflicts.open_conflicts(open_core(repo))[0].title
+    _ask(repo, hook_input, f"Which version of \"{title}\" holds ({ic})?", "feat-x's")
+    assert not conflicts.open_conflicts(open_core(repo))
+    assert parse((repo / SR).read_text(encoding="utf-8"))[0]["statement"] == THEIRS_STATEMENT
+    (entry,) = events(repo, "conflict-resolution")
+    assert entry["take"] == "theirs"
+
+
+def test_an_unrelated_question_leaves_the_conflict_open(repo: Path, hook_input) -> None:
+    conflicted(repo)
+    _ask(repo, hook_input, "Run the slow tests now?", "feat-x's")
+    assert len(conflicts.open_conflicts(open_core(repo))) == 1
