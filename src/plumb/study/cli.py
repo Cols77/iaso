@@ -238,6 +238,7 @@ def run(command: str, argv: list[str]) -> int:
             from plumb.api import open_core
 
             body = Path(args.file).read_text(encoding="utf-8")
+            study.adopt(root, args.slug)    # an idea filed in main's checkout
             core = open_core(root)
             index = core.index()
             unknown = [i for i in args.records if i not in index]
