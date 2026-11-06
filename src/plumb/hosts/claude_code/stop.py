@@ -97,6 +97,10 @@ def _git_status(root: Path, timeout: float) -> list[str] | None:
         status, path = entry[:2], entry[3:]
         if "R" in status or "C" in status:
             skip_next = True  # the next entry is the original path
+        if status[0] not in " ?" and status[1] == " ":
+            # staged only: a merge or add made outside this session's edits (report-33b8b875);
+            # the session's own edits are named in touched.txt
+            continue
         out.append(path)
     return out
 
