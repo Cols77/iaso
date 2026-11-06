@@ -194,6 +194,23 @@ def _sort_name(name: str) -> tuple[str, str]:
 # --------------------------------------------------------------------------- lock
 
 
+def _holder_dead(path: Path) -> bool:
+    """The lock file names a pid that no longer runs (a crashed or killed hook)."""
+    try:
+        pid = int(path.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return False
+    if pid <= 0 or pid == os.getpid() or os.name == "nt":
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
 class _Lock:
     """The per-worktree log lock (``.plumb/cache/log.lock``); nothing spans worktrees."""
 
@@ -211,7 +228,8 @@ class _Lock:
                 return self
             except FileExistsError:
                 try:
-                    if time.time() - self.path.stat().st_mtime > LOCK_STALE_S:
+                    if (time.time() - self.path.stat().st_mtime > LOCK_STALE_S
+                            or _holder_dead(self.path)):
                         os.remove(self.path)
                         continue
                 except OSError:
