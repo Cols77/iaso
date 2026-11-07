@@ -246,19 +246,31 @@ def _tag_proofs(core, session: str, entries: list[dict], key_of) -> list[tuple[A
     elsewhere: list[tuple[Any, dict]] = []
     for root, path in _proof_files(core, session):
         asked = proof.pending(root, path.parent.name)
-        hits = [(e, q) for e in entries if "proof" not in e for q in asked
-                if q.get("key") == key_of(e["question"])]
-        if not hits:
+        if not asked or all("proof" in e for e in entries):
             continue
         try:
             where = core if root == Path(core.root) else open_core(root)
         except Exception:  # noqa: BLE001 - a broken checkout never loses the owner's answer
             continue
-        for entry, found in hits:
-            if "proof" in entry:
+        hits = []
+        for e in entries:
+            if "proof" in e:
+                continue
+            for q in asked:
+                shown = e["question"]
+                if q.get("key") != key_of(shown):
+                    # the agent kept plumb's wording and added context after it: the same
+                    # question, asked as the record's current evidence words it
+                    wording = proof.question_of(where.index().get(str(q.get("record"))))
+                    if not wording or not shown.startswith(wording):
+                        continue
+                    shown = wording
+                hits.append((e, q, shown))
+        for entry, found, shown in hits:
+            if "proof" in entry or found not in asked:
                 continue
             asked.remove(found)
-            tag = proof.confirmation(where, found.get("record"), entry["question"],
+            tag = proof.confirmation(where, found.get("record"), shown,
                                      [o["label"] for o in entry["options"]])
             if tag is not None:
                 entry["proof"] = tag
