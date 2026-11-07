@@ -89,8 +89,9 @@ def _configured(core: Any) -> dict[str, Any]:
 
 
 def _print_report(core: Any, base: str, *, run_full: bool, as_json: bool,
-                  hook: bool = False) -> Any:
-    """Compute, print and return one ``MergeReport`` (``hook``: inside the pre-push hook)."""
+                  hook: bool = False, coverage: Any = None) -> Any:
+    """Compute, print and return one ``MergeReport`` (``hook``: inside the pre-push hook;
+    ``coverage``: what the landings in the range already checked, ``landed.Coverage``)."""
     import contextlib
 
     from plumb import progress
@@ -102,7 +103,7 @@ def _print_report(core: Any, base: str, *, run_full: bool, as_json: bool,
         reporter.update(STEP_CHECK)
         with (heavy(core.root, "plumb merge-check --run") if run_full
               else contextlib.nullcontext()):
-            report = merge_report(core, base, run_full=run_full, hook=hook)
+            report = merge_report(core, base, run_full=run_full, hook=hook, coverage=coverage)
         reporter.done(MERGE_END)
     if as_json:
         emit(as_dict(report), True)
@@ -115,6 +116,7 @@ def _print_report(core: Any, base: str, *, run_full: bool, as_json: bool,
 
 
 def _hook_pre_push(core: Any, run_full: bool) -> int:
+    from plumb.boundary.landed import landed
     from plumb.boundary.prepush import hook_bases
 
     settings = merge_settings(core)
@@ -134,7 +136,15 @@ def _hook_pre_push(core: Any, run_full: bool) -> int:
             continue
         seen.add(base)
         print(f"plumb pre-push: {ref}")
-        report = _print_report(core, base, run_full=may_run, as_json=False, hook=True)
+        # report-ba903806: what a landing's own merge check covered is not judged again, and a
+        # push carrying only such landings starts no full run
+        coverage = landed(Path(core.root), base)
+        if coverage.covered:
+            print(f"plumb pre-push: {len(coverage.covered)} commit(s) already checked at their "
+                  f"landing; {len(coverage.unchecked)} judged now")
+        only_landed = bool(coverage.covered) and not coverage.unchecked
+        report = _print_report(core, base, run_full=may_run and not only_landed, as_json=False,
+                               hook=True, coverage=coverage if coverage.covered else None)
         if (report.full_run or {}).get("ran"):
             may_run = False
         worst = max(worst, report.exit)

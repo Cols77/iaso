@@ -41,6 +41,16 @@ def marker(root: Path, head: str) -> Path:
     return Path(root) / ".plumb" / "cache" / "landed" / f"{head}.json"
 
 
+TIDY_SUBJECT = "plumb: tidy after the landing of {head}"
+
+
+def tidy_subject(head: str) -> str:
+    """The subject of the landing job's tidy commit, naming its landing. ``landed.landed``
+    reads it back: the commit is the landing's own, which its merge check covered
+    (report-ba903806)."""
+    return TIDY_SUBJECT.format(head=head[:12])
+
+
 # --------------------------------------------------------------------------- post-merge proofs
 
 
@@ -392,7 +402,7 @@ def _commit(root: Path, removed: list[str], archived: list[str], head: str) -> N
 
     spec = root / ".plumb" / "cache" / f"landing-{head[:12]}.paths"
     spec.parent.mkdir(parents=True, exist_ok=True)
-    message = f"plumb: tidy after the landing of {head[:12]}" + chr(10) * 2 + "SR: SR-296"
+    message = tidy_subject(head) + chr(10) * 2 + "SR: SR-296"
     paths = log.committable(root, [*removed, *archived])  # the log code picks its own paths
     try:
         for attempt in range(5):  # a git process just after the merge may still hold index.lock
@@ -577,7 +587,9 @@ def land(root: Path, head: str, before: str, session: str | None = None) -> dict
              f"queued {queued} records for the judge",
              f"{len(cases)} cases went to debugging"]
     line = f"plumb: landing {head[:12]}: " + "; ".join(p for p in parts if p)
-    result = {"line": line, "removed": removed, "outside": outside, "archived": moved,
+    # head and before: the range this landing's merge check covered (``landed``, report-ba903806)
+    result = {"line": line, "head": head, "before": before,
+              "removed": removed, "outside": outside, "archived": moved,
               "queued": queued, "worktrees": gone, "kept": kept, "sessions": ended, "cases": len(cases),
               "post_merge": proofs, "owner_words": len(words_back)}
     summary.write_cases(open_core(root), head,
