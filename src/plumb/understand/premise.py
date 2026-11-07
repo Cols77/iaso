@@ -197,11 +197,40 @@ def carries(asked: str, current: str, confirmed: Collection[str]) -> bool:
 
 def answers_of(core: Any, record: Any) -> tuple[dict[str, Any], ...]:
     """The owner's question-tool answers about ``record`` at its current hash
-    (``answer_entries``), as the judge is shown them."""
+    (``answer_entries``), as the judge is shown them. A decision also gets the answers to its
+    own question (``decided_by``) however they name their records: a decision written from an
+    answer is not in that answer's ``asked``, and judged without it the owner is asked again."""
+    entries = answer_entries(core, record)
+    have = {e.digest for e in entries}
+    entries = [*entries, *(e for e in decided_by(core, record) if e.digest not in have)]
     return tuple({"digest": e.digest, "question": str(e.payload.get("question") or ""),
                   "options": list(e.payload.get("options") or ()),
                   "answer": str(e.payload.get("answer") or e.payload.get("text") or "")}
-                 for e in answer_entries(core, record))
+                 for e in entries)
+
+
+def _norm(text: Any) -> str:
+    return " ".join(str(text or "").split()).lower()
+
+
+def decided_by(core: Any, record: Any) -> list[Any]:
+    """The owner's question-tool answers that a decision records: it asks the question they
+    answered and what it chose is the option they picked (or starts with its label)."""
+    if record.kind != "decision":
+        return []
+    question, chosen = _norm(record.fields.get("question")), _norm(record.fields.get("chosen"))
+    if not question or not chosen:
+        return []
+    out = []
+    for e in core.events():
+        p = e.payload
+        if e.kind != "question-answer" or p.get("via") != "question-tool" \
+                or _norm(p.get("question")) != question:
+            continue
+        picked = _norm(p.get("answer"))
+        if picked and (chosen == picked or chosen.startswith(picked)):
+            out.append(e)
+    return out
 
 
 def owner_words(core: Any) -> list[tuple[str, str]]:
