@@ -113,7 +113,7 @@ CUT = "…"
 # background-task notices, reminders. Anything else, a message starting with "<" too (pasted
 # HTML), is the owner's own words.
 HOST_NOTICE = re.compile(r"^<(?:command-|local-command-|task-notification|system-reminder|"
-                         r"bash-|user-prompt-submit-hook)")
+                         r"bash-|user-prompt-submit-hook)|^usage limit has reset, continue$")
 
 
 def _cut_end(text: str, budget: int) -> str:

@@ -205,3 +205,19 @@ def test_python_route_walks_up_from_a_subfolder(repo: Path,
     stdout = io.StringIO()
     assert pretool.main(stdin=io.StringIO(_hook_input("Edit")), stdout=stdout) == 0
     assert json.loads(stdout.getvalue())["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+def test_intent_change_hold_lets_an_unrelated_edit_through(repo: Path) -> None:
+    """report-cb3d701d: after a later status-only message the hold waits only for its record."""
+    import hashlib
+
+    _closed(repo, reason=f"{gate.INTENT_CHANGE} SR-999 EX-1")
+    edit = {"file_path": str(repo / "src" / "a.py")}
+    assert pretool.decide(repo, SESSION, "Edit", edit)   # no later message: held
+    text = "how is it going?"
+    log = repo / ".plumb" / "session" / "prompts.jsonl"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text(json.dumps({"digest": "sha256:" + hashlib.sha256(text.encode()).hexdigest(),
+                               "session": SESSION, "at": "2026-11-08T10:00:00Z", "text": text,
+                               "origin": "owner", "via": "hook"}) + "\n", encoding="utf-8")
+    assert pretool.decide(repo, SESSION, "Edit", edit) == {}
