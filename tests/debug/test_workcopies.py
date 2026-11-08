@@ -104,6 +104,13 @@ def test_sr401_ex3_a_copy_with_uncommitted_changes_stays_and_is_named(main: Path
 
 
 @pytest.mark.sr("SR-401")
+def test_sr401_a_gone_copy_is_skipped_not_raised(main: Path) -> None:
+    tree = copy(main, "case-a")
+    shutil.rmtree(tree)
+    assert landing.idle_debug_copies(main) == ([], [])
+
+
+@pytest.mark.sr("SR-401")
 def test_sr401_ex4_a_copy_with_an_unmerged_fix_is_untouched(main: Path) -> None:
     tree = copy(main, "case-a")
     docs(tree, "fix.md")
