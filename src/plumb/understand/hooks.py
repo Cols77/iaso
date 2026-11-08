@@ -21,6 +21,7 @@ def on_prompt(ctx: Any, core: Any, entry: Any) -> list[str]:
     try:
         from plumb import study
 
+        study.unpressed(ctx.root)    # a choice the owner never pressed is an idea again
         # SR-294 EX-8: the ideas the owner accepted in the band, to write at their depth
         lines.extend(study.accepted_lines(ctx.root))
     except Exception:  # noqa: BLE001 - the prompt is never blocked

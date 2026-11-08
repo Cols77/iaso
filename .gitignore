@@ -36,6 +36,7 @@ plugin/.claude-plugin/types/
 .plumb/log/read-entry/
 .plumb/log/relink/
 .plumb/log/repin/
+.plumb/log/study-choice/
 .plumb/log/triage/
 .plumb/log/trial/
 .plumb/log/unlink/

@@ -60,3 +60,26 @@ def test_ex4_picked_at_diagrams_it_is_written_and_the_room_shows_it(repo: Path,
                              "--session", SESSION]) == 0
     [shown] = BrowserService(repo).studies()["studies"]
     assert (shown["slug"], shown["depth"]) == (slug, "diagrams")
+
+
+def test_a_choice_the_owner_never_pressed_is_no_choice(intent: Path,
+                                                       monkeypatch: pytest.MonkeyPatch) -> None:
+    """report-386acc31: the studies' files said 'accepted at diagrams' and 'declined' while the
+    owner picked nothing on the band: only the panel's press (``study.choose``, logged without
+    the agent marker) is the owner's choice; a status written any other way is undone."""
+    monkeypatch.delenv("PLUMB_AGENT_SESSION", raising=False)
+    assert _propose(intent, "How a question travels to you") == 0
+    assert _propose(intent, "How merges are held", "--asked") == 0
+    plumbs, asked = study.studies(intent)
+    for s, status, depth in ((plumbs, "declined", ""), (asked, "accepted", "diagrams")):
+        (study.folder(intent) / f"{s['slug']}.md").write_text(study._front({
+            **study._fields(s), "depth": depth, "status": status}), encoding="utf-8")
+    assert cli.run("study", ["list", "--root", str(intent), "--session", SESSION]) == 0
+    assert [s["status"] for s in study.studies(intent)] == ["idea", "idea"]
+    assert study.accepted_lines(intent) == []
+    # the panel's own press stays the owner's choice
+    study.choose(intent, asked["slug"], "diagrams")
+    study.choose(intent, plumbs["slug"], None)
+    assert cli.run("study", ["list", "--root", str(intent), "--session", SESSION]) == 0
+    assert study.get(intent, asked["slug"])["status"] == "accepted"
+    assert study.get(intent, plumbs["slug"])["status"] == "declined"
