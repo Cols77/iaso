@@ -65,7 +65,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -651,19 +651,24 @@ def delivered_proofs(core: Any, messages: Sequence[tuple[str, str]]) -> list[dic
     return unconfirmed_proofs(core, ids)
 
 
-def merged_messages(root: Path, base: str) -> list[tuple[str, str]]:
+def merged_messages(root: Path, base: str,
+                    only: Collection[str] | None = None) -> list[tuple[str, str]]:
     """``(commit, message)`` of the commits a merge brings in: those of ``base..HEAD`` not
     on HEAD's first-parent line (what earlier merges brought), and those of a merge in
     progress (``incoming_heads``). A commit made on the branch itself is no delivery
-    (DEC-256: a proof holds a merge into the default branch, not a direct commit)."""
+    (DEC-256: a proof holds a merge into the default branch, not a direct commit). ``only``
+    (the pre-push hook, report-ba903806): of ``base..HEAD``, just these commits; the rest
+    were brought by landings whose own check already asked for their proofs."""
     root = Path(root)
     own = set((_git(root, "rev-list", "--first-parent", f"{base}..HEAD") or "").split())
     ranges = [f"{base}..HEAD", *(f"HEAD..{sha}" for sha, _ in incoming_heads(root))]
     out: list[tuple[str, str]] = []
-    for rng in ranges:
+    for index, rng in enumerate(ranges):
+        pick = only if index == 0 else None   # a merge in progress is never a landing's
         for entry in (_git(root, "log", "--format=%H%x1f%B%x00", rng) or "").split("\0"):
             commit, _sep, message = entry.strip("\n").partition("\x1f")
-            if commit and message.strip() and commit not in own:
+            if commit and message.strip() and commit not in own and (
+                    pick is None or commit in pick):
                 out.append((commit, message))
     return out
 

@@ -6,7 +6,8 @@ every worktree), running ``<interpreter> -m plumb merge-check --hook pre-push``.
 did not write is left untouched and reported. ``plumb init`` and ``plumb hooks install`` install
 it by default with the quick merge check (R17: the merge hook runs no tests because the single
 full suite runs here, at push); ``plumb hooks uninstall`` removes it. ``git push --no-verify``
-bypasses it, like any git hook: tamper-evident, not tamper-proof.
+bypasses it, like any git hook: tamper-evident, not tamper-proof. The hook judges the pushed
+range less what the landings in it already checked (``landed``, report-ba903806).
 """
 
 from __future__ import annotations

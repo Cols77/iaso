@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import json
 import subprocess
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from plumb.hashing import clean_rel_path, target_path
@@ -249,9 +249,12 @@ def _base_lines(core: Core, commit: str, stream: str) -> list[str]:
 _LOG_PREFIX = ".plumb/log/"
 
 
-def log_integrity(core: Core, base: str) -> tuple[list[str], dict[str, set[str]]]:
+def log_integrity(core: Core, base: str, *,
+                  only: Collection[str] | None = None) -> tuple[list[str], dict[str, set[str]]]:
     """Problems (log entries present at the merge base and since modified or deleted) and the
-    digests present there (SP6 6.4).
+    digests present there (SP6 6.4). ``only`` (the pre-push hook, report-ba903806): the paths
+    still to judge; an entry file changed outside them was a landing's own change, which its
+    merge check covered: it counts as gone, not as a problem.
 
     Entry files: one ``git diff --name-status --no-renames <fork> -- .plumb/log/`` reports
     every entry file modified or deleted since the fork, in the working tree. Legacy JSONL
@@ -272,6 +275,9 @@ def log_integrity(core: Core, base: str) -> tuple[list[str], dict[str, set[str]]
         name = path[len(_LOG_PREFIX):] if path.startswith(_LOG_PREFIX) else path
         if "/" not in name or not name.endswith(".json"):
             continue  # the legacy files are checked line by line below
+        if only is not None and path not in only:
+            gone.add(name)   # a landing's own check covered this change (report-ba903806)
+            continue
         if status[:1] in ("M", "T"):
             problems.append(f"{path}: entry modified since merge-base {fork[:12]}")
             gone.add(name)

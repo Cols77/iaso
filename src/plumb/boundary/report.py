@@ -80,6 +80,9 @@ class MergeReport:
     proofs: tuple[Mapping[str, Any], ...] = ()        # {id, title, why}
     # DEC-271: tests, questions and proofs hold only a merge into the default branch
     into_default: bool = True
+    # report-ba903806 (the pre-push hook): the first-parent commits of the range a landing's
+    # own merge check already covered; left out of every section above
+    landed: tuple[str, ...] = ()
 
 
 def as_dict(report: MergeReport) -> dict[str, Any]:
@@ -269,11 +272,16 @@ def _merge_state(core: Any, hook: bool) -> tuple[list[dict[str, Any]], list[dict
 
 
 def merge_report(core: Any, base: str, *, run_full: bool = True,
-                 runner: Runner | None = None, hook: bool = False) -> MergeReport:
+                 runner: Runner | None = None, hook: bool = False,
+                 coverage: Any = None) -> MergeReport:
     """Every section of the merge boundary against ``base``; runs the full suite at most once
     (only with ``run_full``) and records the merge evidence on green (only with
     ``run_full``). ``hook`` (the pre-push hook): intent-conflict cards use logged judgments
-    only, never a live backend call."""
+    only, never a live backend call. ``coverage`` (the pre-push hook, ``landed.Coverage``,
+    report-ba903806): what a landing's own merge check already covered is left out: its
+    changes and trailers, the commits it brought (their proofs) and the log entries it
+    changed; when every commit of the range landed that way, full verification is not
+    pending: nothing pushed awaits the suite."""
     from plumb.boundary.fidelity import fidelity_rows, jev_scores, repinned_unjudged
     from plumb.boundary.fullrun import full_run, record_merge_evidence
     from plumb.boundary.gates import claims_gate, link_rows
@@ -298,7 +306,12 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
 
     try:
         _git(core, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}")
-        paths, messages = changed_paths(core, base)
+        if coverage is None:
+            paths, messages = changed_paths(core, base)
+        else:
+            from plumb.boundary.landed import changes
+
+            paths, messages = changes(Path(core.root), coverage)
         fork = _git(core, "merge-base", base, "HEAD").strip()
         head = _git(core, "rev-parse", "HEAD").strip()
     except (GitError, OSError) as exc:
@@ -317,7 +330,8 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     untraced = untraced_paths(core, paths, configs=[core.config, before], exempt=honoured)
     untraced = _not_copies_of_owned(core, untraced)
 
-    problems, base_digests = log_integrity(core, base)
+    problems, base_digests = log_integrity(core, base,
+                                           only=None if coverage is None else paths)
     integrity = list(problems) + _validation_errors(core)
     id_collisions = _id_collisions(core, fork)
     glance = glance_rows(core, base_digests.get("events", set()))
@@ -325,6 +339,9 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     links = link_rows(core, touched)
 
     verification = _verification(core, touched, paths, fork)
+    if coverage is not None and not coverage.unchecked and verification.get("available"):
+        # every commit of the range landed through its own check: nothing pushed awaits the suite
+        verification = {**verification, "full_pending": False, "full_pending_reasons": []}
     run: dict[str, Any] = {"needed": None, "ran": False, "reused": False, "run_id": None,
                            "verdict": "unavailable", "reasons": []}
     if verification.get("available"):
@@ -352,7 +369,9 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     except (GitError, OSError):
         here = ""
     into_default = here == default_branch_of(core.root)
-    proofs = delivered_proofs(core, merged_messages(core.root, base)) if into_default else []
+    brought = merged_messages(core.root, base,
+                              only=None if coverage is None else coverage.judged)
+    proofs = delivered_proofs(core, brought) if into_default else []
 
     report = MergeReport(
         base=base, fork=fork, head=head, changed=tuple(paths), touched=tuple(touched),
@@ -368,7 +387,8 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
         legacy_log_lines=_legacy_log_lines(core),
         not_shown=tuple(_not_shown(core, touched)),
         questions=tuple(open_questions_on(core, required)), proofs=tuple(proofs),
-        into_default=into_default)
+        into_default=into_default,
+        landed=() if coverage is None else tuple(coverage.covered))
     unmerged, conflicts = _merge_state(core, hook)
     report = _replace(report, unmerged=tuple(unmerged), intent_conflicts=tuple(conflicts))
     if not hook:   # the pre-push hook makes no live judge call; the pre-merge hook did these

@@ -90,6 +90,93 @@ def test_hook_blocks_push_on_nonzero(repo: Path, tmp_path: Path) -> None:
     assert probe.stdout.split()[0] == before
 
 
+def _landing(repo: Path, branch: str, build, message: str, *, ff: bool = False) -> None:
+    """``build(repo)`` on ``branch``, merged into main (a merge commit, or a fast-forward), then
+    the landing job as the post-merge hook starts it: its marker, its tidy commit."""
+    from boundary.test_landing import head
+    from core.test_log_compaction import put
+    from plumb.boundary import landing
+
+    before = head(repo)
+    git(repo, "checkout", "-q", "-b", branch)
+    build(repo)
+    commit(repo, message)
+    git(repo, "checkout", "-q", "main")
+    git(repo, "merge", "-q", "--no-verify", *(["--ff-only"] if ff else ["--no-ff", "-m", "m"]),
+        branch)
+    put(repo, "waiver", {"landing": branch})   # a shared entry main has not committed yet
+    landing.land(repo, head(repo), before)
+
+
+def _question_on(repo: Path, record_id: str) -> None:
+    from plumb.api import open_core
+
+    asked = repo / ".plumb" / "session" / "s1" / "judge_questions.json"
+    asked.parent.mkdir(parents=True, exist_ok=True)
+    asked.write_text(json.dumps([{
+        "key": f"is {record_id} new?", "question": "Is it new?", "header": "New", "job": "j1",
+        "options": [{"label": "yes", "description": ""}],
+        "records": [{"id": record_id, "hash": open_core(repo).index()[record_id].hash}]}]),
+        encoding="utf-8")
+
+
+@pytest.mark.sr("SR-260")
+def test_push_judges_only_what_no_landing_check_covered(
+        repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """report-ba903806: a push carrying landings whose own merge check let git record them (a
+    merge commit, the landing job's tidy commit, a fast-forward), with a direct commit between
+    them, is not judged again: not their unshown proofs, their waiting questions or the log
+    entries they deleted on purpose, and no full run. A direct commit no landing's check
+    covered still is."""
+    from core.test_log_compaction import put
+
+    monkeypatch.setenv("PYTHONPATH", str(Path(__file__).parents[2] / "src"))
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+    git(repo, "remote", "add", "origin", str(remote))
+    install_pre_push_hook(repo, sys.executable)
+    entry = put(repo, "waiver", {"n": 0})   # a committed entry a landing deletes on purpose
+    commit(repo, "a committed log entry")
+    git(repo, "push", "-q", "origin", "main")
+
+    def first(root: Path) -> None:
+        write(root, ".plumb/requirements/SR-001.md",
+              "---\nid: SR-001\ntitle: First\nstatement: A first behaviour.\n---\n")
+        git(root, "rm", "-q", *[str(p) for p in (root / ".plumb" / "log" / "waiver").glob(
+            f"*-{entry['digest'][7:15]}.json")])
+
+    def second(root: Path) -> None:
+        write(root, ".plumb/requirements/SR-002.md",
+              "---\nid: SR-002\ntitle: Second\nstatement: A second behaviour.\n---\n")
+
+    def third(root: Path) -> None:
+        write(root, ".plumb/requirements/SR-003.md",
+              "---\nid: SR-003\ntitle: Third\nstatement: A third behaviour.\n---\n")
+
+    _landing(repo, "feat-1", first, "first\n\nSR: SR-001")       # proof not shown: 5 if judged
+    write(repo, "notes.md", "n\n")
+    commit(repo, "notes")                                          # a direct commit in between
+    _landing(repo, "feat-2", second, "second\n\nSR: SR-002")
+    _question_on(repo, "SR-002")                                   # a waiting question: 4
+    _landing(repo, "feat-3", third, "third\n\nSR: SR-003", ff=True)
+    assert "plumb: tidy after the landing of" in git(repo, "log", "--format=%s", "-8")
+
+    pushed = subprocess.run(["git", "push", "origin", "main"], cwd=repo, capture_output=True,
+                            text=True, encoding="utf-8", errors="replace")
+    assert pushed.returncode == 0, pushed.stdout + pushed.stderr
+    assert "already checked at their landing" in pushed.stdout + pushed.stderr
+    probe = subprocess.run(["git", "ls-remote", str(remote), "refs/heads/main"],
+                           capture_output=True, text=True)
+    assert probe.stdout.split()[0] == git(repo, "rev-parse", "HEAD").strip()
+
+    write(repo, "notes.md", "more\n")
+    commit(repo, "more\n\nSR: SR-002")   # nothing checked this one: SR-002's question holds
+    pushed = subprocess.run(["git", "push", "origin", "main"], cwd=repo, capture_output=True,
+                            text=True, encoding="utf-8", errors="replace")
+    assert pushed.returncode != 0, pushed.stdout + pushed.stderr
+    assert 'on "Second"' in pushed.stdout + pushed.stderr
+
+
 def test_hook_mode_reads_refs_and_allows_green(repo: Path, tmp_path: Path) -> None:
     remote = tmp_path / "remote.git"
     subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
