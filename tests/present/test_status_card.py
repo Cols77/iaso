@@ -81,6 +81,11 @@ def test_ascii_fallback() -> None:
     assert "| full pending" in card and "| auto-approve suspended" in card
 
 
+def test_full_pending_card_names_plumbs_own_full_run() -> None:
+    """A plain pytest run does not clear it; the card says early which command does."""
+    assert "plumb tests run --full" in status_card(_snap(full_pending=True))
+
+
 def test_intent_summary_is_clipped_to_forty_characters() -> None:
     card = status_card(_snap(intent_summary="x" * 60))
     summary = card.split('"')[1]

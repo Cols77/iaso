@@ -84,7 +84,7 @@ def status_card(snapshot: Any, *, ascii: bool = False) -> str:
     if ask:
         parts.append(f"{ask} question" + ("s" if ask > 1 else ""))
     if data.get("full_pending"):
-        parts.append("full pending")
+        parts.append("full pending (run: plumb tests run --full)")
     if data.get("auto_approve") == "suspended":
         parts.append("auto-approve suspended")
     parts += overlap_parts(data, ascii=ascii)
