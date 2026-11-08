@@ -129,6 +129,7 @@ def handle(ctx: HookContext) -> HookOutput | None:
             if _free_text(entry):
                 entry["free_text"] = True   # SR-212: logged and reread, the question stays open
     elsewhere = _tag_proofs(core, ctx.session_id, entries, key_of)
+    _apply_conflicts(core, entries)
     logged = core.log_append_many("events", [("question-answer", e) for e in entries])
     _share_proofs(core, entries, elsewhere)
     from plumb.mergedriver.conflicts import stage_choice
@@ -163,6 +164,35 @@ def _carried(core: Any, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
             rid, item = later, {**r, "id": later, "hash": index[later].hash}
         out.setdefault(rid, item)
     return list(out.values())
+
+
+def _apply_conflicts(core, entries: list[dict]) -> None:
+    """A merge conflict the agent put to the owner with the question tool (the card tells it
+    to): a question naming the conflict (its IC handle or its title) whose answer is one side
+    (ours, theirs, combined) is applied as the owner's own choice, like the terminal's."""
+    from plumb.mergedriver import conflicts
+
+    try:
+        open_ = conflicts.open_conflicts(core)
+    except Exception:  # noqa: BLE001 - logging the owner's answers comes first
+        return
+    for entry in entries:
+        if entry.get("asked") or entry.get("proof") or _free_text(entry):
+            continue
+        question = str(entry["question"]).casefold()
+        named = [c for c in open_ if c.ic.casefold() in question
+                 or (c.title and c.title.casefold() in question)]
+        if len(named) != 1:
+            continue
+        conflict = named[0]
+        try:
+            take = conflicts.normalize_take(conflict, str(entry["answer"]).removesuffix(
+                " version").removeprefix("Keep "))
+            conflicts.apply_choice(core, conflict, take, by="owner",
+                                   quote=str(entry["answer"]))
+        except conflicts.ConflictError:
+            continue
+        open_ = [c for c in open_ if c is not conflict]
 
 
 def _free_text(entry: dict[str, Any]) -> bool:
