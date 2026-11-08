@@ -581,3 +581,22 @@ def test_every_test_of_a_retired_example_is_warned_not_only_the_last(
     open_core(setup).add_link("SR-002", "supersedes", Target(record="SR-001"))
     assert links.live_examples(open_core(setup), "SR-001", "SR-002") == [
         ("EX-1", "tests/test_a.py"), ("EX-1", "tests/test_b.py")]
+
+
+def test_record_end_pinned_uncommitted_is_found_after_it_is_committed(
+        setup: Path, write_record) -> None:
+    """A link to a record pinned on its uncommitted version still finds that version later
+    (DEC-133#1: "the earlier version of the end could not be found in git")."""
+    from tests.conftest import git
+
+    git(setup, "add", "-A")
+    git(setup, "commit", "-q", "-m", "base")
+    write_record(setup, INT.replace('grounded"', 'grounded, always"'))   # uncommitted edit
+    link = open_core(setup).add_link("SR-001", "derives_from", Target(record="INT-001"))
+    write_record(setup, INT.replace('grounded"', 'grounded, never"'))
+    git(setup, "add", "-A")
+    git(setup, "commit", "-q", "-m", "later")
+    core = open_core(setup)
+    pinned = core.index()["SR-001"].links[0]
+    assert pinned.id == link.id
+    assert links._pinned_text(setup, core.index()["INT-001"], pinned.pin.target) is not None

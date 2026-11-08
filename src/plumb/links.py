@@ -211,7 +211,11 @@ def _keep_pinned_version(core: Core, target: Target, target_hash: str) -> None:
     import os
 
     try:
-        rel = clean_rel_path(target_path(target) or "")
+        path = target_path(target)
+        if not path and target.record:   # a link to a record: its file is the end
+            ended = core.index().get(target.record)
+            path = ended.path if ended is not None else ""
+        rel = clean_rel_path(path or "")
         store = _blob_store(core.root)
         if rel is None or store is None or not _git_text(core.root,
                                                         ["status", "--porcelain", "--", rel]):
@@ -702,7 +706,19 @@ def _pinned_text(root: Path, record: Record, pin_hash: str) -> str | None:
             continue
         if old is not None and old.hash == pin_hash:
             return record_text(old)
-    return None
+    # a pin made on an uncommitted version keeps it as a blob (_keep_pinned_version)
+    store = _blob_store(root)
+    try:
+        import json
+        blob = json.loads(store.read_text(encoding="utf-8")).get(pin_hash) if store else None
+    except (OSError, ValueError):
+        blob = None
+    text = _git_text(root, ["cat-file", "blob", blob]) if blob else None
+    try:
+        old = parse_record(text, record.path) if text is not None else None
+    except Exception:  # noqa: BLE001
+        return None
+    return record_text(old) if old is not None and old.hash == pin_hash else None
 
 
 def _record_texts(root: Path, target: Record | None, link: Link) -> tuple[str, str] | None:
