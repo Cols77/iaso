@@ -47,7 +47,9 @@ Decide:
   the question tool, in one turn. A gap that fails the test is assumed with its recommended
   suggestion. The count alone never turns the questions into a spec session.
 - Write every question as the one decision, with the recommended suggestion first and a
-  one-line consequence for each suggestion.
+  one-line consequence for each suggestion. Use the person's own vocabulary, never the names of
+  internals (hooks, plugins, statuses, hashes, files, modules); each consequence says what the
+  choice changes for the person, in what they would see or be able to do.
 - Set a gap's `diagram` to true only when the question is about which parts talk to which, an
   order of steps, or where something lives. For wording or scope it is false.
 - `answers`: when the message clearly answers a question just put to the person (it picks one
