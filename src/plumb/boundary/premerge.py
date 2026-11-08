@@ -337,6 +337,7 @@ class PremergeReport:
     intent_conflicts: tuple[Mapping[str, Any], ...] = ()  # {ic, record, title, card}
     collisions: tuple[Mapping[str, Any], ...] = ()       # {id, line}
     unstaged: tuple[str, ...] = ()       # .plumb/ paths that differ from the index committed
+    outside: tuple[str, ...] = ()        # .plumb/ edits the merge does not touch: listed only
     unreadable: tuple[Mapping[str, Any], ...] = ()       # {path, line}
     settled: tuple[str, ...] = ()        # R17: conflicts the owner's earlier answer settled
     stale_links: tuple[str, ...] = ()    # SR-166: links the merge leaves stale
@@ -498,6 +499,11 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     else:
         changed = _git(root, "diff", "--cached", "--name-only", "-z", base) or ""
     paths = sorted({p for p in changed.split("\0") if p})
+    # edits in the checkout that are no part of the merge (pin edits of background jobs,
+    # another session's records) are listed, never a hold; only a path the merge changes
+    # and left unstaged holds
+    outside = tuple(p for p in unstaged if p not in paths)
+    unstaged = tuple(p for p in unstaged if p in paths)
     # (commit, message) pairs: an incoming commit's trailers are read through any renumber
     messages: list[tuple[str, str]] = []
     for sha, _ in heads:
@@ -565,8 +571,8 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
                             failing_tests=tuple(failing_tests), proofs=tuple(proofs),
                             verify_lines=tuple(verification_lines(verification)),
                             intent_conflicts=tuple(conflicts), collisions=tuple(collisions),
-                            unstaged=unstaged, unreadable=unreadable, settled=settled,
-                            stale_links=tuple(stale_links), untested_links=tuple(untested_links),
+                            unstaged=unstaged, outside=outside, unreadable=unreadable,
+                            settled=settled, stale_links=tuple(stale_links), untested_links=tuple(untested_links),
                             validate_errors=tuple(validate_errors),
                             contradictions=tuple(contradictions),
                             contradiction_notes=tuple(contradiction_notes),
@@ -914,6 +920,9 @@ def render(report: PremergeReport) -> list[str]:
         out.append(owner_text.PREMERGE_UNSTAGED_HEADER)
         out.extend(_capped([owner_text.PREMERGE_UNSTAGED.format(path=path, finish=finish)
                             for path in report.unstaged]))
+    if report.outside:
+        out.append("edits in the checkout that are not part of this merge (listed, not held):")
+        out.extend(_capped([f"  {path}" for path in report.outside]))
     if report.exit and report.operation == "fast-forward":
         out.append(owner_text.FF_UNDONE.format(merging=report.merging, into=report.into))
     elif report.exit:
