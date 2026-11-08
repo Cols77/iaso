@@ -55,6 +55,18 @@ def _clip(value: str, width: int = 160) -> str:
     return value if len(value) <= width else value[: width - 3].rstrip() + "..."
 
 
+def _clip_pair(theirs: str, ours: str, width: int = 160) -> tuple[str, str]:
+    """Both sides clipped; when the clips read the same, both start at their first difference."""
+    a, b = (" ".join(str(v or "").split()) for v in (theirs, ours))
+    ca, cb = _clip(a, width), _clip(b, width)
+    if ca != cb or a == b:
+        return ca, cb
+    at = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+    start = max(0, at - 20)
+    pre = "..." if start else ""
+    return pre + _clip(a[start:], width - len(pre)), pre + _clip(b[start:], width - len(pre))
+
+
 def _synthetic(record_id: str, title: str, statement: str) -> Any:
     from plumb.contracts import Record
 
@@ -474,8 +486,8 @@ def requested(session_dir: Any) -> list[Mapping[str, Any]]:
 
 
 def question(conflict: EarlyConflict) -> str:
-    return text.EARLY_QUESTION.format(branch=conflict.branch, theirs=_clip(conflict.theirs, 160),
-                                      ours=_clip(conflict.ours, 160))
+    theirs, ours = _clip_pair(conflict.theirs, conflict.ours)
+    return text.EARLY_QUESTION.format(branch=conflict.branch, theirs=theirs, ours=ours)
 
 
 def raise_conflicts(core: Any, conflicts: Sequence[EarlyConflict], *,

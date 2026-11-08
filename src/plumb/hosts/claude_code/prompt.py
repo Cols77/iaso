@@ -76,7 +76,8 @@ def _append_jsonl(path: Path, item: Mapping[str, Any]) -> None:
 # structural and exact: these tags (an unclosed one runs to the end) and this marker line.
 _ENVELOPE = re.compile(
     r"<(task-notification|system-reminder)>.*?(?:</\1>|\Z)"
-    r"|^[ \t]*\[SYSTEM NOTIFICATION - NOT USER INPUT\].*\Z",
+    r"|^[ \t]*\[SYSTEM NOTIFICATION - NOT USER INPUT\].*\Z"
+    r"|^[ \t]*usage limit has reset, continue[ \t]*$",
     re.DOTALL | re.MULTILINE)
 
 

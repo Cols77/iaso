@@ -147,7 +147,7 @@ def entry_for(core: Any, record: Any, statuses: Mapping[str, Any],
     """The judge input of one record."""
     index = core.index()
     return {"id": record.id, "hash": record.hash, "kind": record.kind,
-            "text": _clip(record_text(record)),
+            "text": record_text(record),
             "assumptions": _items(record.fields.get("assumptions")),
             "premise": premise.premise_of(core, record, statuses=statuses,
                                           known=known).as_input(),
