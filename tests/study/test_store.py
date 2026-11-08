@@ -75,6 +75,14 @@ def test_a_study_is_written_new_for_the_loop_step(intent: Path, tmp_path: Path) 
     assert "```mermaid" in held["body"]
 
 
+def test_an_unread_study_can_be_added_again_corrected(intent: Path, tmp_path: Path) -> None:
+    assert _add(intent, tmp_path, "How plumb's background jobs run", "background jobs") == 0
+    [held] = study.studies(intent)
+    assert held["status"] == "new"
+    study.add(intent, held["slug"], "corrected body")
+    assert "corrected body" in study.get(intent, held["slug"])["body"]
+
+
 def test_sr292_ex1_i_know_this_stops_studies_on_the_topic(intent: Path, tmp_path: Path,
                                                          capsys: pytest.CaptureFixture) -> None:
     """SR-292 EX-1: after 'I know this' on a judge cascade study, nothing more on it."""
