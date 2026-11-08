@@ -521,6 +521,7 @@ def end_texts(root: Path, link: Link) -> tuple[str, str] | None:
     return None
 
 
+DISCARD_RETRIES = 2  # reruns of a discarded run before the link is refused
 REPIN_BUDGET_S = 120.0  # an explicit repin is not a hook: the turn budget would cut it short
 
 
@@ -530,7 +531,14 @@ def default_runner(core: Core) -> Callable[[list[str]], tuple[bool, str]]:
     def run(paths: list[str]) -> tuple[bool, str]:
         from plumb.verify import open_verify
 
-        report = open_verify(core).run(changed=paths, budget_s=REPIN_BUDGET_S)
+        lane = open_verify(core)
+        report = lane.run(changed=paths, budget_s=REPIN_BUDGET_S)
+        for _ in range(DISCARD_RETRIES):
+            # a run discarded because its inputs moved during it gives no evidence either
+            # way: run it again on the settled inputs before saying the tests do not pass
+            if not report.discarded or report.failed or report.timed_out:
+                break
+            report = lane.run(changed=paths, budget_s=REPIN_BUDGET_S)
         if report.run_id is None:
             # SR-166: an untested end is judged on meaning alone; the judge below still gates
             return True, "no test covers " + ", ".join(paths) + ": judged on meaning only"

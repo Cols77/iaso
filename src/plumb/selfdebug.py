@@ -67,7 +67,9 @@ def applies(core: Any) -> str | None:
 
 def _git(cwd: Path, *args: str, check: bool = True) -> str:
     done = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True,
-                          encoding="utf-8", check=check)
+                          encoding="utf-8")
+    if check and done.returncode:
+        raise RuntimeError(f"git {args[0]} failed: {(done.stderr or done.stdout).strip()}")
     return done.stdout
 
 
@@ -439,6 +441,8 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                         debug._update(root, [case["id"]], stage="tests")
                         state, why = _verify(core, wt_core, wt, test, runner, judge, baseline,
                                              session, case)
+                    if not state:       # a refused commit fails the round with its cause
+                        _commit(wt, wt_core, case)
                 except Exception as exc:  # noqa: BLE001 - a round that crashes is a failed round
                     state, why = "fail", f"{type(exc).__name__}: {exc}"
                 if state == "owner":
@@ -449,7 +453,6 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                     line = waiting_line(root, "self-debug", why) or ""
                     return Outcome("held", branch, why, line, tried)
                 if not state:
-                    _commit(wt, wt_core, case)
                     debug._update(root, [case["id"]], branch=branch)   # DEC-317: ready to land
                     debug.resolve(root, [case["id"]])
                     return Outcome("fixed", branch, f"fixed on {branch}", rounds=tried)

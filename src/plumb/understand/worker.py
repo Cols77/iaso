@@ -447,6 +447,7 @@ class _Pass:
         ``guard`` (a Lock the calling thread holds) it is let go only while the model is out."""
         cascade = getattr(module, "cascade", None)
         if cascade is not None:             # SR-182: the kind chooses who answers
+            scale = dispatch.budget_scale.set(budget_scale_for(self.root, self.session))
             try:
                 done = cascade(self.core, job, system=agents.load(job.kind),
                                schema=module.schema, **({"guard": guard} if guard else {}))
@@ -456,6 +457,8 @@ class _Pass:
                 return "err", exc.step, exc.message, "", ""
             except Exception as exc:  # noqa: BLE001 - any failure of a judge is the job's
                 return "err", "run", f"{type(exc).__name__}: {exc}", "", ""
+            finally:
+                dispatch.budget_scale.reset(scale)
             return "ok", done.answer, done.dispatcher, done.left, done.line or ""
         scale = dispatch.budget_scale.set(budget_scale_for(self.root, self.session))
         try:
