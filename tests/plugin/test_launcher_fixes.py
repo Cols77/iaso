@@ -46,6 +46,23 @@ def _no_python_beside_sh() -> None:
                 pytest.skip(f"this machine has {name} beside sh")
 
 
+def _bare_path(tmp_path: Path) -> str:
+    """sh's tools without any Python or uv: sh's own folder, or links to its other programs."""
+    names = ("uv", "uvx", "python3.12", "python3", "python", "py")
+    tools = Path(tools_dir())
+    if not any((tools / f"{n}{s}").exists() for n in names for s in ("", ".exe")):
+        return str(tools)
+    bare = tmp_path / "bare-tools"
+    bare.mkdir()
+    for tool in tools.iterdir():
+        if tool.name.split(".exe")[0] not in names and not tool.name.startswith("python"):
+            try:
+                (bare / tool.name).symlink_to(tool)
+            except OSError:
+                pytest.skip("this machine has a Python beside sh and cannot link around it")
+    return str(bare)
+
+
 def _bootstrap(env: dict[str, str]) -> subprocess.CompletedProcess[str]:
     assert SH is not None
     return subprocess.run([SH, slashes(LAUNCHER), "--plumb-bootstrap"], env=env,
@@ -80,18 +97,41 @@ def _fake_python(path: Path, log: Path, version_ok: bool = True, flag: str = "")
 @pytest.mark.sr("SR-279")
 def test_bootstrap_without_python_exits_2(tmp_path: Path) -> None:
     """EX-1: no uv and no Python 3.12 or later: exit 2 and the plain sentence."""
-    _no_python_beside_sh()
     log = tmp_path / "python.log"
     fakebin = tmp_path / "fakebin"
     _fake_python(fakebin / "python3", log, version_ok=False)  # a Python 3.11
     home = tmp_path / "home"
-    result = _bootstrap(env_with([fakebin], PLUMB_HOME=str(home)))
+    result = _bootstrap(env_with(PLUMB_HOME=str(home), HOME=str(tmp_path / "nohome"),
+                                 PATH=os.pathsep.join([str(fakebin), _bare_path(tmp_path)])))
     assert result.returncode == 2, result.stderr
     assert "plumb needs Python 3.12" in result.stderr
     assert not (home / "lock").exists()
     assert not (home / "current.json").exists()
     assert not (home / "env" / f"{_env_name()}.tmp").exists()
     assert "venv" not in log.read_text(encoding="utf-8")
+
+
+@pytest.mark.sr("SR-279")
+@pytest.mark.parametrize("where", [".local/bin", ".cargo/bin"])
+def test_bootstrap_finds_uv_off_path(tmp_path: Path, where: str) -> None:
+    """A uv in ~/.local/bin or ~/.cargo/bin is used though it is not on PATH."""
+    log = tmp_path / "uv.log"
+    write_script(tmp_path / "h" / where / "uv", f'echo "uv $*" >> "{slashes(log)}"\nexit 1')
+    result = _bootstrap(env_with(PLUMB_HOME=str(tmp_path / "home"), HOME=str(tmp_path / "h"),
+                                 PATH=_bare_path(tmp_path)))
+    assert result.returncode == 1, result.stderr
+    assert "uv venv" in log.read_text(encoding="utf-8")
+
+
+@pytest.mark.sr("SR-279")
+def test_venv_failure_says_what_to_install(tmp_path: Path) -> None:
+    """A Python without the venv module: the plain sentence naming uv and python3-venv."""
+    fakebin = tmp_path / "fakebin"
+    write_script(fakebin / "python3", 'if [ "$1" = -c ]; then exit 0; fi\nexit 1')
+    result = _bootstrap(env_with(PLUMB_HOME=str(tmp_path / "home"), HOME=str(tmp_path / "nohome"),
+                                 PATH=os.pathsep.join([str(fakebin), _bare_path(tmp_path)])))
+    assert result.returncode == 1, result.stderr
+    assert "python3-venv" in result.stderr and "uv" in result.stderr
 
 
 @pytest.mark.sr("SR-279")
