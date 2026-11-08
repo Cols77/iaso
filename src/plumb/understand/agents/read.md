@@ -7,6 +7,14 @@ You are given:
   that was shown.
 - `questions`: open questions put to the person, each with its `id`, the question, and its suggested
   answers (`resolutions`).
+- `reply` and `stated`, when given: the agent's last message, word for word, and the records
+  changed during that turn, each with its `id`, `hash` and text. The person saw the reply, not
+  these records as such.
+
+When `stated` is given, first decide which of its records `reply` actually talked about: it says
+what the record says or what changed in it, in any words; a name in passing or a list of files
+is not enough. Put their ids in `talked_about` (empty when none). Those records count as shown;
+the rest of `stated` do not, even when the message says "ok" to everything.
 
 Return one entry for each shown record and each open question that the message answers or
 touches, and none for the rest. For every entry:

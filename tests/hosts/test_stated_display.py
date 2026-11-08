@@ -68,6 +68,22 @@ def test_unseen_stop_marks_nothing_shown(project: Path, monkeypatch, capsys) -> 
     assert read.shown_items(open_core(project), _last_prompt(project)["at"]) == []
 
 
+@pytest.mark.sr("SR-214")
+@pytest.mark.parametrize(("flags", "seen"), [([], True), (["--unseen"], False)])
+def test_only_a_stop_the_owner_saw_lets_the_reader_read_its_reply(
+        project: Path, monkeypatch, capsys, flags: list[str], seen: bool) -> None:
+    """The stop never says what the reply talked about; it says whether the owner saw it, and
+    the reader takes it from there. A reply the host could not show is never read."""
+    _hook(monkeypatch, capsys, ["prompt", "--host", "hermes", "--format", "json"],
+          {"session_id": "h2", "text": "change add", "cwd": str(project)})
+    _edit_record(project)
+    _hook(monkeypatch, capsys, ["stop", "--host", "hermes", "--format", "json", *flags],
+          {"session_id": "h2", "stop_active": True, "cwd": str(project)})
+    stated = _stated(project)
+    assert [(r["id"], r["shown"]) for r in stated["records"]] == [("SR-001", False)]
+    assert bool(stated.get("reply_seen")) is seen
+
+
 def test_fallback_block_tells_the_agent_to_show_the_summary() -> None:
     block = instruction_block(["plumb"], "codex", hooks=True)
     assert "Put the summary `turn end`" in block and "only what the owner saw" in block
