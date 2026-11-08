@@ -152,6 +152,27 @@ def get(root: Path, slug: str) -> dict[str, Any]:
     return found
 
 
+def adopt(root: Path, slug: str) -> bool:
+    """A study idea filed in main's checkout (the main guard keeps a loop's records in a
+    worktree) is copied into ``root``'s own studies when ``root`` is a worktree without it.
+    True when ``root`` holds the study afterwards."""
+    if not isinstance(slug, str) or not _SLUG.fullmatch(slug):
+        return False
+    if (folder(root) / f"{slug}.md").is_file():
+        return True
+    from plumb.awareness import gitfiles
+
+    common = gitfiles.common_dir(Path(root))
+    if common is None or common.name != ".git":
+        return False
+    main = common.parent
+    theirs = folder(main) / f"{slug}.md"
+    if main.resolve() == Path(root).resolve() or not theirs.is_file() or _parse(theirs) is None:
+        return False
+    _write(folder(root) / f"{slug}.md", theirs.read_text(encoding="utf-8"))
+    return True
+
+
 def slug_of(root: Path, title: str) -> str:
     base = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:60].strip("-") or "study"
     slug, n = base, 2
