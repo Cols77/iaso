@@ -427,6 +427,8 @@ def _full_run_line(run: Mapping[str, Any], verification: Mapping[str, Any]) -> s
         if failed:
             line += f" ({len(failed)} failed: {', '.join(failed[:3])}" + (
                 " ...)" if len(failed) > 3 else ")")
+        if run.get("aborted"):
+            line += f" - {run['aborted']}"
         return line + "; never repeated in this check"
     if run.get("waived"):
         return f"full run: waived by the owner for this exact change ({reasons})"

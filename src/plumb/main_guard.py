@@ -74,6 +74,12 @@ def _counts(top: Path, base: Path, arg: str) -> bool:
                           capture_output=True, timeout=5, check=False).returncode != 0
 
 
+def _records_untracked(top: Path) -> bool:
+    """Nothing under .plumb/ is committed: a worktree would not hold the records, so plumb's
+    record writes stay in main's checkout (report-17faa007)."""
+    return not (_git(top, "ls-files", "--", ".plumb") or "").strip()
+
+
 def _merging(top: Path) -> bool:
     out = (_git(top, "rev-parse", "--git-path", "MERGE_HEAD") or "").strip()
     return bool(out) and (top / out).exists()
@@ -117,6 +123,8 @@ def _bash_refuses(top: Path, base: Path, words: list[str]) -> bool:
         return False
     args = plumb_args(words)
     if args is not None:
+        if "--help" in args or "-h" in args or _records_untracked(top):   # help writes nothing
+            return False
         sub = next((a for a in args if not a.startswith("-")), "")
         return sub in PLUMB_WRITES or (
             sub == "intent" and any(a == "--quote" or a.startswith("--quote=") for a in args))
@@ -185,7 +193,10 @@ def refusal(root: Path | str, tool: str, tool_input: dict[str, Any],
             while not near.exists() and near != near.parent:        # not where the session sits
                 near = near.parent
             top = main_checkout(near, root)
-            return REASON if top is not None and _counts(top, cwd, raw) else ""
+            if top is None or not _counts(top, cwd, raw):
+                return ""
+            records = (cwd / Path(raw).expanduser()).resolve().is_relative_to(top / ".plumb")
+            return "" if records and _records_untracked(top) else REASON
     except Exception:  # noqa: BLE001 - a hook never blocks on its own failure
         pass
     return ""

@@ -226,6 +226,8 @@ def full_run(core: Any, verify: Any, *, pending: bool, reasons: list[str], unver
     out.update({"ran": True, "run_id": getattr(result, "run_id", None),
                 "verdict": verdict_of(result, core),
                 "failed": live_failures(list(getattr(result, "failed", None) or []), core)[:50]})
+    if out["verdict"] == "aborted":
+        out["aborted"] = str(getattr(result, "aborted", None) or "collection errors")
     return out
 
 
