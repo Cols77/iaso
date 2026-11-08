@@ -18,17 +18,30 @@ from plumb.normalize import canonical_json, sha256_bytes, sha256_text
 
 def test_interpreter(root: Path | str, configured: str = "") -> str:
     """The interpreter that runs the repository's tests: ``verify.python`` when set, else the
-    repository's ``.venv`` when it exists, else the one plumb runs in. Under the plugin that
+    repository's ``.venv`` (or the main checkout's, in a linked worktree) when it exists, else the one plumb runs in. Under the plugin that
     last one is plumb's private environment, which has no pytest and none of the project's
     test dependencies, so a project with a ``.venv`` is run there."""
     if configured:
         local = Path(root) / configured
         return str(local) if not Path(configured).is_absolute() and local.exists() else configured
-    for rel in ("Scripts/python.exe", "bin/python"):
-        venv = Path(root) / ".venv" / rel
-        if venv.exists():
-            return str(venv)
+    for base in (Path(root), _main_checkout(root)):
+        for rel in ("Scripts/python.exe", "bin/python"):
+            venv = base / ".venv" / rel if base else None
+            if venv and venv.exists():
+                return str(venv)
     return sys.executable
+
+
+def _main_checkout(root: Path | str) -> Path | None:
+    """The main checkout of a linked worktree (parent of the git common dir), else None."""
+    import subprocess
+
+    try:
+        out = subprocess.run(["git", "-C", str(root), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                             capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return Path(out).parent if out else None
 
 
 def python_version() -> str:

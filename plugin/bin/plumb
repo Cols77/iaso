@@ -89,11 +89,14 @@ run_py() {  # the chosen Python ($base, with $pyflag for the Windows launcher py
 }
 
 probe() {  # base/pyflag = what builds the environment: uv, else a Python 3.12 or later
-  if command -v uv >/dev/null 2>&1; then
-    base=uv
-    pyflag=
-    return 0
-  fi
+  # uv's own installer puts it in ~/.local/bin (or ~/.cargo/bin), often not on a hook's PATH
+  for candidate in uv "${HOME:-/nonexistent}/.local/bin/uv" "${HOME:-/nonexistent}/.cargo/bin/uv"; do
+    if command -v "$candidate" >/dev/null 2>&1; then
+      base=$candidate
+      pyflag=
+      return 0
+    fi
+  done
   # python.org's Windows install has python.exe and py.exe, no python3.12: every name is
   # tried, each one checked for its version (a Windows Store stub or an old Python fails it)
   for candidate in python3.12 python3 python py:-3.12 py:-3; do
@@ -114,12 +117,16 @@ build() {  # $1: the folder to build the environment in; returns the failing ste
     echo "plumb needs Python 3.12 on this machine; say 'install what plumb needs' and I will set it up" >&2
     return 2
   fi
-  if [ "$base" = uv ]; then
-    uv venv --quiet --relocatable --python 3.12 "$1" >&2 || return $?
-    uv pip install --quiet --python "$(venv_python "$1")" "$plugin_root/vendor/$wheel" >&2
+  if [ -z "$pyflag" ] && [ "${base##*/}" = uv ]; then
+    "$base" venv --quiet --relocatable --python 3.12 "$1" >&2 || return $?
+    "$base" pip install --quiet --python "$(venv_python "$1")" "$plugin_root/vendor/$wheel" >&2
     return $?
   fi
-  run_py -m venv "$1" >&2 || return $?
+  run_py -m venv "$1" >&2 || {
+    code=$?
+    echo "plumb could not create its environment: install uv (https://docs.astral.sh/uv/) or python3-venv" >&2
+    return $code
+  }
   "$(venv_python "$1")" -m pip install --quiet "$plugin_root/vendor/$wheel" >&2
 }
 
