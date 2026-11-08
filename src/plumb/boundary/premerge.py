@@ -138,7 +138,6 @@ def commit_hook_text(interpreter: str) -> str:
             'd=$(git rev-parse --absolute-git-dir 2>/dev/null) || exit 0\n'
             '[ -f "$d/MERGE_HEAD" ] || [ -f "$d/CHERRY_PICK_HEAD" ] || [ -f "$d/REVERT_HEAD" ] '
             '|| [ -d "$d/rebase-merge" ] || [ -d "$d/rebase-apply" ] || exit 0\n'
-            f'[ "$(git config --bool {HOLD_KEY})" = false ] && exit 0\n'
             "if env | grep -q '^GITHEAD_' && grep -qs '" + HOOK_MARKER + "' "
             f'"$(git rev-parse --git-path hooks/{HOOK})"; then exit 0; fi\n'
             + launcher.git_hook_line(interpreter, COMMIT_HOOK,
@@ -932,8 +931,25 @@ def commit_hook_skips(root: Path) -> bool:
     if git_operation(Path(root)) is None:
         return True
     if (_git(Path(root), "config", "--bool", HOLD_KEY) or "").strip() == "false":
+        log_hold_bypass(Path(root))
         return True
     return under_git_merge() and hook_state(Path(root), HOOK) == "plumb"
+
+
+def log_hold_bypass(root: Path) -> None:
+    """The owner's ``-c plumb.mergeHold=false`` lets a held merge be recorded; the bypass is
+    logged (an ``events`` entry ``merge-override``) so it is never silent. Advisory."""
+    from plumb.mergedriver.driver import git_operation
+
+    try:
+        from plumb.api import open_core
+
+        head = (_git(root, "rev-parse", "-q", "--verify", "MERGE_HEAD") or "").strip()
+        open_core(root).log_append("events", "merge-override", {
+            "operation": git_operation(root), "merging": head,
+            "into": (_git(root, "rev-parse", "HEAD") or "").strip(), "via": HOLD_KEY})
+    except Exception:  # noqa: BLE001 - the owner's bypass is never blocked by logging
+        pass
 
 
 def _apply_settled(core: Any) -> list[str]:
