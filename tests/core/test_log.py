@@ -141,3 +141,15 @@ def test_stale_lock_is_removed(paths: PlumbPaths) -> None:
     os.utime(paths.lock, (old, old))
     log.append(paths, "events", "repin", {})
     assert not paths.lock.exists()
+
+
+def test_lock_of_dead_holder_is_taken_over_at_once(paths: PlumbPaths) -> None:
+    import subprocess
+    import sys
+
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc.wait()
+    paths.cache.mkdir(parents=True, exist_ok=True)
+    paths.lock.write_text(str(proc.pid), encoding="utf-8")  # fresh mtime, holder gone
+    log.append(paths, "events", "repin", {})
+    assert not paths.lock.exists()
