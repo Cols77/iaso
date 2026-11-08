@@ -336,6 +336,20 @@ def test_the_hook_tags_the_answer_and_only_yes_confirms(tmp_path: Path, hook_inp
     assert not proof.owner_confirmed(open_core(root), "SR-001")
 
 
+def test_a_question_with_context_added_after_plumbs_wording_still_confirms(
+        tmp_path: Path, hook_input) -> None:
+    """report-caab7893: the agent added a sentence after the exact question; the owner's yes
+    still answers the pending proof question."""
+    root = make_repo(tmp_path / "main")
+    _sr001(root)
+    _shown(root)
+    asked = proof.ask(open_core(root), "SR-001", "test-session")
+    asked["questions"][0]["question"] += "\n\nContext: the fix landed today."
+    _answer(root, hook_input, asked, proof.YES)
+    assert proof.owner_confirmed(open_core(root), "SR-001")
+    assert proof.pending(root, "test-session") == []
+
+
 def test_an_unrelated_answer_carries_no_proof(tmp_path: Path, hook_input) -> None:
     root = make_repo(tmp_path / "main")
     _sr001(root)
