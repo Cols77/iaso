@@ -92,6 +92,20 @@ def handle(ctx: HookContext) -> HookOutput | None:
                   if q.get("key") not in {o.get("key") for o in own}]
     key_of = judge.question_key
     worded = {w.get("key"): w for w in judge.reworded(core.root, ctx.session_id)}
+    # a question a worktree's judge raised (and the agent's wording of it, made there) is
+    # answered by the owner's answer given where the hook root is another checkout
+    here = {q.get("key") for q in left}
+    home: dict[int, Any] = {}
+    for where, q, ours in judge.unanswered_siblings(core, ctx.session_id):
+        if "reworded" in q:
+            worded.setdefault(q["reworded"].get("key"), q["reworded"])
+        elif q.get("key") not in here:
+            here.add(q.get("key"))
+            left.append(q)
+            home[id(q)] = where
+            if ours:
+                own.append(q)
+    relay: dict[int, Any] = {}
     for entry in entries:
         key = key_of(entry["question"])
         covers = (worded.get(key) or {}).get("covers") or ()
@@ -124,6 +138,8 @@ def handle(ctx: HookContext) -> HookOutput | None:
             # SR-361 EX-3: the answer to a principle reaches the records of all its questions
             group = [*merged, *(q for q in left if found.get("principle")
                                 and q.get("principle") == found.get("principle"))]
+            if id(found) in home:
+                relay[id(entry)] = home[id(found)]
             entry["asked"] = {"job": found.get("job"), "key": found.get("key"),
                               "principle": found.get("principle") or "",
                               "records": _carried(core, list({
@@ -149,7 +165,17 @@ def handle(ctx: HookContext) -> HookOutput | None:
         # question): the hold on the confirmed record opens, no check is rerun
         gate.open(core, ctx.session_id, held.message_digest, "answer",
                   "the owner answered the question it raised")
-    judge.rejudge(core, ctx.session_id, logged)
+    by_entry = dict(zip((id(e) for e in entries), logged))
+    judge.rejudge(core, ctx.session_id, [by_entry[id(e)] for e in entries
+                                         if id(e) in by_entry and id(e) not in relay])
+    # the checkout whose judge asked reads the answer from this one's log (owner's words,
+    # ``log.other_checkouts``) and judges its records again there, where they live
+    for where in {id(w): w for w in relay.values()}.values():
+        try:
+            judge.rejudge(where, ctx.session_id, [by_entry[id(e)] for e in entries
+                                                  if relay.get(id(e)) is where])
+        except Exception:  # noqa: BLE001 - the answer is logged; another checkout never fails it
+            pass
     return None
 
 

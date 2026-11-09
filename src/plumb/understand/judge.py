@@ -527,6 +527,29 @@ def unanswered_anywhere(core: Any) -> list[Mapping[str, Any]]:
     return list(out.values())
 
 
+def unanswered_siblings(core: Any, session: str) -> list[tuple[Any, Mapping[str, Any], bool]]:
+    """``(sibling core, question, its own session's)`` for the judge questions of the
+    repository's other checkouts their log does not answer, and the session's wordings of
+    them there (``reworded``, as ``{"reworded": wording}``): an owner's answer given where the
+    hook root is one checkout (the main one) must reach a question a worktree's judge raised,
+    asked in the agent's words (``plumb question reword`` run in the worktree)."""
+    from plumb import log
+    from plumb.api import open_core
+
+    out: list[tuple[Any, Mapping[str, Any], bool]] = []
+    for root in log.sibling_roots(core.paths):
+        if not list((Path(root) / ".plumb" / "session").glob(f"*/{QUESTIONS_FILE}")):
+            continue
+        try:
+            other = open_core(root)
+            mine = {q.get("key") for q in unanswered(other, session)}
+            out += [(other, q, q.get("key") in mine) for q in unanswered_anywhere(other)]
+            out += [(other, {"reworded": w}, True) for w in reworded(root, session)]
+        except Exception:  # noqa: BLE001 - a broken checkout never loses the owner's answer
+            continue
+    return out
+
+
 def open_anywhere(core: Any) -> list[Mapping[str, Any]]:
     """The open questions of every session folder, once per key: what awaits the owner."""
     out: dict[Any, Mapping[str, Any]] = {}
