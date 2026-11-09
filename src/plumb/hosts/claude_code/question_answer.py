@@ -98,10 +98,16 @@ def handle(ctx: HookContext) -> HookOutput | None:
         found = next((q for q in left if q.get("key") == key), None) or next(
             (q for q in left if q.get("key") in covers), None)  # SR-362: the agent's wording
         mine = [q for q in left if q in own]
-        if found is None and len(mine) == 1 and key_of(entry["answer"]) in {
-                key_of(o.get("label")) for o in mine[0].get("options") or ()
-                if isinstance(o, dict)}:     # the one open question reworded: its option picked
-            found = mine[0]
+        if found is None:    # a reworded question: the one open question offering the option
+            picked = key_of(entry["answer"])
+            offering = [q for q in mine if picked in {
+                key_of(o.get("label")) for o in q.get("options") or () if isinstance(o, dict)}]
+            if len(offering) == 1:
+                found = offering[0]
+            elif offering or mine:
+                # the agent's wording is close to one open question's and to no other's, or
+                # several offer the option: the nearest in words is the one answered
+                found = _nearest(entry["question"], offering or mine)
         if found is not None and entry["answer"] == owner_text.STUDY_FIRST:
             from plumb import study
 
@@ -144,6 +150,24 @@ def handle(ctx: HookContext) -> HookOutput | None:
         gate.open(core, ctx.session_id, held.message_digest, "answer",
                   "the owner answered the question it raised")
     judge.rejudge(core, ctx.session_id, logged)
+    return None
+
+
+def _nearest(asked: str, candidates: list[dict]) -> dict | None:
+    """The one candidate whose question shares most words with ``asked`` (at least half of the
+    smaller wording, and strictly more than any other); None when none stands out."""
+    from plumb.understand import judge
+
+    want = judge._tokens(judge.question_key(asked))
+    scored = []
+    for q in candidates:
+        words = judge._tokens(judge.question_key(str(q.get("question") or "")))
+        shared = len(want & words)
+        if want and words and shared * 2 >= min(len(want), len(words)):
+            scored.append((shared / len(want | words), q))
+    scored.sort(key=lambda s: -s[0])
+    if scored and (len(scored) == 1 or scored[0][0] > scored[1][0]):
+        return scored[0][1]
     return None
 
 
