@@ -277,6 +277,8 @@ class _Pass:
             new = {"v": 1, "consecutive": int(data.get("consecutive") or 0) + 1,
                    "last": {"job": job.id, "kind": job.kind,
                             "step": result.error.step if result.error else "",
+                            # what went wrong: without it the case names a step and no cause
+                            "message": result.error.message if result.error else "",
                             "at": jobs.now()}}
         files.write_json_atomic(path, new)
         if new["consecutive"] == 3:  # SR-325 EX-5: the third failure in a row is one case

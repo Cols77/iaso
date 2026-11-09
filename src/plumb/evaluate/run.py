@@ -18,6 +18,7 @@ from plumb.evaluate import ask_server
 from plumb.evaluate import issues as issues_mod
 from plumb.evaluate import score as score_mod
 from plumb.hosts.claude_code import ask_gate
+from plumb.paths import claude_command
 
 # DEC-308: the owner chose no limits by default; each limit is set only when named (None: none)
 NO_LIMITS = {"exchanges": None, "turns": None, "minutes": None}
@@ -184,7 +185,7 @@ def _new_run_dir(parent: Path, name: str) -> Path:
 def run_task(root: Path, task: Any, *, model: str, owner: Any, runs_dir: Path | None = None,
              claude=claude_turn, now=time.monotonic, binary: str | None = None,
              limits: dict[str, int | None] | None = None) -> RunResult:
-    binary = binary or shutil.which("claude")
+    binary = binary or claude_command()
     if binary is None:   # raised before any folder is made (SR-344 EX-3)
         raise RuntimeError("the claude command was not found on this machine")
     limits = {**NO_LIMITS, **(limits or {})}

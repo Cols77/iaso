@@ -19,11 +19,12 @@ import sys
 import time
 import uuid
 from collections.abc import Mapping
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from plumb.cliutil import EXIT_FINDINGS, EXIT_USAGE, add_common, emit, resolve_root
+from plumb.paths import claude_command
 
 LIVE_S = 600          # without `claude agents`: a session folder written within this is live
 GOAL_CHARS = 100
@@ -250,7 +251,7 @@ def listing(root: Path, *, agents: Mapping[str, Any] | None = None,
     """Every loop of the project, live first (newest first), then idle; reads only."""
     if agents is None:
         agents = claude_sessions()      # looked up at call time: tests replace it
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     from plumb import debug
     from plumb.evaluate import loop as evaluate
 
@@ -558,7 +559,7 @@ def reopen(root: Path, *, words: str = "", loop: str = "", asker: str | None = N
     cwd, make, undo = _checkout_for(root, row)
     # the full path: a single-instance terminal (Ptyxis, GNOME Terminal) gives a new window the
     # desktop's PATH, not this shell's, so a bare "claude" is often not found there
-    command = [shutil.which("claude") or "claude", "--session-id", new, "-n", f"plumb: {row['goal'][:40]}",
+    command = [claude_command() or "claude", "--session-id", new, "-n", f"plumb: {row['goal'][:40]}",
                brief(row, data, new)]
     main = next(w.path for w in checkouts(root) if w.main) if make else root
 
@@ -574,7 +575,7 @@ def reopen(root: Path, *, words: str = "", loop: str = "", asker: str | None = N
         opened = False
     if opened:
         marker = Path(row["root"]) / ".plumb" / "session" / row["session"] / PENDING
-        marker.write_text(json.dumps({"at": datetime.now(timezone.utc).isoformat()}), "utf-8")
+        marker.write_text(json.dumps({"at": datetime.now(UTC).isoformat()}), "utf-8")
         return {"opened": True, "command": command, "line": f"opened a new session for {row['goal']}"}
     by_hand = [_quote(["git", *s]) for s in make] + [_quote(["cd", str(cwd)]), _quote(command)]
     return {"opened": False, "command": command,
@@ -650,7 +651,7 @@ def take_inbox(root: Path, session: str) -> list[dict[str, Any]]:
     except OSError:
         return []
     got = _lines(taking)
-    at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    at = datetime.now(UTC).isoformat(timespec="seconds")
     with (folder / DELIVERED).open("a", encoding="utf-8") as handle:
         for item in got:
             handle.write(json.dumps({**item, "delivered_at": at}, ensure_ascii=False) + "\n")
@@ -712,7 +713,7 @@ def send(root: Path, *, words: str, text: str, sender: str | None = None,
                           Path(row["root"])) or root
     append_inbox(target, row["session"], {
         "id": uuid.uuid4().hex, "loop": row["id"], "text": text,
-        "sent_at": datetime.now(timezone.utc).isoformat(timespec="microseconds"),
+        "sent_at": datetime.now(UTC).isoformat(timespec="microseconds"),
         "via": "agent" if sender else "pane", "from": sender or "pane"})
     return {"sent": True, "line": f"sent to the session working on {row['goal']}"}
 

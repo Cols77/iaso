@@ -18,6 +18,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from plumb.contracts import DispatchError, Job
+from plumb.paths import claude_command
 from plumb.understand import agents
 from plumb.understand import schema as schema_check
 
@@ -38,7 +39,7 @@ class ClaudeCodeDispatcher:
         self._env = dict(os.environ if env is None else env)
 
     def _binary(self) -> str | None:
-        return shutil.which("claude", path=self._env.get("PATH", ""))
+        return claude_command(self._env.get("PATH", ""))
 
     def available(self) -> str | None:
         if self._binary() is None:

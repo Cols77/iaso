@@ -10,8 +10,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from core.stale_asked import asked
+
 from plumb import debug, stale
 from plumb.api import open_core
 from plumb.contracts import Job, JobError, JobResult, Target
@@ -127,6 +127,23 @@ def test_ex5_the_third_failure_in_a_row_is_one_case(repo: Path) -> None:
     (row,) = debug.open_cases(repo)
     assert row["kind"] == "job-failed" and row["target"] == "read-0123"
     assert "dispatch" in row["log"]
+
+
+def test_ex5_the_case_of_a_failed_job_says_what_went_wrong(repo: Path, monkeypatch) -> None:
+    """A judge job whose inputs raise: the case names the error, not only the step, since the
+    fixer gets the case's log and not the session's result files."""
+    from plumb.understand import judge
+
+    def broken(core: object, job: Job) -> None:
+        raise ValueError("record SR-9 is unreadable")
+
+    monkeypatch.setattr(judge, "recompute", broken)
+    run = worker._Pass(open_core(repo), "s1", "tok")
+    for n in range(3):
+        run.process(Job(id=f"judge-{n}", kind="judge", session="s1"))
+    (row,) = debug.open_cases(repo)
+    assert json.loads(row["log"])["step"] == "inputs"
+    assert json.loads(row["log"])["message"] == "ValueError: record SR-9 is unreadable"
 
 
 def test_ex1_one_cause_seen_by_two_processes_is_one_case(repo: Path) -> None:
