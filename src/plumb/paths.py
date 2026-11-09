@@ -2,7 +2,26 @@
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
+
+# where the installers put the claude command: npm's global prefix, the native installer,
+# Homebrew, a system-wide npm
+CLAUDE_DIRS = ("~/.npm-global/bin", "~/.local/bin", "~/.claude/local", "/usr/local/bin",
+               "/opt/homebrew/bin")
+
+
+def claude_command(path: str | None = None) -> str | None:
+    """The claude command: on PATH, else where its installers put it. A hook or a worker
+    inherits the PATH of its Claude session, and a session opened in a new terminal window
+    (Ptyxis, GNOME Terminal) carries the desktop's PATH, without the shell's npm prefix, so a
+    bare lookup finds nothing there while the session itself runs from ~/.npm-global/bin."""
+    found = shutil.which("claude", path=path)
+    for folder in CLAUDE_DIRS:
+        if found:
+            break
+        found = shutil.which("claude", path=str(Path(folder).expanduser()))
+    return found
 
 
 def holds_records(candidate: Path) -> bool:

@@ -193,11 +193,10 @@ class FixerDispatcher:
 
     def __call__(self, *, round: int, worktree: Path, model: str, previous: list[str],
                  **given: Any) -> dict[str, Any]:
-        import shutil
-
+        from plumb.paths import claude_command
         from plumb.understand.dispatch.claude_code import ClaudeCodeDispatcher
 
-        binary = shutil.which("claude")
+        binary = claude_command()
         if binary is None:
             raise RuntimeError("the claude command was not found on this machine")
         user = json.dumps({"round": round, **given, "earlier_rounds": previous},

@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from plumb.evaluate import run as runmod
+from plumb.paths import claude_command
 
 VERDICTS = ("verified", "not verified", "could not check")
 TREE_NOT_HELD = "the evaluator changed the built tree"   # DEC-471
@@ -105,7 +106,7 @@ def evaluate(root: Path, name: str, subject: str, *, model: str = "sonnet", minu
     stamp = time.strftime("%Y%m%dT%H%M%S")
     run_dir = runmod._new_run_dir(runs_dir or root / ".plumb" / "eval" / "runs",
                                   f"{stamp}-proof-{name}")
-    binary = binary or shutil.which("claude")
+    binary = binary or claude_command()
     if binary is None:
         verdict, summary = "could not check", "the claude command was not found on this machine"
         return _keep(run_dir, None, name, verdict, summary, "")

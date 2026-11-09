@@ -3,8 +3,9 @@
 
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
+
+from plumb.paths import claude_command
 
 
 def _proof(command: str, argv: list[str]) -> int:
@@ -107,7 +108,7 @@ def run(command: str, argv: list[str]) -> int:
               "question tool, then pass --max-exchanges N --max-turns N --max-minutes N "
               "(any of them) or --no-limits")
         return 2
-    binary = shutil.which("claude")
+    binary = claude_command()
     if binary is None:
         print("plumb: evaluate: the claude command was not found on this machine")
         return 1

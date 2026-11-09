@@ -10,8 +10,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from core.stale_asked import asked
+
 from plumb import debug, stale
 from plumb.api import open_core
 from plumb.contracts import Job, JobError, JobResult, Target
