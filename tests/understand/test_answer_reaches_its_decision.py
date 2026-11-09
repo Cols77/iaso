@@ -35,8 +35,12 @@ def test_the_answer_to_a_decisions_question_is_in_its_premise(
     assert [a["digest"] for a in shown] == [digest]
 
 
-def test_an_answer_to_another_question_is_not(world: Path, write_record: Any) -> None:
+def test_an_answer_in_the_same_session_to_another_question_is_in_the_premise(
+        world: Path, write_record: Any) -> None:
+    """Owner, 2026-11-09: any answer given in the session the record was spoken in counts, so a
+    loop that follows into a worktree never asks again what was already answered."""
     write_record(world, decision_text(1, "Which cache?", CHOSEN, intent=1))
-    _answer(world)
+    digest = _answer(world)
     core = open_core(world)
-    assert premise.premise_of(core, core.index()["DEC-001"]).answers == ()
+    shown = premise.premise_of(core, core.index()["DEC-001"]).answers
+    assert [a["digest"] for a in shown] == [digest]
