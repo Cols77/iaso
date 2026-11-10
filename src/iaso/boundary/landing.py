@@ -12,6 +12,8 @@ and ask the owner about until the owner confirmed them."""
 
 from __future__ import annotations
 
+from iaso.paths import state_dir
+
 import json
 import os
 import re
@@ -39,7 +41,7 @@ def _git(root: Path, *args: str) -> str:
 
 
 def marker(root: Path, head: str) -> Path:
-    return Path(root) / ".iaso" / "cache" / "landed" / f"{head}.json"
+    return state_dir(Path(root)) / "cache" / "landed" / f"{head}.json"
 
 
 TIDY_SUBJECT = "iaso: tidy after the landing of {head}"
@@ -62,7 +64,7 @@ def restore_owner_words(root: Path, before: str, head: str) -> list[str]:
     is written back from ``before`` as the untracked file it now is. Returns their paths."""
     from iaso.log import OWNER_WORDS_KINDS
 
-    folders = [f".iaso/log/{kind}/" for kind in sorted(OWNER_WORDS_KINDS)]
+    folders = [f"{state_dir(root).name}/log/{kind}/" for kind in sorted(OWNER_WORDS_KINDS)]
     gone = _git(root, "diff", "--name-only", "--diff-filter=D", "-z", before, head,
                 "--", *folders).split("\0")
     restored: list[str] = []
@@ -181,14 +183,53 @@ def inflight_paths(root: Path) -> set[str]:
 
 def inflight_ids(paths: Iterable[str]) -> set[str]:
     """The record ids whose files ``paths`` (``inflight_paths``) name: records not landed."""
-    return {Path(p).stem for p in paths if p.startswith(".iaso/") and _ID.match(Path(p).stem)}
+    return {Path(p).stem for p in paths
+            if p.startswith(".iaso/") and _ID.match(Path(p).stem)}
 
 
 def _landed_decisions(core: Any, before: str, head: str) -> list[Any]:
     changed = set(_git(core.root, "diff", "--name-only", before, head, "--",
-                       ".iaso").split("\n"))
+                       core.paths.iaso.name).split("\n"))
     return [r for r in core.index().values()
             if r.kind == "decision" and r.path in changed and r.fields.get("tidy")]
+
+
+def _in_use(path: Path) -> bool:
+    """A running process works inside ``path`` (an evaluator's agent or its checks)."""
+    for proc in Path("/proc").glob("[0-9]*/cwd"):   # shortcut: Linux only; elsewhere none seen
+        try:
+            here = proc.resolve()
+        except OSError:
+            continue
+        if here == path or path in here.parents:
+            return True
+    return False
+
+
+def sweep_eval_scratch(root: Path, older_than_s: float = 86400, *,
+                       now: float | None = None) -> list[str]:
+    """Report report-0ab44aff, SR-301: the evaluator's leftover ``iaso-eval-*`` folders in the
+    temp folder, untouched for a day, are removed unless one holds a worktree of this repository
+    or a running process works in it; the paths removed."""
+    import tempfile
+
+    cutoff = (time.time() if now is None else now) - older_than_s
+    held = worktrees(root)
+    gone: list[str] = []
+    for path in sorted(Path(tempfile.gettempdir()).glob("iaso-eval-*")):
+        try:
+            if not path.is_dir() or path.is_symlink() or path.stat().st_mtime >= cutoff:
+                continue
+            path = path.resolve()
+            if any(w == path or path in w.parents or w in path.parents for w in held):
+                continue
+            if _in_use(path):
+                continue
+            shutil.rmtree(path)
+            gone.append(str(path))
+        except OSError:
+            continue   # not ours to remove: left alone
+    return gone
 
 
 def tidy(core: Any, before: str, head: str) -> tuple[list[str], list[str], list[dict]]:
@@ -406,7 +447,7 @@ def _commit(root: Path, removed: list[str], archived: list[str], head: str) -> N
     owner's other staged work stays staged."""
     from iaso import log
 
-    spec = root / ".iaso" / "cache" / f"landing-{head[:12]}.paths"
+    spec = state_dir(root) / "cache" / f"landing-{head[:12]}.paths"
     spec.parent.mkdir(parents=True, exist_ok=True)
     message = tidy_subject(head) + chr(10) * 2 + "SR: SR-296"
     paths = log.committable(root, [*removed, *archived])  # the log code picks its own paths
@@ -512,7 +553,7 @@ def idle_debug_copies(root: Path) -> tuple[list[tuple[Path, str, int]], list[str
     from iaso import debug, log, selfdebug
 
     root = Path(root).resolve()
-    wt_dir = root / ".iaso" / "wt"
+    wt_dir = state_dir(root) / "wt"
     open_slugs = {selfdebug._slug(c["id"]) for c in debug.open_cases(root)}
     idle: list[tuple[Path, str, int]] = []
     kept: list[str] = []
@@ -567,7 +608,7 @@ def ended_sessions(root: Path, session: str) -> list[str]:
     core = open_core(root)
     own = files.session_dir(root, session).name
     gone: list[str] = []
-    for folder in sorted((Path(root) / ".iaso" / "session").glob("*/ended.json")):
+    for folder in sorted((state_dir(Path(root)) / "session").glob("*/ended.json")):
         folder = folder.parent
         if folder.name == own or judge.unanswered(core, folder.name):
             continue
@@ -631,6 +672,7 @@ def land(root: Path, head: str, before: str, session: str | None = None) -> dict
             _commit(root, removed, [*archived, *shared], head)
 
     idle: list[tuple[str, int]] = []
+    swept: list[str] = []
 
     def do_worktrees() -> None:
         found = finished_worktrees(root, before, head)
@@ -644,6 +686,7 @@ def land(root: Path, head: str, before: str, session: str | None = None) -> dict
     step("proofs", lambda: proofs.extend(post_merge_proofs(open_core(root), before, head)))
     step("fixes", lambda: debug.landed(root, head))  # before the worktrees step drops branches
     step("tidy", do_tidy)
+    step("eval-scratch", lambda: swept.extend(sweep_eval_scratch(root)))
     step("compaction", do_compact)
     step("commit", do_commit)
     step("worktrees", do_worktrees)
@@ -659,6 +702,7 @@ def land(root: Path, head: str, before: str, session: str | None = None) -> dict
              f"({sum(m for _, m in idle)} MB freed)" if idle else "",
              *kept,
              f"removed {len(ended)} ended session folders" if ended else "",
+             f"removed {len(swept)} old evaluator scratch folders" if swept else "",
              f"post-merge proofs to show: {', '.join(proofs)}" if proofs else "",
              f"queued {queued} records for the judge",
              f"{len(cases)} cases went to debugging"]
@@ -686,7 +730,7 @@ def lines(root: Path, workflow: str = "") -> list[tuple[str, str]]:
     (SR-300) with how many were resolved; ``workflow`` names the shipped workflow (SR-385)."""
     from iaso.understand import summary
 
-    folder = Path(root) / ".iaso" / "cache" / "landed"
+    folder = state_dir(Path(root)) / "cache" / "landed"
     out: list[tuple[str, str]] = []
     try:
         latest = max(folder.glob("*.json"), key=lambda p: p.stat().st_mtime)
