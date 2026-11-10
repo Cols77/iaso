@@ -3,7 +3,7 @@ session opened in a new terminal window carries the desktop's PATH)."""
 
 from pathlib import Path
 
-from plumb import paths
+from iaso import paths
 
 
 def _install(folder: Path) -> Path:

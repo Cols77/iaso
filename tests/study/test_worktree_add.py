@@ -1,5 +1,5 @@
 """A study idea filed in main's checkout is added from the worktree that holds the records
-(report-209a51fc): the main guard keeps a loop's records in a worktree, so ``plumb study add``
+(report-209a51fc): the main guard keeps a loop's records in a worktree, so ``iaso study add``
 there finds the idea main holds and keeps the worktree's records with their hashes."""
 
 from __future__ import annotations
@@ -9,8 +9,8 @@ from typing import Any
 
 from conftest import git
 
-from plumb import study
-from plumb.study import cli
+from iaso import study
+from iaso.study import cli
 
 ONLY_IN_WT = """---
 id: SR-940

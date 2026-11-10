@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-from plumb.understand import judge
+from iaso.understand import judge
 
 
 def test_judged_record_text_is_not_clipped(monkeypatch):

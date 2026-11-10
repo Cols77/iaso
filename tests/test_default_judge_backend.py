@@ -9,9 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from plumb import approvals
-from plumb.api import open_core
-from plumb.hosts.claude_code import prompt
+from iaso import approvals
+from iaso.api import open_core
+from iaso.hosts.claude_code import prompt
 
 SR3 = """---
 id: SR-003
@@ -47,7 +47,7 @@ def test_reachable_judge_model_is_not_called_no_judge(
     monkeypatch.setattr(prompt, "understand_lines", lambda ctx, core, digest, text: [])
     script = tmp_path / "answers.json"
     script.write_text("{}", "utf-8")
-    monkeypatch.setenv("PLUMB_FAKE_DISPATCH", str(script))  # the judge model can answer
+    monkeypatch.setenv("IASO_FAKE_DISPATCH", str(script))  # the judge model can answer
     for text in (SR3, SR4, SR9):
         write_record(repo, text)
     approvals.approve(open_core(repo), ["SR-004"])

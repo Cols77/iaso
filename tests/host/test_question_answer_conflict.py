@@ -8,12 +8,12 @@ from pathlib import Path
 import pytest
 from mergedriver.mdhelpers import THEIRS_STATEMENT, conflicted, events, parse
 
-from plumb.api import open_core
-from plumb.hosts.claude_code import question_answer
-from plumb.mergedriver import conflicts
+from iaso.api import open_core
+from iaso.hosts.claude_code import question_answer
+from iaso.mergedriver import conflicts
 
 pytestmark = pytest.mark.sr("SR-212")
-SR = ".plumb/requirements/SR-005.md"
+SR = ".iaso/requirements/SR-005.md"
 
 
 def _ask(repo: Path, hook_input, question: str, answer: str) -> None:

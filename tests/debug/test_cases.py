@@ -1,4 +1,4 @@
-"""SR-325: every plumb failure leaves one debug case the moment it happens; ``plumb debug``
+"""SR-325: every iaso failure leaves one debug case the moment it happens; ``iaso debug``
 lists them beside the stale links, reruns each once and counts them. Models are stubbed."""
 
 from __future__ import annotations
@@ -12,12 +12,12 @@ from types import SimpleNamespace
 import pytest
 from core.stale_asked import asked
 
-from plumb import debug, stale
-from plumb.api import open_core
-from plumb.contracts import Job, JobError, JobResult, Target
-from plumb.hosts.claude_code import hookio
-from plumb.links import NO_MODEL, AfterTests
-from plumb.understand import worker
+from iaso import debug, stale
+from iaso.api import open_core
+from iaso.contracts import Job, JobError, JobResult, Target
+from iaso.hosts.claude_code import hookio
+from iaso.links import NO_MODEL, AfterTests
+from iaso.understand import worker
 
 pytestmark = pytest.mark.sr("SR-325")
 
@@ -52,7 +52,7 @@ def _repin(monkeypatch, step: AfterTests) -> list[str]:
         calls.append(record)
         return step
 
-    monkeypatch.setattr("plumb.links.repin_after_tests", fake)
+    monkeypatch.setattr("iaso.links.repin_after_tests", fake)
     return calls
 
 
@@ -89,10 +89,10 @@ def test_ex2_a_refused_link_is_one_case_naming_it_and_asks_nothing(
 
 def test_ex2_a_judged_meaning_change_goes_to_the_owner_not_to_a_debug_case(
         stale_link: Path, monkeypatch) -> None:
-    """The step handled the link (SR-300 EX-3: one owner question); that is no plumb failure,
-    so no debug case is opened for plumb to fix (case DEC-262#0)."""
-    from plumb.understand import judge as judge_mod
-    from plumb.understand import repin as meaning_check
+    """The step handled the link (SR-300 EX-3: one owner question); that is no iaso failure,
+    so no debug case is opened for iaso to fix (case DEC-262#0)."""
+    from iaso.understand import judge as judge_mod
+    from iaso.understand import repin as meaning_check
 
     class Changed:
         def same_meaning(self, **shown):
@@ -152,7 +152,7 @@ def test_ex5_the_third_failure_in_a_row_is_one_case(repo: Path) -> None:
 def test_ex5_the_case_of_a_failed_job_says_what_went_wrong(repo: Path, monkeypatch) -> None:
     """A judge job whose inputs raise: the case names the error, not only the step, since the
     fixer gets the case's log and not the session's result files."""
-    from plumb.understand import judge
+    from iaso.understand import judge
 
     def broken(core: object, job: Job) -> None:
         raise ValueError("record SR-9 is unreadable")

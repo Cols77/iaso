@@ -1,9 +1,9 @@
 """report-b8d5754f: a plain host line is not the owner's; the early question tells both sides apart."""
 from __future__ import annotations
 
-from plumb.awareness import early
-from plumb.hosts.claude_code.prompt import owner_text
-from plumb.understand.clarify import HOST_NOTICE
+from iaso.awareness import early
+from iaso.hosts.claude_code.prompt import owner_text
+from iaso.understand.clarify import HOST_NOTICE
 
 
 def test_plain_host_line_is_not_owner_text():

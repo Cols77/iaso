@@ -2,9 +2,9 @@
 every stop entry point (sp4 5, R2, R13 Q4): the stated set's one writer
 (``stop.write_stated``) applies the ``display`` each entry point gives ``handle_event``.
 
-Entry points: the CLI-only fallback ``plumb turn end`` and a host's Stop hook (``owner``:
+Entry points: the CLI-only fallback ``iaso turn end`` and a host's Stop hook (``owner``:
 the summary is shown), Codex's ``notify`` (``status``: a refresh the owner never sees, which
-leaves the stated set alone) and ``plumb hook stop --unseen`` (the host could not show it).
+leaves the stated set alone) and ``iaso hook stop --unseen`` (the host could not show it).
 """
 
 from __future__ import annotations
@@ -16,9 +16,9 @@ from pathlib import Path
 import pytest
 from hosts_helpers import make_project
 
-from plumb.api import open_core
-from plumb.cli import main
-from plumb.hosts.common import instruction_block
+from iaso.api import open_core
+from iaso.cli import main
+from iaso.hosts.common import instruction_block
 
 pytestmark = pytest.mark.sr("SR-282")
 
@@ -31,11 +31,11 @@ def project(repo: Path, write_record, monkeypatch) -> Path:
 
 
 def _stated(repo: Path) -> dict:
-    return json.loads((repo / ".plumb" / "session" / "stated.json").read_text("utf-8"))
+    return json.loads((repo / ".iaso" / "session" / "stated.json").read_text("utf-8"))
 
 
 def _edit_record(repo: Path) -> None:
-    record = next((repo / ".plumb").rglob("SR-001.md"))
+    record = next((repo / ".iaso").rglob("SR-001.md"))
     record.write_text(record.read_text("utf-8").replace(
         "add returns the sum.", "add returns the sum of two numbers."), "utf-8")
 
@@ -47,7 +47,7 @@ def _hook(monkeypatch, capsys, args: list[str], data: dict) -> None:
 
 
 def _last_prompt(repo: Path) -> dict:
-    path = repo / ".plumb" / "session" / "prompts.jsonl"
+    path = repo / ".iaso" / "session" / "prompts.jsonl"
     return json.loads(path.read_text("utf-8").splitlines()[-1])
 
 
@@ -63,7 +63,7 @@ def test_unseen_stop_marks_nothing_shown(project: Path, monkeypatch, capsys) -> 
     assert [(r["id"], r["shown"]) for r in _stated(project)["records"]] == [("SR-001", False)]
     _hook(monkeypatch, capsys, ["prompt", "--host", "hermes", "--format", "json"],
           {"session_id": "h1", "text": "ok", "cwd": str(project)})
-    from plumb.understand import read
+    from iaso.understand import read
 
     assert read.shown_items(open_core(project), _last_prompt(project)["at"]) == []
 
@@ -85,5 +85,5 @@ def test_only_a_stop_the_owner_saw_lets_the_reader_read_its_reply(
 
 
 def test_fallback_block_tells_the_agent_to_show_the_summary() -> None:
-    block = instruction_block(["plumb"], "codex", hooks=True)
+    block = instruction_block(["iaso"], "codex", hooks=True)
     assert "Put the summary `turn end`" in block and "only what the owner saw" in block

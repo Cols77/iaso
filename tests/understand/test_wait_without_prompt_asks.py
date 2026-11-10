@@ -9,8 +9,8 @@ from host.test_answer_rejudge import ASK, judge_asks, world  # noqa: F401
 from understand.fakes import engine_standins  # noqa: F401 - the fixture
 from understand.test_judge_job import SESSION
 
-from plumb.api import open_core
-from plumb.understand import cmd_clarify, judge
+from iaso.api import open_core
+from iaso.understand import cmd_clarify, judge
 
 
 def test_wait_asks_the_open_questions_when_no_prompt_is_logged(

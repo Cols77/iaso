@@ -10,9 +10,9 @@ from pathlib import Path
 import pytest
 from merge_helpers import commit, git, write
 
-from plumb import cli
-from plumb.boundary import install_pre_push_hook
-from plumb.boundary.prepush import HOOK_MARKER, ForeignHookError, uninstall_pre_push_hook
+from iaso import cli
+from iaso.boundary import install_pre_push_hook
+from iaso.boundary.prepush import HOOK_MARKER, ForeignHookError, uninstall_pre_push_hook
 
 pytestmark = pytest.mark.sr("SR-262")
 
@@ -35,11 +35,11 @@ def test_installs_and_leaves_foreign_hook(repo: Path, capsys) -> None:
     _hook(repo).unlink()
     assert cli.main(["merge-check", "--install-pre-push", "--root", str(repo)]) == 0
     text = _hook(repo).read_text(encoding="utf-8")
-    assert HOOK_MARKER in text and "-m plumb merge-check --hook pre-push" in text
+    assert HOOK_MARKER in text and "-m iaso merge-check --hook pre-push" in text
     assert install_pre_push_hook(repo, sys.executable) == _hook(repo)  # idempotent
 
 
-def test_uninstall_removes_only_plumb_hook(repo: Path, capsys) -> None:
+def test_uninstall_removes_only_iaso_hook(repo: Path, capsys) -> None:
     _hook(repo).parent.mkdir(parents=True, exist_ok=True)
     _hook(repo).write_text(FOREIGN, encoding="utf-8")
     assert uninstall_pre_push_hook(repo) is False
@@ -69,12 +69,12 @@ def test_hook_blocks_push_on_nonzero(repo: Path, tmp_path: Path) -> None:
     git(repo, "push", "-q", "origin", "main")
     before = git(repo, "rev-parse", "HEAD").strip()
     install_pre_push_hook(repo, sys.executable)
-    write(repo, ".plumb/requirements/SR-001.md",
+    write(repo, ".iaso/requirements/SR-001.md",
           "---\nid: SR-001\ntitle: New\nstatement: A new behaviour.\n---\n")
     commit(repo, "propose SR-001")   # no SR trailer: no proof is delivered (that would be 5)
-    from plumb.api import open_core
+    from iaso.api import open_core
 
-    asked = repo / ".plumb" / "session" / "s1" / "judge_questions.json"
+    asked = repo / ".iaso" / "session" / "s1" / "judge_questions.json"
     asked.parent.mkdir(parents=True, exist_ok=True)
     asked.write_text(json.dumps([{
         "key": "is it new?", "question": "Is it new?", "header": "New", "job": "j1",
@@ -95,7 +95,7 @@ def _landing(repo: Path, branch: str, build, message: str, *, ff: bool = False) 
     the landing job as the post-merge hook starts it: its marker, its tidy commit."""
     from boundary.test_landing import head
     from core.test_log_compaction import put
-    from plumb.boundary import landing
+    from iaso.boundary import landing
 
     before = head(repo)
     git(repo, "checkout", "-q", "-b", branch)
@@ -109,9 +109,9 @@ def _landing(repo: Path, branch: str, build, message: str, *, ff: bool = False) 
 
 
 def _question_on(repo: Path, record_id: str) -> None:
-    from plumb.api import open_core
+    from iaso.api import open_core
 
-    asked = repo / ".plumb" / "session" / "s1" / "judge_questions.json"
+    asked = repo / ".iaso" / "session" / "s1" / "judge_questions.json"
     asked.parent.mkdir(parents=True, exist_ok=True)
     asked.write_text(json.dumps([{
         "key": f"is {record_id} new?", "question": "Is it new?", "header": "New", "job": "j1",
@@ -140,17 +140,17 @@ def test_push_judges_only_what_no_landing_check_covered(
     git(repo, "push", "-q", "origin", "main")
 
     def first(root: Path) -> None:
-        write(root, ".plumb/requirements/SR-001.md",
+        write(root, ".iaso/requirements/SR-001.md",
               "---\nid: SR-001\ntitle: First\nstatement: A first behaviour.\n---\n")
-        git(root, "rm", "-q", *[str(p) for p in (root / ".plumb" / "log" / "waiver").glob(
+        git(root, "rm", "-q", *[str(p) for p in (root / ".iaso" / "log" / "waiver").glob(
             f"*-{entry['digest'][7:15]}.json")])
 
     def second(root: Path) -> None:
-        write(root, ".plumb/requirements/SR-002.md",
+        write(root, ".iaso/requirements/SR-002.md",
               "---\nid: SR-002\ntitle: Second\nstatement: A second behaviour.\n---\n")
 
     def third(root: Path) -> None:
-        write(root, ".plumb/requirements/SR-003.md",
+        write(root, ".iaso/requirements/SR-003.md",
               "---\nid: SR-003\ntitle: Third\nstatement: A third behaviour.\n---\n")
 
     _landing(repo, "feat-1", first, "first\n\nSR: SR-001")       # proof not shown: 5 if judged
@@ -159,7 +159,7 @@ def test_push_judges_only_what_no_landing_check_covered(
     _landing(repo, "feat-2", second, "second\n\nSR: SR-002")
     _question_on(repo, "SR-002")                                   # a waiting question: 4
     _landing(repo, "feat-3", third, "third\n\nSR: SR-003", ff=True)
-    assert "plumb: tidy after the landing of" in git(repo, "log", "--format=%s", "-8")
+    assert "iaso: tidy after the landing of" in git(repo, "log", "--format=%s", "-8")
 
     pushed = subprocess.run(["git", "push", "origin", "main"], cwd=repo, capture_output=True,
                             text=True, encoding="utf-8", errors="replace")

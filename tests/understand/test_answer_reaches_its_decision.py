@@ -7,8 +7,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from plumb.api import open_core
-from plumb.understand import premise
+from iaso.api import open_core
+from iaso.understand import premise
 from understand import test_judge_cascade
 from understand.test_judge_job import SESSION, decision_text
 

@@ -6,8 +6,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from mergedriver.mdhelpers import commit_all, ex, make_repo, record, run_git, write_record
-from plumb.api import open_core
-from plumb.boundary.premerge import check
+from iaso.api import open_core
+from iaso.boundary.premerge import check
 
 
 def test_edits_outside_the_merge_are_listed_not_held(tmp_path: Path) -> None:
@@ -22,4 +22,4 @@ def test_edits_outside_the_merge_are_listed_not_held(tmp_path: Path) -> None:
     run_git(root, "merge", "--no-commit", "--no-ff", "feat-y")
     report = check(open_core(root))
     assert report.exit == 0, report.lines
-    assert report.outside == (".plumb/requirements/SR-002.md",) and not report.unstaged
+    assert report.outside == (".iaso/requirements/SR-002.md",) and not report.unstaged
