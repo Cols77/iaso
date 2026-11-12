@@ -80,26 +80,21 @@ def test_a_question_the_landing_holds_on_travels_with_its_options(repo: Path) ->
     assert row["question"] == "Which way?" and row["records"] == ["SR-001"]
 
 
-def test_a_flag_the_judge_left_standing_is_asked_and_the_owners_needed_ends_it(
-        repo: Path) -> None:
+def test_a_hidden_regression_flag_is_asked_and_the_owners_needed_ends_it(repo: Path) -> None:
+    """SR-207, DEC-261: every standing flag is put to the owner; no judge reading comes first."""
     from iaso.understand import testchange
     from iaso.understand.judge import answers_by_key
 
     project(repo)
     core = open_core(repo)
-    judge = {"real": False, "verdict": "to_pass", "probability": 0.8, "reason": "deleted"}
     verification = {"failing": {"SR-001": [{
         "test": "tests/test_mod.py", "masked": True, "failing": True,
-        "hidden_nodes": [{"node": "tests/test_mod.py::test_add", "requirements": ["SR-001"],
-                          "judge": judge}]}]}}
+        "hidden_nodes": [{"node": "tests/test_mod.py::test_add", "requirements": ["SR-001"]}]}]}}
     [row] = testchange.flag_questions(core, verification)
     assert row["records"] == ["SR-001"] and row["titles"] == ["add returns the sum"]
     assert row["options"][0]["label"] == testchange.NEEDED
-    assert "made just to pass: deleted" in row["header"]
-    pending = {**verification}
-    pending["failing"]["SR-001"][0]["hidden_nodes"][0]["judge"] = {"real": False,
-                                                                   "pending": True}
-    assert testchange.flag_questions(core, pending) == []   # no verdict yet: nothing to ask
+    assert row["options"][1]["label"] == f"{testchange.RESTORE} (Recommended)"
+    assert "judge" not in row["header"]
     node, srs = "tests/test_mod.py::test_add", ["SR-001"]
     assert not testchange.owner_needed(answers_by_key(core), node, srs)
     core.log_append_many("events", [("question-answer", {

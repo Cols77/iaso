@@ -630,12 +630,11 @@ class Verify:
         refs = list(dict.fromkeys(t for tests in per_record.values() for t in tests))
         evidence = self.evidence(refs) if refs else {}
         masked: dict[str, set[str]] = {}  # test file -> SRs whose changed test hid a regression
-        nodes: dict[str, list[dict[str, Any]]] = {}   # test file -> its flags, with the judge
+        nodes: dict[str, list[dict[str, Any]]] = {}   # test file -> its flags
         for item in self.masked_regressions() if refs else ():
             masked.setdefault(item["node"].split("::", 1)[0], set()).update(item["requirements"])
             nodes.setdefault(item["node"].split("::", 1)[0], []).append(
-                {"node": item["node"], "requirements": sorted(item["requirements"]),
-                 "judge": item.get("judge")})
+                {"node": item["node"], "requirements": sorted(item["requirements"])})
         out: dict[str, list[dict[str, Any]]] = {}
         for record_id, tests in per_record.items():
             items = []
@@ -697,11 +696,10 @@ class Verify:
         marks it ``masked_by`` that run; a deleted node counts too) and its file is a
         ``verified_by`` end of a requirement the owner has approved (confirmed or an
         unconfirmed edit) whose current content no standing approval pinned
-        (``confirm.approved_test_pins``), and a judge did not read the change as real and
-        needed (``_judge_test_change``: a change made just to pass, or no verdict yet,
-        keeps it; each item carries the ``judge`` answer). Rerunning the original test, or
-        the owner confirming the requirement with the changed test (``iaso approve``), also
-        resolves it. ``files`` limits it to those test files."""
+        (``confirm.approved_test_pins``). Only a pass of the original test body or the
+        owner's agreement resolves it (DEC-261: no judge releases it); the owner agrees by
+        confirming the requirement with the changed test or by answering the flag's question
+        "needed". ``files`` limits it to those test files."""
         from iaso.confirm import approved_test_pins, verified_end
         from iaso.verify.markers import strip_param
 
@@ -750,36 +748,12 @@ class Verify:
                     "failed_in": regressed.get("failed_in"),
                     "masked_by": regressed.get("masked_by"),
                     "requirements": changed[test_file]}
-            item["judge"] = self._judge_test_change(item, regressed.get("head"), deleted)
-            if item["judge"].get("real"):
-                continue  # a judge read the change: real and needed, not made just to pass
             if answers is None:
                 answers = judge_answers(self.core)
             if testchange.owner_needed(answers, node_id, list(item["requirements"])):
                 continue  # report-683650f8: the owner answered the flag's question: needed
             out.append(item)
         return out
-
-    def _judge_test_change(self, item: Mapping[str, Any], head: str | None,
-                           deleted: bool) -> dict[str, Any]:
-        """The background judge's verdict on the test change that hid a regression
-        (report-fba0ba92, SR-207): ``{real, verdict, probability, reason}``, ``real`` only on
-        a confident "real, needed". Until a ``testchange`` job answers, the flag stays
-        (``{real: False, pending: True}``) and the job is queued; no hook calls a model
-        (SR-273)."""
-        from iaso.understand import testchange
-
-        key = testchange.key_of(self.core, str(item["node"]), item.get("failed_in"), head,
-                                deleted)
-        found = testchange.verdict(self.core, key)
-        if found is not None:
-            return found
-        try:
-            testchange.enqueue(self.core, item, head, deleted)
-            failed = testchange.failure(self.core, key, item, head, deleted)
-        except Exception:  # noqa: BLE001 - a queue failure keeps the flag, never breaks a check
-            failed = None
-        return {"real": False, "pending": True, **({"failed": failed} if failed else {})}
 
     def affected_requirements(self, paths: Iterable[str]) -> list[str]:
         """Confirmed requirements (confirmed or an unconfirmed edit) whose acceptance tests

@@ -109,80 +109,43 @@ def test_a_pass_after_the_test_body_changed_does_not_resolve_a_regression() -> N
     assert "regressed" not in entry
 
 
-# -- report-fba0ba92: a background judge reads the test change before the flag drops ------------
+# -- DEC-261: only the original test passing or the owner's agreement releases the flag ---------
 
 
-def _judge_answers(tmp_path: Path, monkeypatch, answer: dict) -> Path:
-    script = tmp_path / "answers.json"
-    script.write_text(json.dumps({"testchange": answer}), encoding="utf-8")
-    monkeypatch.setenv("IASO_FAKE_DISPATCH", str(script))
-    return script
-
-
-def test_a_hidden_regression_queues_a_background_judge_and_the_flag_stays_until_it_answers(
-        confirmed, monkeypatch, tmp_path) -> None:
-    """SR-207 EX-6, SR-273: finding the hidden regression queues a job (no model is called in
-    the check); until it answers, and when it says the edit was made to pass or is unsure,
-    the flag stays; a confident "real, needed" drops it."""
+def test_a_hidden_regression_queues_no_judge_and_holds_until_the_original_test_passes(
+        confirmed, monkeypatch) -> None:
+    """SR-207 EX-6, EX-7 (DEC-261, owner 2026-11-12): no job reads the test change and no
+    model is asked; the flag stays until the original test body passes again."""
     import iaso.judgment as judgment
-    from iaso.understand import jobs, worker
-
-    root, base = confirmed
-    monkeypatch.setenv("IASO_SESSION_ID", "s1")
-    monkeypatch.setattr(judgment, "get_backend", lambda *a, **k: pytest.fail("a hook asked"))
-    _rewrite_test_to_pass(root)
-
-    [item] = open_verify(open_core(root)).masked_regressions()
-    assert item["node"] == "tests/test_mod.py::test_add" and item["judge"]["pending"]
-    [job] = jobs.pending(root, "s1")  # queued once, whatever the number of checks
-    assert job.kind == "testchange"
-    open_verify(open_core(root)).masked_regressions()
-    assert len(jobs.queued(root, "s1")) == 1
-    # it read the change itself, from the body that passed to the current one ...
-    context = job.inputs["context"]
-    assert "-    assert add(1, 2) == 3" in context and "+    assert add(1, 2) == -1" in context
-    assert f"commit {base}" in context
-    # ... against the requirement and its example
-    assert "Requirement SR-001: Modules add numbers The module adds numbers." in context
-    assert ("EX-1 (verified by this test): given two numbers, when added, then the sum is "
-            "returned") in context
-
-    # the judge says it was made just to pass, or is unsure: the flag stays
-    for answer in ({"verdict": "to_pass", "probability": 0.95},
-                   {"verdict": "real", "probability": 0.5}):
-        _judge_answers(tmp_path, monkeypatch, answer)
-        open_verify(open_core(root)).masked_regressions()  # queues it again
-        assert worker.run_once(open_core(root), "s1") == [job.id]
-        [item] = open_verify(open_core(root)).masked_regressions()
-        assert not item["judge"]["real"] and not item["judge"].get("pending")
-        for path in (jobs.job_path(root, "s1", job.id), jobs.result_path(root, "s1", job.id)):
-            path.unlink()
-        from iaso.understand import ledger
-
-        ledger.forget(root, "s1", job.id)
-        for entry in list(root.glob(".iaso/log/test-change-verdict/*.json")):
-            entry.unlink()
-
-    _judge_answers(tmp_path, monkeypatch, {"verdict": "real", "probability": 0.9,
-                                           "reason": "subtraction is what SR-001 wants"})
-    open_verify(open_core(root)).masked_regressions()
-    assert worker.run_once(open_core(root), "s1") == [job.id]
-    assert open_verify(open_core(root)).masked_regressions() == []
-    _check(root, base, as_json=False)  # SR-002's own regression may still hold it
-
-
-def test_a_failed_judge_job_keeps_the_flag(confirmed, monkeypatch, tmp_path) -> None:
-    from iaso.understand import jobs, worker
+    from iaso.understand import jobs
 
     root, _ = confirmed
     monkeypatch.setenv("IASO_SESSION_ID", "s1")
+    monkeypatch.setattr(judgment, "get_backend", lambda *a, **k: pytest.fail("a model asked"))
+    original = (root / "tests/test_mod.py").read_text("utf-8")
     _rewrite_test_to_pass(root)
-    open_verify(open_core(root)).masked_regressions()
-    _judge_answers(tmp_path, monkeypatch, {"error": "the model could not be reached"})
-    [ran] = worker.run_once(open_core(root), "s1")
-    assert jobs.result(root, "s1", ran).status == "error"
+
     [item] = open_verify(open_core(root)).masked_regressions()
-    assert item["judge"]["pending"] and not item["judge"]["real"]
+    assert item["node"] == "tests/test_mod.py::test_add" and "judge" not in item
+    assert jobs.queued(root, "s1") == []
+    # the original test body back, and add() fixed: its pass resolves the flag
+    write(root, "tests/test_mod.py", original)
+    write(root, "src/pkg/mod.py", "def add(a, b):\n    return a + b\n")
+    assert open_verify(open_core(root)).run(nodes=["tests/test_mod.py"]).ok
+    assert open_verify(open_core(root)).masked_regressions() == []
+
+
+def test_the_owner_answering_needed_releases_the_flag(confirmed) -> None:
+    """SR-207 EX-8: the owner's "needed" through the question tool is the other release."""
+    from iaso.understand import testchange
+
+    root, _ = confirmed
+    _rewrite_test_to_pass(root)
+    [item] = open_verify(open_core(root)).masked_regressions()
+    question = testchange.flag_question(item["node"], list(item["requirements"]))
+    open_core(root).log_append_many("events", [("question-answer", {
+        "question": question, "answer": testchange.NEEDED, "via": "question-tool"})])
+    assert open_verify(open_core(root)).masked_regressions() == []
 
 
 # -- SR-030 entry point: validate --merge ------------------------------------------------------
@@ -294,34 +257,6 @@ def test_stop_asks_when_a_test_was_rewritten_to_hide_a_regression(confirmed,
     assert "worked before and now fails" in owner and "SR-001" not in owner, data
     # DEC-384: no card follows; the block named it, and the stop after it adds no owner text
     assert "systemMessage" not in _stop(root, hook_input, active=True)
-
-
-@pytest.mark.sr("SR-245", "SR-207")
-def test_stop_line_says_a_judge_is_reading_while_the_job_is_queued(confirmed, hook_input,
-                                                                   monkeypatch) -> None:
-    root, _ = confirmed
-    monkeypatch.setenv("IASO_SESSION_ID", "s1")
-    _start_turn(root)
-    _rewrite_test_to_pass(root)
-    reason = _stop(root, hook_input, active=False)["reason"]
-    assert "A judge is reading the change; the flag stays until it answers." in reason
-
-
-@pytest.mark.sr("SR-245", "SR-207")
-def test_stop_line_names_the_judge_and_the_reason_when_the_job_failed(
-        confirmed, hook_input, monkeypatch, tmp_path) -> None:
-    from iaso.understand import worker
-
-    root, _ = confirmed
-    monkeypatch.setenv("IASO_SESSION_ID", "s1")
-    _start_turn(root)
-    _rewrite_test_to_pass(root)
-    open_verify(open_core(root)).masked_regressions()
-    _judge_answers(tmp_path, monkeypatch, {"error": "the model could not be reached"})
-    worker.run_once(open_core(root), "s1")
-    reason = _stop(root, hook_input, active=False)["reason"]
-    assert "No judge could read the change (" in reason
-    assert "the model could not be reached" in reason and "A judge is reading" not in reason
 
 
 # -- SR-031: the merge boundary's verification guarantee ---------------------------------------
