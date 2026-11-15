@@ -503,7 +503,8 @@ class Verify:
         current = self.infra_hashes()
         recorded = full.get("infra") or {}
         for path in sorted(set(current) | set(recorded)):
-            if current.get(path) != recorded.get(path):
+            if current.get(path) != recorded.get(path) and \
+                    not self._bumped_only(path, recorded.get(path)):
                 reasons.append(f"{path} changed")
         still_failing = self._full_failures(full)
         if still_failing:
@@ -823,10 +824,29 @@ class Verify:
                            "regression": evidence[t].regression} for t in tests]}
 
     # -- helpers
+    def _bumped_only(self, rel: str, recorded: str | None) -> bool:
+        """A full run recorded before SR-254 EX-24 hashed pyproject.toml whole: it still counts
+        when the file it hashed (found in git history) differs from today's only in its version
+        line. shortcut: looks back 50 commits; drop once every branch has a newer full run."""
+        from iaso.normalize import sha256_text
+        from iaso.verify.evidence import _git
+        from iaso.verify.select import is_pyproject, without_version
+
+        if not recorded or not is_pyproject(rel):
+            return False
+        try:
+            now = without_version((self.root / rel).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            return False
+        for commit in (_git(self.root, "log", "--format=%H", "-n50", "--", rel) or "").split():
+            old = _git(self.root, "show", f"{commit}:{rel}")
+            if old is not None and sha256_text(old) == recorded:
+                return without_version(old) == now
+        return False
+
     def infra_hashes(self) -> dict[str, str]:
         """Current hashes of every shared test infrastructure file present."""
-        from iaso.normalize import file_digest
-        from iaso.verify.select import matches_infra
+        from iaso.verify.select import infra_digest, matches_infra
 
         globs = tuple(self.core.config.verify.infra_globs)
         candidates = {p for p in self.test_map().files if matches_infra(p, globs)}
@@ -836,7 +856,7 @@ class Verify:
         out: dict[str, str] = {}
         for rel in sorted(candidates):
             try:
-                out[rel] = file_digest(self.root / rel)
+                out[rel] = infra_digest(rel, self.root / rel)
             except OSError:
                 continue
         return out
@@ -856,7 +876,8 @@ class Verify:
         return out
 
     def changed_paths(self) -> list[str]:
-        """``git status`` paths plus every session's touched list (spec 12.5)."""
+        """``git status`` paths plus every session's touched list (spec 12.5), a touched path
+        counting only while its file exists."""
         from iaso.verify.evidence import changed_paths_from_git
 
         paths = list(changed_paths_from_git(self.root))
@@ -870,12 +891,18 @@ class Verify:
                 lines = (d / "touched.txt").read_text(encoding="utf-8").splitlines()
             except OSError:
                 continue
-            paths.extend(line.strip() for line in lines if line.strip())
+            # report-818ae7ac: an old session's list can name a file long gone (renamed
+            # away); git's own list already carries every deletion that is still a change
+            paths.extend(line.strip() for line in lines
+                         if line.strip() and (self.root / line.strip()).exists())
         return list(dict.fromkeys(paths))
 
     # -- the run flow
     def run(self, *, changed: Sequence[str] | None = None, nodes: Sequence[str] | None = None,
-            full: bool = False, budget_s: float | None = None) -> RunReport:
+            full: bool = False, budget_s: float | None = None,
+            extends: Mapping[str, Any] | None = None) -> RunReport:
+        """``extends``: the earlier green full run this covering run brings up to the current
+        tree (SR-254, ``fullrun.run_delta``), recorded in the payload."""
         from iaso.verify import evidence as ev
         from iaso.verify.runner import run_selection
 
@@ -938,6 +965,8 @@ class Verify:
                                 selection=report.selection, infra=infra, files=files,
                                 identity=self.identity(compute=True), aborted=aborted,
                                 expected=expected)
+        if extends:
+            payload["extends"] = dict(extends)
         entry = core.log_append("evidence", "test-run", payload)
         report.run_id = payload["run_id"]
         report.discarded = outcome.discarded
