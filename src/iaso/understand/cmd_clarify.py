@@ -300,6 +300,11 @@ def wait(core: Any, session: str | None = None, *, timeout: float | None = None,
         return Outcome("ready", "", [READY])
     session = str(logged.get("session") or session or "default")
     digest = str(logged["digest"])
+    from iaso.awareness import edit_conflict
+
+    pending_edits = edit_conflict.questions(root, session)
+    if pending_edits:
+        return _ask(core, session, digest, [*pending_edits, *_open_questions(core, session)], [])
     limit = float(timeout if timeout is not None else core.config.understand.clarify_wait_s)
     if clarify.commanded_words(str(logged.get("text") or "")) is None:
         # SR-171: no commanded check of this message; one still holding the gate keeps its digest

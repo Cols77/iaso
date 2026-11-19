@@ -155,6 +155,9 @@ def handle(ctx: HookContext) -> HookOutput | None:
     elsewhere = _tag_proofs(core, ctx.session_id, entries, key_of)
     _tag_waivers(core, ctx.session_id, entries, key_of)
     logged = core.log_append_many("events", [("question-answer", e) for e in entries])
+    from iaso.awareness import edit_conflict
+
+    edit_conflict.apply_answers(core, ctx.session_id, entries)
     _share_proofs(core, entries, elsewhere)
     from iaso.mergedriver.conflicts import stage_choice
 

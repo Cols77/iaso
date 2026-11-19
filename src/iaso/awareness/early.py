@@ -112,7 +112,7 @@ def _all_claims(core: Any) -> tuple[str | None, list[dict[str, Any]], list[dict[
 
 def check_records(core: Any, mine: Sequence[Any], *, ours: Mapping[str, str] | None = None,
                   new: Iterable[str] = (), planned: Iterable[str] = (),
-                  backend: Any = None) -> EarlyCheck:
+                  backend: Any = None, include_known: bool = False) -> EarlyCheck:
     """``mine``: this work's records (``Record``). ``ours``: each record's version in the
     owner's words (default: its statement); ``new``: the IDs this work created (only those
     are judged by feature: an existing record is matched by ID); ``planned``: the IDs whose
@@ -136,7 +136,7 @@ def check_records(core: Any, mine: Sequence[Any], *, ours: Mapping[str, str] | N
                 if _not_changed_here(claim, entry, record, planned=record.id in planned):
                     continue  # this branch still holds the version the default replaced
                 known = _known(my_branch, every, record.id, claim)
-                if known is not None:
+                if known is not None and not include_known:
                     result.lines.append(known_line(record.id, record.title, known))
                     continue
                 result.conflicts.append(EarlyConflict(
