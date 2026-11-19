@@ -127,9 +127,12 @@ def _state_of(link: Link, source_hash: str, target_hash: str | None) -> LinkStat
 
 
 def link_states(core: Core, ids: Iterable[str] | None = None,
-                only: Collection[str] | None = None) -> list[LinkState]:
+                only: Collection[str] | None = None, *,
+                check: Callable[[], None] | None = None) -> list[LinkState]:
     """The state of each link of ``ids`` (else of every record); ``only``: just these link
     ids, so a hook hashes no other end."""
+    if check is not None:
+        check()
     index = core.index()
     selected = index.keys() if ids is None else [i for i in ids if i in index]
     from iaso.frozen import is_frozen
@@ -140,6 +143,8 @@ def link_states(core: Core, ids: Iterable[str] | None = None,
     for record_id in selected:
         record = index[record_id]
         for link in record.links:
+            if check is not None:
+                check()
             if only is not None and link.id not in only:
                 continue
             if record_id in retired:  # SR-164: a superseded record's pins are not tracked

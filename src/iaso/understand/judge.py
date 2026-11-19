@@ -696,14 +696,12 @@ def work_ids(core: Any) -> set[str]:
     """SR-361, INT-119: the records this checkout's branch changes compared with the default
     branch, as the merge check counts them (``merge.changed_paths``); none in the default
     branch's own checkout, where no work happens (DEC-421)."""
-    import subprocess
-
     from iaso import merge
     from iaso.boundary.cli import merge_settings
 
     base = str(merge_settings(core)["default_base"])
-    branch = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=core.root,
-                            capture_output=True, text=True).stdout.strip()
+    # ``_git`` keeps to a hook's time limit (``timebox``); no answer from git: nothing is ours
+    branch = (_git(Path(core.root), "rev-parse", "--abbrev-ref", "HEAD") or "").strip()
     if not branch or branch == base:
         return set()
     try:
@@ -718,11 +716,12 @@ def work_ids(core: Any) -> set[str]:
 ASKED_FILE = "asked_keys.json"     # SR-361 EX-6: the open question keys at the last question tool
 
 
-def note_asked(core: Any, session: str) -> None:
+def note_asked(core: Any, session: str, also: Sequence[str] = ()) -> None:
     """The agent called the question tool: every question open now counts as asked, answered
-    or dismissed (rule 3: a dismissed question is not asked again in a loop)."""
-    keys = sorted({str(q.get("key")) for q in to_ask(core, session)} | set(asked_keys(core.root,
-                                                                                     session)))
+    or dismissed (rule 3: a dismissed question is not asked again in a loop). ``also``: the
+    keys an answer just logged closed (the question-answer hook notes after it logs)."""
+    keys = sorted({str(q.get("key")) for q in to_ask(core, session)} | set(map(str, also))
+                  | set(asked_keys(core.root, session)))
     files.write_json_atomic(files.session_dir(Path(core.root), session) / ASKED_FILE, keys)
 
 

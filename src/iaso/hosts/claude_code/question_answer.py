@@ -26,13 +26,21 @@ question), the band's study line names that study and the question waits until i
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import json
+import subprocess
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, TextIO
 
-from iaso.hosts.claude_code.hookio import HookContext, HookOutput, hook_budget, run_hook
+from iaso.hosts.claude_code.hookio import (
+    HookContext,
+    HookOutput,
+    hard_limit_s,
+    hook_budget,
+    log_error,
+    run_hook,
+)
+from iaso.paths import state_dir
 
 
 def _answered(response: object) -> dict | None:
@@ -69,7 +77,6 @@ def handle(ctx: HookContext) -> HookOutput | None:
     questions = asked.get("questions")
     if not isinstance(answers, dict) or not isinstance(questions, list):
         return None
-    _note_asked(ctx)
     entries = []
     for item in questions:
         if not isinstance(item, dict):
@@ -81,13 +88,108 @@ def handle(ctx: HookContext) -> HookOutput | None:
                  for o in item.get("options") or [] if isinstance(o, dict)]
         entries.append({"session": ctx.session_id, "question": item["question"],
                         "options": shown, "answer": answer, "via": "question-tool"})
-    if not entries:
-        return None
+    from iaso import timebox
+
+    # one limit for the whole run: no step starts once it has passed, and no git call made
+    # under it outlasts it (``timebox.cap``)
+    with timebox.until(time_left_s(ctx)):
+        skipped: list[str] = []
+        matched = _log_answers(ctx, entries, skipped) if entries else []
+        _step(ctx, skipped, "note-asked", lambda: _note_asked(ctx, matched))
+        if skipped:
+            log_error(ctx.root, ctx.name, "no time left under the hard limit; steps not "
+                                          "started: " + ", ".join(skipped))
+    return None
+
+
+HARD_RESERVE_S = 10.0  # kept under the watchdog's hard limit: the log write and the judge job
+
+
+def time_left_s(ctx: HookContext) -> float:
+    """What is left under the watchdog's hard limit, less ``HARD_RESERVE_S`` (a hard limit set
+    under twice the reserve keeps half of itself). The soft budget does not count: an answer's
+    matching is worth more than the budget of an edit hook."""
+    hard = hard_limit_s(ctx.root)
+    return max(hard - ctx.deadline.elapsed_s() - min(HARD_RESERVE_S, hard / 2), 0.0)
+
+
+def _step(ctx: HookContext, skipped: list[str], name: str, run: Callable[[], Any],
+          default: Any = None) -> Any:
+    """Run one step that can wait, in this thread, when time is left under the limit; else
+    name it in ``skipped`` and return ``default``. A step is never cut part-way: one that
+    rewrites a pending question file either finishes or does not start. Its duration goes to
+    the hook's timing profile."""
+    from iaso import timebox
+
+    if not timebox.left():
+        skipped.append(name)
+        return default
+    try:
+        return run()
+    except subprocess.TimeoutExpired:
+        skipped.append(name)
+        return default
+    finally:
+        ctx.mark(name)
+
+
+def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str]) -> list[str]:
+    """Case hook-question-answer-e98405d1: the owner's answers are logged whatever time is
+    left. Before the log write, the matching and the three steps that rewrite pending question
+    files each start only with time left (an answer logged unmatched leaves its question open,
+    to be asked again). After it, the proof outcomes and the judge job are written at once
+    (two small writes, what the reserve is for); the gate, the staging in each checkout and
+    ``note_asked`` (the heaviest: it compares the branch with the default branch) each start
+    only with time left. Returns the keys of the judge questions the answers were matched to:
+    ``note_asked`` runs after the log write, when they are no longer open."""
     from iaso.api import open_core
+    from iaso.mergedriver.conflicts import stage_choice
+    from iaso.understand import gate, judge
+
+    core = open_core(ctx.root)
+    key_of = judge.question_key
+    ctx.mark("open")
+    matched = _step(ctx, skipped, "match", lambda: _match(core, ctx, entries), [])
+    _step(ctx, skipped, "conflicts",
+          lambda: _apply_conflicts(core, ctx.session_id, entries, key_of))
+    elsewhere = _step(ctx, skipped, "proofs",
+                      lambda: _tag_proofs(core, ctx.session_id, entries, key_of), [])
+    _step(ctx, skipped, "waivers", lambda: _tag_waivers(core, ctx.session_id, entries, key_of))
+    logged = core.log_append_many("events", [("question-answer", e) for e in entries])
+    others = _share_proofs(core, entries, elsewhere)
+    judge.rejudge(core, ctx.session_id, logged)
+    ctx.mark("log")
+
+    def open_gate() -> None:
+        held = gate.state(Path(ctx.root), ctx.session_id)
+        if held.reason.startswith(gate.INTENT_CHANGE) and not any(
+                e.get("asked") for e in entries):
+            # SR-225 EX-5, SR-378 EX-3: the owner answered the change put to them (not a judge
+            # question): the hold on the confirmed record opens, no check is rerun
+            gate.open(core, ctx.session_id, held.message_digest, "answer",
+                      "the owner answered the question it raised")
+
+    _step(ctx, skipped, "gate", open_gate)
+
+    def stage_in(where: Any) -> None:
+        try:
+            stage_choice(where)
+        except Exception:  # noqa: BLE001 - the answer is logged; another checkout never fails it
+            pass
+
+    for where in others:
+        _step(ctx, skipped, "stage-elsewhere", lambda where=where: stage_in(where))
+    _step(ctx, skipped, "stage", lambda: stage_choice(core))
+    return matched
+
+
+def _match(core: Any, ctx: HookContext, entries: list[dict]) -> list[str]:
+    """Tag each entry that answers a judge question (``asked``) or asks for its study first.
+    Returns the keys of the questions matched."""
     from iaso.present import owner_text
     from iaso.understand import judge, testchange
 
-    core = open_core(ctx.root)
+    matched: list[str] = []
     own = list(judge.unanswered(core, ctx.session_id))
     # then any other session's: the owner's answer here settles a question the CLI or an
     # ended session filed (a merge held on it otherwise never clears)
@@ -112,6 +214,7 @@ def handle(ctx: HookContext) -> HookOutput | None:
             from iaso import study
 
             left.remove(found)       # SR-336 EX-2: no answer; the question waits for the study
+            matched.append(str(found.get("key")))
             served = study.serving(ctx.root, str(found.get("key")))
             if served is not None:
                 study.study_first(ctx.root, ctx.session_id, served["slug"])
@@ -121,6 +224,7 @@ def handle(ctx: HookContext) -> HookOutput | None:
             merged = [found, *(q for q in left if q is not found and q.get("key") in covers)]
             for q in merged:
                 left.remove(q)
+                matched.append(str(q.get("key")))
             # SR-361 EX-3: the answer to a principle reaches the records of all its questions
             group = [*merged, *(q for q in left if found.get("principle")
                                 and q.get("principle") == found.get("principle"))]
@@ -151,24 +255,7 @@ def handle(ctx: HookContext) -> HookOutput | None:
                               "records": [], "keys": list(map(str, covers))}
             if _free_text(entry):
                 entry["free_text"] = True
-    _apply_conflicts(core, ctx.session_id, entries, key_of)
-    elsewhere = _tag_proofs(core, ctx.session_id, entries, key_of)
-    _tag_waivers(core, ctx.session_id, entries, key_of)
-    logged = core.log_append_many("events", [("question-answer", e) for e in entries])
-    _share_proofs(core, entries, elsewhere)
-    from iaso.mergedriver.conflicts import stage_choice
-
-    stage_choice(core)
-    from iaso.understand import gate
-
-    held = gate.state(Path(ctx.root), ctx.session_id)
-    if held.reason.startswith(gate.INTENT_CHANGE) and not any(e.get("asked") for e in entries):
-        # SR-225 EX-5, SR-378 EX-3: the owner answered the change put to them (not a judge
-        # question): the hold on the confirmed record opens, no check is rerun
-        gate.open(core, ctx.session_id, held.message_digest, "answer",
-                  "the owner answered the question it raised")
-    judge.rejudge(core, ctx.session_id, logged)
-    return None
+    return matched
 
 
 def _carried(core: Any, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -203,9 +290,11 @@ def _free_text(entry: dict[str, Any]) -> bool:
     return rest.strip(" ,;\n") != ""
 
 
-def _note_asked(ctx: HookContext) -> None:
+def _note_asked(ctx: HookContext, matched: Sequence[str] = ()) -> None:
     """SR-361 EX-6: the question tool ran, so the ask gate opens even in a session whose
-    pre-tool hook predates the question tool's matcher (hooks.json is read at session start)."""
+    pre-tool hook predates the question tool's matcher (hooks.json is read at session start).
+    It runs last, after the answers are logged: ``matched`` names the questions they closed,
+    which counted as asked when this ran first."""
     from iaso.understand import judge
 
     if not judge.questions_path(ctx.root, ctx.session_id).exists():
@@ -213,18 +302,18 @@ def _note_asked(ctx: HookContext) -> None:
     try:
         from iaso.api import open_core
 
-        judge.note_asked(open_core(ctx.root), ctx.session_id)
-    except Exception:  # noqa: BLE001 - logging the owner's answers comes first
-        pass
+        judge.note_asked(open_core(ctx.root), ctx.session_id, matched)
+    except Exception as exc:  # noqa: BLE001 - the answer is already recorded
+        log_error(ctx.root, ctx.name, f"could not record asked questions: {exc}")
 
 
-def _share_proofs(core, entries: list[dict], elsewhere: list[tuple[Any, dict]]) -> None:
+def _share_proofs(core, entries: list[dict], elsewhere: list[tuple[Any, dict]]) -> list[Any]:
     """DEC-116, DEC-257: the owner's yes to a proof is an outcome, committed so it follows the
     record through a merge and a renumber; the answer entry itself (their words) stays local.
     A yes to a question filed in another checkout also goes in that checkout's log, where the
-    branch delivering the record carries it."""
+    branch delivering the record carries it. Returns those other checkouts, once each: their
+    logs are staged by the caller, a step that can wait."""
     from iaso.capture import proof
-    from iaso.mergedriver.conflicts import stage_choice
 
     def share(where, entry: dict) -> None:
         tag = entry.get("proof")
@@ -237,12 +326,15 @@ def _share_proofs(core, entries: list[dict], elsewhere: list[tuple[Any, dict]]) 
     for entry in entries:
         if id(entry) not in other:       # recorded once, in the checkout that filed the question
             share(core, entry)
+    others: list[Any] = []
     for where, entry in elsewhere:
         try:
             share(where, entry)
-            stage_choice(where)
         except Exception:  # noqa: BLE001 - the answer is logged; another checkout never fails it
-            pass
+            continue
+        if not any(where is seen for seen in others):
+            others.append(where)
+    return others
 
 
 def _proof_files(core, session: str) -> list[tuple[Path, Path]]:
