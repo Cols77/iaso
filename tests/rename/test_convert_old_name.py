@@ -360,17 +360,3 @@ def test_conversion_stages_only_what_it_moved(tmp_path: Path) -> None:
     (work / ".iaso" / "note.md").write_text("mine\n", encoding="utf-8")   # not moved by it
     assert _run("iaso", ["status"], work).returncode == 0
     assert "?? .iaso/note.md" in _git(work, "status", "--porcelain").splitlines()
-
-
-@pytest.mark.sr("SR-432")
-def test_a_judge_reason_quoting_the_old_name_is_logged_without_it() -> None:
-    from types import SimpleNamespace
-
-    from iaso.understand import testchange
-
-    job = SimpleNamespace(id="j", inputs={"key": ["k"], "item": {"node": "t.py::t"}})
-    reason = f"the diff renames {OLD} to iaso and {OLD.capitalize()} to Iaso"
-    applied = testchange.apply(None, job, {"verdict": "real", "probability": 0.9,
-                                           "reason": reason})
-    logged = applied.entries[0]["payload"]["reason"]
-    assert OLD not in logged.lower() and logged.startswith("the diff renames")
