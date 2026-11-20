@@ -711,7 +711,8 @@ class _Pass:
 
     def run(self, job_id: str | None, leave: Callable[[], bool] | None = None) -> list[str]:
         self.report_unledgered()
-        self.queued = {j.id: j for j in jobs.queued(self.root, self.session)}
+        # a finished job is skipped by process() anyway: only the unfinished ones are read
+        self.queued = {j.id: j for j in jobs.pending(self.root, self.session)}
         if job_id is not None:
             for job in [self.queued[job_id]] if job_id in self.queued else []:
                 self.process(job)
@@ -723,7 +724,7 @@ class _Pass:
         while True:
             if leave is not None and leave():
                 break            # the session ended or the worker is old: the rest stays queued
-            waiting = [j for j in jobs.queued(self.root, self.session) if j.id not in seen]
+            waiting = [j for j in jobs.pending(self.root, self.session) if j.id not in seen]
             if not waiting:
                 break
             if limit > 1 and len(batch := self._batch(waiting, limit)) > 1:
