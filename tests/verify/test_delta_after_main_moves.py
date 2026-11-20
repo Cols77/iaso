@@ -72,3 +72,35 @@ def test_the_merge_checks_run_step_takes_the_covering_run_not_the_full_suite(
     out = fullrun.full_run(core, open_verify(core), pending=True, reasons=["main moved"],
                            unverified=False, waived=False, run_full=True, runner=no_full_run)
     assert out["ran"] and out["delta"] and out["verdict"] == "passed", out
+
+
+def test_landing_delta_runs_repository_wide_checks_on_record_changes(repo: Path) -> None:
+    make_project(repo)
+    config = repo / ".iaso/config.yaml"
+    config.write_text("verify:\n  delta_tests: [tests/test_repo_state.py]\n", encoding="utf-8")
+    write(repo, "tests/test_repo_state.py", """
+from pathlib import Path
+
+
+def test_repo_state():
+    expected = Path(".iaso/repo-state.txt")
+    assert expected.read_text() == "clean"
+""")
+    write(repo, ".iaso/repo-state.txt", "clean")
+    commit_all(repo, "base")
+    core = open_core(repo)
+    assert open_verify(core).run(full=True).ok
+
+    write(repo, ".iaso/repo-state.txt", "broken")
+    commit_all(repo, "change a tracked record artifact")
+    core, verify, plan = _plan(repo)
+    assert fullrun.run_of_merged_tree(core, verify) is None
+    from iaso.merge import _verification
+
+    state = _verification(core, [], [".iaso/repo-state.txt"], "HEAD^")
+    # owner 2026-11-20: delta_tests join the delta run but never make a full run pending
+    assert "repository-wide tests" not in " ".join(state.get("full_pending_reasons", []))
+    assert plan is not None and plan[1] == []
+    result = fullrun.run_delta(core, verify, *plan)
+    assert not result.ok
+    assert result.failed == ["tests/test_repo_state.py::test_repo_state"]

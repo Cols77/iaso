@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, TextIO
 
 from iaso.hosts.claude_code.hookio import (
+    BudgetExceeded,
     Deadline,
     HookContext,
     HookOutput,
@@ -640,7 +641,9 @@ def stale_hold(ctx: HookContext, core: Any, index: Mapping[str, Any],
         if git_operation(Path(ctx.root)) is not None:
             return [], []   # report-8f8dd5df: a merge's stale links are the merge's to settle
         turn_id = turn.get("turn_id")
-        state = stale.turn_state(core, ctx.session_id, str(turn_id) if turn_id else None)
+        deadline = capped_deadline(ctx)
+        state = stale.turn_state(core, ctx.session_id, str(turn_id) if turn_id else None,
+                                 check=lambda: deadline.check("stale links"))
         if not state.valid:
             return [], []
         before = []
@@ -654,7 +657,8 @@ def stale_hold(ctx: HookContext, core: Any, index: Mapping[str, Any],
             # SR-310: its test runs and judge calls keep to the hook's time (hook-stop-e98405d1)
             waiting = stale.settle_drift(core, ctx.session_id, open_rows, no_judge,
                                          budget_s=time_left_s(ctx))
-            state = stale.turn_state(core, ctx.session_id, str(turn_id) if turn_id else None)
+            state = stale.turn_state(core, ctx.session_id, str(turn_id) if turn_id else None,
+                                     check=lambda: deadline.check("stale links"))
             # SR-174, DEC-060: a check that waits for the judge does not hold the turn
             open_rows = [r for r in stale.unresolved(core, ctx.session_id, state)
                          if r.record not in no_judge]
@@ -676,6 +680,8 @@ def stale_hold(ctx: HookContext, core: Any, index: Mapping[str, Any],
             stale.set_hold_count(ctx.root, ctx.session_id, str(turn_id), held + 1)
             return [*waiting, *stale.hold_lines(open_rows, held + 1, limit), *before], []
         return [], [*waiting, *question_released(core, ctx.session_id, open_rows, index, held)]
+    except BudgetExceeded:
+        return [], [skip_notice(["stale links"])]
     except Exception:  # noqa: BLE001 - an advisory lane never fails the stop
         return [], []
 

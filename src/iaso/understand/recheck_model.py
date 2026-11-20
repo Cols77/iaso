@@ -71,7 +71,8 @@ def cited_answers_problem(payload: Mapping[str, Any], logged: Mapping[str, Mappi
 
 
 def resolved_answers(payload: Mapping[str, Any], logged: Mapping[str, Mapping[str, Any]],
-                     bound: Mapping[str, Mapping[str, Any]], core: Any = None
+                     bound: Mapping[str, Mapping[str, Any]], core: Any = None, *,
+                     message_sessions: Any = None
                      ) -> Mapping[str, Mapping[str, Any]]:
     """``logged`` with the ``asked`` of each answer ``payload`` cites that carries none of
     its own, resolved the way the judge's premise counts it (``premise.answer_entries``):
@@ -87,7 +88,7 @@ def resolved_answers(payload: Mapping[str, Any], logged: Mapping[str, Mapping[st
             continue
         asked: Any = bound.get(str(digest))
         if not isinstance(asked, Mapping):
-            asked = _spoken_asked(payload, answer, core)
+            asked = _spoken_asked(payload, answer, core, message_sessions)
         if asked is None:
             continue
         out = dict(logged) if out is None else out
@@ -95,7 +96,7 @@ def resolved_answers(payload: Mapping[str, Any], logged: Mapping[str, Mapping[st
     return logged if out is None else out
 
 
-def _spoken_asked(payload: Mapping[str, Any], answer: Mapping[str, Any], core: Any
+def _spoken_asked(payload: Mapping[str, Any], answer: Mapping[str, Any], core: Any, message_sessions: Any = None
                   ) -> Mapping[str, Any] | None:
     """The approval's records whose message was spoken in the session of ``answer``, a plain
     question-tool answer to the agent's own question, as its ``asked``; None when there is
@@ -109,6 +110,10 @@ def _spoken_asked(payload: Mapping[str, Any], answer: Mapping[str, Any], core: A
     records = []
     for item in payload.get("records") or ():
         record = index.get(str(item.get("id"))) if isinstance(item, Mapping) else None
-        if record is not None and session in _message_sessions(core, record):
+        if record is None:
+            continue
+        sessions = (message_sessions(record.id) if message_sessions is not None
+                    else _message_sessions(core, record))
+        if session in sessions:
             records.append({"id": item.get("id"), "hash": item.get("hash")})
     return {"records": records} if records else None

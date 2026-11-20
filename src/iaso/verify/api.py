@@ -406,7 +406,18 @@ class Verify:
             return {n: NodeEvidence(node_id=n, state="none") for n in nodes}
         index, key = self.index(), self.env_key()
         identity = self.identity()
-        return {n: node_evidence(index, tmap, n, key, identity) for n in nodes}
+        members: dict[str, list[str]] = {}
+        for recorded in index.get("nodes", {}):
+            members.setdefault(recorded.split("::", 1)[0], []).append(recorded)
+        closures: dict[str, str | None] = {}
+        out: dict[str, NodeEvidence] = {}
+        for node in nodes:
+            file = node.split("::", 1)[0]
+            if file not in closures:
+                closures[file] = tmap.closure_hash(file)
+            out[node] = node_evidence(index, tmap, node, key, identity,
+                                      records=members.get(file, ()), closure=closures[file])
+        return out
 
     def identity(self, *, compute: bool = False) -> str | None:
         """The content identity cached under the env key (VS3); computed only on record."""
@@ -573,8 +584,8 @@ class Verify:
             out[ref] = tuple(tests)
         return out
 
-    def requirement_failures(self, ids: Iterable[str] | None = None,
-                             ) -> dict[str, list[dict[str, Any]]]:
+    def requirement_failures(self, ids: Iterable[str] | None = None, *,
+                             statuses: Mapping[str, Any] | None = None) -> dict[str, list[dict[str, Any]]]:
         """Requirements whose acceptance tests fail: ``{SR: [{test, examples, state,
         regression, stale, last_run}]}``.
 
@@ -584,7 +595,7 @@ class Verify:
         never passed (not yet passing) as much as a regression (R3). ``stale`` marks a
         failure recorded on another identity (code, test or environment changed since)."""
         return {record_id: [item for item in items if item["failing"]]
-                for record_id, items in self.acceptance(ids).items()
+                for record_id, items in self.acceptance(ids, statuses=statuses).items()
                 if any(item["failing"] for item in items)}
 
     def unverified_acceptance(self, ids: Iterable[str] | None = None,
@@ -595,8 +606,8 @@ class Verify:
                 for record_id, items in self.acceptance(ids).items()
                 if any(item["unverified"] for item in items)}
 
-    def acceptance(self, ids: Iterable[str] | None = None,
-                   ) -> dict[str, list[dict[str, Any]]]:
+    def acceptance(self, ids: Iterable[str] | None = None, *,
+                   statuses: Mapping[str, Any] | None = None) -> dict[str, list[dict[str, Any]]]:
         """Every acceptance test of the requirements ``ids`` (default: all) with its state:
         ``{SR: [{test, examples, state, regression, masked, stale, failing, unverified,
         last_run}]}``; ``failing`` and ``unverified`` are exclusive, both false only for a
@@ -633,7 +644,7 @@ class Verify:
         evidence = self.evidence(refs) if refs else {}
         masked: dict[str, set[str]] = {}  # test file -> SRs whose changed test hid a regression
         nodes: dict[str, list[dict[str, Any]]] = {}   # test file -> its flags
-        for item in self.masked_regressions() if refs else ():
+        for item in self.masked_regressions(statuses=statuses) if refs else ():
             masked.setdefault(item["node"].split("::", 1)[0], set()).update(item["requirements"])
             nodes.setdefault(item["node"].split("::", 1)[0], []).append(
                 {"node": item["node"], "requirements": sorted(item["requirements"])})
@@ -704,13 +715,21 @@ class Verify:
         owner's agreement resolves it (DEC-261: no judge releases it); the owner agrees by
         confirming the requirement with the changed test or by answering the flag's question
         "needed". ``files`` limits it to those test files."""
-        from iaso.confirm import approved_test_pins, verified_end
+        from iaso.confirm import approved_test_pins, confirm_events, verified_end
         from iaso.verify.markers import strip_param
 
+        wanted = None if files is None else {f.split("::", 1)[0] for f in files}
+        regressed = [(node, entry["regressed"])
+                     for node, entry in self.index().get("nodes", {}).items()
+                     if entry.get("regressed") and (wanted is None or
+                                                    node.split("::", 1)[0] in wanted)]
+        if not regressed:
+            return []
+        regressed_files = {node.split("::", 1)[0] for node, _ in regressed}
         core = self.core
         index = core.index()
         statuses = core.status() if statuses is None else statuses
-        pins = approved_test_pins(core.events(), core.config.approve.affirmations, index)
+        pins = approved_test_pins(confirm_events(core), core.config.approve.affirmations, index)
         changed: dict[str, dict[str, list[str]]] = {}
         for record_id, status in statuses.items():
             confirmation = getattr(status, "confirmation", "proposed")
@@ -719,7 +738,7 @@ class Verify:
             pinned = pins.get(record_id, {})
             for link in index[record_id].links:
                 end = verified_end(link)
-                if end is None:
+                if end is None or end.split("::", 1)[0] not in regressed_files:
                     continue
                 now = core.hash_target(link.target)
                 if now is not None and now in pinned.get(end, ()):
@@ -729,7 +748,6 @@ class Verify:
                     examples.append(link.example)
         if not changed:
             return []
-        wanted = None if files is None else {f.split("::", 1)[0] for f in files}
 
         def reaching(node_id: str, test_file: str) -> dict[str, list[str]]:
             """The requirements a link reaches the node through: a file-level link covers
@@ -747,25 +765,22 @@ class Verify:
         answers: Mapping[str, str] | None = None   # read once, only when a flag stands
         tmap = self.test_map()
         out = []
-        for node_id, entry in sorted(self.index().get("nodes", {}).items()):
-            regressed = entry.get("regressed") or {}
+        for node_id, regression in sorted(regressed):
             test_file = node_id.split("::", 1)[0]
-            requirements = reaching(node_id, test_file) if regressed else {}
+            requirements = reaching(node_id, test_file)
             if not requirements:
-                continue
-            if wanted is not None and test_file not in wanted:
                 continue
             info = tmap.files.get(test_file)
             deleted = info is None or strip_param(node_id) not in info.get("nodes", {})
-            if not regressed.get("masked_by") and not deleted:
+            if not regression.get("masked_by") and not deleted:
                 continue  # still failing: an ordinary regression (unresolved_regressions)
-            item = {"node": node_id, "passed_in": regressed.get("passed_in"),
-                    "failed_in": regressed.get("failed_in"),
-                    "masked_by": regressed.get("masked_by"),
+            item = {"node": node_id, "passed_in": regression.get("passed_in"),
+                    "failed_in": regression.get("failed_in"),
+                    "masked_by": regression.get("masked_by"),
                     "requirements": requirements}
             if answers is None:
-                answers = judge_answers(self.core)
-            if testchange.owner_needed(answers, node_id, list(item["requirements"])):
+                answers = judge_answers(core)
+            if testchange.owner_needed(answers, node_id, list(requirements)):
                 continue  # report-683650f8: the owner answered the flag's question: needed
             out.append(item)
         return out

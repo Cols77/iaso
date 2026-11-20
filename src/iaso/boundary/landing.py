@@ -45,6 +45,10 @@ def marker(root: Path, head: str) -> Path:
     return state_dir(Path(root)) / "cache" / "landed" / f"{head}.json"
 
 
+def tidy_subject(head: str) -> str:
+    return f"iaso: tidy after the landing of {head[:12]}"
+
+
 # --------------------------------------------------------------------------- post-merge proofs
 
 
@@ -489,7 +493,7 @@ def _commit(root: Path, removed: list[str], archived: list[str], head: str) -> N
 
     spec = state_dir(root) / "cache" / f"landing-{head[:12]}.paths"
     spec.parent.mkdir(parents=True, exist_ok=True)
-    message = f"iaso: tidy after the landing of {head[:12]}" + chr(10) * 2 + "SR: SR-296"
+    message = tidy_subject(head) + chr(10) * 2 + "SR: SR-296"
     paths = log.committable(root, [*removed, *archived])  # the log code picks its own paths
     try:
         for attempt in range(5):  # a git process just after the merge may still hold index.lock
@@ -789,8 +793,10 @@ def land(root: Path, head: str, before: str, session: str | None = None) -> dict
              f"queued {queued} records for the judge",
              f"{len(cases)} cases went to debugging"]
     line = f"iaso: landing {head[:12]}: " + "; ".join(p for p in parts if p)
-    result = {"line": line, "removed": removed, "built": built, "outside": outside, "archived": moved,
-              "queued": queued, "worktrees": gone, "kept": kept, "sessions": ended, "cases": len(cases),
+    result = {"line": line, "head": head, "before": before,
+              "removed": removed, "built": built, "outside": outside, "archived": moved,
+              "queued": queued, "worktrees": gone, "kept": kept, "sessions": ended,
+              "cases": len(cases),
               "post_merge": proofs, "owner_words": len(words_back)}
     summary.write_cases(open_core(root), head,
                         [{**c, "state": "open"} for c in debug.from_landing(root, cases)])

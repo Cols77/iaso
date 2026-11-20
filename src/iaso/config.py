@@ -34,6 +34,7 @@ class VerifyConfig:
     python: str = ""
     flaky_rerun: bool = True
     infra_globs: tuple[str, ...] = DEFAULT_INFRA_GLOBS
+    delta_tests: tuple[str, ...] = ()  # repository-wide test files included in every landing delta
     # SR-110: tests chosen by the functions they execute (auto), or by imports only (off)
     coverage: str = "auto"
 
