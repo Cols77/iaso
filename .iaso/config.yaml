@@ -34,6 +34,10 @@ verify:
   infra_globs: ["**/conftest.py", pyproject.toml, uv.lock, pytest.ini, tox.ini, setup.cfg,
                 src/iaso/verify/pytest_plugin.py]
   workers: 2  # pytest-xdist (a dev dependency): the cap iaso's rules allow
+  delta_tests:
+    - tests/logs/test_tracked_rejection_no_owner_words.py
+    - tests/plugin/test_bundle_fresh.py
+    - tests/rename/test_convert_old_name.py
 judgment:
   backend: jev
   jev:

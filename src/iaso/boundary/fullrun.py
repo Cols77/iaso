@@ -123,18 +123,21 @@ def verdict_of(result: Any, core: Any | None = None) -> str:
     return "failed" if (live_failures(failed, core) if core is not None else failed) else "passed"
 
 
-def _differs_from_index(root: Any) -> bool:
-    """Whether a working file outside ``.iaso/`` differs from the index (unknown: yes): the
-    index is then not what this checkout holds."""
+def _differs_from_index(root: Any, *, include_records: bool = False) -> bool:
+    """Whether the working files the tests can see differ from the index."""
     from iaso.verify.evidence import _CACHE_PARTS, _git
 
-    listed = [_git(root, "diff", "--name-only", "-z"),
-              _git(root, "ls-files", "--others", "--exclude-standard", "-z")]
-    if None in listed:
+    tracked = _git(root, "diff", "--name-only", "-z")
+    untracked = _git(root, "ls-files", "--others", "--exclude-standard", "-z")
+    if tracked is None or untracked is None:
         return True
-    return any(path and not path.startswith(".iaso/")
-               and not _CACHE_PARTS & set(path.split("/"))
-               for out in listed for path in str(out).split("\0"))
+
+    def paths(raw: str, records: bool) -> bool:
+        return any(path and (records or not path.startswith(".iaso/"))
+                   and not _CACHE_PARTS & set(path.split("/"))
+                   for path in raw.split("\0"))
+
+    return paths(tracked, include_records) or paths(untracked, False)
 
 
 def _without_records(root: Any, tree: Any) -> str | None:
@@ -180,14 +183,27 @@ def _paths_between(root: Any, tree: Any, other: Any) -> list[str] | None:
                   if p and not p.startswith(".iaso/") and not version_only(p))
 
 
-def _delta_selection(verify: Any, paths: Sequence[str]) -> Any:
+def _delta_inputs(core: Any, paths: Sequence[str]) -> list[str]:
+    return list(dict.fromkeys([*paths, *core.config.verify.delta_tests]))
+
+
+def _evidence_tree(core: Any, tree: str | None) -> str | None:
+    # Repository-wide tests may inspect tracked records and logs as well as source.
+    if core.config.verify.delta_tests:
+        return tree or None
+    return _without_records(core.root, tree)
+
+
+def _delta_selection(core: Any, verify: Any, paths: Sequence[str]) -> Any:
     """The covering tests of ``paths``, every one of them, or None when only a full run will do:
     shared test infrastructure changed, a source file has no covering test, or nothing is
     selected. shortcut: a change only to files no test covers (docs) needs a full run; let it
     count with no run once such a change is common after main moves."""
-    selection = verify.select(list(paths), budget_s=DELTA_BUDGET_S)
+    selection = verify.select(_delta_inputs(core, paths), budget_s=DELTA_BUDGET_S)
     if selection.infra_changed or selection.unknown_coverage or selection.deferred \
             or not selection.nodes:
+        return None
+    if not set(core.config.verify.delta_tests).issubset(selection.nodes):
         return None
     return selection
 
@@ -228,7 +244,7 @@ def delta_plan(core: Any, verify: Any, now: Mapping[str, Any]
         if not clean_pass(payload, core):
             return None                      # the newest full run of this branch decides
         paths = _paths_between(root, run_tree["head_tree"], tree["head_tree"])
-        if not paths or _delta_selection(verify, paths) is None:
+        if paths is None or _delta_selection(core, verify, paths) is None:
             return None
         return payload, paths
     return None
@@ -241,7 +257,7 @@ def run_delta(core: Any, verify: Any, base: Mapping[str, Any], paths: Sequence[s
     print(f"iaso: running the tests that {len(paths)} changed path(s) since the green full run "
           f"{base.get('run_id')} affect (main moved; no new full run)", file=sys.stderr,
           flush=True)
-    return verify.run(changed=list(paths), budget_s=DELTA_BUDGET_S, extends={
+    return verify.run(changed=_delta_inputs(core, paths), budget_s=DELTA_BUDGET_S, extends={
         "run_id": base.get("run_id"), "tree": (base.get("tree") or {}).get("head_tree"),
         "changed": list(paths)})
 
@@ -259,7 +275,7 @@ def _delta_of_merged_tree(core: Any, verify: Any, merged: str, clean: str,
         payload = entry.payload
         extends, tree = payload.get("extends") or {}, payload.get("tree") or {}
         if not extends or tree.get("dirty") != clean \
-                or _without_records(root, tree.get("head_tree")) != merged:
+                or _evidence_tree(core, tree.get("head_tree")) != merged:
             continue
         same, env_now = _same_env(verify, payload, env_now)
         if not same:
@@ -274,7 +290,7 @@ def _delta_of_merged_tree(core: Any, verify: Any, merged: str, clean: str,
         if base is None or not clean_pass(base, core) \
                 or (base.get("tree") or {}).get("head_tree") != extends.get("tree"):
             continue
-        selection = _delta_selection(verify, paths)
+        selection = _delta_selection(core, verify, paths)
         ran = {str(n.get("id") or n.get("nodeid") or "").split("::", 1)[0]
                for n in payload.get("nodes") or ()}
         if selection is None or any(n.split("::", 1)[0] not in ran for n in selection.nodes):
@@ -289,16 +305,17 @@ def run_of_merged_tree(core: Any, verify: Any) -> Mapping[str, Any] | None:
     see the one a branch's worktree recorded before it lands.
 
     The merged tree is the index: the staged result during a merge, the commit after a
-    fast-forward. The run counts on an exact match outside ``.iaso/``: a clean checkout and
-    the same environment. The newest finished run of that tree decides: a later red one
+    fast-forward. Match all tracked paths when repository-wide tests are configured.
+    Otherwise only paths outside ``.iaso/`` must match. Require a clean checkout and the
+    same environment. The newest finished run of that tree decides: a later red one
     withdraws an earlier green one."""
     from iaso.normalize import canonical_json, sha256_bytes
     from iaso.verify.evidence import _git
 
     root = core.root
-    if _differs_from_index(root):
+    if _differs_from_index(root, include_records=bool(core.config.verify.delta_tests)):
         return None
-    merged = _without_records(root, (_git(root, "write-tree") or "").strip())
+    merged = _evidence_tree(core, (_git(root, "write-tree") or "").strip())
     if merged is None:
         return None
     clean = sha256_bytes(canonical_json([]))  # tree_identity's ``dirty`` with nothing changed
@@ -309,7 +326,7 @@ def run_of_merged_tree(core: Any, verify: Any) -> Mapping[str, Any] | None:
         payload = entry.payload
         tree = payload.get("tree") or {}
         if (not payload.get("full") or tree.get("dirty") != clean
-                or _without_records(root, tree.get("head_tree")) != merged):
+                or _evidence_tree(core, tree.get("head_tree")) != merged):
             continue
         if env_now is None:
             env_now = {"env_key": verify.env_key(), "identity": verify.identity(compute=True)}
@@ -334,10 +351,16 @@ def full_run(core: Any, verify: Any, *, pending: bool, reasons: list[str], unver
                            "verdict": "not-run", "reasons": list(reasons),
                            "waived": waived, "identity": now}
     latest = latest_full_run(core)
-    if latest is not None and clean_pass(latest, core) and identical(latest, now):
+    from iaso.verify.evidence import _git
+
+    # The ordinary dirty digest ignores records. Repository-wide checks can read them.
+    matching_records = not core.config.verify.delta_tests or _git(
+        core.root, "diff", "--name-only", "HEAD", "--", core.paths.iaso.name) == ""
+    if matching_records and latest is not None and clean_pass(latest, core) and identical(latest, now):
         out.update({"reused": True, "run_id": latest.get("run_id"), "verdict": "passed"})
         return out
-    if latest is not None and completed_red(latest, core) and identical(latest, now):
+    if matching_records and latest is not None and completed_red(latest, core) \
+            and identical(latest, now):
         # the same tree and environment already failed: repeating it only delays the same
         # answer (a push must not rerun a multi-minute suite to fail again)
         from iaso.verify.evidence import GOOD_OUTCOMES as GOOD
@@ -353,7 +376,7 @@ def full_run(core: Any, verify: Any, *, pending: bool, reasons: list[str], unver
         out["run_id"] = latest.get("run_id")  # the run that satisfied full verification
     if not out["needed"] or not run_full:
         return out
-    plan = delta_plan(core, verify, now)
+    plan = delta_plan(core, verify, now) if matching_records else None
     if plan is not None:     # SR-254, DEC-549: only what changed since a green full run
         _say(core, STEP_DELTA)
         result = run_delta(core, verify, *plan)
