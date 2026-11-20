@@ -11,11 +11,12 @@ from __future__ import annotations
 import calendar
 import os
 import re
+import shutil
 import time
 from pathlib import Path
 from typing import Any
 
-from iaso.contracts import Job, JobResult, is_infra
+from iaso.contracts import Job, JobError, JobResult, is_infra
 from iaso.understand import files, jobs, ledger, worker
 
 
@@ -81,15 +82,48 @@ def due(outcome: JobResult, in_row: int, now: float | None = None) -> bool:
 
 
 def failures(core: Any, session: str) -> list[JobResult]:
-    """The error results whose job has no ok result, oldest first (the "couldn't check" line)."""
+    """The error results whose job has no ok result, oldest first (the "couldn't check" line);
+    a closed job (``close``) is no failure."""
     if core is None:
         return []
     root = Path(core.root)
     folder = files.results_dir(root, session)
     found = [r for p in sorted(folder.glob("*.json")) if folder.is_dir()
              and (r := jobs.result(root, session, p.stem)) is not None and r.status == "error"
+             and not (r.error and r.error.step == CLOSED)
              and jobs.load(root, session, p.stem) is not None]
     return sorted(found, key=lambda r: (r.started, r.job))
+
+
+CLOSED = "closed"
+
+
+def close(core: Any, session: str, job_id: str, why: str) -> bool:
+    """Close a job that is not to run again (report-4aae9912: a gone session's job whose check
+    another job covers): its result says ``closed`` and why, so ``retry_failed`` never runs it.
+    Nothing is deleted: an earlier result is kept beside it as ``<id>.json.before-close``.
+    False when the job is unknown, finished ok, already closed, or a live worker holds the
+    session."""
+    root = Path(core.root)
+    if jobs.load(root, session, job_id) is None:
+        return False
+    old = jobs.result(root, session, job_id)
+    if old is not None and (old.status == "ok" or (old.error and old.error.step == CLOSED)):
+        return False
+    token = worker.acquire(root, session)
+    if token is None:
+        return False
+    try:
+        path = jobs.result_path(root, session, job_id)
+        if path.exists():
+            shutil.copy2(path, path.with_name(path.name + ".before-close"))
+        at = jobs.now()
+        jobs.write_result(root, session, JobResult(
+            job=job_id, status="error", error=JobError(CLOSED, why), started=at, finished=at))
+        ledger.record(root, session, job_id)
+    finally:
+        worker.release(root, session, token)
+    return True
 
 
 def consecutive_failures(root: Path, session: str) -> int:
