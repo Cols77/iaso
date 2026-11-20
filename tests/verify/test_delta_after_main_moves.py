@@ -98,8 +98,8 @@ def test_repo_state():
     from iaso.merge import _verification
 
     state = _verification(core, [], [".iaso/repo-state.txt"], "HEAD^")
-    assert state["full_pending"]
-    assert "repository-wide tests" in " ".join(state["full_pending_reasons"])
+    # owner 2026-11-20: delta_tests join the delta run but never make a full run pending
+    assert "repository-wide tests" not in " ".join(state.get("full_pending_reasons", []))
     assert plan is not None and plan[1] == []
     result = fullrun.run_delta(core, verify, *plan)
     assert not result.ok

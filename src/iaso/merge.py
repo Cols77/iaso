@@ -442,9 +442,6 @@ def _verification(core: Core, touched: Sequence[str], paths: Sequence[str],
         if counted is not None:
             is_pending, reasons = False, []
             out["full_run_counted"] = counted.get("run_id")
-        elif paths and core.config.verify.delta_tests:
-            is_pending = True
-            reasons.append("repository-wide tests need passing evidence on the merged tree")
         if is_pending:
             digest = range_digest(core.root, fork)
             waiver = digest if waived(core, digest) else None
