@@ -764,7 +764,8 @@ class Verify:
         from iaso.understand import testchange
         from iaso.understand.judge import answers_by_key as judge_answers
 
-        answers: Mapping[str, str] | None = None   # read once, only when a flag stands
+        answers: Mapping[str, str] | None = None
+        verdicts: dict[tuple[str, ...], dict[str, Any]] | None = None
         tmap = self.test_map()
         out = []
         for node_id, regression in sorted(regressed):
@@ -780,18 +781,20 @@ class Verify:
                     "failed_in": regression.get("failed_in"),
                     "masked_by": regression.get("masked_by"),
                     "requirements": requirements}
-            item["judge"] = self._judge_test_change(item, regression.get("head"), deleted)
-            if item["judge"].get("real"):
-                continue  # a judge read the change: real and needed, not made just to pass
             if answers is None:
-                answers = judge_answers(self.core)
-            if testchange.owner_needed(answers, node_id, list(item["requirements"])):
-                continue  # report-683650f8: the owner answered the flag's question: needed
-            out.append(item)
+                answers = judge_answers(core)
+            if testchange.owner_needed(answers, node_id, list(requirements)):
+                continue
+            if verdicts is None:
+                verdicts = testchange.verdicts(core)
+            item["judge"] = self._judge_test_change(item, regression.get("head"), deleted,
+                                                   verdicts)
+            if not item["judge"].get("real"):
+                out.append(item)
         return out
 
-    def _judge_test_change(self, item: Mapping[str, Any], head: str | None,
-                           deleted: bool) -> dict[str, Any]:
+    def _judge_test_change(self, item: Mapping[str, Any], head: str | None, deleted: bool,
+                           verdicts: Mapping[tuple[str, ...], dict[str, Any]]) -> dict[str, Any]:
         """The background judge's verdict on the test change that hid a regression
         (report-fba0ba92, SR-207): ``{real, verdict, probability, reason}``, ``real`` only on
         a confident "real, needed". Until a ``testchange`` job answers, the flag stays
@@ -801,12 +804,11 @@ class Verify:
 
         key = testchange.key_of(self.core, str(item["node"]), item.get("failed_in"), head,
                                 deleted)
-        found = testchange.verdict(self.core, key)
+        found = verdicts.get(tuple(key))
         if found is not None:
             return found
         try:
-            testchange.enqueue(self.core, item, head, deleted)
-            failed = testchange.failure(self.core, key, item, head, deleted)
+            failed = testchange.enqueue(self.core, item, head, deleted)
         except Exception:  # noqa: BLE001 - a queue failure keeps the flag, never breaks a check
             failed = None
         return {"real": False, "pending": True, **({"failed": failed} if failed else {})}
