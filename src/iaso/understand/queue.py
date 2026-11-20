@@ -8,11 +8,14 @@ inputs make a new id) and asks for a worker without waiting for it. Inside a job
 
 from __future__ import annotations
 
+import calendar
 import os
+import re
+import time
 from pathlib import Path
 from typing import Any
 
-from iaso.contracts import Job, JobResult
+from iaso.contracts import Job, JobResult, is_infra
 from iaso.understand import files, jobs, ledger, worker
 
 
@@ -35,13 +38,14 @@ def enqueue(core: Any, job: Job) -> None:
 
 def retry_failed(core: Any, session: str) -> list[str]:
     """Queue again the jobs whose result is an error (once per call; the worker runs a
-    ``needs`` job before its dependent). Returns the ids put back."""
+    ``needs`` job before its dependent), when ``due``. Returns the ids put back."""
     if core is None or os.environ.get("IASO_JOB"):
         return []
     root = Path(core.root)
     again: list[str] = []
+    in_row = consecutive_failures(root, session)
     for outcome in failures(core, session):
-        if jobs.load(root, session, outcome.job) is None:
+        if not due(outcome, in_row) or jobs.load(root, session, outcome.job) is None:
             continue
         try:
             jobs.result_path(root, session, outcome.job).unlink()
@@ -52,6 +56,28 @@ def retry_failed(core: Any, session: str) -> list[str]:
     if again:
         worker.start_detached(root, session)
     return again
+
+
+# report-a7830a1c: a failure the same inputs always meet again; a changed record is a new job
+PERMANENT = re.compile(r"too large for the judge model|request is too long", re.I)
+HOST_WAIT_S = (60, 300, 1800, 3600)   # by failures in a row: a host that cannot serve now
+
+
+def due(outcome: JobResult, in_row: int, now: float | None = None) -> bool:
+    """Whether a failed job is worth running again now: never after a permanent failure; after a
+    host failure (``contracts.is_infra``: out of quota, not installed, disk full) only once the
+    wait for this many failures in a row has passed since it failed; any other at once."""
+    text = f"{outcome.error.step}: {outcome.error.message}" if outcome.error else ""
+    if PERMANENT.search(text):
+        return False
+    if not is_infra(text):
+        return True
+    wait = HOST_WAIT_S[min(max(in_row, 1), len(HOST_WAIT_S)) - 1]
+    try:
+        failed = calendar.timegm(time.strptime(outcome.finished, "%Y-%m-%dT%H:%M:%SZ"))
+    except (TypeError, ValueError):
+        return True
+    return (time.time() if now is None else now) - failed >= wait
 
 
 def failures(core: Any, session: str) -> list[JobResult]:
