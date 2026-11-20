@@ -265,15 +265,20 @@ def find_prompt(core: Core, given: str) -> Mapping[str, Any]:
 def prompt_lookup(core: Core) -> Callable[[str], Mapping[str, Any]]:
     """Read one prompt snapshot for a pass that resolves multiple digests."""
     from bisect import bisect_left
+    from functools import cache
 
-    latest = {str(entry.get("digest", "")): entry
-              for entry in _entries(core.paths.prompt_lines())}
-    keys = sorted((digest.removeprefix("sha256:"), digest) for digest in latest)
+    @cache
+    def snapshot():
+        latest = {str(entry.get("digest", "")): entry
+                  for entry in _entries(core.paths.prompt_lines())}
+        keys = sorted((digest.removeprefix("sha256:"), digest) for digest in latest)
+        return latest, keys
 
     def find(given: str) -> Mapping[str, Any]:
         wanted = given.strip().lower().removeprefix("sha256:")
         if not re.fullmatch(r"[0-9a-f]+", wanted or "x") or len(wanted) < MIN_PREFIX:
             raise Refused(f"prompt digest '{given}' must be at least {MIN_PREFIX} hex digits")
+        latest, keys = snapshot()
         first = bisect_left(keys, (wanted, ""))
         if first == len(keys) or not keys[first][0].startswith(wanted):
             raise Refused(f"prompt {given} is not in the prompt log "
