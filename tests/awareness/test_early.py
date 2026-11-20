@@ -471,3 +471,46 @@ def test_a_record_put_back_as_head_holds_it_is_not_claimed(tmp_path: Path, how: 
     data = publish(open_core(main), [])
     assert data is not None and data["pending"] == [] and "SR-005" not in data["records"]
     assert claim_changes(open_core(main), data) is False and _decisions(main) == []
+
+
+@pytest.mark.parametrize("pick, permitted", [(0, True), (1, False)])
+def test_host_edit_asks_about_both_worktree_versions_before_writing(
+        tmp_path: Path, monkeypatch: Any, pick: int, permitted: bool) -> None:
+    import io
+    import json
+
+    from iaso.hosts.claude_code import pretool, question_answer
+    from iaso.understand import cmd_clarify
+    from iaso import main_guard
+
+    main, other = setup(tmp_path)
+    change(other, "A relay pins the group claimed by feat-x.")
+    # Exercise the conflict guard independently of the general protection on main.
+    monkeypatch.setattr(main_guard, "refusal", lambda *_args: "")
+    core = open_core(main)
+    path = main / core.index()["SR-005"].path
+    original = path.read_text()
+    edit = {"file_path": str(path), "old_string": "A relay pins every stated record.",
+            "new_string": "A relay pins only the records affirmed on main."}
+    session = "early-edit"
+    assert pretool.decide(main, session, "Edit", edit)["hookSpecificOutput"][
+        "permissionDecision"] == "deny"
+    assert path.read_text() == original and not _decisions(main)
+
+    monkeypatch.setattr(cmd_clarify, "latest_prompt", lambda *_args: {
+        "session": session, "digest": "recent-prompt", "text": "Change the relay."})
+    outcome = cmd_clarify.wait(core, session)
+    assert outcome.state == "ask"
+    (question,) = outcome.questions
+    assert "feat-x proposes" in question["question"] and "main proposes" in question["question"]
+
+    chosen = question["options"][pick]["label"]
+    payload = {"session_id": session, "tool_name": "AskUserQuestion",
+               "tool_input": {"questions": [question]},
+               "tool_response": {"answers": {question["question"]: chosen}}}
+    question_answer.main(root=main, stdin=io.StringIO(json.dumps(payload)),
+                         stdout=io.StringIO())
+    (decision,) = _decisions(main)
+    assert decision.fields["chosen"] == chosen
+    assert (pretool.decide(main, session, "Edit", edit) == {}) is permitted
+    assert path.read_text() == original

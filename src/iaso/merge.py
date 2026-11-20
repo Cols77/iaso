@@ -34,7 +34,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from iaso.hashing import clean_rel_path, target_path
@@ -53,8 +53,17 @@ class GitError(RuntimeError):
 
 
 def _git(core: Core, *args: str, check: bool = True) -> str:
-    result = subprocess.run(["git", *args], cwd=core.root, capture_output=True, text=True,
-                            encoding="utf-8", errors="replace")
+    from iaso import timebox
+
+    try:
+        # under a hook's time limit (``timebox.until``) no git call outlasts the time left;
+        # outside one there is no timeout, as before
+        result = subprocess.run(["git", *args], cwd=core.root, capture_output=True, text=True,
+                                encoding="utf-8", errors="replace", timeout=timebox.cap(None))
+    except subprocess.TimeoutExpired:
+        if check:
+            raise GitError(f"git {' '.join(args)} ran out of time") from None
+        return ""
     if check and result.returncode != 0:
         raise GitError(result.stderr.strip() or f"git {' '.join(args)} failed")
     return result.stdout if result.returncode == 0 else ""
@@ -247,7 +256,8 @@ def _base_lines(core: Core, commit: str, stream: str) -> list[str]:
             if line.strip()]
 
 
-def log_integrity(core: Core, base: str) -> tuple[list[str], dict[str, set[str]]]:
+def log_integrity(core: Core, base: str, *,
+                  only: Collection[str] | None = None) -> tuple[list[str], dict[str, set[str]]]:
     """Problems (log entries present at the merge base and since modified or deleted) and the
     digests present there (SP6 6.4).
 
@@ -271,6 +281,9 @@ def log_integrity(core: Core, base: str) -> tuple[list[str], dict[str, set[str]]
         name = path[len(prefix):] if path.startswith(prefix) else path
         if "/" not in name or not name.endswith(".json"):
             continue  # the legacy files are checked line by line below
+        if only is not None and path not in only:
+            gone.add(name)
+            continue
         if status[:1] in ("M", "T"):
             problems.append(f"{path}: entry modified since merge-base {fork[:12]}")
             gone.add(name)

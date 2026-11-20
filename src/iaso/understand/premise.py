@@ -197,7 +197,7 @@ def answer_entries(core: Any, record: Any) -> list[Any]:
     return out
 
 
-def _message_sessions(core: Any, record: Any) -> set[str]:
+def _message_sessions(core: Any, record: Any, lookup: Any = None) -> set[str]:
     """The sessions the owner spoke the messages ``record`` cites in."""
     from iaso.approvals import Refused, find_prompt
 
@@ -210,7 +210,8 @@ def _message_sessions(core: Any, record: Any) -> set[str]:
             if len(wanted) < PREFIX_MIN:
                 continue
             try:
-                session = find_prompt(core, wanted).get("session")
+                entry = lookup(wanted) if lookup is not None else find_prompt(core, wanted)
+                session = entry.get("session")
             except Refused:
                 continue
             if session:
@@ -238,9 +239,11 @@ def owner_words(core: Any) -> list[tuple[str, str]]:
     """SR-335: ``(text, at)`` of the owner's own logged words: their question-tool answers
     and the prompts they typed."""
     from iaso.understand import read
+    from iaso.words import events_of
 
-    said = [(str(e.payload.get("answer") or ""), e.at) for e in core.events()
-            if e.kind == "question-answer" and e.payload.get("via") == "question-tool"]
+    said = [(str(e.payload.get("answer") or ""), e.at)
+            for e in events_of(core, ("question-answer",))
+            if e.payload.get("via") == "question-tool"]
     return said + [(str(p.get("text") or ""), str(p.get("at") or ""))
                    for p in read._prompt_entries(core)]
 

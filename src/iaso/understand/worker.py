@@ -17,12 +17,13 @@ import contextlib
 import dataclasses
 import json
 import os
+import re
 import secrets
 import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +35,45 @@ STALE_S = 30.0                  # a lock whose heartbeat is older is taken over
 HEARTBEAT_S = 5.0
 MIDWAY_S = 120.0     # a count older than this is not the pass in progress
 _HELD: dict[tuple[str, str], str] = {}     # the locks this process holds: (root, session) -> token
+ENDED_LOOK_S = 60.0             # a worker asks this often whether its session still runs
+MAX_LIFE_S = 1800.0             # an older worker hands what is left to a fresh process
+_SESSION_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
+
+
+# ---- when a worker leaves (report-f27227a7) -------------------------------------------------
+
+class _Leave:
+    """A worker stops between jobs and only a timed-out worker hands off its queue."""
+
+    def __init__(self, root: Path, session: str) -> None:
+        self.root = root
+        self.session = session
+        self.why = ""
+        self._born = time.monotonic()
+        self._looked = self._born - ENDED_LOOK_S
+        self._seen_in_claude = False
+
+    def __call__(self) -> bool:
+        if self.why:
+            return True
+        now = time.monotonic()
+        if (files.session_dir(self.root, self.session) / "ended.json").is_file():
+            self.why = "ended"
+        elif _SESSION_ID.fullmatch(self.session) and now - self._looked >= ENDED_LOOK_S:
+            from iaso.understand import loops
+
+            self._looked = now
+            running = loops.claude_sessions()
+            if running is not None:
+                present = self.session in running
+                # Absence is meaningful only after this worker observed the session in Claude.
+                # Codex and Hermes workers can use the same queue with their own session ids.
+                if self._seen_in_claude and not present:
+                    self.why = "ended"
+                self._seen_in_claude |= present
+        if not self.why and now - self._born >= MAX_LIFE_S:
+            self.why = "old"
+        return bool(self.why)
 
 
 # ---- the lock -------------------------------------------------------------------------------
@@ -585,7 +625,7 @@ class _Pass:
         with contextlib.suppress(OSError):
             reporter.path.unlink()
 
-    def run(self, job_id: str | None) -> list[str]:
+    def run(self, job_id: str | None, leave: Callable[[], bool] | None = None) -> list[str]:
         self.report_unledgered()
         self.queued = {j.id: j for j in jobs.queued(self.root, self.session)}
         if job_id is not None:
@@ -597,6 +637,8 @@ class _Pass:
         seen: set[str] = set()
         limit = int(self.core.config.understand.parallel_calls)
         while True:
+            if leave is not None and leave():
+                break            # the session ended or the worker is old: the rest stays queued
             waiting = [j for j in jobs.queued(self.root, self.session) if j.id not in seen]
             if not waiting:
                 break
@@ -640,6 +682,7 @@ def run_loop(core: Any, session: str) -> None:
     from iaso.understand.summary import AFTER_STOP, after_stop
 
     idle_looks = 0
+    leave = _Leave(root, session)
     while True:
         token = acquire(root, session)
         if token is None:
@@ -651,19 +694,27 @@ def run_loop(core: Any, session: str) -> None:
                     # outside it, each turn end met no lock and started one more worker);
                     # looked at on every pass, since a stop that found this worker holding
                     # the lock started no worker of its own
-                    after_stop(core, session)
+                    if not leave():
+                        after_stop(core, session)
                 except Exception:  # noqa: BLE001 - the jobs still run
                     pass
-                ran = _run_locked(core, session, token, None)
+                ran = [] if leave() else _Pass(core, session, token).run(None, leave)
         finally:
             release(root, session, token)
             forget = getattr(core, "forget_log", None)
             if forget is not None:   # the worker lives long: no pass keeps the log (report-30e224a3)
                 forget()
+        left = bool(jobs.pending(root, session)
+                    or (files.session_dir(root, session) / AFTER_STOP).exists())
+        if leave():
+            # report-f27227a7: an ended session's worker goes and leaves its queue; an old one
+            # goes too, and a fresh process (the lock is free now) works on what is left
+            if leave.why == "old" and left:
+                start_detached(root, session)
+            return None
         if ran:
             idle_looks = 0
-        elif idle_looks >= 3 or not (jobs.pending(root, session)
-                                     or (files.session_dir(root, session) / AFTER_STOP).exists()):
+        elif idle_looks >= 3 or not left:
             return None
         else:
             idle_looks += 1

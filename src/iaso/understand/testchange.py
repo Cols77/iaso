@@ -92,35 +92,21 @@ def context_of(core: Any, item: Mapping[str, Any], head: str | None) -> str:
     return "\n".join(parts)
 
 
-def verdict(core: Any, key: list[str]) -> dict[str, Any] | None:
-    """The logged verdict for ``key`` (the latest), ``{real, verdict, probability, reason}``;
-    ``real`` only for a confident "real". None when no job has answered."""
-    found = None
-    for entry in core.log_read("events", [VERDICT_KIND]):
-        if list(entry.payload.get("key") or []) == key:
-            found = entry.payload
-    if found is None:
-        return None
-    probability = float(found.get("probability") or 0.0)
-    return {"real": found.get("verdict") == "real" and probability >= CONFIDENT,
-            "verdict": found.get("verdict"), "probability": probability,
-            "reason": str(found.get("reason") or "")}
+def verdicts(core: Any) -> dict[tuple[str, ...], dict[str, Any]]:
+    """Latest verdicts for a verification pass, keyed by the exact test change."""
+    from iaso.words import events_of
 
-
-def failure(core: Any, key: list[str], item: Mapping[str, Any], head: str | None,
-            deleted: bool) -> dict[str, str] | None:
-    """``{judge, reason}`` when the queued job for ``key`` ended in an error (no judge could
-    be reached, or it failed); None while it is queued or running."""
-    from iaso.stale import current_session
-    from iaso.understand import jobs
-
-    session = current_session(core.root)
-    job = build(core, session, item=item, head=head, deleted=deleted)
-    outcome = jobs.result(Path(core.root), session, job.id) if job is not None else None
-    if outcome is None or outcome.status != "error":
-        return None
-    return {"judge": outcome.dispatcher or "the judge",
-            "reason": outcome.error.message if outcome.error else "it failed"}
+    found = {}
+    for entry in events_of(core, (VERDICT_KIND,)):
+        payload = entry.payload
+        key = payload.get("key") or ()
+        if not isinstance(key, (list, tuple)) or not all(isinstance(part, str) for part in key):
+            continue
+        probability = float(payload.get("probability") or 0.0)
+        found[tuple(key)] = {"real": payload.get("verdict") == "real" and probability >= CONFIDENT,
+                             "verdict": payload.get("verdict"), "probability": probability,
+                             "reason": str(payload.get("reason") or "")}
+    return found
 
 
 def flag_question(node: str, requirements: Sequence[str]) -> str:
@@ -214,14 +200,22 @@ def describe(job: Job) -> str:
     return "reading a change to a test"
 
 
-def enqueue(core: Any, item: Mapping[str, Any], head: str | None, deleted: bool) -> None:
-    """Queue the reading; it never waits for the model (SR-273). No session, no job."""
+def enqueue(core: Any, item: Mapping[str, Any], head: str | None,
+            deleted: bool) -> dict[str, str] | None:
+    """Queue the reading and report an existing failure without rebuilding the job."""
     from iaso.stale import current_session
-    from iaso.understand import queue
+    from iaso.understand import jobs, queue
 
-    job = build(core, current_session(core.root), item=item, head=head, deleted=deleted)
-    if job is not None:
-        queue.enqueue(core, job)
+    session = current_session(core.root)
+    job = build(core, session, item=item, head=head, deleted=deleted)
+    if job is None:
+        return None
+    queue.enqueue(core, job)
+    outcome = jobs.result(Path(core.root), session, job.id)
+    if outcome is None or outcome.status != "error":
+        return None
+    return {"judge": outcome.dispatcher or "the judge",
+            "reason": outcome.error.message if outcome.error else "it failed"}
 
 
 def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:

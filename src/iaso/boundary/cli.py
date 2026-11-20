@@ -89,7 +89,7 @@ def _configured(core: Any) -> dict[str, Any]:
 
 
 def _print_report(core: Any, base: str, *, run_full: bool, as_json: bool,
-                  hook: bool = False) -> Any:
+                  hook: bool = False, coverage: Any = None) -> Any:
     """Compute, print and return one ``MergeReport`` (``hook``: inside the pre-push hook)."""
     import contextlib
 
@@ -102,7 +102,7 @@ def _print_report(core: Any, base: str, *, run_full: bool, as_json: bool,
         reporter.update(STEP_CHECK)
         with (heavy(core.root, "iaso merge-check --run") if run_full
               else contextlib.nullcontext()):
-            report = merge_report(core, base, run_full=run_full, hook=hook)
+            report = merge_report(core, base, run_full=run_full, hook=hook, coverage=coverage)
         reporter.done(MERGE_END)
     if as_json:
         emit(as_dict(report), True)
@@ -115,6 +115,8 @@ def _print_report(core: Any, base: str, *, run_full: bool, as_json: bool,
 
 
 def _hook_pre_push(core: Any, run_full: bool) -> int:
+    from iaso.boundary.landed import landed
+    from iaso.boundary.premerge import default_branch_of
     from iaso.boundary.prepush import hook_bases
 
     settings = merge_settings(core)
@@ -129,12 +131,20 @@ def _hook_pre_push(core: Any, run_full: bool) -> int:
     # One merge-check invocation starts at most ONE full-suite run, whatever its result
     # (sp3 4): once a report has run the suite, the remaining bases only report.
     may_run = run_full and bool(settings["prepush_run_full"])
+    default_ref = f"refs/heads/{default_branch_of(core.root)}"
     for ref, base in bases:
         if base in seen:
             continue
         seen.add(base)
         print(f"iaso pre-push: {ref}")
-        report = _print_report(core, base, run_full=may_run, as_json=False, hook=True)
+        coverage = landed(Path(core.root), base) if ref == default_ref else None
+        if coverage and coverage.covered:
+            print(f"iaso pre-push: {len(coverage.covered)} commit(s) already checked at their "
+                  f"landing; {len(coverage.unchecked)} judged now")
+        else:
+            coverage = None
+        report = _print_report(core, base, run_full=may_run, as_json=False, hook=True,
+                               coverage=coverage)
         if (report.full_run or {}).get("ran"):
             may_run = False
         worst = max(worst, report.exit)

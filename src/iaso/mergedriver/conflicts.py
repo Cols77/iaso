@@ -464,6 +464,7 @@ def stage_choice(core: Any, *record_paths: str) -> None:
     ``.iaso/`` files differ from the index."""
     import subprocess
 
+    from iaso import timebox
     from iaso.mergedriver.driver import git_operation
 
     root = core.root
@@ -475,7 +476,7 @@ def stage_choice(core: Any, *record_paths: str) -> None:
         return
     try:
         subprocess.run(["git", "add", "-A", "--", *paths], cwd=root, capture_output=True,
-                       timeout=30)
+                       timeout=timebox.cap(30))
     except (OSError, subprocess.SubprocessError):
         pass
 

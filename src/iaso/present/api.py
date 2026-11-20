@@ -33,18 +33,23 @@ def brief(core: Any, *, full: bool = False, max_lines: int | None = None) -> lis
 
     cap = 10**6 if full else int(max_lines or core.config.hooks.brief_lines)
     lines = brief_lines(core, cap, show_all=full)
+    limit = cap if full else min(cap, HARD_CAP)
+    if len(lines) >= limit:
+        return lines
     verification = verification_state(core)
     if verification == "unavailable":
-        tests: str | None = "tests: verification unavailable in this build"
+        tests = "tests: verification unavailable in this build"
     elif isinstance(verification, dict) and verification.get("full_pending"):
         tests = "tests: full verification pending (" + ", ".join(
             verification.get("full_pending_reasons") or []) + ")"
     else:
         tests = None
-    for extra in (tests, auto_approve_line(core, quiet=True)):
-        if extra and (full or len(lines) < min(cap, HARD_CAP)):
-            at = len(lines) - 1 if lines and lines[-1].startswith("open NCs") else len(lines)
-            lines.insert(at, extra)
+    if tests:
+        at = len(lines) - 1 if lines and lines[-1].startswith("open NCs") else len(lines)
+        lines.insert(at, tests)
+    if len(lines) < limit and (auto := auto_approve_line(core, quiet=True)):
+        at = len(lines) - 1 if lines and lines[-1].startswith("open NCs") else len(lines)
+        lines.insert(at, auto)
     return lines
 
 

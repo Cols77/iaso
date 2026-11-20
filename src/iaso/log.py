@@ -521,9 +521,10 @@ def _worktree_roots(paths: IasoPaths) -> list[Path]:
     session reaches the main checkout however many worktrees there are)."""
     def last_words(root: Path) -> int:
         times = [0]
+        folder = state_dir(root) / "log"
         for kind in OWNER_WORDS_KINDS:
             try:
-                times.append(IasoPaths(root).log_kind_dir(kind).stat().st_mtime_ns)
+                times.append((folder / kind).stat().st_mtime_ns)
             except OSError:
                 continue
         return max(times)
@@ -539,17 +540,18 @@ def other_checkouts(paths: IasoPaths, kinds: Collection[str] | None = None) -> l
     out: list[LogEntry] = []
     seen: set[str] = set()
     for other in _worktree_roots(paths):
+        folder = state_dir(other) / "log"
         for kind in sorted(OWNER_WORDS_KINDS):
             if kinds is not None and kind not in kinds:
                 continue
             try:
-                names = sorted(n for n in os.listdir(IasoPaths(other).log_kind_dir(kind))
+                names = sorted(n for n in os.listdir(folder / kind)
                                if n.endswith(".json"))
             except OSError:
                 continue
             for name in names:
                 try:
-                    raw = _parse_entry(_read_file(str(IasoPaths(other).log_kind_dir(kind) / name)))
+                    raw = _parse_entry(_read_file(str(folder / kind / name)))
                 except OSError:
                     continue
                 digest = str(raw.get("digest", "")) if raw else ""

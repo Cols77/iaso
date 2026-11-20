@@ -178,6 +178,20 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
     approved: set[str] = set()  # records with an owner, relayed or imported approval
     confirmed: set[tuple[str, str]] = set()   # (id, hash) of every approval accepted so far
     out: list[tuple[LogEntry, str | None]] = []
+    from functools import cache
+
+    @cache
+    def lookup():
+        from iaso.approvals import prompt_lookup
+
+        return prompt_lookup(core)
+
+    @cache
+    def message_sessions(record_id: str) -> set[str]:
+        from iaso.understand.premise import _message_sessions
+
+        return _message_sessions(core, core.index()[record_id], lookup())
+
     for entry in entries:
         if entry.kind == "prompt":
             digest = entry.payload.get("digest")
@@ -209,7 +223,8 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
             if problem is None and by in ("auto-jev", "auto-model") \
                     and entry.kind == "approval":
                 # an answer with no 'asked' of its own counts as the judge's premise counts it
-                cited = resolved_answers(entry.payload, answers, bound, core)
+                cited = resolved_answers(entry.payload, answers, bound, core,
+                                         message_sessions=message_sessions)
             if problem is None and by == "auto-jev":
                 problem = recheck(entry, config, calibrations, prompts, approved, escalated,
                                   cited)
@@ -442,7 +457,10 @@ def statuses(core: Core, ids: Iterable[str] | None = None) -> dict[str, RecordSt
                                 escalated_of(core), core))
     approvals = {r: [(h, by) for h, by, _ in items] for r, items in standing.items()}
     pins = approved_test_pins(events, core.config.approve.affirmations, index, core)
-    states = core.link_states(selected)
+    from iaso.hashing import stat_cached
+
+    with stat_cached(core.root):
+        states = core.link_states(selected)
     by_record: dict[str, list] = {}
     for state in states:
         by_record.setdefault(state.link.source, []).append(state)

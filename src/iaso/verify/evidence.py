@@ -15,7 +15,7 @@ import json
 import secrets
 import subprocess
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -333,13 +333,16 @@ def aggregate(node_id: str, parts: list[NodeEvidence],
 
 
 def node_evidence(index: Mapping[str, Any], tmap: Any, node_id: str,
-                  env_key: str, identity: Any = _NO_CHECK) -> NodeEvidence:
+                  env_key: str, identity: Any = _NO_CHECK, *,
+                  records: Sequence[str] | None = None,
+                  closure: Any = _NO_CHECK) -> NodeEvidence:
     """Evidence for a node id, a parametrized family, or a whole test file."""
     from iaso.verify.markers import strip_param
 
     test_file = node_id.split("::", 1)[0]
-    closure = tmap.closure_hash(test_file)
-    recorded = index.get("nodes", {})
+    if closure is _NO_CHECK:
+        closure = tmap.closure_hash(test_file)
+    recorded = index.get("nodes", {}) if records is None else records
     if "::" in node_id:
         family = [n for n in recorded if strip_param(n) == node_id]
         if family == [node_id] or (node_id in recorded and node_id != strip_param(node_id)):

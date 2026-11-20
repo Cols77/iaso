@@ -214,3 +214,22 @@ def test_a_test_parametrized_since_its_failure_does_not_keep_the_test_failing() 
         ev = node_evidence(index, _Map(), ref, "E", "I")
         assert (ev.state, ev.last_failed) == ("fresh-pass", False), ref
     assert node_evidence(index, _Map(), "t.py::test_p[a]", "E", "I").state == "fresh-pass"
+
+
+@pytest.mark.sr("SR-376")
+def test_batch_evidence_hashes_each_requested_file_once(project: Path, monkeypatch) -> None:
+    verify = open_verify(open_core(project))
+    test_map = verify.test_map()
+    closure_hash = type(test_map).closure_hash
+    calls = []
+
+    def tracked(self, file):
+        calls.append(file)
+        return closure_hash(self, file)
+
+    monkeypatch.setattr(type(test_map), "closure_hash", tracked)
+    root = "tests/test_mod.py"
+    refs = [root, root + "::test_add", root + "::test_add_zero", "tests/test_helper.py"]
+    evidence = verify.evidence(refs)
+    assert list(evidence) == refs
+    assert calls == [root, "tests/test_helper.py"]

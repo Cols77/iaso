@@ -59,6 +59,21 @@ def _state(repo: Path) -> str:
     return [s for s in open_core(repo).link_states(["SR-001"]) if s.link.id == LINK][0].state
 
 
+def test_timed_out_link_scan_leaves_no_partial_turn_baseline(project: Path) -> None:
+    from iaso.hosts.claude_code.hookio import BudgetExceeded
+
+    def expired() -> None:
+        raise BudgetExceeded("stale baseline")
+
+    core = open_core(project)
+    stale.write_baseline(core, "s1", "earlier")
+    with pytest.raises(BudgetExceeded):
+        stale.write_baseline(core, "s1", "current", check=expired)
+
+    assert stale.turn_state(core, "s1", "earlier").valid
+    assert not stale.turn_state(core, "s1", "current").valid
+
+
 def test_settle_drift_out_of_time_runs_no_tests_and_waits(project: Path, monkeypatch) -> None:
     ran: list[list[str]] = []
     monkeypatch.setattr(links, "default_runner", lambda core, budget_s=None:
@@ -117,7 +132,7 @@ def test_stop_hook_hands_the_stale_check_its_remaining_time(project: Path, monke
         return []
 
     monkeypatch.setattr(stale, "turn_state",
-                        lambda core, s, t: SimpleNamespace(valid=True, before=[]))
+                        lambda core, s, t, **kwargs: SimpleNamespace(valid=True, before=[]))
     monkeypatch.setattr(stale, "unresolved", lambda core, s, state: [row])
     monkeypatch.setattr(stale, "settle_drift", settle)
     monkeypatch.setattr(stale, "ask_lost_tests", lambda core, s: None)

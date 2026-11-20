@@ -33,6 +33,7 @@ import json
 import os
 import re
 from collections.abc import Collection, Mapping, Sequence
+from functools import cached_property
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -507,7 +508,7 @@ def _ids_of(question: Mapping[str, Any]) -> set[str]:
     return {str(r.get("id")) for r in question.get("records") or () if isinstance(r, Mapping)}
 
 
-def unanswered(core: Any, session: str) -> list[Mapping[str, Any]]:
+def unanswered(core: Any, session: str, *, closures: Any = None) -> list[Mapping[str, Any]]:
     """The session's judge questions no question-answer entry answers yet, by its question's
     key or the keys it was matched to (``asked.key``, ``asked.keys``: SR-362, the agent's
     wording covering several); 'Study it first' answers nothing (SR-336). Reads no record (the hook
@@ -515,7 +516,7 @@ def unanswered(core: Any, session: str) -> list[Mapping[str, Any]]:
     asked = _logged_questions(core.root, session)
     if not asked:
         return []
-    keys, topics = _closures(core)
+    keys, topics = closures() if closures is not None else _closures(core)
     return [q for q in asked if not _closed(q, keys, topics)]
 
 
@@ -533,8 +534,9 @@ def unanswered_anywhere(core: Any) -> list[Mapping[str, Any]]:
 def open_anywhere(core: Any) -> list[Mapping[str, Any]]:
     """The open questions of every session folder, once per key: what awaits the owner."""
     out: dict[Any, Mapping[str, Any]] = {}
+    read = QuestionRead(core)
     for path in sorted((state_dir(Path(core.root)) / "session").glob(f"*/{QUESTIONS_FILE}")):
-        for q in open_questions(core, path.parent.name):
+        for q in open_questions(core, path.parent.name, read=read):
             out.setdefault(q.get("key"), q)
     return list(out.values())
 
@@ -545,7 +547,9 @@ def answers_by_key(core: Any) -> dict[str, str]:
     no answer, and a closure the owner took back (``answer-unbound``) is gone."""
     out: dict[str, str] = {}
     said: dict[str, str] = {}
-    for e in core.events():
+    from iaso.words import events_of
+
+    for e in events_of(core, ("question-answer", "answer-unbound", "answer-bound")):
         if e.kind == "answer-unbound":
             out.pop(str(e.payload.get("key")), None)
         elif e.kind == "answer-bound" and isinstance(e.payload.get("asked"), Mapping) \
@@ -599,7 +603,10 @@ def _closures(core: Any) -> tuple[set[str], dict[Topic, list[set[str]]]]:
                 topics.setdefault(t, []).append(named)
         keys.update(named)
 
-    for e in core.events():
+    from iaso.words import events_of
+
+    for e in events_of(core, ("question-answer", "answer-bound", "question-withdrawn",
+                              "answer-unbound", "pre-intent")):
         # whichever session asked or answered: the owner's answer closes the question
         if e.kind == "question-answer" and not e.payload.get("study"):
             close(e.payload.get("asked"), question_key(str(e.payload.get("question") or "")),
@@ -633,17 +640,44 @@ def _answered_keys(core: Any) -> set[str]:
     return _closures(core)[0]
 
 
-def open_questions(core: Any, session: str) -> list[Mapping[str, Any]]:
+class QuestionRead:
+    """Shared inputs for the sessions and questions one command reads."""
+
+    def __init__(self, core: Any) -> None:
+        self.core = core
+
+    @cached_property
+    def closures(self):
+        return _closures(self.core)
+
+    @cached_property
+    def statuses(self):
+        return self.core.status()
+
+    @cached_property
+    def decisions(self):
+        return _branch_decisions(self.core)
+
+    @cached_property
+    def words(self):
+        return premise.owner_words(self.core)
+
+
+def open_questions(core: Any, session: str, *, statuses: Mapping[str, Any] | None = None,
+                   read: QuestionRead | None = None) -> list[Mapping[str, Any]]:
     """The judge questions still waiting for the owner: not answered yet (``unanswered``),
     asking about a record still unconfirmed and not superseded at the version asked, and not
     answered since by a decision recording the owner's choice (the owner answered in a typed
     message and the agent captured it): never ask what was said."""
-    asked = unanswered(core, session)
+    read = QuestionRead(core) if read is None else read
+    asked = unanswered(core, session, closures=lambda: read.closures)
     if not asked:
         return []
     from iaso.capture.clarify import superseded_ids
 
-    index, statuses = core.index(), core.status()
+    index = core.index()
+    if statuses is None:
+        statuses = read.statuses
     closed = superseded_ids(index)   # a superseded record's question is answered by its successor
 
     def settled(q: Mapping[str, Any]) -> bool:
@@ -652,8 +686,9 @@ def open_questions(core: Any, session: str) -> list[Mapping[str, Any]]:
         labels = [_MARKER.sub("", str(o.get("label") or "")) for o in q.get("options") or ()
                   if isinstance(o, Mapping)]
         key = str(q.get("key") or "")
-        return bool((labels or key) and (_answered_by(core, index, ids, labels, key)
-                                         or _answered_elsewhere(core, ids, labels, key)))
+        return bool((labels or key) and (
+            _answered_by(core, index, ids, labels, key, statuses=statuses, read=read)
+            or _answered_elsewhere(core, ids, labels, key, read=read)))
 
     # a stale link's question (job ``stale:<link>``) lives as long as the link is stale
     # (``drop_settled_questions``), whether or not its record is confirmed
@@ -661,6 +696,7 @@ def open_questions(core: Any, session: str) -> list[Mapping[str, Any]]:
         str(q.get("job") or "").startswith("stale:") or any(
             str(r.get("id")) in index and index[str(r.get("id"))].hash == r.get("hash")
             and str(r.get("id")) not in closed
+            and str(r.get("id")) in statuses
             and statuses[str(r.get("id"))].confirmation != "confirmed"
             for r in q.get("records") or () if isinstance(r, Mapping)))]
 
@@ -696,14 +732,12 @@ def work_ids(core: Any) -> set[str]:
     """SR-361, INT-119: the records this checkout's branch changes compared with the default
     branch, as the merge check counts them (``merge.changed_paths``); none in the default
     branch's own checkout, where no work happens (DEC-421)."""
-    import subprocess
-
     from iaso import merge
     from iaso.boundary.cli import merge_settings
 
     base = str(merge_settings(core)["default_base"])
-    branch = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=core.root,
-                            capture_output=True, text=True).stdout.strip()
+    # ``_git`` keeps to a hook's time limit (``timebox``); no answer from git: nothing is ours
+    branch = (_git(Path(core.root), "rev-parse", "--abbrev-ref", "HEAD") or "").strip()
     if not branch or branch == base:
         return set()
     try:
@@ -718,11 +752,12 @@ def work_ids(core: Any) -> set[str]:
 ASKED_FILE = "asked_keys.json"     # SR-361 EX-6: the open question keys at the last question tool
 
 
-def note_asked(core: Any, session: str) -> None:
+def note_asked(core: Any, session: str, also: Sequence[str] = ()) -> None:
     """The agent called the question tool: every question open now counts as asked, answered
-    or dismissed (rule 3: a dismissed question is not asked again in a loop)."""
-    keys = sorted({str(q.get("key")) for q in to_ask(core, session)} | set(asked_keys(core.root,
-                                                                                     session)))
+    or dismissed (rule 3: a dismissed question is not asked again in a loop). ``also``: the
+    keys an answer just logged closed (the question-answer hook notes after it logs)."""
+    keys = sorted({str(q.get("key")) for q in to_ask(core, session)} | set(map(str, also))
+                  | set(asked_keys(core.root, session)))
     files.write_json_atomic(files.session_dir(Path(core.root), session) / ASKED_FILE, keys)
 
 
@@ -784,22 +819,25 @@ def _picks(rec: Any, labels: Sequence[str]) -> bool:
 
 
 def _answered_by(core: Any, index: Mapping[str, Any], ids: Sequence[str],
-                 labels: Sequence[str], key: str = "") -> str:
+                 labels: Sequence[str], key: str = "", *,
+                 statuses: Mapping[str, Any] | None = None,
+                 read: QuestionRead | None = None) -> str:
     """SR-309 EX-3: the decision that records the owner's answer to this question: it is about
     one of the question's records (``_about``), and asks the same question or picks one of its
     options (``_picks``). SR-335: it is confirmed, or quotes the owner's own logged words; one
     only the agent wrote and not yet approved settles nothing."""
-    said: list[tuple[str, str]] | None = None
+    read = QuestionRead(core) if read is None else read
     for rec in index.values():
         if rec.kind != "decision" or not ids or not _about(rec, ids):
             continue
         same_question = bool(key) and question_key(_flat(rec.fields.get("question"))) == key
         if not same_question and not _picks(rec, labels):
             continue
-        state = core.status([rec.id])[rec.id]
-        said = premise.owner_words(core) if said is None else said
+        state = (statuses.get(rec.id) if statuses is not None else None)
+        if state is None:
+            state = core.status([rec.id])[rec.id]
         if state.superseded_by is None and (state.confirmation == "confirmed"
-                                            or premise.owner_quoted(rec, said)):
+                                            or premise.owner_quoted(rec, read.words)):
             return rec.id
     return ""
 
@@ -852,19 +890,19 @@ def _branch_decisions(core: Any) -> list[Any]:
 
 
 def _answered_elsewhere(core: Any, ids: Sequence[str],
-                        labels: Sequence[str], key: str = "") -> str:
+                        labels: Sequence[str], key: str = "", *,
+                        read: QuestionRead | None = None) -> str:
     """report-307d2564: a decision on a branch not landed here that records the owner's answer
     to this question (as ``_answered_by``, quoting the owner's own logged words): what the
     owner decided once is not asked again in the default branch's checkout."""
-    said: list[tuple[str, str]] | None = None
-    for rec in _branch_decisions(core) if ids else ():
+    read = QuestionRead(core) if read is None else read
+    for rec in read.decisions if ids else ():
         if not _about(rec, ids):
             continue
         if not (bool(key) and question_key(_flat(rec.fields.get("question"))) == key) \
                 and not _picks(rec, labels):
             continue
-        said = premise.owner_words(core) if said is None else said
-        if premise.owner_quoted(rec, said):
+        if premise.owner_quoted(rec, read.words):
             return f"{rec.id} on another branch"
     return ""
 
