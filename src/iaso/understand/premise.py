@@ -252,11 +252,32 @@ def owner_quoted(record: Any, said: Sequence[tuple[str, str]]) -> bool:
     """SR-335 EX-1, EX-3: a decision the owner's words settle before it is approved: its
     ``quote`` (else what it chose) is verbatim in words of theirs (``owner_words``). One only
     the agent wrote, or one that misquotes them, is not."""
+    from iaso.approvals import quote_in_prompt
     from iaso.understand import recover
 
+    if record.kind != "decision":
+        return False
     quoted = recover.quote_parts(record) or [str(record.fields.get("chosen") or "")]
-    return record.kind == "decision" and all(
-        any(recover.holds(text, q) for text, _ in said) for q in quoted)
+    corpus = _said_corpus(said)
+    # recover.holds over each text: a flattened text holds no line break, so no match spans two
+    # texts, and "\n" is a word boundary like a text's own start or end
+    return all(q and q in corpus and quote_in_prompt(q, corpus)
+               for q in (recover._flat(p) for p in quoted))
+
+
+_CORPUS: list[Any] = [None, -1, ""]
+
+
+def _said_corpus(said: Sequence[tuple[str, str]]) -> str:
+    """The owner's words flattened once and joined by line breaks (report-e8bbe3f7: flattening
+    each text again for every quote of every decision took about a minute per tidy job)."""
+    # shortcut: one entry keyed by the list's identity and length; callers pass a list built
+    # once per pass and never edit it in place, key on content if one ever does
+    if _CORPUS[0] is not said or _CORPUS[1] != len(said):
+        from iaso.understand import recover
+
+        _CORPUS[:] = [said, len(said), "\n".join(recover._flat(text) for text, _ in said)]
+    return _CORPUS[2]
 
 
 def premise_of(core: Any, record: Any, *, statuses: Mapping[str, Any] | None = None,
