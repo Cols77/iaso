@@ -155,12 +155,14 @@ def awaiting_lines(core: Any, statuses: Mapping[str, Any]) -> list[str]:
 
     asked: list[Mapping[str, Any]] = []
     sessions = state_dir(Path(core.root)) / "session"
-    # judge.QUESTIONS_FILE, named here so the session start never imports the judge
-    for path in sorted(sessions.glob("*/judge_questions.json")):
-        try:
-            from iaso.understand import judge
+    paths = sorted(sessions.glob("*/judge_questions.json"))
+    if paths:
+        from iaso.understand import judge
 
-            asked += judge.open_questions(core, path.parent.name)
+        read = judge.QuestionRead(core)
+    for path in paths:
+        try:
+            asked += judge.open_questions(core, path.parent.name, statuses=statuses, read=read)
         except Exception:  # noqa: BLE001 - a status line never fails the command
             continue
     lines = []
