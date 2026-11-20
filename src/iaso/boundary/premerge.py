@@ -67,7 +67,7 @@ from iaso.paths import state_dir
 
 import subprocess
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -94,9 +94,12 @@ CAP = 10
 
 
 def _git(root: Path, *args: str, check: bool = False) -> str | None:
+    from iaso import timebox
+
     try:
+        # under a hook's time limit (``timebox.until``) no git call outlasts the time left
         out = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True,
-                             encoding="utf-8", errors="replace", timeout=60)
+                             encoding="utf-8", errors="replace", timeout=timebox.cap(60))
     except (OSError, subprocess.SubprocessError):
         return None
     if out.returncode != 0:
@@ -698,7 +701,8 @@ def _changes_code(root: Path, sha: str) -> bool:
         line and not line.startswith(".iaso/") for line in names.splitlines())
 
 
-def merged_messages(root: Path, base: str, *, own_too: bool = False) -> list[tuple[str, str]]:
+def merged_messages(root: Path, base: str, *, own_too: bool = False,
+                    only: Collection[str] | None = None) -> list[tuple[str, str]]:
     """``(commit, message)`` of the commits a merge brings in: those of ``base..HEAD`` not
     on HEAD's first-parent line (what earlier merges brought), and those of a merge in
     progress (``incoming_heads``). A commit made on the branch itself is no delivery
@@ -710,10 +714,11 @@ def merged_messages(root: Path, base: str, *, own_too: bool = False) -> list[tup
         (_git(root, "rev-list", "--first-parent", f"{base}..HEAD") or "").split())
     ranges = [f"{base}..HEAD", *(f"HEAD..{sha}" for sha, _ in incoming_heads(root))]
     out: list[tuple[str, str]] = []
-    for rng in ranges:
+    for n, rng in enumerate(ranges):
         for entry in (_git(root, "log", "--format=%H%x1f%B%x00", rng) or "").split("\0"):
             commit, _sep, message = entry.strip("\n").partition("\x1f")
-            if commit and message.strip() and commit not in own:
+            if commit and message.strip() and commit not in own and (
+                    n != 0 or only is None or commit in only):
                 out.append((commit, message))
     return out
 

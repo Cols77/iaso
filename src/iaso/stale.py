@@ -17,7 +17,7 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -318,14 +318,16 @@ class Row(NamedTuple):
 
 
 def stale_rows(core: Core, records: Iterable[str] | None = None,
-               only: Collection[str] | None = None) -> list[Row]:
+               only: Collection[str] | None = None, *,
+               check: Callable[[], None] | None = None) -> list[Row]:
     """Every link (of ``records``, else of all; ``only``: of these link ids) that is stale
     now (an end moved), with its pinned and current hashes."""
     from iaso import links
 
     out = []
     chosen = None if records is None else list(records)
-    states = core.link_states(chosen) if only is None else links.link_states(core, chosen, only)
+    states = (core.link_states(chosen) if only is None and check is None
+              else links.link_states(core, chosen, only, check=check))
     for state in states:
         if state.state != "stale" or state.current is None or state.link.pin is None:
             continue
@@ -389,10 +391,12 @@ def new_rows(root: Path, base: str, rows: Sequence[Row]) -> list[Row]:
     return list(rows) if old is None else [r for r in rows if r.link not in old]
 
 
-def write_baseline(core: Core, session: str, turn_id: str) -> None:
+def write_baseline(core: Core, session: str, turn_id: str, *,
+                   check: Callable[[], None] | None = None) -> None:
     """The links stale at the turn start (``stale_baseline.json``): their ids and pins, and
     the hashes they had then. Written by the prompt hook; the stop hook compares against it."""
-    links = {r.link: {"pin": list(r.pin), "now": list(r.now)} for r in stale_rows(core)}
+    links = {r.link: {"pin": list(r.pin), "now": list(r.now)}
+             for r in stale_rows(core, check=check)}
     _write_atomic(session_path(core.root, session) / "stale_baseline.json",
                   json.dumps({"turn": turn_id, "links": links}))
 
@@ -403,13 +407,14 @@ class TurnState(NamedTuple):
     before: list[Row]    # stale before the turn and not moved by it
 
 
-def turn_state(core: Core, session: str, turn_id: str | None) -> TurnState:
+def turn_state(core: Core, session: str, turn_id: str | None, *,
+               check: Callable[[], None] | None = None) -> TurnState:
     data = _read_json(session_path(core.root, session) / "stale_baseline.json")
     if not isinstance(data, dict) or not turn_id or data.get("turn") != turn_id:
         return TurnState(False, [], [])
     links = data.get("links") if isinstance(data.get("links"), dict) else {}
     new, before = [], []
-    for row in stale_rows(core):
+    for row in stale_rows(core, check=check):
         if row.now[1] == row.pin[1]:
             continue  # only the requirement moved: the agent rewording it is its resolution
         old = links.get(row.link)
