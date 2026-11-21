@@ -19,6 +19,7 @@ import json
 import os
 import re
 import secrets
+import signal
 import subprocess
 import sys
 import threading
@@ -27,6 +28,7 @@ from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
+from iaso import timebox
 from iaso.contracts import Applied, DispatchError, Job, JobError, JobResult, NoModel, is_infra
 from iaso.understand import agents, dispatch, files, jobs, ledger
 from iaso.understand import schema as schema_check
@@ -38,6 +40,53 @@ _HELD: dict[tuple[str, str], str] = {}     # the locks this process holds: (root
 ENDED_LOOK_S = 60.0             # a worker asks this often whether its session still runs
 MAX_LIFE_S = 1800.0             # an older worker hands what is left to a fresh process
 _SESSION_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
+JOB_LIMIT_S = 300.0  # the owner, 2026-11-21: a job's preparation and model call, its apply aside
+UNLIMITED = ("selfdebug",)   # an agent fixing code, for many minutes by design (median 906 s)
+LATEST_ONLY = ("tidy",)      # reads every question, answer and request when it runs
+PREPARING, ASKING = "preparing its inputs", "waiting for the model"
+
+
+def _end_of(job: Job, t0: float) -> float | None:
+    """The ``time.monotonic()`` by which ``job`` (started at ``perf_counter`` ``t0``) ends."""
+    if job.kind in UNLIMITED:
+        return None
+    return time.monotonic() + JOB_LIMIT_S - (time.perf_counter() - t0)
+
+
+def _past(end: float | None) -> bool:
+    return end is not None and time.monotonic() >= end
+
+
+class _Overtime(BaseException):
+    """A job's preparation ran past its limit (report-e8bbe3f7: one spun for hours). A
+    BaseException, so no step inside that never raises swallows it."""
+
+
+@contextlib.contextmanager
+def _limited(end: float | None) -> Iterator[None]:
+    """Until ``time.monotonic()`` reaches ``end`` (None: no limit): a model call takes no longer
+    (``timebox``), and on the main thread plain Python is interrupted (``_Overtime``) where a
+    timer signal exists. Raises ``_Overtime`` at once when the time is already gone."""
+    if end is None:
+        yield
+        return
+    left = end - time.monotonic()
+    if left <= 0:
+        raise _Overtime()
+    armed = hasattr(signal, "setitimer") and threading.current_thread() is threading.main_thread()
+    if armed:
+        def ring(signum: int, frame: Any) -> None:
+            raise _Overtime()
+
+        before = signal.signal(signal.SIGALRM, ring)
+        signal.setitimer(signal.ITIMER_REAL, left)
+    try:
+        with timebox.until(left):
+            yield
+    finally:
+        if armed:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, signal.SIG_DFL if before is None else before)
 
 
 # ---- when a worker leaves (report-f27227a7) -------------------------------------------------
@@ -399,14 +448,38 @@ class _Pass:
 
     # -- one job
     def execute(self, job: Job, started: str, t0: float) -> None:
-        prep = self._prepare(job, started, t0)
-        if prep is None:
+        end = _end_of(job, t0)
+        phase = PREPARING
+        try:
+            with _limited(end):
+                prep = self._prepare(job, started, t0)
+                if prep is None:
+                    return
+                module, job, reporter, step, counts = prep
+                phase = ASKING
+                interval = float(getattr(self.core.config.understand, "progress_interval_s", 1)
+                                 or 1)
+                with _Ticker(self, reporter, step, interval, counts):
+                    got = self._call(module, job)
+        except _Overtime:
+            self._overtime(job, phase, started, t0)
             return
-        module, job, reporter, step, counts = prep
-        interval = float(getattr(self.core.config.understand, "progress_interval_s", 1) or 1)
-        with _Ticker(self, reporter, step, interval, counts):
-            got = self._call(module, job)
-        self._conclude(module, job, reporter, got, started, t0)
+        if got[0] == "err" and _past(end):
+            self._overtime(job, ASKING, started, t0)
+            return
+        self._conclude(module, job, reporter, got, started, t0)    # apply is never cut short
+
+    def _overtime(self, job: Job, phase: str, started: str, t0: float) -> None:
+        """The job ran past ``JOB_LIMIT_S``: an error result naming the slow step, and one debug
+        case per kind, opened at once (report-e8bbe3f7: a stuck worker was found hours later)."""
+        self._error(job, "deadline", f"the job ran past its {JOB_LIMIT_S:g} s limit while "
+                                     f"{phase}", started, t0)
+        from iaso import debug
+
+        debug.open_case(self.root, id=f"job-slow-{job.kind}", kind="job-failed", target=job.id,
+                        detail=f"a {job.kind} job ran past its {JOB_LIMIT_S:g} s limit while "
+                               f"{phase}",
+                        log=json.dumps({"job": job.id, "session": self.session, "phase": phase}))
 
     def _prepare(self, job: Job, started: str, t0: float) -> tuple[Any, Job, Any, str, tuple[int, int]] | None:
         """What execute does before the model call; None when the job ended here."""
@@ -541,11 +614,14 @@ class _Pass:
             return "err", "run", f"{type(exc).__name__}: {exc}", dispatcher.name, ""
         return "ok", dict(answer), dispatcher.name, (), ""
 
-    def _threaded(self, module: Any, job: Job) -> tuple[Any, ...]:
+    def _threaded(self, module: Any, job: Job, end: float | None) -> tuple[Any, ...]:
         """_call in a pool thread. Everything the kinds and dispatchers write while asking (the
         log, records, caches, judge state) happens under ``self.guard``, which only the model
-        call itself lets go of, so two threads never write at once."""
-        with self.guard:
+        call itself lets go of, so two threads never write at once. The model call ends by
+        ``end`` (``timebox``: no signal reaches a pool thread)."""
+        limit = (contextlib.nullcontext() if end is None
+                 else timebox.until(max(end - time.monotonic(), 0.0)))
+        with self.guard, limit:
             return self._call(module, job, self.guard)
 
     def _batch(self, queue: list[Job], limit: int) -> list[Job]:
@@ -569,19 +645,28 @@ class _Pass:
             self.queued[job.id] = job
             self.seen.add(job.id)
             started, t0 = jobs.now(), time.perf_counter()
-            prep = self._prepare(job, started, t0)
+            end = _end_of(job, t0)
+            try:
+                with _limited(end):
+                    prep = self._prepare(job, started, t0)
+            except _Overtime:
+                self._overtime(job, PREPARING, started, t0)
+                continue
             if prep is not None:
-                ready.append((job, prep, started, t0))
+                ready.append((job, prep, started, t0, end))
         if not ready:
             return
-        _, (module, sent, reporter, step, counts), _, _ = ready[0]
+        _, (module, sent, reporter, step, counts), _, _, _ = ready[0]
         interval = float(getattr(self.core.config.understand, "progress_interval_s", 1) or 1)
         with concurrent.futures.ThreadPoolExecutor(max_workers=limit) as pool, \
                 _Ticker(self, reporter, f"{step} ({len(ready)} checks out)", interval, counts):
-            futures = [pool.submit(self._threaded, p[0], p[1]) for _, p, _, _ in ready]
+            futures = [pool.submit(self._threaded, p[0], p[1], end) for _, p, _, _, end in ready]
             answers = [f.result() for f in futures]
-        for (job, (module, sent, reporter, _step, _counts), started, t0), got in zip(
+        for (job, (module, sent, reporter, _step, _counts), started, t0, end), got in zip(
                 ready, answers, strict=True):
+            if got[0] == "err" and _past(end):
+                self._overtime(job, ASKING, started, t0)
+                continue
             # an earlier answer of the batch may have changed the logs (a kind that settles
             # its own job says stale_check = False)
             if got[0] == "ok" and getattr(module, "stale_check", True):
@@ -625,9 +710,34 @@ class _Pass:
         with contextlib.suppress(OSError):
             reporter.path.unlink()
 
+    def _replace_older(self, waiting: list[Job]) -> list[Job]:
+        """Of the waiting jobs of a kind in ``LATEST_ONLY``, only the newest runs: the older
+        ones are closed as replaced, no failure (report-4aae9912: a waiting tidy is a model call
+        the newer one makes again, since tidy reads everything from the logs when it runs)."""
+        from iaso.understand.queue import CLOSED
+
+        newest: dict[str, Job] = {}
+        for job in waiting:
+            if job.kind in LATEST_ONLY and (job.kind not in newest or (
+                    job.created, job.id) > (newest[job.kind].created, newest[job.kind].id)):
+                newest[job.kind] = job
+        needed = {j.needs for j in waiting if j.needs}
+        out: list[Job] = []
+        for job in waiting:
+            if job.kind not in newest or job is newest[job.kind] or job.id in needed:
+                out.append(job)
+                continue
+            at = jobs.now()
+            jobs.write_result(self.root, self.session, JobResult(
+                job=job.id, status="error", started=at, finished=at, error=JobError(
+                    CLOSED, f"replaced by the newer {job.kind} job {newest[job.kind].id}")))
+            ledger.record(self.root, self.session, job.id)
+        return out
+
     def run(self, job_id: str | None, leave: Callable[[], bool] | None = None) -> list[str]:
         self.report_unledgered()
-        self.queued = {j.id: j for j in jobs.queued(self.root, self.session)}
+        # a finished job is skipped by process() anyway: only the unfinished ones are read
+        self.queued = {j.id: j for j in jobs.pending(self.root, self.session)}
         if job_id is not None:
             for job in [self.queued[job_id]] if job_id in self.queued else []:
                 self.process(job)
@@ -639,7 +749,8 @@ class _Pass:
         while True:
             if leave is not None and leave():
                 break            # the session ended or the worker is old: the rest stays queued
-            waiting = [j for j in jobs.queued(self.root, self.session) if j.id not in seen]
+            waiting = self._replace_older(
+                [j for j in jobs.pending(self.root, self.session) if j.id not in seen])
             if not waiting:
                 break
             if limit > 1 and len(batch := self._batch(waiting, limit)) > 1:

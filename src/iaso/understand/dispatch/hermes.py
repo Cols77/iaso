@@ -23,6 +23,7 @@ import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Protocol
 
+from iaso import timebox
 from iaso.contracts import DispatchError, Job
 from iaso.understand import schema as schema_check
 
@@ -66,6 +67,7 @@ class HermesCliDelegate:
         env = {k: v for k, v in self._env.items() if k != "IASO_WORKER"}
         env["IASO_JOB"] = job_id
         workdir = tempfile.mkdtemp(prefix="iaso-job-")
+        timeout_s = timebox.cap(timeout_s)    # never past the job's own limit
         try:
             done = subprocess.run(command, capture_output=True, text=True, encoding="utf-8",
                                   cwd=workdir, env=env, timeout=timeout_s)

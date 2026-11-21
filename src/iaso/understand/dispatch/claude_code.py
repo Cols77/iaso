@@ -17,6 +17,7 @@ import tempfile
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from iaso import timebox
 from iaso.contracts import DispatchError, Job
 from iaso.understand import agents
 from iaso.understand import schema as schema_check
@@ -71,14 +72,14 @@ class ClaudeCodeDispatcher:
             raise DispatchError("start", self.available() or "claude is not available")
         on_step("asking the model")
         workdir = tempfile.mkdtemp(prefix="iaso-job-")
+        timeout = timebox.cap(self.timeout_s)    # never past the job's own limit
         try:
             done = subprocess.run(
                 self.command(binary, job, system, schema), input=user, capture_output=True,
                 text=True, encoding="utf-8", cwd=workdir, env=self.child_env(job),
-                timeout=self.timeout_s)
+                timeout=timeout)
         except subprocess.TimeoutExpired as exc:
-            raise DispatchError("timeout",
-                                f"no answer within {self.timeout_s:g} seconds") from exc
+            raise DispatchError("timeout", f"no answer within {timeout:g} seconds") from exc
         except OSError as exc:
             raise DispatchError("start", f"claude could not be started: {exc}") from exc
         finally:
