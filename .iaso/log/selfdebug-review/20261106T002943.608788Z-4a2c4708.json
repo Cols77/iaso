@@ -1,1 +1,0 @@
-{"at":"2026-11-06T00:29:43Z","digest":"sha256:20f4b1f53991fc1a1635c1c15fd84fb5fc4a540b54d9d454d7a6f51427d254a4","kind":"selfdebug-review","marker":"claude-code","payload":{"case":"report-17faa007","cases":[{"case":"SR-378#8","state":"resolved","what":"repinned (sonnet)"}],"links":["SR-378#8"]},"prev":"sha256:52c6032104c3fb8692907b43d5c35b5a6b8407448ad6d495c5bec51f5ae61cf3","v":1}
