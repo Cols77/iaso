@@ -1053,6 +1053,30 @@ def words_digest(value: Any) -> str:
         {"words": value})
 
 
+def words_only_change(old_text: str, new_text: str) -> bool:
+    """SR-322 EX-6, DEC-598: ``new_text`` is the entry ``old_text`` with only the owner's words
+    replaced by their digests (DEC-116: a record's ``premise``, a shared kind's text fields)
+    and its own digest recomputed."""
+    try:
+        old, new = json.loads(old_text), json.loads(new_text)
+    except ValueError:
+        return False
+    if not (isinstance(old, dict) and isinstance(new, dict)) or old == new \
+            or new.get("digest") != entry_digest(new):
+        return False
+    payload, _ = split_owner_words(str(old.get("kind")), old.get("payload") or {})
+    records = []
+    for record in payload.get("records") or ():
+        if isinstance(record, dict) and record.get("premise"):
+            record = {k: v for k, v in record.items() if k != "premise"} | {
+                "premise_digest": words_digest(record["premise"])}
+        records.append(record)
+    if records:
+        payload["records"] = records
+    return {k: v for k, v in new.items() if k != "digest"} == {
+        k: v for k, v in old.items() if k != "digest"} | {"payload": payload}
+
+
 def split_owner_words(kind: str, payload: Mapping[str, Any]
                       ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """The payload without the owner's text (DEC-116) and the ``owner-words`` payloads that

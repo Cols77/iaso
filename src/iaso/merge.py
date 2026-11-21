@@ -287,8 +287,15 @@ def log_integrity(core: Core, base: str, *,
             gone.add(name)
             continue
         if status[:1] in ("M", "T"):
-            problems.append(f"{path}: entry modified since merge-base {fork[:12]}")
             gone.add(name)
+            try:
+                with open(f"{core.root}/{path}", encoding="utf-8") as fh:
+                    now = fh.read()
+            except OSError:
+                now = ""
+            if log.words_only_change(_git(core, "show", f"{fork}:{path}", check=False), now):
+                continue   # SR-322 EX-6, DEC-598: the owner's words left it, nothing else
+            problems.append(f"{path}: entry modified since merge-base {fork[:12]}")
         elif status[:1] == "D":
             if name.split("/", 1)[0] in log.OWNER_WORDS_KINDS or path in untracked:
                 # DEC-116, DEC-412, SR-323 EX-3: the owner asked to stop tracking their words;

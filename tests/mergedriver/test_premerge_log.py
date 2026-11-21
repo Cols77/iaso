@@ -67,3 +67,32 @@ def test_ex5_an_entry_the_result_ignores_left_git_on_purpose(tmp_path: Path) -> 
     report = _merge(root)
     assert not any(rel in row for row in report.validate_errors)
     assert (other / rel).exists()
+
+
+@pytest.mark.sr("SR-322")
+def test_ex6_an_entry_rewritten_only_to_drop_the_owners_words_is_not_tampering(
+        tmp_path: Path) -> None:
+    """DEC-598: the premise's text becomes its digest; any other edit is still reported."""
+    import json
+
+    from iaso.merge import log_integrity
+    from iaso.normalize import canonical_json
+
+    root = make_repo(tmp_path / "main")
+    entry = log.append(IasoPaths(root), "events", "rejection",
+                       {"records": [{"id": "SR-001", "premise": "the owner's own words"}]})
+    commit_all(root, "a rejection holding the owner's words")
+    branch = run_git(root, "branch", "--show-current").stdout.strip()
+    run_git(root, "checkout", "-q", "-b", "scrub")
+    rel = f".iaso/log/{entry.name}"
+    raw = json.loads((root / rel).read_bytes())
+
+    def rewrite(record: dict) -> list[str]:
+        raw["payload"]["records"] = [record]
+        raw["digest"] = log.entry_digest(raw)
+        (root / rel).write_bytes(canonical_json(raw) + b"\n")
+        return log_integrity(open_core(root), branch)[0]
+
+    scrubbed = {"id": "SR-001", "premise_digest": log.words_digest("the owner's own words")}
+    assert not any(rel in p for p in rewrite(scrubbed))
+    assert any(rel in p for p in rewrite({**scrubbed, "id": "SR-002"}))
