@@ -42,6 +42,7 @@ MAX_LIFE_S = 1800.0             # an older worker hands what is left to a fresh 
 _SESSION_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
 JOB_LIMIT_S = 300.0  # the owner, 2026-11-21: a job's preparation and model call, its apply aside
 UNLIMITED = ("selfdebug",)   # an agent fixing code, for many minutes by design (median 906 s)
+LATEST_ONLY = ("tidy",)      # reads every question, answer and request when it runs
 PREPARING, ASKING = "preparing its inputs", "waiting for the model"
 
 
@@ -709,6 +710,30 @@ class _Pass:
         with contextlib.suppress(OSError):
             reporter.path.unlink()
 
+    def _replace_older(self, waiting: list[Job]) -> list[Job]:
+        """Of the waiting jobs of a kind in ``LATEST_ONLY``, only the newest runs: the older
+        ones are closed as replaced, no failure (report-4aae9912: a waiting tidy is a model call
+        the newer one makes again, since tidy reads everything from the logs when it runs)."""
+        from iaso.understand.queue import CLOSED
+
+        newest: dict[str, Job] = {}
+        for job in waiting:
+            if job.kind in LATEST_ONLY and (job.kind not in newest or (
+                    job.created, job.id) > (newest[job.kind].created, newest[job.kind].id)):
+                newest[job.kind] = job
+        needed = {j.needs for j in waiting if j.needs}
+        out: list[Job] = []
+        for job in waiting:
+            if job.kind not in newest or job is newest[job.kind] or job.id in needed:
+                out.append(job)
+                continue
+            at = jobs.now()
+            jobs.write_result(self.root, self.session, JobResult(
+                job=job.id, status="error", started=at, finished=at, error=JobError(
+                    CLOSED, f"replaced by the newer {job.kind} job {newest[job.kind].id}")))
+            ledger.record(self.root, self.session, job.id)
+        return out
+
     def run(self, job_id: str | None, leave: Callable[[], bool] | None = None) -> list[str]:
         self.report_unledgered()
         # a finished job is skipped by process() anyway: only the unfinished ones are read
@@ -724,7 +749,8 @@ class _Pass:
         while True:
             if leave is not None and leave():
                 break            # the session ended or the worker is old: the rest stays queued
-            waiting = [j for j in jobs.pending(self.root, self.session) if j.id not in seen]
+            waiting = self._replace_older(
+                [j for j in jobs.pending(self.root, self.session) if j.id not in seen])
             if not waiting:
                 break
             if limit > 1 and len(batch := self._batch(waiting, limit)) > 1:

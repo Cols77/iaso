@@ -58,3 +58,22 @@ def test_a_closed_job_is_kept_never_run_again_and_no_failure(repo, monkeypatch) 
     assert queue.failures(core, "s1") == [] and queue.retry_failed(core, "s1") == []
     assert jobs.pending(core.root, "s1") == [] and worker.run_once(core, "s1") == []
     assert jobs.job_path(core.root, "s1", waiting.id).is_file()     # the job file stays
+
+
+def test_a_newer_tidy_replaces_the_older_ones_still_waiting(repo, monkeypatch) -> None:
+    """report-4aae9912: tidy reads everything when it runs, so only the newest waiting one does;
+    the older ones are closed as replaced and count as no failure."""
+    from iaso.understand import files, jobs, worker
+    from understand.test_worker_parallel import _enqueue, _setup
+
+    monkeypatch.setattr(worker, "LATEST_ONLY", ("a",))
+    core, _dispatcher, applied = _setup(repo, monkeypatch, 1)
+    made = _enqueue(core, 3)
+    worker.run_once(core, "s1")
+    assert applied == [made[2].id]
+    for old in made[:2]:
+        assert jobs.result(core.root, "s1", old.id).error.message == (
+            f"replaced by the newer a job {made[2].id}")
+    assert queue.failures(core, "s1") == [] and queue.consecutive_failures(repo, "s1") == 0
+    assert files.read_json(files.failures_path(repo, "s1")) in (None, {}) or \
+        files.read_json(files.failures_path(repo, "s1"))["consecutive"] == 0
