@@ -1413,7 +1413,7 @@ def tracked_names(root: Path) -> set[str]:
     return {p[len(prefix):] for p in out.split("\n") if p.startswith(prefix)}
 
 
-def shared_uncommitted(root: Path) -> list[str]:
+def shared_written(root: Path) -> list[str]:
     """SR-329: the uncommitted entries of shared log kinds in ``root`` that this process (the
     landing job) wrote; another session's entries wait for that session's own commit (the
     owner's answer, 2026-11-21). Local kinds are ignored by git, so they never appear."""
