@@ -233,7 +233,7 @@ def plugin_json() -> str:
     return _json({"name": "iaso", "version": version(), "description": DESCRIPTION,
                   "author": AUTHOR, "license": "MIT",
                   # SR-358: the repository every install compares its build with
-                  "repository": REPOSITORY,
+                  "repository": REPOSITORY, "homepage": REPOSITORY,
                   "keywords": ["intent", "requirements", "alignment", "tests"],
                   # the mod's $.state contract (SP7 5.6), which `claude plugin validate` checks
                   "types": "./types/index.d.ts"})
