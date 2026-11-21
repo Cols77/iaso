@@ -97,8 +97,8 @@ def test_ex4_hooks_may_take_longer_changes_the_hard_limit_and_nothing_else(
     config = repo / ".iaso" / "config.yaml"
     config.write_text("verify:\n  turn_budget_s: 45\n", "utf-8")
     before = load_config(repo)
-    config.write_text("verify:\n  turn_budget_s: 45\nhooks:\n  hard_limit_s: 120\n", "utf-8")
+    config.write_text("verify:\n  turn_budget_s: 45\nhooks:\n  hard_limit_s: 110\n", "utf-8")
     after = load_config(repo)
-    assert hookio.hard_limit_s(repo) == 120.0 != hookio.HARD_LIMIT_S
+    assert hookio.hard_limit_s(repo) == 110.0 != hookio.HARD_LIMIT_S
     assert dataclasses.replace(after, hooks=dataclasses.replace(
         after.hooks, hard_limit_s=before.hooks.hard_limit_s)) == before
