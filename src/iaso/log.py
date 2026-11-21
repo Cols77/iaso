@@ -1430,6 +1430,20 @@ def shared_written(root: Path) -> list[str]:
                   and p.split("/")[2] in SHARED_KINDS and p in own)
 
 
+def ignored(root: Path, paths: Iterable[str]) -> set[str]:
+    """``paths`` the checkout's ignore rules exclude, tracked or not (SR-322 EX-5, DEC-597:
+    a committed entry whose path the result ignores left git on purpose, not by loss)."""
+    import subprocess
+
+    paths = list(paths)
+    if not paths:
+        return set()
+    out = subprocess.run(["git", "check-ignore", "--no-index", "-z", "--stdin"], cwd=root,
+                         input="\0".join(paths), capture_output=True, text=True,
+                         encoding="utf-8", errors="replace").stdout   # exit 1: none ignored
+    return {p for p in out.split("\0") if p}
+
+
 def committable(root: Path, paths: Iterable[str]) -> list[str]:
     """``paths`` without a local kind's content: never an entry or a segment of a kind in
     ``LOCAL_KINDS`` is committed, whatever git ignores or already tracks at the time, so naming

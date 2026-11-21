@@ -48,3 +48,22 @@ def test_ex4_an_archived_entry_is_not_refused(tmp_path: Path) -> None:
     commit_all(other, "compact")
     report = _merge(root)
     assert not any(rel in row for row in report.validate_errors)
+
+
+@pytest.mark.sr("SR-322")
+def test_ex5_an_entry_the_result_ignores_left_git_on_purpose(tmp_path: Path) -> None:
+    """DEC-597: untracked and named by the ignore rules, the entry stays on disk."""
+    from iaso.merge import log_integrity
+
+    root, other, rel = _setup(tmp_path)
+    run_git(other, "rm", "-q", "--cached", rel)
+    ignore = other / ".iaso" / ".gitignore"
+    ignore.write_text(ignore.read_text(encoding="utf-8") + rel.removeprefix(".iaso/") + "\n",
+                      encoding="utf-8")
+    commit_all(other, "untrack the entry")
+    branch = run_git(root, "branch", "--show-current").stdout.strip()
+
+    assert not any(rel in p for p in log_integrity(open_core(other), branch)[0])
+    report = _merge(root)
+    assert not any(rel in row for row in report.validate_errors)
+    assert (other / rel).exists()
