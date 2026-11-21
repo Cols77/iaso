@@ -150,12 +150,15 @@ class FuncMap:
             db = sqlite3.connect(str(self.path))
             db.executescript(_SCHEMA)
             row = db.execute("SELECT value FROM meta WHERE key='version'").fetchone()
-            if row is not None and row[0] != str(SCHEMA_VERSION):
-                for table in ("hits", "funcs", "tests"):
-                    db.execute(f"DELETE FROM {table}")
-            db.execute("INSERT OR REPLACE INTO meta VALUES ('version', ?)",
-                       (str(SCHEMA_VERSION),))
-            db.commit()
+            # hook-stop-978746a2: write only when the version is missing or old, so a reader
+            # (the stop hook's test selection) never waits on a test run's write lock
+            if row is None or row[0] != str(SCHEMA_VERSION):
+                if row is not None:
+                    for table in ("hits", "funcs", "tests"):
+                        db.execute(f"DELETE FROM {table}")
+                db.execute("INSERT OR REPLACE INTO meta VALUES ('version', ?)",
+                           (str(SCHEMA_VERSION),))
+                db.commit()
             self._db = db
         return self._db
 
