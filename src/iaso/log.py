@@ -647,7 +647,8 @@ def _legacy_lines(paths: IasoPaths, stream: LogStream,
 
 def slim_test_run(payload: Mapping[str, Any]) -> dict[str, Any]:
     """A ``test-run`` payload in its compact stored form (SR-454): each test once as a row
-    under its file, the closure hashes listed once, no attempts (nothing reads them)."""
+    under its file, the closure hashes listed once, attempts only where a rerun made more
+    than one (SR-254's flaky evidence); a single attempt is the outcome and is dropped."""
     out = {k: v for k, v in payload.items() if k != "nodes"}
     closures: list[Any] = []
     files: dict[str, list[list[Any]]] = {}
@@ -659,6 +660,8 @@ def slim_test_run(payload: Mapping[str, Any]) -> dict[str, Any]:
         row = [rest if sep else None, node.get("outcome"), node.get("test_hash"),
                None if closure is None else closures.index(closure), node.get("duration_s")]
         extra = {k: v for k, v in node.items() if k not in _SLIM_KEYS}
+        if len(node.get("attempts") or ()) > 1:
+            extra["attempts"] = node["attempts"]
         files.setdefault(file, []).append(row + [extra] if extra else row)
     out["slim"] = {"closures": closures, "files": files}
     return out
@@ -681,6 +684,7 @@ def expand_test_run(payload: Mapping[str, Any]) -> dict[str, Any]:
                     else closures[closure], "test_hash": test_hash}
             if extra:
                 node.update(extra[0])
+            node.setdefault("attempts", [outcome])
             nodes.append(node)
     out = {k: v for k, v in payload.items() if k != "slim"}
     out["nodes"] = nodes
