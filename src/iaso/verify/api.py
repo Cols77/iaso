@@ -1186,8 +1186,7 @@ class Verify:
                           "duration_s": data.get("duration_s"), "closure": closure,
                           "test_hash": tmap.node_hash(node_id),
                           **({"failed_phase": data["failed_phase"]}
-                             if data.get("failed_phase") == "collect" else {}),
-                          "attempts": list(data.get("attempts") or [data.get("outcome")])})
+                             if data.get("failed_phase") == "collect" else {})})
         payload: dict[str, Any] = {
             "run_id": new_run_id(), "full": full, "tree": dict(tree),
             "env": {"env_key": key, "identity": identity},
