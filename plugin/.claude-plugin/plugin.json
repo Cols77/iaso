@@ -13,8 +13,5 @@
     "alignment",
     "tests"
   ],
-  "types": "./types/index.d.ts",
-  "dependencies": [
-    "diagram@diagram-mod"
-  ]
+  "types": "./types/index.d.ts"
 }

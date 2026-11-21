@@ -4,9 +4,6 @@
     "name": "Colin AUBE"
   },
   "description": "iaso, as a Claude Code plugin",
-  "allowCrossMarketplaceDependenciesOn": [
-    "diagram-mod"
-  ],
   "plugins": [
     {
       "name": "iaso",
