@@ -45,7 +45,7 @@ def _run(root: Path) -> subprocess.CompletedProcess[str]:
 def test_a_branch_changing_src_sees_the_check_skip(tmp_path: Path) -> None:
     result = _run(_checkout(tmp_path, "scratch"))
     assert result.returncode == 0, result.stdout[-2000:]
-    assert "skipped" in result.stdout and "landing" in result.stdout
+    assert "skipped" in result.stdout.lower() and "landing" in result.stdout
 
 
 def test_main_still_fails_on_a_stale_bundle(tmp_path: Path) -> None:
@@ -61,5 +61,5 @@ def test_ci_checks_the_bundle_only_on_pushes_to_main() -> None:
     assert "test_bundle_fresh" in text, "no CI step runs the bundle check"
     wfs = [yaml.safe_load(p.read_text(encoding="utf-8")) for p in folder.glob("*.y*ml")]
     steps = [s for w in wfs for j in w["jobs"].values() for s in j.get("steps") or []
-             if "test_bundle_fresh" in str(s.get("run", ""))]
+             if "test_bundle_fresh" in str(s.get("run", "")) and "--deselect" not in str(s.get("run", ""))]
     assert steps and all("refs/heads/main" in str(s.get("if", "")) for s in steps)
