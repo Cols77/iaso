@@ -980,6 +980,46 @@ def _head(paths: IasoPaths, stream: LogStream, data: dict[str, Any]) -> str | No
 # --------------------------------------------------------------------------- API
 
 
+_WRITTEN: dict[str, list[str]] = {}   # checkout -> the entries (``kind/file``) this process wrote
+
+
+def written_here(root: Path | str) -> list[str]:
+    """The repo-relative paths of the log entries this process wrote in ``root``, local kinds
+    left out (SR-321). A step that stages the log for a commit in progress stages these and
+    nothing else: an entry another session left uncommitted in the checkout is not this
+    step's to commit (report-5f3a5de0)."""
+    prefix = f"{state_dir(Path(root)).name}/log/"
+    return [prefix + n for n in _WRITTEN.get(os.path.realpath(root), [])
+            if n.split("/")[0] not in LOCAL_KINDS and (Path(root) / prefix / n).is_file()]
+
+
+def stage_written(root: Path | str, timeout: float | None = None) -> list[str]:
+    """Stage the entries ``written_here`` names that git does not ignore, and the change or
+    removal of an entry git already tracks. An untracked entry this process did not write is
+    never staged. Returns the entries staged."""
+    import subprocess
+
+    root = Path(root)
+    rel = f"{state_dir(root).name}/log"
+    if not (root / rel).exists():
+        return []
+    env = {**os.environ, "GIT_LITERAL_PATHSPECS": "1"}
+    subprocess.run(["git", "add", "-u", "--", rel], cwd=root, capture_output=True,
+                   timeout=timeout, env=env)
+    own = written_here(root)
+    if not own:
+        return []
+    # an ignored entry (telemetry) named to ``git add`` would fail the whole call
+    listed = subprocess.run(["git", "ls-files", "-o", "--exclude-standard", "-z", "--", *own],
+                            cwd=root, capture_output=True, text=True, encoding="utf-8",
+                            errors="replace", timeout=timeout, env=env).stdout
+    own = sorted(p for p in listed.split(chr(0)) if p)
+    if own:
+        subprocess.run(["git", "add", "--", *own], cwd=root, capture_output=True,
+                       timeout=timeout, env=env)
+    return own
+
+
 def append(paths: IasoPaths, stream: LogStream, kind: str,
            payload: Mapping[str, Any]) -> LogEntry:
     """Write one entry as its own file under the per-worktree log lock; returns it."""
@@ -1011,6 +1051,30 @@ def words_digest(value: Any) -> str:
 
     return sha256_text(value) if isinstance(value, str) else entry_digest(
         {"words": value})
+
+
+def words_only_change(old_text: str, new_text: str) -> bool:
+    """SR-322 EX-6, DEC-598: ``new_text`` is the entry ``old_text`` with only the owner's words
+    replaced by their digests (DEC-116: a record's ``premise``, a shared kind's text fields)
+    and its own digest recomputed."""
+    try:
+        old, new = json.loads(old_text), json.loads(new_text)
+    except ValueError:
+        return False
+    if not (isinstance(old, dict) and isinstance(new, dict)) or old == new \
+            or new.get("digest") != entry_digest(new):
+        return False
+    payload, _ = split_owner_words(str(old.get("kind")), old.get("payload") or {})
+    records = []
+    for record in payload.get("records") or ():
+        if isinstance(record, dict) and record.get("premise"):
+            record = {k: v for k, v in record.items() if k != "premise"} | {
+                "premise_digest": words_digest(record["premise"])}
+        records.append(record)
+    if records:
+        payload["records"] = records
+    return {k: v for k, v in new.items() if k != "digest"} == {
+        k: v for k, v in old.items() if k != "digest"} | {"payload": payload}
 
 
 def split_owner_words(kind: str, payload: Mapping[str, Any]
@@ -1080,6 +1144,7 @@ def append_many(paths: IasoPaths, stream: LogStream,
                                        canonical_json(entry) + b"\n",
                                        (_new_name(now) for _ in range(100)))
                 name = f"{kind}/{file_name}"
+                _WRITTEN.setdefault(os.path.realpath(paths.root), []).append(name)
                 prev = entry["digest"]
                 data[stream] = {"digest": prev, "name": name}
                 if position in asked:
@@ -1372,17 +1437,35 @@ def tracked_names(root: Path) -> set[str]:
     return {p[len(prefix):] for p in out.split("\n") if p.startswith(prefix)}
 
 
-def shared_uncommitted(root: Path) -> list[str]:
-    """SR-329: the uncommitted entries of shared log kinds in ``root``, whichever session wrote
-    them (local kinds are ignored by git, so they never appear)."""
+def shared_written(root: Path) -> list[str]:
+    """SR-329: the uncommitted entries of shared log kinds in ``root`` that this process (the
+    landing job) wrote; another session's entries wait for that session's own commit (the
+    owner's answer, 2026-11-21). Local kinds are ignored by git, so they never appear."""
     import subprocess
 
+    own = set(written_here(root))
+    if not own:
+        return []
     rel = f"{state_dir(root).name}/log"
     out = subprocess.run(["git", "ls-files", "-o", "--exclude-standard", "-z", "--", rel],
                          cwd=root, capture_output=True, text=True, encoding="utf-8",
                          errors="replace", check=True).stdout
     return sorted(p for p in out.split(chr(0)) if p.count("/") >= 3
-                  and p.split("/")[2] in SHARED_KINDS)
+                  and p.split("/")[2] in SHARED_KINDS and p in own)
+
+
+def ignored(root: Path, paths: Iterable[str]) -> set[str]:
+    """``paths`` the checkout's ignore rules exclude, tracked or not (SR-322 EX-5, DEC-597:
+    a committed entry whose path the result ignores left git on purpose, not by loss)."""
+    import subprocess
+
+    paths = list(paths)
+    if not paths:
+        return set()
+    out = subprocess.run(["git", "check-ignore", "--no-index", "-z", "--stdin"], cwd=root,
+                         input="\0".join(paths), capture_output=True, text=True,
+                         encoding="utf-8", errors="replace").stdout   # exit 1: none ignored
+    return {p for p in out.split("\0") if p}
 
 
 def committable(root: Path, paths: Iterable[str]) -> list[str]:
