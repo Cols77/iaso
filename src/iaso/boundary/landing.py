@@ -748,8 +748,8 @@ def land(root: Path, head: str, before: str, session: str | None = None) -> dict
     def do_commit() -> None:
         from iaso import log
 
-        # SR-329: main's uncommitted shared entries ride the tidy commit; judgment entries are
-        # not among them (ignored by git), the compaction archives them instead (SR-376)
+        # SR-329: the shared entries the landing job wrote ride the tidy commit, never another
+        # session's; judgment entries are ignored by git, the compaction archives them (SR-376)
         shared = log.shared_uncommitted(root)
         if removed or built or archived or shared:
             _commit(root, [*removed, *built], [*archived, *shared], head)

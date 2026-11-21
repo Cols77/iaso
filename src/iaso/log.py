@@ -1414,16 +1414,20 @@ def tracked_names(root: Path) -> set[str]:
 
 
 def shared_uncommitted(root: Path) -> list[str]:
-    """SR-329: the uncommitted entries of shared log kinds in ``root``, whichever session wrote
-    them (local kinds are ignored by git, so they never appear)."""
+    """SR-329: the uncommitted entries of shared log kinds in ``root`` that this process (the
+    landing job) wrote; another session's entries wait for that session's own commit (the
+    owner's answer, 2026-11-21). Local kinds are ignored by git, so they never appear."""
     import subprocess
 
+    own = set(written_here(root))
+    if not own:
+        return []
     rel = f"{state_dir(root).name}/log"
     out = subprocess.run(["git", "ls-files", "-o", "--exclude-standard", "-z", "--", rel],
                          cwd=root, capture_output=True, text=True, encoding="utf-8",
                          errors="replace", check=True).stdout
     return sorted(p for p in out.split(chr(0)) if p.count("/") >= 3
-                  and p.split("/")[2] in SHARED_KINDS)
+                  and p.split("/")[2] in SHARED_KINDS and p in own)
 
 
 def committable(root: Path, paths: Iterable[str]) -> list[str]:

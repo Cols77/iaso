@@ -79,7 +79,10 @@ def test_no_untracked_local_entry_is_committed_without_ignore_rules(repo: Path) 
     written after the merge, as a hook writes them: the tidy is what could first track them."""
     sha, before = land_branch(repo, lambda root: (root / ".iaso" / ".gitignore").write_text(
         "", encoding="utf-8") and None)
-    put(repo, "approval", {"subject": "SR-001"})   # a shared entry, so a tidy commit happens
+    from iaso.api import open_core
+
+    # a shared entry the landing's own process writes, so a tidy commit happens (SR-329)
+    open_core(repo).log_append("events", "approval", {"subject": "SR-001"})
     for kind in KINDS:
         put(repo, kind, {"subject": "SR-001", "text": "t"})
 
