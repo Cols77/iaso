@@ -458,10 +458,11 @@ def apply_choice(core: Any, conflict: IntentConflict, take: str, *, by: str,
 
 def stage_choice(core: Any, *record_paths: str) -> None:
     """While a merge, rebase, cherry-pick or revert is in progress, stage the chosen record
-    (if any: the question-answer hook stages only the log) and the log that records it, so
-    the commit that finishes it carries them (and an unmerged record is resolved). Outside
-    one, nothing is staged. The quick check (``premerge``) still holds a commit whose
-    ``.iaso/`` files differ from the index."""
+    (if any: the question-answer hook stages only the log) and the log entries this process
+    wrote (``log.stage_written``), so the commit that finishes it carries them (and an
+    unmerged record is resolved). An untracked entry another session left in the checkout is
+    never staged. Outside one, nothing is staged. The quick check (``premerge``) still holds a
+    commit whose ``.iaso/`` files differ from the index."""
     import subprocess
 
     from iaso import timebox
@@ -470,13 +471,15 @@ def stage_choice(core: Any, *record_paths: str) -> None:
     root = core.root
     if git_operation(root) is None:
         return
-    logs = f"{core.paths.iaso.name}/log"
-    paths = [*record_paths] + ([logs] if (root / logs).exists() else [])
-    if not paths:
-        return
+    from iaso import log as _log
+
     try:
-        subprocess.run(["git", "add", "-A", "--", *paths], cwd=root, capture_output=True,
-                       timeout=timebox.cap(30))
+        if record_paths:
+            subprocess.run(["git", "add", "-A", "--", *record_paths], cwd=root,
+                           capture_output=True, timeout=timebox.cap(30))
+        # only the entries this step wrote, never the whole log directory: an untracked entry
+        # another session left in the checkout is not this commit's (report-5f3a5de0)
+        _log.stage_written(root, timeout=timebox.cap(30))
     except (OSError, subprocess.SubprocessError):
         pass
 
