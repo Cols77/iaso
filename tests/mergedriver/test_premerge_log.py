@@ -44,8 +44,13 @@ def test_ex3_a_deleted_committed_entry_refuses_the_merge(tmp_path: Path) -> None
 @pytest.mark.sr("SR-322")
 def test_ex4_an_archived_entry_is_not_refused(tmp_path: Path) -> None:
     root, other, rel = _setup(tmp_path)
+    from iaso.merge import log_integrity
+
     log.archive(IasoPaths(other), [rel.removeprefix(".iaso/log/")])
     commit_all(other, "compact")
+    branch = run_git(root, "branch", "--show-current").stdout.strip()
+    # the explicit merge check (iaso merge-check, validate --merge) as well as the git hook
+    assert not any(rel in p for p in log_integrity(open_core(other), branch)[0])
     report = _merge(root)
     assert not any(rel in row for row in report.validate_errors)
 
