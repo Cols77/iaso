@@ -109,3 +109,21 @@ def test_a_slim_entry_gives_the_landing_the_same_latest_full_run(tmp_path: Path)
     assert {n["id"]: (n["outcome"], n["closure"], n["test_hash"]) for n in latest["nodes"]} == \
         {n["id"]: (n["outcome"], n["closure"], n["test_hash"]) for n in payload["nodes"]}
     assert json.dumps(fullrun.clean_pass(latest))
+
+
+@pytest.mark.sr("SR-322")
+def test_the_tamper_check_reads_a_slim_entry_as_stored(tmp_path: Path) -> None:
+    """SR-322 EX-2 on the slim format: the digest is of the stored compact entry, so a slim
+    entry verifies clean, and a hand-edited row in it is reported."""
+    root = make_repo(tmp_path / "r")
+    paths = IasoPaths(root)
+    entry = log.append(paths, "evidence", "test-run", _payload(tests=50, files=5))
+    path = paths.log_kind_dir("test-run") / entry.name.split("/", 1)[1]
+    assert "slim" in json.loads(path.read_bytes())["payload"], "the premise: stored slim"
+    assert log.verify_chain(paths, "evidence") == []
+
+    raw = json.loads(path.read_bytes())
+    rows = next(iter(raw["payload"]["slim"]["files"].values()))
+    rows[0][1] = "failed" if rows[0][1] == "passed" else "passed"
+    path.write_bytes(canonical_json(raw) + b"\n")
+    assert any(entry.name.split("/", 1)[1] in p for p in log.verify_chain(paths, "evidence"))
