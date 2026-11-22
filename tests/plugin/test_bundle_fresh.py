@@ -374,3 +374,17 @@ def test_setting_the_version_drops_the_compiled_package(tmp_path: Path, monkeypa
     build.set_version("0.1.2")
     assert '"0.1.2"' in (src / "__init__.py").read_text(encoding="utf-8")
     assert not stale.exists()
+
+
+@pytest.mark.sr("SR-310")
+def test_the_skill_says_where_a_hook_limit_is_set() -> None:
+    """report-e32d52fb, SR-310 EX-6/EX-7: agents asked to raise a hook limit edited the host
+    timeouts in .claude/settings.json; the skill names the config file, forbids the host file,
+    and says to cap at 119 s and tell the owner the host would cut a longer hook first."""
+    skill = (REPO / "src" / "iaso" / "hosts" / "claude_code" / "templates" / "skills" /
+             "iaso-records" / "SKILL.md").read_text(encoding="utf-8")
+    assert "Asked to change a hook limit" in skill
+    line = " ".join(skill.split("Asked to change a hook limit", 1)[1].split("\n- ", 1)[0].split())
+    assert "`hard_limit_s:` under `hooks:` in `.iaso/config.yaml`" in line
+    assert "never edit `.claude/settings.json`" in line
+    assert "set 119" in line and "tell the owner the host would cut a longer hook first" in line
