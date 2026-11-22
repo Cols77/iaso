@@ -118,6 +118,8 @@ def _bash_refuses(top: Path, base: Path, words: list[str]) -> bool:
         return False
     args = iaso_args(words)
     if args is not None:
+        if args[1:2] in (["-h"], ["--help"]):
+            return False  # direct subcommand help exits during argument parsing
         sub = next((a for a in args if not a.startswith("-")), "")
         return sub in IASO_WRITES or (
             sub == "intent" and any(a == "--quote" or a.startswith("--quote=") for a in args))

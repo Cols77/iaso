@@ -110,7 +110,9 @@ def test_every_git_call_of_the_hook_takes_no_longer_than_the_time_left(
     assert len(_answers(repo)) == 1
     ran = {name for name, _ in timeouts}
     # note_asked's comparison with main and the staging of the log both ran
-    assert {"merge-base main", "diff --relative", "add -A"} <= ran, timeouts
+    # (``add -u``: tracked entries, plus the ones the hook wrote; never the whole directory,
+    # report-5f3a5de0)
+    assert {"merge-base main", "diff --relative", "add -u"} <= ran, timeouts
     assert all(t is not None and float(t) <= left_s + 0.5 for _, t in timeouts), timeouts
     assert threads == {threading.main_thread().name}
     assert timebox.left() is None      # the limit ends with the hook

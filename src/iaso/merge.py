@@ -256,6 +256,15 @@ def _base_lines(core: Core, commit: str, stream: str) -> list[str]:
             if line.strip()]
 
 
+def _digest_in(text: str | bytes) -> str | None:
+    """The ``digest`` of one JSON entry, or None when it is not one."""
+    try:
+        raw = json.loads(text)
+    except ValueError:
+        return None
+    return str(raw.get("digest")) if isinstance(raw, dict) and raw.get("digest") else None
+
+
 def log_integrity(core: Core, base: str, *,
                   only: Collection[str] | None = None) -> tuple[list[str], dict[str, set[str]]]:
     """Problems (log entries present at the merge base and since modified or deleted) and the
@@ -277,6 +286,9 @@ def log_integrity(core: Core, base: str, *,
                 "--", prefix)
     fields = [f for f in diff.split("\0") if f]
     gone: set[str] = set()
+    archived: dict[str, set[str | None]] = {}
+    untracked =log.ignored(core.root, [p for s, p in zip(fields[0::2], fields[1::2],
+                                                          strict=False) if s[:1] == "D"])
     for status, path in zip(fields[0::2], fields[1::2], strict=False):
         name = path[len(prefix):] if path.startswith(prefix) else path
         if "/" not in name or not name.endswith(".json"):
@@ -285,16 +297,33 @@ def log_integrity(core: Core, base: str, *,
             gone.add(name)
             continue
         if status[:1] in ("M", "T"):
-            problems.append(f"{path}: entry modified since merge-base {fork[:12]}")
             gone.add(name)
+            try:
+                with open(f"{core.root}/{path}", encoding="utf-8") as fh:
+                    now = fh.read()
+            except OSError:
+                now = ""
+            if log.words_only_change(_git(core, "show", f"{fork}:{path}", check=False), now):
+                continue   # SR-322 EX-6, DEC-598: the owner's words left it, nothing else
+            problems.append(f"{path}: entry modified since merge-base {fork[:12]}")
         elif status[:1] == "D":
-            if name.split("/", 1)[0] in log.OWNER_WORDS_KINDS:
+            if name.split("/", 1)[0] in log.OWNER_WORDS_KINDS or path in untracked:
                 # DEC-116, DEC-412, SR-323 EX-3: the owner asked to stop tracking their words;
-                # their removal from version control is intended, not a loss.
+                # their removal from version control is intended, not a loss. So is an entry
+                # whose path the result's ignore rules exclude (SR-322 EX-5, DEC-597).
                 gone.add(name)
                 continue
-            problems.append(f"{path}: entry deleted since merge-base {fork[:12]}")
             gone.add(name)
+            kind = name.split("/", 1)[0]
+            if kind not in archived:   # SR-322 EX-4: a compaction moved it into its segment
+                try:
+                    with open(f"{core.root}/{prefix}{kind}/{log.SEGMENT}", "rb") as fh:
+                        archived[kind] = {_digest_in(line) for line in fh} - {None}
+                except OSError:
+                    archived[kind] = set()
+            if _digest_in(_git(core, "show", f"{fork}:{path}", check=False)) in archived[kind]:
+                continue
+            problems.append(f"{path}: entry deleted since merge-base {fork[:12]}")
     listed = _git(core, "ls-tree", "-r", "--name-only", "-z", fork, "--", prefix,
                   check=False)
     at_fork = {p[len(prefix):] for p in listed.split("\0")

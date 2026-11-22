@@ -433,7 +433,11 @@ def _apply(core: Any, ctx: _Context, plans: list[_Plan], remaining: list[Collisi
             "old_hash": plan.old_hash, "new_hash": plan.new_hash,
             "approvals": plan.approvals, "commits": plan.commits, "map": dict(mapping)})
     if ctx.merging:
-        _git(root, "add", "-A", "--", *sorted(staged), f"{core.paths.iaso.name}/log")
+        if staged:
+            _git(root, "add", "-A", "--", *sorted(staged))
+        from iaso import log as _log
+
+        _log.stage_written(root)   # the entries written here, not the whole log directory
     core.store.invalidate()
     left = tuple(remaining) + _collision.collisions(core)
     return MergeFixResult(

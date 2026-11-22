@@ -779,7 +779,8 @@ def _errors(core: Any, base: str = "", findings: Sequence[Any] | None = None) ->
 
 def _deleted_entries(root: Path, base: str) -> list[str]:
     """SR-322: the ``.iaso/log/<kind>/*.json`` entries of a shared kind deleted from
-    ``base`` in the checked-out result whose digest is in no archive segment of the result.
+    ``base`` in the checked-out result whose digest is in no archive segment of the result
+    and whose path the result does not ignore.
     One git call; archives are read only when something was deleted."""
     from iaso import log
 
@@ -790,6 +791,8 @@ def _deleted_entries(root: Path, base: str) -> list[str]:
         parts = path.split("/")
         if len(parts) == 4 and parts[3].endswith(".json") and parts[2] in log.SHARED_KINDS:
             gone.append(path)
+    untracked = log.ignored(root, gone)   # SR-322 EX-5, DEC-597: left git on purpose
+    gone = [p for p in gone if p not in untracked]
     kept: dict[str, set[str]] = {}
     rows = []
     for path in gone:
