@@ -24,7 +24,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Protocol
 
 from iaso import timebox
-from iaso.contracts import DispatchError, Job
+from iaso.contracts import DispatchError, Job, timed_out
 from iaso.understand import schema as schema_check
 
 NARROWEST_TOOLSET = "memory"
@@ -72,7 +72,7 @@ class HermesCliDelegate:
             done = subprocess.run(command, capture_output=True, text=True, encoding="utf-8",
                                   cwd=workdir, env=env, timeout=timeout_s)
         except subprocess.TimeoutExpired as exc:
-            raise DispatchError("timeout", f"no answer within {timeout_s:g} seconds") from exc
+            raise timed_out(timeout_s, f"{exc.stdout or ''}\n{exc.stderr or ''}") from exc
         except OSError as exc:
             raise DispatchError("start", f"Hermes could not be started: {exc}") from exc
         finally:

@@ -18,7 +18,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from iaso import timebox
-from iaso.contracts import DispatchError, Job
+from iaso.contracts import DispatchError, Job, timed_out
 from iaso.understand import agents
 from iaso.understand import schema as schema_check
 
@@ -79,7 +79,7 @@ class ClaudeCodeDispatcher:
                 text=True, encoding="utf-8", cwd=workdir, env=self.child_env(job),
                 timeout=timeout)
         except subprocess.TimeoutExpired as exc:
-            raise DispatchError("timeout", f"no answer within {timeout:g} seconds") from exc
+            raise timed_out(timeout, f"{exc.stdout or ''}\n{exc.stderr or ''}") from exc
         except OSError as exc:
             raise DispatchError("start", f"claude could not be started: {exc}") from exc
         finally:

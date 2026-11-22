@@ -40,17 +40,17 @@ _HELD: dict[tuple[str, str], str] = {}     # the locks this process holds: (root
 ENDED_LOOK_S = 60.0             # a worker asks this often whether its session still runs
 MAX_LIFE_S = 1800.0             # an older worker hands what is left to a fresh process
 _SESSION_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
-JOB_LIMIT_S = 300.0  # the owner, 2026-11-21: a job's preparation and model call, its apply aside
 UNLIMITED = ("selfdebug",)   # an agent fixing code, for many minutes by design (median 906 s)
 LATEST_ONLY = ("tidy",)      # reads every question, answer and request when it runs
 PREPARING, ASKING = "preparing its inputs", "waiting for the model"
+ALARM_GRACE_S = 1.0
 
 
-def _end_of(job: Job, t0: float) -> float | None:
+def _end_of(job: Job, t0: float, limit_s: float) -> float | None:
     """The ``time.monotonic()`` by which ``job`` (started at ``perf_counter`` ``t0``) ends."""
     if job.kind in UNLIMITED:
         return None
-    return time.monotonic() + JOB_LIMIT_S - (time.perf_counter() - t0)
+    return time.monotonic() + limit_s - (time.perf_counter() - t0)
 
 
 def _past(end: float | None) -> bool:
@@ -79,7 +79,8 @@ def _limited(end: float | None) -> Iterator[None]:
             raise _Overtime()
 
         before = signal.signal(signal.SIGALRM, ring)
-        signal.setitimer(signal.ITIMER_REAL, left)
+        # a moment after the model call's own timeout, so the host says why it timed out
+        signal.setitimer(signal.ITIMER_REAL, left + ALARM_GRACE_S)
     try:
         with timebox.until(left):
             yield
@@ -447,8 +448,15 @@ class _Pass:
         self.execute(job, started, t0)
 
     # -- one job
+    def _limit_s(self) -> float:
+        """``understand.job_limit_s``, times the budget scale: each retry after a failure in a
+        row gets a longer limit, as its model call gets a larger budget (SR-325 EX-5)."""
+        return (float(getattr(self.core.config.understand, "job_limit_s", 300))
+                * budget_scale_for(self.root, self.session))
+
     def execute(self, job: Job, started: str, t0: float) -> None:
-        end = _end_of(job, t0)
+        job_limit = self._limit_s()
+        end = _end_of(job, t0, job_limit)
         phase = PREPARING
         try:
             with _limited(end):
@@ -462,24 +470,22 @@ class _Pass:
                 with _Ticker(self, reporter, step, interval, counts):
                     got = self._call(module, job)
         except _Overtime:
-            self._overtime(job, phase, started, t0)
+            self._overtime(job, job_limit, phase, started, t0)
             return
         if got[0] == "err" and _past(end):
-            self._overtime(job, ASKING, started, t0)
+            self._overtime(job, job_limit, ASKING, started, t0, got[2])
             return
         self._conclude(module, job, reporter, got, started, t0)    # apply is never cut short
 
-    def _overtime(self, job: Job, phase: str, started: str, t0: float) -> None:
-        """The job ran past ``JOB_LIMIT_S``: an error result naming the slow step, and one debug
-        case per kind, opened at once (report-e8bbe3f7: a stuck worker was found hours later)."""
-        self._error(job, "deadline", f"the job ran past its {JOB_LIMIT_S:g} s limit while "
-                                     f"{phase}", started, t0)
-        from iaso import debug
-
-        debug.open_case(self.root, id=f"job-slow-{job.kind}", kind="job-failed", target=job.id,
-                        detail=f"a {job.kind} job ran past its {JOB_LIMIT_S:g} s limit while "
-                               f"{phase}",
-                        log=json.dumps({"job": job.id, "session": self.session, "phase": phase}))
+    def _overtime(self, job: Job, job_limit: float, phase: str, started: str, t0: float,
+                  cause: str = "") -> None:
+        """The job ran past its limit (report-e8bbe3f7: a preparation spun for hours): an error
+        result naming the slow step. It counts as one failure in a row like any other, so the
+        third in a row opens the case (the owner, 2026-11-22); a ``cause`` naming the
+        environment (a usage limit, the API down) is kept, and then it counts for nothing."""
+        why = f"; {cause}" if cause and is_infra(cause) else ""
+        self._error(job, "deadline", f"the job ran past its {job_limit:g} s limit while "
+                                     f"{phase}{why}", started, t0)
 
     def _prepare(self, job: Job, started: str, t0: float) -> tuple[Any, Job, Any, str, tuple[int, int]] | None:
         """What execute does before the model call; None when the job ended here."""
@@ -641,16 +647,17 @@ class _Pass:
 
     def _run_batch(self, batch: list[Job], limit: int) -> None:
         ready = []
+        job_limit = self._limit_s()
         for job in batch:
             self.queued[job.id] = job
             self.seen.add(job.id)
             started, t0 = jobs.now(), time.perf_counter()
-            end = _end_of(job, t0)
+            end = _end_of(job, t0, job_limit)
             try:
                 with _limited(end):
                     prep = self._prepare(job, started, t0)
             except _Overtime:
-                self._overtime(job, PREPARING, started, t0)
+                self._overtime(job, job_limit, PREPARING, started, t0)
                 continue
             if prep is not None:
                 ready.append((job, prep, started, t0, end))
@@ -665,7 +672,7 @@ class _Pass:
         for (job, (module, sent, reporter, _step, _counts), started, t0, end), got in zip(
                 ready, answers, strict=True):
             if got[0] == "err" and _past(end):
-                self._overtime(job, ASKING, started, t0)
+                self._overtime(job, job_limit, ASKING, started, t0, got[2])
                 continue
             # an earlier answer of the batch may have changed the logs (a kind that settles
             # its own job says stale_check = False)

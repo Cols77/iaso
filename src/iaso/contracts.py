@@ -717,6 +717,15 @@ def is_infra(text: str) -> bool:
     return bool(INFRA.search(text))
 
 
+def timed_out(seconds: float, output: object = "") -> DispatchError:
+    """A host's ``timeout``. What it printed before it was stopped is kept when it names the
+    environment (a usage limit, the API down): such a timeout is no failure of the job's."""
+    text = output.decode("utf-8", "replace") if isinstance(output, bytes) else str(output or "")
+    found = INFRA.search(text)
+    cause = f"; {text[max(found.start() - 80, 0):found.end() + 80].strip()}" if found else ""
+    return DispatchError("timeout", f"no answer within {seconds:g} seconds{cause}")
+
+
 class NoModel(Exception):
     """No model is configured for the understanding layer."""
 
