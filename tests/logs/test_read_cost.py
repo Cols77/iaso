@@ -22,7 +22,7 @@ from logs.gitrepo import add_worktree, commit_all, make_repo, run_git
 pytestmark = pytest.mark.sr("SR-232")
 
 # shared kinds only: init now ignores the local ones
-KINDS = ("approval", "calibration", "mod-hello", "waiver", "revocation")
+KINDS = ("approval", "calibration", "claims-ingest", "waiver", "revocation")
 
 
 def populate(paths: IasoPaths, n: int, start: int = 0) -> None:

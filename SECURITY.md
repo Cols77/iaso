@@ -11,19 +11,25 @@ iaso sends no telemetry. It keeps its records in your repository and calls out o
   With no key set, nothing is sent. The calls are in `src/iaso/judgment/jev.py`
   and `src/iaso/understand/dispatch/openrouter.py`.
 - Loopback only: `src/iaso/browser/launch.py` checks the local browser server on `127.0.0.1`.
+- First use of the plugin: `plugin/bin/iaso` builds iaso's own Python environment once. With `uv`
+  it runs `uv venv --python 3.12` (uv may download Python 3.12) and `uv pip install` of the wheel
+  shipped in the plugin; without uv, `python -m venv` and `pip install` of that wheel. Installing the
+  wheel downloads its one dependency, PyYAML, from PyPI. Nothing from your repository is sent.
 - Update check: since the plugin's `plugin.json` names its repository, a detached process runs
   `git ls-remote https://github.com/Cols77/iaso refs/heads/main` at most every 15 minutes, to tell you
   whether the installed plugin is behind GitHub's main (`src/iaso/build.py`). It reads one commit id
   and sends nothing from your repository.
 - Defect issues, off by default: with `debug.report_issues: true` in `.iaso/config.yaml` and the `gh`
   CLI installed, a defect iaso could not fix itself is filed as a GitHub issue under your `gh` login
-  on `Cols77/iaso` (`src/iaso/selfdebug.py`). The issue holds the defect's description, its log
-  entry name and its repro command, never the content of your records or code.
+  on `Cols77/iaso`, or the repository `debug.issues_repo` names (`src/iaso/selfdebug.py`). The issue
+  holds the defect's description, its log entry name and its repro command, never the content of your
+  records or code.
 
-These are all the outgoing calls in the code: a search of `src/` for `urlopen(`, `http.client`,
-`requests`, `httpx` and `aiohttp` finds exactly the three files above, and a search of its subprocess
-calls for `git ls-remote`, `fetch`, `clone`, `push` and `pull`, `gh`, `curl`, `pip` and `npm` finds
-only the update check and the defect issues.
+These are all the outgoing calls in the code: a search of `src/` and `plugin/` for `urlopen(`,
+`http.client`, `requests`, `httpx`, `aiohttp` and `fetch(` finds exactly the three files above,
+and a search of their subprocess calls for `git ls-remote`, `fetch`, `clone`, `push` and `pull`,
+`gh`, `curl`, `uv`, `pip` and `npm` finds only the first-use install, the update check and the
+defect issues.
 
 ## Reporting a vulnerability
 

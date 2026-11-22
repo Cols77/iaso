@@ -55,12 +55,11 @@ STREAM_OF_KIND: dict[str, LogStream] = {"test-run": "evidence", "merge-evidence"
 # test (tests/logs/test_kinds.py).
 SHARED_KINDS = frozenset({
     "approval", "config", "calibration",
-    "judgment", "test-run", "mod-hello",
-    "revocation", "browser-hello", "escalation-declined", "renumber", "import", "claims-ingest",
+    "judgment", "test-run",
+    "revocation", "escalation-declined", "renumber", "import", "claims-ingest",
     "conflict-resolution", "waiver",
     "proof-confirmed",    # DEC-116: the owner's yes to a proof (the outcome, not their words)
     "proof-verified", "proof-not-verified", "proof-overruled",  # SR-397: outcomes only
-    "selfdebug-review",   # SR-326: the judge review of a self-fix, evidence of the landing
     "test-change-verdict",   # SR-207: a judge's reading of a test edit that hid a regression
     "question-pushback", "question-ruling",   # SR-362: past send-backs (the step is gone)
 })
@@ -95,6 +94,8 @@ LOCAL_KINDS = frozenset({
     "job-note", "triage", "merge-evidence", "repin", "relink", "unlink", "eval-run", "jev-setup",
     "intent-gate", "intent-done", "card-unsettled", "answer-unbound",
     "question-withdrawn", "answer-read",
+    # DEC-605, DEC-607: machine-local; a debug case's review, a mod's and the browser's hello
+    "selfdebug-review", "mod-hello", "browser-hello",
 }) | OWNER_WORDS_KINDS
 
 _KIND_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
