@@ -109,7 +109,8 @@ def test_pre_migration_branch_merges_then_migrates(root: Path, tmp_path: Path) -
     commit_all(root, "legacy log")
     old = add_worktree(root, tmp_path / "old", "old-branch")
     late = _chain(2, start=10)
-    late[0] = legacy_entry("claims-ingest", {"i": 10}, chain[-1]["digest"], at="2026-10-05T12:00:10Z")
+    late[0] = legacy_entry("claims-ingest", {"i": 10}, chain[-1]["digest"],
+                           at="2026-10-05T12:00:10Z")
     late[1] = legacy_entry("claims-ingest", {"i": 11}, late[0]["digest"], at="2026-10-05T12:00:11Z")
     write_legacy(old, "events", late)  # the old code still appends to the JSONL
     commit_all(old, "old branch appends")
