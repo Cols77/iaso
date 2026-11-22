@@ -32,8 +32,26 @@ def test_a_host_failure_waits_longer_after_each_failure_in_a_row() -> None:
     assert not queue.due(failed("the claude command was not found on this machine"), 0, now=T)
 
 
+def test_a_timed_out_job_waits_like_a_host_failure() -> None:
+    """The owner, 2026-11-22: the model's own timeout and the job's limit both wait."""
+    for step in ("timeout", "deadline"):
+        late = failed("no answer within 120 seconds", step=step)
+        assert not queue.due(late, 1, now=T + 30)
+        assert queue.due(late, 1, now=T + 60)
+        assert not queue.due(late, 2, now=T + 60) and queue.due(late, 2, now=T + 300)
+
+
+def test_a_timeout_keeps_what_names_the_environment() -> None:
+    from iaso.contracts import is_infra, timed_out
+
+    plain = timed_out(120, "partial answer {")
+    assert (plain.step, plain.message) == ("timeout", "no answer within 120 seconds")
+    assert not is_infra(f"{plain.step}: {plain.message}")
+    down = timed_out(120, b"retrying...\nAPI Error: You've hit your 5-hour limit")
+    assert is_infra(f"{down.step}: {down.message}") and "5-hour limit" in down.message
+
+
 def test_any_other_failure_is_run_again_at_once() -> None:
-    assert queue.due(failed("no answer within 120 seconds", step="timeout"), 5, now=T)
     assert queue.due(failed("the delegated session gave no JSON object", step="answer"), 2, now=T)
 
 

@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from iaso import timebox
-from iaso.contracts import DispatchError, Job
+from iaso.contracts import DispatchError, Job, timed_out
 from iaso.understand import schema as schema_check
 from iaso.understand.dispatch.claude_code import cli_schema
 
@@ -101,7 +101,7 @@ class CodexDispatcher:
                                       capture_output=True, text=True, encoding="utf-8",
                                       cwd=workdir, env=env, timeout=timeout)
             except subprocess.TimeoutExpired as exc:
-                raise DispatchError("timeout", f"no answer within {timeout:g} seconds") from exc
+                raise timed_out(timeout, f"{exc.stdout or ''}\n{exc.stderr or ''}") from exc
             except OSError as exc:
                 raise DispatchError("start", f"codex could not be started: {exc}") from exc
             try:
