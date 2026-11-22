@@ -201,7 +201,7 @@ def add_link(core: Core, source: str, kind: str, target: Target,
                 example=example, pin=Pin(source=record.hash, target=target_hash))
     raw = [link_to_dict(existing) for existing in record.links] + [link_to_dict(link)]
     core.store.set_links(source, raw)
-    _keep_pinned_version(core, target, target_hash)
+    _keep_pinned_version(core, target, target_hash, record)
     return link
 
 
@@ -210,18 +210,31 @@ def _blob_store(root: Path) -> Path | None:
     return Path(common.strip()) / "iaso" / "pin_blobs.json" if common else None
 
 
-def _keep_pinned_version(core: Core, target: Target, target_hash: str) -> None:
+def _keep_pinned_version(core: Core, target: Target, target_hash: str,
+                         holder: Record | None = None) -> None:
     """SR-166 EX-2: a pin on an uncommitted file version keeps that version as a git blob,
-    so the pinned text can be found after the file is committed again. Never fails the pin."""
+    so the pinned text can be found after the file is committed again; a record end, and the
+    record that holds the link (``holder``, pinned at its own hash), too (report-8e07785e: a
+    requirement reworded again before its commit left its links' pins in no commit). Never
+    fails the pin."""
+    if holder is not None:
+        _keep_pinned_version(core, Target(record=holder.id), holder.hash)
     import json
     import os
 
     try:
-        rel = clean_rel_path(target_path(target) or "")
+        record = core.index().get(target.record) if target.record else None
+        rel = clean_rel_path(record.path if record is not None else target_path(target) or "")
         store = _blob_store(core.root)
         if rel is None or store is None or not _git_text(core.root,
                                                         ["status", "--porcelain", "--", rel]):
             return
+        if record is not None:   # writing links changes the file, not the record's hash
+            from iaso.model import parse_record
+
+            committed = _git_text(core.root, ["show", f"HEAD:{rel}"])
+            if committed is not None and parse_record(committed, rel).hash == target_hash:
+                return
         blob = (_git_text(core.root, ["hash-object", "-w", "--", rel]) or "").strip()
         if not blob:
             return
@@ -293,7 +306,7 @@ def repin(core: Core, selector: str | None = None, *, all_stale: bool = False,
                                          pin=state.current)
             changes.append({"link": link.id, "old": old, "new": new})
             if not dry_run:
-                _keep_pinned_version(core, link.target, state.current.target)
+                _keep_pinned_version(core, link.target, state.current.target, record)
             touched = True
         if touched and not dry_run:
             core.store.set_links(record_id, [link_to_dict(link) for link in new_links])
@@ -378,7 +391,7 @@ def relink(core: Core, link_id: str, target: Target, note: str) -> dict[str, Any
     raw = [link_to_dict(moved if other.index == link.index else other)
            for other in record.links]
     core.store.set_links(record.id, raw)
-    _keep_pinned_version(core, target, target_hash)
+    _keep_pinned_version(core, target, target_hash, record)
     result = {"link": link_id, "note": note,
               "old": {"target": _describe(link.target), "pin": _pin_dict(link.pin)},
               "new": {"target": _describe(target), "pin": _pin_dict(moved.pin)}}
@@ -566,13 +579,7 @@ def end_texts(root: Path, link: Link) -> tuple[str, str] | None:
             if before is not None and sha256_text(before) == link.pin.target:
                 return before, now or ""
     # shortcut: a loose blob can be pruned by git gc after ~2 weeks; record the pin in a ref if repins come later than that
-    store = _blob_store(root)
-    try:
-        import json
-        blob = json.loads(store.read_text(encoding="utf-8")).get(link.pin.target) if store else None
-    except (OSError, ValueError):
-        blob = None
-    text = _git_text(root, ["cat-file", "blob", blob]) if blob else None
+    text = _kept_text(root, link.pin.target)
     before = None if text is None else _segment(text, qualname)
     if before is not None and sha256_text(before) == link.pin.target:
         return before, now or ""
@@ -727,8 +734,9 @@ def repin_after_tests(core: Core, selector: str, *,
         if out_of_time(link.id):   # SR-310: a judge call past the deadline outlives the hook
             continue
         target = index.get(link.target.record or "")
-        texts = (_record_texts(core.root, target, link) if link.target.record is not None
-                 else end_texts(core.root, link))
+        holder = index.get(link.source)
+        texts = (_record_texts(core.root, target, link, holder)
+                 if link.target.record is not None else end_texts(core.root, link))
         if texts is None:
             result.refused.append((link.id, "the earlier version of the end could not be "
                                    "found in git, so there is nothing to compare"))
@@ -737,7 +745,7 @@ def repin_after_tests(core: Core, selector: str, *,
         path = target_path(link.target) or (target.path if target is not None else "")
         reworded = ""
         if state.moved != "target" and record is not None and link.pin is not None:
-            reworded = _pinned_text(core.root, record, link.pin.source) or ""
+            reworded = _pinned_text(core.root, record, link.pin.source, link, record) or ""
             if not reworded:
                 result.refused.append((link.id, "the requirement as pinned could not be found "
                                        "in git, so there is nothing to compare its wording to"))
@@ -804,24 +812,65 @@ def _later_decisions(index: Mapping[str, Record], link: Link,
                     and other.pin.target == about.hash for other in record.links)]
 
 
-def _pinned_text(root: Path, record: Record, pin_hash: str) -> str | None:
+def _pinned_text(root: Path, record: Record, pin_hash: str, link: Link | None = None,
+                 holder: Record | None = None) -> str | None:
     """What ``record`` asserted at the version whose hash is ``pin_hash``, looked for among its
-    file's committed versions (newest first); None when it is not found."""
+    file's committed versions (newest first), then in the version kept when the pin was made
+    (SR-166 EX-2). A pin made on a version never committed and never kept (report-8e07785e)
+    reads ``record`` as committed together with ``link``: the oldest commit in which
+    ``holder``, the record holding the link, has it with this pin. None when none is found."""
     from iaso.model import parse_record
     from iaso.understand.judge import record_text
 
+    def parsed(text: str | None, path: str) -> Record | None:
+        try:
+            return parse_record(text, path) if text is not None else None
+        except Exception:  # noqa: BLE001 - a version that does not parse is not the pinned one
+            return None
+
     for sha, at in _versions(root, record.path):
         for text in _texts_at(root, sha, at, record.path):
-            try:
-                old = parse_record(text, record.path)
-            except Exception:  # noqa: BLE001 - a version that does not parse is not the pinned one
-                continue
-            if old.hash == pin_hash:
+            old = parsed(text, record.path)
+            if old is not None and old.hash == pin_hash:
                 return record_text(old)
+    kept = parsed(_kept_text(root, pin_hash), record.path)
+    if kept is not None and kept.hash == pin_hash:
+        return record_text(kept)
+    if link is None or link.pin is None or holder is None:
+        return None
+    first = None
+    for sha, at in _versions(root, holder.path):
+        for text in _texts_at(root, sha, at, holder.path):
+            old = parsed(text, holder.path)
+            if old is not None and any((o.kind, o.target, o.pin) == (link.kind, link.target,
+                                                                      link.pin)
+                                       for o in old.links):
+                when = int((_git_text(root, ["show", "-s", "--format=%ct", sha]) or "0").strip()
+                           or 0)
+                first = min(first or (when, sha), (when, sha))
+    if first is None:
+        return None
+    for text in _texts_at(root, first[1], record.path, record.path):
+        old = parsed(text, record.path)
+        if old is not None:
+            return record_text(old)
     return None
 
 
-def _record_texts(root: Path, target: Record | None, link: Link) -> tuple[str, str] | None:
+def _kept_text(root: Path, pin_hash: str) -> str | None:
+    """The file version kept as a git blob when ``pin_hash`` was pinned (SR-166 EX-2)."""
+    import json
+
+    store = _blob_store(root)
+    try:
+        blob = json.loads(store.read_text(encoding="utf-8")).get(pin_hash) if store else None
+    except (OSError, ValueError):
+        blob = None
+    return _git_text(root, ["cat-file", "blob", blob]) if blob else None
+
+
+def _record_texts(root: Path, target: Record | None, link: Link,
+                  holder: Record | None = None) -> tuple[str, str] | None:
     """``(the target record as the pin saw it, as it is now)``, each as what it asserts: the
     pinned version is looked for among the record file's committed versions (newest first);
     None when it is not found."""
@@ -829,7 +878,7 @@ def _record_texts(root: Path, target: Record | None, link: Link) -> tuple[str, s
 
     if target is None or link.pin is None:
         return None
-    old = _pinned_text(root, target, link.pin.target)
+    old = _pinned_text(root, target, link.pin.target, link, holder)
     return None if old is None else (old, record_text(target))
 
 
