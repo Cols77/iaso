@@ -5,7 +5,10 @@
 Moves every tracked path naming the old name, rewrites the text of every tracked text file,
 then runs the records converter (CONVERT_PY, a copy of iaso/convert.py) on the tree so hashes,
 pins and log digests follow. Leaves the result staged (``git add -A``) in ROOT."""
-import os, subprocess, sys, shutil
+import os
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 OLD = "plu" + "mb"

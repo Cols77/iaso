@@ -8,10 +8,10 @@ from pathlib import Path
 import pytest
 from logutil import entries, entry_files, legacy_entry, write_legacy
 
-from logs.gitrepo import add_worktree, commit_all, make_repo, run_git
 from iaso import cli, log
 from iaso.api import open_core
 from iaso.paths import IasoPaths
+from logs.gitrepo import add_worktree, commit_all, make_repo, run_git
 
 pytestmark = pytest.mark.sr("SR-232")
 

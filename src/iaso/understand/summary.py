@@ -6,8 +6,6 @@ confirms anything."""
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import json
 import time
 from collections import Counter
@@ -15,6 +13,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from iaso.paths import state_dir
 from iaso.present import owner_text
 from iaso.understand import files
 

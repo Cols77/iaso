@@ -13,8 +13,6 @@ under the verify fingerprint, so a warm start builds no test map.
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import os
 import time
 from pathlib import Path
@@ -28,6 +26,7 @@ from iaso.hosts.claude_code.hookio import (
     run_hook,
 )
 from iaso.hosts.claude_code.providers import LAZY, verify_api
+from iaso.paths import state_dir
 
 HARD_CAP = 40
 NOT_CHECKED = "tests: not checked (budget)"

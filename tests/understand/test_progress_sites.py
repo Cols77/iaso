@@ -10,11 +10,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from understand.fakes import owner_level
 
 from iaso import progress
 from iaso.api import open_core
 from iaso.verify import runner
+from understand.fakes import owner_level
 
 pytestmark = pytest.mark.sr("SR-272")
 

@@ -21,8 +21,6 @@ committed. Every entry records the session marker in force.
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import heapq
 import json
 import os
@@ -35,7 +33,7 @@ from typing import Any
 
 from iaso.contracts import LogEntry, LogStream, MigrationReport
 from iaso.normalize import canonical_json, sha256_bytes
-from iaso.paths import IasoPaths
+from iaso.paths import IasoPaths, state_dir
 
 SCHEMA = 1
 LOCK_WAIT_S = 2.0

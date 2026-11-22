@@ -16,14 +16,14 @@ certify provenance for every synthetic or scheduled turn.
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
-import json
 import hashlib
+import json
 import os
 import subprocess
 from pathlib import Path
 from typing import Any
+
+from iaso.paths import state_dir
 
 IASO: list[str] = ["iaso"]  # iaso:argv (set by iaso hosts install hermes)
 SKILL_DIGESTS: dict[str, str] = {}  # iaso:skill-digests (set by installer)

@@ -11,8 +11,6 @@ The turn baseline, the hold-open and the stale questions (HA4, HA5) live below t
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import hashlib
 import json
 import os
@@ -21,6 +19,8 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, S
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
+
+from iaso.paths import state_dir
 
 if TYPE_CHECKING:
     from iaso.api import Core

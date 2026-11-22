@@ -7,12 +7,12 @@ from pathlib import Path
 import pytest
 from logutil import delete, legacy_entry, tamper, write_legacy
 
-from logs.gitrepo import commit_all, make_repo, run_git
 from iaso import log
 from iaso.api import open_core
 from iaso.merge import log_integrity
 from iaso.normalize import canonical_json
 from iaso.verify.evidence import load_index
+from logs.gitrepo import commit_all, make_repo, run_git
 
 
 @pytest.fixture

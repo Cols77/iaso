@@ -22,8 +22,6 @@ would start past the soft budget is skipped and named in the status line."""
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import hashlib
 import os
 import re
@@ -45,6 +43,7 @@ from iaso.hosts.claude_code.hookio import (
     write_json_atomic,
 )
 from iaso.hosts.claude_code.providers import LAZY, verify_api
+from iaso.paths import state_dir
 from iaso.trace import is_code_path
 
 IGNORED_PREFIXES = (".iaso/session/", ".iaso/cache/", ".iaso/log/", ".iaso/view/", ".git/")

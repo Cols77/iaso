@@ -5,12 +5,12 @@ conflict's answer words, and the intent a session works on (sp5 4.1; SR-061).
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import json
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
+
+from iaso.paths import state_dir
 
 BY = {"owner": "you", "agent-relayed": "you (relayed)", "auto-jev": "JEV", "import": "import",
       "owner-words": "you", "auto-model": "the judge model"}

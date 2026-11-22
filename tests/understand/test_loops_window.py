@@ -17,8 +17,7 @@ import pytest
 from mod.helpers import DIGEST, KEY, run_mod
 
 from iaso.understand import loops
-
-from understand.test_loops import _loop, _passed
+from understand.test_loops import _loop
 from understand.test_loops_reopen import ID, Windows, window  # noqa: F401  (the window fixture)
 
 LIVE = {"busy": {"status": "busy", "cwd": "/somewhere/else"}}

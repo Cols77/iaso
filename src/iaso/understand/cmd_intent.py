@@ -22,8 +22,6 @@ confirms them.
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import argparse
 import json
 import os
@@ -34,6 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from iaso.cliutil import EXIT_FINDINGS, EXIT_USAGE, add_common, emit, resolve_root
+from iaso.paths import state_dir
 from iaso.understand import files, gate
 
 LOOP_VERBS = ("open", "gate", "done", "status", "progress", "adopt", "drop")

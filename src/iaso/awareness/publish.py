@@ -10,8 +10,6 @@ those paths change. Other worktrees read it; nothing here ever writes outside th
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import json
 import os
 import time
@@ -20,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from iaso.awareness import gitfiles
+from iaso.paths import state_dir
 
 VERSION = 1
 CHANGING = "changing.json"

@@ -7,9 +7,8 @@ import json
 import os
 import subprocess
 import tempfile
-from types import SimpleNamespace
 from pathlib import Path
-
+from types import SimpleNamespace
 
 PINNED = "b20cc5f787ea816ea8645603b7b2ac8234dcb8b4"
 def _source_root() -> Path:

@@ -166,7 +166,6 @@ def _paths_between(root: Any, tree: Any, other: Any) -> list[str] | None:
     tests passed are the same code), except a pyproject.toml whose only change is its version;
     None when git cannot tell."""
     from iaso.verify.evidence import _git
-
     from iaso.verify.select import is_pyproject, without_version
 
     out = _git(root, "diff", "--name-only", "--no-renames", "-z", str(tree), str(other))

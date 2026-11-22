@@ -14,10 +14,10 @@ import pytest
 from loadbound import assert_within
 from logutil import legacy_entry
 
-from logs.gitrepo import add_worktree, commit_all, make_repo, run_git
 from iaso import log
 from iaso.normalize import canonical_json
 from iaso.paths import IasoPaths
+from logs.gitrepo import add_worktree, commit_all, make_repo, run_git
 
 pytestmark = pytest.mark.sr("SR-232")
 

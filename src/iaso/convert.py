@@ -15,7 +15,6 @@ import re
 import sys
 from pathlib import Path
 
-
 OLD = "plu" + "mb"          # the old name, never written whole in a source file
 OLD_DIR = "." + OLD
 NEW = "iaso"
@@ -52,7 +51,7 @@ def find_old(start: Path) -> Path | None:
 
 
 def _git(root: Path, *args: str):
-    import subprocess   # lazy: every command checks for an old project, and the hook fast path imports no subprocess
+    import subprocess  # lazy: every command checks for an old project, and the hook fast path imports no subprocess
 
     from iaso.background import child_env
 
@@ -173,10 +172,9 @@ def repair_messages(root: Path) -> list[str]:
     remapped to the digest of the rewritten text gets its own back in every entry. Each change is
     checked: the old text's digest must be the entry's, or appear in the session files. Approval
     entries are never read or written."""
+    from iaso.approvals import prompt_digest
     from iaso.log import entry_digest
     from iaso.normalize import canonical_json, sha256_text
-
-    from iaso.approvals import prompt_digest
 
     root = Path(root)
     log, session = root / ".iaso" / "log", root / ".iaso" / "session"

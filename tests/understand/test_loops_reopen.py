@@ -6,11 +6,13 @@ from __future__ import annotations
 
 import functools
 import json
-import subprocess
 from pathlib import Path
 from typing import Any
 
 import pytest
+from awareness.gitrepo import commit_all
+from capture.capture_helpers import log_prompt
+from conftest import git
 from mod.helpers import DIGEST, KEY, run_mod
 from present.present_helpers import run_prompt
 
@@ -20,10 +22,6 @@ from iaso.approvals import prompt_origin
 from iaso.awareness import inflight
 from iaso.hosts.common import MARKER_NAME
 from iaso.understand import cmd_intent, files, gate, loops, recover
-
-from awareness.gitrepo import commit_all
-from capture.capture_helpers import log_prompt
-from conftest import git
 from understand.test_judge_job import intent_text, requirement_text
 from understand.test_loops import _loop, _passed, _worktree
 

@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from iaso.contracts import FullPending, NodeEvidence, Selection
+from iaso.paths import state_dir
 
 DERIVED_VERSION = 2
 # A hook parses at most this many files of a stale or missing test map inline (about 20 ms

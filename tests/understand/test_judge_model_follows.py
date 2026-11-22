@@ -8,10 +8,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from understand.test_judge_cascade import calibrate_to, configure, world  # noqa: F401
 
 from iaso.api import open_core
 from iaso.contracts import DispatchError
+from understand.test_judge_cascade import calibrate_to, configure, world  # noqa: F401
 
 pytestmark = pytest.mark.sr("SR-242")
 

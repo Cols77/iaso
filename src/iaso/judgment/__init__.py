@@ -12,8 +12,6 @@ Kept import-light: the prompt hook calls ``get_backend`` every turn.
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import json
 import time
 from collections.abc import Mapping, Sequence
@@ -21,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from iaso.contracts import FidelityPacket, Judgment, LinkState, Record
+from iaso.paths import state_dir
 
 BACKENDS = ("jev", "disabled", "fake")
 NOTICE_WINDOW_S = 12 * 3600

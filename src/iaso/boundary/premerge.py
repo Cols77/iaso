@@ -63,8 +63,6 @@ iaso.mergeHold=false commit`` (or ``... rebase --continue``) bypasses that one.
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import subprocess
 import sys
 from collections.abc import Collection, Mapping, Sequence
@@ -74,6 +72,7 @@ from typing import Any
 
 from iaso import launcher
 from iaso.boundary.prepush import ForeignHookError
+from iaso.paths import state_dir
 from iaso.present import owner_text
 
 HOOK = "pre-merge-commit"

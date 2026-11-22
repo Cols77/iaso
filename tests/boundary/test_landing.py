@@ -8,16 +8,16 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
 from core.test_log_compaction import put
 from mergedriver.mdhelpers import commit_all, ex, record, run_git, write_record
+from understand.fakes import engine_standins  # noqa: F401
+from understand.test_backlog import bulk
+from understand.test_judge_job import SESSION
+
 from iaso.api import open_core
 from iaso.boundary import landing
 from iaso.contracts import Target
 from iaso.validate import validate
-from understand.fakes import engine_standins  # noqa: F401
-from understand.test_backlog import bulk
-from understand.test_judge_job import SESSION
 
 
 def head(root: Path) -> str:

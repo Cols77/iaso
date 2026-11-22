@@ -9,22 +9,22 @@ from pathlib import Path
 
 import pytest
 
+from iaso import cli
+from iaso.api import open_core
+from iaso.boundary.premerge import HOOK_MARKER, check, install_hook, uninstall_hook
 from mergedriver.mdhelpers import (
     THEIRS_STATEMENT,
     commit_all,
     conflicted,
     events,
     ex,
+    iaso,
     install_driver,
     make_repo,
-    iaso,
     record,
     run_git,
     write_record,
 )
-from iaso import cli
-from iaso.api import open_core
-from iaso.boundary.premerge import HOOK_MARKER, check, install_hook, uninstall_hook
 
 FOREIGN = "#!/bin/sh\necho foreign\n"
 

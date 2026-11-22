@@ -11,8 +11,6 @@ Commands: ``iaso trailers check-msg <file>``, ``iaso trailers install-hook``,
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import re
 import subprocess
 import sys
@@ -21,6 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from iaso.paths import state_dir
 from iaso.trailers import TRAILER_KEY, invalid_ids, parse_sr_trailer
 
 DEFAULT_EXEMPT: tuple[str, ...] = (".iaso/**", "docs/**", ".claude/**", "uv.lock",

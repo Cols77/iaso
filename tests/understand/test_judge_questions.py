@@ -11,7 +11,6 @@ from __future__ import annotations
 import dataclasses
 import json
 import re
-import types
 from pathlib import Path
 from typing import Any
 
@@ -168,7 +167,6 @@ def test_ex5_the_session_start_brief_offers_no_ok_and_no_read_back(
     """SR-209 EX-5: low-risk records judged and asked about: the brief asks for no "ok" and
     shows no read-back card."""
     from iaso.hosts.claude_code import session_start
-    from iaso.understand import clarify
 
     applied_on(world, ["INT-001", "SR-001"], answer(
         ("INT-001", "beyond"), ("SR-001", "beyond"),

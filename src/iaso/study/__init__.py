@@ -20,14 +20,14 @@ chooses nothing (DEC-154).
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import ast
 import json
 import os
 import re
 from pathlib import Path
 from typing import Any
+
+from iaso.paths import state_dir
 
 IDEAS = ("idea", "accepted", "declined")
 WRITTEN = ("new", "opened", "known", "deeper")

@@ -12,19 +12,19 @@ from pathlib import Path
 
 import pytest
 
+from iaso import cli
+from iaso.boundary.premerge import COMMIT_HOOK_MARKER, install_commit_hook, install_hook
 from mergedriver.mdhelpers import (
     THEIRS_STATEMENT,
     commit_all,
     ex,
+    iaso,
     install_driver,
     make_repo,
-    iaso,
     record,
     run_git,
     write_record,
 )
-from iaso import cli
-from iaso.boundary.premerge import COMMIT_HOOK_MARKER, install_commit_hook, install_hook
 
 SR = ".iaso/requirements/SR-005.md"
 BASE = "A relay pins every stated record."

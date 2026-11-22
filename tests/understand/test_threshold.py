@@ -5,11 +5,11 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from understand.fakes import as_worker
-from understand.test_read_job import SESSION, make_core, record_text
 
 from iaso.api import open_core
 from iaso.understand.threshold import MIN_LABELS, reader_threshold
+from understand.fakes import as_worker
+from understand.test_read_job import SESSION, make_core, record_text
 
 pytestmark = pytest.mark.sr("SR-214")
 

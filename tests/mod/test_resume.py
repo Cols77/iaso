@@ -14,10 +14,10 @@ from pathlib import Path
 import pytest
 from understand.test_read_job import make_core, record_text
 
-from mod.helpers import DIGEST, OTHER_KEY, SESSION, kinds, mod_json, run_mod
 from iaso.hosts.claude_code import hookio, session_start
 from iaso.mod import handshake
 from iaso.mod import session as mod_session
+from mod.helpers import DIGEST, OTHER_KEY, SESSION, kinds, mod_json, run_mod
 
 pytestmark = pytest.mark.sr("SR-264")
 

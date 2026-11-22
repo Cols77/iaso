@@ -8,10 +8,10 @@ from typing import Any
 
 import pytest
 from capture.capture_helpers import log_prompt
-from understand.test_read_job import open_question
 
 from iaso.api import open_core
 from iaso.understand import files, gate, hooks
+from understand.test_read_job import open_question
 
 pytestmark = pytest.mark.sr("SR-222")
 

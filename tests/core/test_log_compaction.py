@@ -10,8 +10,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
 from mergedriver.mdhelpers import ex, record, run_git
+
 from iaso import log
 from iaso.api import open_core
 from iaso.boundary import landing
@@ -225,6 +225,7 @@ def test_ex11_a_current_approval_and_the_prompt_it_rests_on_stay_live(
 def test_ex12_an_approval_of_a_superseded_record_moves_and_explain_still_names_it(
         repo: Path, write_record) -> None:
     from logutil import legacy_relay
+
     from iaso.explain import record_chain
 
     write_record(repo, record("SR-001", "old rule", statement="s", examples=[ex(1)]))

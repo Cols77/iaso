@@ -13,8 +13,6 @@ and ask the owner about until the owner confirmed them."""
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import json
 import os
 import re
@@ -25,6 +23,8 @@ import time
 from collections.abc import Callable, Collection, Iterable, Mapping
 from pathlib import Path
 from typing import Any
+
+from iaso.paths import state_dir
 
 _ID = re.compile(r"^(?:INT|SR|DEC|FEAT|NC)-\d+$")
 # kinds that state a setting or a gate: never compacted, whatever their age

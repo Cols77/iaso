@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from ids import scenario
 from iaso.cli import main
+from ids import scenario
 
 pytestmark = pytest.mark.sr("SR-257")
 

@@ -12,10 +12,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
-from boundary.test_landing import docs, head, land_branch
+from boundary.test_landing import docs, land_branch
 from core.test_log_compaction import put
 from mergedriver.mdhelpers import commit_all, run_git
+
 from iaso import cli, debug, selfdebug
 from iaso.boundary import landing
 

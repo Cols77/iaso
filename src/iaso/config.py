@@ -6,14 +6,14 @@ YAML is imported only on a cache miss: the parsed config is cached as JSON in
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import dataclasses
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from iaso.paths import state_dir
 
 DEFAULT_INFRA_GLOBS = ("**/conftest.py", "pyproject.toml", "uv.lock", "pytest.ini", "tox.ini",
                        "setup.cfg")
@@ -227,7 +227,7 @@ class UnderstandConfig:
                              + ", ".join(LEVELS) + f"; got {', '.join(map(str, self.levels))}")
 
 
-def model_of(config: "Config", level: str) -> str:
+def model_of(config: Config, level: str) -> str:
     """SR-389: the model a level runs; a name that is no level is a model and stays as it is."""
     return config.understand.levels.get(level, level)
 

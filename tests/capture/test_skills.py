@@ -205,7 +205,7 @@ def test_sr396_ex1_the_proof_question_offers_the_evaluator_first(installed: Path
     in every loop; stage C then runs it instead of showing the proof."""
     text = _texts(installed)["iaso-intent"]
     stage_a = text[text.find("Stage A,"):text.find("Stage B,")]
-    from iaso.capture.proof import EVALUATOR_OPTION   # the label iaso looks for
+    from iaso.capture.proof import EVALUATOR_OPTION  # the label iaso looks for
 
     assert f'first option, marked as the suggestion, is "{EVALUATOR_OPTION}"' in stage_a
     assert "never take it as picked from an earlier one" in stage_a and "--evaluator" in stage_a

@@ -277,7 +277,7 @@ def loop_rows(root: Path | str) -> list[dict[str, Any]]:
             mtime = _case_path(root, row["id"]).stat().st_mtime
         except OSError:
             mtime = 0
-        last = datetime.datetime.fromtimestamp(mtime, datetime.timezone.utc).strftime(
+        last = datetime.datetime.fromtimestamp(mtime, datetime.UTC).strftime(
             "%Y-%m-%dT%H:%M:%SZ")
         out.append({
             "kind": "debug", "id": str(row["id"]), "intent": "", "goal": goal[:100],

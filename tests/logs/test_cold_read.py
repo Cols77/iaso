@@ -14,10 +14,10 @@ from pathlib import Path
 import pytest
 from logutil import legacy_entry, write_legacy
 
-from logs.gitrepo import add_worktree, commit_all, make_repo, run_git
-from logs.test_read_cost import populate
 from iaso import log
 from iaso.paths import IasoPaths
+from logs.gitrepo import add_worktree, commit_all, make_repo, run_git
+from logs.test_read_cost import populate
 
 pytestmark = pytest.mark.sr("SR-232")
 

@@ -8,8 +8,6 @@ change stamp every writer of a loop moves, so a panel can poll one small file.
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import argparse
 import json
 import os
@@ -21,11 +19,12 @@ import sys
 import time
 import uuid
 from collections.abc import Mapping
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from iaso.cliutil import EXIT_FINDINGS, EXIT_USAGE, add_common, emit, resolve_root
+from iaso.paths import state_dir
 
 LIVE_S = 600          # without `claude agents`: a session folder written within this is live
 GOAL_CHARS = 100
@@ -151,7 +150,7 @@ def _last(data: Mapping[str, Any]) -> str:
 
 def _recent(root: Path | None, session: str, now: datetime) -> bool:
     """No `claude agents`: the session folder's direct entries were written lately."""
-    folder = state_dir((root or Path())) / "session" / session
+    folder = state_dir(root or Path()) / "session" / session
     try:
         newest = max(p.stat().st_mtime for p in folder.iterdir())
     except (OSError, ValueError):
@@ -252,7 +251,7 @@ def listing(root: Path, *, agents: Mapping[str, Any] | None = None,
     """Every loop of the project, live first (newest first), then idle; reads only."""
     if agents is None:
         agents = claude_sessions()      # looked up at call time: tests replace it
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     from iaso import debug
     from iaso.evaluate import loop as evaluate
 
@@ -578,7 +577,7 @@ def reopen(root: Path, *, words: str = "", loop: str = "", asker: str | None = N
         opened = False
     if opened:
         marker = state_dir(Path(row["root"])) / "session" / row["session"] / PENDING
-        marker.write_text(json.dumps({"at": datetime.now(timezone.utc).isoformat()}), "utf-8")
+        marker.write_text(json.dumps({"at": datetime.now(UTC).isoformat()}), "utf-8")
         return {"opened": True, "command": command, "line": f"opened a new session for {row['goal']}"}
     by_hand = [_quote(["git", *s]) for s in make] + [_quote(["cd", str(cwd)]), _quote(command)]
     return {"opened": False, "command": command,
@@ -654,7 +653,7 @@ def take_inbox(root: Path, session: str) -> list[dict[str, Any]]:
     except OSError:
         return []
     got = _lines(taking)
-    at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    at = datetime.now(UTC).isoformat(timespec="seconds")
     with (folder / DELIVERED).open("a", encoding="utf-8") as handle:
         for item in got:
             handle.write(json.dumps({**item, "delivered_at": at}, ensure_ascii=False) + "\n")
@@ -671,7 +670,7 @@ def message_label(got: list[Mapping[str, Any]]) -> str:
 
 def message_state(root: Path | None, session: str, loop: str) -> dict[str, str] | None:
     """The newest message to ``loop`` of ``session``: sent (not read yet) or delivered."""
-    folder = state_dir((root or Path())) / "session" / session
+    folder = state_dir(root or Path()) / "session" / session
     read = {str(m.get("id")) for m in _lines(folder / DELIVERED)}
     mine = [m for m in (*_lines(folder / DELIVERED), *_lines(folder / INBOX))
             if m.get("loop") == loop]
@@ -716,7 +715,7 @@ def send(root: Path, *, words: str, text: str, sender: str | None = None,
                           Path(row["root"])) or root
     append_inbox(target, row["session"], {
         "id": uuid.uuid4().hex, "loop": row["id"], "text": text,
-        "sent_at": datetime.now(timezone.utc).isoformat(timespec="microseconds"),
+        "sent_at": datetime.now(UTC).isoformat(timespec="microseconds"),
         "via": "agent" if sender else "pane", "from": sender or "pane"})
     return {"sent": True, "line": f"sent to the session working on {row['goal']}"}
 

@@ -15,14 +15,14 @@ never the record index. git runs only to reserve an ``IC`` ID (and, with a git o
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import json
 import os
 import re
 import subprocess
 import sys
 from pathlib import Path
+
+from iaso.paths import state_dir
 
 _IC = re.compile(r"(?<![\w-])IC-(\d{3,})(?!\d)")
 RECORD_DIRS = ("intents", "requirements", "decisions", "features", "ncs")

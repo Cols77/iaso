@@ -19,7 +19,6 @@ from mergedriver.mdhelpers import (
     install_driver,
     make_repo,
     parse,
-    reads_keep,
     run_git,
 )
 

@@ -5,10 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from conftest import git
 
 from iaso.understand import cmd_intent, files, gate
-
-from conftest import git
 
 pytestmark = pytest.mark.sr("SR-302")
 

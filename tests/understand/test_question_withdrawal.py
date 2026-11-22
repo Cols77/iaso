@@ -5,7 +5,6 @@ The model is stubbed."""
 
 from __future__ import annotations
 
-import types
 from pathlib import Path
 from typing import Any
 
@@ -150,6 +149,7 @@ def test_ex10_merging_a_branch_withdraws_its_questions_and_logs_them(tmp_path: P
 @pytest.mark.sr("SR-216")
 def test_ex11_syncing_main_into_a_feature_branch_withdraws_nothing(tmp_path: Path) -> None:
     from mergedriver.mdhelpers import commit_all, run_git
+
     from iaso.boundary.premerge import run_post_merge
 
     root, _ = _merge_world(tmp_path)
@@ -167,6 +167,7 @@ def test_ex11_syncing_main_into_a_feature_branch_withdraws_nothing(tmp_path: Pat
 @pytest.mark.sr("SR-216")
 def test_ex12_a_branch_not_yet_merged_keeps_its_questions(tmp_path: Path) -> None:
     from mergedriver.mdhelpers import commit_all, run_git
+
     from iaso.boundary.premerge import run_post_merge
 
     root, _ = _merge_world(tmp_path)

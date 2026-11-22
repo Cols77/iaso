@@ -13,11 +13,10 @@ A clone where the driver is not configured falls back to git's text merge for re
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import subprocess
 from pathlib import Path
 
+from iaso.paths import state_dir
 from iaso.present import owner_text
 
 DRIVER = "iaso-record"

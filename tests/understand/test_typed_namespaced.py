@@ -4,8 +4,6 @@
 
 from __future__ import annotations
 
-from iaso.normalize import sha256_text
-
 from pathlib import Path
 
 import pytest
@@ -13,6 +11,7 @@ import pytest
 from iaso.api import open_core
 from iaso.capture import ownerconfig
 from iaso.capture.autoapprove import auto_approve_state
+from iaso.normalize import sha256_text
 from iaso.understand import clarify, files, read, typed
 from understand.test_read_job import (
     SESSION,

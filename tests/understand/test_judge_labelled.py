@@ -6,8 +6,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-
-
 PATH = Path(__file__).resolve().parents[2] / "src" / "iaso" / "understand" / "evalset" / "judge_labelled.json"
 FIELDS = {"id": str, "record_id": str, "record_hash": str, "kind": str, "record_text": str,
           "owner_words": str, "owner_words_digest": str, "context_ids": list, "expected": str,

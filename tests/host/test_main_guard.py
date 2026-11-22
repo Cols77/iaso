@@ -172,6 +172,7 @@ def test_ex8_the_stop_hook_does_not_hold_for_a_stale_link_in_mains_checkout(
 def test_a_session_in_a_worktree_cannot_write_into_mains_checkout(repo: Path, tmp_path: Path) -> None:
     """The file's checkout decides, not where the session sits."""
     from conftest import git
+
     from iaso import main_guard
 
     wt = tmp_path / "wt"

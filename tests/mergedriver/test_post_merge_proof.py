@@ -8,12 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from mergedriver.mdhelpers import commit_all, make_repo, run_git
-from mergedriver.test_merge_holds import _answer, _branch, _change, _sr001
 from iaso.api import open_core
 from iaso.boundary import landing
 from iaso.boundary.premerge import check
 from iaso.capture import proof
+from mergedriver.mdhelpers import commit_all, make_repo, run_git
+from mergedriver.test_merge_holds import _answer, _branch, _change, _sr001
 
 pytestmark = pytest.mark.sr("SR-341")
 

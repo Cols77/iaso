@@ -7,13 +7,13 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from understand.fakes import as_worker
-from understand.test_read_apply import entries_of, write_applied
-from understand.test_read_job import SESSION, log_prompt, make_core, open_question, record_text
 
 from iaso.api import open_core
 from iaso.present import owner_text
 from iaso.understand import read
+from understand.fakes import as_worker
+from understand.test_read_apply import entries_of, write_applied
+from understand.test_read_job import SESSION, log_prompt, make_core, open_question, record_text
 
 pytestmark = pytest.mark.sr("SR-214")
 

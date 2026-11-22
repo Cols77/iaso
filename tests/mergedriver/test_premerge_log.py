@@ -7,11 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from mergedriver.mdhelpers import commit_all, make_repo, run_git
 from iaso import log
 from iaso.api import open_core
 from iaso.boundary.premerge import check
 from iaso.paths import IasoPaths
+from mergedriver.mdhelpers import commit_all, make_repo, run_git
 
 
 def _setup(tmp_path: Path) -> tuple[Path, Path, str]:
