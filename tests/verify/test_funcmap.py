@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -79,3 +80,21 @@ def test_env_key_change_invalidates(fm: FuncMap) -> None:
         "tests/test_mod.py::test_add"}
     assert fm.fresh_nodes({"tests/test_mod.py": "d1"}, "env-b") == set()
     assert fm.fresh_nodes({"tests/test_mod.py": "d2"}, "env-a") == set()
+
+
+@pytest.mark.sr("SR-255")
+def test_a_reader_opens_the_map_while_a_test_run_holds_the_write_lock(fm: FuncMap,
+                                                                       tmp_path: Path) -> None:
+    """hook-stop-978746a2: the stop hook only reads the map; opening it must not write, or it
+    fails with 'database is locked' while a test run records hits."""
+    _record(fm, "tests/test_mod.py::test_add", ["add"])
+    fm.close()
+    writer = sqlite3.connect(str(tmp_path / "cache" / "funcmap.sqlite"))
+    writer.execute("BEGIN IMMEDIATE")          # a test run mid-write holds the reserved lock
+    try:
+        reader = FuncMap(tmp_path / "cache" / "funcmap.sqlite", tmp_path)
+        assert reader.is_recorded_anywhere("env-a")
+        reader.close()
+    finally:
+        writer.rollback()
+        writer.close()

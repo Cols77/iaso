@@ -214,6 +214,9 @@ class UnderstandConfig:
     progress_min_s: float = 2
     progress_interval_s: float = 1
     max_consecutive_failures: int = 3
+    # the owner, 2026-11-21: a job's preparation and model call (its apply aside); scaled like
+    # the model's budget by the failures in a row (SR-325 EX-5)
+    job_limit_s: float = 300
     # SR-387: independent model calls of a queue sent together (DEC-427: 3, the owner)
     parallel_calls: int = 3
     # SR-389: the model each capability level runs; the stage settings above name a level

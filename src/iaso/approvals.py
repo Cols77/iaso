@@ -269,10 +269,7 @@ def prompt_lookup(core: Core) -> Callable[[str], Mapping[str, Any]]:
 
     @cache
     def snapshot():
-        latest = {str(entry.get("digest", "")): entry
-                  for entry in _entries(core.paths.prompt_lines())}
-        keys = sorted((digest.removeprefix("sha256:"), digest) for digest in latest)
-        return latest, keys
+        return _prompt_snapshot(core.paths)
 
     def find(given: str) -> Mapping[str, Any]:
         wanted = given.strip().lower().removeprefix("sha256:")
@@ -289,6 +286,28 @@ def prompt_lookup(core: Core) -> Callable[[str], Mapping[str, Any]]:
         return _checked_prompt(digest, latest[digest])
 
     return find
+
+
+_SNAPSHOT: dict[Any, Any] = {}
+
+
+def _prompt_snapshot(paths: Any) -> tuple[dict[str, Mapping[str, Any]], list[tuple[str, str]]]:
+    """The latest entry by digest and the sorted digests, parsed again only when a prompt log
+    changed (report-e8bbe3f7: each lookup parsed the whole 4.5 MB log, 68 times per judge job)."""
+    key = []
+    for log in paths.prompt_logs:
+        try:
+            st = log.stat()
+            key.append((str(log), st.st_mtime_ns, st.st_size))
+        except OSError:
+            key.append((str(log), None, None))
+    # the logs are append-only: an append moves the size, so the key moves
+    if _SNAPSHOT.get("key") != key:
+        latest = {str(entry.get("digest", "")): entry for entry in _entries(paths.prompt_lines())}
+        keys = sorted((digest.removeprefix("sha256:"), digest) for digest in latest)
+        _SNAPSHOT.clear()
+        _SNAPSHOT.update(key=key, value=(latest, keys))
+    return _SNAPSHOT["value"]
 
 
 def _checked_prompt(digest: str, entry: Mapping[str, Any]) -> Mapping[str, Any]:

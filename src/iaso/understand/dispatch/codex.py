@@ -17,7 +17,8 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from iaso.contracts import DispatchError, Job
+from iaso import timebox
+from iaso.contracts import DispatchError, Job, timed_out
 from iaso.understand import schema as schema_check
 from iaso.understand.dispatch.claude_code import cli_schema
 
@@ -94,13 +95,13 @@ class CodexDispatcher:
                 json.dumps(strict(cli_schema(schema)), ensure_ascii=False), encoding="utf-8")
             env = {k: v for k, v in self._env.items() if k != "IASO_WORKER"}
             env["IASO_JOB"] = job.id    # iaso's own hooks exit at once on it
+            timeout = timebox.cap(self.timeout_s)    # never past the job's own limit
             try:
                 done = subprocess.run(self.command(binary, workdir), input=f"{system}\n\n{user}",
                                       capture_output=True, text=True, encoding="utf-8",
-                                      cwd=workdir, env=env, timeout=self.timeout_s)
+                                      cwd=workdir, env=env, timeout=timeout)
             except subprocess.TimeoutExpired as exc:
-                raise DispatchError("timeout",
-                                    f"no answer within {self.timeout_s:g} seconds") from exc
+                raise timed_out(timeout, f"{exc.stdout or ''}\n{exc.stderr or ''}") from exc
             except OSError as exc:
                 raise DispatchError("start", f"codex could not be started: {exc}") from exc
             try:

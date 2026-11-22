@@ -480,20 +480,44 @@ def read_json(path: Path) -> Any:
         return None
 
 
-def hard_limit_s(root: Path) -> float:
-    """The watchdog's hard limit: ``hooks.hard_limit_s`` when set, else ``HARD_LIMIT_S``."""
+# SR-310 EX-7: the most hooks.hard_limit_s may be. The host cuts a watched hook at 120 s (the
+# plugin's hook timeouts, scripts/build_plugin.py HOOKS) and the stop hook's read-back may take
+# 1 s more than the hard limit (stop.STOP_GRACE_S); a test ties this value to both.
+HOST_LIMIT_S = 119.0
+
+
+def _asked_hard_limit_s(root: Path) -> float | None:
+    """``hooks.hard_limit_s`` as config.yaml sets it, None when unset or unreadable."""
     try:
         # the post-edit fast path stays standard library only (SR-011): the config is parsed
         # only when config.yaml sets the key (a commented-out default does not count)
         if not re.search(r"^\s*hard_limit_s\s*:",
                          (state_dir(root) / "config.yaml").read_text(encoding="utf-8"), re.M):
-            return HARD_LIMIT_S
+            return None
         from iaso.config import load_config
 
         configured = load_config(root).hooks.hard_limit_s
-        return float(configured) if configured is not None else HARD_LIMIT_S
+        return float(configured) if configured is not None else None
     except Exception:  # noqa: BLE001 - a broken config must not break the hook
-        return HARD_LIMIT_S
+        return None
+
+
+def hard_limit_s(root: Path) -> float:
+    """The watchdog's hard limit: ``hooks.hard_limit_s`` when set, else ``HARD_LIMIT_S``; never
+    above ``HOST_LIMIT_S``, since the host would cut a longer hook first, with no notice."""
+    asked = _asked_hard_limit_s(root)
+    return HARD_LIMIT_S if asked is None else min(asked, HOST_LIMIT_S)
+
+
+def hard_limit_note(root: Path) -> str | None:
+    """SR-310 EX-7: the line for the owner when the limit asked for is above what the host
+    allows, None otherwise."""
+    asked = _asked_hard_limit_s(root)
+    if asked is None or asked <= HOST_LIMIT_S:
+        return None
+    return (f"iaso: hooks.hard_limit_s asks for {asked:g} s; hooks are cut at {HOST_LIMIT_S:g} s, "
+            "the most the host's hook timeouts allow (the host would cut a longer hook first). "
+            "Tell the owner.")
 
 
 def hook_budget(name: str) -> Callable[[Path], float]:

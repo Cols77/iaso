@@ -169,14 +169,10 @@ def answer_entries(core: Any, record: Any) -> list[Any]:
     last reply showed (``via: read``, SR-209 EX-2). Entries without that ``via`` or ``asked``
     (older ones) never count."""
     out: list[Any] = []
-    events = core.events()
-    confirmed = {str(r.get("hash")) for e in events if e.kind == "approval"   # the record's
-                 for r in e.payload.get("records") or ()               # approved hashes
-                 if isinstance(r, Mapping) and r.get("id") == record.id}
-    bound = {str(e.payload.get("answer")): e.payload.get("asked") for e in events
-             if e.kind == "answer-bound"}   # SR-362: an answer asked before its rewording
+    approved, bound, answers = _answer_index(core.events())
+    confirmed = approved.get(record.id, set())       # the record's approved hashes
     spoken = _message_sessions(core, record)
-    for entry in events:
+    for entry in answers:
         p = entry.payload
         asked = p.get("asked") or bound.get(entry.digest)
         if entry.kind == "question-answer" and p.get("via") == "question-tool" \
@@ -195,6 +191,31 @@ def answer_entries(core: Any, record: Any) -> list[Any]:
                for r in asked.get("records") or ()):
             out.append(entry)
     return out
+
+
+_ANSWERS: list[Any] = [None, -1, None]
+
+
+def _answer_index(events: Sequence[Any]) -> tuple[dict[str, set[str]], dict[str, Any], list[Any]]:
+    """Once per event list (a judge job scanned the whole log for each of its records): the
+    approved hashes by record id, SR-362's ``answer-bound`` asks by answer digest, and the
+    answer entries, in log order."""
+    # shortcut: one entry keyed by the list's identity and length, as _said_corpus
+    if _ANSWERS[0] is not events or _ANSWERS[1] != len(events):
+        approved: dict[str, set[str]] = {}
+        bound: dict[str, Any] = {}
+        answers: list[Any] = []
+        for e in events:
+            if e.kind == "approval":
+                for r in e.payload.get("records") or ():
+                    if isinstance(r, Mapping):
+                        approved.setdefault(str(r.get("id")), set()).add(str(r.get("hash")))
+            elif e.kind == "answer-bound":
+                bound[str(e.payload.get("answer"))] = e.payload.get("asked")
+            elif e.kind in ANSWER_VIA:
+                answers.append(e)
+        _ANSWERS[:] = [events, len(events), (approved, bound, answers)]
+    return _ANSWERS[2]
 
 
 def _message_sessions(core: Any, record: Any, lookup: Any = None) -> set[str]:
@@ -252,11 +273,32 @@ def owner_quoted(record: Any, said: Sequence[tuple[str, str]]) -> bool:
     """SR-335 EX-1, EX-3: a decision the owner's words settle before it is approved: its
     ``quote`` (else what it chose) is verbatim in words of theirs (``owner_words``). One only
     the agent wrote, or one that misquotes them, is not."""
+    from iaso.approvals import quote_in_prompt
     from iaso.understand import recover
 
+    if record.kind != "decision":
+        return False
     quoted = recover.quote_parts(record) or [str(record.fields.get("chosen") or "")]
-    return record.kind == "decision" and all(
-        any(recover.holds(text, q) for text, _ in said) for q in quoted)
+    corpus = _said_corpus(said)
+    # recover.holds over each text: a flattened text holds no line break, so no match spans two
+    # texts, and "\n" is a word boundary like a text's own start or end
+    return all(q and q in corpus and quote_in_prompt(q, corpus)
+               for q in (recover._flat(p) for p in quoted))
+
+
+_CORPUS: list[Any] = [None, -1, ""]
+
+
+def _said_corpus(said: Sequence[tuple[str, str]]) -> str:
+    """The owner's words flattened once and joined by line breaks (report-e8bbe3f7: flattening
+    each text again for every quote of every decision took about a minute per tidy job)."""
+    # shortcut: one entry keyed by the list's identity and length; callers pass a list built
+    # once per pass and never edit it in place, key on content if one ever does
+    if _CORPUS[0] is not said or _CORPUS[1] != len(said):
+        from iaso.understand import recover
+
+        _CORPUS[:] = [said, len(said), "\n".join(recover._flat(text) for text, _ in said)]
+    return _CORPUS[2]
 
 
 def premise_of(core: Any, record: Any, *, statuses: Mapping[str, Any] | None = None,

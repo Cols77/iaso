@@ -130,6 +130,7 @@ def test_ex12_failed_job_names_the_step_and_stops_running(
     assert status_text(repo, "s1") == ""                     # nothing is running any more
     # a retry that works takes the failed line away
     fake.script = {"read": {}}
+    monkeypatch.setattr(queue, "HOST_WAIT_S", (0, 0, 0, 0))   # a timeout waits before its retry
     queue.retry_failed(core, "s1")
     worker.run_once(core, "s1")
     assert not files.progress_path(repo, "s1").exists()
