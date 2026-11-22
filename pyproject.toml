@@ -32,6 +32,8 @@ markers = ["sr(id): links a test to a iaso requirement",
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+# third-party examples vendored into the study-video skill, and iaso's generated records folder
+extend-exclude = ["**/vendor/manimce-best-practices/**", ".iaso"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP"]
