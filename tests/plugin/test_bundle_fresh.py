@@ -74,7 +74,8 @@ def test_hooks_cover_every_event() -> None:
     assert hooks["modules"] == ["./register.tsx"]
     commands = {h["command"] for groups in hooks["hooks"].values() for g in groups
                 for h in g["hooks"]}
-    for event in ("session-start", "prompt", "pre-tool", "post-edit", "edit-check", "question-answer",
+    for event in ("session-start", "prompt", "pre-tool", "post-edit", "edit-check",
+                  "question-answer",
                   "stop"):
         assert f'sh "${{CLAUDE_PLUGIN_ROOT}}/bin/iaso-hook" {event}' in commands
     pre_tool = hooks["hooks"]["PreToolUse"][0]["matcher"].split("|")

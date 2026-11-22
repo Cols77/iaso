@@ -67,7 +67,8 @@ def test_ex3_land_merges_main_under_the_lock_and_forces_nothing() -> None:
 @pytest.mark.parametrize("name", NAMES)
 def test_ex4_sonnet_level_everywhere_and_one_level_up_on_a_retry(name: str) -> None:
     text = script(name)
-    assert "{ haiku: 'haiku', sonnet: 'sonnet', opus: 'opus', fable: 'fable' }, input.models" in text
+    assert ("{ haiku: 'haiku', sonnet: 'sonnet', opus: 'opus', fable: 'fable' }, input.models"
+            in text)
     assert text.count("model:") == len(models(text))  # a stage names a level, never a model
     found = models(text)
     assert found and all(m in ("sonnet", "opus") for m, _ in found)

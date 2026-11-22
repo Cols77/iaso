@@ -1,7 +1,8 @@
 """``iaso merge-driver BASE OURS THEIRS PATH [OURS_LABEL THEIRS_LABEL]`` (sp6 7.2).
 
 git calls it for a record file both sides changed (``merge=iaso-record`` in
-``.gitattributes`` in the records folder), in the top directory of the worktree, while it holds the index
+``.gitattributes`` in the records folder), in the top directory of the worktree, while it holds the
+index
 lock: it reads the three temporary files, writes the result to ``OURS`` and exits 0 (merged,
 possibly carrying an intent conflict) or 1 (git must stop: an add/add of one ID, a side
 that is not a record and did not merge as text, or a record whose open intent conflict a

@@ -87,7 +87,8 @@ def test_migrated_suffix_must_match_digest(paths: IasoPaths) -> None:
 
 @pytest.mark.sr("SR-232")
 def test_legacy_lines_still_checked(paths: IasoPaths) -> None:
-    """During the transition an edited legacy line is still reported; a reorder is no error (SR-322)."""
+    """During the transition an edited legacy line is still reported; a reorder is no error
+    (SR-322)."""
     first = legacy_entry("repin", {"i": 0}, None)
     second = legacy_entry("repin", {"i": 1}, first["digest"], at="2026-10-05T12:00:01Z")
     third = legacy_entry("repin", {"i": 2}, second["digest"], at="2026-10-05T12:00:02Z")

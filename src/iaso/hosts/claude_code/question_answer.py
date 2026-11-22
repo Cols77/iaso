@@ -10,7 +10,8 @@ and one bare judge job is queued for them: the worker rebuilds the premise with 
 judges again (SR-212). An answer to the agent's own wording (``iaso question reword``,
 ``judge.reworded``) answers every judge question it covers, ``asked.keys`` naming each
 (SR-362), and every hidden-regression flag question it covers (``testchange.flag_key``,
-report-5f6565d7). An answer to a pending proof question (``proof_questions.json``, filed by ``iaso proof SR-### --ask``
+report-5f6565d7). An answer to a pending proof question (``proof_questions.json``, filed by ``iaso
+proof SR-### --ask``
 in any checkout of this machine, matched by its key) carries ``proof: {record, hash,
 evidence_at}`` and the pending question is removed: the owner's yes is the only confirmation
 of a proof (DEC-257, ``proof.owner_confirmed``). The proof is tagged only when the question

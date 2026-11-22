@@ -61,5 +61,6 @@ def test_ci_checks_the_bundle_only_on_pushes_to_main() -> None:
     assert "test_bundle_fresh" in text, "no CI step runs the bundle check"
     wfs = [yaml.safe_load(p.read_text(encoding="utf-8")) for p in folder.glob("*.y*ml")]
     steps = [s for w in wfs for j in w["jobs"].values() for s in j.get("steps") or []
-             if "test_bundle_fresh" in str(s.get("run", "")) and "--deselect" not in str(s.get("run", ""))]
+             if "test_bundle_fresh" in str(s.get("run", ""))
+             and "--deselect" not in str(s.get("run", ""))]
     assert steps and all("refs/heads/main" in str(s.get("if", "")) for s in steps)

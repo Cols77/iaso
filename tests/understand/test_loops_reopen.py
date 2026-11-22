@@ -133,7 +133,8 @@ def test_ex4_a_live_loop_is_not_offered_and_reopen_is_refused(
     _loop(repo, "busy", DIGEST_A)
     live = {"busy": {"status": "busy", "cwd": ""}}
     monkeypatch.setattr(loops, "claude_sessions", lambda: live)
-    monkeypatch.setattr(loops, "raise_window", lambda title: False)   # SR-414: no way to raise it here
+    # SR-414: no way to raise it here
+    monkeypatch.setattr(loops, "raise_window", lambda title: False)
     assert loops.listing(repo)["rows"][0]["reopen"] is False
     _ask(repo, f"reopen loop {ID}")
     assert _reopen(repo, "--loop", ID) == 1
@@ -211,7 +212,7 @@ def test_an_agent_reopen_the_owner_did_not_ask_is_refused_and_opens_nothing(
 def test_an_ambiguous_reopen_is_settled_by_the_owners_pick(
         repo: Path, tmp_path: Path, window: Windows, capsys: pytest.CaptureFixture) -> None:
     ids = {}
-    for name, digest in (("a", DIGEST_A), ("b", DIGEST_B)):
+    for name, _digest in (("a", DIGEST_A), ("b", DIGEST_B)):
         said = log_prompt(repo, f"/iaso intent the card-store {name}", session=f"g{name}",
                           at="2026-10-01T10:00:00Z")
         _loop(_worktree(repo, tmp_path, f"card-{name}"), f"g{name}", said)
@@ -266,7 +267,8 @@ def test_the_brief_starts_a_turn_but_is_not_the_owners_request(
     log = [json.loads(line) for line in
            (repo / ".iaso" / "session" / "prompts.jsonl").read_text("utf-8").splitlines()]
     assert [e["origin"] for e in log] == ["iaso"]
-    assert json.loads((folder / "turn.json").read_text("utf-8"))["prompt_digest"] == log[0]["digest"]
+    turn = json.loads((folder / "turn.json").read_text("utf-8"))
+    assert turn["prompt_digest"] == log[0]["digest"]
     assert (folder / "build.json").is_file() and not (folder / "touched.txt").exists()
     assert not gate.is_closed(repo, session)
 
@@ -386,7 +388,7 @@ def test_a_mention_of_a_loop_is_not_a_request_to_reopen_it(
 def test_the_owners_pick_between_loops_of_main_is_honoured_from_any_checkout(
         repo: Path, tmp_path: Path, window: Windows) -> None:
     ids = {}
-    for name, digest in (("a", DIGEST_A), ("b", DIGEST_B)):
+    for name, _digest in (("a", DIGEST_A), ("b", DIGEST_B)):
         said = log_prompt(repo, f"/iaso intent retire the card store {name}", session=f"g{name}",
                           at="2026-10-01T10:00:00Z")
         _loop(repo, f"g{name}", said)
@@ -410,7 +412,8 @@ def test_the_listing_loads_the_records_once_per_checkout_and_only_for_kept_rows(
         _loop(repo, session, DIGEST_A, intent="INT-001", stages=_passed("clarify", "plan"))
     calls: list[Path] = []
     real = iaso.api.open_core
-    monkeypatch.setattr(iaso.api, "open_core", lambda r, *a, **k: calls.append(r) or real(r, *a, **k))
+    monkeypatch.setattr(iaso.api, "open_core", lambda r, *a, **k: calls.append(r)
+                        or real(r, *a, **k))
     assert len(loops.listing(repo, agents={})["rows"]) == 1
     assert len(calls) <= 1
 
@@ -441,7 +444,8 @@ def test_a_main_loop_worktree_is_ignored_in_a_repository_adopted_before_the_igno
     assert ".iaso/wt" not in git(repo, "status", "--porcelain")
 
 
-def test_windows_terminal_keeps_a_semicolon_of_the_brief_and_the_hand_command_is_quoted_for_it() -> None:
+def test_windows_terminal_keeps_a_semicolon_of_the_brief_and_the_hand_command_is_quoted_for_it(
+) -> None:
     seen: list[list[str]] = []
     assert REAL_LAUNCH(["claude", "INT-001 x; SR-001 y"], Path("/w"), env={}, platform="win32",
                        spawn=lambda argv, **kw: seen.append(argv))

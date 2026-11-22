@@ -231,7 +231,7 @@ def test_each_intent_stage_picks_its_study_before_its_gate(installed: Path) -> N
     stages = [text.find(f"Stage {s},") for s in "ABC"] + [text.find("Studies:")]
     assert -1 not in stages and stages == sorted(stages)
     gates = ("intent gate clarify --findings", "intent gate plan --findings", "intent done`.")
-    for (start, end), gate in zip(zip(stages, stages[1:]), gates):
+    for (start, end), gate in zip(zip(stages, stages[1:], strict=False), gates, strict=False):
         stage = text[start:end]
         assert "iaso study propose" in stage and "study candidates" in stage
         assert stage.rfind("study propose") < stage.rfind(gate), gate

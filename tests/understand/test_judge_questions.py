@@ -9,6 +9,7 @@ come with `beyond` verdicts. JEV and the model are stubs."""
 from __future__ import annotations
 
 import dataclasses
+import importlib
 import json
 import re
 from pathlib import Path
@@ -19,7 +20,7 @@ import pytest
 from iaso.api import open_core
 from iaso.understand import cmd_clarify, files, gate, judge, queue, summary, verdict
 from understand.fakes import FakeDispatcher, owner_level
-from understand.test_judge_cascade import StubJev, configure, fast_track_on, world  # noqa: F401
+from understand.test_judge_cascade import StubJev, configure, fast_track_on  # noqa: F401
 from understand.test_judge_job import (
     SESSION,
     build_job,
@@ -27,6 +28,8 @@ from understand.test_judge_job import (
     log_prompt,
     requirement_text,
 )
+
+world = importlib.import_module("understand.test_judge_cascade").world
 
 TITLES = ("Make pages load faster", "Pages load in two seconds")
 
@@ -144,7 +147,7 @@ def test_ex6_supported_records_without_calibration_raise_no_trial_or_read_back_c
         2, "Pages load in one second", "Home loads within one second", intent=1,
         examples=(("the home page", "it is requested", "it loads within 1 second"),)))
     ids = ["INT-001", "SR-001", "SR-002"]
-    applied = applied_on(world, ids, answer(*((i, "beyond") for i in ids),
+    applied_on(world, ids, answer(*((i, "beyond") for i in ids),
                                             questions=[asking(*ids)]))
     assert summary._upkeep(open_core(world), SESSION, recalibrate=False) is None
     digest = log_prompt(world, "/iaso clarify make the pages faster")

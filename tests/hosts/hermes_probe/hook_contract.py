@@ -162,7 +162,7 @@ def _replay_callbacks(data: dict) -> dict:
             # deliberately not a pair of complete per-project replays: a swapped plugin
             # root must be observable from the captured session/cwd association.
             for event in events:
-                for session, (module, context, root) in projects.items():
+                for session, (_module, context, root) in projects.items():
                     kwargs = dict(replay[event])
                     kwargs["session_id"] = session
                     if event == "post_tool_call":
@@ -199,8 +199,10 @@ def _replay_callbacks(data: dict) -> dict:
         for call in capture.calls:
             assert "absent_fields" not in call["payload"]
             assert call["payload"]["cwd"] == call["cwd"]
-        a_calls = [call for call in capture.calls if call["payload"].get("session_id") == "session-a"]
-        b_calls = [call for call in capture.calls if call["payload"].get("session_id") == "session-b"]
+        a_calls = [call for call in capture.calls
+                   if call["payload"].get("session_id") == "session-a"]
+        b_calls = [call for call in capture.calls
+                   if call["payload"].get("session_id") == "session-b"]
         assert a_calls and b_calls
         assert all(call["cwd"] == str(root_a) and call["payload"]["cwd"] == str(root_a)
                    for call in a_calls), "session-a dispatched outside project A"

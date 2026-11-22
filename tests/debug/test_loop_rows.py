@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import os
 from pathlib import Path
 from typing import Any
@@ -16,7 +17,6 @@ from debug.test_selffix import (  # noqa: F401
     Runner,
     fixes_add,
     fixes_nothing,
-    iaso_repo,
     no_real_models,
 )
 
@@ -24,6 +24,8 @@ from iaso import debug, selfdebug
 from iaso.api import open_core
 from iaso.understand import loops
 from iaso.understand.repin import Meaning
+
+iaso_repo = importlib.import_module("debug.test_selffix").iaso_repo
 
 pytestmark = pytest.mark.sr("SR-391")
 

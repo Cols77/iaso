@@ -6,7 +6,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-PATH = Path(__file__).resolve().parents[2] / "src" / "iaso" / "understand" / "evalset" / "judge_labelled.json"
+PATH = (Path(__file__).resolve().parents[2] / "src" / "iaso" / "understand" / "evalset"
+        / "judge_labelled.json")
 FIELDS = {"id": str, "record_id": str, "record_hash": str, "kind": str, "record_text": str,
           "owner_words": str, "owner_words_digest": str, "context_ids": list, "expected": str,
           "calibration": str, "source": str}
@@ -32,7 +33,8 @@ def test_every_item_has_every_field_with_a_valid_value() -> None:
         assert item["expected"] in EXPECTED, item["id"]
         assert item["calibration"] in CALIBRATION, item["id"]
         assert all(isinstance(c, str) for c in item["context_ids"]), item["id"]
-        assert item["record_text"].strip() and item["owner_words"].strip() and item["source"].strip()
+        assert (item["record_text"].strip() and item["owner_words"].strip()
+                and item["source"].strip())
         assert item["record_hash"] == "" or item["record_hash"].startswith("sha256:"), item["id"]
         digest = item["owner_words_digest"]
         assert digest == "" or (len(digest) == 16 and int(digest, 16) >= 0), item["id"]

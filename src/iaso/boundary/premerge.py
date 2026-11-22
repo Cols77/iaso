@@ -50,7 +50,8 @@ No test run (a failing test is read from the recorded evidence), no judgment bac
 (cards show a judgment only when one is already logged: ``conflict_rows(hook=True)``), no
 log-integrity diff: a few git calls and the record index. Its one write: an intent conflict
 the owner already answered before work began is settled with that answer (R17, ``check``).
-A non-zero exit refuses the commit; the operation stays in progress until it is settled, then the owner says
+A non-zero exit refuses the commit; the operation stays in progress until it is settled, then the
+owner says
 "finish the merge" (or "continue the rebase").
 
 ``iaso hooks install`` and ``iaso init`` install both hooks by default (R17); ``iaso

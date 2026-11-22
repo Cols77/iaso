@@ -58,7 +58,8 @@ _FROM_NAME = re.compile(r'from-name=(?:"([^"]*)"|(\S+))')
 
 def prompt_origin(text: str) -> tuple[str, str]:
     """``(origin, from-name)`` of a prompt: ``peer`` when the host wrapped it as another
-    session's message, ``notification`` or ``command`` for host-marked notices, ``iaso`` for iaso's own prompt, else ``owner`` (SR-168)."""
+    session's message, ``notification`` or ``command`` for host-marked notices, ``iaso`` for
+    iaso's own prompt, else ``owner`` (SR-168)."""
     wrapped = _PEER_WRAPPER.match(text)
     if _NOTICE.match(text):
         return "notification", ""

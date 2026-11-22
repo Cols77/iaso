@@ -188,7 +188,8 @@ def _claude_call(binary: str, scratch: Path, message: str, *, model: str, sessio
             "error": text[:300] if data.get("is_error") and not maxed else ""}
 
 
-KEEP_RUNS = 2     # run folders kept per series (task and model, or proof): the new one and one before
+# run folders kept per series (task and model, or proof): the new one and one before
+KEEP_RUNS = 2
 
 
 def _prune_runs(parent: Path, name: str) -> None:

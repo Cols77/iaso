@@ -3,6 +3,7 @@ order, a failing step a debug case; it writes only main's tree and log."""
 
 from __future__ import annotations
 
+import importlib
 import json
 from pathlib import Path
 from typing import Any
@@ -10,7 +11,6 @@ from typing import Any
 import pytest
 from core.test_log_compaction import put
 from mergedriver.mdhelpers import commit_all, ex, record, run_git, write_record
-from understand.fakes import engine_standins  # noqa: F401
 from understand.test_backlog import bulk
 from understand.test_judge_job import SESSION
 
@@ -18,6 +18,8 @@ from iaso.api import open_core
 from iaso.boundary import landing
 from iaso.contracts import Target
 from iaso.validate import validate
+
+engine_standins = importlib.import_module("understand.fakes").engine_standins
 
 
 def head(root: Path) -> str:
@@ -67,7 +69,8 @@ def test_ex1_the_landing_tidies_compacts_and_names_both(repo: Path) -> None:
     sha, before = land_branch(repo, build)
     result = landing.land(repo, sha, before)
     assert result["removed"] == ["docs/a.md", "docs/b.md"] and result["archived"] == 1
-    changed = run_git(repo, "show", "--no-renames", "--name-status", "--format=", "HEAD").stdout.split("\n")
+    changed = run_git(repo, "show", "--no-renames", "--name-status", "--format=",
+                      "HEAD").stdout.split("\n")
     assert "D\tdocs/a.md" in changed and "D\tdocs/b.md" in changed
     assert "A\t.iaso/log/judgment/archive.jsonl" in changed
     line = landing.lines(repo)[0][1]
@@ -444,7 +447,8 @@ def test_ex3_an_ended_session_folder_holding_a_waiting_question_stays(repo: Path
     (sessions / "asked" / "judge_questions.json").write_text(json.dumps([
         {"key": "which", "question": "which?", "options": []}]), encoding="utf-8")
     assert landing.ended_sessions(repo, "s-own") == ["done"]
-    assert (sessions / "asked" / "judge_questions.json").exists() and not (sessions / "done").exists()
+    assert ((sessions / "asked" / "judge_questions.json").exists()
+            and not (sessions / "done").exists())
 
 
 @pytest.mark.sr("SR-296", "SR-377")

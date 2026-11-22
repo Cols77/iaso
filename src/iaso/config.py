@@ -39,7 +39,8 @@ class VerifyConfig:
     coverage: str = "auto"
 
 
-# Soft budgets per hook, from process start (SR-181, SR-310). Generous on purpose: on a loaded 2-core
+# Soft budgets per hook, from process start (SR-181, SR-310). Generous on purpose: on a loaded
+# 2-core
 # machine a 4 s budget still skipped the check on most turns (pytest alone starts in 15 s
 # there). They sit under the watchdog's hard limit (hookio.HARD_LIMIT_S, 90 s, or
 # hooks.hard_limit_s), which is the bound; a cut keeps the intent-translation lines
@@ -201,7 +202,8 @@ class UnderstandConfig:
 
     dispatch: str = "auto"       # auto | claude-code | codex | hermes | openrouter
     model: str = "haiku"
-    judge_model: str = "haiku"       # SR-182: gives the verdict below JEV's threshold (or without JEV)
+    # SR-182: gives the verdict below JEV's threshold (or without JEV)
+    judge_model: str = "haiku"
     repin_model: str = "sonnet"      # SR-111 EX-4: judges whether a stale link's change matters
     # SR-114: JEV repins alone at or above this probability, set from the labelled repin set
     # (``eval --repin``: the lowest threshold with no false repin); None leaves the tier off

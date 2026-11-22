@@ -1,4 +1,5 @@
-"""SR-310 (was SR-181): the hook watchdog's hard limit and the soft budgets are settings with defaults
+"""SR-310 (was SR-181): the hook watchdog's hard limit and the soft budgets are settings with
+defaults
 that survive a loaded machine."""
 
 from __future__ import annotations

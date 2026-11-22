@@ -1,4 +1,5 @@
-"""SR-306: the merge check refuses a landing while validate shows any error or a link is left stale."""
+"""SR-306: the merge check refuses a landing while validate shows any error or a link is left
+stale."""
 
 from __future__ import annotations
 

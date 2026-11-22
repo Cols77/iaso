@@ -484,7 +484,7 @@ def _fix(core: Any, ids: list[str], proof_evaluator: bool = False) -> int:
     todo = [c for c in open_cases(core.root) if not ids or c["id"] in ids]
     outcomes = [(c["id"], selfdebug.fix(core, c)) for c in todo]
     unverified = 0
-    for (case_id, out), case in zip(outcomes, todo):
+    for (case_id, out), case in zip(outcomes, todo, strict=False):
         print(out.line or f"  {case_id}: {out.state}: {out.detail}")
         if proof_evaluator and out.state == "fixed":   # SR-396 EX-5: chosen at launch
             from iaso.evaluate import proofcheck
@@ -584,7 +584,8 @@ def run(command: str, argv: list[str]) -> int:
         description="Run the debug cases once (stale links through tests and the meaning "
                     "cascade) and say what each did and what it still needs. Never confirms.",
         epilog="also: iaso debug fix [<case id>...] runs the self-debug workflow on open "
-               "cases; iaso debug prune removes the idle work copies; iaso debug done <case id>... closes cases settled by hand; iaso debug "
+               "cases; iaso debug prune removes the idle work copies; iaso debug done <case id>... "
+               "closes cases settled by hand; iaso debug "
                "report <words> opens a case from a description")
     add_common(parser)
     parser.add_argument("selector", nargs="*", help="record IDs or link ids; default: all")

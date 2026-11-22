@@ -230,7 +230,8 @@ def _handle(ctx: HookContext, verify: Any, timer: StepTimer) -> HookOutput:
 
         lines += emitter.add(at_session_start(core, ctx.deadline))
         ctx.keep(lines)
-    if not ctx.deadline.expired():  # SR-298: records waiting on a judge are queued in the background
+    # SR-298: records waiting on a judge are queued in the background
+    if not ctx.deadline.expired():
         from iaso.understand import backlog
 
         backlog.spawn(core, ctx.session_id)

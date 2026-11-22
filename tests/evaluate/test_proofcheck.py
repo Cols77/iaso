@@ -87,7 +87,8 @@ def test_sr397_ex1_verified_records_evidence_and_confirms(core) -> None:
 
 
 @pytest.mark.parametrize("fake", [Fake({"SR-001": None}),
-                                  Fake({"SR-001": ("could not check", "needs the owner's screen")})])
+                                  Fake({"SR-001": ("could not check",
+                                                   "needs the owner's screen")})])
 def test_sr397_ex3_could_not_check_asks_the_owner_and_writes_nothing(core, fake) -> None:
     rows = go(core, ["SR-001"], fake)
     line = proofcheck.lines(rows)[0]
@@ -172,14 +173,16 @@ def test_sr397_ex10_the_sandbox_finds_claude_and_reaches_the_judge(core, tmp_pat
 
 def test_dec471_an_evaluator_that_changes_the_tree_could_not_check(core) -> None:
     rows = go(core, ["SR-001"], Fake(touch=core.root))
-    assert rows[0]["verdict"] == "could not check" and "changed the built tree" in rows[0]["summary"]
+    assert (rows[0]["verdict"] == "could not check"
+            and "changed the built tree" in rows[0]["summary"])
     assert "evidence" not in open_core(core.root).index()["SR-001"].fields
 
 
 def test_dec471_an_edit_to_an_already_changed_file_is_seen(core) -> None:
     (Path(core.root) / "README.md").write_text("dirty before the run\n", encoding="utf-8")
     rows = go(core, ["SR-001"], Fake(touch=core.root))
-    assert rows[0]["verdict"] == "could not check" and "changed the built tree" in rows[0]["summary"]
+    assert (rows[0]["verdict"] == "could not check"
+            and "changed the built tree" in rows[0]["summary"])
 
 
 def test_sr397_ex6_reworded_while_the_evaluator_ran_is_not_recorded(core, write_record) -> None:
@@ -281,7 +284,8 @@ def test_sr399_ex3_one_id_one_run(core) -> None:
     assert len(fake.calls) == 1
 
 
-def test_sr397_ex1_the_cli_prints_the_lines_and_exits_by_the_verdicts(core, monkeypatch, capsys) -> None:
+def test_sr397_ex1_the_cli_prints_the_lines_and_exits_by_the_verdicts(core, monkeypatch,
+                                                                      capsys) -> None:
     fake = Fake({"SR-001": ("not verified", "gap")})
     real = proofcheck.evaluate_proofs
     monkeypatch.setattr(proofcheck, "evaluate_proofs",

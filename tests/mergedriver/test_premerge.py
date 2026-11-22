@@ -280,7 +280,8 @@ def test_pre_push_hook_never_calls_a_judgment_backend(
         f"refs/heads/main {head} refs/heads/main {'0' * 40}\n"))
     assert _hook_pre_push(open_core(repo), False) != 0
     out = capsys.readouterr().out
-    assert "Conflict IC-001 on \"relay checks\"" in out and "Compatible? no judgment available" in out
+    assert ("Conflict IC-001 on \"relay checks\"" in out
+            and "Compatible? no judgment available" in out)
     assert backend.calls == 0
     assert [p for p in events(repo, "judgment") if p.get("subject") == "IC-001"] == []
     merge_report(open_core(repo), head, run_full=False)  # interactive: live

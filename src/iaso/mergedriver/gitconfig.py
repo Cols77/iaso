@@ -81,7 +81,8 @@ def install(root: Path, launcher: str, *, dry_run: bool = False) -> list[str]:
             text = (text + "\n" if text else "") + "\n".join(missing) + "\n"
             path.write_text(text, encoding="utf-8", newline="\n")
         lines.append(("iaso: would write" if dry_run else "iaso: wrote")
-                     + f" {state_dir(root).name}/.gitattributes (record files merge field by field)")
+                     + f" {state_dir(root).name}/.gitattributes "
+                       "(record files merge field by field)")
     if not _in_git(root):
         lines.append("iaso: not a git repository; the record merge driver is not configured")
         return lines

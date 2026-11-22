@@ -92,7 +92,7 @@ def test_no_python_started(setup: tuple[Path, dict[str, str], Path]) -> None:
     assert SH is not None
     for event in ("session-start", "prompt", "pre-tool", "post-edit", "stop"):
         data = json.dumps(hook_data(event))
-        for attempt in range(5):  # a loaded machine skews one sample; re-measure both sides
+        for _attempt in range(5):  # a loaded machine skews one sample; re-measure both sides
             bare = _best([SH, "-c", "exit 0"], root, env, "")
             took = _best([SH, slashes(HOOK), event], root, env, data)
             if took - bare < 0.1:

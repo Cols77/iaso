@@ -5,17 +5,20 @@ The model is stubbed."""
 
 from __future__ import annotations
 
+import importlib
 from pathlib import Path
 from typing import Any
 
 import pytest
-from core.test_stale_resolve import LINK, REFORMATTED, _edit, project  # noqa: F401
+from core.test_stale_resolve import LINK, REFORMATTED, _edit  # noqa: F401
 
 from iaso import stale
 from iaso.api import open_core
 from iaso.contracts import DispatchError
 from iaso.understand import cmd_question, judge, summary, tidy, worker
 from understand.test_judge_job import SESSION, decision_text, log_prompt, requirement_text
+
+project = importlib.import_module("core.test_stale_resolve").project
 
 SAYS = "A conflict may be answered through the agent in chat"
 ASKED = "May a conflict be answered through the agent in chat?"
@@ -77,7 +80,8 @@ def _prompt(repo: Path, text: str, at: str) -> None:
 @pytest.mark.sr("SR-216")
 def test_ex5_a_newer_request_naming_the_question_withdraws_it(repo: Path, world) -> None:
     key = _ask(repo)
-    _prompt(repo, "Yes, answer conflicts through the agent in chat, no more asking", "2026-11-02T10:00:00Z")
+    _prompt(repo, "Yes, answer conflicts through the agent in chat, no more asking",
+            "2026-11-02T10:00:00Z")
     _run(repo, world, {"questions": [{"question": key, "replaced": True,
                                       "quote": "answer conflicts through the agent in chat"}]})
     assert _left(repo) == []
@@ -136,7 +140,8 @@ def test_ex10_merging_a_branch_withdraws_its_questions_and_logs_them(tmp_path: P
 
     root, run_git = _merge_world(tmp_path)
     for text in (ASKED, OTHER):
-        judge.add_question(open_core(root), S, {"key": judge.question_key(text), "job": f"j{len(text)}",
+        judge.add_question(open_core(root), S,
+                           {"key": judge.question_key(text), "job": f"j{len(text)}",
                                                 "records": [], "question": text,
                                                 "branch": "feat-x", "options": []})
     run_git(root, "checkout", "-q", "main")

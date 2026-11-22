@@ -355,7 +355,8 @@ def full_run(core: Any, verify: Any, *, pending: bool, reasons: list[str], unver
     # The ordinary dirty digest ignores records. Repository-wide checks can read them.
     matching_records = not core.config.verify.delta_tests or _git(
         core.root, "diff", "--name-only", "HEAD", "--", core.paths.iaso.name) == ""
-    if matching_records and latest is not None and clean_pass(latest, core) and identical(latest, now):
+    if matching_records and latest is not None and clean_pass(latest, core) and identical(latest,
+                                                                                          now):
         out.update({"reused": True, "run_id": latest.get("run_id"), "verdict": "passed"})
         return out
     if matching_records and latest is not None and completed_red(latest, core) \

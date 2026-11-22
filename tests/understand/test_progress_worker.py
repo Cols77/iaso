@@ -50,7 +50,8 @@ def test_ex10_status_text_says_reading_your_answer_while_running_and_agent_carri
 
     gate = threading.Event()
     fake.block = gate
-    fake_kinds(monkeypatch, {"read": FakeKind("read", describe=lambda job: owner_text.STEP_READING)})
+    fake_kinds(monkeypatch,
+               {"read": FakeKind("read", describe=lambda job: owner_text.STEP_READING)})
     core = Core(repo)
     queue.enqueue(core, _job("read"))
     thread = _run_in_thread(core)
@@ -119,7 +120,8 @@ def test_the_step_is_reported_at_least_once_a_second(repo: Path, fake: FakeDispa
 
 def test_ex12_failed_job_names_the_step_and_stops_running(
         repo: Path, fake: FakeDispatcher, monkeypatch: pytest.MonkeyPatch) -> None:
-    fake_kinds(monkeypatch, {"read": FakeKind("read", describe=lambda job: owner_text.STEP_READING)})
+    fake_kinds(monkeypatch,
+               {"read": FakeKind("read", describe=lambda job: owner_text.STEP_READING)})
     fake.failing("timeout", "no answer within 120 seconds")
     core = Core(repo)
     queue.enqueue(core, _job("read"))

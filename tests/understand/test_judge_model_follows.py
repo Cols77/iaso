@@ -1,6 +1,7 @@
 """SR-186: understand.judge_model is the model for verdicts and for what measures or guards them
 (the evaluation run, the calibration fingerprint that suspends settling); understand.model stays
-the model that reads the owner's words. The dispatcher is a stub that records the model asked for."""
+the model that reads the owner's words. The dispatcher is a stub that records the model asked
+for."""
 
 from __future__ import annotations
 
@@ -57,5 +58,6 @@ def test_ex3_clarify_and_read_jobs_keep_the_understand_model(
     monkeypatch.delenv("IASO_FAKE_DISPATCH", raising=False)
     from iaso.understand import dispatch
 
-    assert dispatch.configured(core).model == "haiku"       # what the worker asks for a clarify or read job
+    # what the worker asks for a clarify or read job
+    assert dispatch.configured(core).model == "haiku"
     assert dispatch.configured(core, model=core.config.understand.judge_model).model == "sonnet"

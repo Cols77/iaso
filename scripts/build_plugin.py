@@ -18,7 +18,8 @@ GENERATED from the one source of each (so the legacy installer and the plugin ne
   ``bin`` on the agent's PATH), any other file as it is; a file or skill folder under
   ``plugin/skills`` with no template (a skill renamed, a reference dropped) is stale, and the
   build removes it;
-- ``plugin/workflows/<name>.js``: the templates under ``templates/workflows``, ``{iaso}`` rendered as for skills (SR-385);
+- ``plugin/workflows/<name>.js``: the templates under ``templates/workflows``, ``{iaso}`` rendered
+as for skills (SR-385);
 - ``plugin/bin/gate.sh``: SP8's edit gate, the template as it is;
 - ``plugin/hooks/guard.gen.ts``: the guard table of ``iaso.guard`` for the mod (SP7 5.9);
 - ``plugin/hooks/hooks.json``: the command hooks and the mod module;
@@ -68,7 +69,8 @@ REPOSITORY = "https://github.com/Cols77/iaso"
 # bounds the whole command (sh, the launcher, Python's start); iaso's own watchdog cuts each
 # hook at 90 s (``hookio.HARD_LIMIT_S`` or ``hooks.hard_limit_s``; the stop hook's read-back
 # gets 1 s more), so these only keep a hung process from holding the session (SR-123, SR-181,
-# SR-310); the pre-tool and edit-check hooks sit in the agent's way on every tool call: 10 s (SR-379).
+# SR-310); the pre-tool and edit-check hooks sit in the agent's way on every tool call: 10 s
+# (SR-379).
 # post-edit and edit-check share a
 # matcher in two groups because only post-edit is async; they write different files under
 # ``.iaso/session/<id>/`` (``touched.txt``, ``stale_told.json``). MultiEdit stays: the legacy
@@ -76,7 +78,8 @@ REPOSITORY = "https://github.com/Cols77/iaso"
 HOOKS: tuple[tuple[str, str | None, str, bool, int], ...] = (
     ("SessionStart", "startup|resume|clear|compact", "session-start", False, 120),
     ("UserPromptSubmit", None, "prompt", False, 120),
-    ("PreToolUse", f"Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob|Agent|Task|{QUESTION_MATCHER}",
+    ("PreToolUse",
+     f"Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob|Agent|Task|{QUESTION_MATCHER}",
      "pre-tool",
      False, 10),
     ("PostToolUse", "Edit|Write|MultiEdit|NotebookEdit", "post-edit", True, 120),
@@ -326,7 +329,8 @@ def stale(wheel: bool = True) -> list[str]:
     package = re.search(r'^__version__\s*=\s*"([^"]+)"',
                         (SRC / "__init__.py").read_text(encoding="utf-8"), re.MULTILINE)
     if not package or package.group(1) != version():
-        out.append(f"{_rel(SRC / '__init__.py')}: version differs from pyproject.toml ({version()})")
+        out.append(f"{_rel(SRC / '__init__.py')}: version differs from "
+                   f"pyproject.toml ({version()})")
     if not wheel:
         return out
     found = manifest()

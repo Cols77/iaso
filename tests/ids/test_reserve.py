@@ -61,7 +61,8 @@ from pathlib import Path
 from iaso import ids
 from iaso.ids import reservation
 from iaso.paths import IasoPaths
-reservation.RETRIES, reservation.RETRY_S = 1000, 100.0  # a loaded machine must not exhaust the default budget
+# a loaded machine must not exhaust the default budget
+reservation.RETRIES, reservation.RETRY_S = 1000, 100.0
 out = []
 for _ in range(10):
     out += ids.reserve(IasoPaths(Path(sys.argv[1])), "requirement")

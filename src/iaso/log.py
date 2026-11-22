@@ -825,7 +825,8 @@ def _chain_row(raw: Mapping[str, Any] | None) -> list[str] | None:
 
 def chain_order(paths: IasoPaths, stream: LogStream,
                 since_offset: int = 0) -> list[tuple[str, str, int]]:
-    """``(name, kind, offset)`` of every entry of ``stream``, in the full read's order (by ``at``, the
+    """``(name, kind, offset)`` of every entry of ``stream``, in the full read's order (by ``at``,
+    the
     chain through every kind, the name; the same keys and dedup as ``_all_entries``), through
     a cache of those fields alone (``log_chain_pack``): a read of some kinds is ordered
     exactly as the full read without holding the other kinds' payloads (report-30e224a3).
@@ -1257,7 +1258,8 @@ def stream_stamp(paths: IasoPaths, stream: LogStream) -> str:
 
 def verify_chain(paths: IasoPaths, stream: LogStream) -> list[str]:
     """Problems in a stream, naming the file or the legacy line: unparsable files and lines,
-    wrong digests (an edited entry or legacy line), a file name that does not parse or a migrated name whose
+    wrong digests (an edited entry or legacy line), a file name that does not parse or a migrated
+    name whose
     suffix does not match its digest. A ``prev`` naming no entry here is no problem (SR-322)."""
     problems: list[str] = []
     files: list[tuple[str, dict[str, Any]]] = []

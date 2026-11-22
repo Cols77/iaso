@@ -169,7 +169,8 @@ def test_an_undo_entry_must_cite_a_logged_prompt(repo: Path) -> None:
     from iaso.log import entry_digest
 
     quote = "/iaso undo SR-001"
-    payload = {"by": "undone", "via": "typed", "quote": quote, "prompt_digest": prompt_digest(quote),
+    payload = {"by": "undone", "via": "typed", "quote": quote,
+               "prompt_digest": prompt_digest(quote),
                "records": [{"id": "SR-001", "hash": "sha256:x"}]}
     raw = {"v": 1, "kind": "revocation", "at": "t", "marker": "agent-1", "payload": payload,
            "prev": None}

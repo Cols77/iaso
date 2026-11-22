@@ -171,7 +171,8 @@ class Verify:
         """The interpreter the tests run in: the environment their evidence belongs to."""
         from iaso.verify.envid import test_interpreter
 
-        return test_interpreter(self.root, str(getattr(self.core.config.verify, "python", "") or ""))
+        return test_interpreter(self.root,
+                                str(getattr(self.core.config.verify, "python", "") or ""))
 
     def env_key(self) -> str:
         if self._env_key is None:
@@ -584,7 +585,8 @@ class Verify:
         return out
 
     def requirement_failures(self, ids: Iterable[str] | None = None, *,
-                             statuses: Mapping[str, Any] | None = None) -> dict[str, list[dict[str, Any]]]:
+                             statuses: Mapping[str, Any] | None = None) -> dict[str,
+                                     list[dict[str, Any]]]:
         """Requirements whose acceptance tests fail: ``{SR: [{test, examples, state,
         regression, stale, last_run}]}``.
 
@@ -1065,7 +1067,8 @@ class Verify:
         failed = sorted(n for n, d in result.nodes.items() if d.get("outcome") == "failed")
         if not failed:
             return
-        if not same_tree(tree, tree_identity(self.root), key, env_key(self.root, self.test_python())):
+        if not same_tree(tree, tree_identity(self.root), key,
+                         env_key(self.root, self.test_python())):
             return
         again = run_selection(self.core, failed, timeout_s=timeout, tmap=self.test_map())
         if again.discarded or again.result.timed_out:

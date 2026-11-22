@@ -47,7 +47,8 @@ def test_prompt_hook_closes_gate_and_queues_clarify_job(repo: Path,
     assert not files.results_dir(repo, SESSION).exists() or not list(
         files.results_dir(repo, SESSION).glob("*.json"))
     # the same message again queues nothing new
-    hooks.on_prompt(_ctx(), core, {"digest": digest, "text": "/iaso clarify let users export their data"})
+    hooks.on_prompt(_ctx(), core,
+                    {"digest": digest, "text": "/iaso clarify let users export their data"})
     assert _jobs(repo) == [job_id]
 
 

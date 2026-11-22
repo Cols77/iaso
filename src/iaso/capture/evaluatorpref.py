@@ -32,7 +32,8 @@ def _valid(entry: LogEntry, prompts: set[str], said: dict[str, str]) -> bool:
     from iaso.normalize import sha256_text
 
     payload = entry.payload
-    if entry.kind != "config" or payload.get("by") != "owner" or payload.get(KEY) not in (ALWAYS, ASK):
+    if entry.kind != "config" or payload.get("by") != "owner" or payload.get(KEY) not in (ALWAYS,
+                                                                                          ASK):
         return False
     if payload.get("via") != TYPED_VIA:
         return entry.marker == "none"             # the owner's terminal
@@ -40,7 +41,9 @@ def _valid(entry: LogEntry, prompts: set[str], said: dict[str, str]) -> bool:
     if quote is None:
         quote = said.get(str(payload.get("quote_digest")))
     if not isinstance(quote, str) or not isinstance(digest, str):
-        return False       # shortcut: words this clone lacks switch nothing (DEC-116); "off" could pass on the digest alone
+        # shortcut: words this clone lacks switch nothing (DEC-116); "off" could pass on the digest
+        # alone
+        return False
     found = TYPED.match(quote.strip())
     return digest in (prompt_digest(quote), sha256_text(quote)) and digest in prompts \
         and found is not None and found.group(1) == payload[KEY]
