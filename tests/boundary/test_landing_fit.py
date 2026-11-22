@@ -1,5 +1,5 @@
 """SR-296 EX-7 (a held merge finished by hand starts the landing), SR-320 EX-9 (a loop living in
-the worktree keeps it), SR-329 (the tidy commit takes main's shared log entries)."""
+the worktree keeps it), SR-329 (the tidy commit takes the shared log entries the landing wrote)."""
 
 from __future__ import annotations
 
@@ -65,16 +65,27 @@ def _entries(repo: Path) -> set[str]:
     return {line[3:] for line in out.stdout.splitlines()}
 
 
+def _own(repo: Path, kind: str, payload: dict) -> str:
+    """An entry the landing job's own process writes (``put`` stands for another session)."""
+    from iaso.api import open_core
+
+    return ".iaso/log/" + open_core(repo).log_append("events", kind, payload).name
+
+
 @pytest.mark.sr("SR-329")
-def test_ex1_ex2_the_tidy_commit_takes_every_shared_entry_and_no_local_one(repo: Path) -> None:
+def test_ex1_ex2_the_tidy_commit_takes_only_the_landing_s_own_shared_entries(
+        repo: Path) -> None:
     sha, before = land_branch(repo, lambda root: docs(root, "x.txt"))
     for n, kind in enumerate(["waiver", "approval", "prompt"] * 3):
-        put(repo, kind, {"n": n})
+        put(repo, kind, {"n": n})             # written by other sessions
     put(repo, "verdict", {"n": 1})
+    own = _own(repo, "waiver", {"n": "landing"})
     landing.land(repo, sha, before)
-    assert {p for p in _entries(repo) if "/verdict/" not in p} == set()
     shown = run_git(repo, "show", "--name-only", "--format=", "HEAD").stdout.split()
-    assert sum(p.startswith(".iaso/log/waiver/") for p in shown) == 3
+    assert own in shown
+    assert [p for p in shown if p.startswith(".iaso/log/") and "/archive" not in p] == [own]
+    left = _entries(repo)                     # other sessions' entries wait for their commit
+    assert sum("/waiver/" in p for p in left) == 3 and sum("/approval/" in p for p in left) == 3
     assert not any("/verdict/" in p for p in shown)
     assert list((repo / ".iaso" / "log" / "verdict").glob("*.json"))
 
@@ -89,17 +100,14 @@ def test_ex3_main_s_own_uncommitted_shared_entries_do_not_hold_a_merge(repo: Pat
 
 
 @pytest.mark.sr("SR-329")
-def test_ex4_an_entry_written_after_one_tidy_commit_is_taken_by_the_next(repo: Path) -> None:
+def test_ex4_another_session_s_entry_is_not_taken_by_a_later_landing(repo: Path) -> None:
     sha, before = land_branch(repo, lambda root: docs(root, "x.txt"))
-    put(repo, "waiver", {"n": 1})
     landing.land(repo, sha, before)
-    assert _entries(repo) == set()
     run_git(repo, "checkout", "-q", "-b", "feat2")
     docs(repo, "y.txt")
     commit_all(repo, "feat2")
     run_git(repo, "checkout", "-q", "main")
     run_git(repo, "merge", "-q", "--no-ff", "--no-verify", "-m", "m2", "feat2")
-    put(repo, "waiver", {"n": 2})
-    assert len(_entries(repo)) == 1
+    put(repo, "waiver", {"n": 1})             # another session, after the first tidy commit
     landing.land(repo, head(repo), sha)
-    assert _entries(repo) == set()
+    assert len([p for p in _entries(repo) if "/waiver/" in p]) == 1
