@@ -34,8 +34,11 @@ from pathlib import Path
 from typing import Any, NamedTuple, TextIO
 
 from iaso.hosts.claude_code.hookio import (
+    BudgetExceeded,
+    Deadline,
     HookContext,
     HookOutput,
+    hard_limit_s,
     hook_budget,
     read_json,
     run_hook,
@@ -50,6 +53,24 @@ GIT_TIMEOUT_S = 5.0  # a slice of the soft budget: under load git status alone c
 STOP_GRACE_S = 1.0  # past the hard limit, only while the read-back is not yet kept (R1)
 GIT_SKIPPED = "change detection (git status)"
 MAX_INSTRUCTION_PATHS = 8
+HARD_RESERVE_S = 10.0  # kept under the watchdog's hard limit for the steps after a long one
+
+
+def time_left_s(ctx: HookContext) -> float:
+    """SR-310: the time a step that starts work may take: what is left of the soft budget, and
+    never more than what is left under the watchdog's hard limit less ``HARD_RESERVE_S`` (both
+    clocks run from the same start), so a step that keeps to it ends before the watchdog
+    fires, whatever the configured budget (case hook-stop-e98405d1)."""
+    hard = hard_limit_s(ctx.root)
+    # a hard limit set under twice the reserve keeps half of itself, not no time at all
+    under_hard = hard - ctx.deadline.elapsed_s() - min(HARD_RESERVE_S, hard / 2)
+    return max(min(ctx.deadline.remaining_s(), under_hard), 0.0)
+
+
+def capped_deadline(ctx: HookContext) -> Deadline:
+    """The deadline of a step that takes one (the awareness git work): ``time_left_s`` from
+    now, so a soft budget set past the hard limit cannot carry it into the watchdog."""
+    return Deadline(time_left_s(ctx) * 1000.0)
 
 
 def _clip(text: str, width: int = 120) -> str:
@@ -298,7 +319,7 @@ def _verification(ctx: HookContext, core: Any, verify: Any, index: Any, all_stat
     recorded = turn_regressions(verify, turn_start)
     selection = evidence = pending = None
     if verify is not None:
-        if ctx.deadline.expired():
+        if time_left_s(ctx) <= 0:   # the soft budget or the room under the hard limit is gone
             skipped.append("covering tests")
         else:
             selection = verify.select(changed,
@@ -400,7 +421,7 @@ def handle(ctx: HookContext, *, verify: Any = LAZY, unjudged: Any = LAZY) -> Hoo
     # and the overlap lines of the records this turn touched (each once per other version)
     from iaso.awareness.turn import at_stop
 
-    aware = at_stop(core, changed, touched_ids, ctx.deadline)
+    aware = at_stop(core, changed, touched_ids, capped_deadline(ctx))
     ctx.mark("awareness")
     out, stale_notes = _next_action(ctx, core, index, turn, turn_path, active,
                                     v, changed, asked, queued, turn_start)
@@ -627,11 +648,19 @@ def stale_hold(ctx: HookContext, core: Any, index: Mapping[str, Any],
     turn nothing is held. Never fails the stop."""
     try:
         from iaso import main_guard, stale
+        from iaso.mergedriver.driver import git_operation
 
-        if main_guard.main_checkout(Path(ctx.root) / str(ctx.data.get("cwd") or "."), ctx.root):
-            return [], []   # SR-384: in main's checkout a stale link is resolved on a branch
+        cwd = Path(ctx.root) / str(ctx.data.get("cwd") or ".")
+        if any(main_guard.main_checkout(d, ctx.root) for d in {cwd, Path(ctx.root)}):
+            # SR-384: in main's checkout a stale link is resolved on a branch; the repins
+            # write where the hook is rooted, whatever the session's directory (report-8f8dd5df)
+            return [], []
+        if git_operation(Path(ctx.root)) is not None:
+            return [], []   # report-8f8dd5df: a merge's stale links are the merge's to settle
         turn_id = turn.get("turn_id")
-        state = stale.turn_state(core, ctx.session_id, str(turn_id) if turn_id else None)
+        deadline = capped_deadline(ctx)
+        state = stale.turn_state(core, ctx.session_id, str(turn_id) if turn_id else None,
+                                 check=lambda: deadline.check("stale links"))
         if not state.valid:
             return [], []
         before = []
@@ -642,8 +671,11 @@ def stale_hold(ctx: HookContext, core: Any, index: Mapping[str, Any],
         waiting: list[str] = []
         if open_rows:   # SR-175: drift is checked for coverage and repinned before any hold
             no_judge: set[str] = set()
-            waiting = stale.settle_drift(core, ctx.session_id, open_rows, no_judge)
-            state = stale.turn_state(core, ctx.session_id, str(turn_id) if turn_id else None)
+            # SR-310: its test runs and judge calls keep to the hook's time (hook-stop-e98405d1)
+            waiting = stale.settle_drift(core, ctx.session_id, open_rows, no_judge,
+                                         budget_s=time_left_s(ctx))
+            state = stale.turn_state(core, ctx.session_id, str(turn_id) if turn_id else None,
+                                     check=lambda: deadline.check("stale links"))
             # SR-174, DEC-060: a check that waits for the judge does not hold the turn
             open_rows = [r for r in stale.unresolved(core, ctx.session_id, state)
                          if r.record not in no_judge]
@@ -665,6 +697,8 @@ def stale_hold(ctx: HookContext, core: Any, index: Mapping[str, Any],
             stale.set_hold_count(ctx.root, ctx.session_id, str(turn_id), held + 1)
             return [*waiting, *stale.hold_lines(open_rows, held + 1, limit), *before], []
         return [], [*waiting, *question_released(core, ctx.session_id, open_rows, index, held)]
+    except BudgetExceeded:
+        return [], [skip_notice(["stale links"])]
     except Exception:  # noqa: BLE001 - an advisory lane never fails the stop
         return [], []
 

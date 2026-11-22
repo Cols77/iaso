@@ -7,6 +7,7 @@ job or a doubtful one keeps the hidden-regression flag. It approves nothing."""
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -91,35 +92,21 @@ def context_of(core: Any, item: Mapping[str, Any], head: str | None) -> str:
     return "\n".join(parts)
 
 
-def verdict(core: Any, key: list[str]) -> dict[str, Any] | None:
-    """The logged verdict for ``key`` (the latest), ``{real, verdict, probability, reason}``;
-    ``real`` only for a confident "real". None when no job has answered."""
-    found = None
-    for entry in core.log_read("events", [VERDICT_KIND]):
-        if list(entry.payload.get("key") or []) == key:
-            found = entry.payload
-    if found is None:
-        return None
-    probability = float(found.get("probability") or 0.0)
-    return {"real": found.get("verdict") == "real" and probability >= CONFIDENT,
-            "verdict": found.get("verdict"), "probability": probability,
-            "reason": str(found.get("reason") or "")}
+def verdicts(core: Any) -> dict[tuple[str, ...], dict[str, Any]]:
+    """Latest verdicts for a verification pass, keyed by the exact test change."""
+    from iaso.words import events_of
 
-
-def failure(core: Any, key: list[str], item: Mapping[str, Any], head: str | None,
-            deleted: bool) -> dict[str, str] | None:
-    """``{judge, reason}`` when the queued job for ``key`` ended in an error (no judge could
-    be reached, or it failed); None while it is queued or running."""
-    from iaso.stale import current_session
-    from iaso.understand import jobs
-
-    session = current_session(core.root)
-    job = build(core, session, item=item, head=head, deleted=deleted)
-    outcome = jobs.result(Path(core.root), session, job.id) if job is not None else None
-    if outcome is None or outcome.status != "error":
-        return None
-    return {"judge": outcome.dispatcher or "the judge",
-            "reason": outcome.error.message if outcome.error else "it failed"}
+    found = {}
+    for entry in events_of(core, (VERDICT_KIND,)):
+        payload = entry.payload
+        key = payload.get("key") or ()
+        if not isinstance(key, (list, tuple)) or not all(isinstance(part, str) for part in key):
+            continue
+        probability = float(payload.get("probability") or 0.0)
+        found[tuple(key)] = {"real": payload.get("verdict") == "real" and probability >= CONFIDENT,
+                             "verdict": payload.get("verdict"), "probability": probability,
+                             "reason": str(payload.get("reason") or "")}
+    return found
 
 
 def flag_question(node: str, requirements: Sequence[str]) -> str:
@@ -127,6 +114,20 @@ def flag_question(node: str, requirements: Sequence[str]) -> str:
     requirements alone, so it has the same key when asked and when the answer is read."""
     return (f"After {node} failed, its test was changed and it passes again (it covers "
             f"{', '.join(sorted(requirements))}). Was the change needed, or made just to pass?")
+
+
+def flag_key(words: str) -> str | None:
+    """The key of ``words`` when they are a flag's question as ``flag_question`` words it,
+    else None. The merge check builds these questions (``flag_questions``) and no session's
+    question file holds them, so ``iaso question reword`` and the question-answer hook take
+    such a key as coverable: one merged question settles every flag it covers
+    (report-5f6565d7)."""
+    from iaso.understand.judge import question_key
+
+    shape = re.escape(question_key(flag_question("@node@", ["@covers@"])))
+    shape = shape.replace("@node@", r"\S.*").replace("@covers@", r"[^()]+")
+    key = question_key(words)
+    return key if re.fullmatch(shape, key) else None
 
 
 def flag_questions(core: Any, verification: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -199,19 +200,30 @@ def describe(job: Job) -> str:
     return "reading a change to a test"
 
 
-def enqueue(core: Any, item: Mapping[str, Any], head: str | None, deleted: bool) -> None:
-    """Queue the reading; it never waits for the model (SR-273). No session, no job."""
+def enqueue(core: Any, item: Mapping[str, Any], head: str | None,
+            deleted: bool) -> dict[str, str] | None:
+    """Queue the reading and report an existing failure without rebuilding the job."""
     from iaso.stale import current_session
-    from iaso.understand import queue
+    from iaso.understand import jobs, queue
 
-    job = build(core, current_session(core.root), item=item, head=head, deleted=deleted)
-    if job is not None:
-        queue.enqueue(core, job)
+    session = current_session(core.root)
+    job = build(core, session, item=item, head=head, deleted=deleted)
+    if job is None:
+        return None
+    queue.enqueue(core, job)
+    outcome = jobs.result(Path(core.root), session, job.id)
+    if outcome is None or outcome.status != "error":
+        return None
+    return {"judge": outcome.dispatcher or "the judge",
+            "reason": outcome.error.message if outcome.error else "it failed"}
 
 
 def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
+    from iaso.convert import rewrite_text
+
     return Applied(job=job.id, entries=({"kind": VERDICT_KIND, "payload": {
         "key": list(job.inputs["key"]), "subject": str(job.inputs["item"]["node"]),
         "verdict": str(answer.get("verdict")),
         "probability": float(answer.get("probability") or 0.0),
-        "reason": str(answer.get("reason") or "")}},))
+        # owner 2026-11-16: a judge quoting a rename diff must not log the old name
+        "reason": rewrite_text(str(answer.get("reason") or ""))}},))

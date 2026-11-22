@@ -44,8 +44,10 @@ from typing import Any, TextIO
 
 from iaso.approvals import prompt_origin
 from iaso.hosts.claude_code.hookio import (
+    BudgetExceeded,
     HookContext,
     HookOutput,
+    hard_limit_s,
     hook_budget,
     read_json,
     run_hook,
@@ -350,7 +352,10 @@ def stale_turn_start(ctx: HookContext, core: Any) -> None:
         turn = read_json(ctx.session_dir / ctx.session_id / "turn.json")
         turn_id = turn.get("turn_id") if isinstance(turn, dict) else None
         if turn_id and not ctx.deadline.expired():
-            write_baseline(core, ctx.session_id, str(turn_id))
+            write_baseline(core, ctx.session_id, str(turn_id),
+                           check=lambda: ctx.deadline.check("stale baseline"))
+    except BudgetExceeded:
+        ctx.mark("stale baseline skipped")
     except Exception:  # noqa: BLE001 - advisory
         pass
 
@@ -401,17 +406,22 @@ def queued_for_agent(ctx: HookContext) -> list[str]:
 
 
 def write_build(ctx: HookContext) -> None:
-    """SR-358: each misalignment red, every prompt; unchecked is not."""
+    """SR-358: each misalignment red, every prompt; unchecked is not; the version always."""
     from iaso.build import check
 
     found = check(ctx.root)
     write_json_atomic(ctx.session_dir / ctx.session_id / "build.json",
-                      {"lines": found["lines"], "unchecked": found["unchecked"]})
+                      {"lines": found["lines"], "unchecked": found["unchecked"],
+                       "version": found["version"]})
 
 
 def handle(ctx: HookContext, *, verify: Any = LAZY, backend: Any = LAZY) -> HookOutput:
     """The turn's context, led by the owner's messages sent through the loop list (SR-395)."""
-    out = _handle(ctx, verify=verify, backend=backend)
+    from iaso import timebox
+
+    hard = hard_limit_s(ctx.root)
+    with timebox.until(hard - ctx.deadline.elapsed_s() - min(10.0, hard / 2)):
+        out = _handle(ctx, verify=verify, backend=backend)
     from iaso.understand import loops
 
     got = loops.take_inbox(ctx.root, ctx.session_id)
@@ -458,8 +468,11 @@ def _handle(ctx: HookContext, *, verify: Any = LAZY, backend: Any = LAZY) -> Hoo
     core = open_core(ctx.root)
     write_build(ctx)
     hooks = core.config.hooks
-    stale_turn_start(ctx, core)
     understood = understand_lines(ctx, core, digest, text)
+    ctx.keep(understood)
+    ctx.mark("queue understanding")
+    stale_turn_start(ctx, core)
+    ctx.mark("stale baseline")
     emitter = open_emitter(ctx, "prompt", config=core.config,
                            cap_lines=int(hooks.prompt_lines))
     trace = untraced_line(emitter, untraced_queued(ctx, core), core)
@@ -467,17 +480,19 @@ def _handle(ctx: HookContext, *, verify: Any = LAZY, backend: Any = LAZY) -> Hoo
     tail += agent_notes(ctx)
     # oneshot: escalation_lines advanced the queue offset past them already
     queued = [Line(line, oneshot=True) for line in escalations]
-    ctx.keep(emitter.add([*queued, *tail], commit=False))
-    # no soft-budget check before the intent lines: only the watchdog bounds them
+    ctx.keep([*understood, *emitter.add([*queued, *tail], commit=False)])
+    # Prioritize the intent lines over the later advisory status.
     ids, strong = _relevant_ids(core, text) if text.strip() else ([], [])
     index = core.index()
     statuses = core.status(ids) if ids else {}
     records = emitter.add([record_line(i, index, statuses) for i in ids],
                           headers={"records": RECORDS_HEADER})
     injected = [i for i in ids if f"record:{i}" in emitter.emitted]
-    ctx.keep([*records, *emitter.add([*queued, *tail], commit=False)])
+    ctx.keep([*records, *understood, *emitter.add([*queued, *tail], commit=False)])
+    ctx.mark("relevant records")
     intent, flagged = intent_lines(ctx, core, index, statuses, ids, text, digest, backend,
                                    injected)
+    ctx.mark("intent check")
     if flagged:  # the stop hook shows the owner an intent-change card only when the agent
         # concluded there is a change (sp5 4.2, trigger 1; stop.concluded_flags)
         turn_path = ctx.session_dir / ctx.session_id / "turn.json"
@@ -494,9 +509,12 @@ def _handle(ctx: HookContext, *, verify: Any = LAZY, backend: Any = LAZY) -> Hoo
     hint = escalation_hint(core, index, strong, list(flagged)) if strong else None
     from iaso.present import insights  # SR-374: the intent when not named, a known issue
 
-    table = insights.lines("prompt", core, {"session": ctx.session_id, "text": text})
-    rest = emitter.add([*queued, *intent, *([Line(hint)] if hint else []),
-                        *awareness_lines(core, ids), *table, *tail])
+    advisory = []
+    if not ctx.deadline.expired():
+        advisory.extend(awareness_lines(core, ids))
+    if not ctx.deadline.expired():
+        advisory.extend(insights.lines("prompt", core, {"session": ctx.session_id, "text": text}))
+    rest = emitter.add([*queued, *intent, *([Line(hint)] if hint else []), *advisory, *tail])
     out = [*records, *rest, *understood]
     ctx.keep(out)
     emitter.close()

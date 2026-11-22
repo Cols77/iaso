@@ -226,6 +226,12 @@ def _handle(ctx: HookContext, verify: Any, timer: StepTimer) -> HookOutput:
         del lines[HARD_CAP - 1:]  # the cap holds: at worst the brief's last line makes room
         lines += emitter.add([Line(leftover)])
         ctx.keep(lines)
+    from iaso.hosts.claude_code.hookio import hard_limit_note
+
+    clamped = hard_limit_note(ctx.root)  # SR-310 EX-7: a limit asked above the host's is said
+    if clamped:  # SR-277, SR-374: through the emitter, once per session; never cut by the budget
+        lines += emitter.add([Line(clamped, must=True)])
+        ctx.keep(lines)
     if not ctx.deadline.expired():  # sp6 9.4: other worktrees and branches, R17 conflicts
         from iaso.awareness.turn import at_session_start
 

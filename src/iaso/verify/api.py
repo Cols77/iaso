@@ -406,7 +406,18 @@ class Verify:
             return {n: NodeEvidence(node_id=n, state="none") for n in nodes}
         index, key = self.index(), self.env_key()
         identity = self.identity()
-        return {n: node_evidence(index, tmap, n, key, identity) for n in nodes}
+        members: dict[str, list[str]] = {}
+        for recorded in index.get("nodes", {}):
+            members.setdefault(recorded.split("::", 1)[0], []).append(recorded)
+        closures: dict[str, str | None] = {}
+        out: dict[str, NodeEvidence] = {}
+        for node in nodes:
+            file = node.split("::", 1)[0]
+            if file not in closures:
+                closures[file] = tmap.closure_hash(file)
+            out[node] = node_evidence(index, tmap, node, key, identity,
+                                      records=members.get(file, ()), closure=closures[file])
+        return out
 
     def identity(self, *, compute: bool = False) -> str | None:
         """The content identity cached under the env key (VS3); computed only on record."""
@@ -503,7 +514,8 @@ class Verify:
         current = self.infra_hashes()
         recorded = full.get("infra") or {}
         for path in sorted(set(current) | set(recorded)):
-            if current.get(path) != recorded.get(path):
+            if current.get(path) != recorded.get(path) and \
+                    not self._bumped_only(path, recorded.get(path)):
                 reasons.append(f"{path} changed")
         still_failing = self._full_failures(full)
         if still_failing:
@@ -572,8 +584,8 @@ class Verify:
             out[ref] = tuple(tests)
         return out
 
-    def requirement_failures(self, ids: Iterable[str] | None = None,
-                             ) -> dict[str, list[dict[str, Any]]]:
+    def requirement_failures(self, ids: Iterable[str] | None = None, *,
+                             statuses: Mapping[str, Any] | None = None) -> dict[str, list[dict[str, Any]]]:
         """Requirements whose acceptance tests fail: ``{SR: [{test, examples, state,
         regression, stale, last_run}]}``.
 
@@ -583,7 +595,7 @@ class Verify:
         never passed (not yet passing) as much as a regression (R3). ``stale`` marks a
         failure recorded on another identity (code, test or environment changed since)."""
         return {record_id: [item for item in items if item["failing"]]
-                for record_id, items in self.acceptance(ids).items()
+                for record_id, items in self.acceptance(ids, statuses=statuses).items()
                 if any(item["failing"] for item in items)}
 
     def unverified_acceptance(self, ids: Iterable[str] | None = None,
@@ -594,8 +606,8 @@ class Verify:
                 for record_id, items in self.acceptance(ids).items()
                 if any(item["unverified"] for item in items)}
 
-    def acceptance(self, ids: Iterable[str] | None = None,
-                   ) -> dict[str, list[dict[str, Any]]]:
+    def acceptance(self, ids: Iterable[str] | None = None, *,
+                   statuses: Mapping[str, Any] | None = None) -> dict[str, list[dict[str, Any]]]:
         """Every acceptance test of the requirements ``ids`` (default: all) with its state:
         ``{SR: [{test, examples, state, regression, masked, stale, failing, unverified,
         last_run}]}``; ``failing`` and ``unverified`` are exclusive, both false only for a
@@ -603,6 +615,7 @@ class Verify:
         changed since it regressed, and the owner has not confirmed the change; it counts
         as a failing regression (``masked_regressions``)."""
         from iaso.frozen import is_frozen
+        from iaso.merge import pytest_file
 
         index = self.core.index()
         wanted = list(ids) if ids is not None else sorted(
@@ -631,7 +644,7 @@ class Verify:
         evidence = self.evidence(refs) if refs else {}
         masked: dict[str, set[str]] = {}  # test file -> SRs whose changed test hid a regression
         nodes: dict[str, list[dict[str, Any]]] = {}   # test file -> its flags, with the judge
-        for item in self.masked_regressions() if refs else ():
+        for item in self.masked_regressions(statuses=statuses) if refs else ():
             masked.setdefault(item["node"].split("::", 1)[0], set()).update(item["requirements"])
             nodes.setdefault(item["node"].split("::", 1)[0], []).append(
                 {"node": item["node"], "requirements": sorted(item["requirements"]),
@@ -641,6 +654,8 @@ class Verify:
             items = []
             for ref, examples in tests.items():
                 if is_frozen(self.core.config, ref):    # SR-380: a frozen part has no evidence due
+                    continue
+                if not pytest_file(ref):    # SR-254 EX-27: a file the runner never runs
                     continue
                 ev = evidence[ref]
                 hidden = record_id in masked.get(ref.split("::", 1)[0], ())
@@ -702,13 +717,21 @@ class Verify:
         keeps it; each item carries the ``judge`` answer). Rerunning the original test, or
         the owner confirming the requirement with the changed test (``iaso approve``), also
         resolves it. ``files`` limits it to those test files."""
-        from iaso.confirm import approved_test_pins, verified_end
+        from iaso.confirm import approved_test_pins, confirm_events, verified_end
         from iaso.verify.markers import strip_param
 
+        wanted = None if files is None else {f.split("::", 1)[0] for f in files}
+        regressed = [(node, entry["regressed"])
+                     for node, entry in self.index().get("nodes", {}).items()
+                     if entry.get("regressed") and (wanted is None or
+                                                    node.split("::", 1)[0] in wanted)]
+        if not regressed:
+            return []
+        regressed_files = {node.split("::", 1)[0] for node, _ in regressed}
         core = self.core
         index = core.index()
         statuses = core.status() if statuses is None else statuses
-        pins = approved_test_pins(core.events(), core.config.approve.affirmations, index)
+        pins = approved_test_pins(confirm_events(core), core.config.approve.affirmations, index)
         changed: dict[str, dict[str, list[str]]] = {}
         for record_id, status in statuses.items():
             confirmation = getattr(status, "confirmation", "proposed")
@@ -717,51 +740,61 @@ class Verify:
             pinned = pins.get(record_id, {})
             for link in index[record_id].links:
                 end = verified_end(link)
-                if end is None:
+                if end is None or end.split("::", 1)[0] not in regressed_files:
                     continue
                 now = core.hash_target(link.target)
                 if now is not None and now in pinned.get(end, ()):
                     continue  # the owner confirmed this exact test content
-                examples = changed.setdefault(end.split("::", 1)[0], {}).setdefault(
-                    record_id, [])
+                examples = changed.setdefault(strip_param(end), {}).setdefault(record_id, [])
                 if link.example and link.example not in examples:
                     examples.append(link.example)
         if not changed:
             return []
-        wanted = None if files is None else {f.split("::", 1)[0] for f in files}
+
+        def reaching(node_id: str, test_file: str) -> dict[str, list[str]]:
+            """The requirements a link reaches the node through: a file-level link covers
+            the file's nodes, a node-level link only that node."""
+            found: dict[str, list[str]] = {}
+            for end in (test_file, strip_param(node_id)):
+                for record_id, exs in changed.get(end, {}).items():
+                    got = found.setdefault(record_id, [])
+                    got.extend(e for e in exs if e not in got)
+            return found
+
         from iaso.understand import testchange
         from iaso.understand.judge import answers_by_key as judge_answers
 
-        answers: Mapping[str, str] | None = None   # read once, only when a flag stands
+        answers: Mapping[str, str] | None = None
+        verdicts: dict[tuple[str, ...], dict[str, Any]] | None = None
         tmap = self.test_map()
         out = []
-        for node_id, entry in sorted(self.index().get("nodes", {}).items()):
-            regressed = entry.get("regressed") or {}
+        for node_id, regression in sorted(regressed):
             test_file = node_id.split("::", 1)[0]
-            if not regressed or test_file not in changed:
-                continue
-            if wanted is not None and test_file not in wanted:
+            requirements = reaching(node_id, test_file)
+            if not requirements:
                 continue
             info = tmap.files.get(test_file)
             deleted = info is None or strip_param(node_id) not in info.get("nodes", {})
-            if not regressed.get("masked_by") and not deleted:
+            if not regression.get("masked_by") and not deleted:
                 continue  # still failing: an ordinary regression (unresolved_regressions)
-            item = {"node": node_id, "passed_in": regressed.get("passed_in"),
-                    "failed_in": regressed.get("failed_in"),
-                    "masked_by": regressed.get("masked_by"),
-                    "requirements": changed[test_file]}
-            item["judge"] = self._judge_test_change(item, regressed.get("head"), deleted)
-            if item["judge"].get("real"):
-                continue  # a judge read the change: real and needed, not made just to pass
+            item = {"node": node_id, "passed_in": regression.get("passed_in"),
+                    "failed_in": regression.get("failed_in"),
+                    "masked_by": regression.get("masked_by"),
+                    "requirements": requirements}
             if answers is None:
-                answers = judge_answers(self.core)
-            if testchange.owner_needed(answers, node_id, list(item["requirements"])):
-                continue  # report-683650f8: the owner answered the flag's question: needed
-            out.append(item)
+                answers = judge_answers(core)
+            if testchange.owner_needed(answers, node_id, list(requirements)):
+                continue
+            if verdicts is None:
+                verdicts = testchange.verdicts(core)
+            item["judge"] = self._judge_test_change(item, regression.get("head"), deleted,
+                                                   verdicts)
+            if not item["judge"].get("real"):
+                out.append(item)
         return out
 
-    def _judge_test_change(self, item: Mapping[str, Any], head: str | None,
-                           deleted: bool) -> dict[str, Any]:
+    def _judge_test_change(self, item: Mapping[str, Any], head: str | None, deleted: bool,
+                           verdicts: Mapping[tuple[str, ...], dict[str, Any]]) -> dict[str, Any]:
         """The background judge's verdict on the test change that hid a regression
         (report-fba0ba92, SR-207): ``{real, verdict, probability, reason}``, ``real`` only on
         a confident "real, needed". Until a ``testchange`` job answers, the flag stays
@@ -771,12 +804,11 @@ class Verify:
 
         key = testchange.key_of(self.core, str(item["node"]), item.get("failed_in"), head,
                                 deleted)
-        found = testchange.verdict(self.core, key)
+        found = verdicts.get(tuple(key))
         if found is not None:
             return found
         try:
-            testchange.enqueue(self.core, item, head, deleted)
-            failed = testchange.failure(self.core, key, item, head, deleted)
+            failed = testchange.enqueue(self.core, item, head, deleted)
         except Exception:  # noqa: BLE001 - a queue failure keeps the flag, never breaks a check
             failed = None
         return {"real": False, "pending": True, **({"failed": failed} if failed else {})}
@@ -849,10 +881,29 @@ class Verify:
                            "regression": evidence[t].regression} for t in tests]}
 
     # -- helpers
+    def _bumped_only(self, rel: str, recorded: str | None) -> bool:
+        """A full run recorded before SR-254 EX-24 hashed pyproject.toml whole: it still counts
+        when the file it hashed (found in git history) differs from today's only in its version
+        line. shortcut: looks back 50 commits; drop once every branch has a newer full run."""
+        from iaso.normalize import sha256_text
+        from iaso.verify.evidence import _git
+        from iaso.verify.select import is_pyproject, without_version
+
+        if not recorded or not is_pyproject(rel):
+            return False
+        try:
+            now = without_version((self.root / rel).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            return False
+        for commit in (_git(self.root, "log", "--format=%H", "-n50", "--", rel) or "").split():
+            old = _git(self.root, "show", f"{commit}:{rel}")
+            if old is not None and sha256_text(old) == recorded:
+                return without_version(old) == now
+        return False
+
     def infra_hashes(self) -> dict[str, str]:
         """Current hashes of every shared test infrastructure file present."""
-        from iaso.normalize import file_digest
-        from iaso.verify.select import matches_infra
+        from iaso.verify.select import infra_digest, matches_infra
 
         globs = tuple(self.core.config.verify.infra_globs)
         candidates = {p for p in self.test_map().files if matches_infra(p, globs)}
@@ -862,7 +913,7 @@ class Verify:
         out: dict[str, str] = {}
         for rel in sorted(candidates):
             try:
-                out[rel] = file_digest(self.root / rel)
+                out[rel] = infra_digest(rel, self.root / rel)
             except OSError:
                 continue
         return out
@@ -882,7 +933,8 @@ class Verify:
         return out
 
     def changed_paths(self) -> list[str]:
-        """``git status`` paths plus every session's touched list (spec 12.5)."""
+        """``git status`` paths plus every session's touched list (spec 12.5), a touched path
+        counting only while its file exists."""
         from iaso.verify.evidence import changed_paths_from_git
 
         paths = list(changed_paths_from_git(self.root))
@@ -896,12 +948,18 @@ class Verify:
                 lines = (d / "touched.txt").read_text(encoding="utf-8").splitlines()
             except OSError:
                 continue
-            paths.extend(line.strip() for line in lines if line.strip())
+            # report-818ae7ac: an old session's list can name a file long gone (renamed
+            # away); git's own list already carries every deletion that is still a change
+            paths.extend(line.strip() for line in lines
+                         if line.strip() and (self.root / line.strip()).exists())
         return list(dict.fromkeys(paths))
 
     # -- the run flow
     def run(self, *, changed: Sequence[str] | None = None, nodes: Sequence[str] | None = None,
-            full: bool = False, budget_s: float | None = None) -> RunReport:
+            full: bool = False, budget_s: float | None = None,
+            extends: Mapping[str, Any] | None = None) -> RunReport:
+        """``extends``: the earlier green full run this covering run brings up to the current
+        tree (SR-254, ``fullrun.run_delta``), recorded in the payload."""
         from iaso.verify import evidence as ev
         from iaso.verify.runner import run_selection
 
@@ -964,6 +1022,8 @@ class Verify:
                                 selection=report.selection, infra=infra, files=files,
                                 identity=self.identity(compute=True), aborted=aborted,
                                 expected=expected)
+        if extends:
+            payload["extends"] = dict(extends)
         entry = core.log_append("evidence", "test-run", payload)
         report.run_id = payload["run_id"]
         report.discarded = outcome.discarded

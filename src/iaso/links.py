@@ -7,6 +7,7 @@ Repinning refreshes pins, logs a ``repin`` event and never confirms anything.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -126,9 +127,12 @@ def _state_of(link: Link, source_hash: str, target_hash: str | None) -> LinkStat
 
 
 def link_states(core: Core, ids: Iterable[str] | None = None,
-                only: Collection[str] | None = None) -> list[LinkState]:
+                only: Collection[str] | None = None, *,
+                check: Callable[[], None] | None = None) -> list[LinkState]:
     """The state of each link of ``ids`` (else of every record); ``only``: just these link
     ids, so a hook hashes no other end."""
+    if check is not None:
+        check()
     index = core.index()
     selected = index.keys() if ids is None else [i for i in ids if i in index]
     from iaso.frozen import is_frozen
@@ -139,6 +143,8 @@ def link_states(core: Core, ids: Iterable[str] | None = None,
     for record_id in selected:
         record = index[record_id]
         for link in record.links:
+            if check is not None:
+                check()
             if only is not None and link.id not in only:
                 continue
             if record_id in retired:  # SR-164: a superseded record's pins are not tracked
@@ -195,7 +201,7 @@ def add_link(core: Core, source: str, kind: str, target: Target,
                 example=example, pin=Pin(source=record.hash, target=target_hash))
     raw = [link_to_dict(existing) for existing in record.links] + [link_to_dict(link)]
     core.store.set_links(source, raw)
-    _keep_pinned_version(core, target, target_hash)
+    _keep_pinned_version(core, target, target_hash, record)
     return link
 
 
@@ -204,22 +210,31 @@ def _blob_store(root: Path) -> Path | None:
     return Path(common.strip()) / "iaso" / "pin_blobs.json" if common else None
 
 
-def _keep_pinned_version(core: Core, target: Target, target_hash: str) -> None:
+def _keep_pinned_version(core: Core, target: Target, target_hash: str,
+                         holder: Record | None = None) -> None:
     """SR-166 EX-2: a pin on an uncommitted file version keeps that version as a git blob,
-    so the pinned text can be found after the file is committed again. Never fails the pin."""
+    so the pinned text can be found after the file is committed again; a record end, and the
+    record that holds the link (``holder``, pinned at its own hash), too (report-8e07785e: a
+    requirement reworded again before its commit left its links' pins in no commit). Never
+    fails the pin."""
+    if holder is not None:
+        _keep_pinned_version(core, Target(record=holder.id), holder.hash)
     import json
     import os
 
     try:
-        path = target_path(target)
-        if not path and target.record:   # a link to a record: its file is the end
-            ended = core.index().get(target.record)
-            path = ended.path if ended is not None else ""
-        rel = clean_rel_path(path or "")
+        record = core.index().get(target.record) if target.record else None
+        rel = clean_rel_path(record.path if record is not None else target_path(target) or "")
         store = _blob_store(core.root)
         if rel is None or store is None or not _git_text(core.root,
                                                         ["status", "--porcelain", "--", rel]):
             return
+        if record is not None:   # writing links changes the file, not the record's hash
+            from iaso.model import parse_record
+
+            committed = _git_text(core.root, ["show", f"HEAD:{rel}"])
+            if committed is not None and parse_record(committed, rel).hash == target_hash:
+                return
         blob = (_git_text(core.root, ["hash-object", "-w", "--", rel]) or "").strip()
         if not blob:
             return
@@ -291,7 +306,7 @@ def repin(core: Core, selector: str | None = None, *, all_stale: bool = False,
                                          pin=state.current)
             changes.append({"link": link.id, "old": old, "new": new})
             if not dry_run:
-                _keep_pinned_version(core, link.target, state.current.target)
+                _keep_pinned_version(core, link.target, state.current.target, record)
             touched = True
         if touched and not dry_run:
             core.store.set_links(record_id, [link_to_dict(link) for link in new_links])
@@ -376,7 +391,7 @@ def relink(core: Core, link_id: str, target: Target, note: str) -> dict[str, Any
     raw = [link_to_dict(moved if other.index == link.index else other)
            for other in record.links]
     core.store.set_links(record.id, raw)
-    _keep_pinned_version(core, target, target_hash)
+    _keep_pinned_version(core, target, target_hash, record)
     result = {"link": link_id, "note": note,
               "old": {"target": _describe(link.target), "pin": _pin_dict(link.pin)},
               "new": {"target": _describe(target), "pin": _pin_dict(moved.pin)}}
@@ -477,16 +492,68 @@ def _git_text(root: Path, args: list[str]) -> str | None:
         return None
 
 
-def _versions(root: Path, rel: str) -> list[str]:
-    """The commits holding ``rel``'s last versions, newest first: HEAD's, then, during a merge,
-    the incoming side's, whose history HEAD does not reach until the merge is recorded."""
+def _log_versions(root: Path, rev: str, flags: list[str], rel: str) -> list[tuple[str, str]]:
+    """One ``git log`` listing of ``rel``: ``(commit, path)`` of each distinct content, newest
+    first, at most ``HISTORY_DEPTH`` of them. A branch that merges main often has hundreds of
+    merge commits carrying one version; counting commits (``-n``) ran out before the pinned
+    version, so contents are counted (report-a425a319)."""
+    listing = _git_text(root, ["log", *flags, "--format=@%H", "--raw", "--no-abbrev", rev, "--",
+                               rel]) or ""
+    found: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    sha = None
+    for line in listing.splitlines():
+        if line.startswith("@"):
+            sha = line[1:]
+        elif line.startswith(":") and sha:
+            meta, *paths = line.split("\t")
+            blob = meta.split()[3]
+            if blob not in seen and set(blob) != {"0"}:   # a deletion has no content
+                seen.add(blob)
+                found.append((sha, paths[-1]))
+                if len(found) >= HISTORY_DEPTH:
+                    break
+    return found
+
+
+def _versions(root: Path, rel: str) -> list[tuple[str, str]]:
+    """``(commit, path)`` of ``rel``'s last versions, newest first: HEAD's, then, during a merge,
+    the incoming side's, whose history HEAD does not reach until the merge is recorded. The path
+    is the file's at that commit: a renamed file (the IASO rename moved every one) is followed."""
     revs = ["HEAD"] + (["MERGE_HEAD"] if _git_text(root, ["rev-parse", "-q", "--verify",
                                                          "MERGE_HEAD"]) else [])
-    found: list[str] = []
+    found: list[tuple[str, str]] = []
     for rev in revs:
-        listing = _git_text(root, ["log", f"-n{HISTORY_DEPTH}", "--format=%H", rev, "--", rel])
-        found += [sha for sha in (listing or "").split() if sha not in found]
+        # --full-history: a merge that kept one side's file hides the other side's versions;
+        # --diff-merges: a merge names its files too, so a version only a merge made is found
+        # (report-645da35a). --follow alone loses a merge that renamed and changed the file
+        # (the IASO rename merged into a branch), so the plain path is listed too.
+        flags = ["--full-history", "--diff-merges=first-parent"]
+        listings = [_log_versions(root, rev, ["--follow", *flags], rel),
+                    _log_versions(root, rev, flags, rel)]
+        from iaso.convert import restore_old
+
+        # --follow misses a small file whose conversion to IASO changed too much of it (SR-432)
+        before = restore_old(rel)
+        if before != rel:
+            listings.append(_log_versions(root, rev, flags, before))
+        found += [v for listing in listings for v in listing if v not in found]
     return found
+
+
+def _texts_at(root: Path, sha: str, at: str, rel: str) -> list[str]:
+    """The file as committed at ``sha`` under its path then, ``at``. A version from before the
+    conversion to IASO (SR-432, a different path) is also read as the converter rewrote it: a pin
+    made before the rename hashes the first, a pin the converter carried over the second. At the
+    rename commit itself ``git log --follow`` names the old path while the file is already at the
+    new one, so the current path and the old-name path are tried too."""
+    from iaso.convert import restore_old, rewrite_text
+
+    for path in dict.fromkeys((at, rel, restore_old(rel))):
+        text = _git_text(root, ["show", f"{sha}:{path}"])
+        if text is not None:
+            return [text] if path == rel else [text, rewrite_text(text)]
+    return []
 
 
 def end_texts(root: Path, link: Link) -> tuple[str, str] | None:
@@ -509,19 +576,13 @@ def end_texts(root: Path, link: Link) -> tuple[str, str] | None:
         now = _segment((Path(root) / rel).read_text(encoding="utf-8"), qualname)
     except (OSError, UnicodeDecodeError):
         return None
-    for sha in _versions(root, rel):
-        text = _git_text(root, ["show", f"{sha}:{rel}"])
-        before = None if text is None else _segment(text, qualname)
-        if before is not None and sha256_text(before) == link.pin.target:
-            return before, now or ""
+    for sha, at in _versions(root, rel):
+        for text in _texts_at(root, sha, at, rel):
+            before = _segment(text, qualname)
+            if before is not None and sha256_text(before) == link.pin.target:
+                return before, now or ""
     # shortcut: a loose blob can be pruned by git gc after ~2 weeks; record the pin in a ref if repins come later than that
-    store = _blob_store(root)
-    try:
-        import json
-        blob = json.loads(store.read_text(encoding="utf-8")).get(link.pin.target) if store else None
-    except (OSError, ValueError):
-        blob = None
-    text = _git_text(root, ["cat-file", "blob", blob]) if blob else None
+    text = _kept_text(root, link.pin.target)
     before = None if text is None else _segment(text, qualname)
     if before is not None and sha256_text(before) == link.pin.target:
         return before, now or ""
@@ -530,25 +591,54 @@ def end_texts(root: Path, link: Link) -> tuple[str, str] | None:
 
 DISCARD_RETRIES = 2  # reruns of a discarded run before the link is refused
 REPIN_BUDGET_S = 120.0  # an explicit repin is not a hook: the turn budget would cut it short
+# SR-310: inside a hook the stale check gets the hook's remaining time, never more; a link it
+# cannot reach in time waits (SR-174), it is not refused and no case is opened
+OUT_OF_TIME = "the stale check ran out of the hook's time"
 
 
-def default_runner(core: Core) -> Callable[[list[str]], tuple[bool, str]]:
-    """Run the covering tests of the changed paths through the verification lane."""
+def test_budget_s(core: Core, budget_s: float | None) -> float:
+    """The test run's budget: ``REPIN_BUDGET_S``, or less so that the run's kill, which the
+    lane sets at ``budget * verify.hard_limit_factor``, lands inside the ``budget_s`` left."""
+    if budget_s is None:
+        return REPIN_BUDGET_S
+    factor = max(float(core.config.verify.hard_limit_factor), 1.0)
+    return min(REPIN_BUDGET_S, max(float(budget_s), 0.0) / factor)
+
+
+def _time_limit(model: Any, seconds: float | None) -> None:
+    """Cut ``model``'s next call to ``seconds`` when it can be (``time_limit``, on the
+    judges of ``understand.repin``); a stub without one is left alone."""
+    limit = getattr(model, "time_limit", None)
+    if seconds is not None and callable(limit):
+        limit(max(float(seconds), 0.0))
+
+
+def default_runner(core: Core,
+                   budget_s: float | None = None) -> Callable[[list[str]], tuple[bool, str]]:
+    """Run the covering tests of the changed paths through the verification lane, within
+    ``budget_s`` (the caller's remaining time; ``REPIN_BUDGET_S`` for an explicit repin)."""
 
     def run(paths: list[str]) -> tuple[bool, str]:
         from iaso.verify import open_verify
 
         lane = open_verify(core)
-        report = lane.run(changed=paths, budget_s=REPIN_BUDGET_S)
+        report = lane.run(changed=paths, budget_s=test_budget_s(core, budget_s))
         for _ in range(DISCARD_RETRIES):
             # a run discarded because its inputs moved during it gives no evidence either
             # way: run it again on the settled inputs before saying the tests do not pass
-            if not report.discarded or report.failed or report.timed_out:
+            if not getattr(report, "discarded", None) or report.failed or report.timed_out:
                 break
-            report = lane.run(changed=paths, budget_s=REPIN_BUDGET_S)
+            report = lane.run(changed=paths, budget_s=test_budget_s(core, budget_s))
+        deferred = getattr(getattr(report, "selection", None), "deferred", ())
+        if budget_s is not None and (report.timed_out if report.run_id is not None
+                                     else bool(deferred)):
+            # the hook's time ran out before the tests did: the check waits, nothing failed
+            return False, OUT_OF_TIME
         if report.run_id is None:
             # SR-166: an untested end is judged on meaning alone; the judge below still gates
             return True, "no test covers " + ", ".join(paths) + ": judged on meaning only"
+        if report.ok and report.flaky:   # SR-254 EX-22: a link rests on a clean first-attempt pass
+            return False, "needed a retry to pass: " + ", ".join(report.flaky)
         if report.ok:
             return True, "passed"
         if report.failed:
@@ -581,7 +671,7 @@ def repin_after_tests(core: Core, selector: str, *,
                       runner: Callable[[list[str]], tuple[bool, str]] | None = None,
                       judge: Any = None, jev: Any = None, diagnoser: Any = None,
                       session: str | None = None, dry_run: bool = False,
-                      auto: bool = False) -> AfterTests:
+                      auto: bool = False, budget_s: float | None = None) -> AfterTests:
     """Repin the stale links of ``selector`` (a link id or a record id) whose linked tests
     pass and whose change a model judges not to alter what the requirement relies on; refuse
     the others, with why. The judging is a cascade (SR-114): ``jev`` (the JEV tier, off
@@ -594,11 +684,29 @@ def repin_after_tests(core: Core, selector: str, *,
     where the command only tells the agent to reword. A link to a record (a decision's
     ``decides``) runs no tests: the record as pinned and as it is now go to the same cascade,
     and a changed meaning is one owner question through the question tool (SR-300 EX-3), not a
-    diagnosis. Never confirms anything."""
+    diagnosis. ``budget_s`` (SR-310, a hook's remaining time): the test run is bounded by it,
+    each model call is cut to the time left and none starts past it; the links not reached
+    wait (``unreachable`` says why), as when no model answers. Never confirms anything."""
     result = AfterTests()
     states = _select_stale(core, selector)
     candidates = list(states)   # a reworded requirement is judged too (its old wording shown)
     if not candidates:
+        return result
+    end = None if budget_s is None else time.monotonic() + max(float(budget_s), 0.0)
+
+    def left() -> float | None:
+        return None if end is None else end - time.monotonic()
+
+    def out_of_time(link_id: str) -> bool:
+        if end is None or time.monotonic() < end:
+            return False
+        result.refused.append((link_id, OUT_OF_TIME))
+        result.unreachable = OUT_OF_TIME
+        return True
+
+    if end is not None and time.monotonic() >= end:
+        for s in candidates:
+            out_of_time(s.link.id)
         return result
     from iaso.understand import repin as meaning_check
 
@@ -606,15 +714,23 @@ def repin_after_tests(core: Core, selector: str, *,
         judge = meaning_check.open_judge(core)
     if jev is None:
         jev = meaning_check.open_jev_tier(core)
-    if judge is None and jev is None:
-        result.refused += [(s.link.id, NO_MODEL) for s in candidates]
+    if judge is None and jev is None:   # issue #5: the case says why, not only that
         result.unreachable = meaning_check.judge_gap(core)
+        result.refused += [(s.link.id, f"{NO_MODEL}: {result.unreachable}")
+                           for s in candidates]
         return result
     untested = ""
     paths = sorted({p for p in (target_path(s.link.target) for s in candidates) if p})
     if not dry_run and paths:   # a link to a record (SR-300 EX-3) has no tests to run
-        ok, detail = (runner or default_runner(core))(paths)
-        if not ok:
+        if runner is None:   # an explicit repin keeps the plain call
+            runner = default_runner(core) if end is None else default_runner(core, left())
+        ok, detail = runner(paths)
+        if not ok and detail == OUT_OF_TIME:
+            result.refused += [(s.link.id, OUT_OF_TIME)
+                               for s in candidates if target_path(s.link.target)]
+            result.unreachable = OUT_OF_TIME
+            candidates = [s for s in candidates if not target_path(s.link.target)]
+        elif not ok:
             result.refused += [(s.link.id, f"its linked tests do not pass ({detail})")
                                for s in candidates if target_path(s.link.target)]
             candidates = [s for s in candidates if not target_path(s.link.target)]
@@ -623,11 +739,15 @@ def repin_after_tests(core: Core, selector: str, *,
     from iaso.understand.judge import record_text
 
     index = core.index()
+    gap = ""
     for state in candidates:
         link = state.link
+        if out_of_time(link.id):   # SR-310: a judge call past the deadline outlives the hook
+            continue
         target = index.get(link.target.record or "")
-        texts = (_record_texts(core.root, target, link) if link.target.record is not None
-                 else end_texts(core.root, link))
+        holder = index.get(link.source)
+        texts = (_record_texts(core.root, target, link, holder)
+                 if link.target.record is not None else end_texts(core.root, link))
         if texts is None:
             result.refused.append((link.id, "the earlier version of the end could not be "
                                    "found in git, so there is nothing to compare"))
@@ -636,7 +756,7 @@ def repin_after_tests(core: Core, selector: str, *,
         path = target_path(link.target) or (target.path if target is not None else "")
         reworded = ""
         if state.moved != "target" and record is not None and link.pin is not None:
-            reworded = _pinned_text(core.root, record, link.pin.source) or ""
+            reworded = _pinned_text(core.root, record, link.pin.source, link, record) or ""
             if not reworded:
                 result.refused.append((link.id, "the requirement as pinned could not be found "
                                        "in git, so there is nothing to compare its wording to"))
@@ -652,14 +772,20 @@ def repin_after_tests(core: Core, selector: str, *,
                 "supersedes the earlier one on the same point, so a change that applies it "
                 "keeps the meaning:\n"
                 + "\n".join(f"{d.id}: {record_text(d)}" for d in newer))
+        _time_limit(jev, left())   # SR-310: no model call outlives the hook's time
         p = jev.clears(**shown) if jev is not None else None
         if p is not None:   # EX-1: JEV alone, above its calibrated threshold
             why = f"JEV gives {p:.2f}, at or above its threshold {jev.threshold:.2f}"
             _repinned(core, result, link.id, "jev", why + untested, dry_run)
             continue
         if judge is None:   # EX-6 leads to Sonnet; without it nothing is repinned on a guess
-            result.refused.append((link.id, NO_MODEL))
+            gap = gap or meaning_check.judge_gap(core)
+            result.refused.append((link.id, f"{NO_MODEL}: JEV gave it less than its threshold "
+                                   f"and the meaning judge cannot run ({gap})"))
             continue
+        if out_of_time(link.id):   # JEV used the time up: Sonnet does not start
+            continue
+        _time_limit(judge, left())
         try:
             meaning = judge.same_meaning(**shown)
         except Exception as exc:  # noqa: BLE001 - an unreachable model refuses
@@ -673,9 +799,11 @@ def repin_after_tests(core: Core, selector: str, *,
         elif not meaning.unchanged and target is not None:   # SR-300 EX-3, SR-221
             _ask_owner(core, result, record, target, link, shown, meaning.reason, session,
                        dry_run)
+        elif not meaning.unchanged and out_of_time(link.id):   # Opus would outlive the hook
+            pass
         elif not meaning.unchanged:
             _diagnose(core, result, record, link, shown, meaning.reason, diagnoser,
-                      session, dry_run, auto)
+                      session, dry_run, auto, budget_s=left())
         else:
             _repinned(core, result, link.id, "sonnet", meaning.reason + untested, dry_run)
     return result
@@ -695,19 +823,47 @@ def _later_decisions(index: Mapping[str, Record], link: Link,
                     and other.pin.target == about.hash for other in record.links)]
 
 
-def _pinned_text(root: Path, record: Record, pin_hash: str) -> str | None:
+def _pinned_text(root: Path, record: Record, pin_hash: str, link: Link | None = None,
+                 holder: Record | None = None) -> str | None:
     """What ``record`` asserted at the version whose hash is ``pin_hash``, looked for among its
-    file's committed versions (newest first); None when it is not found."""
+    file's committed versions (newest first), then in the version kept when the pin was made
+    (SR-166 EX-2). A pin made on a version never committed and never kept (report-8e07785e)
+    reads ``record`` as committed together with ``link``: the oldest commit in which
+    ``holder``, the record holding the link, has it with this pin. None when none is found."""
     from iaso.model import parse_record
     from iaso.understand.judge import record_text
 
-    for sha in _versions(root, record.path):
-        text = _git_text(root, ["show", f"{sha}:{record.path}"])
+    def parsed(text: str | None, path: str) -> Record | None:
         try:
-            old = parse_record(text, record.path) if text is not None else None
+            return parse_record(text, path) if text is not None else None
         except Exception:  # noqa: BLE001 - a version that does not parse is not the pinned one
-            continue
-        if old is not None and old.hash == pin_hash:
+            return None
+
+    for sha, at in _versions(root, record.path):
+        for text in _texts_at(root, sha, at, record.path):
+            old = parsed(text, record.path)
+            if old is not None and old.hash == pin_hash:
+                return record_text(old)
+    kept = parsed(_kept_text(root, pin_hash), record.path)
+    if kept is not None and kept.hash == pin_hash:
+        return record_text(kept)
+    if link is None or link.pin is None or holder is None:
+        return None
+    first = None
+    for sha, at in _versions(root, holder.path):
+        for text in _texts_at(root, sha, at, holder.path):
+            old = parsed(text, holder.path)
+            if old is not None and any((o.kind, o.target, o.pin) == (link.kind, link.target,
+                                                                      link.pin)
+                                       for o in old.links):
+                when = int((_git_text(root, ["show", "-s", "--format=%ct", sha]) or "0").strip()
+                           or 0)
+                first = min(first or (when, sha), (when, sha))
+    if first is None:
+        return None
+    for text in _texts_at(root, first[1], record.path, record.path):
+        old = parsed(text, record.path)
+        if old is not None:
             return record_text(old)
     # a pin made on an uncommitted version keeps it as a blob (_keep_pinned_version)
     store = _blob_store(root)
@@ -724,7 +880,20 @@ def _pinned_text(root: Path, record: Record, pin_hash: str) -> str | None:
     return record_text(old) if old is not None and old.hash == pin_hash else None
 
 
-def _record_texts(root: Path, target: Record | None, link: Link) -> tuple[str, str] | None:
+def _kept_text(root: Path, pin_hash: str) -> str | None:
+    """The file version kept as a git blob when ``pin_hash`` was pinned (SR-166 EX-2)."""
+    import json
+
+    store = _blob_store(root)
+    try:
+        blob = json.loads(store.read_text(encoding="utf-8")).get(pin_hash) if store else None
+    except (OSError, ValueError):
+        blob = None
+    return _git_text(root, ["cat-file", "blob", blob]) if blob else None
+
+
+def _record_texts(root: Path, target: Record | None, link: Link,
+                  holder: Record | None = None) -> tuple[str, str] | None:
     """``(the target record as the pin saw it, as it is now)``, each as what it asserts: the
     pinned version is looked for among the record file's committed versions (newest first);
     None when it is not found."""
@@ -732,7 +901,7 @@ def _record_texts(root: Path, target: Record | None, link: Link) -> tuple[str, s
 
     if target is None or link.pin is None:
         return None
-    old = _pinned_text(root, target, link.pin.target)
+    old = _pinned_text(root, target, link.pin.target, link, holder)
     return None if old is None else (old, record_text(target))
 
 
@@ -856,9 +1025,10 @@ def _diff_summary(before: str, after: str, path: str) -> str:
 
 def _diagnose(core: Core, result: AfterTests, record: Record | None, link: Link,
               shown: Mapping[str, str], reason: str, diagnoser: Any, session: str | None,
-              dry_run: bool, auto: bool = False) -> None:
+              dry_run: bool, auto: bool = False, budget_s: float | None = None) -> None:
     """Sonnet says the change matters: Opus says which way it goes (SR-113, SR-114 EX-3..5).
-    No diagnosis (no model, no usable answer) is the plain refusal: nothing is guessed."""
+    No diagnosis (no model, no usable answer) is the plain refusal: nothing is guessed.
+    ``budget_s`` (SR-310): the time left to the hook; Opus's call is cut to it."""
     from iaso.understand import repin as meaning_check
 
     refusal = CHANGED.format(reason=reason)
@@ -867,6 +1037,7 @@ def _diagnose(core: Core, result: AfterTests, record: Record | None, link: Link,
     if diagnoser is None:
         result.refused.append((link.id, refusal))
         return
+    _time_limit(diagnoser, budget_s)
     path = shown["path"]
     change = meaning_check.diff(shown["before"], shown["after"], path)
     turn = meaning_check.turn_before(core, path)

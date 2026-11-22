@@ -34,6 +34,7 @@ class VerifyConfig:
     python: str = ""
     flaky_rerun: bool = True
     infra_globs: tuple[str, ...] = DEFAULT_INFRA_GLOBS
+    delta_tests: tuple[str, ...] = ()  # repository-wide test files included in every landing delta
     # SR-110: tests chosen by the functions they execute (auto), or by imports only (off)
     coverage: str = "auto"
 
@@ -198,7 +199,7 @@ LEVELS = ("haiku", "sonnet", "opus", "fable")   # SR-389: smallest to largest
 class UnderstandConfig:
     """SP8: the model-backed understanding layer."""
 
-    dispatch: str = "auto"       # auto | claude-code | hermes | openrouter
+    dispatch: str = "auto"       # auto | claude-code | codex | hermes | openrouter
     model: str = "haiku"
     judge_model: str = "haiku"       # SR-182: gives the verdict below JEV's threshold (or without JEV)
     repin_model: str = "sonnet"      # SR-111 EX-4: judges whether a stale link's change matters
@@ -213,6 +214,9 @@ class UnderstandConfig:
     progress_min_s: float = 2
     progress_interval_s: float = 1
     max_consecutive_failures: int = 3
+    # the owner, 2026-11-21: a job's preparation and model call (its apply aside); scaled like
+    # the model's budget by the failures in a row (SR-325 EX-5)
+    job_limit_s: float = 300
     # SR-387: independent model calls of a queue sent together (DEC-427: 3, the owner)
     parallel_calls: int = 3
     # SR-389: the model each capability level runs; the stage settings above name a level
@@ -248,6 +252,9 @@ class MergeConfig:
     default_base: str | None = None   # unset: the detected default branch
     prepush_run_full: bool = True
     guard_main: bool = True           # SR-384: the pre-tool hook refuses writes in main's checkout
+    # SR-296, SR-377: a build the landing job runs in main once per landing (argv; "{python}" is
+    # iaso's interpreter); what it changes rides the tidy commit. iaso's own: the plugin build
+    after_landing: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

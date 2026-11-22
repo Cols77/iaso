@@ -15,7 +15,8 @@ from typing import Any
 
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 REASON = ("iaso: edits in main's checkout are refused; create a branch in a worktree with "
-          "git worktree add, and land it by merge.")
+          "git worktree add, and land it by merge. A loop opened here is taken over in the "
+          "worktree with iaso intent adopt.")
 IASO_WRITES = frozenset({"capture", "decide", "link", "unlink", "relink", "repin", "proof"})
 GIT_WRITES = frozenset({"add", "apply", "rm", "mv", "stash", "cherry-pick", "revert", "rebase"})
 PATH_COMMANDS = frozenset({"rm", "mv", "cp", "touch", "mkdir", "chmod", "ln"})
@@ -123,8 +124,8 @@ def _bash_refuses(top: Path, base: Path, words: list[str]) -> bool:
         return False
     args = iaso_args(words)
     if args is not None:
-        if "--help" in args or "-h" in args or _records_untracked(top):   # help writes nothing
-            return False
+        if args[1:2] in (["-h"], ["--help"]) or _records_untracked(top):
+            return False  # direct subcommand help exits during argument parsing; help writes nothing
         sub = next((a for a in args if not a.startswith("-")), "")
         return sub in IASO_WRITES or (
             sub == "intent" and any(a == "--quote" or a.startswith("--quote=") for a in args))

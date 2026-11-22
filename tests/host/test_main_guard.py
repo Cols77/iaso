@@ -129,6 +129,14 @@ def test_a_redirect_to_tmp_is_allowed(main: Path) -> None:
     assert bash(main, "echo y > /tmp/sr384-scratch.txt") == {}
 
 
+def test_record_command_help_goes_ahead_in_mains_checkout(main: Path) -> None:
+    assert bash(main, "cat src/app.py; iaso decide --help; iaso proof --help") == {}
+    assert bash(main, "uv run --no-sync iaso capture -h") == {}
+    assert refused(bash(main, "iaso decide --help > src/app.py"))
+    assert refused(bash(main, "iaso proof --plan=--help"))
+    assert refused(bash(main, "iaso capture --stdin; iaso proof --help"))
+
+
 def test_ex6_guard_main_false_turns_the_guard_off(main: Path) -> None:
     config = main / ".iaso" / "config.yaml"
     config.write_text(config.read_text(encoding="utf-8") + "\nmerge:\n  guard_main: false\n",

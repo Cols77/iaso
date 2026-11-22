@@ -31,9 +31,11 @@ SIDE_HEADS = ("MERGE_HEAD", "REBASE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD")
 
 
 def _git(root: Path, *args: str) -> str | None:
+    from iaso import timebox
+
     try:
         out = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True,
-                             encoding="utf-8", errors="replace", timeout=10)
+                             encoding="utf-8", errors="replace", timeout=timebox.cap(10))
     except (OSError, subprocess.SubprocessError):
         return None
     return out.stdout.strip() if out.returncode == 0 else None
@@ -51,9 +53,13 @@ def git_operation(root: Path) -> str | None:
     if under_git_merge():
         return "merge"
     found = _git(Path(root), "rev-parse", "--absolute-git-dir")
-    if not found:
-        return None
-    gitdir = Path(found)
+    return operation_at(Path(found)) if found else None
+
+
+def operation_at(gitdir: Path) -> str | None:
+    """``git_operation`` read from a worktree's git directory: no git process."""
+    if under_git_merge():
+        return "merge"
     if (gitdir / "rebase-merge").is_dir() or (gitdir / "rebase-apply").is_dir():
         return "rebase"
     for name, operation in (("MERGE_HEAD", "merge"), ("CHERRY_PICK_HEAD", "cherry-pick"),

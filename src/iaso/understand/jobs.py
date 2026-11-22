@@ -39,12 +39,15 @@ def load(root: Path, session: str, job_id: str) -> Job | None:
     return files.job_from_json(raw) if isinstance(raw, Mapping) and raw.get("id") else None
 
 
-def queued(root: Path, session: str) -> list[Job]:
+def queued(root: Path, session: str, *, unfinished: bool = False) -> list[Job]:
     """Every job file of the session, oldest first (``created``, then id), the backlog pass's
-    judge jobs after the rest: the owner's answer is read before hundreds of waiting records."""
+    judge jobs after the rest: the owner's answer is read before hundreds of waiting records.
+    ``unfinished``: only those with no result of the worker's, whose files alone are read
+    (report-e8bbe3f7: a pass read all 886 job files of a session before each job)."""
     folder = files.jobs_dir(root, session)
     found = [job for path in sorted(folder.glob("*.json"))
-             if (job := load(root, session, path.stem)) is not None] if folder.is_dir() else []
+             if not (unfinished and result(root, session, path.stem) is not None)
+             and (job := load(root, session, path.stem)) is not None] if folder.is_dir() else []
     return sorted(found, key=lambda j: (j.inputs.get("pass") == "backlog", j.created, j.id))
 
 
@@ -64,4 +67,4 @@ def write_result(root: Path, session: str, outcome: JobResult) -> None:
 
 def pending(root: Path, session: str) -> list[Job]:
     """The queued jobs with no result of the worker's."""
-    return [job for job in queued(root, session) if result(root, session, job.id) is None]
+    return queued(root, session, unfinished=True)

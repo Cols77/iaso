@@ -81,7 +81,8 @@ def test_merge_check_step_names(repo: Path, loud: None, monkeypatch: pytest.Monk
                                               "env": {"env_key": "k", "identity": "i"}})
     core = open_core(repo)
 
-    def fake_report(core_: Any, base: str, *, run_full: bool, hook: bool) -> Any:
+    def fake_report(core_: Any, base: str, *, run_full: bool, hook: bool,
+                    coverage: Any = None) -> Any:
         fullrun.full_run(core_, Verify(), pending=True, reasons=["r"], unverified=False,
                          waived=False, run_full=True, runner=lambda c: object())
         from iaso.boundary.report import MergeReport

@@ -63,7 +63,8 @@ def judge_reachable_tests_fail(monkeypatch) -> None:
     from iaso import links
     from iaso.understand import repin
 
-    monkeypatch.setattr(links, "default_runner", lambda core: lambda paths: (False, "failed"))
+    monkeypatch.setattr(links, "default_runner",
+                        lambda core, budget_s=None: lambda paths: (False, "failed"))
     monkeypatch.setattr(repin, "open_jev_tier", lambda core: None)
     monkeypatch.setattr(repin, "open_judge", lambda core: SimpleNamespace())
 
@@ -120,6 +121,18 @@ def test_ex3_unresolved_link_holds_the_turn_and_names_it(project: Path, hook_inp
     assert reason is not None
     assert "SR-001's link to src/calc.py is stale and unresolved (SR-001#0)" in reason
     assert "iaso repin --after-tests" in reason and "Held 1 of 3" in reason
+
+
+def test_a_merge_in_progress_holds_and_repins_nothing(project: Path, hook_input,
+                                                      monkeypatch) -> None:
+    """Case report-8f8dd5df: a merge's stale links are the merge's to settle."""
+    from iaso import links
+
+    start_turn(project)
+    edit(project, "src/calc.py", CHANGED)
+    monkeypatch.setattr(links, "repin", lambda *a, **k: pytest.fail("repinned mid-merge"))
+    monkeypatch.setenv("GITHEAD_" + "a" * 40, "main")       # inside git merge
+    assert _block(run_stop(project, hook_input, verify=_verify())) is None
 
 
 def test_pre_existing_stale_listed_once_not_blocking(project: Path, hook_input) -> None:
@@ -257,7 +270,8 @@ def test_ex2_a_stale_check_waiting_for_the_judge_does_not_hold_the_turn(
     from iaso import links
     from iaso.understand import repin
 
-    monkeypatch.setattr(links, "default_runner", lambda core: lambda paths: (True, "passed"))
+    monkeypatch.setattr(links, "default_runner",
+                        lambda core, budget_s=None: lambda paths: (True, "passed"))
     monkeypatch.setattr(repin, "open_jev_tier", lambda core: None)
     monkeypatch.setattr(repin, "open_judge", lambda core: None)
     monkeypatch.setattr(repin, "judge_gap", lambda core: "no key")

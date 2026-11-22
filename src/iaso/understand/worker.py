@@ -17,16 +17,19 @@ import contextlib
 import dataclasses
 import json
 import os
+import re
 import secrets
+import signal
 import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
-from iaso.contracts import Applied, DispatchError, Job, JobError, JobResult, NoModel
+from iaso import timebox
+from iaso.contracts import Applied, DispatchError, Job, JobError, JobResult, NoModel, is_infra
 from iaso.understand import agents, dispatch, files, jobs, ledger
 from iaso.understand import schema as schema_check
 
@@ -34,6 +37,93 @@ STALE_S = 30.0                  # a lock whose heartbeat is older is taken over
 HEARTBEAT_S = 5.0
 MIDWAY_S = 120.0     # a count older than this is not the pass in progress
 _HELD: dict[tuple[str, str], str] = {}     # the locks this process holds: (root, session) -> token
+ENDED_LOOK_S = 60.0             # a worker asks this often whether its session still runs
+MAX_LIFE_S = 1800.0             # an older worker hands what is left to a fresh process
+_SESSION_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
+UNLIMITED = ("selfdebug",)   # an agent fixing code, for many minutes by design (median 906 s)
+LATEST_ONLY = ("tidy",)      # reads every question, answer and request when it runs
+PREPARING, ASKING = "preparing its inputs", "waiting for the model"
+ALARM_GRACE_S = 1.0
+
+
+def _end_of(job: Job, t0: float, limit_s: float) -> float | None:
+    """The ``time.monotonic()`` by which ``job`` (started at ``perf_counter`` ``t0``) ends."""
+    if job.kind in UNLIMITED:
+        return None
+    return time.monotonic() + limit_s - (time.perf_counter() - t0)
+
+
+def _past(end: float | None) -> bool:
+    return end is not None and time.monotonic() >= end
+
+
+class _Overtime(BaseException):
+    """A job's preparation ran past its limit (report-e8bbe3f7: one spun for hours). A
+    BaseException, so no step inside that never raises swallows it."""
+
+
+@contextlib.contextmanager
+def _limited(end: float | None) -> Iterator[None]:
+    """Until ``time.monotonic()`` reaches ``end`` (None: no limit): a model call takes no longer
+    (``timebox``), and on the main thread plain Python is interrupted (``_Overtime``) where a
+    timer signal exists. Raises ``_Overtime`` at once when the time is already gone."""
+    if end is None:
+        yield
+        return
+    left = end - time.monotonic()
+    if left <= 0:
+        raise _Overtime()
+    armed = hasattr(signal, "setitimer") and threading.current_thread() is threading.main_thread()
+    if armed:
+        def ring(signum: int, frame: Any) -> None:
+            raise _Overtime()
+
+        before = signal.signal(signal.SIGALRM, ring)
+        # a moment after the model call's own timeout, so the host says why it timed out
+        signal.setitimer(signal.ITIMER_REAL, left + ALARM_GRACE_S)
+    try:
+        with timebox.until(left):
+            yield
+    finally:
+        if armed:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, signal.SIG_DFL if before is None else before)
+
+
+# ---- when a worker leaves (report-f27227a7) -------------------------------------------------
+
+class _Leave:
+    """A worker stops between jobs and only a timed-out worker hands off its queue."""
+
+    def __init__(self, root: Path, session: str) -> None:
+        self.root = root
+        self.session = session
+        self.why = ""
+        self._born = time.monotonic()
+        self._looked = self._born - ENDED_LOOK_S
+        self._seen_in_claude = False
+
+    def __call__(self) -> bool:
+        if self.why:
+            return True
+        now = time.monotonic()
+        if (files.session_dir(self.root, self.session) / "ended.json").is_file():
+            self.why = "ended"
+        elif _SESSION_ID.fullmatch(self.session) and now - self._looked >= ENDED_LOOK_S:
+            from iaso.understand import loops
+
+            self._looked = now
+            running = loops.claude_sessions()
+            if running is not None:
+                present = self.session in running
+                # Absence is meaningful only after this worker observed the session in Claude.
+                # Codex and Hermes workers can use the same queue with their own session ids.
+                if self._seen_in_claude and not present:
+                    self.why = "ended"
+                self._seen_in_claude |= present
+        if not self.why and now - self._born >= MAX_LIFE_S:
+            self.why = "old"
+        return bool(self.why)
 
 
 # ---- the lock -------------------------------------------------------------------------------
@@ -140,6 +230,26 @@ def release(root: Path, session: str, token: str) -> None:
     if isinstance(raw, Mapping) and raw.get("token") == token:
         with contextlib.suppress(OSError):
             path.unlink()
+
+
+@contextlib.contextmanager
+def _beating(root: Path, session: str, token: str) -> Iterator[None]:
+    """Keep the held lock's heartbeat fresh for as long as the work inside takes: a step with no
+    model call out (the turn's upkeep, a recompute over the whole log) can outlast ``STALE_S``,
+    and a silent lock is taken over by a second worker while the first still runs."""
+    stop = threading.Event()
+
+    def beat() -> None:
+        while not stop.wait(HEARTBEAT_S):
+            heartbeat(root, session, token)
+
+    thread = threading.Thread(target=beat, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join(5)
 
 
 @contextlib.contextmanager
@@ -272,6 +382,8 @@ class _Pass:
         data = data if isinstance(data, Mapping) else {}
         if result.status == "ok":
             new = {"v": 1, "consecutive": 0, "last": data.get("last")}
+        elif result.error and is_infra(f"{result.error.step}: {result.error.message}"):
+            return      # the environment failed (limit, no claude, API down): not the job's failure
         else:
             new = {"v": 1, "consecutive": int(data.get("consecutive") or 0) + 1,
                    "last": {"job": job.id, "kind": job.kind,
@@ -338,15 +450,44 @@ class _Pass:
         self.execute(job, started, t0)
 
     # -- one job
+    def _limit_s(self) -> float:
+        """``understand.job_limit_s``, times the budget scale: each retry after a failure in a
+        row gets a longer limit, as its model call gets a larger budget (SR-325 EX-5)."""
+        return (float(getattr(self.core.config.understand, "job_limit_s", 300))
+                * budget_scale_for(self.root, self.session))
+
     def execute(self, job: Job, started: str, t0: float) -> None:
-        prep = self._prepare(job, started, t0)
-        if prep is None:
+        job_limit = self._limit_s()
+        end = _end_of(job, t0, job_limit)
+        phase = PREPARING
+        try:
+            with _limited(end):
+                prep = self._prepare(job, started, t0)
+                if prep is None:
+                    return
+                module, job, reporter, step, counts = prep
+                phase = ASKING
+                interval = float(getattr(self.core.config.understand, "progress_interval_s", 1)
+                                 or 1)
+                with _Ticker(self, reporter, step, interval, counts):
+                    got = self._call(module, job)
+        except _Overtime:
+            self._overtime(job, job_limit, phase, started, t0)
             return
-        module, job, reporter, step, counts = prep
-        interval = float(getattr(self.core.config.understand, "progress_interval_s", 1) or 1)
-        with _Ticker(self, reporter, step, interval, counts):
-            got = self._call(module, job)
-        self._conclude(module, job, reporter, got, started, t0)
+        if got[0] == "err" and _past(end):
+            self._overtime(job, job_limit, ASKING, started, t0, got[2])
+            return
+        self._conclude(module, job, reporter, got, started, t0)    # apply is never cut short
+
+    def _overtime(self, job: Job, job_limit: float, phase: str, started: str, t0: float,
+                  cause: str = "") -> None:
+        """The job ran past its limit (report-e8bbe3f7: a preparation spun for hours): an error
+        result naming the slow step. It counts as one failure in a row like any other, so the
+        third in a row opens the case (the owner, 2026-11-22); a ``cause`` naming the
+        environment (a usage limit, the API down) is kept, and then it counts for nothing."""
+        why = f"; {cause}" if cause and is_infra(cause) else ""
+        self._error(job, "deadline", f"the job ran past its {job_limit:g} s limit while "
+                                     f"{phase}{why}", started, t0)
 
     def _prepare(self, job: Job, started: str, t0: float) -> tuple[Any, Job, Any, str, tuple[int, int]] | None:
         """What execute does before the model call; None when the job ended here."""
@@ -484,11 +625,14 @@ class _Pass:
             return "err", "run", f"{type(exc).__name__}: {exc}", dispatcher.name, ""
         return "ok", dict(answer), dispatcher.name, (), ""
 
-    def _threaded(self, module: Any, job: Job) -> tuple[Any, ...]:
+    def _threaded(self, module: Any, job: Job, end: float | None) -> tuple[Any, ...]:
         """_call in a pool thread. Everything the kinds and dispatchers write while asking (the
         log, records, caches, judge state) happens under ``self.guard``, which only the model
-        call itself lets go of, so two threads never write at once."""
-        with self.guard:
+        call itself lets go of, so two threads never write at once. The model call ends by
+        ``end`` (``timebox``: no signal reaches a pool thread)."""
+        limit = (contextlib.nullcontext() if end is None
+                 else timebox.until(max(end - time.monotonic(), 0.0)))
+        with self.guard, limit:
             return self._call(module, job, self.guard)
 
     def _batch(self, queue: list[Job], limit: int) -> list[Job]:
@@ -508,23 +652,33 @@ class _Pass:
 
     def _run_batch(self, batch: list[Job], limit: int) -> None:
         ready = []
+        job_limit = self._limit_s()
         for job in batch:
             self.queued[job.id] = job
             self.seen.add(job.id)
             started, t0 = jobs.now(), time.perf_counter()
-            prep = self._prepare(job, started, t0)
+            end = _end_of(job, t0, job_limit)
+            try:
+                with _limited(end):
+                    prep = self._prepare(job, started, t0)
+            except _Overtime:
+                self._overtime(job, job_limit, PREPARING, started, t0)
+                continue
             if prep is not None:
-                ready.append((job, prep, started, t0))
+                ready.append((job, prep, started, t0, end))
         if not ready:
             return
-        _, (module, sent, reporter, step, counts), _, _ = ready[0]
+        _, (module, sent, reporter, step, counts), _, _, _ = ready[0]
         interval = float(getattr(self.core.config.understand, "progress_interval_s", 1) or 1)
         with concurrent.futures.ThreadPoolExecutor(max_workers=limit) as pool, \
                 _Ticker(self, reporter, f"{step} ({len(ready)} checks out)", interval, counts):
-            futures = [pool.submit(self._threaded, p[0], p[1]) for _, p, _, _ in ready]
+            futures = [pool.submit(self._threaded, p[0], p[1], end) for _, p, _, _, end in ready]
             answers = [f.result() for f in futures]
-        for (job, (module, sent, reporter, _step, _counts), started, t0), got in zip(
+        for (job, (module, sent, reporter, _step, _counts), started, t0, end), got in zip(
                 ready, answers, strict=True):
+            if got[0] == "err" and _past(end):
+                self._overtime(job, job_limit, ASKING, started, t0, got[2])
+                continue
             # an earlier answer of the batch may have changed the logs (a kind that settles
             # its own job says stale_check = False)
             if got[0] == "ok" and getattr(module, "stale_check", True):
@@ -568,9 +722,34 @@ class _Pass:
         with contextlib.suppress(OSError):
             reporter.path.unlink()
 
-    def run(self, job_id: str | None) -> list[str]:
+    def _replace_older(self, waiting: list[Job]) -> list[Job]:
+        """Of the waiting jobs of a kind in ``LATEST_ONLY``, only the newest runs: the older
+        ones are closed as replaced, no failure (report-4aae9912: a waiting tidy is a model call
+        the newer one makes again, since tidy reads everything from the logs when it runs)."""
+        from iaso.understand.queue import CLOSED
+
+        newest: dict[str, Job] = {}
+        for job in waiting:
+            if job.kind in LATEST_ONLY and (job.kind not in newest or (
+                    job.created, job.id) > (newest[job.kind].created, newest[job.kind].id)):
+                newest[job.kind] = job
+        needed = {j.needs for j in waiting if j.needs}
+        out: list[Job] = []
+        for job in waiting:
+            if job.kind not in newest or job is newest[job.kind] or job.id in needed:
+                out.append(job)
+                continue
+            at = jobs.now()
+            jobs.write_result(self.root, self.session, JobResult(
+                job=job.id, status="error", started=at, finished=at, error=JobError(
+                    CLOSED, f"replaced by the newer {job.kind} job {newest[job.kind].id}")))
+            ledger.record(self.root, self.session, job.id)
+        return out
+
+    def run(self, job_id: str | None, leave: Callable[[], bool] | None = None) -> list[str]:
         self.report_unledgered()
-        self.queued = {j.id: j for j in jobs.queued(self.root, self.session)}
+        # a finished job is skipped by process() anyway: only the unfinished ones are read
+        self.queued = {j.id: j for j in jobs.pending(self.root, self.session)}
         if job_id is not None:
             for job in [self.queued[job_id]] if job_id in self.queued else []:
                 self.process(job)
@@ -580,7 +759,10 @@ class _Pass:
         seen: set[str] = set()
         limit = int(self.core.config.understand.parallel_calls)
         while True:
-            waiting = [j for j in jobs.queued(self.root, self.session) if j.id not in seen]
+            if leave is not None and leave():
+                break            # the session ended or the worker is old: the rest stays queued
+            waiting = self._replace_older(
+                [j for j in jobs.pending(self.root, self.session) if j.id not in seen])
             if not waiting:
                 break
             if limit > 1 and len(batch := self._batch(waiting, limit)) > 1:
@@ -608,7 +790,8 @@ def run_once(core: Any, session: str, job_id: str | None = None) -> list[str]:
     if token is None:
         return []
     try:
-        return _run_locked(core, session, token, job_id)
+        with _beating(root, session, token):
+            return _run_locked(core, session, token, job_id)
     finally:
         release(root, session, token)
 
@@ -622,24 +805,39 @@ def run_loop(core: Any, session: str) -> None:
     from iaso.understand.summary import AFTER_STOP, after_stop
 
     idle_looks = 0
+    leave = _Leave(root, session)
     while True:
-        try:
-            # SR-375: what a turn end left for the background; looked at on every pass, since
-            # a stop that found this worker holding the lock started no worker of its own
-            after_stop(core, session)
-        except Exception:  # noqa: BLE001 - the jobs still run
-            pass
         token = acquire(root, session)
         if token is None:
             return None
         try:
-            ran = _run_locked(core, session, token, None)
+            with _beating(root, session, token):
+                try:
+                    # SR-375: what a turn end left for the background, under the lock (done
+                    # outside it, each turn end met no lock and started one more worker);
+                    # looked at on every pass, since a stop that found this worker holding
+                    # the lock started no worker of its own
+                    if not leave():
+                        after_stop(core, session)
+                except Exception:  # noqa: BLE001 - the jobs still run
+                    pass
+                ran = [] if leave() else _Pass(core, session, token).run(None, leave)
         finally:
             release(root, session, token)
+            forget = getattr(core, "forget_log", None)
+            if forget is not None:   # the worker lives long: no pass keeps the log (report-30e224a3)
+                forget()
+        left = bool(jobs.pending(root, session)
+                    or (files.session_dir(root, session) / AFTER_STOP).exists())
+        if leave():
+            # report-f27227a7: an ended session's worker goes and leaves its queue; an old one
+            # goes too, and a fresh process (the lock is free now) works on what is left
+            if leave.why == "old" and left:
+                start_detached(root, session)
+            return None
         if ran:
             idle_looks = 0
-        elif idle_looks >= 3 or not (jobs.pending(root, session)
-                                     or (files.session_dir(root, session) / AFTER_STOP).exists()):
+        elif idle_looks >= 3 or not left:
             return None
         else:
             idle_looks += 1

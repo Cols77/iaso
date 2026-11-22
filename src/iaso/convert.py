@@ -30,6 +30,14 @@ def rewrite_text(text: str) -> str:
     return text
 
 
+def restore_old(text: str) -> str:
+    """``text`` with the old name put back (the inverse of ``rewrite_text``): the path a file had
+    before the conversion. A repin looks for the pinned version there (SR-432)."""
+    for old, new in _FORMS:
+        text = text.replace(new, old)
+    return text
+
+
 def find_old(start: Path) -> Path | None:
     """The nearest folder upward holding the old records folder (never iaso's own home),
     stopping at the first git root."""
@@ -83,10 +91,9 @@ def _map_strings(node, fn):
 
 
 def _hash_map(texts: list[tuple[Path, str]]) -> dict[str, str]:
-    """Old hash to new hash for what the rewrite changes: each record (its hash covers the
-    text) and each log string (a ``quote_digest`` is the digest of its text)."""
+    """Old hash to new hash for each record the rewrite changes (its hash covers the text). A log
+    digest of an owner's message (``prompt_digest``, ``trail``) names what they typed: it stays."""
     from iaso.model import parse_record
-    from iaso.normalize import sha256_text
 
     out: dict[str, str] = {}
     for p, text in texts:
@@ -97,13 +104,6 @@ def _hash_map(texts: list[tuple[Path, str]]) -> dict[str, str]:
             try:
                 out[parse_record(text, p.name).hash] = parse_record(new, p.name).hash
             except Exception:   # not a record file (a study, a note): no hash to follow
-                pass
-        elif p.suffix == ".json" and "log" in p.parts:
-            try:
-                for s in _strings(json.loads(text)):
-                    if rewrite_text(s) != s:
-                        out[sha256_text(s)] = sha256_text(rewrite_text(s))
-            except ValueError:
                 pass
     return out
 
@@ -133,14 +133,105 @@ def _follow(text: str, hashes: dict[str, str]) -> str:
     return re.sub(r"sha256:[0-9a-f]{64}", lambda m: hashes.get(m.group(0), m.group(0)), text)
 
 
+def _pairs(old, new):
+    """The (old, new) dicts holding both a ``quote`` and a ``quote_digest``."""
+    if isinstance(old, dict) and isinstance(new, dict):
+        if isinstance(old.get("quote"), str) and "quote_digest" in old and "quote_digest" in new:
+            yield old, new
+        for k, v in old.items():
+            yield from _pairs(v, new.get(rewrite_text(k)))
+    elif isinstance(old, list) and isinstance(new, list):
+        for u, v in zip(old, new):
+            yield from _pairs(u, v)
+
+
 def _log_entry(text: str, hashes: dict[str, str]) -> str:
     from iaso.log import entry_digest
-    from iaso.normalize import canonical_json
+    from iaso.normalize import canonical_json, sha256_text
 
-    entry = _map_strings(json.loads(text), lambda s: _follow(rewrite_text(s), hashes))
+    old = json.loads(text)
+    entry = _map_strings(old, lambda s: _follow(rewrite_text(s), hashes))
+    if isinstance(old, dict) and old.get("kind") == "premise" and isinstance(old.get("payload"), dict):
+        entry["payload"]["text"] = old["payload"].get("text")   # the owner's message, verbatim: its digest names it
+    for was, now in _pairs(old, entry):   # a quote_digest is the digest of its own, rewritten, quote
+        if was.get("quote_digest") == sha256_text(str(was.get("quote"))):
+            now["quote_digest"] = sha256_text(str(now["quote"]))
     if isinstance(entry, dict) and "digest" in entry:
         entry["digest"] = entry_digest(entry)
     return canonical_json(entry).decode("utf-8") + "\n"
+
+
+def _unrewrite(text: str) -> str:
+    for old, new in _FORMS:
+        text = text.replace(new, old)
+    return text
+
+
+def repair_messages(root: Path) -> list[str]:
+    """Repair what a converter before this fix did to the untracked local log of ``root``: a
+    premise (an owner's message) gets its verbatim text back, and a digest of a message that was
+    remapped to the digest of the rewritten text gets its own back in every entry. Each change is
+    checked: the old text's digest must be the entry's, or appear in the session files. Approval
+    entries are never read or written."""
+    from iaso.log import entry_digest
+    from iaso.normalize import canonical_json, sha256_text
+
+    from iaso.approvals import prompt_digest
+
+    root = Path(root)
+    log, session = root / ".iaso" / "log", root / ".iaso" / "session"
+    tracked = set(_git(root, "ls-files", "-z", log.relative_to(root).as_posix()).stdout.split("\0"))
+    known: set[str] = set()   # every digest the (never rewritten) session files hold
+    back: dict[str, str] = {}  # a remapped message digest -> its own, from the session's message texts
+    for p in session.rglob("*") if session.is_dir() else ():
+        if not p.is_file() or p.stat().st_size >= 50_000_000:
+            continue
+        raw = p.read_text(encoding="utf-8", errors="ignore")
+        known.update(re.findall(r"sha256:[0-9a-f]{64}", raw))
+        if p.suffix == ".json" and OLD in raw.lower():
+            try:
+                for text in _strings(json.loads(raw)):
+                    if OLD in text.lower() and prompt_digest(text) in raw:
+                        for remapped in (sha256_text(rewrite_text(text)), prompt_digest(rewrite_text(text))):
+                            back[remapped] = prompt_digest(text)
+            except ValueError:
+                pass
+    files = [p for p in log.rglob("*.json") if p.parent.name != "approval"
+             and p.relative_to(root).as_posix() not in tracked]
+    texts = 0
+    for p in files:
+        if p.parent.name != "premise":
+            continue
+        entry = json.loads(p.read_text(encoding="utf-8"))
+        pay = entry.get("payload") or {}
+        text, digest = pay.get("text"), pay.get("digest")
+        if not isinstance(text, str) or not isinstance(digest, str) or _unrewrite(text) == text:
+            continue
+        old = _unrewrite(text)
+        if digest == prompt_digest(old):
+            pass                              # digest kept, text rewritten: give the text back
+        elif digest in (sha256_text(text), prompt_digest(text)) and prompt_digest(old) in known:
+            back[digest] = prompt_digest(old)  # digest remapped: give both back
+        else:
+            continue
+        pay["text"], pay["digest"] = old, prompt_digest(old)
+        entry["digest"] = entry_digest(entry)
+        p.write_text(canonical_json(entry).decode("utf-8") + "\n", encoding="utf-8", newline="\n")
+        texts += 1
+    fixed = 0
+    for p in files:
+        if p.parent.name == "premise" or not back:
+            continue
+        raw = p.read_text(encoding="utf-8")
+        if not any(k in raw for k in back):
+            continue
+        entry = _map_strings(json.loads(raw), lambda s: back.get(s, s))
+        if isinstance(entry, dict) and "digest" in entry:
+            entry["digest"] = entry_digest(entry)
+        p.write_text(canonical_json(entry).decode("utf-8") + "\n", encoding="utf-8", newline="\n")
+        fixed += 1
+    _rename_migrated(root / ".iaso")
+    return [f"iaso: repaired {texts} owner messages and {fixed} entries naming them"]
 
 
 def _rename_migrated(new: Path) -> None:
@@ -164,15 +255,16 @@ def _outside(root: Path) -> list[Path]:
     return [p for p in out if p.is_file()]
 
 
-def _merge_dirs(src: Path, dst: Path, left: list[str]) -> None:
+def _merge_dirs(src: Path, dst: Path, left: list[str], moved: list[Path]) -> None:
     """Move what ``src`` holds into ``dst``: a path ``dst`` lacks is renamed over, folders merge,
     a file both hold stays in ``src`` (named in ``left``)."""
     for child in sorted(src.iterdir()):
         target = dst / child.name
         if not target.exists() and not target.is_symlink():
             child.rename(target)
+            moved.append(target)
         elif child.is_dir() and target.is_dir() and not child.is_symlink():
-            _merge_dirs(child, target, left)
+            _merge_dirs(child, target, left, moved)
         else:
             left.append(str(child))
     try:
@@ -181,7 +273,8 @@ def _merge_dirs(src: Path, dst: Path, left: list[str]) -> None:
         pass
 
 
-def _adopt_leftovers(root: Path, old: Path, new: Path) -> tuple[dict[str, str], list[str]]:
+def _adopt_leftovers(root: Path, old: Path, new: Path,
+                     shifted: list[Path]) -> tuple[dict[str, str], list[str]]:
     """A merge into a checkout that keeps untracked state (sessions, local log kinds, caches,
     work copies) put the tracked ``.iaso`` files beside the old folder: move each registered
     work copy of ``old/wt`` with ``git worktree move``, then the rest into ``new``. Returns the
@@ -221,10 +314,30 @@ def _adopt_leftovers(root: Path, old: Path, new: Path) -> tuple[dict[str, str], 
                         continue
         seed = _hash_map(texts)
     left: list[str] = []
-    _merge_dirs(old, new, left)
+    _merge_dirs(old, new, left, shifted)
     if left:
         notes.append(f"iaso: {len(left)} files stayed in {OLD_DIR}/ because .iaso/ holds one: {left[:3]}")
     return seed, notes
+
+
+def _carry_user_config() -> list[str]:
+    """Copy the user-level files (the judge's key store and settings) from the old config folder to
+    iaso's, keeping their modes and never reading or printing them; one that exists is kept."""
+    import os
+    import shutil
+
+    base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    old, new = base / OLD, base / "iaso"
+    if not old.is_dir():
+        return []
+    carried = 0
+    for src in sorted(p for p in old.rglob("*") if p.is_file()):
+        dst = new / src.relative_to(old)
+        if not dst.exists():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+            carried += 1
+    return [f"iaso: copied {carried} user-level settings files from {old} to {new}"] if carried else []
 
 
 def convert(root: Path) -> list[str]:
@@ -233,8 +346,10 @@ def convert(root: Path) -> list[str]:
     old, new = root / OLD_DIR, root / ".iaso"
     seed: dict[str, str] = {}
     notes: list[str] = []
-    if new.exists():   # a merge placed the tracked .iaso files; the old folder keeps the untracked rest
-        seed, notes = _adopt_leftovers(root, old, new)
+    shifted: list[Path] = []
+    merged = new.exists()
+    if merged:   # a merge placed the tracked .iaso files; the old folder keeps the untracked rest
+        seed, notes = _adopt_leftovers(root, old, new, shifted)
     else:
         moved = _git(root, "mv", OLD_DIR, ".iaso")
         if moved.returncode:   # not tracked (or not a repository): a plain rename
@@ -261,7 +376,12 @@ def convert(root: Path) -> list[str]:
         text = p.read_text(encoding="utf-8", errors="replace")
         if rewrite_text(text) != text:
             p.write_text(rewrite_text(text), encoding="utf-8", newline="\n")
-    return [f"iaso: {root} is an old project ({OLD_DIR}/); converted to .iaso/", *notes]
+    if merged:   # the move was file by file: stage it as the rename it is, not deletions beside untracked files
+        _git(root, "add", "-A", "--ignore-errors", "--", OLD_DIR, *map(str, shifted))
+    return [f"iaso: {root} is an old project ({OLD_DIR}/); converted to .iaso/", *notes,
+            *_carry_user_config(),
+            "iaso: if Claude Code lists the old plugin, run /plugin marketplace remove " + OLD
+            + ", then /plugin marketplace add <this repository> and /plugin install iaso@iaso"]
 
 
 def convert_if_old(start: Path) -> bool:

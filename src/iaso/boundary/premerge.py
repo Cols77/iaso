@@ -94,9 +94,12 @@ CAP = 10
 
 
 def _git(root: Path, *args: str, check: bool = False) -> str | None:
+    from iaso import timebox
+
     try:
+        # under a hook's time limit (``timebox.until``) no git call outlasts the time left
         out = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True,
-                             encoding="utf-8", errors="replace", timeout=60)
+                             encoding="utf-8", errors="replace", timeout=timebox.cap(60))
     except (OSError, subprocess.SubprocessError):
         return None
     if out.returncode != 0:
@@ -703,8 +706,8 @@ def _changes_code(root: Path, sha: str) -> bool:
         line and not line.startswith(".iaso/") for line in names.splitlines())
 
 
-def merged_messages(root: Path, base: str, only: Collection[str] | None = None, *,
-                    own_too: bool = False) -> list[tuple[str, str]]:
+def merged_messages(root: Path, base: str, *, own_too: bool = False,
+                    only: Collection[str] | None = None) -> list[tuple[str, str]]:
     """``(commit, message)`` of the commits a merge brings in: those of ``base..HEAD`` not
     on HEAD's first-parent line (what earlier merges brought), and those of a merge in
     progress (``incoming_heads``). A commit made on the branch itself is no delivery
@@ -718,12 +721,11 @@ def merged_messages(root: Path, base: str, only: Collection[str] | None = None, 
         (_git(root, "rev-list", "--first-parent", f"{base}..HEAD") or "").split())
     ranges = [f"{base}..HEAD", *(f"HEAD..{sha}" for sha, _ in incoming_heads(root))]
     out: list[tuple[str, str]] = []
-    for index, rng in enumerate(ranges):
-        pick = only if index == 0 else None   # a merge in progress is never a landing's
+    for n, rng in enumerate(ranges):
         for entry in (_git(root, "log", "--format=%H%x1f%B%x00", rng) or "").split("\0"):
             commit, _sep, message = entry.strip("\n").partition("\x1f")
             if commit and message.strip() and commit not in own and (
-                    pick is None or commit in pick):
+                    n != 0 or only is None or commit in only):
                 out.append((commit, message))
     return out
 
@@ -784,7 +786,8 @@ def _errors(core: Any, base: str = "", findings: Sequence[Any] | None = None) ->
 
 def _deleted_entries(root: Path, base: str) -> list[str]:
     """SR-322: the ``.iaso/log/<kind>/*.json`` entries of a shared kind deleted from
-    ``base`` in the checked-out result whose digest is in no archive segment of the result.
+    ``base`` in the checked-out result whose digest is in no archive segment of the result
+    and whose path the result does not ignore.
     One git call; archives are read only when something was deleted."""
     from iaso import log
 
@@ -795,6 +798,8 @@ def _deleted_entries(root: Path, base: str) -> list[str]:
         parts = path.split("/")
         if len(parts) == 4 and parts[3].endswith(".json") and parts[2] in log.SHARED_KINDS:
             gone.append(path)
+    untracked = log.ignored(root, gone)   # SR-322 EX-5, DEC-597: left git on purpose
+    gone = [p for p in gone if p not in untracked]
     kept: dict[str, set[str]] = {}
     rows = []
     for path in gone:

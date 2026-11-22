@@ -17,7 +17,7 @@ import json
 import os
 import re
 import sys
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from iaso.contracts import LogEntry
@@ -259,19 +259,58 @@ def find_prompt(core: Core, given: str) -> Mapping[str, Any]:
     entry is the LATEST one logged, the prompt the owner just sent, so its time is the one
     the stated set of the reply before it is checked against (``_stated``,
     ``_stated_group``). The prompt log is append-only, so the last line is the latest."""
-    wanted = given.strip().lower().removeprefix("sha256:")
-    if not re.fullmatch(r"[0-9a-f]+", wanted or "x") or len(wanted) < MIN_PREFIX:
-        raise Refused(f"prompt digest '{given}' must be at least {MIN_PREFIX} hex digits")
-    matches: dict[str, Mapping[str, Any]] = {}
-    for entry in _entries(core.paths.prompt_lines()):
-        digest = str(entry.get("digest", ""))
-        if digest.removeprefix("sha256:").startswith(wanted):
-            matches[digest] = entry  # the latest entry of each digest wins
-    if not matches:
-        raise Refused(f"prompt {given} is not in the prompt log (session/prompts.jsonl in the records folder)")
-    if len(matches) > 1:
-        raise Refused(f"prompt digest prefix {given} is ambiguous; give more digits")
-    digest, entry = next(iter(matches.items()))
+    return prompt_lookup(core)(given)
+
+
+def prompt_lookup(core: Core) -> Callable[[str], Mapping[str, Any]]:
+    """Read one prompt snapshot for a pass that resolves multiple digests."""
+    from bisect import bisect_left
+    from functools import cache
+
+    @cache
+    def snapshot():
+        return _prompt_snapshot(core.paths)
+
+    def find(given: str) -> Mapping[str, Any]:
+        wanted = given.strip().lower().removeprefix("sha256:")
+        if not re.fullmatch(r"[0-9a-f]+", wanted or "x") or len(wanted) < MIN_PREFIX:
+            raise Refused(f"prompt digest '{given}' must be at least {MIN_PREFIX} hex digits")
+        latest, keys = snapshot()
+        first = bisect_left(keys, (wanted, ""))
+        if first == len(keys) or not keys[first][0].startswith(wanted):
+            raise Refused(f"prompt {given} is not in the prompt log "
+                          "(session/prompts.jsonl in the records folder)")
+        if first + 1 < len(keys) and keys[first + 1][0].startswith(wanted):
+            raise Refused(f"prompt digest prefix {given} is ambiguous; give more digits")
+        digest = keys[first][1]
+        return _checked_prompt(digest, latest[digest])
+
+    return find
+
+
+_SNAPSHOT: dict[Any, Any] = {}
+
+
+def _prompt_snapshot(paths: Any) -> tuple[dict[str, Mapping[str, Any]], list[tuple[str, str]]]:
+    """The latest entry by digest and the sorted digests, parsed again only when a prompt log
+    changed (report-e8bbe3f7: each lookup parsed the whole 4.5 MB log, 68 times per judge job)."""
+    key = []
+    for log in paths.prompt_logs:
+        try:
+            st = log.stat()
+            key.append((str(log), st.st_mtime_ns, st.st_size))
+        except OSError:
+            key.append((str(log), None, None))
+    # the logs are append-only: an append moves the size, so the key moves
+    if _SNAPSHOT.get("key") != key:
+        latest = {str(entry.get("digest", "")): entry for entry in _entries(paths.prompt_lines())}
+        keys = sorted((digest.removeprefix("sha256:"), digest) for digest in latest)
+        _SNAPSHOT.clear()
+        _SNAPSHOT.update(key=key, value=(latest, keys))
+    return _SNAPSHOT["value"]
+
+
+def _checked_prompt(digest: str, entry: Mapping[str, Any]) -> Mapping[str, Any]:
     if not is_owner_entry(entry):
         raise Refused(f"prompt {digest[:19]} is not the owner's words (origin: "
                       f"{entry.get('origin') or 'peer'})")

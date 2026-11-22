@@ -90,6 +90,18 @@ def test_host_timeouts_sit_above_the_hard_limit_and_grace() -> None:
     assert all(v < hookio.HARD_LIMIT_S * 1000 for v in budgets.values())
 
 
+def test_codex_hook_timeouts_sit_above_the_hard_limit_and_grace(tmp_path: Path) -> None:
+    """EX-5 for Codex: the timeouts iaso hosts install codex writes exceed the same sum."""
+    from iaso.hosts.claude_code.stop import STOP_GRACE_S
+    from iaso.hosts.codex import install as codex
+
+    data = codex._hooks_data(tmp_path / "hooks.json", ["uv", "run", "iaso"])
+    timeouts = [h["timeout"] for groups in data["hooks"].values() for g in groups
+                for h in g["hooks"]]
+    assert len(timeouts) == 3
+    assert min(timeouts) > hookio.HARD_LIMIT_S + STOP_GRACE_S
+
+
 def _host_limit() -> float:
     """The longest hard limit the host allows: its shortest hook timeout less the stop grace."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
@@ -122,3 +134,28 @@ def test_a_requested_limit_within_host_timeouts_applies(repo: Path) -> None:
 def test_the_most_the_host_allows_is_below_five_minutes() -> None:
     """EX-7: five minutes is more than the host allows, so such a request is clamped."""
     assert 90.0 < _host_limit() < 300
+
+
+def test_hard_limit_asked_above_host_ceiling_is_clamped(repo: Path) -> None:
+    """EX-7: five minutes asked, the watchdog is armed at the most the host allows, and the
+    agent is given the line to tell the owner."""
+    assert hookio.HOST_LIMIT_S == _host_limit()
+    assert hookio.hard_limit_note(repo) is None
+    (repo / ".iaso" / "config.yaml").write_text("hooks:\n  hard_limit_s: 300\n",
+                                                 encoding="utf-8")
+    assert hookio.hard_limit_s(repo) == _host_limit() == 119.0
+    note = hookio.hard_limit_note(repo)
+    assert note and "300 s" in note and "119 s" in note
+    assert "the host would cut a longer hook first" in note
+
+
+def test_a_clamped_limit_is_told_at_session_start(repo: Path, hook_input) -> None:
+    """EX-7: the session-start hook says the clamp, so the agent tells the owner."""
+    from iaso.hosts.claude_code import session_start
+
+    (repo / ".iaso" / "config.yaml").write_text("hooks:\n  hard_limit_s: 300\n",
+                                                 encoding="utf-8")
+    out = io.StringIO()
+    payload = hook_input("SessionStart", source="startup")
+    assert session_start.main(stdin=io.StringIO(payload), stdout=out, root=repo) == 0
+    assert "the host would cut a longer hook first" in out.getvalue()

@@ -98,7 +98,9 @@ def _requests(core: Any) -> list[dict[str, str]]:
 
 
 def _answer_entries(core: Any) -> list[Any]:
-    return [e for e in core.events() if e.kind == "question-answer"
+    from iaso import words
+
+    return [e for e in words.events_of(core, ("question-answer",)) if e.kind == "question-answer"
             and e.payload.get("via") == "question-tool" and not e.payload.get("study")]
 
 
@@ -177,7 +179,10 @@ def _close_questions(core: Any, session: str, verdicts: Any,
             core.log_append_many("events", [("answer-bound", {
                 "session": session, "by": "tidy", "quote": quote,
                 **({"answer": answer} if answer else {"record": record}),
+                # the principle: the closing reaches every copy of the question, whichever
+                # session or checkout filed it (``judge._closures``)
                 "asked": {"job": asked.get("job"), "key": key, "keys": [key],
+                          "principle": asked.get("principle") or "",
                           "records": list(asked.get("records") or ())}})])
             worker.say(core.root, session, QUESTION_CLOSED.format(
                 question=str(asked.get("question") or "").split("\n")[0][:120], quote=quote[:160]))
@@ -192,8 +197,11 @@ def _settle(core: Any, session: str, settlements: Any, confirmed: Mapping[str, s
     Logged as ``question-withdrawn`` (reason ``settled``) with what ``iaso question reopen``
     puts back."""
     from iaso import links
+    from iaso.mergedriver.driver import git_operation
     from iaso.understand import judge, worker
 
+    if git_operation(Path(core.root)) is not None:
+        return      # report-8f8dd5df: no repin mid-merge; the questions wait for the next tidy
     waiting = {str(q.get("key")): q for q in judge.open_anywhere(core)}
     for item in settlements:
         key, decision = str(item.get("question")), str(item.get("decision"))
@@ -255,7 +263,10 @@ def undo_settlement(core: Any, key: str) -> bool:
     from iaso import links
     from iaso.understand import judge
 
-    mine = [e for e in core.events() if e.kind in ("question-withdrawn", "answer-unbound")
+    from iaso import words
+
+    mine = [e for e in words.events_of(core, ("question-withdrawn", "answer-unbound"))
+            if e.kind in ("question-withdrawn", "answer-unbound")
             and e.payload.get("key") == key]
     if (not mine or mine[-1].kind != "question-withdrawn"
             or mine[-1].payload.get("reason") != "settled"):

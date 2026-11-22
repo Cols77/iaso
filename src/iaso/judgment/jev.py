@@ -240,6 +240,7 @@ class JevClient:
         import urllib.error  # imported here: the hooks only look for the credential, and
         import urllib.request  # the network modules cost import time
 
+        from iaso import timebox
         from iaso.normalize import utc_now
 
         body = json.dumps({"state": request.state, "model": request.model,
@@ -250,7 +251,7 @@ class JevClient:
             "Accept": "application/json", "User-Agent": f"iaso/{__version__}"})
         self.last_error = None
         try:
-            with urllib.request.urlopen(http, timeout=self.timeout_s) as response:  # noqa: S310
+            with urllib.request.urlopen(http, timeout=timebox.cap(self.timeout_s)) as response:  # noqa: S310
                 raw = response.read()
         except urllib.error.HTTPError as exc:
             self.last_error = f"HTTP {exc.code}"

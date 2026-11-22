@@ -17,7 +17,7 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -318,14 +318,16 @@ class Row(NamedTuple):
 
 
 def stale_rows(core: Core, records: Iterable[str] | None = None,
-               only: Collection[str] | None = None) -> list[Row]:
+               only: Collection[str] | None = None, *,
+               check: Callable[[], None] | None = None) -> list[Row]:
     """Every link (of ``records``, else of all; ``only``: of these link ids) that is stale
     now (an end moved), with its pinned and current hashes."""
     from iaso import links
 
     out = []
     chosen = None if records is None else list(records)
-    states = core.link_states(chosen) if only is None else links.link_states(core, chosen, only)
+    states = (core.link_states(chosen) if only is None and check is None
+              else links.link_states(core, chosen, only, check=check))
     for state in states:
         if state.state != "stale" or state.current is None or state.link.pin is None:
             continue
@@ -389,10 +391,12 @@ def new_rows(root: Path, base: str, rows: Sequence[Row]) -> list[Row]:
     return list(rows) if old is None else [r for r in rows if r.link not in old]
 
 
-def write_baseline(core: Core, session: str, turn_id: str) -> None:
+def write_baseline(core: Core, session: str, turn_id: str, *,
+                   check: Callable[[], None] | None = None) -> None:
     """The links stale at the turn start (``stale_baseline.json``): their ids and pins, and
     the hashes they had then. Written by the prompt hook; the stop hook compares against it."""
-    links = {r.link: {"pin": list(r.pin), "now": list(r.now)} for r in stale_rows(core)}
+    links = {r.link: {"pin": list(r.pin), "now": list(r.now)}
+             for r in stale_rows(core, check=check)}
     _write_atomic(session_path(core.root, session) / "stale_baseline.json",
                   json.dumps({"turn": turn_id, "links": links}))
 
@@ -403,13 +407,14 @@ class TurnState(NamedTuple):
     before: list[Row]    # stale before the turn and not moved by it
 
 
-def turn_state(core: Core, session: str, turn_id: str | None) -> TurnState:
+def turn_state(core: Core, session: str, turn_id: str | None, *,
+               check: Callable[[], None] | None = None) -> TurnState:
     data = _read_json(session_path(core.root, session) / "stale_baseline.json")
     if not isinstance(data, dict) or not turn_id or data.get("turn") != turn_id:
         return TurnState(False, [], [])
     links = data.get("links") if isinstance(data.get("links"), dict) else {}
     new, before = [], []
-    for row in stale_rows(core):
+    for row in stale_rows(core, check=check):
         if row.now[1] == row.pin[1]:
             continue  # only the requirement moved: the agent rewording it is its resolution
         old = links.get(row.link)
@@ -543,7 +548,11 @@ def ask_owner(core: Core, session: str, *, link: str, record: str, topic: str, i
         return False
     found = core.index().get(record)
     text = f"{topic}: {issue}"
-    described = [*consequences, *[""] * len(options)][:len(options)]
+    # issue #5: a question without each option's consequence and the recommendation's reason is
+    # refused by the question tool's check (SR-267 EX-5), so the owner would never see it
+    described = [str(c).strip() or f"Goes this way: {o}; the other options are left undone."
+                 for c, o in zip([*consequences, *[""] * len(options)], options)]
+    why = why.strip() or "the model that read the change put it first"
     judge.add_question(core, session, {
         "key": judge.question_key(text), "job": _job(link),
         "records": [{"id": found.id, "hash": found.hash}] if found is not None else [],
@@ -582,8 +591,10 @@ def sessions(root: Path | str) -> list[str]:
 
 
 # Where a shell command learns its session: iaso's own variable, then the id Claude Code
-# gives every command it runs (the same id its hooks receive as ``session_id``).
-SESSION_ENV = ("IASO_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID")
+# gives every command it runs (the same id its hooks receive as ``session_id``), then
+# Codex's thread id (its hooks receive it as ``session_id`` too).
+SESSION_ENV = ("IASO_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID",
+               "CODEX_THREAD_ID")
 _NOT_A_TURN = frozenset({"default", "cli"})
 _SESSION_CHARS = re.compile(r"[^A-Za-z0-9_-]+")
 
@@ -635,28 +646,43 @@ def turn_number(root: Path | str, session: str) -> int:
 
 
 def settle_drift(core: Core, session: str, rows: Sequence[Row],
-                 waiting: set[str] | None = None) -> list[str]:
+                 waiting: set[str] | None = None, *,
+                 budget_s: float | None = None) -> list[str]:
     """SR-175, DEC-061: check the requirement of each stale link is still covered before any
     card: its tests run, a model judges the meaning kept, and the link is repinned with a
     logged note (a wording-only change is recorded as an unconfirmed edit). A card is filed
     only when the model says the requirement should change fundamentally; a failure, an
     unreachable model or a change to send back stays unresolved (SR-174: with one line saying
-    the check waits, returned; ``waiting`` collects the records it waits on). Never fails
-    the stop."""
+    the check waits, returned; ``waiting`` collects the records it waits on). ``budget_s``
+    (SR-310): the time the caller has left; the test runs and judge calls stay within it and a
+    record not reached in time waits the same way, so the check never runs the hook into the
+    watchdog. Never fails the stop."""
+    import time
+
     from iaso import debug
     from iaso.judgment import waiting_line
-    from iaso.links import NO_MODEL, repin_after_tests
+    from iaso.links import NO_MODEL, OUT_OF_TIME, repin_after_tests
 
     said: list[str] = []
+    end = None if budget_s is None else time.monotonic() + max(float(budget_s), 0.0)
     for record in sorted({r.record for r in rows}):
+        left = None if end is None else end - time.monotonic()
+        if left is not None and left <= 0:   # no repin starts once the time is gone
+            if waiting is not None:
+                waiting.add(record)
+            line = waiting_line(core.root, "the stale check", OUT_OF_TIME)
+            if line and line not in said:
+                said.append(line)
+            continue
         try:
-            step = repin_after_tests(core, record, session=session, auto=True)
+            step = repin_after_tests(core, record, session=session, auto=True, budget_s=left)
         except Exception:  # noqa: BLE001 - an advisory lane never fails the stop
             continue
         cause = step.unreachable
         for link, why in step.refused:  # SR-325 EX-2; no model holds instead (SR-220 EX-5)
             # a change put to the owner (SR-300 EX-3) is handled, not a iaso failure
-            if not why.startswith(NO_MODEL) and link not in getattr(step, "asked", ()):
+            if (not why.startswith(NO_MODEL) and why != OUT_OF_TIME
+                    and link not in getattr(step, "asked", ())):
                 debug.open_case(core.root, id=link, kind="stale-refused", target=link,
                                 detail=why)
         if cause and waiting is not None:

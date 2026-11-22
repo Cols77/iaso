@@ -167,9 +167,10 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
     confirms only whole; callers holding a Core use ``checked``/``remaining``."""
     from iaso.capture.autoapprove import recheck
     from iaso.understand.premise import ANSWER_VIA
-    from iaso.understand.recheck_model import cited_answers_problem
+    from iaso.understand.recheck_model import cited_answers_problem, resolved_answers
 
     answers: dict[str, Mapping[str, Any]] = {}   # the owner's question-tool answers so far
+    bound: dict[str, Mapping[str, Any]] = {}     # SR-362: answer digest -> its bound 'asked'
     prompts: set[str] = set()
     said: dict[str, str] = {}   # DEC-116: the owner's text split out of shared entries
     calibrations: dict[str, LogEntry] = {}
@@ -177,6 +178,20 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
     approved: set[str] = set()  # records with an owner, relayed or imported approval
     confirmed: set[tuple[str, str]] = set()   # (id, hash) of every approval accepted so far
     out: list[tuple[LogEntry, str | None]] = []
+    from functools import cache
+
+    @cache
+    def lookup():
+        from iaso.approvals import prompt_lookup
+
+        return prompt_lookup(core)
+
+    @cache
+    def message_sessions(record_id: str) -> set[str]:
+        from iaso.understand.premise import _message_sessions
+
+        return _message_sessions(core, core.index()[record_id], lookup())
+
     for entry in entries:
         if entry.kind == "prompt":
             digest = entry.payload.get("digest")
@@ -195,14 +210,26 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
         elif entry.kind in ANSWER_VIA:
             if ANSWER_VIA[entry.kind] == entry.payload.get("via"):
                 answers[entry.digest] = entry.payload   # a pre-intent: the worker's only
+        elif entry.kind == "answer-bound":
+            target, asked = str(entry.payload.get("answer")), entry.payload.get("asked")
+            if isinstance(asked, Mapping) and target in answers:
+                earlier = bound.get(target, {}).get("records") or ()   # one answer may be
+                bound[target] = {**asked, "records": [                 # bound more than once
+                    *earlier, *(asked.get("records") or ())]}
         elif entry.kind in ("approval", "revocation"):
             problem = entry_problem(entry, prompts, affirmations, core)
             by = entry.payload.get("by")
+            cited: Mapping[str, Mapping[str, Any]] = answers
+            if problem is None and by in ("auto-jev", "auto-model") \
+                    and entry.kind == "approval":
+                # an answer with no 'asked' of its own counts as the judge's premise counts it
+                cited = resolved_answers(entry.payload, answers, bound, core,
+                                         message_sessions=message_sessions)
             if problem is None and by == "auto-jev":
                 problem = recheck(entry, config, calibrations, prompts, approved, escalated,
-                                  answers)
+                                  cited)
             if problem is None and by == "auto-model" and entry.kind == "approval":
-                problem = cited_answers_problem(entry.payload, answers, "auto-model",
+                problem = cited_answers_problem(entry.payload, cited, "auto-model",
                                                 confirmed)
             if problem is None and by in ("auto-jev", "auto-model"):
                 problem = _split_set(entry.payload, escalated)
@@ -264,15 +291,29 @@ def escalated_of(core: Core) -> dict[str, frozenset[str]]:
     return out
 
 
+# Every kind ``checked_entries`` reads (the re-check inputs, then approvals and revocations),
+# and ``renumber`` for ``carry_renumbers``: a reader holding a Core loads these kinds only, so
+# a long-lived worker stays small as the log grows (report-30e224a3).
+CONFIRM_KINDS = ("prompt", "owner-words", "config", "calibration", "question-answer",
+                 "answer-bound", "pre-intent", "approval", "revocation", "renumber")
+
+
+def confirm_events(core: Any) -> Sequence[LogEntry]:
+    """``core``'s events of ``CONFIRM_KINDS``, in log order."""
+    from iaso import words
+
+    return words.events_of(core, CONFIRM_KINDS)
+
+
 def checked(core: Core) -> list[tuple[LogEntry, str | None]]:
     """``checked_entries`` of ``core``'s event log with every re-check input (the one entry
     point for callers holding a Core)."""
-    return checked_entries(core.events(), core.config.approve.affirmations, escalated_of(core),
-                           core)
+    return checked_entries(confirm_events(core), core.config.approve.affirmations,
+                           escalated_of(core), core)
 
 
 def remaining(core: Core) -> dict[str, list[tuple[str, str, LogEntry]]]:
-    standing = remaining_entries(core.events(), core.config.approve.affirmations,
+    standing = remaining_entries(confirm_events(core), core.config.approve.affirmations,
                                  escalated_of(core), core)
     return carry_renumbers(core, standing)[0]
 
@@ -283,7 +324,7 @@ def carry_renumbers(core: Core, standing: dict[str, list[tuple[str, str, LogEntr
     (sp6 5.4, R17), and ``{new id: old id}`` for the records confirmed only that way. The
     one choke point every confirmation reader goes through (``statuses``, ``remaining``);
     nothing is imported when the log holds no ``renumber`` entry."""
-    if not any(e.kind == "renumber" for e in core.events()):
+    if not any(e.kind == "renumber" for e in confirm_events(core)):
         return standing, {}
     from iaso.ids.aliases import carry, revocations_of
 
@@ -299,7 +340,7 @@ def pinned_through_renumbers(core: Core, pairs: Iterable[tuple[LogEntry, str | N
     states (``merge.approved_ends``, ``boundary.report._set_confirmed``); nothing is
     imported when the log holds no ``renumber`` entry."""
     carried: Mapping[tuple[str, str, str], tuple[str, str]] = {}
-    if any(e.kind == "renumber" for e in core.events()):
+    if any(e.kind == "renumber" for e in confirm_events(core)):
         from iaso.ids.aliases import carried_items
 
         carried = carried_items(core)
@@ -410,12 +451,16 @@ def judge_auto(payload: Mapping[str, Any]) -> Mapping[str, Any] | None:
 def statuses(core: Core, ids: Iterable[str] | None = None) -> dict[str, RecordStatus]:
     index = core.index()
     selected = list(index) if ids is None else [i for i in ids if i in index]
+    events = confirm_events(core)
     standing, carried = carry_renumbers(
-        core, remaining_entries(core.events(), core.config.approve.affirmations,
+        core, remaining_entries(events, core.config.approve.affirmations,
                                 escalated_of(core), core))
     approvals = {r: [(h, by) for h, by, _ in items] for r, items in standing.items()}
-    pins = approved_test_pins(core.events(), core.config.approve.affirmations, index, core)
-    states = core.link_states(selected)
+    pins = approved_test_pins(events, core.config.approve.affirmations, index, core)
+    from iaso.hashing import stat_cached
+
+    with stat_cached(core.root):
+        states = core.link_states(selected)
     by_record: dict[str, list] = {}
     for state in states:
         by_record.setdefault(state.link.source, []).append(state)

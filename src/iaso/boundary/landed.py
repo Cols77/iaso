@@ -1,18 +1,8 @@
-"""What a landing's own merge check already covered, left out of the push (report-ba903806).
+"""Reuse local landing checks when pushing the default branch (report-ba903806).
 
-The pre-push hook judges a push as one merge of ``base..HEAD`` (SR-260). Each landing into the
-default branch inside that range already passed the quick check that let git record it: the
-pre-merge-commit (or prepare-commit-msg) hook for a merge commit, the post-merge hook for a
-fast-forward, which it undoes when the check holds. The landing job (SR-296) then writes
-``.iaso/cache/landed/<head>.json`` (``landing.land``: ``before`` and ``head``) and commits
-its tidy, whose subject names the head (``landing.tidy_subject``). ``landed`` reads this
-checkout's markers: on the first-parent line of ``base..HEAD``, the commits of each landing's
-``before..head`` and the landing job's own tidy commit right after it are covered. The push
-judges the rest (``Coverage.unchecked``: the other first-parent commits, with what an unchecked
-merge brought) and the working tree (``changes``), not the covered landings' proofs, questions
-or log changes again. A landing recorded with ``--no-verify`` has a marker too: the owner's
-call, like a push with it. A push from a checkout that landed nothing has no markers and judges
-the whole range, as before."""
+The landing job records the checked range and names its tidy commit. Other commits and
+working-tree changes stay in the push check. Old markers cover only their own commit.
+"""
 
 from __future__ import annotations
 
@@ -21,8 +11,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"   # git's empty tree: a root's parent
-
+from iaso.paths import state_dir
 
 @dataclass(frozen=True)
 class Coverage:
@@ -45,12 +34,15 @@ def _git(root: Path, *args: str) -> str | None:
 def markers(root: Path) -> dict[str, dict]:
     """This checkout's landing markers, by the landed head."""
     out: dict[str, dict] = {}
-    for path in sorted((Path(root) / ".iaso" / "cache" / "landed").glob("*.json")):
+    for path in (state_dir(root) / "cache" / "landed").glob("*.json"):
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        out[path.stem] = data if isinstance(data, dict) else {}
+        if (isinstance(data, dict)
+                and str(data.get("line", "")).startswith(f"iaso: landing {path.stem[:12]}:")
+                and data.get("head", path.stem) == path.stem):
+            out[path.stem] = data
     return out
 
 
@@ -64,7 +56,8 @@ def landed(root: Path, base: str) -> Coverage:
                  or "").splitlines():
         sha, *parents = line.split()
         rows.append((sha, parents))
-    if not rows:
+    resolved_base = (_git(root, "rev-parse", "--verify", f"{base}^{{commit}}") or "").strip()
+    if not rows or rows[-1][1][:1] != [resolved_base]:
         return Coverage(base=base)
     subjects: dict[str, str] = {}
     for line in (_git(root, "log", "--first-parent", "--format=%H%x1f%s", f"{base}..HEAD")
@@ -72,23 +65,38 @@ def landed(root: Path, base: str) -> Coverage:
         sha, _sep, subject = line.partition("\x1f")
         subjects[sha] = subject
     marks = markers(root)
+    positions = {sha: i for i, (sha, _) in enumerate(rows)}
+    positions[resolved_base] = len(rows)
     covered: set[str] = set()
-    for i, (sha, parents) in enumerate(rows):
+    tidy_head = ""
+    for i in reversed(range(len(rows))):
+        sha, parents = rows[i]
         mark = marks.get(sha)
-        if mark is not None:   # a landed head: its before..head on the first-parent line
-            before = str(mark.get("before") or (parents[0] if parents else ""))
-            j = i
-            while j < len(rows) and rows[j][0] != before:
-                covered.add(rows[j][0])
-                j += 1
-        elif parents and parents[0] in marks and subjects.get(sha) == tidy_subject(parents[0]):
-            covered.add(sha)   # the landing job's own tidy commit (SR-296)
+        if mark is not None:
+            before = mark.get("before")
+            if before is None:
+                until = i + 1
+            elif isinstance(before, str):
+                until = positions.get(before, -1)
+            else:
+                until = -1
+            if until > i:
+                covered.update(row[0] for row in rows[i:until])
+                tidy_head = sha
+                continue
+        if tidy_head and len(parents) == 1 and subjects.get(sha) == tidy_subject(tidy_head):
+            covered.add(sha)
+        else:
+            tidy_head = ""
     judged: set[str] = set()
     for sha, parents in rows:
         if sha in covered:
             continue
         if len(parents) > 1:   # an unchecked merge: itself and what it brought
-            judged.update((_git(root, "rev-list", f"{parents[0]}..{sha}") or "").split())
+            brought = _git(root, "rev-list", f"{parents[0]}..{sha}")
+            if brought is None:
+                return Coverage(base=base)
+            judged.update(brought.split())
         else:
             judged.add(sha)
     return Coverage(base=base, covered=tuple(s for s, _ in rows if s in covered),
@@ -105,17 +113,21 @@ def changes(root: Path, coverage: Coverage) -> tuple[list[str], list[tuple[str, 
     first-parent commit changed (a merge: against its first parent), the working tree's own
     changes and its untracked files; ``(sha, message)`` of every judged commit."""
     root = Path(root)
+    from iaso.merge import GitError
+
+    def git(*args: str) -> str:
+        result = _git(root, *args)
+        if result is None:
+            raise GitError(f"git {' '.join(args)} failed")
+        return result
+
     paths: set[str] = set()
     for sha in coverage.unchecked:
-        out = _git(root, "diff", "--relative", "--name-only", "-z", f"{sha}^1", sha)
-        if out is None:   # a root commit
-            out = _git(root, "diff", "--relative", "--name-only", "-z", EMPTY_TREE, sha)
-        paths |= _paths(out)
-    paths |= _paths(_git(root, "diff", "--relative", "--name-only", "-z", "HEAD"))
-    paths |= _paths(_git(root, "ls-files", "--others", "--exclude-standard", "-z"))
+        paths |= _paths(git("diff", "--relative", "--name-only", "-z", f"{sha}^1", sha))
+    paths |= _paths(git("diff", "--relative", "--name-only", "-z", "HEAD"))
+    paths |= _paths(git("ls-files", "--others", "--exclude-standard", "-z"))
     messages: list[tuple[str, str]] = []
-    for chunk in (_git(root, "log", "--format=%H%x1f%B%x00", f"{coverage.base}..HEAD")
-                  or "").split("\0"):
+    for chunk in git("log", "--format=%H%x1f%B%x00", f"{coverage.base}..HEAD").split("\0"):
         sha, _sep, message = chunk.strip("\n").partition("\x1f")
         if sha in coverage.judged and message.strip():
             messages.append((sha, message))

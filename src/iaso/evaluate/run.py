@@ -84,9 +84,21 @@ def scratch_repo(parent: Path, host: Path | None = None) -> Path:
     _git(root, "commit", "-q", "--allow-empty", "-m", "initial")
     init_repo(root)
     _name_the_judge(root, host)
+    _test_with_the_hosts_python(root, host)
     install.install(root)
     _hear_stand_in(root)
     return root
+
+
+def _test_with_the_hosts_python(scratch: Path, host: Path | None) -> None:
+    """report-e1a601a7: the scratch repository has no .venv, so its tests would run in the
+    interpreter iaso runs in, which may have no pytest; they run in the host project's."""
+    from iaso.capture.configfile import update_section
+    from iaso.config import load_config
+    from iaso.verify.envid import test_interpreter
+
+    python = test_interpreter(host, load_config(host).verify.python) if host else sys.executable
+    update_section(scratch, "verify", {"python": python})
 
 
 def _hear_stand_in(root: Path) -> None:
@@ -178,9 +190,24 @@ def _claude_call(binary: str, scratch: Path, message: str, *, model: str, sessio
             "error": text[:300] if data.get("is_error") and not maxed else ""}
 
 
+KEEP_RUNS = 2     # run folders kept per series (task and model, or proof): the new one and one before
+
+
+def _prune_runs(parent: Path, name: str) -> None:
+    """report-d5a411ff: a new run folder replaces the older ones of its series (the name after
+    the 16-character timestamp), keeping the newest ``KEEP_RUNS - 1``. shortcut: a record's
+    ``where`` is not read, so a cited run older than that goes (its verdict is in the proof log)."""
+    series = name[16:]
+    old = sorted(d for d in parent.iterdir() if d.is_dir() and d.name[16:] == series)
+    for d in old[:max(0, len(old) - (KEEP_RUNS - 1))]:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def _new_run_dir(parent: Path, name: str) -> Path:
-    """A fresh run folder: two runs of one task and model in the same second get -2, -3, ..."""
+    """A fresh run folder: two runs of one task and model in the same second get -2, -3, ...
+    The older folders of the same series are removed first."""
     parent.mkdir(parents=True, exist_ok=True)
+    _prune_runs(parent, name)
     for n in range(1, 10_000):
         run_dir = parent / (name if n == 1 else f"{name}-{n}")
         try:
@@ -194,9 +221,11 @@ def _new_run_dir(parent: Path, name: str) -> Path:
 def run_task(root: Path, task: Any, *, model: str, owner: Any, runs_dir: Path | None = None,
              claude=claude_turn, now=time.monotonic, binary: str | None = None,
              limits: dict[str, int | None] | None = None) -> RunResult:
-    binary = binary or claude_command()
+    from iaso.hosts.claude_code import claude_binary, claude_missing
+
+    binary = binary or claude_binary()
     if binary is None:   # raised before any folder is made (SR-344 EX-3)
-        raise RuntimeError("the claude command was not found on this machine")
+        raise RuntimeError(claude_missing())
     home = Path(tempfile.mkdtemp(prefix="iaso-eval-"))
     try:   # the run folder keeps what is needed; the scratch repository never outlives the run
         return _run_task(root, task, home, model=model, owner=owner, runs_dir=runs_dir,
@@ -251,7 +280,7 @@ def _run_task(root: Path, task: Any, home: Path, *, model: str, owner: Any,
         if state["out_of_time"]:
             break
     issues = issues_mod.collect(scratch, run_dir, root, run_dir.name, task.name, model)
-    shutil.copytree(state_dir(scratch), run_dir / "iaso", dirs_exist_ok=True)
+    shutil.copytree(state_dir(scratch), run_dir / ".iaso", dirs_exist_ok=True)
     (run_dir / "transcript.jsonl").write_text(
         "".join(json.dumps(asdict(t), ensure_ascii=False) + "\n" for t in transcript),
         encoding="utf-8")

@@ -455,10 +455,17 @@ def _done(root: Path | str, ids: list[str]) -> int:
     return 1 if held else 0
 
 
-def _prune(root: Path | str) -> int:
-    """SR-401: ``iaso debug prune`` removes every idle debug work copy now; branches stay."""
+def _prune(root: Path | str, slim: bool = False) -> int:
+    """SR-401: ``iaso debug prune`` removes every idle debug work copy now; branches stay.
+    SR-400: with ``--slim`` it instead strips the log and cache from the older copies."""
     from iaso.boundary import landing
 
+    if slim:
+        done, skipped = landing.slim_copies(Path(root))
+        for line in skipped:
+            print(f"iaso: debug: {line}")
+        print(f"iaso: debug: slimmed {len(done)} work copies ({sum(m for _, m in done)} MB freed)")
+        return 0
     removed, kept = landing.remove_idle(Path(root))
     for line in kept:
         print(f"iaso: debug: {line}")
@@ -472,7 +479,7 @@ def _fix(core: Any, ids: list[str], proof_evaluator: bool = False) -> int:
     from iaso import selfdebug
 
     if (why := selfdebug.applies(core)) is not None:
-        print(f"iaso: debug fix: {why}")
+        print(f"iaso: debug fix: {why}: no fix runs here; {selfdebug.route(core)}")
         return 1
     todo = [c for c in open_cases(core.root) if not ids or c["id"] in ids]
     outcomes = [(c["id"], selfdebug.fix(core, c)) for c in todo]
@@ -583,6 +590,9 @@ def run(command: str, argv: list[str]) -> int:
     parser.add_argument("selector", nargs="*", help="record IDs or link ids; default: all")
     parser.add_argument("--dry-run", action="store_true",
                         help="ask the models only: no tests, no repin, no owner question")
+    parser.add_argument("--slim", action="store_true",
+                        help="iaso debug prune --slim: strip the log and cache from older "
+                             "work copies")
     parser.add_argument("--proof-evaluator", action="store_true",
                         help="iaso debug fix: the owner picked the independent evaluator for "
                              "this run's fixes at launch")
@@ -591,7 +601,7 @@ def run(command: str, argv: list[str]) -> int:
     if args.selector[:1] == ["done"]:
         return _done(core.root, args.selector[1:])
     if args.selector[:1] == ["prune"]:
-        return _prune(core.root)
+        return _prune(core.root, args.slim)
     if args.selector[:1] == ["fix"]:
         return _fix(core, args.selector[1:], args.proof_evaluator)
     if args.selector[:1] == ["report"]:
@@ -599,13 +609,24 @@ def run(command: str, argv: list[str]) -> int:
         if not words:
             print("usage: iaso debug report <what is wrong, in words>", file=sys.stderr)
             return 2
-        from iaso import stale
+        from iaso import selfdebug, stale
 
         case_id = flag(core.root, words)   # SR-357: a known issue's symptom is that issue
         said = [text for key, text in lines(core.root, stale.current_session(core.root))
                 if key.split(":")[1] == case_id]
-        print("\n".join(said) or f"iaso: debug: case {case_id} opened; the fix runs in the "
-              "background")
+        if said:
+            print("\n".join(said))
+        elif (why := selfdebug.applies(core)) is None:
+            print(f"iaso: debug: case {case_id} opened; the fix runs in the background")
+        else:   # issue #4: no fix can run here, so the case ends with its report at once
+            row = next((c for c in all_cases(core.root) if c["id"] == case_id), None)
+            if row and not row.get("report"):
+                selfdebug.report_elsewhere(core, row)
+            issue = next((c.get("issue") for c in all_cases(core.root)
+                          if c["id"] == case_id), None)
+            print(f"iaso: debug: case {case_id} opened; no fix runs here ({why}): "
+                  + (f"its defect report is filed as {issue}" if issue
+                     else selfdebug.route(core)))
         return 0
     found = _pass(core, args.selector, args.dry_run)
     if not args.selector:

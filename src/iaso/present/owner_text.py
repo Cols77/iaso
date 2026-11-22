@@ -132,7 +132,8 @@ PREMERGE_FAILING_HEADER = ("acceptance tests this merge can affect have no passi
 PREMERGE_VERIFY_UNAVAILABLE = ("  the test evidence could not be read ({error}); it holds the "
                                "merge: green needs test evidence")
 PREMERGE_FULL_PENDING = ("  the full test suite is pending ({reasons}); it holds the merge until "
-                         "a full run passes or you waive it for this change")
+                         "a full run passes or you waive it for this change (the agent asks "
+                         "you once with the question tool; your answer is the waiver)")
 PREMERGE_REGRESSION = "  {test} passed before and now fails (it holds the merge)"
 PREMERGE_CLAIMS_UNREADABLE_HEADER = ("the claims check could not read everything (listed; this "
                                      "does not hold the merge):")
@@ -222,6 +223,9 @@ OVERLAP = 'iaso: {id} "{title}" is also being changed on branch {branch}'
 OVERLAP_WORKTREE = " (worktree {worktree})"
 OVERLAP_CLAIMED = ' (intent in flight there: "{summary}")'
 MORE_OVERLAPS = "iaso: +{n} more also being changed elsewhere (/iaso status)"
+# one line per record however many branches change it (each old self-fix branch carries it)
+OVERLAP_MANY = 'iaso: {id} "{title}" is also being changed on {n} branches: {branches}'
+OVERLAP_MORE_BRANCHES = " and {n} more (/iaso status)"
 OVERLAP_CARD = "{n} also changed on {labels}"
 OVERLAP_CARD_ASCII = "overlap {n} ({labels})"
 # R17: a change that already landed on the default branch after this branch started from
@@ -308,6 +312,9 @@ AWAITS_NOTHING = "awaits you: nothing"
 TYPED_CONFIRMED = "Confirmed: {titles}"
 TYPED_SETTLE_GONE = "That switch no longer exists; nothing changed. Records are confirmed by you, or by the judge reading your words when automatic confirmation is on."
 AUTO_APPROVE_SWITCHED = "Automatic confirmation is now {state}."
+EVALUATOR_SWITCHED = {
+    "always": "The independent evaluator now checks every proof; you are no longer asked to pick it.",
+    "ask": "The evaluator is offered at each proof question again."}
 AUTO_APPROVE_NOT_YET = "Automatic confirmation is switched on, but not in effect yet: {reason}."
 BACKLOG_DONE = "{judged} records judged, {questions} questions waiting for you"
 

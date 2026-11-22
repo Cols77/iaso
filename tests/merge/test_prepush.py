@@ -94,7 +94,8 @@ def _landing(repo: Path, branch: str, build, message: str, *, ff: bool = False) 
     """``build(repo)`` on ``branch``, merged into main (a merge commit, or a fast-forward), then
     the landing job as the post-merge hook starts it: its marker, its tidy commit."""
     from boundary.test_landing import head
-    from core.test_log_compaction import put
+
+    from iaso.api import open_core
     from iaso.boundary import landing
 
     before = head(repo)
@@ -104,7 +105,8 @@ def _landing(repo: Path, branch: str, build, message: str, *, ff: bool = False) 
     git(repo, "checkout", "-q", "main")
     git(repo, "merge", "-q", "--no-verify", *(["--ff-only"] if ff else ["--no-ff", "-m", "m"]),
         branch)
-    put(repo, "waiver", {"landing": branch})   # a shared entry main has not committed yet
+    # a shared entry the landing's own process writes: its tidy commit takes it (SR-329)
+    open_core(repo).log_append("events", "waiver", {"landing": branch})
     landing.land(repo, head(repo), before)
 
 

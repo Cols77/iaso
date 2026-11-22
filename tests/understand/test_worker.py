@@ -301,3 +301,96 @@ def test_an_applied_entry_is_seen_by_the_next_job_on_the_same_core(repo: Path) -
     worker._write_applied(core, "s1", Applied(job="r1", entries=(
         {"kind": "read-entry", "payload": {"id": "choice:x/q", "answer": "open"}},)))
     assert [e.payload["answer"] for e in core.events() if e.kind == "read-entry"] == ["open"]
+
+
+def test_the_turns_upkeep_runs_under_the_lock_with_a_fresh_heartbeat(
+        repo: Path, fake: FakeDispatcher, monkeypatch: pytest.MonkeyPatch) -> None:
+    """report-7ff51b51: the upkeep a turn end leaves ran before the lock was taken, so every
+    turn end during a long upkeep met no lock and started one more worker (9 at once, 5 for
+    one session); a long step with no model call let the heartbeat go stale too."""
+    from iaso.understand import summary
+
+    monkeypatch.setattr(worker, "HEARTBEAT_S", 0.05)
+    monkeypatch.setattr(worker, "STALE_S", 0.5)
+    path = files.lock_path(repo, "s1")
+    seen: list[bool] = []
+
+    def long_upkeep(core, session, turn, transcript):
+        time.sleep(1.0)                                    # longer than STALE_S
+        seen.append(worker._lock_is_held(repo, "s1", path))   # a turn end now starts none
+        seen.append(worker.acquire(repo, "s1") is None)
+        return ()
+
+    monkeypatch.setattr(summary, "_turn_upkeep", long_upkeep)
+    monkeypatch.setattr("iaso.hosts.claude_code.snapshot.refresh_counts", lambda core: None)
+    files.write_json_atomic(files.session_dir(repo, "s1") / summary.AFTER_STOP, {"turn": {}})
+    worker.run_loop(Core(repo), "s1")
+    assert seen == [True, True]
+    assert not path.exists()                               # let go at the end
+
+
+def _two_queued(repo: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Core, Job, Job]:
+    with (repo / ".iaso" / "config.yaml").open("a", encoding="utf-8") as fh:
+        fh.write("\nunderstand:\n  parallel_calls: 1\n")
+    fake_kinds(monkeypatch, {"a": FakeKind("a")})
+    core = Core(repo)
+    first, second = (_job("a", n, created=f"2026-01-01T00:00:0{n}Z") for n in (1, 2))
+    for job in (first, second):
+        queue.enqueue(core, job)
+    return core, first, second
+
+
+def test_a_worker_whose_session_has_ended_leaves_the_rest_of_its_queue(
+        repo: Path, fake: FakeDispatcher, monkeypatch: pytest.MonkeyPatch) -> None:
+    """report-f27227a7: a worker went on through its whole queue for a session whose Claude
+    process was gone (six at once, 2.8 GB); it stops between jobs once the session has ended."""
+    core, first, second = _two_queued(repo, monkeypatch)
+    started: list[str] = []
+    monkeypatch.setattr(worker, "start_detached", lambda root, session: started.append(session))
+    run = fake.run
+
+    def finish_session(*args, **kwargs):
+        result = run(*args, **kwargs)
+        (files.session_dir(repo, "s1") / "ended.json").touch()
+        return result
+
+    monkeypatch.setattr(fake, "run", finish_session)
+    worker.run_loop(core, "s1")
+    assert [j.id for j in fake.jobs] == [first.id]
+    assert jobs.result(repo, "s1", second.id) is None      # still queued, not lost
+    assert started == []                                   # and no new worker for it
+    assert not files.lock_path(repo, "s1").exists()
+
+
+def test_an_old_worker_hands_what_is_left_to_a_fresh_process(
+        repo: Path, fake: FakeDispatcher, monkeypatch: pytest.MonkeyPatch) -> None:
+    core, first, second = _two_queued(repo, monkeypatch)
+    started: list[tuple[str, bool]] = []
+    monkeypatch.setattr(worker, "start_detached", lambda root, session: started.append(
+        (session, files.lock_path(repo, session).exists())))
+    monkeypatch.setattr(worker, "MAX_LIFE_S", 0.0, raising=False)
+    worker.run_loop(core, "s1")
+    assert fake.jobs == [] and jobs.result(repo, "s1", first.id) is None
+    assert started == [("s1", False)]                      # asked for after the lock was let go
+
+
+def test_a_missing_host_listing_only_stops_an_observed_claude_session(
+        repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from iaso.understand import loops
+
+    mine = "4e84edaf-0000-4000-8000-000000000001"
+    other = "4e84edaf-0000-4000-8000-000000000002"
+    listed: list[dict | None] = [None]
+    monkeypatch.setattr(worker, "ENDED_LOOK_S", 0.0)
+    monkeypatch.setattr(loops, "claude_sessions", lambda: listed[0])
+    leave = worker._Leave(repo, mine)
+    assert not leave()
+    listed[0] = {other: {"status": "busy", "cwd": ""}}
+    assert not leave()
+    listed[0][mine] = {"status": "idle", "cwd": ""}
+    assert not leave()
+    listed[0] = None
+    assert not leave()
+    listed[0] = {}
+    assert leave()
+    assert leave.why == "ended"

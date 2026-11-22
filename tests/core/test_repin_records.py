@@ -138,6 +138,9 @@ def test_pinned_version_not_in_git_is_refused_with_nothing_to_compare(
     write_record(repo, SR1.format(suffix=""))
     write_record(repo, DEC1)
     open_core(repo).add_link("DEC-001", "decides", Target(record="SR-001"))
+    common = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                            cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+    (Path(common) / "iaso" / "pin_blobs.json").unlink(missing_ok=True)   # and never kept
     _reword(repo, write_record, " of two numbers")       # the pinned version was never committed
     sonnet = Judge(True)
     ((link, why),) = _resolve(repo, sonnet).refused

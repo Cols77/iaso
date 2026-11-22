@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from iaso.boundary.fullrun import Runner
+from iaso.boundary.landed import Coverage
 
 CAP = 10
 MORE = "+{n} more (iaso merge-check --json)"
@@ -273,7 +274,7 @@ def _merge_state(core: Any, hook: bool) -> tuple[list[dict[str, Any]], list[dict
 
 def merge_report(core: Any, base: str, *, run_full: bool = True,
                  runner: Runner | None = None, hook: bool = False,
-                 coverage: Any = None) -> MergeReport:
+                 coverage: Coverage | None = None) -> MergeReport:
     """Every section of the merge boundary against ``base``; runs the full suite at most once
     (only with ``run_full``) and records the merge evidence on green (only with
     ``run_full``). ``hook`` (the pre-push hook): intent-conflict cards use logged judgments
@@ -330,8 +331,8 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     untraced = untraced_paths(core, paths, configs=[core.config, before], exempt=honoured)
     untraced = _not_copies_of_owned(core, untraced)
 
-    problems, base_digests = log_integrity(core, base,
-                                           only=None if coverage is None else paths)
+    problems, base_digests = log_integrity(
+        core, base, only=None if coverage is None else set(paths))
     integrity = list(problems) + _validation_errors(core)
     id_collisions = _id_collisions(core, fork)
     glance = glance_rows(core, base_digests.get("events", set()))
@@ -339,8 +340,8 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     links = link_rows(core, touched)
 
     verification = _verification(core, touched, paths, fork)
-    if coverage is not None and not coverage.unchecked and verification.get("available"):
-        # every commit of the range landed through its own check: nothing pushed awaits the suite
+    if (coverage is not None and not coverage.unchecked and not paths
+            and verification.get("available")):
         verification = {**verification, "full_pending": False, "full_pending_reasons": []}
     run: dict[str, Any] = {"needed": None, "ran": False, "reused": False, "run_id": None,
                            "verdict": "unavailable", "reasons": []}
@@ -373,9 +374,11 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     # report-683650f8: a branch checked against the default branch previews the proofs its
     # landing will owe (listed, never held here: DEC-271), so none appears first at landing
     preview = not into_default and base.removeprefix("origin/") == default
-    brought = merged_messages(core.root, base, only=None if coverage is None else coverage.judged,
-                              own_too=preview)
-    proofs = delivered_proofs(core, brought, base=fork, paths=paths) if into_default or preview else []
+    proofs = []
+    if into_default or preview:
+        delivered = merged_messages(core.root, base, own_too=preview,
+                                    only=None if coverage is None else coverage.judged)
+        proofs = delivered_proofs(core, delivered, base=fork, paths=paths)
     questions = open_questions_on(core, required)
     if into_default or preview:   # report-683650f8: flags the judge left standing, as questions
         from iaso.understand.testchange import flag_questions
@@ -626,8 +629,9 @@ def _verification_lines(report: MergeReport, failing_line: Any) -> list[str]:
         else:
             out.append(f"verification: full verification pending ({reasons}); it holds the "
                        "merge until a full run passes (iaso merge-check runs it once), or the "
-                       "owner waives it for this change in their own terminal (iaso tests "
-                       f"waive --merge {report.base} --reason ...)")
+                       "owner waives it for this change: ask them once with the question "
+                       f"tool (iaso tests ask-waiver --merge {report.base} prints it); their "
+                       "waive answer is the waiver")
     else:
         out.append("verification: no full verification pending")
     if verification.get("confirmed_not_covered"):

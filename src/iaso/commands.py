@@ -403,14 +403,14 @@ def verification_state(core) -> dict | str:
             "full_pending_reasons": list(pending.reasons)}
 
 
-def acceptance_failures(core) -> dict:
+def acceptance_failures(core, *, statuses=None) -> dict:
     """Requirements whose acceptance tests fail (VERIFY), ``{}`` without that lane."""
     try:
         from iaso.verify import open_verify
     except ImportError:
         return {}
     try:
-        return open_verify(core).requirement_failures()
+        return open_verify(core).requirement_failures(statuses=statuses)
     except Exception:  # a missing or failing lane degrades, never fails the command
         return {}
 
@@ -429,7 +429,8 @@ def status_data(core) -> dict:
     index = core.index()
     retired = retired_ids(index)   # SR-233: a retired record counts nowhere
     index = {i: r for i, r in index.items() if i not in retired}
-    statuses = {i: s for i, s in core.status().items() if i not in retired}
+    current_statuses = core.status()
+    statuses = {i: s for i, s in current_statuses.items() if i not in retired}
     records = dict.fromkeys(KIND_PREFIX, 0)
     for record in index.values():
         records[record.kind] += 1
@@ -441,7 +442,8 @@ def status_data(core) -> dict:
     for status in statuses.values():
         for state in status.links:
             links[state.state] += 1
-    failing = {i: v for i, v in acceptance_failures(core).items() if i not in retired}
+    failing = {i: v for i, v in acceptance_failures(core, statuses=current_statuses).items()
+               if i not in retired}
     return {
         "records": records,
         "requirements": {"total": len(requirements),
@@ -469,14 +471,12 @@ def auto_approve_line(core, *, quiet: bool = False) -> str | None:
     terminal or their typed /iaso auto-approve (SR-115, DEC-016). ``quiet``: None while it
     is off as it always was (never switched, no config.yaml on). Advisory: None on failure."""
     try:
-        if quiet:                         # known without the judgment modules
-            from iaso.capture.ownerconfig import latest
-
-            if latest(core.events()) is None and not core.config.auto_approve.enabled:
-                return None
         from iaso.capture.autoapprove import auto_approve_state, state_line
 
-        return state_line(auto_approve_state(core))
+        state = auto_approve_state(core)
+        if quiet and state.source is None and not state.mirror_mismatch:
+            return None
+        return state_line(state)
     except Exception:  # noqa: BLE001 - a status line never fails the command
         return None
 

@@ -105,7 +105,10 @@ def decide(root: Path | str, session: str, tool: str,
 
     state = files.gate_from_json(files.read_json(files.gate_path(Path(root), session)))
     if state.state != "closed":
-        return {}
+        from iaso.awareness.edit_conflict import refusal
+
+        conflict = refusal(Path(root).resolve(), session, tool, tool_input or {})
+        return _deny(conflict) if conflict else {}
     if _unrelated_to_hold(root, session, state, path):
         return {}   # SR-378: only an edit that touches the held record waits
     reason = state.reason if state.reason and "\\" not in state.reason else FALLBACK_REASON

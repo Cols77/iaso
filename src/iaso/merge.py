@@ -32,6 +32,7 @@ Over ``<base>..HEAD`` plus uncommitted changes:
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from collections.abc import Collection, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
@@ -52,8 +53,17 @@ class GitError(RuntimeError):
 
 
 def _git(core: Core, *args: str, check: bool = True) -> str:
-    result = subprocess.run(["git", *args], cwd=core.root, capture_output=True, text=True,
-                            encoding="utf-8", errors="replace")
+    from iaso import timebox
+
+    try:
+        # under a hook's time limit (``timebox.until``) no git call outlasts the time left;
+        # outside one there is no timeout, as before
+        result = subprocess.run(["git", *args], cwd=core.root, capture_output=True, text=True,
+                                encoding="utf-8", errors="replace", timeout=timebox.cap(None))
+    except subprocess.TimeoutExpired:
+        if check:
+            raise GitError(f"git {' '.join(args)} ran out of time") from None
+        return ""
     if check and result.returncode != 0:
         raise GitError(result.stderr.strip() or f"git {' '.join(args)} failed")
     return result.stdout if result.returncode == 0 else ""
@@ -247,6 +257,13 @@ def _base_lines(core: Core, commit: str, stream: str) -> list[str]:
 
 
 _LOG_PREFIX = ".iaso/log/"
+def _digest_in(text: str | bytes) -> str | None:
+    """The ``digest`` of one JSON entry, or None when it is not one."""
+    try:
+        raw = json.loads(text)
+    except ValueError:
+        return None
+    return str(raw.get("digest")) if isinstance(raw, dict) and raw.get("digest") else None
 
 
 def log_integrity(core: Core, base: str, *,
@@ -272,24 +289,44 @@ def log_integrity(core: Core, base: str, *,
                 "--", prefix)
     fields = [f for f in diff.split("\0") if f]
     gone: set[str] = set()
+    archived: dict[str, set[str | None]] = {}
+    untracked =log.ignored(core.root, [p for s, p in zip(fields[0::2], fields[1::2],
+                                                          strict=False) if s[:1] == "D"])
     for status, path in zip(fields[0::2], fields[1::2], strict=False):
         name = path[len(prefix):] if path.startswith(prefix) else path
         if "/" not in name or not name.endswith(".json"):
             continue  # the legacy files are checked line by line below
         if only is not None and path not in only:
-            gone.add(name)   # a landing's own check covered this change (report-ba903806)
+            gone.add(name)
             continue
         if status[:1] in ("M", "T"):
-            problems.append(f"{path}: entry modified since merge-base {fork[:12]}")
             gone.add(name)
+            try:
+                with open(f"{core.root}/{path}", encoding="utf-8") as fh:
+                    now = fh.read()
+            except OSError:
+                now = ""
+            if log.words_only_change(_git(core, "show", f"{fork}:{path}", check=False), now):
+                continue   # SR-322 EX-6, DEC-598: the owner's words left it, nothing else
+            problems.append(f"{path}: entry modified since merge-base {fork[:12]}")
         elif status[:1] == "D":
-            if name.split("/", 1)[0] in log.OWNER_WORDS_KINDS:
+            if name.split("/", 1)[0] in log.OWNER_WORDS_KINDS or path in untracked:
                 # DEC-116, DEC-412, SR-323 EX-3: the owner asked to stop tracking their words;
-                # their removal from version control is intended, not a loss.
+                # their removal from version control is intended, not a loss. So is an entry
+                # whose path the result's ignore rules exclude (SR-322 EX-5, DEC-597).
                 gone.add(name)
                 continue
-            problems.append(f"{path}: entry deleted since merge-base {fork[:12]}")
             gone.add(name)
+            kind = name.split("/", 1)[0]
+            if kind not in archived:   # SR-322 EX-4: a compaction moved it into its segment
+                try:
+                    with open(f"{core.root}/{prefix}{kind}/{log.SEGMENT}", "rb") as fh:
+                        archived[kind] = {_digest_in(line) for line in fh} - {None}
+                except OSError:
+                    archived[kind] = set()
+            if _digest_in(_git(core, "show", f"{fork}:{path}", check=False)) in archived[kind]:
+                continue
+            problems.append(f"{path}: entry deleted since merge-base {fork[:12]}")
     listed = _git(core, "ls-tree", "-r", "--name-only", "-z", fork, "--", prefix,
                   check=False)
     at_fork = {p[len(prefix):] for p in listed.split("\0")
@@ -375,14 +412,22 @@ def changed_test_lines(core: Core, fork: str, record_id: str,
     return lines
 
 
+def pytest_file(ref: Any) -> bool:
+    """A test iaso's runner runs: a ``test_*.py`` or ``*_test.py`` file. A helper module or a
+    ``.test.ts`` file linked as a test is never run, so it has no evidence (report-921ca986)."""
+    name = str(ref).split("::")[0].rsplit("/", 1)[-1]
+    return re.fullmatch(r"(test_.*|.*_test)\.py", name) is not None
+
+
 def live_verification(core: Core, found: Mapping[str, Any]) -> dict[str, Any]:
     """``found`` (``failing``, ``unverified``, ``regressions``) without any test of a frozen
-    part (SR-380, DEC-404): such a test counts in no merge hold, whatever the verify lane hands
+    part (SR-380, DEC-404) or any file iaso's runner never runs (report-921ca986, as the
+    landing's counts): such a test counts in no merge hold, whatever the verify lane hands
     over."""
     from iaso.frozen import is_frozen
 
     def awake(ref: Any) -> bool:
-        return not is_frozen(core.config, str(ref))
+        return pytest_file(ref) and not is_frozen(core.config, str(ref))
 
     def by_record(rows: Mapping[str, Sequence[Mapping[str, Any]]]) -> dict[str, Any]:
         kept = {rid: [i for i in items if awake(i.get("test"))] for rid, items in rows.items()}

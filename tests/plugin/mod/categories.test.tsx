@@ -125,7 +125,7 @@ for (const surface of SURFACES) {
 
     test('SR-410 EX-1: the studies chip opens the pane: the switch with studies bold, the study rows below', async ($, on) => {
       const { w, view, band } = await open($, on, surface, { studies: [...IDEAS, NEW], known: [issue(1, 'open')] }, 'studies')
-      expect(w.opens).toEqual([{ id: PANE, columns: 80, closeOnEscape: true }])
+      expect(w.opens).toEqual([{ id: PANE, columns: 400, closeOnEscape: true }])
       for (const c of ['loops', 'studies', 'problems', 'judge', 'build']) expect(await view.find({ key: `class:${c}` })).toBeDefined()
       expect((await view.find({ type: 'Text', text: /^studies 3/ }))?.props.bold).toBe(true)
       expect(await view.find({ type: 'Text', text: /First idea/ })).toBeDefined()
@@ -328,6 +328,15 @@ for (const surface of SURFACES) {
       await view.press({ key: 'row:judge:JEV' })
       expect(await view.find({ type: 'Text', text: /JEV judge, no key/ }))
       expect(await view.find({ type: 'Text', text: /OPENROUTER_API_KEY/ })).toBeDefined()
+      await view.unmount()
+      await band.unmount()
+    })
+
+    test('SR-413 EX-6: a judge ran and could not settle a record: a plain row with the cause, no red chip', async ($, on) => {
+      const { view, band } = await open($, on, surface, { judges: { down: { model: { code: 'unusable-answer', line: 'fake judge, an unusable answer (the answer was not JSON)' } } } }, 'judge')
+      expect(await view.find({ type: 'Text', text: /an unusable answer/ })).toBeDefined()
+      expect((await view.find({ type: 'Text', text: /an unusable answer/ }))?.props.color).not.toBe(RED)
+      expect((await band.find({ type: 'Text', text: /^judge/ }))?.props.color).not.toBe(RED)
       await view.unmount()
       await band.unmount()
     })
