@@ -1317,6 +1317,11 @@ def archive(paths: IasoPaths, names: Iterable[str]) -> list[str]:
                     handle.flush()
                     os.fsync(handle.fileno())
                 changed.append(segment.relative_to(paths.root).as_posix())
+                # report-937394d2: a segment this process wrote or created is its own, so a
+                # later ``stage_written`` takes it along with the removals of the moved entries
+                written = _WRITTEN.setdefault(os.path.realpath(paths.root), [])
+                if f"{kind}/{SEGMENT}" not in written:
+                    written.append(f"{kind}/{SEGMENT}")
             for file_name in moved:  # removed only once the segment holds it
                 try:
                     os.remove(directory / file_name)
