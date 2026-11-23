@@ -202,7 +202,7 @@ def test_sr194_ex3_done_refuses_while_the_proof_is_not_shown(
     assert _loop(intent)["stages"]["build"] == {"state": "open"}
 
 
-@pytest.mark.sr("SR-341")
+@pytest.mark.sr("SR-341", "SR-222")
 def test_sr341_a_post_merge_proof_does_not_keep_the_intent_open(
         intent: Path, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
     """It can only be shown once the branch has landed, and the loop closes before the landing."""
