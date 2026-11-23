@@ -6,6 +6,7 @@ from __future__ import annotations
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -115,6 +116,10 @@ def test_ex3_one_call_fails_the_others_are_applied(
     assert lost.job == made[2].id and lost.error.step == "run"
     assert files.read_json(files.failures_path(repo, "s1"))["consecutive"] == 1
     dispatcher.failing_jobs = set()
+    assert queue.retry_failed(core, "s1") == []            # an unreachable model waits (SR-273)
+    later = time.time() + queue.HOST_WAIT_S[0] + 1
+    monkeypatch.setattr(queue, "time", SimpleNamespace(time=lambda: later,
+                                                       strptime=time.strptime))
     assert queue.retry_failed(core, "s1") == [made[2].id]
     worker.run_once(core, "s1")
     assert applied[-1] == made[2].id and queue.failures(core, "s1") == []
