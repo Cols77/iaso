@@ -60,6 +60,15 @@ def test_sr397_ex2_verified_verdict_confirms_done_and_merge(core) -> None:
     assert _done(core) == 0
 
 
+@pytest.mark.sr("SR-260")
+def test_a_requirement_superseded_on_the_branch_owes_the_merge_no_proof(core) -> None:
+    """A commit named it before a later requirement replaced it; its proof was never shown."""
+    assert [r["id"] for r in proof.unconfirmed_proofs(core, ["SR-001"])] == ["SR-001"]
+    core.add_link("SR-002", "supersedes", Target(record="SR-001"))
+    core = open_core(core.root)
+    assert proof.unconfirmed_proofs(core, ["SR-001"]) == []
+
+
 def test_sr397_ex4_overrule_opens_the_proof_again(core) -> None:
     _verdict(core)
     core = open_core(core.root)
