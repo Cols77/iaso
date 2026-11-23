@@ -656,13 +656,17 @@ def slim_test_run(payload: Mapping[str, Any]) -> dict[str, Any]:
         closure = node.get("closure")
         if closure is not None and closure not in closures:
             closures.append(closure)
-        row = [rest if sep else None, node.get("outcome"), node.get("test_hash"),
-               None if closure is None else closures.index(closure), node.get("duration_s")]
+        test_hash, duration = node.get("test_hash"), node.get("duration_s")
+        if isinstance(test_hash, str) and test_hash.startswith("sha256:"):
+            test_hash = test_hash[7:]  # the prefix is the same on every row; expand puts it back
+        row = [rest if sep else None, node.get("outcome"), test_hash,
+               None if closure is None else closures.index(closure), duration]
         extra = {k: v for k, v in node.items() if k not in _SLIM_KEYS}
         if len(node.get("attempts") or ()) > 1:
             extra["attempts"] = node["attempts"]
         files.setdefault(file, []).append(row + [extra] if extra else row)
-    out["slim"] = {"closures": closures, "files": files}
+    out["slim"] = {"closures": [c[7:] if isinstance(c, str) and c.startswith("sha256:") else c
+                                for c in closures], "files": files}
     return out
 
 
@@ -674,10 +678,13 @@ def expand_test_run(payload: Mapping[str, Any]) -> dict[str, Any]:
     slim = payload.get("slim")
     if not isinstance(slim, dict):
         return payload  # type: ignore[return-value]
-    closures = slim.get("closures") or []
+    closures = ["sha256:" + c if isinstance(c, str) and len(c) == 64 else c
+                for c in slim.get("closures") or []]
     nodes = []
     for file, rows in (slim.get("files") or {}).items():
         for name, outcome, test_hash, closure, duration, *extra in rows:
+            if isinstance(test_hash, str) and not test_hash.startswith("sha256:") and len(test_hash) == 64:
+                test_hash = "sha256:" + test_hash
             node = {"id": file if name is None else f"{file}::{name}", "outcome": outcome,
                     "duration_s": duration, "closure": None if closure is None
                     else closures[closure], "test_hash": test_hash}

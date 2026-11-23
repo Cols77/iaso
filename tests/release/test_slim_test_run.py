@@ -73,7 +73,7 @@ def test_each_closure_hash_is_listed_once_and_no_redundant_attempts(tmp_path: Pa
     core.log_append("evidence", "test-run", _payload(600, 20))
     folder = IasoPaths(tmp_path / "r").log_kind_dir("test-run")
     text = next(folder.glob("*.json")).read_text(encoding="utf-8")
-    closure = "sha256:" + f"{3:02x}" * 32
+    closure = f"{3:02x}" * 32  # stored without the shared "sha256:" prefix
     assert text.count(closure) == 1
     assert text.count('"attempts"') == 0
 

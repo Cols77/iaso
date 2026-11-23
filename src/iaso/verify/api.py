@@ -1185,7 +1185,7 @@ class Verify:
                 closure = closure_digest((p, inputs.get(p, "missing")) for p in depths
                                          if p in tmap.files)
             nodes.append({"id": node_id, "outcome": data.get("outcome"),
-                          "duration_s": data.get("duration_s"), "closure": closure,
+                          "duration_s": _ms10(data.get("duration_s")), "closure": closure,
                           "test_hash": tmap.node_hash(node_id),
                           **({"failed_phase": data["failed_phase"]}
                              if data.get("failed_phase") == "collect" else {}),
@@ -1216,3 +1216,9 @@ class Verify:
             payload["aborted"] = aborted
         payload["self"] = payload_checksum(payload)
         return payload
+
+
+def _ms10(seconds: Any) -> Any:
+    """A test's duration to 10 ms: the entry is stored slim (SR-454) and its checksum must
+    survive the round trip, so the rounding happens before the payload is summed."""
+    return round(seconds, 2) if isinstance(seconds, float) else seconds
