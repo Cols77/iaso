@@ -3,10 +3,10 @@ the owner and drift, in a few lines (sp5 6.1)."""
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import json
 from typing import Any
+
+from iaso.paths import state_dir
 
 
 def _intent_summary(core: Any) -> str:

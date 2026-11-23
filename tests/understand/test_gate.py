@@ -8,11 +8,11 @@ from typing import Any
 
 import pytest
 from capture.capture_helpers import log_prompt
-from understand.fakes import owner_level
 
 from iaso.api import open_core
 from iaso.contracts import GateState
 from iaso.understand import clarify, files, gate, hooks, worker
+from understand.fakes import owner_level
 
 pytestmark = pytest.mark.sr("SR-223")
 
@@ -47,7 +47,8 @@ def test_prompt_hook_closes_gate_and_queues_clarify_job(repo: Path,
     assert not files.results_dir(repo, SESSION).exists() or not list(
         files.results_dir(repo, SESSION).glob("*.json"))
     # the same message again queues nothing new
-    hooks.on_prompt(_ctx(), core, {"digest": digest, "text": "/iaso clarify let users export their data"})
+    hooks.on_prompt(_ctx(), core,
+                    {"digest": digest, "text": "/iaso clarify let users export their data"})
     assert _jobs(repo) == [job_id]
 
 

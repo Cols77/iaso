@@ -208,7 +208,8 @@ def test_two_worktrees_propose_change_and_merge(repo: Path, tmp_path: Path) -> N
     check = iaso(repo, "merge-check", "main", "--no-run")
     assert check.returncode == 4, check.stdout + check.stderr   # waits for the owner
     assert "intent conflicts wait for your choice (/iaso conflicts):" in check.stdout
-    assert "IC-001 on \"relay checks\"" in check.stdout and "on SR-001" not in check.stdout, check.stdout
+    assert ("IC-001 on \"relay checks\"" in check.stdout
+            and "on SR-001" not in check.stdout), check.stdout
     assert A_STATEMENT in check.stdout and B_STATEMENT in check.stdout, check.stdout
     data = json.loads(iaso(repo, "merge-check", "main", "--no-run", "--json").stdout)
     data = data.get("merge", data)

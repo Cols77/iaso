@@ -18,7 +18,7 @@ def run(command: str, argv: list[str]) -> int:
 
         return int(cmd_clarify.run(command, argv) or 0)
     if command == "question":
-        from iaso.understand import cmd_question   # SR-362: reword
+        from iaso.understand import cmd_question  # SR-362: reword
 
         return int(cmd_question.run(command, argv) or 0)
     if command == "intent":

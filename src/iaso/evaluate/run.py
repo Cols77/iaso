@@ -3,8 +3,6 @@ working through the task's requests one turn each, the scripted owner answering 
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import json
 import os
 import shutil
@@ -20,6 +18,7 @@ from iaso.evaluate import ask_server
 from iaso.evaluate import issues as issues_mod
 from iaso.evaluate import score as score_mod
 from iaso.hosts.claude_code import ask_gate
+from iaso.paths import state_dir
 
 # DEC-308: the owner chose no limits by default; each limit is set only when named (None: none)
 NO_LIMITS = {"exchanges": None, "turns": None, "minutes": None}
@@ -189,7 +188,8 @@ def _claude_call(binary: str, scratch: Path, message: str, *, model: str, sessio
             "error": text[:300] if data.get("is_error") and not maxed else ""}
 
 
-KEEP_RUNS = 2     # run folders kept per series (task and model, or proof): the new one and one before
+# run folders kept per series (task and model, or proof): the new one and one before
+KEEP_RUNS = 2
 
 
 def _prune_runs(parent: Path, name: str) -> None:

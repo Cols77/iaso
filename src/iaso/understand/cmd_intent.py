@@ -6,7 +6,8 @@ none. ``iaso intent gate clarify|plan --intent INT-### --findings FILE`` records
 judge gate: it passes only when no high or medium finding remains, and ``plan`` refuses while
 ``clarify`` has not passed; a refused gate leaves ``stopped`` (what the loop waits for) in the
 state. ``iaso intent progress --task <words> [--done N --total M] [--left <words>]...`` sets the
-current step's task the band's bar draws (SR-291) and the tasks left its pane names (SR-305). ``iaso intent done --intent INT-###`` refuses while the plan gate
+current step's task the band's bar draws (SR-291) and the tasks left its pane names (SR-305).
+``iaso intent done --intent INT-###`` refuses while the plan gate
 has not passed or a requirement of the intent lacks proof evidence that passed. ``iaso intent
 status`` lists the open loops.
 
@@ -22,8 +23,6 @@ confirms them.
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import argparse
 import json
 import os
@@ -34,6 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from iaso.cliutil import EXIT_FINDINGS, EXIT_USAGE, add_common, emit, resolve_root
+from iaso.paths import state_dir
 from iaso.understand import files, gate
 
 LOOP_VERBS = ("open", "gate", "done", "status", "progress", "adopt", "drop")

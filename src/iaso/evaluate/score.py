@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+
+from iaso.paths import state_dir
 
 RECORD_DIRS = ("intents", "requirements", "decisions")
 CHECKS_TIMEOUT_S = 300

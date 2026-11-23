@@ -9,6 +9,7 @@ SR-305: the loops listing carries each intent loop's steps (gate, findings left)
 from __future__ import annotations
 
 import functools
+import importlib
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -17,9 +18,10 @@ import pytest
 from mod.helpers import DIGEST, KEY, run_mod
 
 from iaso.understand import loops
+from understand.test_loops import _loop
+from understand.test_loops_reopen import ID, Windows  # noqa: F401  (the window fixture)
 
-from understand.test_loops import _loop, _passed
-from understand.test_loops_reopen import ID, Windows, window  # noqa: F401  (the window fixture)
+window = importlib.import_module("understand.test_loops_reopen").window
 
 LIVE = {"busy": {"status": "busy", "cwd": "/somewhere/else"}}
 
@@ -113,7 +115,8 @@ def test_the_listing_carries_each_step_s_gate_findings_and_the_tasks(repo: Path)
     row = loops.listing(repo, agents=LIVE)["rows"][0]
     steps = {s["name"]: s for s in row["steps"]}
     assert list(steps) == ["clarify", "plan", "build", "proven"]
-    assert (steps["clarify"]["gate"], steps["clarify"]["findings"], steps["clarify"]["left"]) == ("passed", 2, ["a", "b"])
+    assert (steps["clarify"]["gate"], steps["clarify"]["findings"],
+            steps["clarify"]["left"]) == ("passed", 2, ["a", "b"])
     assert (steps["plan"]["gate"], steps["plan"]["findings"]) == ("passed", 2)
     assert steps["build"]["gate"] == "open" and steps["build"]["mark"] == "current"
     assert steps["proven"]["gate"] == "to come" and steps["proven"]["mark"] == "todo"

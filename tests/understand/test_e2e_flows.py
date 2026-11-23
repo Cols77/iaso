@@ -18,12 +18,11 @@ from typing import Any
 
 import pytest
 from conftest import git
-
 from core.stale_asked import asked
+
 from iaso import links, stale
 from iaso.api import open_core
 from iaso.present import owner_text
-from iaso.understand import files
 from iaso.understand.repin import Meaning
 from understand.fakes import owner_level
 from understand.harness import Session

@@ -214,7 +214,7 @@ def test_claude_turn_gives_the_agent_the_stand_in_question_tool(tmp_path, monkey
     assert ask_gate.STAND_IN_TOOL in argv[argv.index("--append-system-prompt") + 1]
     server = seen["config"]["mcpServers"][ask_gate.STAND_IN_SERVER]
     assert server["args"] == ["-m", "iaso.evaluate.ask_server"]
-    assert seen["ask"] == ask and not str(tmp_path) in server["env"]["IASO_ASK_CONFIG"]
+    assert seen["ask"] == ask and str(tmp_path) not in server["env"]["IASO_ASK_CONFIG"]
     assert seen["env"][ask_gate.STAND_IN_ENV] == "1"
     assert seen["env"].get("CLAUDE_CODE_SESSION_ATTENDED") != "1"
 

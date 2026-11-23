@@ -205,7 +205,7 @@ def test_sr396_ex1_the_proof_question_offers_the_evaluator_first(installed: Path
     in every loop; stage C then runs it instead of showing the proof."""
     text = _texts(installed)["iaso-intent"]
     stage_a = text[text.find("Stage A,"):text.find("Stage B,")]
-    from iaso.capture.proof import EVALUATOR_OPTION   # the label iaso looks for
+    from iaso.capture.proof import EVALUATOR_OPTION  # the label iaso looks for
 
     assert f'first option, marked as the suggestion, is "{EVALUATOR_OPTION}"' in stage_a
     assert "never take it as picked from an earlier one" in stage_a and "--evaluator" in stage_a
@@ -231,7 +231,7 @@ def test_each_intent_stage_picks_its_study_before_its_gate(installed: Path) -> N
     stages = [text.find(f"Stage {s},") for s in "ABC"] + [text.find("Studies:")]
     assert -1 not in stages and stages == sorted(stages)
     gates = ("intent gate clarify --findings", "intent gate plan --findings", "intent done`.")
-    for (start, end), gate in zip(zip(stages, stages[1:]), gates):
+    for (start, end), gate in zip(zip(stages, stages[1:], strict=False), gates, strict=False):
         stage = text[start:end]
         assert "iaso study propose" in stage and "study candidates" in stage
         assert stage.rfind("study propose") < stage.rfind(gate), gate

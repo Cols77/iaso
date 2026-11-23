@@ -6,10 +6,10 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-
 from boundary.test_landing import docs, land_branch
 from core.test_log_compaction import put
 from mergedriver.mdhelpers import commit_all, run_git
+
 from iaso import log
 from iaso.boundary import landing
 from iaso.normalize import canonical_json

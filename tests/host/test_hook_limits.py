@@ -1,4 +1,5 @@
-"""SR-310 (was SR-181): the hook watchdog's hard limit and the soft budgets are settings with defaults
+"""SR-310 (was SR-181): the hook watchdog's hard limit and the soft budgets are settings with
+defaults
 that survive a loaded machine."""
 
 from __future__ import annotations
@@ -83,6 +84,7 @@ def test_host_timeouts_sit_above_the_hard_limit_and_grace() -> None:
     """EX-4: the plugin bundle's hook timeouts exceed the default limit plus the stop grace."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
     import build_plugin
+
     from iaso.hosts.claude_code.stop import STOP_GRACE_S
 
     assert min(_watched_timeouts(build_plugin)) > hookio.HARD_LIMIT_S + STOP_GRACE_S
@@ -106,6 +108,7 @@ def _host_limit() -> float:
     """The longest hard limit the host allows: its shortest hook timeout less the stop grace."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
     import build_plugin
+
     from iaso.hosts.claude_code.stop import STOP_GRACE_S
 
     return min(_watched_timeouts(build_plugin)) - STOP_GRACE_S

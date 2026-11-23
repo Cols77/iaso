@@ -26,8 +26,6 @@ the error log, never to the owner.
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import hashlib
 import json
 import os
@@ -48,6 +46,7 @@ from iaso.awareness.publish import (
     tip,
 )
 from iaso.contracts import Overlap
+from iaso.paths import state_dir
 
 BRANCH_CACHE = "awareness-branches.json"
 SKIPPED = "iaso: awareness skipped (budget)"

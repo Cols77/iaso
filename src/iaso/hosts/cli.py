@@ -20,8 +20,6 @@ Imports stay light: hooks call this every turn.
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import io
 import json
 import os
@@ -29,6 +27,8 @@ import sys
 import time
 from pathlib import Path
 from typing import Any
+
+from iaso.paths import state_dir
 
 FORMATS = ("claude", "json", "text")
 EVENTS = {"session-start": "session-start", "prompt": "prompt", "post-edit": "edit",

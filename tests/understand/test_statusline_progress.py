@@ -12,11 +12,11 @@ import time
 from pathlib import Path
 
 import pytest
-from understand.fakes import owner_level
 
 from iaso.hosts.claude_code import snapshot, statusline
 from iaso.present import owner_text
 from iaso.understand import files
+from understand.fakes import owner_level
 
 pytestmark = pytest.mark.sr("SR-272")
 

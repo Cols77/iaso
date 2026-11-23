@@ -9,14 +9,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from capture.capture_helpers import log_prompt
 from mod.helpers import DIGEST, KEY, run_mod
 from present.present_helpers import run_prompt
 
 from iaso import cli
 from iaso.hosts.claude_code import pretool
 from iaso.understand import gate, loops
-
-from capture.capture_helpers import log_prompt
 from understand.test_loops import _loop, _passed, _worktree
 
 pytestmark = pytest.mark.sr("SR-395")

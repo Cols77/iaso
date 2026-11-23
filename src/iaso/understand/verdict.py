@@ -98,7 +98,8 @@ def jev_verdict(core: Any, entry: Mapping[str, Any], backend: Any, calibration: 
     confidence_label, fingerprints, parts, calibration, threshold, claim_kind}``. JEV is asked
     the approval question (SR-372: contradicts, extends or benign, never entailment);
     ``verdict`` is the worst label over the parts and ``score`` the lowest probability of
-    ``benign``. ``clears`` when every part is ``benign`` strictly above the floor, max(0.9, the threshold of a passing calibration of the same
+    ``benign``. ``clears`` when every part is ``benign`` strictly above the floor, max(0.9, the
+    threshold of a passing calibration of the same
     version and question form) (SR-242 EX-5, DEC-143); ``threshold`` is that floor. Raises
     ``JudgmentUnavailable`` when JEV cannot answer."""
     from iaso.capture.autoapprove import JEV_FLOOR, _kind_threshold

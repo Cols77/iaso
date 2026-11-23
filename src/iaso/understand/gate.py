@@ -7,14 +7,13 @@ about. The prompt hook closes it (``close``); only iaso opens it (``open``), eac
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import time
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 from iaso.contracts import GateState
+from iaso.paths import state_dir
 from iaso.understand import files
 
 

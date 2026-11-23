@@ -8,8 +8,6 @@ that end as a defect report on the case, for the agent. Nothing here confirms a 
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import contextlib
 import json
 import os
@@ -26,6 +24,7 @@ from typing import Any
 from iaso import debug
 from iaso.contracts import is_infra
 from iaso.heavy import heavy
+from iaso.paths import state_dir
 
 ISSUES_REPO = "Cols77/iaso"
 Runner = Callable[[list[str]], tuple[bool, str]]

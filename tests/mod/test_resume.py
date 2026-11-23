@@ -1,7 +1,8 @@
 """A resumed session gets its panel back (SR-126, the panel staying off after ``claude
 --resume``): the session id is the same, the new panel process has a new key, and the old
 ``mod.json`` would refuse its hello for ever and keep the brief out. The session-start hook of
-a resumed session retires the old registration (also under the marker a resumed hook inherits); the new
+a resumed session retires the old registration (also under the marker a resumed hook inherits); the
+new
 panel's hello then replaces it, the brief goes in until it does, and a button approval pressed
 before or after the resume still re-checks."""
 
@@ -14,10 +15,10 @@ from pathlib import Path
 import pytest
 from understand.test_read_job import make_core, record_text
 
-from mod.helpers import DIGEST, OTHER_KEY, SESSION, kinds, mod_json, run_mod
 from iaso.hosts.claude_code import hookio, session_start
 from iaso.mod import handshake
 from iaso.mod import session as mod_session
+from mod.helpers import DIGEST, OTHER_KEY, SESSION, kinds, mod_json, run_mod
 
 pytestmark = pytest.mark.sr("SR-264")
 
@@ -90,7 +91,8 @@ def test_a_resume_start_under_the_agent_marker_still_retires(core, monkeypatch, 
 @pytest.mark.sr("SR-266")
 def test_a_cut_still_says_it_skipped_while_the_panel_owns_the_background(
         core, monkeypatch, capsys, hook_input) -> None:
-    """SR-266 EX-1: the agent is still owed the brief, so the watchdog's cut says what it skipped."""
+    """SR-266 EX-1: the agent is still owed the brief, so the watchdog's cut says what it
+    skipped."""
     assert _hello(monkeypatch, capsys, core.root, DIGEST)[0] == 0
     held = json.loads(mod_json(core.root).read_text(encoding="utf-8"))
     mod_json(core.root).write_text(json.dumps({**held, "background": True}), encoding="utf-8")

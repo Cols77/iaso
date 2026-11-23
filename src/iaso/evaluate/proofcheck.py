@@ -5,8 +5,6 @@ side by side, and records each verdict through ``proof.record_verdict`` (the onl
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import hashlib
 import json
 import os
@@ -20,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from iaso.evaluate import run as runmod
+from iaso.paths import state_dir
 
 VERDICTS = ("verified", "not verified", "could not check")
 TREE_NOT_HELD = "the evaluator changed the built tree"   # DEC-471

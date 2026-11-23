@@ -15,13 +15,13 @@ from typing import Any
 
 import pytest
 
-from ids.gitrepo import clone, commit_all, make_repo, run_git
 from iaso import approvals, ids
 from iaso.api import open_core
 from iaso.boundary import merge_report
 from iaso.capture import proof
 from iaso.contracts import Target
 from iaso.hosts.claude_code import question_answer
+from ids.gitrepo import clone, commit_all, make_repo, run_git
 
 pytestmark = pytest.mark.sr("SR-257")
 

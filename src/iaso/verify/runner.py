@@ -30,7 +30,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from iaso.verify.envid import test_interpreter  # noqa: F401 - lives in envid, so session start skips this module
+from iaso.verify.envid import (
+    test_interpreter,  # noqa: F401 - lives in envid, so session start skips this module
+)
 
 PLUGIN = "iaso.verify.pytest_plugin"
 COV_PLUGIN = "iaso.verify.cov_plugin"  # SR-110: coverage contexts, one per test node

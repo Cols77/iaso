@@ -19,10 +19,10 @@ from pathlib import Path
 
 from iaso.hosts.common import (
     FALLBACK_PROMPT_LINE,
-    InstallReport,
     NO_MARKER_LINE,
-    context_file,
+    InstallReport,
     command_line,
+    context_file,
     has_block,
     instruction_block,
     launcher_argv,

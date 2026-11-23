@@ -22,8 +22,6 @@ would start past the soft budget is skipped and named in the status line."""
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import hashlib
 import os
 import re
@@ -45,6 +43,7 @@ from iaso.hosts.claude_code.hookio import (
     write_json_atomic,
 )
 from iaso.hosts.claude_code.providers import LAZY, verify_api
+from iaso.paths import state_dir
 from iaso.trace import is_code_path
 
 IGNORED_PREFIXES = (".iaso/session/", ".iaso/cache/", ".iaso/log/", ".iaso/view/", ".git/")
@@ -240,7 +239,8 @@ def write_stated(ctx: HookContext, turn: Mapping[str, Any], index: Mapping[str, 
 
     The one writer of ``stated.json``, so it holds the guarantee "``shown`` only when the
     owner sees the card" for every host: a drawn card reaches the owner only while iaso's
-    panel is active (``present.json``), otherwise the agent's channel alone (SR-295) (``ctx.extra["display"]``, set by
+    panel is active (``present.json``), otherwise the agent's channel alone (SR-295)
+    (``ctx.extra["display"]``, set by
     ``hosts.neutral.handle_event``): ``owner`` (the host shows ``owner_lines``) keeps
     ``shown``; ``unseen`` (the host could not show them) writes no record as shown;
     ``status`` (a status refresh, e.g. Codex's ``notify``) leaves the stated set of the reply
@@ -446,7 +446,8 @@ def _behaviour(core: Any, index: Mapping[str, Any], nodes: Iterable[str],
     return list(titles)
 
 
-def _next_action(ctx: HookContext, core: Any, index: Any, turn: Mapping[str, Any], turn_path: Path, active: bool, v: Verified,
+def _next_action(ctx: HookContext, core: Any, index: Any, turn: Mapping[str, Any], turn_path: Path,
+                 active: bool, v: Verified,
                  changed: Sequence[str], asked: dict[str, Any],
                  queued: Sequence[str], turn_start: float
                  ) -> tuple[HookOutput | None, list[str]]:
@@ -634,7 +635,8 @@ def stale_hold(ctx: HookContext, core: Any, index: Mapping[str, Any],
     """SR-111 EX-3: ``(block reasons, summary lines)`` for the links this turn made stale.
 
     A stale link the turn caused (against the baseline the prompt hook wrote) that no open
-    question holds keeps the turn open, naming it, up to ``hooks.stale_holds_max`` consecutive holds;
+    question holds keeps the turn open, naming it, up to ``hooks.stale_holds_max`` consecutive
+    holds;
     then the turn is let go with an owner question per link. The links stale before the turn are
     listed to the agent once per session and never block: in the block when there is one,
     else queued for the next prompt hook (``stale.take_before``). Without a baseline of this

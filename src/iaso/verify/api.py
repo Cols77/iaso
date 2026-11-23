@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from iaso.contracts import FullPending, NodeEvidence, Selection
+from iaso.paths import state_dir
 
 DERIVED_VERSION = 2
 # A hook parses at most this many files of a stale or missing test map inline (about 20 ms
@@ -172,7 +171,8 @@ class Verify:
         """The interpreter the tests run in: the environment their evidence belongs to."""
         from iaso.verify.envid import test_interpreter
 
-        return test_interpreter(self.root, str(getattr(self.core.config.verify, "python", "") or ""))
+        return test_interpreter(self.root,
+                                str(getattr(self.core.config.verify, "python", "") or ""))
 
     def env_key(self) -> str:
         if self._env_key is None:
@@ -585,7 +585,8 @@ class Verify:
         return out
 
     def requirement_failures(self, ids: Iterable[str] | None = None, *,
-                             statuses: Mapping[str, Any] | None = None) -> dict[str, list[dict[str, Any]]]:
+                             statuses: Mapping[str, Any] | None = None) -> dict[str,
+                                     list[dict[str, Any]]]:
         """Requirements whose acceptance tests fail: ``{SR: [{test, examples, state,
         regression, stale, last_run}]}``.
 
@@ -1066,7 +1067,8 @@ class Verify:
         failed = sorted(n for n, d in result.nodes.items() if d.get("outcome") == "failed")
         if not failed:
             return
-        if not same_tree(tree, tree_identity(self.root), key, env_key(self.root, self.test_python())):
+        if not same_tree(tree, tree_identity(self.root), key,
+                         env_key(self.root, self.test_python())):
             return
         again = run_selection(self.core, failed, timeout_s=timeout, tmap=self.test_map())
         if again.discarded or again.result.timed_out:
@@ -1183,7 +1185,7 @@ class Verify:
                 closure = closure_digest((p, inputs.get(p, "missing")) for p in depths
                                          if p in tmap.files)
             nodes.append({"id": node_id, "outcome": data.get("outcome"),
-                          "duration_s": data.get("duration_s"), "closure": closure,
+                          "duration_s": _ms10(data.get("duration_s")), "closure": closure,
                           "test_hash": tmap.node_hash(node_id),
                           **({"failed_phase": data["failed_phase"]}
                              if data.get("failed_phase") == "collect" else {}),
@@ -1214,3 +1216,9 @@ class Verify:
             payload["aborted"] = aborted
         payload["self"] = payload_checksum(payload)
         return payload
+
+
+def _ms10(seconds: Any) -> Any:
+    """A test's duration to 10 ms: the entry is stored slim (SR-454) and its checksum must
+    survive the round trip, so the rounding happens before the payload is summed."""
+    return round(seconds, 2) if isinstance(seconds, float) else seconds

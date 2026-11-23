@@ -9,7 +9,6 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-
 STEP_CHECK = "checking the merge"       # SR-108
 MERGE_END = "merge check finished"
 
@@ -95,8 +94,8 @@ def _print_report(core: Any, base: str, *, run_full: bool, as_json: bool,
 
     from iaso import progress
     from iaso.boundary import as_dict, merge_report
-    from iaso.heavy import heavy
     from iaso.cliutil import emit
+    from iaso.heavy import heavy
 
     with progress.scope(core.root, "merge-check") as reporter:
         reporter.update(STEP_CHECK)

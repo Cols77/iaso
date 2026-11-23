@@ -10,14 +10,14 @@ Nothing is reinstalled or pushed."""
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import json
 import os
 import subprocess
 import sys
 import time
 from pathlib import Path
+
+from iaso.paths import state_dir
 
 MANIFEST = "plugin/vendor/MANIFEST.json"
 KEEP_S = 900

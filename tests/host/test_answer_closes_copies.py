@@ -8,18 +8,21 @@ checkout (EX-16), and a decision on a branch not landed yet closes the question 
 
 from __future__ import annotations
 
+import importlib
 import subprocess
 from pathlib import Path
 from typing import Any
 
 import pytest
-from host.test_answer_rejudge import answer, logged, world  # noqa: F401
+from host.test_answer_rejudge import answer, logged  # noqa: F401
 from understand.fakes import as_worker
 from understand.test_judge_job import SESSION, decision_text, log_prompt
 
 from iaso.api import open_core
 from iaso.boundary import premerge
 from iaso.understand import files, judge
+
+world = importlib.import_module("host.test_answer_rejudge").world
 
 pytestmark = pytest.mark.sr("SR-212")
 

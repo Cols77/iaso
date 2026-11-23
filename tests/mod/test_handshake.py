@@ -16,11 +16,11 @@ import types
 from pathlib import Path
 
 import pytest
-from mod.helpers import DIGEST, SESSION, mod_json, run_mod
 from understand.test_read_job import make_core, record_text
 
 from iaso.hosts.claude_code import session_start, stop
 from iaso.mod import handshake
+from mod.helpers import DIGEST, SESSION, mod_json, run_mod
 
 pytestmark = pytest.mark.sr("SR-266")
 

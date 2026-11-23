@@ -31,3 +31,6 @@ log/triage/
 log/trial/
 log/unlink/
 log/verdict/
+log/selfdebug-review/
+log/browser-hello/
+log/mod-hello/
