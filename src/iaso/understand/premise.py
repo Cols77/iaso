@@ -274,7 +274,7 @@ def decided_by(core: Any, record: Any) -> list[Any]:
     if not question or not chosen:
         return []
     out = []
-    for e in core.events():
+    for e in _answer_index(core.events())[2]:    # SR-450: the job's one scan of the log
         p = e.payload
         if e.kind != "question-answer" or p.get("via") != "question-tool" \
                 or _norm(p.get("question")) != question:
