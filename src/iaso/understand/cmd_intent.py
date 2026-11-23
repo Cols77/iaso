@@ -29,7 +29,7 @@ import json
 import os
 import sys
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -177,7 +177,7 @@ def _draw_proofs(core: Any, data: dict[str, Any]) -> bool:
         return False
     held = data.get("tasks") if isinstance(data.get("tasks"), Mapping) else {}
     required = requirements_of(core, data["intent"])
-    missing = proof.not_shown(core, required)
+    missing = _owed(core, required)
     data["tasks"] = {
         "label": PROOFS_TASK, "done": len(required) - len(missing), "total": len(required) or None,
         "started_at": held.get("started_at") if held.get("label") == PROOFS_TASK else _now(),
@@ -286,6 +286,16 @@ def _study_hint(root: Path, path: Path, data: Mapping[str, Any]) -> None:
           "valuable stands out")
 
 
+def _owed(core: Any, required: Sequence[str]) -> list[dict[str, Any]]:
+    """SR-341: the proofs the loop still owes before it closes. A post-merge proof can only be
+    shown once the branch has landed, which comes after the loop closes, so it never holds it."""
+    from iaso.capture import proof
+
+    index = core.index()
+    return [row for row in proof.not_shown(core, required)
+            if not proof.post_merge(index[row["id"]])]
+
+
 def cmd_done(core: Any, args: argparse.Namespace) -> int:
     from iaso.capture import proof
 
@@ -297,7 +307,7 @@ def cmd_done(core: Any, args: argparse.Namespace) -> int:
     if not required:     # SR-197 EX-2: nothing captured is no proof shown
         missing.append(f"no requirement derives from {args.intent}: no proof to show")
     missing += [f"{row['id']} ({row['title']}): proof {row['why']}"
-                for row in proof.not_shown(core, required)]
+                for row in _owed(core, required)]
     missing += [f"{row['id']} ({row['title']}): proof {row['why']} "
                 f"(iaso evaluate proof {row['id']})" for row in proof.unverified(core, required)]
     if missing:
@@ -358,7 +368,7 @@ def _pane(core: Any, data: Mapping[str, Any]) -> dict[str, Any]:
         link.kind in ("derives_from", "decides") and link.target.record == intent
         for link in r.links))
     required = requirements_of(core, intent)
-    missing = {row["id"] for row in proof.not_shown(core, required)}
+    missing = {row["id"] for row in _owed(core, required)}
     return {"records": [{"id": i, "kind": index[i].kind, "title": index[i].title}
                         for i in [intent, *linked]],
             "proofs": [{"id": i, "title": index[i].title, "shown": i not in missing}
