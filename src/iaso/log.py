@@ -60,6 +60,7 @@ SHARED_KINDS = frozenset({
     "judgment", "test-run", "mod-hello",
     "revocation", "browser-hello", "escalation-declined", "renumber", "import", "claims-ingest",
     "conflict-resolution", "waiver",
+    "merge-override",     # the owner's bypass of a held merge is never silent (premerge)
     "proof-confirmed",    # DEC-116: the owner's yes to a proof (the outcome, not their words)
     "proof-verified", "proof-not-verified", "proof-overruled",  # SR-397: outcomes only
     "selfdebug-review",   # SR-326: the judge review of a self-fix, evidence of the landing

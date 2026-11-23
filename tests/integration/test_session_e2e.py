@@ -156,7 +156,10 @@ def test_session_through_installed_hooks(adopted: Path, monkeypatch: pytest.Monk
     # rules, and still gives the prompt its record
     change = by_name["UserPromptSubmit (contradicts)"].stdout
     assert "SR-001 [confirmed]" in change
-    assert change.count("iaso: judging unavailable:") == 1 and "judgment.backend" in change
+    # with a judge model the hooks can reach, the line says only the intent check did not run
+    said = [ln for ln in change.splitlines()
+            if ln.startswith(("iaso: judging unavailable:", "iaso: intent check not run:"))]
+    assert len(said) == 1 and "judgment.backend" in said[0]
     assert "this may change" not in change
     assert not (adopted / ".iaso" / "session" / "intent_flags.jsonl").exists()
 
