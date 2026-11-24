@@ -196,3 +196,13 @@ def test_sr400_slim_strips_the_log_and_cache_of_a_clean_older_copy_and_skips_a_d
     assert skipped == ["debug-case-b: uncommitted changes"]
     assert log_files(clean) == [] and not (clean / ".iaso" / "cache").exists()
     assert dirty(clean) == "" and log_files(edited)          # git restores it, nothing shows
+
+
+@pytest.mark.sr("SR-400")
+def test_sr400_slim_runs_while_a_case_is_open(main: Path) -> None:
+    # report-426bb621: the landing's slim step raised on a missing name once any case was open
+    debug.open_case(main, id="case-a", kind="hook-error", target="stop", detail="boom")
+    tree = main / ".iaso" / "wt" / "debug-case-a"
+    run_git(main, "worktree", "add", "-q", "-b", "debug/case-a", str(tree))
+    done, _ = landing.slim_copies(main)
+    assert [n for n, _ in done] == ["debug-case-a"]      # no fixer runs on it: slimmed
