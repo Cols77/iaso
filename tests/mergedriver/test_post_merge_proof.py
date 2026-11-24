@@ -13,7 +13,7 @@ from iaso.boundary import landing
 from iaso.boundary.premerge import check
 from iaso.capture import proof
 from mergedriver.mdhelpers import commit_all, make_repo, run_git
-from mergedriver.test_merge_holds import _answer, _branch, _change, _sr001
+from mergedriver.test_merge_holds import _answer, _branch, _change, _reword_sr001, _sr001
 
 pytestmark = pytest.mark.sr("SR-341")
 
@@ -21,13 +21,14 @@ PLAN = "reload the plugin from main and see the panel"
 
 
 def _delivering(tmp_path: Path, post_merge: bool) -> Path:
-    """main holds SR-001; feat-x delivers it with a live-session proof planned, not shown."""
+    """main holds SR-001; feat-x rewords it with a live-session proof planned, not shown."""
     root = make_repo(tmp_path / "main")
     _sr001(root)
     commit_all(root, "SR-001")
     feat = _branch(root, "feat-x", tmp_path / "feat")
+    _reword_sr001(feat)  # the words change, so a proof is owed
     proof.set_plan(open_core(feat), "SR-001", PLAN, "live-session", post_merge or None)
-    _change(feat, "src/x.py", "deliver\n\nSR: SR-001")
+    commit_all(feat, "plan the proof\n\nSR: SR-001")  # landing reads the trailer
     _change(root, "notes.txt", "main side")
     return root
 

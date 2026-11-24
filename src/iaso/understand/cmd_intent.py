@@ -309,7 +309,8 @@ def cmd_done(core: Any, args: argparse.Namespace) -> int:
     missing += [f"{row['id']} ({row['title']}): proof {row['why']}"
                 for row in _owed(core, required)]
     missing += [f"{row['id']} ({row['title']}): proof {row['why']} "
-                f"(iaso evaluate proof {row['id']})" for row in proof.unverified(core, required)]
+                f"(iaso evaluate proof {args.intent}: one evaluator for the intent)"
+                for row in proof.unverified(core, required)]
     if missing:
         _draw_proofs(core, data)    # the task the band keeps is the real state, not stale words
         _stop(path, data, "proof shown" if _passed(data, "plan") else "the plan gate")

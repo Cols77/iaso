@@ -11,7 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from merge_helpers import commit, git, project, repin_all, write
+from merge_helpers import commit, git, project, repin_all, reword, write
 
 from iaso import approvals
 from iaso.api import open_core
@@ -26,9 +26,9 @@ def test_a_branch_checked_against_main_previews_the_proofs_its_landing_owes(repo
     approvals.approve(open_core(repo), ["SR-001", "SR-002", "INT-001"])
     commit(repo, "project")
     git(repo, "checkout", "-q", "-b", "feat")
-    write(repo, "src/pkg/mod.py", "def add(a, b):\n    return b + a\n")
+    reword(repo)
     repin_all(repo)
-    commit(repo, "reorder add\n\nSR: SR-001")
+    commit(repo, "reword SR-001\n\nSR: SR-001")
     bare = merge_report(open_core(repo), "main", run_full=False)
     assert [(p["id"], p["why"]) for p in bare.proofs] == [("SR-001", "not shown working")]
     assert not bare.into_default
@@ -36,20 +36,22 @@ def test_a_branch_checked_against_main_previews_the_proofs_its_landing_owes(repo
     assert owner_text.PREMERGE_PROOFS_PREVIEW_HEADER.format(into="the default branch") in text
     assert owner_text.PREMERGE_PROOFS_HEADER.format(into="the default branch") not in text
     # the preview never holds: the exit is the one the same branch had with no delivery
-    git(repo, "commit", "-q", "--amend", "-m", "reorder add")
+    git(repo, "commit", "-q", "--amend", "-m", "reword SR-001")
     assert merge_report(open_core(repo), "main", run_full=False).exit == bare.exit
 
 
 def test_only_changed_behaviour_owes_a_proof(repo: Path) -> None:
-    """Owner 2026-11-08, "Only changed behaviour": SR-001's code changed, so it owes its
-    proof; SR-002 is only named, by a commit touching nothing outside .iaso/, so it does not."""
+    """Owner 2026-11-24: SR-001 is reworded, so it owes its proof; SR-002's code changed under
+    words that stand (its tests verify it) and a commit touching only .iaso/ names it: no proof."""
     project(repo)
     approvals.approve(open_core(repo), ["SR-001", "SR-002", "INT-001"])
     commit(repo, "project")
     git(repo, "checkout", "-q", "-b", "feat")
-    write(repo, "src/pkg/mod.py", "def add(a, b):\n    return b + a\n")
+    reword(repo)
     repin_all(repo)
-    commit(repo, "reorder add\n\nSR: SR-001")
+    commit(repo, "reword SR-001\n\nSR: SR-001")
+    write(repo, "src/pkg/other.py", "X = 1\n")
+    commit(repo, "code under SR-002\n\nSR: SR-002")
     write(repo, ".iaso/log/note.json", "{}\n")
     commit(repo, "a log entry naming a requirement\n\nSR: SR-002")
     report = merge_report(open_core(repo), "main", run_full=False)

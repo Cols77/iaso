@@ -230,6 +230,9 @@ def run_task(root: Path, task: Any, *, model: str, owner: Any, runs_dir: Path | 
         return _run_task(root, task, home, model=model, owner=owner, runs_dir=runs_dir,
                          claude=claude, now=now, binary=binary, limits=limits)
     finally:
+        from iaso.understand.recover import forget_sessions_under
+
+        forget_sessions_under(home)   # report-251bc353: nor the host's session folders
         shutil.rmtree(home, ignore_errors=True)
 
 
