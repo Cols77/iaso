@@ -7,8 +7,8 @@ import builtins
 from pathlib import Path
 
 import pytest
-
 from core.test_log_compaction import compact, put, segment, superseding
+
 from iaso import cli, log
 
 pytestmark = pytest.mark.sr("SR-376")
