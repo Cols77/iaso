@@ -8,9 +8,9 @@ import json
 from pathlib import Path
 
 import pytest
-from mod.helpers import run_mod
 
 from iaso import debug
+from mod.helpers import run_mod
 
 pytestmark = pytest.mark.sr("SR-367")
 

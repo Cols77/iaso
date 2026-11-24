@@ -13,6 +13,7 @@ from pathlib import Path
 
 from iaso.paths import state_dir
 
+
 @dataclass(frozen=True)
 class Coverage:
     """``covered``: the first-parent commits of ``base..HEAD`` a landing's check covered;

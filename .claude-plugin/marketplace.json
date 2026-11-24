@@ -4,14 +4,11 @@
     "name": "Colin AUBE"
   },
   "description": "iaso, as a Claude Code plugin",
-  "allowCrossMarketplaceDependenciesOn": [
-    "diagram-mod"
-  ],
   "plugins": [
     {
       "name": "iaso",
       "source": "./plugin",
-      "version": "0.1.2204",
+      "version": "0.1.2281",
       "description": "Keep a coding agent's work aligned with what you asked for: your intent, the requirements and examples it becomes, and the checks that hold the code to them.",
       "author": {
         "name": "Colin AUBE"

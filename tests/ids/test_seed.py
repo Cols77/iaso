@@ -8,10 +8,10 @@ from pathlib import Path
 
 import pytest
 
-from ids.gitrepo import commit_all, make_repo, iaso, run_git, write
 from iaso import ids
 from iaso.ids import ref as ref_mod
 from iaso.paths import IasoPaths
+from ids.gitrepo import commit_all, iaso, make_repo, run_git, write
 
 pytestmark = pytest.mark.sr("SR-257")
 

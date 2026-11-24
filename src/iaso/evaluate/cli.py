@@ -5,11 +5,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from iaso.paths import claude_command
-
 
 def _proof(command: str, argv: list[str]) -> int:
-    """SR-397: ``iaso evaluate proof SR-### [SR-### ...]``, one evaluator per proof."""
+    """SR-397: ``iaso evaluate proof INT-### | SR-### ...``, one evaluator per intent."""
     import argparse
 
     from iaso.api import open_core
@@ -20,7 +18,7 @@ def _proof(command: str, argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog=f"iaso {command} proof",
         description="Run the independent evaluator on the proofs the owner picked it for.")
-    parser.add_argument("ids", nargs="+", metavar="SR-###")
+    parser.add_argument("ids", nargs="+", metavar="INT-###|SR-###")
     parser.add_argument("--model", default="sonnet")
     parser.add_argument("--max-minutes", type=int, default=30, metavar="N")
     parser.add_argument("--root", default=None)

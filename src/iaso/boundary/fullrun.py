@@ -166,7 +166,6 @@ def _paths_between(root: Any, tree: Any, other: Any) -> list[str] | None:
     tests passed are the same code), except a pyproject.toml whose only change is its version;
     None when git cannot tell."""
     from iaso.verify.evidence import _git
-
     from iaso.verify.select import is_pyproject, without_version
 
     out = _git(root, "diff", "--name-only", "--no-renames", "-z", str(tree), str(other))
@@ -356,7 +355,8 @@ def full_run(core: Any, verify: Any, *, pending: bool, reasons: list[str], unver
     # The ordinary dirty digest ignores records. Repository-wide checks can read them.
     matching_records = not core.config.verify.delta_tests or _git(
         core.root, "diff", "--name-only", "HEAD", "--", core.paths.iaso.name) == ""
-    if matching_records and latest is not None and clean_pass(latest, core) and identical(latest, now):
+    if matching_records and latest is not None and clean_pass(latest, core) and identical(latest,
+                                                                                          now):
         out.update({"reused": True, "run_id": latest.get("run_id"), "verdict": "passed"})
         return out
     if matching_records and latest is not None and completed_red(latest, core) \

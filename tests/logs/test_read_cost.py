@@ -14,14 +14,15 @@ import pytest
 from loadbound import assert_within
 from logutil import legacy_entry
 
-from logs.gitrepo import add_worktree, commit_all, make_repo, run_git
 from iaso import log
 from iaso.normalize import canonical_json
 from iaso.paths import IasoPaths
+from logs.gitrepo import add_worktree, commit_all, make_repo, run_git
 
 pytestmark = pytest.mark.sr("SR-232")
 
-KINDS = ("approval", "calibration", "mod-hello", "waiver", "revocation")   # shared kinds only: init now ignores the local ones
+# shared kinds only: init now ignores the local ones
+KINDS = ("approval", "calibration", "claims-ingest", "waiver", "revocation")
 
 
 def populate(paths: IasoPaths, n: int, start: int = 0) -> None:

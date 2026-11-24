@@ -7,11 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from ids import scenario
-from ids.gitrepo import commit_all, make_repo, record_text, run_git, write
 from iaso import ids
 from iaso.api import open_core
 from iaso.cli import main
+from ids import scenario
+from ids.gitrepo import commit_all, make_repo, record_text, run_git, write
 
 pytestmark = pytest.mark.sr("SR-257")
 

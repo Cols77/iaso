@@ -6,12 +6,12 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-
 from core.test_log_compaction import put
 from mergedriver.mdhelpers import commit_all, run_git
+from understand.fakes import engine_standins  # noqa: F401
+
 from iaso.boundary import landing
 from iaso.log import OWNER_WORDS_KINDS
-from understand.fakes import engine_standins  # noqa: F401
 
 pytestmark = pytest.mark.sr("SR-321")
 

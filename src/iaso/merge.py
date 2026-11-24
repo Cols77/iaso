@@ -499,7 +499,14 @@ def failing_line(record_id: str, item: Mapping[str, Any]) -> str:
     examples = " ".join(item.get("examples") or ())
     kind = "regression" if item.get("regression") else "failing"
     if item.get("masked"):
-        kind += ", hidden: the test was changed to pass and you have not confirmed the change"
+        from iaso.boundary.premerge import flag_work
+
+        work = flag_work(item)
+        if work:    # report-4901add3: the cascade's reading is work, never an owner question
+            kind += f", hidden: a judge read the test change as made just to pass; {work}"
+        else:
+            kind += (", hidden: the test was changed to pass and you have not confirmed the "
+                     "change")
     elif item.get("stale"):
         kind += ", stale: not rerun since the change"
     return " ".join(p for p in (record_id, examples, str(item.get("test")), f"({kind})") if p)

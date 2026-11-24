@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import pytest
 
-from mergedriver.mdhelpers import Counter, ex, link, parse, record
 from iaso.mergedriver import merge_texts
 from iaso.model import record_hash, split_frontmatter
+from mergedriver.mdhelpers import Counter, ex, link, parse, record
 
 LABELS = ("main", "feat-x")
 

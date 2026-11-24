@@ -83,22 +83,25 @@ def test_the_configured_dispatcher_is_codex_when_set(repo: Path) -> None:
     from iaso.understand.dispatch import configured
 
     path = repo / ".iaso" / "config.yaml"
-    path.write_text(path.read_text("utf-8") + "\nunderstand:\n  dispatch: codex\n", encoding="utf-8")
+    path.write_text(path.read_text("utf-8") + "\nunderstand:\n  dispatch: codex\n",
+                    encoding="utf-8")
     dispatcher = configured(open_core(repo))
     assert dispatcher.name == "codex" and dispatcher.model == ""   # an unmapped level: Codex's own
-    path.write_text(path.read_text("utf-8") + "  levels: {haiku: gpt-mini, sonnet: s, opus: o, fable: f}\n",
+    path.write_text(path.read_text("utf-8")
+                    + "  levels: {haiku: gpt-mini, sonnet: s, opus: o, fable: f}\n",
                     encoding="utf-8")
     assert configured(open_core(repo)).model == "gpt-mini"
 
 
-def test_a_selfdebug_stage_runs_through_codex_in_the_work_copy(tmp_path: Path, repo: Path,
-                                                              monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_selfdebug_stage_runs_through_codex_in_the_work_copy(
+        tmp_path: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """report-6fb712c4: with dispatch codex, the fixer edits the work copy (workspace-write)
     and the diagnosis is read-only; a bare level names no model; the answer is the schema's."""
     from iaso import selfdebug
 
     path = repo / ".iaso" / "config.yaml"
-    path.write_text(path.read_text("utf-8") + "\nunderstand:\n  dispatch: codex\n", encoding="utf-8")
+    path.write_text(path.read_text("utf-8") + "\nunderstand:\n  dispatch: codex\n",
+                    encoding="utf-8")
     env = _fake(tmp_path / "bin", json.dumps({"test": "tests/x.py::t", "files": ["a.py"]}))
     monkeypatch.setenv("PATH", env["PATH"])
     fix = selfdebug.FixerDispatcher()(round=1, worktree=repo, model="sonnet", previous=[])
@@ -139,7 +142,8 @@ def _fallback(*hosts: _Host):
                                                     on_step=said.append)
 
 
-@pytest.mark.parametrize("cause", ["You've hit your usage limit", "the claude command was not found "
+@pytest.mark.parametrize("cause",
+                         ["You've hit your usage limit", "the claude command was not found "
                                    "on this machine", "HTTP 402 out of credit"])
 def test_a_host_that_cannot_serve_hands_the_job_to_the_next_and_says_so(cause: str) -> None:
     first = _Host("claude-code", error=DispatchError("run", cause))
@@ -165,7 +169,8 @@ def test_when_every_host_fails_the_error_names_each_host_and_its_cause() -> None
     with pytest.raises(DispatchError) as raised:
         run()
     text = str(raised.value)
-    assert "claude-code: You've hit your limit" in text and "codex: codex command was not found" in text
+    assert ("claude-code: You've hit your limit" in text
+            and "codex: codex command was not found" in text)
 
 
 def test_several_hosts_in_the_config_make_a_fallback(repo: Path) -> None:

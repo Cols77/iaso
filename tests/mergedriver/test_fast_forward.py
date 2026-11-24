@@ -11,9 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from mergedriver.mdhelpers import commit_all, ex, make_repo, record, run_git, write_record
 from iaso import cli
 from iaso.boundary.premerge import NO_FF
+from mergedriver.mdhelpers import commit_all, ex, make_repo, record, run_git, write_record
 
 
 def _env() -> dict[str, str]:

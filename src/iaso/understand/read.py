@@ -333,7 +333,8 @@ def _confidence(raw: Any) -> float:
 def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
     """Apply the reader's entries after exact checks only (nothing here reads the words):
     the message is in the prompt log; the record was shown at that version and is still that
-    version; the evidence occurs in the message. An open judge question's answer goes to the judge; a shown
+    version; the evidence occurs in the message. An open judge question's answer goes to the judge;
+    a shown
     record read as ``accepted`` or ``change`` is covered by the message's pre-intent and judged
     (``_to_judge``), ``rejected`` is logged as a rejection. Every entry is logged as a
     ``read-entry``."""

@@ -423,7 +423,8 @@ def test_an_updated_record_joins_the_job(repo: Path, engine_standins) -> None:
     assert sorted(len(j.inputs["records"]) for j in jobs) == [1, 7]
 
 
-def test_the_worker_applies_the_verdicts_and_raises_no_question_card(repo: Path, engine_standins) -> None:
+def test_the_worker_applies_the_verdicts_and_raises_no_question_card(repo: Path,
+                                                                     engine_standins) -> None:
     from iaso.understand import worker
 
     result = _capture_six(repo)

@@ -136,8 +136,8 @@ def variations(item: Item) -> list[Item]:
 
 
 def labelled_set(core: Core) -> list[Item]:
-    from iaso.understand.claim import premise_problem
     from iaso.confirm import checked, remaining
+    from iaso.understand.claim import premise_problem
 
     index = core.index()
     statuses = core.status()

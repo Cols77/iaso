@@ -25,7 +25,8 @@ def claude_command(path: str | None = None) -> str | None:
 
 
 def state_dir(root: Path) -> Path:
-    """``<root>/.iaso``: the only records folder iaso supports (an old project is converted, SR-432)."""
+    """``<root>/.iaso``: the only records folder iaso supports (an old project is converted,
+    SR-432)."""
     return Path(root) / ".iaso"
 
 

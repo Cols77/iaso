@@ -3,9 +3,11 @@
 ``build`` queues one job per owner message (its ``needs`` is the message's read job, so an answer
 the owner has just given is applied first); its inputs carry the conversation before the
 message and the repository facts (SR-128), frozen when the prompt arrives; ``recompute``
-rebuilds the inputs from the logs and that frozen context; ``apply`` stores every gap that blocks, all of them (SR-223 EX-15), for ``clarify --wait``
+rebuilds the inputs from the logs and that frozen context; ``apply`` stores every gap that blocks,
+all of them (SR-223 EX-15), for ``clarify --wait``
 to hand to the agent, who asks them at once with the question tool; no card is drawn and no spec
-session is offered for the count. Only the intent loop's own gate holds edits. ``on_prompt`` is the prompt hook's side: it closes the gate and queues the job, and never
+session is offered for the count. Only the intent loop's own gate holds edits. ``on_prompt`` is the
+prompt hook's side: it closes the gate and queues the job, and never
 waits."""
 
 from __future__ import annotations

@@ -8,8 +8,6 @@ that end as a defect report on the case, for the agent. Nothing here confirms a 
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import contextlib
 import json
 import os
@@ -26,6 +24,7 @@ from typing import Any
 from iaso import debug
 from iaso.contracts import is_infra
 from iaso.heavy import heavy
+from iaso.paths import state_dir
 
 ISSUES_REPO = "Cols77/iaso"
 Runner = Callable[[list[str]], tuple[bool, str]]
@@ -415,6 +414,28 @@ def _verify(core: Any, wt_core: Any, wt: Path, test: str, runner: Runner, judge:
     return "", ""
 
 
+def drop_copy(root: Path, wt: Path, branch: str) -> bool:
+    """report-251bc353: remove a finished case's work copy in ``.iaso/wt`` once its attempt is
+    kept elsewhere (committed on ``branch``, nothing left uncommitted), and the host session
+    folder its fixer runs left; any other checkout is never touched. Whether it was removed."""
+    wt, root = Path(wt), Path(root)
+    try:
+        inside = wt.resolve().parent == (state_dir(root) / "wt").resolve()
+    except OSError:
+        return False
+    if not inside or not wt.is_dir() or _changed(wt):
+        return False
+    head = _git(wt, "rev-parse", "HEAD", check=False).strip()
+    if not head or head != _git(root, "rev-parse", "--verify", "-q", branch,
+                                check=False).strip():
+        return False
+    _git(root, "worktree", "remove", "--force", str(wt), check=False)
+    from iaso.understand.recover import forget_sessions_under
+
+    forget_sessions_under(wt)
+    return not wt.exists()
+
+
 def _commit(wt: Path, wt_core: Any, case: dict[str, Any]) -> None:
     changed = set(_changed(wt))
     srs = sorted({r.id for r in wt_core.index().values() if r.id.startswith("SR-")
@@ -535,6 +556,7 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                 if not state:
                     debug._update(root, [case["id"]], branch=branch)   # DEC-317: ready to land
                     debug.resolve(root, [case["id"]])
+                    drop_copy(root, wt, branch)   # report-251bc353: the branch keeps it
                     return Outcome("fixed", branch, f"fixed on {branch}", rounds=tried)
                 tried.append(f"round {n}: {why}")
                 if n < rounds:      # the next round starts from HEAD; the last try stays

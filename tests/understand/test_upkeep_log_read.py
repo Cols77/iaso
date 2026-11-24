@@ -13,13 +13,13 @@ from typing import Any
 
 import pytest
 from logutil import legacy_entry
-from understand.test_read_job import make_core, record_text
 
 from iaso import approvals, confirm, log
 from iaso.api import open_core
 from iaso.normalize import canonical_json
 from iaso.paths import IasoPaths
 from iaso.understand import files, summary
+from understand.test_read_job import make_core, record_text
 
 SESSION = "s-upkeep"
 FEAT = "---\nid: FEAT-001\ntitle: deadline reminders\n---\n"

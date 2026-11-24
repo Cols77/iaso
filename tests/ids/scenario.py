@@ -12,9 +12,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from ids.gitrepo import clone, commit_all, make_repo, run_git
 from iaso.api import open_core
 from iaso.contracts import Target
+from ids.gitrepo import clone, commit_all, make_repo, run_git
 
 
 @dataclass

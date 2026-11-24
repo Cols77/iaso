@@ -6,6 +6,10 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+
+from iaso.api import open_core
+from iaso.capture.autoapprove import auto_approve_state
+from iaso.understand import files, read, typed
 from understand.test_read_job import (
     SESSION,
     ctx_for,
@@ -14,10 +18,6 @@ from understand.test_read_job import (
     record_text,
     state,
 )
-
-from iaso.api import open_core
-from iaso.capture.autoapprove import auto_approve_state
-from iaso.understand import files, read, typed
 
 pytestmark = pytest.mark.sr("SR-250")
 

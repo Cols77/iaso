@@ -24,8 +24,8 @@ from debug.test_selffix import (  # noqa: F401 - fixtures
     _state,
     fixes_add,
     fixes_nothing,
-    no_real_models,
     iaso_repo,
+    no_real_models,
 )
 
 from iaso import debug, selfdebug, stale

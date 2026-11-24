@@ -10,9 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from mergedriver.mdhelpers import conflicted, parse
 from iaso import cli
 from iaso.hosts.claude_code import session_start, stop
+from mergedriver.mdhelpers import conflicted, parse
 
 pytestmark = pytest.mark.sr("SR-256")
 SR = ".iaso/requirements/SR-005.md"

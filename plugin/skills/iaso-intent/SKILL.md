@@ -92,8 +92,9 @@ after its tests pass, relink it when the code moved, or ask it with the question
 the meaning changed.
 
 Proofs the owner picked the evaluator for are not shown by you: run `iaso evaluate proof
-SR-### SR-### ...` (all of the loop's in one call; they run side by side) and do what its
-line says for each. Verified: tell the owner the verdict and where the evidence is in your
+INT-###` once the build is done (one evaluator exercises the intent through all its
+proofs and gives one verdict) and do what its line says.
+Verified: tell the owner the verdict and where the evidence is in your
 final message, ask nothing. Not verified: fix what it names and run it again, asking
 nothing; still not verified after that retry: tell the owner in one plain line what was not
 shown, and leave the loop open. Could not check: show that proof yourself and ask with

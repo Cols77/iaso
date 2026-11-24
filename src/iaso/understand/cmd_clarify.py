@@ -198,7 +198,7 @@ def _judged(core: Any, session: str, digest: str, at: str, turn: str = "") -> Ou
     spoke go to the detached worker; ``ask`` with the questions already in the store, else
     ``ready`` with what the judge approved (and a line while jobs still run). The questions
     never close the gate (P6). SR-361: every open question is asked, one per principle."""
-    from iaso.understand import judge, worker
+    from iaso.understand import worker
 
     root = Path(core.root)
     since = _judge_jobs_since(root, session, at)
@@ -244,7 +244,6 @@ def _with_asks(core: Any, session: str, outcome: Outcome) -> Outcome:
     """A commanded check that comes out ``ready`` still hands over the judge's open questions:
     the ask gate (SR-361 EX-6) holds edits until the agent has asked them."""
     from iaso.api import open_core
-    from iaso.understand import judge
 
     if outcome.state != "ready":
         return outcome

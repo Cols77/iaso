@@ -400,6 +400,7 @@ def test_a_decisions_own_answers_are_found_in_the_one_scan_of_the_log() -> None:
         "question": f"Question {n}?", "answer": "Yes", "via": "question-tool"}) for n in range(3)])
     core = NS(events=lambda: events)
     for n in range(3):
-        decision = NS(kind="decision", fields={"question": f"question  {n}?", "chosen": "Yes (kept)"})
+        fields = {"question": f"question  {n}?", "chosen": "Yes (kept)"}
+        decision = NS(kind="decision", fields=fields)
         assert [e.digest for e in premise.decided_by(core, decision)] == [f"sha256:{n}"]
     assert Counted.scans == 1

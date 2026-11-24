@@ -8,14 +8,13 @@ not part of this build; payloads omit the ``identity`` key.
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import platform
 import sys
 from pathlib import Path
 from typing import Any
 
 from iaso.normalize import canonical_json, sha256_bytes, sha256_text
+from iaso.paths import state_dir
 
 
 def test_interpreter(root: Path | str, configured: str = "") -> str:

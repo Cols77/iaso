@@ -310,10 +310,12 @@ AWAITS_QUESTIONS = ("awaits you: {n} question{s} about what you asked ({said}); 
 AWAITS_JUDGE = "waiting on a judge: {n} record{s}"
 AWAITS_NOTHING = "awaits you: nothing"
 TYPED_CONFIRMED = "Confirmed: {titles}"
-TYPED_SETTLE_GONE = "That switch no longer exists; nothing changed. Records are confirmed by you, or by the judge reading your words when automatic confirmation is on."
+TYPED_SETTLE_GONE = ("That switch no longer exists; nothing changed. Records are confirmed by you, "
+                     "or by the judge reading your words when automatic confirmation is on.")
 AUTO_APPROVE_SWITCHED = "Automatic confirmation is now {state}."
 EVALUATOR_SWITCHED = {
-    "always": "The independent evaluator now checks every proof; you are no longer asked to pick it.",
+    "always": ("The independent evaluator now checks every proof; "
+               "you are no longer asked to pick it."),
     "ask": "The evaluator is offered at each proof question again."}
 AUTO_APPROVE_NOT_YET = "Automatic confirmation is switched on, but not in effect yet: {reason}."
 BACKLOG_DONE = "{judged} records judged, {questions} questions waiting for you"
@@ -455,7 +457,8 @@ PRESS_MODEL_CHANGE = ('The owner pressed Ask for a change on "{topic}"; their ne
                       "says what to change.")
 PRESS_MODEL_ANSWERED = 'The owner pressed {label} on "{topic}".'
 PRESS_MODEL_CHANGED = ("The owner pressed {label}, but {records} changed since it was shown; "
-                       "nothing was confirmed and the new version is asked again as a fresh question.")
+                       "nothing was confirmed and the new version is asked again "
+                       "as a fresh question.")
 
 # --------------------------------------------------------------------------- SP7 MOD
 # What iaso's panel adds (SP7 5.1, 5.8; sp7-realign-sp8 C6, C7).

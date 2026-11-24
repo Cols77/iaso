@@ -7,7 +7,7 @@ admission or coordination locks, manifests or guarded publish: it reports and ex
 
 Exit precedence: 1 (log integrity, validation errors, stale or dangling links of a touched
 requirement, links the range leaves stale or adds to untested
-files) before 5 (verification, and for work landing on the default branch a delivered
+files) before 5 (verification, and for work landing on the default branch a new or reworded
 requirement whose proof is not shown working or not confirmed by the owner) before 4 (an open
 intent conflict, a sure contradiction, a question waiting for the owner on a required record);
 0 is green. Records waiting on a judge, extensions, exemptions added in the range and
@@ -76,8 +76,8 @@ class MergeReport:
     judge_note: str = ""
     # SR-260 EX-30: the judge's questions waiting for the owner on a required record (exit 4)
     questions: tuple[Mapping[str, Any], ...] = ()     # {key, question, records, titles}
-    # SR-260 EX-28, DEC-256: work landing on the default branch delivers a requirement (an SR
-    # trailer in the range) whose proof is not shown working or not confirmed (exit 5)
+    # SR-260 EX-28, EX-33, DEC-618: a requirement the work landing on the default branch adds
+    # or rewords, whose proof is not shown working or not confirmed (exit 5)
     proofs: tuple[Mapping[str, Any], ...] = ()        # {id, title, why}
     # DEC-271: tests, questions and proofs hold only a merge into the default branch
     into_default: bool = True
@@ -380,10 +380,8 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
                                     only=None if coverage is None else coverage.judged)
         proofs = delivered_proofs(core, delivered, base=fork, paths=paths)
     questions = open_questions_on(core, required)
-    if into_default or preview:   # report-683650f8: flags the judge left standing, as questions
-        from iaso.understand.testchange import flag_questions
-
-        questions += flag_questions(core, verification)
+    # report-4901add3: a hidden-regression flag is never a question to the owner; it holds
+    # as a failing test, naming the work the judge cascade left (``merge.failing_line``)
 
     report = MergeReport(
         base=base, fork=fork, head=head, changed=tuple(paths), touched=tuple(touched),

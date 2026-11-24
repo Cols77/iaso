@@ -50,7 +50,8 @@ No test run (a failing test is read from the recorded evidence), no judgment bac
 (cards show a judgment only when one is already logged: ``conflict_rows(hook=True)``), no
 log-integrity diff: a few git calls and the record index. Its one write: an intent conflict
 the owner already answered before work began is settled with that answer (R17, ``check``).
-A non-zero exit refuses the commit; the operation stays in progress until it is settled, then the owner says
+A non-zero exit refuses the commit; the operation stays in progress until it is settled, then the
+owner says
 "finish the merge" (or "continue the rebase").
 
 ``iaso hooks install`` and ``iaso init`` install both hooks by default (R17); ``iaso
@@ -63,8 +64,6 @@ iaso.mergeHold=false commit`` (or ``... rebase --continue``) bypasses that one.
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import subprocess
 import sys
 from collections.abc import Collection, Mapping, Sequence
@@ -74,6 +73,7 @@ from typing import Any
 
 from iaso import launcher
 from iaso.boundary.prepush import ForeignHookError
+from iaso.paths import state_dir
 from iaso.present import owner_text
 
 HOOK = "pre-merge-commit"
@@ -564,10 +564,8 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     failing_tests = failing_tests_of(core, verification)
     main = ours == default_branch_of(root)   # DEC-271: tests, questions, proofs hold main only
     proofs = delivered_proofs(core, messages, base=base, paths=paths) if main else []
-    if main:   # report-683650f8: a flag the judge left standing is asked like a question
-        from iaso.understand.testchange import flag_questions
-
-        questions = [*questions, *flag_questions(core, verification)]
+    # report-4901add3: a hidden-regression flag is never a question; it holds as a failing
+    # test (``failing_tests_of``) with the work the judge cascade left
     # a settled conflict holds once: git wrote this commit's tree before its hook ran, so
     # the commit that finishes it ("finish the merge") records the settled version
     held = bool(collisions or unstaged or unreadable or settled
@@ -623,6 +621,16 @@ def open_questions_on(core: Any, required: Sequence[str]) -> list[dict[str, Any]
     return rows
 
 
+def flag_work(item: Mapping[str, Any]) -> str:
+    """report-4901add3: the work a hidden-regression flag on this failing test asks for, when
+    the judge cascade read the change and did not clear it; '' while it is still reading."""
+    for hidden in item.get("hidden_nodes") or ():
+        judge = hidden.get("judge") if isinstance(hidden, Mapping) else None
+        if isinstance(judge, Mapping) and judge.get("work"):
+            return str(judge["work"])
+    return ""
+
+
 def failing_tests_of(core: Any, verification: Mapping[str, Any]) -> list[dict[str, Any]]:
     """SR-260 (c), SR-254: the acceptance tests ``merge._verification`` holds on, read from
     the evidence with no test run (the report's ``failing`` and ``unverified``):
@@ -634,6 +642,9 @@ def failing_tests_of(core: Any, verification: Mapping[str, Any]) -> list[dict[st
             for item in items:
                 if key == "failing":
                     state = "regression" if item.get("regression") else "failing"
+                    work = flag_work(item)
+                    if work:    # report-4901add3: the workflow's work; the owner is not asked
+                        state += f", its test was changed just to pass: {work}"
                 else:
                     state = "never run" if item.get("state") == "none" else \
                         "stale since its last pass"
@@ -659,51 +670,25 @@ def verification_lines(verification: Mapping[str, Any]) -> list[str]:
 
 def delivered_proofs(core: Any, messages: Sequence[tuple[str, str]], *, base: str = "",
                      paths: Sequence[str] = ()) -> list[dict[str, Any]]:
-    """SR-260 (d), DEC-256, EX-28: the requirements the incoming commits' SR trailers name
-    (read through every renumber) whose proof is not shown working or not confirmed by the
-    owner (``proof.unconfirmed_proofs``). Asked only of a merge into the default branch.
-    With ``base`` and ``paths`` (what the merge changes against ``base``), only a requirement
-    whose behaviour the merge changes owes a proof: its words (pins aside) or its linked
-    code or tests differ at ``base``, or a plain commit naming it changes code or tests
-    (owner 2026-11-08, report-683650f8: a link refresh that names it delivers nothing, and
-    neither does a merge commit's list)."""
+    """SR-260 (d), DEC-256, EX-28: the requirements a merge into the default branch delivers
+    whose proof is not shown working or not confirmed by the owner
+    (``proof.unconfirmed_proofs``). With ``base`` and ``paths`` (what the merge changes
+    against ``base``), only a requirement that is new or reworded there owes a proof: that
+    is a changed intent, which the proof exercises. A requirement whose linked code or tests
+    changed while its words stand owes none: its tests verify it and the judges keep it
+    coherent with them (owner 2026-11-24, report-251bc353; before that, linked code or a
+    commit naming it also counted, owner 2026-11-08). Without ``base`` (no way to compare),
+    the requirements the incoming commits' SR trailers name."""
     from iaso.capture.proof import unconfirmed_proofs
     from iaso.claims import claimed_ids, trailer_aliases
-    from iaso.hashing import clean_rel_path, target_path
 
     if not messages:
         return []
-    aliases = trailer_aliases(core)
     if not base:
+        aliases = trailer_aliases(core)
         return unconfirmed_proofs(core, [i for sha, message in messages
                                          for i in claimed_ids(aliases, sha, message)])
-    index = core.index()
-    changed = {clean_rel_path(p) or p for p in paths}
-    reworded = set(_reworded(core, base, paths, index))
-
-    def behaviour_changed(rid: str) -> bool:
-        record = index.get(rid)
-        if record is None or rid in reworded:
-            return record is not None
-        return any((clean_rel_path(target_path(link.target) or "") or "") in changed
-                   for link in record.links if link.kind in ("implemented_by", "verified_by"))
-
-    ids: list[str] = []
-    for sha, message in messages:
-        named = claimed_ids(aliases, sha, message)
-        if named:
-            code = _changes_code(Path(core.root), sha)
-            ids += [i for i in named if code or behaviour_changed(i)]
-    return unconfirmed_proofs(core, ids)
-
-
-def _changes_code(root: Path, sha: str) -> bool:
-    """A plain commit (one parent) that changes a path outside ``.iaso/``: it delivers what
-    its trailer names, declared link or not. A merge commit's trailer is its branch's list."""
-    shown = _git(root, "show", "--format=%P", "--name-only", "--no-renames", sha) or ""
-    parents, _, names = shown.partition("\n")
-    return len(parents.split()) <= 1 and any(
-        line and not line.startswith(".iaso/") for line in names.splitlines())
+    return unconfirmed_proofs(core, _reworded(core, base, paths, core.index()))
 
 
 def merged_messages(root: Path, base: str, *, own_too: bool = False,

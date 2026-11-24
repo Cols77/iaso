@@ -8,11 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from ids import scenario
-from ids.gitrepo import make_repo, write
 from iaso.cli import main
 from iaso.present import owner_text
 from iaso.present.owner_text import bare_cli_verbs
+from ids import scenario
+from ids.gitrepo import make_repo, write
 
 
 @pytest.mark.sr("SR-257")

@@ -151,7 +151,8 @@ _LOGGED_OLD = (
 @pytest.mark.sr("SR-430")
 @pytest.mark.sr("SR-432")
 def test_no_tracked_file_mentions_the_old_name() -> None:
-    # owner 2026-11-16 ("Allow these 14, prevent new ones", DEC-580): judge reasons logged before the
+    # owner 2026-11-16 ("Allow these 14, prevent new ones", DEC-580): judge reasons logged before
+    # the
     # rewrite at logging; the log is hash-chained, so they stay until the history rewrite
     skip = {"uv.lock", *(f".iaso/log/test-change-verdict/20261116T{n}.json" for n in _LOGGED_OLD)}
     bad = []
@@ -312,7 +313,8 @@ def test_repair_gives_owner_messages_and_their_digests_back(tmp_path: Path) -> N
         return path
 
     premise = put("premise", "20261019T033542.442887Z-01345d00.json",
-                  {"text": new, "digest": sha256_text(new)})  # the old converter remapped with sha256_text
+                  # the old converter remapped with sha256_text
+                  {"text": new, "digest": sha256_text(new)})
     gate = put("gate", "20261019T033206.458414Z-09383d0a.json",
                {"digest": sha256_text(new), "state": "open"})
     approval = put("approval", "20261019T033206.458414Z-0000aaaa.json",
@@ -329,7 +331,8 @@ def test_repair_gives_owner_messages_and_their_digests_back(tmp_path: Path) -> N
     assert got["payload"] == {"text": said, "digest": prompt_digest(said)}
     assert got["digest"] == entry_digest(got)
     opened = json.loads(gate.read_text())
-    assert opened["payload"]["digest"] == prompt_digest(said) and opened["digest"] == entry_digest(opened)
+    assert (opened["payload"]["digest"] == prompt_digest(said)
+            and opened["digest"] == entry_digest(opened))
     assert approval.read_bytes() == before
 
 

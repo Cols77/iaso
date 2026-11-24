@@ -5,9 +5,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from mergedriver.mdhelpers import commit_all, ex, make_repo, record, run_git, write_record
 from iaso.api import open_core
 from iaso.boundary.premerge import check
+from mergedriver.mdhelpers import commit_all, ex, make_repo, record, run_git, write_record
 
 
 def test_edits_outside_the_merge_are_listed_not_held(tmp_path: Path) -> None:

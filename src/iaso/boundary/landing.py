@@ -1,19 +1,20 @@
 """The landing job (SR-296): after a merge into the default branch, in the background, in
 order: the tidy of what the landed records supersede (SR-286), the log compaction (SR-287),
 the repository's configured build (``merge.after_landing``, SR-377: iaso's plugin) committed with
-them, the finished worktrees removed (DEC-190), the folders of ended sessions removed, the judge backlog queued (SR-298), then every count the status still shows written down as
+them, the finished worktrees removed (DEC-190), the folders of ended sessions removed, the judge
+backlog queued (SR-298), then every count the status still shows written down as
 debug cases (SR-300). Each step's failure is itself a case and the next step still runs.
 
-It writes only main's tree and log (SR-301): never another worktree (but a finished, clean one it removes), another session's loop,
-gate or cards (but the folder of a session its SessionEnd hook marked ended), and it keeps a path an in-flight branch changed. A marker under
+It writes only main's tree and log (SR-301): never another worktree (but a finished, clean one it
+removes), another session's loop,
+gate or cards (but the folder of a session its SessionEnd hook marked ended), and it keeps a path
+an in-flight branch changed. A marker under
 ``.iaso/cache/landed/`` makes a second run for the same landing change nothing; the marker
 holds the line the next turn reads (``lines``), and the requirements the landing delivered
 whose proof was agreed as post-merge (SR-341), which the next turn tells the agent to show
 and ask the owner about until the owner confirmed them."""
 
 from __future__ import annotations
-
-from iaso.paths import state_dir
 
 import json
 import os
@@ -25,6 +26,8 @@ import time
 from collections.abc import Callable, Collection, Iterable, Mapping
 from pathlib import Path
 from typing import Any
+
+from iaso.paths import state_dir
 
 _ID = re.compile(r"^(?:INT|SR|DEC|FEAT|NC)-\d+$")
 # kinds that state a setting or a gate: never compacted, whatever their age
@@ -573,7 +576,8 @@ def finished_worktrees(root: Path, before: str, head: str) -> tuple[list[str], l
                 removed.append(tree.name)
                 continue
         except (OSError, subprocess.CalledProcessError) as exc:
-            reason = ((getattr(exc, "stderr", "") or str(exc)).strip().splitlines() or ["?"])[-1][:120]
+            reason = ((getattr(exc, "stderr", "") or str(exc)).strip().splitlines()
+                      or ["?"])[-1][:120]
         kept.append(f"worktree {tree.name} finished but kept: {reason}")
     return removed, kept
 
@@ -633,11 +637,12 @@ def slim_copies(root: Path) -> tuple[list[tuple[str, int]], list[str]]:
     change and no fixer running on its case; git keeps every removed file it can restore."""
     import shutil
 
-    from iaso import debug, selfdebug
+    from iaso import debug, progress, selfdebug
 
     root = Path(root).resolve()
     wt_dir = state_dir(root) / "wt"
-    busy = {selfdebug._slug(c["id"]) for c in debug.open_cases(root) if debug._alive(c.get("pid"))}
+    busy = {selfdebug._slug(c["id"]) for c in debug.open_cases(root)
+            if progress._alive(c.get("pid"))}
     done: list[tuple[str, int]] = []
     skipped: list[str] = []
     for block in _git(root, "worktree", "list", "--porcelain").split(chr(10) * 2):

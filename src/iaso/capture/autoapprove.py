@@ -85,10 +85,9 @@ def jev_ready(core: Core) -> tuple[bool, str]:
 def auto_approve_state(core: Core, *, with_model: bool = False) -> AutoApproveState:
     """``with_model``: also find the last JEV model seen, a walk back through the judgments
     that only ``config show`` prints (the status line never pays it, report-30e224a3)."""
+    from iaso import words
     from iaso.capture.calibrate import latest_calibration
     from iaso.capture.ownerconfig import latest, source_of
-
-    from iaso import words
 
     switch = latest(words.events_of(core, ("prompt", "owner-words", "config")))
     settings = switch.payload["auto_approve"] if switch is not None else None

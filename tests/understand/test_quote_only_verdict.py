@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+
+from iaso.api import open_core
 from understand.test_judge_job import (
     _apply,
     build_job,
@@ -12,8 +14,6 @@ from understand.test_judge_job import (
     verdict_answer,
     world,  # noqa: F401
 )
-
-from iaso.api import open_core
 
 pytestmark = pytest.mark.sr("SR-241")
 

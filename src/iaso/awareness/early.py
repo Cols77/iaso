@@ -61,7 +61,7 @@ def _clip_pair(theirs: str, ours: str, width: int = 160) -> tuple[str, str]:
     ca, cb = _clip(a, width), _clip(b, width)
     if ca != cb or a == b:
         return ca, cb
-    at = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+    at = next((i for i, (x, y) in enumerate(zip(a, b, strict=False)) if x != y), min(len(a), len(b)))
     start = max(0, at - 20)
     pre = "..." if start else ""
     return pre + _clip(a[start:], width - len(pre)), pre + _clip(b[start:], width - len(pre))
@@ -249,7 +249,8 @@ def _judge(backend: Any, theirs: str, record: Any) -> tuple[str, str, bool]:
 
 
 # the term overlap above which a live requirement is judged against a new one (SR-165)
-LIVE_OVERLAP = 1.5   # query.overlap is a weighted term count, not 0..1: related pairs score 1.9+, unrelated ~0.5
+# query.overlap is a weighted term count, not 0..1: related pairs score 1.9+, unrelated ~0.5
+LIVE_OVERLAP = 1.5
 
 
 LIVE_LIMIT = 8   # judged per new requirement: a related pair can rank 4th by words alone

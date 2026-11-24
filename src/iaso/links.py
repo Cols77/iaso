@@ -581,7 +581,8 @@ def end_texts(root: Path, link: Link) -> tuple[str, str] | None:
             before = _segment(text, qualname)
             if before is not None and sha256_text(before) == link.pin.target:
                 return before, now or ""
-    # shortcut: a loose blob can be pruned by git gc after ~2 weeks; record the pin in a ref if repins come later than that
+    # shortcut: a loose blob can be pruned by git gc after ~2 weeks; record the pin in a ref if
+    # repins come later than that
     text = _kept_text(root, link.pin.target)
     before = None if text is None else _segment(text, qualname)
     if before is not None and sha256_text(before) == link.pin.target:
