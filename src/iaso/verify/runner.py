@@ -400,7 +400,7 @@ def run_pytest(root: Path, args: Sequence[str], *, timeout_s: float | None = Non
             os.remove(report_path)
         except OSError:
             pass
-    if result.timed_out:
+    if result.timed_out or not report:  # no report: killed mid-run (report-48447765)
         result.nodes = finished_nodes(_read_stream(stream_path))
     try:
         os.remove(stream_path)

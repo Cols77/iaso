@@ -159,7 +159,13 @@ def report_lines(report: Any, core: Any = None) -> list[str]:
                      f"{len(report.outcomes)} finished and were recorded; the rest gives no "
                      "evidence (the next selection allows for this pace); run again, or "
                      "narrow it with --nodes")
-    if report.aborted:
+    from iaso.verify.evidence import interrupted
+
+    if report.aborted and interrupted(report.aborted):
+        lines.append(f"iaso: run aborted ({report.aborted}): {len(report.outcomes)} finished "
+                     "and were recorded; the rest did not run and gives no evidence; "
+                     "run it again")
+    elif report.aborted:
         lines.append(f"iaso: run aborted ({report.aborted}): the selected tests did not run "
                      "and count as failed; fix the cause and run again")
     if report.discarded:
