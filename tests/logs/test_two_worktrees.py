@@ -7,10 +7,10 @@ from pathlib import Path
 import pytest
 from logutil import entries
 
-from logs.gitrepo import add_worktree, commit_all, make_repo, run_git
 from iaso import approvals, log
 from iaso.api import open_core
 from iaso.validate import validate
+from logs.gitrepo import add_worktree, commit_all, make_repo, run_git
 
 pytestmark = pytest.mark.sr("SR-232")
 

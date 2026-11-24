@@ -6,8 +6,6 @@ confirms anything."""
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import json
 import time
 from collections import Counter
@@ -15,6 +13,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from iaso.paths import state_dir
 from iaso.present import owner_text
 from iaso.understand import files
 
@@ -241,7 +240,8 @@ def _turn_upkeep(core: Any, session: str, turn: Mapping[str, Any], transcript: A
             from iaso.understand import backlog, question, tidy
 
             backlog.resume(core, session)    # a pass a failure interrupted goes on (spec 8)
-            tidy.enqueue(core, session)      # SR-162: the model reads the open questions after this turn
+            # SR-162: the model reads the open questions after this turn
+            tidy.enqueue(core, session)
             question.enqueue(core, session, transcript)   # SR-167: a question to raise
         except Exception:  # noqa: BLE001 - queueing never costs the owner their summary
             pass

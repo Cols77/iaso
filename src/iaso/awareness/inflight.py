@@ -40,8 +40,6 @@ words), never "this request's version": every branch reads the one answer the sa
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import copy
 import json
 import os
@@ -54,6 +52,7 @@ from typing import Any
 
 from iaso.awareness import gitfiles
 from iaso.contracts import Overlap
+from iaso.paths import state_dir
 
 REF = "refs/iaso/claims"
 VERSION = 1

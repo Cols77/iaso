@@ -62,7 +62,8 @@ def test_ex6_typed_ask_switches_it_back(repo_core) -> None:
 
 def test_ex5_an_event_without_the_owners_typed_words_switches_nothing(repo_core) -> None:
     repo = Path(repo_core.root)
-    text = "/iaso evaluator ask"                # the digest and quote say ask, the event says always
+    # the digest and quote say ask, the event says always
+    text = "/iaso evaluator ask"
     digest = log_prompt(repo, text)
     repo_core.log_append("events", "config", {
         evaluatorpref.KEY: "always", "by": "owner", "via": "typed",

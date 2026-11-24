@@ -1,4 +1,5 @@
-"""SR-306: the merge check refuses a landing while validate shows any error or a link is left stale."""
+"""SR-306: the merge check refuses a landing while validate shows any error or a link is left
+stale."""
 
 from __future__ import annotations
 
@@ -6,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from mergedriver.mdhelpers import commit_all, ex, make_repo, iaso, record, run_git, write_record
 from iaso.api import open_core
 from iaso.boundary.premerge import check
+from mergedriver.mdhelpers import commit_all, ex, iaso, make_repo, record, run_git, write_record
 
 
 def _pair(tmp_path: Path) -> tuple[Path, Path]:

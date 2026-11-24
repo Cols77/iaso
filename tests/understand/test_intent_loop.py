@@ -202,6 +202,20 @@ def test_sr194_ex3_done_refuses_while_the_proof_is_not_shown(
     assert _loop(intent)["stages"]["build"] == {"state": "open"}
 
 
+@pytest.mark.sr("SR-341", "SR-222")
+def test_sr341_a_post_merge_proof_does_not_keep_the_intent_open(
+        intent: Path, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    """It can only be shown once the branch has landed, and the loop closes before the landing."""
+    low = _findings(tmp_path, "low")
+    _run(intent, "gate", "clarify", "--intent", "INT-001", "--findings", low)
+    _run(intent, "gate", "plan", "--intent", "INT-001", "--findings", low)
+    proof.set_plan(open_core(intent), "SR-040", "see it once main has it", "command")
+    assert _run(intent, "done", "--intent", "INT-001") == 1     # SR-341 EX-3: not agreed
+    assert "SR-040" in capsys.readouterr().err
+    proof.set_plan(open_core(intent), "SR-040", "see it once main has it", "command", True)
+    assert _run(intent, "done", "--intent", "INT-001") == 0
+
+
 @pytest.mark.sr("SR-253")
 def test_sr197_ex2_a_stated_proof_not_shown_keeps_the_intent_open(
         intent: Path, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:

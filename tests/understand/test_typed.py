@@ -5,6 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+
+from iaso.api import open_core
+from iaso.understand import files, read, typed
 from understand.test_read_apply import approvals
 from understand.test_read_job import (
     SESSION,
@@ -14,9 +17,6 @@ from understand.test_read_job import (
     record_text,
     state,
 )
-
-from iaso.api import open_core
-from iaso.understand import files, read, typed
 
 pytestmark = pytest.mark.sr("SR-214")
 

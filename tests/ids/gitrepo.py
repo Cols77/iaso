@@ -72,7 +72,8 @@ KIND_DIRS = {"INT": "intents", "SR": "requirements", "DEC": "decisions", "FEAT":
 
 
 def write(root: Path, record_id: str, title: str, **fields: object) -> Path:
-    path = (root / ".iaso" if (root / ".iaso").exists() or not (root / ".iaso").exists() else root / ".iaso") / KIND_DIRS[record_id.split("-")[0]] / f"{record_id}.md"
+    path = (root / ".iaso" if (root / ".iaso").exists() or not (root / ".iaso").exists()
+            else root / ".iaso") / KIND_DIRS[record_id.split("-")[0]] / f"{record_id}.md"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(record_text(record_id, title, **fields).encode("utf-8"))
     return path

@@ -7,9 +7,9 @@ import json
 from pathlib import Path
 
 import pytest
-
 from boundary.test_landing import debug_cases, decision, docs, head, land_branch
 from mergedriver.mdhelpers import commit_all, record, run_git, write_record
+
 from iaso.boundary import landing
 
 pytestmark = pytest.mark.sr("SR-286")
@@ -125,7 +125,8 @@ def test_the_tidy_sweeps_old_proof_cov_and_pytest_numbered_folders(
     import time
 
     monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
-    old = [tmp_path / "iaso-proof-a", tmp_path / "iaso-cov-b", tmp_path / "pytest-of-u" / "pytest-7"]
+    old = [tmp_path / "iaso-proof-a", tmp_path / "iaso-cov-b",
+           tmp_path / "pytest-of-u" / "pytest-7"]
     fresh = tmp_path / "pytest-of-u" / "pytest-8"
     for d in (*old, fresh):
         (d / "sub").mkdir(parents=True)

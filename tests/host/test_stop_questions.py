@@ -4,14 +4,17 @@ nobody."""
 
 from __future__ import annotations
 
+import importlib
 from pathlib import Path
 
 import pytest
-from host.test_answer_rejudge import ASK, judge_asks, world  # noqa: F401
+from host.test_answer_rejudge import ASK, judge_asks  # noqa: F401
 from host.test_stop import _block, run_stop, start_turn
 from understand.test_judge_job import SESSION
 
 from iaso.hosts.claude_code import ask_gate, stop
+
+world = importlib.import_module("host.test_answer_rejudge").world
 
 pytestmark = pytest.mark.sr("SR-361")
 

@@ -6,14 +6,14 @@ YAML is imported only on a cache miss: the parsed config is cached as JSON in
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import dataclasses
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from iaso.paths import state_dir
 
 DEFAULT_INFRA_GLOBS = ("**/conftest.py", "pyproject.toml", "uv.lock", "pytest.ini", "tox.ini",
                        "setup.cfg")
@@ -39,7 +39,8 @@ class VerifyConfig:
     coverage: str = "auto"
 
 
-# Soft budgets per hook, from process start (SR-181, SR-310). Generous on purpose: on a loaded 2-core
+# Soft budgets per hook, from process start (SR-181, SR-310). Generous on purpose: on a loaded
+# 2-core
 # machine a 4 s budget still skipped the check on most turns (pytest alone starts in 15 s
 # there). They sit under the watchdog's hard limit (hookio.HARD_LIMIT_S, 90 s, or
 # hooks.hard_limit_s), which is the bound; a cut keeps the intent-translation lines
@@ -201,7 +202,8 @@ class UnderstandConfig:
 
     dispatch: str = "auto"       # auto | claude-code | codex | hermes | openrouter
     model: str = "haiku"
-    judge_model: str = "haiku"       # SR-182: gives the verdict below JEV's threshold (or without JEV)
+    # SR-182: gives the verdict below JEV's threshold (or without JEV)
+    judge_model: str = "haiku"
     repin_model: str = "sonnet"      # SR-111 EX-4: judges whether a stale link's change matters
     # SR-114: JEV repins alone at or above this probability, set from the labelled repin set
     # (``eval --repin``: the lowest threshold with no false repin); None leaves the tier off
@@ -230,7 +232,7 @@ class UnderstandConfig:
                              + ", ".join(LEVELS) + f"; got {', '.join(map(str, self.levels))}")
 
 
-def model_of(config: "Config", level: str) -> str:
+def model_of(config: Config, level: str) -> str:
     """SR-389: the model a level runs; a name that is no level is a model and stays as it is."""
     return config.understand.levels.get(level, level)
 

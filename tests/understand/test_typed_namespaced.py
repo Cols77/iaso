@@ -4,8 +4,6 @@
 
 from __future__ import annotations
 
-from iaso.normalize import sha256_text
-
 from pathlib import Path
 
 import pytest
@@ -13,6 +11,7 @@ import pytest
 from iaso.api import open_core
 from iaso.capture import ownerconfig
 from iaso.capture.autoapprove import auto_approve_state
+from iaso.normalize import sha256_text
 from iaso.understand import clarify, files, read, typed
 from understand.test_read_job import (
     SESSION,
@@ -170,7 +169,8 @@ def test_an_undo_entry_must_cite_a_logged_prompt(repo: Path) -> None:
     from iaso.log import entry_digest
 
     quote = "/iaso undo SR-001"
-    payload = {"by": "undone", "via": "typed", "quote": quote, "prompt_digest": prompt_digest(quote),
+    payload = {"by": "undone", "via": "typed", "quote": quote,
+               "prompt_digest": prompt_digest(quote),
                "records": [{"id": "SR-001", "hash": "sha256:x"}]}
     raw = {"v": 1, "kind": "revocation", "at": "t", "marker": "agent-1", "payload": payload,
            "prev": None}

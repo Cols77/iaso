@@ -4,6 +4,7 @@ unchanged. The meaning cascade is stubbed to repin; git is real."""
 
 from __future__ import annotations
 
+import importlib
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,7 +14,9 @@ import pytest
 from iaso import debug, selfdebug
 from iaso.api import open_core
 from iaso.links import AfterTests, repin
-from tests.debug.test_selffix import SR1, _git, iaso_repo  # noqa: F401 - fixture
+from tests.debug.test_selffix import SR1, _git  # noqa: F401 - fixture
+
+iaso_repo = importlib.import_module("tests.debug.test_selffix").iaso_repo
 
 pytestmark = pytest.mark.sr("SR-351")
 

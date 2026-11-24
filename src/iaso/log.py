@@ -21,8 +21,6 @@ committed. Every entry records the session marker in force.
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import heapq
 import json
 import os
@@ -35,7 +33,7 @@ from typing import Any
 
 from iaso.contracts import LogEntry, LogStream, MigrationReport
 from iaso.normalize import canonical_json, sha256_bytes
-from iaso.paths import IasoPaths
+from iaso.paths import IasoPaths, state_dir
 
 SCHEMA = 1
 LOCK_WAIT_S = 2.0
@@ -57,12 +55,11 @@ STREAM_OF_KIND: dict[str, LogStream] = {"test-run": "evidence", "merge-evidence"
 # test (tests/logs/test_kinds.py).
 SHARED_KINDS = frozenset({
     "approval", "config", "calibration",
-    "judgment", "test-run", "mod-hello",
-    "revocation", "browser-hello", "escalation-declined", "renumber", "import", "claims-ingest",
+    "judgment", "test-run",
+    "revocation", "escalation-declined", "renumber", "import", "claims-ingest",
     "conflict-resolution", "waiver",
     "proof-confirmed",    # DEC-116: the owner's yes to a proof (the outcome, not their words)
     "proof-verified", "proof-not-verified", "proof-overruled",  # SR-397: outcomes only
-    "selfdebug-review",   # SR-326: the judge review of a self-fix, evidence of the landing
     "test-change-verdict",   # SR-207: a judge's reading of a test edit that hid a regression
     "question-pushback", "question-ruling",   # SR-362: past send-backs (the step is gone)
 })
@@ -97,6 +94,8 @@ LOCAL_KINDS = frozenset({
     "job-note", "triage", "merge-evidence", "repin", "relink", "unlink", "eval-run", "jev-setup",
     "intent-gate", "intent-done", "card-unsettled", "answer-unbound",
     "question-withdrawn", "answer-read",
+    # DEC-605, DEC-607: machine-local; a debug case's review, a mod's and the browser's hello
+    "selfdebug-review", "mod-hello", "browser-hello",
 }) | OWNER_WORDS_KINDS
 
 _KIND_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
@@ -645,10 +644,67 @@ def _legacy_lines(paths: IasoPaths, stream: LogStream,
             offset += len(line)
 
 
+def slim_test_run(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """A ``test-run`` payload in its compact stored form (SR-454): each test once as a row
+    under its file, the closure hashes listed once, attempts only where a rerun made more
+    than one (SR-254's flaky evidence); a single attempt is the outcome and is dropped."""
+    out = {k: v for k, v in payload.items() if k != "nodes"}
+    closures: list[Any] = []
+    files: dict[str, list[list[Any]]] = {}
+    for node in payload.get("nodes") or []:
+        file, sep, rest = str(node.get("id", "")).partition("::")
+        closure = node.get("closure")
+        if closure is not None and closure not in closures:
+            closures.append(closure)
+        test_hash, duration = node.get("test_hash"), node.get("duration_s")
+        if isinstance(test_hash, str) and test_hash.startswith("sha256:"):
+            test_hash = test_hash[7:]  # the prefix is the same on every row; expand puts it back
+        row = [rest if sep else None, node.get("outcome"), test_hash,
+               None if closure is None else closures.index(closure), duration]
+        extra = {k: v for k, v in node.items() if k not in _SLIM_KEYS}
+        if len(node.get("attempts") or ()) > 1:
+            extra["attempts"] = node["attempts"]
+        files.setdefault(file, []).append(row + [extra] if extra else row)
+    out["slim"] = {"closures": [c[7:] if isinstance(c, str) and c.startswith("sha256:") else c
+                                for c in closures], "files": files}
+    return out
+
+
+_SLIM_KEYS = frozenset({"id", "outcome", "test_hash", "closure", "duration_s", "attempts"})
+
+
+def expand_test_run(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """The payload of today's format from a slim one; a payload without ``slim`` as is."""
+    slim = payload.get("slim")
+    if not isinstance(slim, dict):
+        return payload  # type: ignore[return-value]
+    closures = ["sha256:" + c if isinstance(c, str) and len(c) == 64 else c
+                for c in slim.get("closures") or []]
+    nodes = []
+    for file, rows in (slim.get("files") or {}).items():
+        for name, outcome, test_hash, closure, duration, *extra in rows:
+            if isinstance(test_hash, str) and not test_hash.startswith("sha256:") \
+                    and len(test_hash) == 64:
+                test_hash = "sha256:" + test_hash
+            node = {"id": file if name is None else f"{file}::{name}", "outcome": outcome,
+                    "duration_s": duration, "closure": None if closure is None
+                    else closures[closure], "test_hash": test_hash}
+            if extra:
+                node.update(extra[0])
+            node.setdefault("attempts", [outcome])
+            nodes.append(node)
+    out = {k: v for k, v in payload.items() if k != "slim"}
+    out["nodes"] = nodes
+    return out
+
+
 def _to_entry(stream: LogStream, raw: Mapping[str, Any], offset: int, name: str) -> LogEntry:
     """A ``LogEntry`` built without the frozen dataclass's per-field ``__setattr__`` (a
     third of a warm read of 2000 entries); same class, same fields."""
     get = raw.get
+    if get("kind") == "test-run" and "slim" in (get("payload") or ()):
+        raw = {**raw, "payload": expand_test_run(raw["payload"])}
+        get = raw.get
     entry = object.__new__(LogEntry)
     entry.__dict__.update(stream=stream, kind=str(get("kind", "")), at=str(get("at", "")),
                           marker=str(get("marker", "none")), payload=get("payload") or {},
@@ -778,7 +834,8 @@ def _chain_row(raw: Mapping[str, Any] | None) -> list[str] | None:
 
 def chain_order(paths: IasoPaths, stream: LogStream,
                 since_offset: int = 0) -> list[tuple[str, str, int]]:
-    """``(name, kind, offset)`` of every entry of ``stream``, in the full read's order (by ``at``, the
+    """``(name, kind, offset)`` of every entry of ``stream``, in the full read's order (by ``at``,
+    the
     chain through every kind, the name; the same keys and dedup as ``_all_entries``), through
     a cache of those fields alone (``log_chain_pack``): a read of some kinds is ordered
     exactly as the full read without holding the other kinds' payloads (report-30e224a3).
@@ -1113,7 +1170,7 @@ def append_many(paths: IasoPaths, stream: LogStream,
         kept, held = split_owner_words(kind, payload)
         pending.extend(("owner-words", words) for words in held)   # the words first
         asked.add(len(pending))
-        pending.append((kind, kept))
+        pending.append((kind, slim_test_run(kept) if kind == "test-run" else kept))
     for kind, payload in pending:
         _validate_append(paths, stream, kind, payload)
         canonical_json(payload)  # serialization errors must also precede persistence
@@ -1210,7 +1267,8 @@ def stream_stamp(paths: IasoPaths, stream: LogStream) -> str:
 
 def verify_chain(paths: IasoPaths, stream: LogStream) -> list[str]:
     """Problems in a stream, naming the file or the legacy line: unparsable files and lines,
-    wrong digests (an edited entry or legacy line), a file name that does not parse or a migrated name whose
+    wrong digests (an edited entry or legacy line), a file name that does not parse or a migrated
+    name whose
     suffix does not match its digest. A ``prev`` naming no entry here is no problem (SR-322)."""
     problems: list[str] = []
     files: list[tuple[str, dict[str, Any]]] = []
@@ -1317,6 +1375,11 @@ def archive(paths: IasoPaths, names: Iterable[str]) -> list[str]:
                     handle.flush()
                     os.fsync(handle.fileno())
                 changed.append(segment.relative_to(paths.root).as_posix())
+                # report-937394d2: a segment this process wrote or created is its own, so a
+                # later ``stage_written`` takes it along with the removals of the moved entries
+                written = _WRITTEN.setdefault(os.path.realpath(paths.root), [])
+                if f"{kind}/{SEGMENT}" not in written:
+                    written.append(f"{kind}/{SEGMENT}")
             for file_name in moved:  # removed only once the segment holds it
                 try:
                     os.remove(directory / file_name)

@@ -3,7 +3,10 @@ a word rule; nothing is confirmed, settled or rejected on a failure."""
 
 from __future__ import annotations
 
+import calendar
 import json
+import time
+import types
 from pathlib import Path
 
 import pytest
@@ -46,8 +49,19 @@ def test_ex3_unreachable_model_summary_says_not_checked_and_retries(
     assert lost.job == job.id and lost.status == "error"
     assert lost.error.step == "run" and "could not be reached" in lost.error.message
     assert applied == []                                  # nothing came of it
-    # the next turn asks again; the model is back
+    # the next turn asks again; the model is back, but the job's wait has not passed
     fake.script = {"a": {"ok": True}}
+    failed = calendar.timegm(time.strptime(lost.finished, "%Y-%m-%dT%H:%M:%SZ"))
+    wait = queue.HOST_WAIT_S[0]
+    clock = types.SimpleNamespace(time=lambda: failed + wait - 1, strptime=time.strptime)
+    monkeypatch.setattr(queue, "time", clock)             # queue's clock only, not the worker's
+    assert not queue.due(lost, 1)
+    assert queue.retry_failed(core, "s1") == []
+    worker.run_once(core, "s1")
+    assert applied == [] and len(fake.ran("a")) == 1      # the model was not asked again
+    assert [r.job for r in queue.failures(core, "s1")] == [job.id]
+    # a prompt after the wait runs it again
+    clock.time = lambda: failed + wait
     assert queue.retry_failed(core, "s1") == [job.id]
     assert worker.run_once(core, "s1") == [job.id]
     assert queue.failures(core, "s1") == [] and applied == [job.id]
@@ -63,7 +77,7 @@ def test_a_failed_needs_job_is_retried_before_its_dependent(
     second = _job("b", needs=first.id)
     queue.enqueue(core, second)
     queue.enqueue(core, first)
-    fake.failing()
+    fake.failing("run", "down")                 # no host failure: due again at once
     worker.run_once(core, "s1")
     assert {r.job for r in queue.failures(core, "s1")} == {first.id, second.id}
     fake.script = {}
@@ -165,7 +179,7 @@ def test_failures_lists_error_results_without_a_later_ok(
         repo: Path, fake: FakeDispatcher, monkeypatch: pytest.MonkeyPatch) -> None:
     fake_kinds(monkeypatch, {"a": FakeKind("a")})
     core = Core(repo)
-    fake.failing()
+    fake.failing("run", "down")                 # no host failure: due again at once
     for n in (2, 1):
         queue.enqueue(core, _job("a", n))
     worker.run_once(core, "s1")

@@ -8,11 +8,11 @@ from typing import Any
 
 import pytest
 from capture.capture_helpers import log_prompt
-from understand.fakes import FakeDispatcher, owner_level
 
 from iaso import approvals
 from iaso.api import open_core
 from iaso.understand import clarify, files, gate, worker
+from understand.fakes import FakeDispatcher, owner_level
 
 pytestmark = pytest.mark.sr("SR-223")
 

@@ -7,6 +7,10 @@ from pathlib import Path
 import pytest
 from understand.fakes import as_worker
 
+from iaso import cli
+from iaso.api import open_core
+from iaso.normalize import sha256_text
+from iaso.understand import read
 from mergedriver.mdhelpers import (
     OURS_STATEMENT,
     THEIRS_STATEMENT,
@@ -18,10 +22,6 @@ from mergedriver.mdhelpers import (
     record,
     shown,
 )
-from iaso import cli
-from iaso.api import open_core
-from iaso.normalize import sha256_text
-from iaso.understand import read
 
 pytestmark = pytest.mark.sr("SR-211")
 SR = ".iaso/requirements/SR-005.md"

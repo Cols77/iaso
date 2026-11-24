@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from mergedriver.mdhelpers import Counter, record
 from iaso.mergedriver import merge_texts
+from mergedriver.mdhelpers import Counter, record
 
 LABELS = ("main", "feat-x")
 
@@ -50,8 +50,8 @@ def test_unparsable_side_clean_text_merge_exits_0() -> None:
 @pytest.mark.sr("SR-256")
 def test_validate_names_a_text_merged_record(repo) -> None:
     """sp6 7.6: a record file left with conflict markers is named in the owner's terms."""
-    from mergedriver.mdhelpers import iaso, write_record
     from iaso.present.owner_text import bare_cli_verbs
+    from mergedriver.mdhelpers import iaso, write_record
 
     path = write_record(repo, record(statement="a"))
     text = merge_texts(record(statement="a"), record(statement="b"),

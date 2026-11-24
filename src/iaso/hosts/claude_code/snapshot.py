@@ -6,8 +6,6 @@ itself recomputes nothing.
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import dataclasses
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -23,6 +21,7 @@ from iaso.contracts import (
 )
 from iaso.hosts.claude_code.hookio import write_json_atomic
 from iaso.normalize import utc_now
+from iaso.paths import state_dir
 
 SNAPSHOT_VERSION = 1
 

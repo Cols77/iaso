@@ -479,9 +479,9 @@ def test_host_edit_asks_about_both_worktree_versions_before_writing(
     import io
     import json
 
+    from iaso import main_guard
     from iaso.hosts.claude_code import pretool, question_answer
     from iaso.understand import cmd_clarify
-    from iaso import main_guard
 
     main, other = setup(tmp_path)
     change(other, "A relay pins the group claimed by feat-x.")

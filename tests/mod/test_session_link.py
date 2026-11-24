@@ -18,9 +18,9 @@ from pathlib import Path
 
 import pytest
 
-from mod.helpers import DIGEST, SESSION, run_mod
 from iaso.hosts.claude_code import hookio, session_start
 from iaso.mod import handshake
+from mod.helpers import DIGEST, SESSION, run_mod
 
 pytestmark = pytest.mark.sr("SR-264")
 

@@ -1,7 +1,8 @@
 """Optional, advisory judgment (spec 8.2): ``get_backend`` and ``get_cascade``.
 
 Parts of iaso that need no judgment work without any judgment service. ``judgment.backend``
-in ``config.yaml`` in the records folder picks the judge: ``jev`` (needs a key outside the repository),
+in ``config.yaml`` in the records folder picks the judge: ``jev`` (needs a key outside the
+repository),
 ``disabled`` or ``fake`` (tests). There is no rule-based stand-in (INT-029): with no judge
 configured, or a judge that has no key, times out or fails, judging raises
 ``JudgmentUnavailable`` naming the judge and the cause. Judgments order, filter and annotate;
@@ -12,8 +13,6 @@ Kept import-light: the prompt hook calls ``get_backend`` every turn.
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import json
 import time
 from collections.abc import Mapping, Sequence
@@ -21,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from iaso.contracts import FidelityPacket, Judgment, LinkState, Record
+from iaso.paths import state_dir
 
 BACKENDS = ("jev", "disabled", "fake")
 NOTICE_WINDOW_S = 12 * 3600
@@ -258,7 +258,8 @@ def _keep(path: Path, held: Mapping[str, Any]) -> None:
         pass
 
 
-RAN = frozenset({"unusable-answer"})    # SR-413 EX-6, DEC-582: the judge ran but could not settle: plain, not red
+# SR-413 EX-6, DEC-582: the judge ran but could not settle: plain, not red
+RAN = frozenset({"unusable-answer"})
 
 
 def judge_down(root: Path, judge: str, cause: str, *, code: str = "", detail: str = "",
@@ -406,6 +407,7 @@ def get_backend(core: Any, *, hook: bool) -> Any:
         return open_jev(core, config, hook=hook, thresholds=thresholds)
     if not name:
         raise JudgmentUnavailable("no judge", "judgment.backend is not set in "
-                                  "the records folder's config.yaml; set it to jev", code="not-configured")
+                                  "the records folder's config.yaml; set it to jev",
+                                  code="not-configured")
     raise JudgmentUnavailable("no judge", f"judgment.backend is {name!r}, which is not a "
                               "judge; set judgment.backend to jev", code="not-configured")

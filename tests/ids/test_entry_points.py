@@ -5,15 +5,14 @@ from __future__ import annotations
 
 import json
 import re
-import sys
 from pathlib import Path
 
 import pytest
 
-from ids.gitrepo import make_repo, run_git, write
 from iaso import ids
 from iaso.cli import main
 from iaso.paths import IasoPaths
+from ids.gitrepo import make_repo, run_git, write
 
 pytestmark = pytest.mark.sr("SR-257")
 

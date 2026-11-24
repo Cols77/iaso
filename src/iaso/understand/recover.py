@@ -109,6 +109,26 @@ def transcripts_root() -> Path:
     return Path(override) if override else Path.home() / ".claude" / "projects"
 
 
+def forget_sessions_under(folder: Path | str) -> list[Path]:
+    """report-251bc353: remove the session folders Claude Code kept for runs started in
+    ``folder`` or below it (an evaluator's or fixer's workspace, gone once the run ends), so
+    no run leaves a folder under ``~/.claude/projects``; the removed folders."""
+    import shutil
+
+    name = project_dir_name(folder)
+    parent = transcripts_root()
+    gone: list[Path] = []
+    try:
+        kept = list(parent.iterdir())
+    except OSError:
+        return gone
+    for path in kept:
+        if path.is_dir() and (path.name == name or path.name.startswith(name + "-")):
+            shutil.rmtree(path, ignore_errors=True)
+            gone.append(path)
+    return gone
+
+
 def _text_of(content: Any) -> str:
     if isinstance(content, str):
         return content

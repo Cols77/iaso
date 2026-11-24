@@ -27,7 +27,11 @@ Run iaso as `{iaso}`. The owner's intent lives in files; read it before acting.
   `conflict choose`, `turn start`, `hook prompt`, `owner` or `mod`; `undo` and `go` are typed
   by the owner and done by the hook. Merges, conflicts: references/merge.md,
   references/conflicts.md. Commits carry an `SR: SR-###` trailer naming what they serve.
-- Asked: hook limit `hooks.hard_limit_s` (<=119 s); a study, any words: references/study.md.
+- Asked to change a hook limit ("let hooks run up to N s"): set `hard_limit_s:` under
+  `hooks:` in `.iaso/config.yaml` (soft budgets: `budget_ms:` there); never edit
+  `.claude/settings.json` or the plugin's host timeouts. Above 119 s, set 119 and
+  tell the owner the host would cut a longer hook first.
+- Asked for a study, any words: references/study.md.
 Questions to the owner (the only place these rules are written; every other skill and the
 /iaso command point here): iaso's judge approves on the owner's behalf; no approval command
 exists, and you never decide on your own that the owner approved.

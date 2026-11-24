@@ -58,7 +58,7 @@ def test_any_other_failure_is_run_again_at_once() -> None:
 def test_a_closed_job_is_kept_never_run_again_and_no_failure(repo, monkeypatch) -> None:
     """report-4aae9912: closing writes a ``closed`` result beside a copy of the earlier one."""
     from iaso.understand import files, jobs, worker
-    from understand.test_worker_parallel import _job, _enqueue, _setup
+    from understand.test_worker_parallel import _enqueue, _job, _setup
 
     core, dispatcher, applied = _setup(repo, monkeypatch, 1)
     done, failing = _enqueue(core, 2)

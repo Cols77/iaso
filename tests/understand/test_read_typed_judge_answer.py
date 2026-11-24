@@ -8,12 +8,12 @@ kept offering "end the program" after the owner typed "print draw, then a new ga
 from __future__ import annotations
 
 import pytest
-from understand.fakes import as_worker
-from understand.test_read_apply import write_applied
-from understand.test_read_job import SESSION, log_prompt, make_core, record_text
 
 from iaso.api import open_core
 from iaso.understand import jobs, judge, read
+from understand.fakes import as_worker
+from understand.test_read_apply import write_applied
+from understand.test_read_job import SESSION, log_prompt, make_core, record_text
 
 pytestmark = pytest.mark.sr("SR-214")
 

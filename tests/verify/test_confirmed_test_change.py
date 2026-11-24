@@ -209,6 +209,85 @@ def test_a_failed_judge_job_keeps_the_flag(confirmed, monkeypatch, tmp_path) -> 
     assert item["judge"]["pending"] and not item["judge"]["real"]
 
 
+# -- report-4901add3: the judge cascade decides a test-change flag; the owner is never asked ---
+
+
+def test_a_test_change_flag_is_decided_by_the_judge_cascade_and_never_asked_of_the_owner(
+        confirmed, monkeypatch, capsys) -> None:
+    """Owner 2026-11-24: no test-change flag is put to the owner. A level that is unsure hands
+    the change one level up; a reading of made just to pass is work the merge check names
+    (restore the check, or show the requirement change), held as a failing test with no
+    question. The judge is given the commits that changed the test and the records they
+    name, not only the requirement the test is linked to."""
+    from iaso.boundary import merge_report, render
+    from iaso.understand import dispatch, jobs, testchange, worker
+
+    root, base = confirmed
+    monkeypatch.setenv("IASO_SESSION_ID", "s1")
+    monkeypatch.delenv("IASO_FAKE_DISPATCH", raising=False)
+    _rewrite_test_to_pass(root)
+    commit_all(root, "expect the difference, for the doubling of SR-002")
+    levels = testchange.levels_from(open_core(root))
+    assert len(levels) >= 3
+    answers = dict(zip(levels, (
+        {"verdict": "real", "probability": 0.5},          # unsure: one level up
+        {"verdict": "to_pass", "probability": 0.6},       # the reported reading: unsure too
+        {"verdict": "to_pass", "probability": 0.9, "reason": "it expects the opposite"}),
+        strict=False))
+    asked: list[str] = []
+
+    class Level:
+        name = "scripted"
+
+        def __init__(self, model: str | None) -> None:
+            self.model = str(model)
+
+        def available(self) -> None:
+            return None
+
+        def run(self, job, **_):
+            asked.append(self.model)
+            return answers[self.model]
+
+    monkeypatch.setattr(dispatch, "configured", lambda core, model=None: Level(model))
+
+    [item] = open_verify(open_core(root)).masked_regressions()
+    assert item["judge"]["pending"]
+    [job] = jobs.pending(root, "s1")
+    context = job.inputs["context"]
+    assert "Requirement SR-001:" in context
+    # the commit that changed the test, and the record it names besides the linked one
+    assert "Commits that changed tests/test_mod.py since the passing run" in context
+    assert f"{_head(root)[:9]} expect the difference, for the doubling of SR-002" in context
+    assert "Named by those commits, SR-002: Doubling" in context
+
+    assert worker.run_once(open_core(root), "s1") == [job.id]
+    assert asked == levels[:3]                 # each unsure reading went one level up
+    [item] = open_verify(open_core(root)).masked_regressions()
+    judge = item["judge"]
+    assert judge["verdict"] == "to_pass" and judge["final"] and not judge.get("pending")
+    assert judge["level"] == levels[2] and judge["work"] == testchange.WORK
+    assert jobs.pending(root, "s1") == []      # decided: nothing asks again
+
+    # the merge check holds on it as a failing test, naming the work; no question exists
+    assert _check(root, base, as_json=False) == 5
+    out = capsys.readouterr().out
+    assert ("hidden: a judge read the test change as made just to pass; "
+            + testchange.WORK) in out
+    assert "Was the change needed" not in out
+    report = merge_report(open_core(root), base, run_full=False)
+    assert report.into_default and list(report.questions) == []
+    assert "Was the change needed" not in "\n".join(render(report))
+
+    # a reading logged unsure before the cascade is made again one level up; one that left
+    # the flag standing is made again once a requirement the test verifies has changed
+    core = open_core(root)
+    assert testchange.again(core, item, judge) is None
+    assert testchange.again(core, item, {**judge, "final": False}) == levels[1]
+    assert testchange.again(core, item, {**judge, "state": "another"}) == levels[0]
+    assert testchange.again(core, item, {**judge, "real": True, "final": False}) is None
+
+
 # -- SR-030 entry point: validate --merge ------------------------------------------------------
 
 

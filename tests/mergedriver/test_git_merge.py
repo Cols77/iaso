@@ -9,18 +9,18 @@ from pathlib import Path
 
 import pytest
 
+from iaso.api import open_core
 from mergedriver.mdhelpers import (
     commit_all,
     ex,
+    iaso,
     install_driver,
     make_repo,
     parse,
-    iaso,
     record,
     run_git,
     write_record,
 )
-from iaso.api import open_core
 
 SR = ".iaso/requirements/SR-005.md"
 
