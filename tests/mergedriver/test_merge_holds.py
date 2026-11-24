@@ -44,6 +44,13 @@ def _change(root: Path, rel: str, message: str) -> None:
     commit_all(root, message)
 
 
+def _reword_sr001(root: Path) -> None:
+    """The branch changes SR-001's words: a changed intent, so a proof is owed."""
+    write_record(root, record("SR-001", TITLE, statement="Both ends are pinned, always.",
+                              examples=[ex(1)]))
+    commit_all(root, "reword SR-001")
+
+
 def _shown(root: Path) -> None:
     core = open_core(root)
     proof.set_plan(core, "SR-001", "run iaso show SR-001", "command")
@@ -61,14 +68,15 @@ def _answer(root: Path, hook_input, asked: dict, answer: str) -> None:
 
 @pytest.fixture
 def delivered(tmp_path: Path) -> tuple[Path, Path]:
-    """main holds SR-001; feat-x delivers it (its commit's SR trailer) with a proof shown
+    """main holds SR-001; feat-x rewords it (a changed intent) with a proof shown
     working; main moved too, so the merge records a merge commit."""
     root = make_repo(tmp_path / "main")
     _sr001(root)
     commit_all(root, "SR-001")
     feat = _branch(root, "feat-x", tmp_path / "feat")
+    _reword_sr001(feat)
     _shown(feat)
-    _change(feat, "src/x.py", "deliver\n\nSR: SR-001")
+    commit_all(feat, "proof shown")
     _change(root, "notes.txt", "main side")
     return root, feat
 
@@ -150,7 +158,7 @@ def test_a_proof_never_shown_holds_a_merge_into_main(tmp_path: Path) -> None:
     _sr001(root)
     commit_all(root, "SR-001")
     feat = _branch(root, "feat-x", tmp_path / "feat")
-    _change(feat, "src/x.py", "deliver\n\nSR: SR-001")
+    _reword_sr001(feat)
     _change(root, "notes.txt", "main side")
     run_git(root, "merge", "--no-commit", "--no-ff", "--no-verify", "feat-x")
     report = check(open_core(root))
@@ -184,19 +192,20 @@ def _ask_about_sr001(root: Path) -> None:
         encoding="utf-8")
 
 
-def test_a_question_waiting_for_the_owner_holds_with_4(tmp_path: Path) -> None:
+def test_a_question_waiting_for_the_owner_holds_with_4(tmp_path: Path, hook_input) -> None:
     """EX-30: an open judge question about SR-001, which a merge into main touches: exit 4,
     and the report says a question waits for the owner, by the record's title."""
     root = make_repo(tmp_path / "main")
     _sr001(root)
     commit_all(root, "SR-001")
     feat = _branch(root, "feat-y", tmp_path / "feat")
-    write_record(feat, record("SR-001", TITLE, statement="Both ends are pinned, always.",
-                              examples=[ex(1)]))
-    commit_all(feat, "reword SR-001")
+    _reword_sr001(feat)
+    _shown(feat)  # the reworded requirement's proof is shown and confirmed below
+    commit_all(feat, "proof shown")
     _change(root, "notes.txt", "main side")
     run_git(root, "merge", "--no-commit", "--no-ff", "--no-verify", "feat-y")
-    _ask_about_sr001(root)
+    _answer(root, hook_input, proof.ask(open_core(root), "SR-001", "test-session"), proof.YES)
+    _ask_about_sr001(root)  # so only the question holds
     report = check(open_core(root))
     assert report.exit == 4, report.lines
     assert [q["records"] for q in report.questions] == [["SR-001"]]

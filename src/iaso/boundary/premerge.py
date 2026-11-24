@@ -665,51 +665,25 @@ def verification_lines(verification: Mapping[str, Any]) -> list[str]:
 
 def delivered_proofs(core: Any, messages: Sequence[tuple[str, str]], *, base: str = "",
                      paths: Sequence[str] = ()) -> list[dict[str, Any]]:
-    """SR-260 (d), DEC-256, EX-28: the requirements the incoming commits' SR trailers name
-    (read through every renumber) whose proof is not shown working or not confirmed by the
-    owner (``proof.unconfirmed_proofs``). Asked only of a merge into the default branch.
-    With ``base`` and ``paths`` (what the merge changes against ``base``), only a requirement
-    whose behaviour the merge changes owes a proof: its words (pins aside) or its linked
-    code or tests differ at ``base``, or a plain commit naming it changes code or tests
-    (owner 2026-11-08, report-683650f8: a link refresh that names it delivers nothing, and
-    neither does a merge commit's list)."""
+    """SR-260 (d), DEC-256, EX-28: the requirements a merge into the default branch delivers
+    whose proof is not shown working or not confirmed by the owner
+    (``proof.unconfirmed_proofs``). With ``base`` and ``paths`` (what the merge changes
+    against ``base``), only a requirement that is new or reworded there owes a proof: that
+    is a changed intent, which the proof exercises. A requirement whose linked code or tests
+    changed while its words stand owes none: its tests verify it and the judges keep it
+    coherent with them (owner 2026-11-24, report-251bc353; before that, linked code or a
+    commit naming it also counted, owner 2026-11-08). Without ``base`` (no way to compare),
+    the requirements the incoming commits' SR trailers name."""
     from iaso.capture.proof import unconfirmed_proofs
     from iaso.claims import claimed_ids, trailer_aliases
-    from iaso.hashing import clean_rel_path, target_path
 
     if not messages:
         return []
-    aliases = trailer_aliases(core)
     if not base:
+        aliases = trailer_aliases(core)
         return unconfirmed_proofs(core, [i for sha, message in messages
                                          for i in claimed_ids(aliases, sha, message)])
-    index = core.index()
-    changed = {clean_rel_path(p) or p for p in paths}
-    reworded = set(_reworded(core, base, paths, index))
-
-    def behaviour_changed(rid: str) -> bool:
-        record = index.get(rid)
-        if record is None or rid in reworded:
-            return record is not None
-        return any((clean_rel_path(target_path(link.target) or "") or "") in changed
-                   for link in record.links if link.kind in ("implemented_by", "verified_by"))
-
-    ids: list[str] = []
-    for sha, message in messages:
-        named = claimed_ids(aliases, sha, message)
-        if named:
-            code = _changes_code(Path(core.root), sha)
-            ids += [i for i in named if code or behaviour_changed(i)]
-    return unconfirmed_proofs(core, ids)
-
-
-def _changes_code(root: Path, sha: str) -> bool:
-    """A plain commit (one parent) that changes a path outside ``.iaso/``: it delivers what
-    its trailer names, declared link or not. A merge commit's trailer is its branch's list."""
-    shown = _git(root, "show", "--format=%P", "--name-only", "--no-renames", sha) or ""
-    parents, _, names = shown.partition("\n")
-    return len(parents.split()) <= 1 and any(
-        line and not line.startswith(".iaso/") for line in names.splitlines())
+    return unconfirmed_proofs(core, _reworded(core, base, paths, core.index()))
 
 
 def merged_messages(root: Path, base: str, *, own_too: bool = False,
