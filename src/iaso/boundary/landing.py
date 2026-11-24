@@ -193,7 +193,10 @@ def _landed_decisions(core: Any, before: str, head: str) -> list[Any]:
 
 
 def _in_use(path: Path) -> bool:
-    """A running process works inside ``path`` (an evaluator's agent or its checks)."""
+    """A running process works inside ``path`` (an evaluator's agent or its checks), or names
+    it in its command line or environment (a pytest run's ``--basetemp``, a coverage run's
+    ``IASO_COV_DATA``; report-52fb1885)."""
+    needle = str(path).encode()
     for proc in Path("/proc").glob("[0-9]*/cwd"):   # shortcut: Linux only; elsewhere none seen
         try:
             here = proc.resolve()
@@ -201,6 +204,12 @@ def _in_use(path: Path) -> bool:
             continue
         if here == path or path in here.parents:
             return True
+        for name in ("cmdline", "environ"):
+            try:
+                if needle in (proc.parent / name).read_bytes():
+                    return True
+            except OSError:
+                continue
     return False
 
 
@@ -209,7 +218,7 @@ def sweep_eval_scratch(root: Path, older_than_s: float = 86400, *,
     """Report report-0ab44aff, SR-301: the evaluator's leftover ``iaso-eval-*`` folders in the
     temp folder, untouched for a day, are removed unless one holds a worktree of this repository
     or a running process works in it; the paths removed. report-dadc31d7: the same for the
-    proof evaluator's ``iaso-proof-*`` and coverage ``iaso-cov-*`` folders and the old numbered
+    proof evaluator's ``iaso-proof-*``, coverage ``iaso-cov-*`` and test-run ``iaso-pytest-*`` folders and the old numbered
     folders of pytest (``pytest-of-<user>/pytest-N``)."""
     import tempfile
 
@@ -218,7 +227,7 @@ def sweep_eval_scratch(root: Path, older_than_s: float = 86400, *,
     gone: list[str] = []
     tmp = Path(tempfile.gettempdir())
     found = [*tmp.glob("iaso-eval-*"), *tmp.glob("iaso-proof-*"), *tmp.glob("iaso-cov-*"),
-             *tmp.glob("pytest-of-*/pytest-[0-9]*")]
+             *tmp.glob("iaso-pytest-*"), *tmp.glob("pytest-of-*/pytest-[0-9]*")]
     for path in sorted(found):
         try:
             if not path.is_dir() or path.is_symlink() or path.stat().st_mtime >= cutoff:

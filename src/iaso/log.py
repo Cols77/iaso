@@ -21,6 +21,7 @@ committed. Every entry records the session marker in force.
 
 from __future__ import annotations
 
+import contextlib
 import heapq
 import json
 import os
@@ -84,6 +85,12 @@ OWNER_TEXT_FIELDS: dict[str, tuple[str, ...]] = {
     "waiver": ("reason",),
     "escalation-declined": ("quote",),   # the relayed decline; the owner's own has none
     "config": ("quote",),                # the typed /iaso auto-approve command
+    "rejection": ("quote",),             # the owner's words the reader took as the "no"
+}
+# report-0078885f: the same for text held inside each item of an entry's ``records``: the
+# premise a rejection pins is the owner's messages and answers the judge read.
+OWNER_TEXT_RECORD_FIELDS: dict[str, tuple[str, ...]] = {
+    "rejection": ("premise",),
 }
 # SR-376: telemetry. The live entry files are ignored by git (the records folder's .gitignore);
 # the landing moves every one older than the landing into the kind's tracked segment, liveness
@@ -104,9 +111,26 @@ _AT_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})Z$")
 _MIGRATED_MICROS = "000000"
 # SR-287: a kind's archive segment, one canonical entry per line, appended by the landing's
 # compaction. Hooks and session start read live entry files only (``LIVE_ONLY``, set by the
-# hook runner); every other reader (validate, explain, calibration, judge jobs) reads through.
+# hook runner), and so do brief, status and show (``LIVE_COMMANDS``, SR-376); every other reader
+# (validate, explain, calibration, judge jobs) reads through.
 SEGMENT = "archive.jsonl"
 LIVE_ONLY = False
+# SR-376: the commands that answer from the live entries alone (under 3 seconds); an archive
+# segment is read only to validate the chain or judge a record.
+LIVE_COMMANDS = frozenset({"brief", "status", "show"})
+
+
+@contextlib.contextmanager
+def live_only(on: bool = True) -> Iterator[None]:
+    """Readers inside this block open no archive segment (``on``), then the switch is put
+    back as it was."""
+    global LIVE_ONLY
+    was = LIVE_ONLY
+    LIVE_ONLY = LIVE_ONLY or on
+    try:
+        yield
+    finally:
+        LIVE_ONLY = was
 
 
 class LogLockTimeout(RuntimeError):
@@ -1151,6 +1175,23 @@ def split_owner_words(kind: str, payload: Mapping[str, Any]
         kept.pop(field)
         kept[f"{field}_digest"] = digest
         held.setdefault(digest, {"digest": digest, "field": field, "text": value})
+    nested = OWNER_TEXT_RECORD_FIELDS.get(kind, ())
+    items = kept.get("records")
+    if nested and isinstance(items, (list, tuple)):
+        out: list[Any] = []
+        for item in items:
+            if isinstance(item, Mapping):
+                item = dict(item)
+                for field in nested:
+                    value = item.get(field)
+                    if value is None or value == "" or value == {}:
+                        continue
+                    digest = words_digest(value)
+                    item.pop(field)
+                    item[f"{field}_digest"] = digest
+                    held.setdefault(digest, {"digest": digest, "field": field, "text": value})
+            out.append(item)
+        kept["records"] = out
     return kept, list(held.values())
 
 
