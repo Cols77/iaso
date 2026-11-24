@@ -276,7 +276,7 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     (only with ``run_full``) and records the merge evidence on green (only with
     ``run_full``). ``hook`` (the pre-push hook): intent-conflict cards use logged judgments
     only, never a live backend call."""
-    from iaso.boundary.fidelity import fidelity_rows, jev_scores, repinned_unjudged
+    from iaso.boundary.fidelity import fidelity_rows, decider_scores, repinned_unjudged
     from iaso.boundary.fullrun import full_run, record_merge_evidence
     from iaso.boundary.gates import claims_gate, link_rows
     from iaso.boundary.glance import glance_rows
@@ -355,7 +355,7 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
 
     fidelity = fidelity_rows(core, touched)
     if fidelity:
-        jev_scores(core, fidelity)
+        decider_scores(core, fidelity)
     repinned = repinned_unjudged(core, touched, paths)
     # DEC-256: a proof holds only what a merge brings into the default branch (EX-29)
     try:
@@ -595,9 +595,9 @@ def _fidelity_lines(report: MergeReport) -> list[str]:
     rows = []
     for row in report.fidelity:
         line = f"  {row['id']} {row['state']}: {row['command']}"
-        jev = row.get("jev")
-        if jev:
-            line += f" | jev: {jev['verdict']} ({jev['confidence']}), advisory"
+        decider = row.get("decider")
+        if decider:
+            line += f" | decider: {decider['verdict']} ({decider['confidence']}), advisory"
         rows.append(line)
     return ["fidelity (advisory, never holds the merge):", *_capped(rows)]
 

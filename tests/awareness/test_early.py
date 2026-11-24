@@ -18,7 +18,7 @@ pytestmark = pytest.mark.sr("SR-259")
 class Judge:
     """A judgment backend whose compatibility verdict the test sets."""
 
-    name = "jev"
+    name = "judge"
 
     def __init__(self, verdict: str) -> None:
         self.verdict = verdict
@@ -27,7 +27,7 @@ class Judge:
     def contradiction(self, prompt: str, record: Any) -> Judgment:
         self.calls.append((prompt, record.id))
         return Judgment(action="contradiction", subject=record.id, verdict=self.verdict,
-                        confidence=0.9, tier="act", backend="jev", fingerprint="f")
+                        confidence=0.9, tier="act", backend="judge", fingerprint="f")
 
 
 def _decisions(root: Path) -> list[Any]:
@@ -345,7 +345,7 @@ def test_read_back_asks_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
 
 
 class _Unavailable:
-    name = "jev"
+    name = "judge"
 
     def contradiction(self, prompt: str, record: Any) -> Judgment:
         from iaso.judgment import JudgmentUnavailable

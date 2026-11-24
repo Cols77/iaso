@@ -20,7 +20,7 @@ ID_RE = r"^(?:(?:INT|SR|DEC|FEAT)-\d{3,}|NC-\d{4,})$"
 LinkKind = Literal["derives_from", "decides", "upstream", "relates_to", "implemented_by",
                    "verified_by", "corrects", "supersedes"]
 Confirmation = Literal["proposed", "confirmed", "unconfirmed-edit"]
-ApprovalBy = Literal["owner", "agent-relayed", "import", "auto-jev", "owner-words", "auto-model"]
+ApprovalBy = Literal["owner", "agent-relayed", "import", "auto-judge", "owner-words", "auto-model"]
 LogStream = Literal["events", "evidence"]
 
 
@@ -100,7 +100,7 @@ class RecordStatus:
     # R17: the confirmation stands only through an approval a renumber carried (the old ID
     # the owner approved, same words); every surface labels it "carried by renumber"
     carried_from: str | None = None
-    # SR-251: the standing judge approval's ``auto`` payload (by: auto-jev or auto-model)
+    # SR-251: the standing judge approval's ``auto`` payload (by: auto-judge or auto-model)
     auto: Mapping[str, Any] | None = None
 
 
@@ -182,10 +182,10 @@ class Judgment:
     verdict: str                          # change|no-change, cosmetic|material, fits|drifts|unsure
     confidence: float
     tier: Tier
-    backend: str                          # jev:<version> | host-agent | disabled | fake
+    backend: str                          # judge:<version> | host-agent | disabled | fake
     fingerprint: Hash
     reasons: tuple[str, ...] = ()
-    probability: float | None = None      # the answer's probability (JEV), when it has one
+    probability: float | None = None      # the answer's probability (judge), when it has one
     confidence_label: Literal["low", "medium", "high"] | None = None
 
 
@@ -324,7 +324,7 @@ class CaptureResult:
     updated: tuple[str, ...] = ()          # IDs of edited records
     needs_owner_again: tuple[str, ...] = ()  # updated records that were confirmed
     links: tuple[str, ...] = ()            # link ids added
-    auto_approved: tuple[str, ...] = ()    # IDs approved by auto-jev (sp2 8.2)
+    auto_approved: tuple[str, ...] = ()    # IDs approved by auto-judge (sp2 8.2)
     lines: tuple[str, ...] = ()            # "INT-017 proposed", ...
     dry_run: bool = False
 
@@ -406,7 +406,7 @@ class AutoApproveState:
     min_probability: float = 0.9
     min_confidence: str = "high"
     calibrated_version: str | None = None
-    model_version: str | None = None       # last resolved JEV version seen
+    model_version: str | None = None       # last resolved judge version seen
     mirror_mismatch: bool = False          # config.yaml says on without the owner's event
     source: str | None = None              # where the owner's latest switch came from
 

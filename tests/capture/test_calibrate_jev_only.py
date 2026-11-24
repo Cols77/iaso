@@ -14,7 +14,7 @@ from jev_fixtures import owner_decisions
 from iaso.api import open_core
 from iaso.capture.calibrate import calibrate, labelled_set, logged_scores
 
-pytestmark = pytest.mark.sr("SR-242")
+pytestmark = pytest.mark.sr("SR-461")
 
 
 def log_verdict(core: Any, record: str, digest: str, score: float, **marks: Any) -> None:
@@ -38,20 +38,20 @@ def test_a_judge_models_logged_confidence_never_calibrates_jev(
     log_verdict(core, item.record, item.hash, 0.99, by="model", judge="claude:haiku")
     assert logged_scores(core) == ({}, "")
     entry, _ = calibrate(open_core(repo))                                  # scored through JEV
-    assert entry.payload["backend"] == "jev" and entry.payload.get("source") != "logged"
+    assert entry.payload["backend"] == "judge" and entry.payload.get("source") != "logged"
     stub.close()
 
 
 def test_jevs_logged_probabilities_calibrate_without_a_call(
         repo: Path, write_record, monkeypatch) -> None:
     stub, core, item = one_labelled(repo, write_record, monkeypatch)
-    log_verdict(core, item.record, item.hash, 0.9, by="jev", judge="jev:typesafe/jev-1",
+    log_verdict(core, item.record, item.hash, 0.9, by="judge", judge="judge:typesafe/jev-1",
                 model="typesafe/jev-1")
     assert logged_scores(core) == ({(item.record, item.hash): 0.9}, "typesafe/jev-1")
     asked = len(stub.requests)
     entry, _ = calibrate(open_core(repo))
     assert entry.payload["source"] == "logged"
-    assert entry.payload["backend"] == "jev"
+    assert entry.payload["backend"] == "judge"
     assert entry.payload["model_version"] == "typesafe/jev-1"
     assert len(stub.requests) == asked                                     # JEV was not called
     stub.close()

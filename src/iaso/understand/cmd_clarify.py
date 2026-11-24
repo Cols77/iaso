@@ -142,7 +142,7 @@ def _approved(core: Any, at: str) -> list[str]:
     out: list[str] = []
     for entry in core.events():
         p = entry.payload
-        if entry.kind != "approval" or entry.at < at or p.get("by") not in ("auto-jev",
+        if entry.kind != "approval" or entry.at < at or p.get("by") not in ("auto-judge",
                                                                            "auto-model"):
             continue
         auto = p.get("auto") if isinstance(p.get("auto"), Mapping) else {}

@@ -40,7 +40,7 @@ def cascade(core: Any, model: FakeDispatcher, jev: Any = None) -> Any:
     from iaso.understand import verdict
 
     job = build_job(core, ["INT-001", "SR-001"])
-    return verdict.cascade(core, job, system="judge", schema={}, jev=jev, dispatcher=model)
+    return verdict.cascade(core, job, system="judge", schema={}, decider=jev, dispatcher=model)
 
 
 @pytest.fixture
@@ -66,13 +66,13 @@ def test_ex1_the_worker_logs_the_verdict_keeps_the_rest_and_says_it_to_the_agent
     fast_track_on(core, monkeypatch)
     from iaso.understand import jobs, queue, verdict, worker
 
-    monkeypatch.setattr(verdict, "open_jev", lambda core: ClearsIntent())
+    monkeypatch.setattr(verdict, "open_decider", lambda core: ClearsIntent())
     engine_standins.dispatcher.reason = "no model answered"
     queue.enqueue(core, build_job(core, ["INT-001", "SR-001"]))
     assert worker.run_once(open_core(world), SESSION)
     root = Path(core.root)
     logged = {e.payload["id"]: e.payload for e in open_core(world).events() if e.kind == "verdict"}
-    assert list(logged) == ["INT-001"] and logged["INT-001"]["by"] == "jev"
+    assert list(logged) == ["INT-001"] and logged["INT-001"]["by"] == "judge"
     waiting = [j for j in jobs.queued(root, SESSION)
                if [r["id"] for r in j.inputs["records"]] == ["SR-001"]]
     assert len(waiting) == 1

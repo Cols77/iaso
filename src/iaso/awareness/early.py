@@ -172,7 +172,7 @@ def overlap_line(record_id: str, title: str, branch: str, summary: str, theirs: 
                  ours: str, why: str, sure: bool) -> str:
     """The one line for an overlap judged not contradictory (R17, R12), wherever it is
     checked (capture, the clarify read-back): "judged compatible, nothing to ask" only on a
-    confident JEV verdict; a word check, an unsure verdict or no judgment names both
+    confident judge verdict; a word check, an unsure verdict or no judgment names both
     versions so the agent can still ask."""
     if sure:
         return text.EARLY_COMPATIBLE.format(id=record_id, title=title, branch=branch,
@@ -205,14 +205,14 @@ def _same_version(entry: Mapping[str, Any], record: Any, *, planned: bool) -> bo
     return bool(theirs) and theirs == str(getattr(record, "hash", "") or "")
 
 
-# a JEV verdict at or above this confidence may say "compatible" on its own (R12, R17)
+# a judge verdict at or above this confidence may say "compatible" on its own (R12, R17)
 CONFIDENT = 0.8
 
 
 def _judge(backend: Any, theirs: str, record: Any) -> tuple[str, str, bool]:
     """The backend's compatibility verdict on ``record`` against the other branch's words:
     ``(verdict, the card's "Compatible?" text, whether the verdict is confident)``. Only
-    JEV, above ``CONFIDENT`` and not escalating, is confident; no rule-based judge stands in
+    judge, above ``CONFIDENT`` and not escalating, is confident; no rule-based judge stands in
     for an unreachable one (INT-029): the card says why it could not judge."""
     if backend is None:
         return "unsure", "no judgment available", False
@@ -229,10 +229,10 @@ def _judge(backend: Any, theirs: str, record: Any) -> tuple[str, str, bool]:
     confidence = float(getattr(judgment, "confidence", 0.0) or 0.0)
     label = {"contradicts": "likely not", "extends": "likely yes (it adds beside it)",
              "benign": "likely yes"}.get(verdict, "unsure")
-    jev = name == "jev" or name.startswith("jev:")
-    who = "JEV" if jev else name
+    decider = name == "judge" or name.startswith("judge:")
+    who = "decision" if decider else name
     tier = str(getattr(judgment, "tier", "") or "")
-    sure = jev and confidence >= CONFIDENT and not tier.startswith("escalate")
+    sure = decider and confidence >= CONFIDENT and not tier.startswith("escalate")
     return verdict, f"{label} ({who}, {confidence:.2f})", sure
 
 
@@ -254,7 +254,7 @@ def check_live(core: Any, ids: Sequence[str], *, exclude: Sequence[str] = (),
 
 def check_live_rows(core: Any, ids: Sequence[str], *, exclude: Sequence[str] = (),
                     backend: Any = None, limit: int = LIVE_LIMIT) -> list[tuple[str, bool]]:
-    """``check_live`` with, per line, whether the verdict is confident (JEV above its bar)."""
+    """``check_live`` with, per line, whether the verdict is confident (judge above its bar)."""
     try:
         from iaso import query
 

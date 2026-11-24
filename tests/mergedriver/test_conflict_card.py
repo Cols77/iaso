@@ -58,14 +58,14 @@ def test_no_backend_says_no_judgment_available(repo: Path) -> None:
     core = open_core(repo)
     card = conflict_card(core, open_conflicts(core)[0])
     assert ("  Compatible? judging unavailable: no judge: judgment.backend is not set in "
-            "the records folder's config.yaml; set it to jev") in card
+            "the records folder's config.yaml; set it to judge") in card
     assert cli.main(["conflict", "choose", "IC-001", "--take", "theirs",
                      "--root", str(repo)]) == 0
     assert open_conflicts(open_core(repo)) == ()
 
 
 class _FakeJev:
-    name = "jev"
+    name = "judge"
     version = "jev-test-1"
 
     def __init__(self) -> None:
@@ -74,7 +74,7 @@ class _FakeJev:
     def contradiction(self, prompt: str, record: object) -> Judgment:
         self.calls += 1
         return Judgment(action="intent_change", subject="SR-005", verdict="benign",
-                        confidence=0.8, tier="accept", backend="jev:test", fingerprint="f",
+                        confidence=0.8, tier="accept", backend="judge:test", fingerprint="f",
                         reasons=("both can hold if a group is affirmed by name",),
                         probability=0.82)
 
@@ -87,7 +87,7 @@ def test_fake_jev_judgment_logged_once_per_pair(repo: Path) -> None:
     first = conflict_card(core, conflict, backend=backend)
     second = conflict_card(open_core(repo), conflict, backend=backend)
     assert backend.calls == 1
-    line = ("  Compatible? JEV: likely compatible (0.82): both can hold if a group is "
+    line = ("  Compatible? judge: likely compatible (0.82): both can hold if a group is "
             "affirmed by name")
     assert line in first and line in second
     logged = [p for p in events(repo, "judgment") if p.get("subject") == "IC-001"]

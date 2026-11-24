@@ -1,23 +1,23 @@
-"""The optional JEV adapter (spec 8.2): TypeSafe's fast typed-judgment model.
+"""The judge adapter (spec 8.2): HeyGen Decision Turbo, then Perplexity Decider V1.3, typed judgments.
 
-Active only when a key resolves for the variable ``judgment.jev.credential_env`` names
-(``TYPESAFE_API_KEY``, or ``OPENROUTER_API_KEY`` with ``provider: openrouter``): from the
-process environment, then from the env file the user-level ``~/.config/iaso/jev.json``
+Active only when a key resolves for the variable ``judgment.judge.credential_env`` names
+(``OPENROUTER_API_KEY``): from the
+process environment, then from the env file the user-level ``~/.config/iaso/judge.json``
 names (read in place, never copied), then from the legacy raw-key store
-``~/.config/iaso/jev``. A key is never read from inside the repository, and never written to
+``~/.config/iaso/judge``. A key is never read from inside the repository, and never written to
 a log, record, notice or output. The client speaks the Decisions wire shapes pinned by
 pi-agent-factory's vendor verification record (``POST {base_url}{path}`` with
-``{state, model, questions}``; ``/v1/systemone`` at TypeSafe, ``/api/alpha/decisions`` at
-OpenRouter) through
+``{state, model, questions}``; ``/api/alpha/decisions`` at OpenRouter) through
 ``urllib.request``: hard timeout ``judgment.hook_timeout_ms`` in hooks, 10 s on the command
 line, no retries. A missing key, a timeout or any error raises ``JudgmentUnavailable`` naming
-JEV and the cause; nothing answers in its place (INT-029). Every JEV judgment is logged as a
+judge and the cause; nothing answers in its place (INT-029). Every judge judgment is logged as a
 ``judgment`` event carrying its request fingerprint. Judgments stay advisory: they never
 confirm or freshen anything.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 from collections.abc import Mapping, Sequence
@@ -36,17 +36,17 @@ from iaso.judgment.model import (
 )
 from iaso.judgment.tiers import Thresholds, route, same_version
 
-API_KEY_ENV = "TYPESAFE_API_KEY"
-SYSTEM_ONE_PATH = "/v1/systemone"
+API_KEY_ENV = "OPENROUTER_API_KEY"
+DECISIONS_PATH = "/api/alpha/decisions"
 CLI_TIMEOUT_S = 10.0
 FIDELITY_LEVELS = ("drifts", "unsure", "fits")
 
-# SR-183: the entailment question in its two forms (``judgment.jev.output``): one yes/no, or one
+# SR-183: the entailment question in its two forms (``judgment.judge.output``): one yes/no, or one
 # choice over the three verdicts of the judge job, whose probability of ``supported`` is read.
 YES_NO, CHOICE = "yes_no", "choice"
-JEV_CHOICE_QUESTION = ("Compare the record with the owner's words and the confirmed records. "
+DECIDER_CHOICE_QUESTION = ("Compare the record with the owner's words and the confirmed records. "
                        "Which describes the record?")
-JEV_CHOICES = {
+DECIDER_CHOICES = {
     "supported": "it says what the owner said; rewording, concrete examples and labelled "
                  "assumptions are fine; nothing is added, dropped or changed",
     "beyond": "it adds a commitment (behaviour, scope or constraint) the owner did not ask "
@@ -71,16 +71,16 @@ APPROVAL_CHOICES = {
 
 
 def output_form(config: Any) -> str:
-    """``yes_no`` (the default) or ``choice``: the form JEV's entailment question takes."""
-    jev = getattr(getattr(config, "judgment", None), "jev", None) or {}
-    return CHOICE if str(jev.get("output") or "").strip().lower() == CHOICE else YES_NO
+    """``yes_no`` (the default) or ``choice``: the form the judge's entailment question takes."""
+    decider = getattr(getattr(config, "judgment", None), "judge", None) or {}
+    return CHOICE if str(decider.get("output") or "").strip().lower() == CHOICE else YES_NO
 
 
 # --------------------------------------------------------------------------- key
 
 
 def user_store_path() -> Path:
-    return Path.home() / ".config" / "iaso" / "jev"
+    return Path.home() / ".config" / "iaso" / "judge"
 
 
 def _valid_key(value: str) -> bool:
@@ -101,16 +101,16 @@ def _store_key(root: Path | None) -> str | None:
 
 
 def credential_env(config: Any) -> str:
-    """The NAME of the environment variable holding the JEV credential (sp2 C7)."""
-    jev = getattr(getattr(config, "judgment", None), "jev", None) or {}
-    name = str(jev.get("credential_env") or API_KEY_ENV).strip()
+    """The NAME of the environment variable holding the judge credential (sp2 C7)."""
+    decider = getattr(getattr(config, "judgment", None), "judge", None) or {}
+    name = str(decider.get("credential_env") or API_KEY_ENV).strip()
     return name if name and name.replace("_", "").isalnum() else API_KEY_ENV
 
 
 def user_config_path() -> Path:
-    """The user-level ``jev.json``: ``{"credential_env": NAME, "env_file": PATH}``. It names
+    """The user-level ``judge.json``: ``{"credential_env": NAME, "env_file": PATH}``. It names
     where the credential lives; it never holds the credential."""
-    return Path.home() / ".config" / "iaso" / "jev.json"
+    return Path.home() / ".config" / "iaso" / "judge.json"
 
 
 def _inside(path: Path, root: Path | None) -> bool:
@@ -118,7 +118,7 @@ def _inside(path: Path, root: Path | None) -> bool:
 
 
 def user_env_file(root: Path | None = None) -> Path | None:
-    """The env file ``jev.json`` names: absolute, outside the repository, else None."""
+    """The env file ``judge.json`` names: absolute, outside the repository, else None."""
     config = user_config_path()
     try:
         if _inside(config, root):
@@ -222,15 +222,15 @@ def _answer(kind: str, raw: Mapping[str, Any]) -> JudgmentAnswer:
 
 def endpoint_url(base_url: str, path: str | None = None) -> str:
     """``base_url`` joined with the Decisions ``path`` (one slash between them)."""
-    return base_url.rstrip("/") + "/" + (path or SYSTEM_ONE_PATH).lstrip("/")
+    return base_url.rstrip("/") + "/" + (path or DECISIONS_PATH).lstrip("/")
 
 
-class JevClient:
-    """Minimal ``urllib`` client of the Decisions endpoint (``/v1/systemone`` at TypeSafe,
-    ``/api/alpha/decisions`` at OpenRouter). Never raises: it fails safe."""
+class DeciderClient:
+    """Minimal ``urllib`` client of the Decisions endpoint (``/api/alpha/decisions`` at
+    OpenRouter). Never raises: it fails safe."""
 
     def __init__(self, *, base_url: str, key: str, timeout_s: float,
-                 path: str = SYSTEM_ONE_PATH) -> None:
+                 path: str = DECISIONS_PATH) -> None:
         self.url = endpoint_url(base_url, path)
         self.key = key
         self.timeout_s = timeout_s
@@ -278,13 +278,15 @@ class JevClient:
 # --------------------------------------------------------------------------- backend
 
 
-class JevBackend:
-    """``JudgmentBackend`` over JEV. A call JEV cannot answer raises ``JudgmentUnavailable``."""
+class DeciderBackend:
+    """``JudgmentBackend`` over judge. A call judge cannot answer raises ``JudgmentUnavailable``."""
 
-    name = "jev"
+    name = "judge"
 
-    def __init__(self, core: Any, client: JevClient, *, model: str,
-                 validated_against: str | None, thresholds: Thresholds) -> None:
+    def __init__(self, core: Any, client: DeciderClient, *, model: str,
+                 validated_against: str | None, thresholds: Thresholds,
+                 fallback_model: str | None = None) -> None:
+        self.fallback_model = fallback_model
         self.core = core
         self.root = Path(core.root)
         self.client = client
@@ -312,18 +314,27 @@ class JevBackend:
         from iaso.judgment.state import assemble_state, context_limits
 
         if self._down is not None:
-            raise JudgmentUnavailable("JEV", self._down)
+            raise JudgmentUnavailable("decision", self._down)
         state = assemble_state(self.root, paths, questions, prefix=prefix,
                                tracked=None if paths else (),
                                limits=context_limits(self.validated_against))
         request = JudgmentRequest(state=state.text, questions=tuple(questions),
                                   model=self.model, truncation=state.truncation)
         record = self.client.judge(request)
+        if record.outcome != "ok" and self.fallback_model:
+            # HeyGen out of credits (402) or unreachable: the same question to the fallback;
+            # the next call asks the first model again
+            request = dataclasses.replace(request, model=self.fallback_model)
+            record = self.client.judge(request)
         if record.outcome != "ok":
             # no retries: the rest of this process raises the same error
             self._down = str(self.client.last_error or record.outcome)
-            raise JudgmentUnavailable("JEV", self._down)
+            raise JudgmentUnavailable("decision", self._down)
         self.resolved_version = record.resolved_version
+        if record.resolved_version:
+            from iaso.judgment.lastmodel import record as remember
+
+            remember(self.root, record.resolved_version)  # SR-460: the band names it
         return record
 
     def _judgment(self, record: JudgmentRecord, name: str, action: str, subject: str,
@@ -336,7 +347,7 @@ class JevBackend:
                      validated_against=self.validated_against)
         judgment = Judgment(action=action, subject=subject, verdict=verdict,  # type: ignore[arg-type]
                             confidence=round(answer.confidence, 6), tier=tier,
-                            backend=f"jev:{record.resolved_version}",
+                            backend=f"judge:{record.resolved_version}",
                             fingerprint=record.request_fingerprint,
                             reasons=(f"{answer.kind} answer {answer.value}",),
                             probability=(_probability(answer, verdict) if probability is None
@@ -413,7 +424,7 @@ class JevBackend:
         hashes = {str(e["link"]): e.get("hash") for e in packet.ends}
         return self._judgment(record, "fidelity", "fidelity", packet.requirement,
                               FIDELITY_LEVELS[level], requirement_hash=packet.requirement_hash,
-                              end_hashes=hashes, note="jev score (advisory)")
+                              end_hashes=hashes, note="decider score (advisory)")
 
     # -- sp2 11.2
     def entailment(self, premise: str, hypothesis: str, *, subject: str, claim_kind: str,
@@ -429,7 +440,7 @@ class JevBackend:
             # is that of supported (the vendor's p of the verdict, as for a Noul: 1 - p when
             # the choice is not supported, so calibration reads p of supported either way)
             record = self._ask([("entailment", JudgmentQuestion.choice(
-                JEV_CHOICE_QUESTION, JEV_CHOICES))], prefix)
+                DECIDER_CHOICE_QUESTION, DECIDER_CHOICES))], prefix)
             answer = record.answers["entailment"]
             label = str(answer.value)
             p = float(answer.probabilities.get("supported", 1.0 if label == "supported"
@@ -466,7 +477,7 @@ class JevBackend:
     def yes_probability(self, instructions: str, context: str, *, true: str = "yes",
                         false: str = "no") -> float | None:
         """The probability of ``yes`` for one typed yes/no question over ``context``, or None
-        when JEV could not answer (the side-by-side evaluation counts that as no answer)."""
+        when judge could not answer (the side-by-side evaluation counts that as no answer)."""
         from iaso.judgment import JudgmentUnavailable
 
         try:
@@ -520,8 +531,8 @@ def _probability(answer: JudgmentAnswer, verdict: str) -> float:
         return round(float(answer.confidence), 6)
 
 
-def open_jev(core: Any, config: Any, *, hook: bool, thresholds: Thresholds) -> Any:
-    """The JEV backend when a key exists; else ``JudgmentUnavailable`` naming JEV and the
+def open_decider(core: Any, config: Any, *, hook: bool, thresholds: Thresholds) -> Any:
+    """The judge backend when a key exists; else ``JudgmentUnavailable`` naming judge and the
     missing key (INT-029: no rule-based judge answers in its place)."""
     from iaso.judgment import JudgmentUnavailable
 
@@ -529,15 +540,15 @@ def open_jev(core: Any, config: Any, *, hook: bool, thresholds: Thresholds) -> A
     name = credential_env(config)
     key = resolve_key(root, name=name)
     if key is None:
-        raise JudgmentUnavailable("JEV", f"no JEV key ({name} is not in the environment, "
-                                  "nor in the env file ~/.config/iaso/jev.json names)",
+        raise JudgmentUnavailable("decision", f"no judge key ({name} is not in the environment, "
+                                  "nor in the env file ~/.config/iaso/judge.json names)",
                                   code="no-key", detail=f"{name} not found")
-    jev = dict(config.judgment.jev or {})
+    decider = dict(config.judgment.judge or {})
     timeout = (max(0.05, float(config.judgment.hook_timeout_ms) / 1000.0) if hook
                else CLI_TIMEOUT_S)
-    client = JevClient(base_url=str(jev.get("base_url") or "https://api.typesafe.ai"), key=key,
-                       timeout_s=timeout, path=str(jev.get("path") or SYSTEM_ONE_PATH))
-    validated = jev.get("validated_against")
-    return JevBackend(core, client, model=str(jev.get("model") or DEFAULT_MODEL_ALIAS),
+    client = DeciderClient(base_url=str(decider.get("base_url") or "https://openrouter.ai"), key=key,
+                       timeout_s=timeout, path=str(decider.get("path") or DECISIONS_PATH))
+    validated = decider.get("validated_against")
+    return DeciderBackend(core, client, model=str(decider.get("model") or DEFAULT_MODEL_ALIAS),
                       validated_against=str(validated) if validated else None,
-                      thresholds=thresholds)
+                      thresholds=thresholds, fallback_model=decider.get("fallback_model"))

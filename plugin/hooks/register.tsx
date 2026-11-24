@@ -387,6 +387,8 @@ function drawBand(ui: Ui, view: IasoView, band: IasoBand, known: number, loops: 
         band.loopFolded === true, color, brass) : null}
       {view.line ? <Text key="line" dimColor>{view.line}</Text> : null}
       {(view.present?.confirmations ?? []).map(c => <Text key={`confirmed:${c}`}>{c}</Text>)}
+      {view.present?.judge_model ? <Text key="judge" dimColor>{view.present.judge_model}</Text> : null}
+      {view.present?.judge_notice ? <Text key="judge-notice" color="yellow">{view.present.judge_notice}</Text> : null}
     </Box>
   )
 }

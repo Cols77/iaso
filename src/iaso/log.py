@@ -94,7 +94,7 @@ OWNER_TEXT_FIELDS: dict[str, tuple[str, ...]] = {
 TELEMETRY_KINDS = frozenset({"judgment"})
 LOCAL_KINDS = frozenset({
     "verdict", "trial", "card-press", "card-settled", "card-withdrawn", "gate", "read-entry",
-    "job-note", "triage", "merge-evidence", "repin", "relink", "unlink", "eval-run", "jev-setup",
+    "job-note", "triage", "merge-evidence", "repin", "relink", "unlink", "eval-run", "judge-setup",
     "intent-gate", "intent-done", "card-unsettled", "answer-unbound",
     "question-withdrawn", "answer-read",
 }) | OWNER_WORDS_KINDS
@@ -119,7 +119,7 @@ class LogError(RuntimeError):
 
 
 # approvals written from the owner's words or a judge's verdict come from the worker (SR-210)
-WORKER_ONLY_BY = frozenset({"owner-words", "auto-model", "auto-jev"})
+WORKER_ONLY_BY = frozenset({"owner-words", "auto-model", "auto-judge"})
 # entry kinds only the worker writes
 WORKER_ONLY_KINDS = frozenset({"pre-intent"})
 
@@ -648,10 +648,13 @@ def _legacy_lines(paths: IasoPaths, stream: LogStream,
 def _to_entry(stream: LogStream, raw: Mapping[str, Any], offset: int, name: str) -> LogEntry:
     """A ``LogEntry`` built without the frozen dataclass's per-field ``__setattr__`` (a
     third of a warm read of 2000 entries); same class, same fields."""
+    from iaso.legacy_settings import read_old_payload
+
     get = raw.get
     entry = object.__new__(LogEntry)
     entry.__dict__.update(stream=stream, kind=str(get("kind", "")), at=str(get("at", "")),
-                          marker=str(get("marker", "none")), payload=get("payload") or {},
+                          marker=str(get("marker", "none")),
+                          payload=read_old_payload(get("payload") or {}),
                           prev=get("prev"), digest=str(get("digest", "")), offset=offset,
                           name=name)
     return entry
@@ -1082,7 +1085,7 @@ def split_owner_words(kind: str, payload: Mapping[str, Any]
     """The payload without the owner's text (DEC-116) and the ``owner-words`` payloads that
     hold it, one per distinct text."""
     fields = OWNER_TEXT_FIELDS.get(kind)
-    if payload.get("by") in ("auto-jev", "auto-model"):   # the judge's own words stay
+    if payload.get("by") in ("auto-judge", "auto-model"):   # the judge's own words stay
         fields = None
     kept = dict(payload)
     held: dict[str, dict[str, Any]] = {}

@@ -77,7 +77,7 @@ MODIFY_DELETE = ("  {record} \"{title}\" was changed on {changed} and removed on
 CARD_HEAD = "▸ Conflict {ic} on \"{title}\"   (awaits the owner's choice)"
 CARD_FIELD = "  {name}:"
 CARD_MERGED = "  Merged on their own: {what}"
-CARD_JUDGED = "  Compatible? JEV: {verdict} ({probability:.2f}){reason}"
+CARD_JUDGED = "  Compatible? judge: {verdict} ({probability:.2f}){reason}"
 CARD_NO_JUDGMENT = "  Compatible? no judgment available"
 CARD_UNAVAILABLE = "  Compatible? judging unavailable: {cause}"
 CARD_SAY = ("  Ask the owner with the question tool ({ours}'s, {theirs}'s, or combined); "
@@ -258,7 +258,7 @@ EARLY_SETTLED = ('iaso: {id} "{title}": the owner settled it on branch {branch}:
                  "build on that")
 EARLY_COMPATIBLE = ('iaso: {id} "{title}" shares its feature with intent in flight on branch '
                     '{branch} ("{summary}"); judged compatible, nothing to ask')
-# R12/R17: only a confident JEV verdict may say "compatible"; a word check or an unsure
+# R12/R17: only a confident judge verdict may say "compatible"; a word check or an unsure
 # verdict names both versions and leaves the call to the agent's reading
 EARLY_UNJUDGED = ('iaso: {id} "{title}" shares its feature with intent in flight on branch '
                   '{branch}; whether they agree could not be judged ({who}): {branch} says '

@@ -11,7 +11,7 @@
 3. **Edges stay deterministic.** Whether an edge exists comes from the links only: a judgment
    never creates or removes an edge, never marks staleness and never confirms.
 
-Results are cached by fingerprint (``.iaso/cache/align-<fp>.json``); judgments from JEV are
+Results are cached by fingerprint (``.iaso/cache/align-<fp>.json``); judgments from judge are
 logged as ``judgment`` events. ``/iaso review`` and the Obsidian vault show the edges
 weakest first and as badges.
 """
@@ -291,7 +291,7 @@ def _judge_edges(core: Any, nodes: Mapping[str, str], edges: Sequence[tuple[str,
             score = 0.5
         out.append(Edge(source, target, label, question, round(score, 4), verdict,
                         str(judgment.backend)))
-        if str(judgment.backend).startswith("jev"):
+        if str(judgment.backend).startswith("judge"):
             core.log_append("events", "judgment", {
                 "action": "alignment", "subject": f"{source}->{target}", "verdict": verdict,
                 "confidence": judgment.confidence, "probability": probability,

@@ -117,7 +117,7 @@ def test_worker_pass_holds_no_whole_log(repo: Path, write_record, opened: list[s
     record_hash = core.index()["SR-001"].hash
     verdict = legacy_entry("verdict", {"records": [{"id": "SR-001", "hash": record_hash}],
                                        "score": 0.9, "session": SESSION}, None, at=now)
-    judged = legacy_entry("approval", {"by": "auto-jev", "session": SESSION,
+    judged = legacy_entry("approval", {"by": "auto-judge", "session": SESSION,
                                        "records": [{"id": "SR-001", "hash": record_hash}],
                                        "auto": {"score": 0.9}}, verdict["digest"], at=now)
     trial = legacy_entry("trial", {"answer": "yes", "session": SESSION}, judged["digest"],

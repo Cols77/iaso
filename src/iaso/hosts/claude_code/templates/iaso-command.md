@@ -1,7 +1,7 @@
 ---
-description: iaso in plain words - status, intent, explain, review, debug, impact, study, loops, go, undo, conflicts, merges, the JEV judge
-argument-hint: "status | intent <words> | clarify <words> | debug | explain <anything> | review [<anything>] | impact <anything> | study <topic> | loops | init | go | undo <ID> | conflicts | merge-check | inflight | jev status | jev setup <provider> | jev calibrate"
-allowed-tools: Bash({iaso} status:*), Bash({iaso} brief:*), Bash({iaso} explain:*), Bash({iaso} why:*), Bash({iaso} review:*), Bash({iaso} impact:*), Bash({iaso} debug:*), Bash({iaso} study propose:*), Bash({iaso} study gather:*), Bash({iaso} study add:*), Bash({iaso} study storyboard:*), Bash({iaso} study render:*), Bash({iaso} study frames:*), Bash({iaso} study check:*), Bash({iaso} show:*), Bash({iaso} resolve:*), Bash({iaso} align:*), Bash({iaso} init:*), Bash({iaso} plugin migrate:*), Bash({iaso} clarify --wait:*), Bash({iaso} question:*), Bash({iaso} intent:*), Bash({iaso} validate:*), Bash({iaso} conflicts:*), Bash({iaso} conflict propose:*), Bash({iaso} merge-check:*), Bash({iaso} tests ask-waiver:*), Bash({iaso} inflight:*), Bash({iaso} loops:*), Bash({iaso} jev status:*), Bash({iaso} jev setup:*), Bash({iaso} jev calibrate:*), Bash(git add .iaso:*), Bash(git reset --keep ORIG_HEAD), Bash(git rebase --continue), Bash(git cherry-pick --continue), Bash(git revert --continue)
+description: iaso in plain words - status, intent, explain, review, debug, impact, study, loops, go, undo, conflicts, merges, the judge
+argument-hint: "status | intent <words> | clarify <words> | debug | explain <anything> | review [<anything>] | impact <anything> | study <topic> | loops | init | go | undo <ID> | conflicts | merge-check | inflight | judge status | judge setup | judge calibrate"
+allowed-tools: Bash({iaso} status:*), Bash({iaso} brief:*), Bash({iaso} explain:*), Bash({iaso} why:*), Bash({iaso} review:*), Bash({iaso} impact:*), Bash({iaso} debug:*), Bash({iaso} study propose:*), Bash({iaso} study gather:*), Bash({iaso} study add:*), Bash({iaso} study storyboard:*), Bash({iaso} study render:*), Bash({iaso} study frames:*), Bash({iaso} study check:*), Bash({iaso} show:*), Bash({iaso} resolve:*), Bash({iaso} align:*), Bash({iaso} init:*), Bash({iaso} plugin migrate:*), Bash({iaso} clarify --wait:*), Bash({iaso} question:*), Bash({iaso} intent:*), Bash({iaso} validate:*), Bash({iaso} conflicts:*), Bash({iaso} conflict propose:*), Bash({iaso} merge-check:*), Bash({iaso} tests ask-waiver:*), Bash({iaso} inflight:*), Bash({iaso} loops:*), Bash({iaso} judge status:*), Bash({iaso} judge setup:*), Bash({iaso} judge calibrate:*), Bash(git add .iaso:*), Bash(git reset --keep ORIG_HEAD), Bash(git rebase --continue), Bash(git cherry-pick --continue), Bash(git revert --continue)
 ---
 The owner asked: `/iaso $ARGUMENTS`.
 
@@ -95,18 +95,18 @@ checks nothing of the request and answers `ask` with iaso's judge's questions, o
 - `merge-check`, or "finish the merge", "merge <branch>", "continue the rebase", "undo the
   merge", "keep mine" on a record file, installing iaso's git hooks: follow
   ${CLAUDE_PLUGIN_ROOT}/skills/iaso-records/references/merge.md.
-- `jev status`: run `{iaso} jev status --probe` and say whether the JEV judge is set
-  up: the provider, the endpoint, where the key comes from (a label: the environment, an env
+- `judge status`: run `{iaso} judge status --probe` and say whether the judge is set
+  up: the models (HeyGen Decision Turbo first, Perplexity Decider V1.3 when HeyGen has no
+  credits), the endpoint, where the key comes from (a label: the environment, an env
   file or the user store; never the key), whether it answered and the model version it
   resolved. One tiny call; nothing from the repository is sent.
-- `jev setup [openrouter|typesafe]` (also their words, "use OpenRouter for JEV"): run
-  `{iaso} jev setup --provider openrouter --env-var OPENROUTER_API_KEY` (or `--provider
-  typesafe --env-var TYPESAFE_API_KEY`), adding `--env-file <path>` when they name an env
+- `judge setup` (also their words, "set up the judge"): run
+  `{iaso} judge setup --env-var OPENROUTER_API_KEY`, adding `--env-file <path>` when they name an env
   file outside the repository that holds the key; it is read there in place and never
-  copied. Then run `{iaso} jev status --probe` and report it. Never ask them to type a
+  copied. Then run `{iaso} judge status --probe` and report it. Never ask them to type a
   command or paste the key; never print, echo or read out the key or the env file.
-- `jev calibrate` (also "measure the JEV judge", "is JEV good enough to confirm for me?"):
-  run `{iaso} jev calibrate` and say in their terms whether the JEV judge, tried on their
+- `judge calibrate` (also "measure the judge", "is the judge good enough to confirm for me?"):
+  run `{iaso} judge calibrate` and say in their terms whether the judge, tried on their
   own past yes and no answers, can be trusted to confirm records that only restate their
   words: for each kind of record, passing or not, how many of their answers it was tried on,
   and what is missing when it does not pass. Calibrating approves nothing and turns nothing

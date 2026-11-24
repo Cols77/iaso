@@ -7,6 +7,8 @@ export type IasoPresent = {
   turn_id: string
   written_at: string
   confirmations: string[]
+  judge_model: string
+  judge_notice: string
 }
 
 /** The session's link to iaso: where it runs and the key only the panel holds (DEC-025). */
@@ -63,7 +65,7 @@ export type IasoStatus = {
   /** written studies one of whose records changed, the owner not asked yet: the band's brass
    * line offering a rewrite at the same depth (SR-360 EX-2, DEC-336) */
   outdated?: { title: string; slug: string; changed: string }[]
-  /** the requirements a judge approved (auto-jev, auto-model), counted in the head (SR-251) */
+  /** the requirements a judge approved (auto-judge, auto-model), counted in the head (SR-251) */
   judged?: number
   /** red lines: each misalignment of the running iaso, its local main and its repository (SR-358), a judge that cannot settle and why
    * (SR-359); each until it is fixed */

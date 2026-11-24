@@ -3,7 +3,7 @@
 ``by: auto-model``: the judge model said the intent is clear (``clear: true``) after the
 owner answered its questions; its confidence is logged and never compared to a bar. Written
 by the worker only, for any judged kind. ``cited_answers_problem`` is the answer check both
-``auto-model`` and an answer-cited ``auto-jev`` pass, in log order (``confirm.checked_entries``):
+``auto-model`` and an answer-cited ``auto-judge`` pass, in log order (``confirm.checked_entries``):
 each cited answer is a question-tool answer logged before the approval, naming each record
 it approves at that version."""
 

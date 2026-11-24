@@ -28,7 +28,7 @@ class NoJudge:
     name = "none"
 
     def intent_change(self, prompt: str, confirmed: Sequence[Any]) -> Sequence[Any]:
-        raise JudgmentUnavailable("JEV", "timed out")
+        raise JudgmentUnavailable("judge", "timed out")
 
 
 def _say(repo: Path, hook_input, text: str) -> str:

@@ -42,8 +42,8 @@ def test_ex1_no_jev_key_the_band_names_the_judge_and_the_key(
     core = configure(world, "  jev:\n    credential_env: OPENROUTER_API_KEY\n")
     cascade(core)
     down = judges(world)["down"]
-    assert down["JEV"]["code"] == "no-key"
-    assert down["JEV"]["line"] == "JEV judge, no key (OPENROUTER_API_KEY not found)"
+    assert down["decision"]["code"] == "no-key"
+    assert down["decision"]["line"] == "decision judge, no key (OPENROUTER_API_KEY not found)"
 
 
 def test_ex1_each_cause_has_its_code() -> None:
@@ -58,7 +58,7 @@ def test_ex1_each_cause_has_its_code() -> None:
 
 def test_ex1_the_model_judge_cannot_be_reached_its_line_names_it_and_why(
         world: Path) -> None:  # noqa: F811
-    cascade(configure(world), FakeDispatcher().failing(), jev=None)
+    cascade(configure(world), FakeDispatcher().failing(), decider=None)
     line = judges(world)["down"]["model"]["line"]
     assert line.startswith("fake:") and line.endswith(
         " judge, network down (the model could not be reached)")
@@ -69,7 +69,7 @@ def test_ex1_records_too_large_are_not_an_unreachable_judge(
     from iaso.understand import verdict
 
     monkeypatch.setattr(verdict, "INPUT_MAX", 10)
-    cascade(configure(world), FakeDispatcher(), jev=None)
+    cascade(configure(world), FakeDispatcher(), decider=None)
     assert "model" not in judges(world).get("down", {})
 
 
@@ -92,17 +92,17 @@ def test_ex3_the_judge_answers_again_the_red_line_is_gone(
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     core = configure(world, "  jev:\n    credential_env: OPENROUTER_API_KEY\n")
     cascade(core)
-    assert "JEV" in judges(world)["down"]
-    cascade(core, jev=StubJev(0.95))
-    assert "JEV" not in judges(world)["down"]
+    assert "decision" in judges(world)["down"]
+    cascade(core, decider=StubJev(0.95))
+    assert "decision" not in judges(world)["down"]
 
 
 def test_ex3_the_model_judge_answers_again_its_line_is_gone(
         world: Path) -> None:  # noqa: F811
     core = configure(world)
-    cascade(core, FakeDispatcher().failing(), jev=None)
+    cascade(core, FakeDispatcher().failing(), decider=None)
     assert "model" in judges(world)["down"]
-    cascade(core, FakeDispatcher(script=lambda job: {"verdicts": []}), jev=None)
+    cascade(core, FakeDispatcher(script=lambda job: {"verdicts": []}), decider=None)
     assert "model" not in judges(world)["down"]
 
 
@@ -121,14 +121,14 @@ def test_ex3_a_recovered_judge_stops_showing_red_when_nothing_calls_it(
     try:
         use_jev(world, stub, monkeypatch)
         core = open_core(world)
-        judge_down(world, "JEV", "JEV: a quota (HTTP 402)", code="quota", now=1000.0)
+        judge_down(world, "decision", "judge: a quota (HTTP 402)", code="quota", now=1000.0)
         judge_down(world, "claude-code:haiku", "the claude command was not found on this "
                    "machine", code="not-configured", slot="model", now=1000.0)
         recheck_judges(core, now=1000.0 + 60)        # inside the window: no probe, lines stay
-        assert set(judges(world)["down"]) == {"JEV", "model"} and not stub.requests
+        assert set(judges(world)["down"]) == {"decision", "model"} and not stub.requests
         later = 1000.0 + JUDGE_RECHECK_S + 1
         recheck_judges(core, now=later, dispatcher=FakeDispatcher(reason="still no claude"))
-        assert "JEV" not in judges(world)["down"] and stub.requests   # the probe answered
+        assert "decision" not in judges(world)["down"] and stub.requests   # the probe answered
         assert judges(world)["down"]["model"]["line"].endswith("(still no claude)")
         recheck_judges(core, now=later + JUDGE_RECHECK_S + 1, dispatcher=FakeDispatcher())
         assert judges(world).get("down", {}) == {}
@@ -146,11 +146,11 @@ def test_ex3_a_judge_still_down_keeps_its_line_with_the_fresh_cause(
 
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     core = configure(world, "  jev:\n    credential_env: OPENROUTER_API_KEY\n")
-    judge_down(world, "JEV", "JEV: a quota (HTTP 402)", code="quota", now=1000.0)
+    judge_down(world, "decision", "judge: a quota (HTTP 402)", code="quota", now=1000.0)
     recheck_judges(core, now=1000.0 + JUDGE_RECHECK_S + 1)
-    down = judges(world)["down"]["JEV"]
+    down = judges(world)["down"]["decision"]
     assert down["code"] == "no-key"                     # the cause as it stands now
-    assert down["line"] == "JEV judge, no key (OPENROUTER_API_KEY not found)"
+    assert down["line"] == "decision judge, no key (OPENROUTER_API_KEY not found)"
     assert down["checked"] == 1000.0 + JUDGE_RECHECK_S + 1   # probed once a window, no more
 
 
@@ -165,9 +165,9 @@ def test_ex3_the_status_refresh_rechecks_the_judges(
     stub = JevStub()
     try:
         use_jev(world, stub, monkeypatch)
-        judge_down(world, "JEV", "JEV: a quota (HTTP 402)", code="quota", now=0.0)
+        judge_down(world, "decision", "judge: a quota (HTTP 402)", code="quota", now=0.0)
         refresh_counts(open_core(world))
-        assert "JEV" not in judges(world).get("down", {})
+        assert "decision" not in judges(world).get("down", {})
     finally:
         stub.close()
 
@@ -178,8 +178,8 @@ def test_sr413_ex6_a_judge_that_ran_but_could_not_settle_is_kept_plain_not_broke
     from iaso.judgment import judge_down
 
     (tmp_path / ".iaso").mkdir()
-    judge_down(tmp_path, "JEV", "the answer was not JSON")
+    judge_down(tmp_path, "decision", "the answer was not JSON")
     judge_down(tmp_path, "model", "no answer within 120 seconds")
     down = judges(tmp_path)["down"]
-    assert down["JEV"]["ran"] is True and down["JEV"]["code"] == "unusable-answer"
+    assert down["decision"]["ran"] is True and down["decision"]["code"] == "unusable-answer"
     assert down["model"]["ran"] is False

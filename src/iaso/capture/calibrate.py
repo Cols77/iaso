@@ -1,4 +1,4 @@
-"""``iaso jev calibrate``: the backend measured on the owner's own decisions (R12.1, R13 Q1;
+"""``iaso judge calibrate``: the backend measured on the owner's own decisions (R12.1, R13 Q1;
 sp2 8.3, SR-042, DEC-018). A passing calibration raises the fast track's floor to its
 threshold; none is needed for the fast track (DEC-143).
 
@@ -12,13 +12,13 @@ INT read-backs, ``example-restatement`` for requirements: their wording and ever
   the owner rejected as a misreading of their words (a ``capture-error`` rejection, pinned at
   its hash; an ``intent-change`` rejection gets no label, SR-096, DEC-026 A). A rejection the
   judge logged when the owner's answer corrected its reading (``by: owner-answer``, source
-  ``answer``) carries JEV's score logged at judgment time, used with no new call (SR-252 EX-4);
+  ``answer``) carries the judge's score logged at judgment time, used with no new call (SR-252 EX-4);
 - no (generated): deterministic variations of the yes records (a will flipped to won't, a
   flipped result, a changed number), labelled ``generated``.
 
 Passing, per kind (R13 Q1, "mixed evidence"): at least ``calibration.min_items`` (20) of the
 owner's own decisions, at least ``calibration.min_negatives`` (5) 'no' examples of which at
-most half are generated, JEV wrongly accepting none of the 'no' examples (every generated one
+most half are generated, judge wrongly accepting none of the 'no' examples (every generated one
 included) at the chosen threshold, and at least half of the 'yes' records accepted. The
 threshold is the lowest at which no 'no' example would have been accepted. The result is one
 ``calibration`` event with the real/generated split; the agent may run it, only the owner can
@@ -38,7 +38,7 @@ if TYPE_CHECKING:
     from iaso.api import Core
 
 KINDS = {"intent": "intent-readback", "requirement": "example-restatement"}
-NOT_APPLICABLE = "only the jev judge is calibrated; calibration not applicable"
+NOT_APPLICABLE = "only the judge is calibrated; calibration not applicable"
 NO_JUDGMENTS = "no judgments available"
 STEP = 0.001
 
@@ -57,7 +57,7 @@ class Item:
     hypotheses: tuple[str, ...]   # every part must be supported (R13 Q3)
     hash: str = ""                # the version of the record judged (the logged score's key)
     quote_only: str = ""          # why its premise is the quote alone (SR-190), else ""
-    score: float | None = None    # JEV's score pinned at judgment time (SR-252 EX-4)
+    score: float | None = None    # the judge's score pinned at judgment time (SR-252 EX-4)
 
 
 @dataclass
@@ -152,7 +152,7 @@ def labelled_set(core: Core) -> list[Item]:
         if entry.kind == "revocation" and entry.payload.get("by") in (
                 "owner", "agent-relayed", "undone", "owner-words"):   # a reversal: a real "no"
             revoked |= ids
-        if entry.kind == "approval" and entry.payload.get("by") == "auto-jev":
+        if entry.kind == "approval" and entry.payload.get("by") == "auto-judge":
             auto |= ids
     standing = remaining(core)
     items: list[Item] = []
@@ -178,7 +178,7 @@ def labelled_set(core: Core) -> list[Item]:
                 continue  # the owner went on to confirm this very version
             seen_rejected.add((record_id, pin))
             items.append(Item(record_id, str(kind), "no", "answer" if answered else "rejected",
-                              premise, parts, pin, score=_number(pinned.get("jev_score"))))
+                              premise, parts, pin, score=_number(pinned.get("decider_score"))))
     for record_id in sorted(index):
         record = index[record_id]
         kind = KINDS.get(record.kind)
@@ -199,7 +199,7 @@ def labelled_set(core: Core) -> list[Item]:
                 latest[-1][1] in ("owner", "agent-relayed", "owner-words"):
             items.append(Item(record_id, kind, "yes", "owner", premise, parts, record.hash, thin))
         elif status.confirmation == "confirmed" and latest and \
-                latest[-1][1] in ("auto-jev", "auto-model") and \
+                latest[-1][1] in ("auto-judge", "auto-model") and \
                 latest[-1][2].payload.get("answers") and \
                 (record_id, record.hash) not in corrected:   # approved on the owner's answers
             items.append(Item(record_id, kind, "yes", "answer", premise, parts, record.hash,
@@ -216,7 +216,7 @@ def _number(raw: Any) -> float | None:
 
 def score(backend: Any, item: Item) -> tuple[float, str]:
     """The probability that the whole item is ``benign`` against the owner's words (SR-372:
-    the lowest over its parts of JEV's probability of ``benign``), and the backend that
+    the lowest over its parts of the judge's probability of ``benign``), and the backend that
     answered."""
     lowest = 1.0
     used = ""
@@ -269,14 +269,14 @@ def measure(core: Core, items: Sequence[Item], scores: Sequence[float]) -> dict[
 
 
 def logged_scores(core: Core) -> tuple[dict[tuple[str, str], float], str]:
-    """``{(record, hash): score}`` of JEV's logged verdicts (the latest of each) and the JEV
-    version that gave the most recent one. The score is JEV's probability of ``benign`` on the
+    """``{(record, hash): score}`` of the judge's logged verdicts (the latest of each) and the judge
+    version that gave the most recent one. The score is the judge's probability of ``benign`` on the
     approval question (SR-372; an older verdict logged its probability of entailment), logged
     at judgment time (SR-106), so calibration needs no call.
-    Only JEV's own score counts (SR-182): a verdict marked as JEV's, or the ``jev_score`` a
+    Only the judge's own score counts (SR-182): a verdict marked as the judge's, or the ``decider_score`` a
     judge model's verdict logged beside its own (SR-252); a judge model's confidence never
-    sets JEV's threshold, and an old verdict with no marker is not taken as JEV's."""
-    from iaso.judgment.verdict import JEV
+    sets the judge's threshold, and an old verdict with no marker is not taken as the judge's."""
+    from iaso.judgment.verdict import DECIDER
 
     scores: dict[tuple[str, str], float] = {}
     model = ""
@@ -284,14 +284,14 @@ def logged_scores(core: Core) -> tuple[dict[tuple[str, str], float], str]:
         payload = entry.payload
         if entry.kind != "verdict":
             continue
-        logged = _number(payload.get("jev_score"))
-        if logged is None and payload.get("by") == JEV:
+        logged = _number(payload.get("decider_score"))
+        if logged is None and payload.get("by") == DECIDER:
             logged = _number(payload.get("score") or 0)
         if logged is None:
             continue
         scores[(str(payload.get("id")), str(payload.get("hash")))] = logged
-        model = str(payload.get("jev_version") or (
-            payload.get("model") if payload.get("by") == JEV else "") or model)
+        model = str(payload.get("decider_version") or (
+            payload.get("model") if payload.get("by") == DECIDER else "") or model)
     return scores, model
 
 
@@ -299,7 +299,7 @@ def calibrate(core: Core, *, backend: Any = None) -> tuple[Any, dict[str, KindRe
     """Measure the labelled set and append one ``calibration`` event. When the judge's logged
     verdicts score any labelled record, they are the scores (no model call; generated 'no'
     examples, which no verdict covers, are left out and the event says ``source: logged``).
-    Otherwise the labelled set is scored through JEV; raises ``CalibrationUnavailable``
+    Otherwise the labelled set is scored through judge; raises ``CalibrationUnavailable``
     (nothing written) without it."""
     from iaso.normalize import canonical_json, sha256_bytes
 
@@ -316,7 +316,7 @@ def calibrate(core: Core, *, backend: Any = None) -> tuple[Any, dict[str, KindRe
         items = [i for i in items if not i.source.startswith("gen") and known(i)]
         scores = [i.score if i.score is not None else logged[(i.record, i.hash)]
                   for i in items]
-        name, version = "jev", model
+        name, version = "judge", model
     else:
         if backend is None:
             from iaso.judgment import JudgmentUnavailable, get_backend
@@ -328,7 +328,7 @@ def calibrate(core: Core, *, backend: Any = None) -> tuple[Any, dict[str, KindRe
         name = str(getattr(backend, "name", "none"))
         if name in ("disabled", "none"):
             raise CalibrationUnavailable(NO_JUDGMENTS)
-        if name != "jev":
+        if name != "judge":
             raise CalibrationUnavailable(NOT_APPLICABLE)
         scores = []
         for item in items:
@@ -341,15 +341,15 @@ def calibrate(core: Core, *, backend: Any = None) -> tuple[Any, dict[str, KindRe
                     raise
                 raise CalibrationUnavailable(f"judging unavailable: {exc}; no calibration "
                                              "written") from exc
-            if not used.startswith("jev:"):
-                raise CalibrationUnavailable(f"jev unavailable during calibration ({used} "
+            if not used.startswith("judge:"):
+                raise CalibrationUnavailable(f"the judge unavailable during calibration ({used} "
                                              "answered); no calibration written")
             scores.append(value)
         version = getattr(backend, "version", None)
     results = measure(core, items, scores)
     digest = sha256_bytes(canonical_json([[i.record, i.kind, i.label, i.source,
                                            list(i.hypotheses)] for i in items]))
-    from iaso.judgment.jev import APPROVAL_FORM
+    from iaso.judgment.decider import APPROVAL_FORM
 
     payload = {"backend": name, "model_version": version, "form": APPROVAL_FORM,
                "per_kind": {k: {key: getattr(r, key) for key in (
@@ -387,9 +387,9 @@ def calibration_form(calibration: Any) -> str:
 
 
 def form_gap(core: Core, calibration: Any) -> str | None:
-    """SR-183: why ``calibration`` may not serve JEV's approval question (SR-372: it measured
+    """SR-183: why ``calibration`` may not serve the judge's approval question (SR-372: it measured
     another question form, such as the entailment forms), else None."""
-    from iaso.judgment.jev import APPROVAL_FORM
+    from iaso.judgment.decider import APPROVAL_FORM
 
     want = APPROVAL_FORM
     if calibration is None or calibration_form(calibration) == want:
@@ -424,7 +424,7 @@ def latest_judge_calibration(core: Core) -> Any:
 
 
 def result_lines(results: Mapping[str, Any], version: str | None) -> list[str]:
-    lines = [f"calibration (jev {version or '?'}; per record kind)"]
+    lines = [f"calibration (judge {version or '?'}; per record kind)"]
     for kind, r in results.items():
         get = r.get if isinstance(r, Mapping) else (lambda k, r=r: getattr(r, k))
         threshold = get("threshold")

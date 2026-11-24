@@ -56,7 +56,7 @@ def update_section(root: Path, section: str, changes: Mapping[str, Any], *,
                    drop: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Merge ``changes`` into the top-level ``section`` of ``.iaso/config.yaml`` and return
     the section's new value. ``drop`` names keys removed from the section before the merge
-    (``{"jev": ["base_url"]}`` removes ``section.jev.base_url``)."""
+    (``{"judge": ["base_url"]}`` removes ``section.judge.base_url``)."""
     import yaml
 
     path = state_dir(Path(root)) / "config.yaml"

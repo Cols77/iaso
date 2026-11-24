@@ -13,7 +13,7 @@ from iaso.contracts import EscalationRequest, Judgment, LLMCascade
 from iaso.judgment import get_cascade
 from iaso.judgment.cascade import HostAgentCascade, reaches_owner
 
-pytestmark = [pytest.mark.sr("SR-242"), pytest.mark.sr("SR-245")]
+pytestmark = [pytest.mark.sr("SR-461"), pytest.mark.sr("SR-245")]
 
 
 def _judgment(tier: str, subject: str = "SR-004") -> Judgment:
@@ -68,7 +68,7 @@ def test_escalate_human_only_with_trigger(repo: Path) -> None:
 
 def test_judgment_status_never_prints_key(repo: Path, capsys, monkeypatch) -> None:
     secret = "ts-secret-key-1234567890"
-    monkeypatch.setenv("TYPESAFE_API_KEY", secret)
+    monkeypatch.setenv("OPENROUTER_API_KEY", secret)
     assert cli.main(["judgment", "status", "--root", str(repo)]) == 0
     out = capsys.readouterr().out
     assert "backend: none" in out and "judging unavailable" in out

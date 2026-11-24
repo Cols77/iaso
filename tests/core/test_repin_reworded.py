@@ -72,7 +72,7 @@ def test_a_reworded_requirement_is_judged_with_its_old_wording_even_if_the_code_
                   "utf-8")                                              # the links stay
     sonnet = Judge(True)
     result = repin_after_tests(open_core(project), LINK, runner=lambda paths: (True, "ran"),
-                               judge=sonnet, jev=None, diagnoser=None, session="s1")
+                               judge=sonnet, decider=None, diagnoser=None, session="s1")
     (shown,) = sonnet.asked
     assert "add returns the sum." in shown["requirement_before"]
     assert "add returns the sum of its two numbers." in shown["requirement"]
@@ -112,9 +112,9 @@ def test_the_model_is_asked_when_only_the_requirement_changed() -> None:
 
 def test_the_question_is_about_the_end_now_and_later_decisions_supersede() -> None:
     prompt = (Path(repin.__file__).parent / "agents" / "repin.md").read_text("utf-8")
-    assert "as it is now" in repin.JEV_QUESTION
+    assert "as it is now" in repin.DECIDER_QUESTION
     assert "supersedes the earlier one" in prompt and "now does what the requirement" in prompt
     assert repin.DIFF_MAX >= 100_000
-    text = repin.jev_prompt(requirement="R", link_id=LINK, link_kind="implemented_by",
+    text = repin.decider_prompt(requirement="R", link_id=LINK, link_kind="implemented_by",
                             path="src/calc.py", change="", requirement_before="old", end=CODE)
     assert "as it was when the link was pinned" in text and "did not change" in text

@@ -63,14 +63,14 @@ def next_question(core: Core, touched: Sequence[str]) -> str | None:
 
 
 def confirmation_counts(core: Core) -> Mapping[str, int]:
-    """``{"owner", "agent-relayed", "auto-jev", "import", "proposed", "self-recorded"}``."""
+    """``{"owner", "agent-relayed", "auto-judge", "import", "proposed", "self-recorded"}``."""
     from iaso.capture.confirmations import confirmation_counts as _counts
 
     return _safe({}, lambda: _counts(core))
 
 
 def confirmation_label(core: Core, record_id: str) -> str:
-    """"confirmed by you", "confirmed by JEV", "..., self-recorded message" (R8 B, R13 Q4)."""
+    """"confirmed by you", "confirmed by judge", "..., self-recorded message" (R8 B, R13 Q4)."""
     from iaso.capture.confirmations import confirmation_label as _label
 
     return _safe("", lambda: _label(core, record_id))

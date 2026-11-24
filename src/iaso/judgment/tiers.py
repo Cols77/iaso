@@ -4,7 +4,7 @@ Extracted from pi-agent-factory's ``substrate/judgment/tiers.py``: confidence >=
 is ``accept``, >= ``escalate_llm`` is ``escalate-llm``, below is ``escalate-human``. When
 the resolved model version differs from the version the thresholds were validated against,
 ``accept`` becomes ``escalate-llm``; versions are compared only through ``same_version``
-(one normalizer: a gateway's ``typesafe/jev-1.13-20260917`` is ``jev-1.13.0``).
+(one normalizer: a gateway's ``vendor/model-20260917`` is ``model``).
 ``escalate-human`` reaches the owner only when the item also meets one of the three
 interruption triggers (spec 6.5); routing alone never asks.
 """
@@ -25,8 +25,8 @@ class Thresholds:
     escalate_llm: float = 0.5
 
     @classmethod
-    def from_config(cls, jev: Mapping[str, Any] | None) -> Thresholds:
-        raw = (jev or {}).get("thresholds") or {}
+    def from_config(cls, decider: Mapping[str, Any] | None) -> Thresholds:
+        raw = (decider or {}).get("thresholds") or {}
         try:
             return cls(accept=float(raw.get("accept", 0.9)),
                        escalate_llm=float(raw.get("escalate_llm", 0.5)))
@@ -41,8 +41,8 @@ _ZERO_PATCH = re.compile(r"(\d+\.\d+)(?:\.0+)+$")
 
 def normalize_version(version: str | None) -> str | None:
     """The one model-version normalizer: lower case, no leading ``~`` (a gateway alias
-    marker), no vendor prefix (``typesafe/``), no trailing ``-YYYYMMDD`` snapshot date and no
-    zero patch, so ``jev-1.13``, ``jev-1.13.0`` and ``typesafe/jev-1.13-20260917`` are one
+    marker), no vendor prefix (``vendor/``), no trailing ``-YYYYMMDD`` snapshot date and no
+    zero patch, so ``model-1.3``, ``model-1.3.0`` and ``vendor/model-1.3-20260917`` are one
     version. None for an empty version."""
     if version is None:
         return None

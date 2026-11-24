@@ -1,7 +1,7 @@
 """The glance: approvals and revocations added in the range, for a quick owner look (sp3 3.2).
 
 Agent-relayed approvals carry the owner's quote and the prompt digest (R2); a judge approval
-is marked "judge-approved (auto-jev, model, score)" (SR-251); a relay that rests on a message
+is marked "judge-approved (auto-judge, model, score)" (SR-251); a relay that rests on a message
 the agent recorded itself (a host without a prompt hook) is labelled "self-recorded message"
 (R13 Q4). No row names a command (SR-260 EX-9). The glance is never a question and never
 changes the exit code.
@@ -18,7 +18,7 @@ from iaso.confirm import judge_auto
 from iaso.present.cards import judge_label
 
 # Rows in this order: what the owner did not type in their own terminal comes first.
-GROUP_ORDER = ("agent-relayed", "auto-jev", "auto-model", "owner-words", "owner", "import")
+GROUP_ORDER = ("agent-relayed", "auto-judge", "auto-model", "owner-words", "owner", "import")
 SELF_RECORDED_VIA = frozenset({"turn", "turn-start", "cli", "agent", "self"})
 SELF_RECORDED_HOSTS = frozenset({"cli"})
 
@@ -95,7 +95,7 @@ AUTO_KEYS = ("score", "model_version", "backend", "claim_kind", "calibration")
 
 def auto_fields(payload: Mapping[str, Any]) -> dict[str, Any]:
     """The score, confidence label, model version, backend, claim kind and calibration of an
-    ``auto-jev`` approval, whichever shape wrote it: the judge job
+    ``auto-judge`` approval, whichever shape wrote it: the judge job
     (``understand.judge``) nests them under ``payload["auto"]``, with the numeric
     confidence in ``confidence`` and the label in ``confidence_label``; sp2 8.2 shows them at
     the top level. The one place the glance reads them, so the two never disagree."""
@@ -141,9 +141,9 @@ def glance_rows(core: Any, base_digests: Iterable[str]) -> list[dict[str, Any]]:
                 prompt_log = _prompt_log(core)
             row["self_recorded"] = self_recorded(payload, prompt_events, prompt_log)
             row.update(_message(payload, prompt_log, core))
-        if by == "auto-jev":
+        if by == "auto-judge":
             row.update(auto_fields(payload))
-        if by in ("auto-jev", "auto-model") and entry.kind == "approval":   # SR-251, SR-260
+        if by in ("auto-judge", "auto-model") and entry.kind == "approval":   # SR-251, SR-260
             row["judge"] = judge_label(SimpleNamespace(approved_by=by, auto=judge_auto(payload)))
         if isinstance(payload.get("triage"), Mapping):
             row["triage"] = str(payload["triage"].get("group") or "")
@@ -189,7 +189,7 @@ def glance_line(row: Mapping[str, Any]) -> str:
             line += f" message \"{_clip(str(row['prompt_text']))}\""
     elif row.get("judge"):
         line = f"  {kind}{what} {row['judge']}"
-        if by == "auto-jev":
+        if by == "auto-judge":
             line += f" ({row.get('confidence')}) prompt {str(row['prompt_digest'])[:19]}"
     else:
         line = f"  {kind}{by} {what}"

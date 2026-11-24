@@ -162,25 +162,25 @@ def test_jev_is_asked_about_the_requirement_with_the_diff() -> None:
     asked = []
 
     class Backend:
-        version, model = "jev-1", "jev"
+        version, model = "jev-1", "judge"
 
         def _ask(self, questions, prefix):
             asked.append((questions, prefix))
             return SimpleNamespace(answers={"yes_no": SimpleNamespace(value=0.25)})
 
-    v = evalrepin.JevRepinJudge(Backend()).judge(_case("changed"))
+    v = evalrepin.DeciderRepinJudge(Backend()).judge(_case("changed"))
     assert v == Verdict("changed", 0.25)
     ((name, question),), prefix = asked[0]
-    assert question.kind == "noul" and question.instructions == evalrepin.JEV_QUESTION
+    assert question.kind == "noul" and question.instructions == evalrepin.DECIDER_QUESTION
     assert "SR: r" in prefix and "-x\n+y" in prefix
 
     class Down(Backend):
         def _ask(self, questions, prefix):
-            raise JudgmentUnavailable("JEV", "timed out")
+            raise JudgmentUnavailable("judge", "timed out")
 
     with pytest.raises(CompareError) as err:
-        evalrepin.JevRepinJudge(Down()).judge(_case("changed"))
-    assert err.value.judge == "jev"
+        evalrepin.DeciderRepinJudge(Down()).judge(_case("changed"))
+    assert err.value.judge == "judge"
 
 
 def test_unreachable_or_unknown_judge_is_an_error(repo: Path,
@@ -206,11 +206,11 @@ def test_compare_logs_one_eval_run_per_judge_and_names_false_repins(project: Pat
         {"id": "b", "link": "SR-001#7", "label": "unchanged"}]}))
     core = open_core(project)
     text = evalrepin.run_compare(core, [], str(path), judges=[
-        Fake("sonnet", [0.0], scored=False), Fake("jev", [0.9])])
-    assert "FALSE REPIN" in text and "jev false repins: SR-001#0" in text
+        Fake("sonnet", [0.0], scored=False), Fake("judge", [0.9])])
+    assert "FALSE REPIN" in text and "judge false repins: SR-001#0" in text
     assert "skipped SR-001#7" in text
     runs = [dict(e.payload) for e in open_core(project).events() if e.kind == "eval-run"]
-    assert [r["judge"] for r in runs] == ["sonnet", "jev"]
+    assert [r["judge"] for r in runs] == ["sonnet", "judge"]
     assert all(r["set"] == "repin" and len(r["cases"]) == 1 for r in runs)
     assert runs[0]["metrics"]["false_repin"] == 0.0 and runs[1]["metrics"]["false_repin"] == 1.0
 

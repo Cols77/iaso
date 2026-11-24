@@ -1,11 +1,11 @@
-"""``iaso jev status``, ``iaso jev setup`` (sp2 7.3, SR-039) and ``iaso config``
+"""``iaso judge status``, ``iaso judge setup`` (sp2 7.3, SR-039) and ``iaso config``
 (sp2 8.2, SR-041).
 
-``jev setup`` records only the NAME of the environment variable that holds the credential;
+``judge setup`` records only the NAME of the environment variable that holds the credential;
 iaso never reads, prints or stores the secret. ``config auto-approve on|off`` writes the
 owner's ``config`` event through ``approvals.require_owner`` (refused under the session marker
 and outside an interactive terminal, on every host) and the ``config.yaml`` mirror; ``on``
-refuses, writing nothing, without JEV or its credential (DEC-143: no calibration is needed).
+refuses, writing nothing, without judge or its credential (and, to be in effect, a calibration).
 """
 
 from __future__ import annotations
@@ -26,14 +26,14 @@ class ConfigRefused(ValueError):
 
 
 def _probe(core: Core) -> tuple[bool, str | None, str]:
-    """One cheap JEV call with a 2 s limit: ``(reachable, resolved version, note)``."""
+    """One cheap judge call with a 2 s limit: ``(reachable, resolved version, note)``."""
     from iaso.judgment import JudgmentUnavailable, get_backend, judge_up
 
     try:
         backend = get_backend(core, hook=False)
     except JudgmentUnavailable as exc:
         return False, None, str(exc)
-    if getattr(backend, "name", "") != "jev":
+    if getattr(backend, "name", "") != "judge":
         return False, None, "; ".join(getattr(backend, "notices", ())) or "not configured"
     client = getattr(backend, "client", None)
     if client is not None:
@@ -42,32 +42,31 @@ def _probe(core: Core) -> tuple[bool, str | None, str]:
         judgment = backend.entailment("ok", "ok", subject="probe", claim_kind="probe")
     except JudgmentUnavailable as exc:
         return False, None, str(exc)
-    if judgment.backend.startswith("jev:"):
-        judge_up(core.root, "JEV")  # SR-359 EX-3: the judge answered; its red line goes
+    if judgment.backend.startswith("judge:"):
+        judge_up(core.root, "decision")  # SR-359 EX-3: the judge answered; its red line goes
         return True, judgment.backend.split(":", 1)[1], "ok"
     return False, None, getattr(client, "last_error", None) or "no answer"
 
 
-def jev_status(core: Core, *, probe: bool = False) -> dict[str, Any]:
+def decider_status(core: Core, *, probe: bool = False) -> dict[str, Any]:
     from iaso.capture.autoapprove import auto_approve_state
     from iaso.capture.calibrate import latest_calibration
-    from iaso.judgment.jev import SYSTEM_ONE_PATH, credential_env, endpoint_url, key_source
+    from iaso.judgment.decider import DECISIONS_PATH, credential_env, endpoint_url, key_source
     from iaso.judgment.tiers import normalize_version, same_version
 
     judgment = core.config.judgment
-    jev = dict(judgment.jev or {})
+    decider = dict(judgment.judge or {})
     name = credential_env(core.config)
     source = key_source(core.root, name=name)
-    configured = str(judgment.backend).strip().lower() == "jev"
+    configured = str(judgment.backend).strip().lower() == "judge"
     out: dict[str, Any] = {
         "configured": configured, "backend": judgment.backend,
-        "provider": jev.get("provider"),
-        "endpoint": endpoint_url(str(jev.get("base_url") or ""),
-                                 str(jev.get("path") or SYSTEM_ONE_PATH)),
+        "endpoint": endpoint_url(str(decider.get("base_url") or ""),
+                                 str(decider.get("path") or DECISIONS_PATH)),
         "credential_env": name, "credential": "present" if source else "absent",
-        "model": jev.get("model"), "validated_against": jev.get("validated_against"),
+        "model": decider.get("model"), "validated_against": decider.get("validated_against"),
     }
-    from iaso.judgment.jev import output_form
+    from iaso.judgment.decider import output_form
 
     out["form"] = output_form(core.config)       # SR-183
     if source:
@@ -78,7 +77,7 @@ def jev_status(core: Core, *, probe: bool = False) -> dict[str, Any]:
         out.update({"reachable": reachable, "resolved_version": normalize_version(version),
                     "resolved_model": version, "probe": note})
         if version:
-            validated = jev.get("validated_against")
+            validated = decider.get("validated_against")
             out["version_drift"] = bool(validated) and not same_version(version, validated)
     calibration = latest_calibration(core)
     if calibration is not None:
@@ -111,7 +110,6 @@ def status_lines(data: Mapping[str, Any]) -> list[str]:
     source = f", from {data['credential_source']}" if data.get("credential_source") else ""
     lines = [f"configured: {'yes' if data['configured'] else 'no'} (judgment.backend: "
              f"{data['backend']})",
-             f"provider: {data.get('provider')}",
              f"endpoint: {data.get('endpoint')}",
              f"credential: {data['credential']} (variable {data['credential_env']}{source}; "
              "the value is never shown)"]
@@ -150,24 +148,20 @@ def status_lines(data: Mapping[str, Any]) -> list[str]:
     return lines
 
 
-def jev_setup(core: Core, *, env_var: str | None = None, base_url: str | None = None,
-              provider: str | None = None, env_file: str | None = None) -> list[str]:
-    """Record the provider, its model and the credential variable's NAME in the repository
-    config; with ``env_file``, write the user-level ``jev.json`` that names the env file the
+def decider_setup(core: Core, *, env_var: str | None = None, base_url: str | None = None,
+              env_file: str | None = None) -> list[str]:
+    """Record the credential variable's NAME in the repository
+    config; with ``env_file``, write the user-level ``judge.json`` that names the env file the
     key is read from in place. The key itself is never read into output, copied or logged."""
     import json
     from pathlib import Path
 
     from iaso.capture.configfile import update_section
     from iaso.capture.records import CaptureError
-    from iaso.config import DEFAULT_JEV_PROVIDER, JEV_PROVIDERS, PROVIDER_KEYS
-    from iaso.judgment.jev import parse_env_value, user_config_path
+    from iaso.config import JUDGE_PRESET
+    from iaso.judgment.decider import parse_env_value, user_config_path
 
-    chosen = (provider or "").strip().lower() or None
-    if chosen is not None and chosen not in JEV_PROVIDERS:
-        raise CaptureError(f"'{provider}' is not a JEV provider "
-                           f"({', '.join(sorted(JEV_PROVIDERS))})")
-    preset = JEV_PROVIDERS[chosen or DEFAULT_JEV_PROVIDER]
+    preset = JUDGE_PRESET
     name = (env_var or "").strip() or preset["credential_env"]
     if not name or not name.replace("_", "").isalnum() or name[0].isdigit():
         raise CaptureError(f"'{env_var}' is not an environment variable name")
@@ -179,20 +173,14 @@ def jev_setup(core: Core, *, env_var: str | None = None, base_url: str | None = 
             raise CaptureError(f"the env file {env_path} is inside the repository; keys are "
                                "never repository state: keep it outside")
         if user_config_path().resolve().is_relative_to(root):
-            raise CaptureError("the user-level jev.json would be inside the repository")
-    jev: dict[str, Any] = {"credential_env": name}
-    if chosen is not None:
-        jev = {"provider": chosen, "model": preset["model"], "credential_env": name}
+            raise CaptureError("the user-level judge.json would be inside the repository")
+    decider: dict[str, Any] = {"credential_env": name}
     if base_url:
-        jev["base_url"] = base_url
-    # a provider choice replaces every provider-specific value an earlier setup left (its
-    # endpoint, path, model and validated version), so a switch never keeps the old endpoint
-    stale = PROVIDER_KEYS if chosen is not None else frozenset()
-    update_section(core.root, "judgment", {"backend": "jev", "jev": jev},
-                   drop={"jev": stale})
-    lines = [f"iaso: judgment.backend jev, provider {chosen or DEFAULT_JEV_PROVIDER} "
-             f"(model {jev.get('model') or preset['model']}); the credential is read from "
-             f"{name}"]
+        decider["base_url"] = base_url
+    update_section(core.root, "judgment", {"backend": "judge", "judge": decider})
+    lines = [f"iaso: judgment.backend judge (model {preset['model']}, then "
+             f"{preset['fallback_model']} when it is out of credits); the credential is read "
+             f"from {name}"]
     if env_path is not None:
         config = user_config_path()
         config.parent.mkdir(parents=True, exist_ok=True)
@@ -207,12 +195,11 @@ def jev_setup(core: Core, *, env_var: str | None = None, base_url: str | None = 
                   f"iaso: wrote {config} (user-level, outside the repository)"]
     else:
         lines.append(f"iaso: set {name} in your own environment, never in the repository, or "
-                     "name an env file outside it (\"/iaso jev setup "
-                     f"{chosen or DEFAULT_JEV_PROVIDER} with the env file <path>\")")
-    core.log_append("events", "jev-setup", {"credential_env": name, "base_url": base_url,
-                                            "provider": chosen or DEFAULT_JEV_PROVIDER,
+                     "name an env file outside it (\"/iaso judge setup "
+                     "with the env file <path>\")")
+    core.log_append("events", "judge-setup", {"credential_env": name, "base_url": base_url,
                                             "env_file": env_path is not None})
-    lines.append("iaso: then check it with /iaso jev status")
+    lines.append("iaso: then check it with /iaso judge status")
     return lines
 
 
@@ -222,31 +209,31 @@ def _mirror(core: Core, settings: Mapping[str, Any]) -> None:
     update_section(core.root, "auto_approve", dict(settings))
 
 
-def auto_approve(core: Core, on: bool, *, backend: str = "jev", min_probability: float = 0.9,
+def auto_approve(core: Core, on: bool, *, backend: str = "judge", min_probability: float = 0.9,
                  min_confidence: str = "high") -> Any:
-    """The owner's switch. ``on`` checks JEV and its credential first (exit 1, nothing
+    """The owner's switch. ``on`` checks judge and its credential first (exit 1, nothing
     written; DEC-143: no calibration is needed), then asks y/N in the owner's terminal
     (``require_owner``)."""
     from iaso.approvals import refuse_under_marker, require_owner
-    from iaso.capture.autoapprove import jev_ready
+    from iaso.capture.autoapprove import decider_ready
 
     command = f"config auto-approve {'on' if on else 'off'}"
     refuse_under_marker(command)
     settings = {"enabled": on, "backend": backend, "min_probability": float(min_probability),
                 "min_confidence": min_confidence}
     if on:
-        if backend != "jev":
-            raise ConfigRefused("only the jev backend auto-approves")
+        if backend != "judge":
+            raise ConfigRefused("only the judge backend auto-approves")
         if min_confidence not in ("low", "medium", "high"):
             raise ConfigRefused("--min-confidence is low, medium or high")
-        ready, why = jev_ready(core)
+        ready, why = decider_ready(core)
         if not ready:
             raise ConfigRefused(why)
         reachable, _, note = _probe(core)
         if not reachable:
-            raise ConfigRefused(f"JEV did not answer ({note})")
+            raise ConfigRefused(f"The judge did not answer ({note})")
     require_owner(command, f"turn auto-approval {'ON' if on else 'off'}"
-                  + (f" (jev, min probability {min_probability}, min confidence "
+                  + (f" (judge, min probability {min_probability}, min confidence "
                      f"{min_confidence}) for records restating your own words" if on else "")
                   + ", as yourself (by: owner)?")
     entry = core.log_append("events", "config", {"auto_approve": settings, "by": "owner"})
@@ -259,13 +246,13 @@ def auto_approve_typed(core: Core, on: bool, *, prompt_digest: str, quote: str) 
     ``config`` event the terminal writes, ``via: typed`` with the command as its proof (the
     prompt hook runs under the session marker). The caller (``typed.switch_now``) checked
     that the hook logged exactly that command. Thresholds the owner set in their terminal
-    are kept; whether it takes effect (JEV and its credential) is ``auto_approve_state``'s,
+    are kept; whether it takes effect (judge and its credential) is ``auto_approve_state``'s,
     as for the terminal's switch."""
     from iaso.capture.autoapprove import owner_config
     from iaso.capture.ownerconfig import TYPED_VIA
 
     previous = owner_config(core.events()) or {}
-    settings = {"enabled": on, "backend": "jev",
+    settings = {"enabled": on, "backend": "judge",
                 "min_probability": float(previous.get("min_probability", 0.9)),
                 "min_confidence": str(previous.get("min_confidence", "high"))}
     entry = core.log_append("events", "config", {

@@ -142,6 +142,9 @@ def write_present(ctx: Any, turn: Mapping[str, Any]) -> dict[str, Any]:
             "session": ctx.session_id,
             "turn_id": str(turn.get("turn_id") or ""),
             "written_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    from iaso.judgment.lastmodel import band_fields
+
+    data.update(band_fields(ctx.root))  # SR-460
     files.write_json_atomic(present_path(ctx.root, ctx.session_id), data)
     return data
 

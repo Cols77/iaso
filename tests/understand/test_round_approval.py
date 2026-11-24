@@ -1,6 +1,6 @@
 """Approval after a question round, and sets approved whole (task 4 of the judge-approval plan).
 A record whose premise holds the owner's question-tool answers at its version is approved citing
-them: ``by: auto-jev`` when JEV clears it (a passing calibration, strictly above max(0.9, the
+them: ``by: auto-judge`` when JEV clears it (a passing calibration, strictly above max(0.9, the
 threshold), with or without the fast track), else ``by: auto-model`` when the judge model says
 the intent is clear, its confidence logged and never compared. An escalated set is one approval,
 written when every record of it is clear. JEV and the model are stubs."""
@@ -86,7 +86,7 @@ def reported(root: Path, record_id: str) -> list[Any]:
 def test_ex4_after_the_answers_jev_at_0_95_approves_with_both_verdicts_and_the_answers(
         world: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """SR-248 EX-4: fast track on and calibrated, JEV 0.7: the model is asked; the owner
-    answers and JEV judges again at 0.95: approved by auto-jev, both verdicts logged and the
+    answers and JEV judges again at 0.95: approved by auto-judge, both verdicts logged and the
     answer kept with the question it answered."""
     core = configure(world)
     fast_track_on(core, monkeypatch, 0.93)
@@ -98,12 +98,12 @@ def test_ex4_after_the_answers_jev_at_0_95_approves_with_both_verdicts_and_the_a
     again = FakeDispatcher()
     _, _, applied = judged(open_core(world), ["SR-001"], StubJev(0.95), again)
     [approval] = approvals(applied)
-    assert approval["by"] == "auto-jev" and approval["auto"]["score"] == 0.95
+    assert approval["by"] == "auto-judge" and approval["auto"]["score"] == 0.95
     assert approval["answers"] == [digest] and again.jobs == []      # no further question
     write(world, applied)
-    assert state(world, "SR-001") == ("confirmed", "auto-jev")
+    assert state(world, "SR-001") == ("confirmed", "auto-judge")
     core = open_core(world)
-    assert [e.payload["jev_score"] for e in core.events()
+    assert [e.payload["decider_score"] for e in core.events()
             if e.kind == "verdict" and e.payload["id"] == "SR-001"] == [0.7, 0.95]
     [answer] = [e.payload for e in core.events() if e.digest == digest]
     assert answer["question"] == ASK and answer["answer"] == "Public pages"
@@ -194,20 +194,20 @@ def test_without_calibration_jev_at_0_92_approves_after_the_round(
         world: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """DEC-143: no calibration, an answer and JEV 0.92: above the 0.9 floor, JEV approves
     after the round and the model is not asked."""
-    monkeypatch.setenv("TYPESAFE_API_KEY", "test-key")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
     configure(world)
     owner_answers(world, ["SR-001"])
     model = model_says(("SR-001", 0.7, True))
     _, _, applied = judged(open_core(world), ["SR-001"], StubJev(0.92), model)
     assert asked(model) == []
     logged = verdict_of(applied, "SR-001")
-    assert logged["jev_score"] == 0.92 and logged["jev_clears"] is True
-    assert [a["by"] for a in approvals(applied)] == ["auto-jev"]
+    assert logged["decider_score"] == 0.92 and logged["decider_clears"] is True
+    assert [a["by"] for a in approvals(applied)] == ["auto-judge"]
 
 
 @pytest.mark.sr("SR-248")
-@pytest.mark.parametrize("by", ["model", "jev"])
-def test_a_contradicts_verdict_carrying_a_clearing_jev_score_approves_nothing(
+@pytest.mark.parametrize("by", ["model", "judge"])
+def test_a_contradicts_verdict_carrying_a_clearing_decider_score_approves_nothing(
         world: Path, monkeypatch: pytest.MonkeyPatch, by: str) -> None:
     """After a round, a verdict that is not supported (here the model's or JEV's
     contradiction) approves nothing, even when it carries a JEV mapping that clears."""
@@ -216,7 +216,7 @@ def test_a_contradicts_verdict_carrying_a_clearing_jev_score_approves_nothing(
     owner_answers(world, ["SR-001"])
     job, done, _ = judged(open_core(world), ["SR-001"], StubJev(0.95), FakeDispatcher())
     [raw] = done.answer["verdicts"]
-    assert raw["jev"]["clears"]
+    assert raw["decider"]["clears"]
     forged = {**done.answer, "verdicts": [{**raw, "by": by, "verdict": "contradicts",
                                            "contradicts": ["every page, not public ones"],
                                            "clear": True}]}
@@ -232,7 +232,7 @@ def test_an_answer_logged_after_the_job_was_built_approves_nothing(world: Path) 
     model = model_says(("SR-001", 0.9, True))
     core = open_core(world)
     job = build_job(core, ["SR-001"])
-    done = verdict.cascade(core, job, system="judge", schema={}, jev=None, dispatcher=model)
+    done = verdict.cascade(core, job, system="judge", schema={}, decider=None, dispatcher=model)
     owner_answers(world, ["SR-001"], answer="Every page")
     applied = judge.apply(open_core(world), job, done.answer)
     assert approvals(applied) == []
@@ -267,7 +267,7 @@ def test_ex1_the_validated_requirement_is_approved_citing_the_owners_words(
 @pytest.mark.sr("SR-251")
 def test_ex2_an_auto_jev_approval_at_0_6_is_refused_and_the_record_stays_proposed(
         world: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """SR-251 EX-2: a worker wrote a by: auto-jev approval at 0.6, under the 0.9 floor: it is
+    """SR-251 EX-2: a worker wrote a by: auto-judge approval at 0.6, under the 0.9 floor: it is
     refused, SR-001 counts as proposed and iaso validate reports the inert entry."""
     core = configure(world)
     calibrate_to(core, 0.43)
@@ -276,9 +276,9 @@ def test_ex2_an_auto_jev_approval_at_0_6_is_refused_and_the_record_stays_propose
     calibration = next(e for e in core.events() if e.kind == "calibration")
     with as_worker(world, SESSION):
         core.log_append("events", "approval", {
-            "records": approval_items(core, ["SR-001"]), "by": "auto-jev",
+            "records": approval_items(core, ["SR-001"]), "by": "auto-judge",
             "prompt_digest": digest, "answers": [digest], "session": SESSION, "job": "j",
-            "auto": {"score": 0.6, "confidence_label": "high", "judge": "jev",
+            "auto": {"score": 0.6, "confidence_label": "high", "judge": "judge",
                      "model_version": "jev-1", "calibration": calibration.digest,
                      "claim_kind": "example-restatement", "threshold": 0.43}})
     [why] = problems(world)

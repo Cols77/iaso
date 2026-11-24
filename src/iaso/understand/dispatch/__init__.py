@@ -78,7 +78,7 @@ def host_dispatcher() -> str | None:
 # SR-325 EX-5, DEC-260: a job retried after a failure gets a larger budget each time; the
 # worker sets the scale from the failures in a row before asking
 class Unlocked:
-    """SR-387: ``inner`` whose ``method`` (a dispatcher's ``run``, the JEV client's ``judge``)
+    """SR-387: ``inner`` whose ``method`` (a dispatcher's ``run``, the judge client's ``judge``)
     lets go of ``guard`` while the model call is out."""
 
     def __init__(self, inner: Any, guard: Any, method: str = "run") -> None:

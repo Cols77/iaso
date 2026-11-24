@@ -20,9 +20,9 @@ from iaso.cli import main
 from iaso.config import config_from_mapping
 from iaso.contracts import DispatchError, Target
 from iaso.understand import repin
-from iaso.understand.repin import JevTier, Meaning, ModelDiagnoser
+from iaso.understand.repin import DeciderTier, Meaning, ModelDiagnoser
 
-pytestmark = pytest.mark.sr("SR-242")
+pytestmark = pytest.mark.sr("SR-461")
 
 INT1 = """---
 id: INT-001
@@ -106,7 +106,7 @@ class Backend:
 
         self.asked.append((questions, prefix))
         if self.p is None:
-            raise JudgmentUnavailable("JEV", "timed out")
+            raise JudgmentUnavailable("judge", "timed out")
         return SimpleNamespace(answers={"yes_no": SimpleNamespace(value=self.p)})
 
 
@@ -129,10 +129,10 @@ def _runner(paths):
     return True, "ran"
 
 
-def _resolve(repo: Path, *, judge=None, jev=None, answer=None, dry_run=False):
+def _resolve(repo: Path, *, judge=None, decider=None, answer=None, dry_run=False):
     diagnoser = ModelDiagnoser(Dispatcher(answer)) if answer is not ... else None
     result = links.repin_after_tests(open_core(repo), LINK, runner=_runner, judge=judge,
-                                     jev=jev, diagnoser=diagnoser, session="s1",
+                                     decider=decider, diagnoser=diagnoser, session="s1",
                                      dry_run=dry_run)
     return result, diagnoser
 
@@ -140,26 +140,26 @@ def _resolve(repo: Path, *, judge=None, jev=None, answer=None, dry_run=False):
 def test_ex1_jev_above_threshold_repins_without_sonnet(project: Path) -> None:
     _edit(project, REFORMATTED)
     sonnet, backend = Judge(True), Backend(0.9)
-    result, _ = _resolve(project, judge=sonnet, jev=JevTier(backend, 0.8))
+    result, _ = _resolve(project, judge=sonnet, decider=DeciderTier(backend, 0.8))
     assert [c["link"] for c in result.changes] == [LINK] and result.refused == []
-    assert result.changes[0]["tier"] == "jev"
+    assert result.changes[0]["tier"] == "judge"
     assert sonnet.asked == []                                    # Sonnet is not asked
     assert _state(project) == "current"
     (entry,) = open_core(project).log_read("events", ["repin"])
-    assert entry.payload["note"].startswith("tests pass, meaning unchanged (jev)")
+    assert entry.payload["note"].startswith("tests pass, meaning unchanged (judge)")
     # the question JEV is asked is the one the repin eval scores
     ((name, question),), prefix = backend.asked[0]
-    assert question.instructions == repin.JEV_QUESTION
+    assert question.instructions == repin.DECIDER_QUESTION
     from iaso.understand import evalrepin
 
-    assert evalrepin.JEV_QUESTION == repin.JEV_QUESTION
+    assert evalrepin.DECIDER_QUESTION == repin.DECIDER_QUESTION
     assert "add returns the sum." in prefix and "+    return a  +  b" in prefix
 
 
 def test_ex2_jev_below_threshold_goes_to_sonnet(project: Path) -> None:
     _edit(project, REFORMATTED)
     sonnet = Judge(True)
-    result, _ = _resolve(project, judge=sonnet, jev=JevTier(Backend(0.4), 0.8))
+    result, _ = _resolve(project, judge=sonnet, decider=DeciderTier(Backend(0.4), 0.8))
     (shown,) = sonnet.asked
     assert "add returns the sum." in shown["requirement"] and "a  +  b" in shown["after"]
     assert [c["link"] for c in result.changes] == [LINK]
@@ -253,25 +253,25 @@ def test_ex5_dry_run_diagnoses_but_files_no_card(project: Path) -> None:
 
 def test_dry_run_runs_jev_and_repins_nothing(project: Path) -> None:
     _edit(project, REFORMATTED)
-    result, _ = _resolve(project, judge=Judge(True), jev=JevTier(Backend(0.95), 0.8),
+    result, _ = _resolve(project, judge=Judge(True), decider=DeciderTier(Backend(0.95), 0.8),
                          dry_run=True)
     ((link, why),) = result.would
-    assert link == LINK and why.startswith("jev: JEV gives 0.95")
+    assert link == LINK and why.startswith("judge: The judge gives 0.95")
     assert result.changes == [] and _state(project) == "stale"
 
 
-@pytest.mark.parametrize("jev", ["no-threshold", "unreachable"])
-def test_ex6_jev_skipped_sonnet_judges(project: Path, jev: str) -> None:
+@pytest.mark.parametrize("case", ["no-threshold", "unreachable"])
+def test_ex6_jev_skipped_sonnet_judges(project: Path, case: str) -> None:
     _edit(project, REFORMATTED)
-    if jev == "no-threshold":
+    if case == "no-threshold":
         core = open_core(project)
-        assert core.config.understand.repin_jev_threshold is None
-        assert repin.open_jev_tier(core) is None
+        assert core.config.understand.repin_judge_threshold is None
+        assert repin.open_decider_tier(core) is None
         tier = None
     else:
-        tier = JevTier(Backend(None), 0.8)
+        tier = DeciderTier(Backend(None), 0.8)
     sonnet = Judge(True)
-    result, _ = _resolve(project, judge=sonnet, jev=tier)
+    result, _ = _resolve(project, judge=sonnet, decider=tier)
     assert len(sonnet.asked) == 1
     assert result.changes[0]["tier"] == "sonnet"
 
@@ -279,7 +279,7 @@ def test_ex6_jev_skipped_sonnet_judges(project: Path, jev: str) -> None:
 def test_ex6_nothing_is_repinned_on_a_guess(project: Path, monkeypatch) -> None:
     _edit(project, REFORMATTED)
     monkeypatch.setattr(repin, "open_judge", lambda core: None)
-    result, _ = _resolve(project, jev=JevTier(Backend(None), 0.8))
+    result, _ = _resolve(project, decider=DeciderTier(Backend(None), 0.8))
     assert result.changes == [] and "no model" in result.refused[0][1]
     assert _state(project) == "stale"
 
@@ -346,7 +346,7 @@ def test_dry_run_changes_nothing(project: Path, capsys, monkeypatch, selector: s
     _edit(project, REFORMATTED)
     monkeypatch.setattr(links, "default_runner", lambda core, budget_s=None: _runner)
     monkeypatch.setattr(repin, "open_judge", lambda core: Judge(True))
-    monkeypatch.setattr(repin, "open_jev_tier", lambda core: None)
+    monkeypatch.setattr(repin, "open_decider_tier", lambda core: None)
     before = _snapshot(project)
     argv = ["repin", selector, "--dry-run", "--root", str(project)]
     if after_tests:
@@ -363,7 +363,7 @@ def test_dry_run_changes_nothing(project: Path, capsys, monkeypatch, selector: s
 
 def test_config_reads_the_cascade_settings() -> None:
     settings = config_from_mapping({"understand": {"repin_jev_threshold": 0.83}}).understand
-    assert settings.repin_jev_threshold == 0.83 and settings.diagnose_model == "opus"
+    assert settings.repin_judge_threshold == 0.83 and settings.diagnose_model == "opus"
 
 
 @pytest.mark.sr("SR-198")
@@ -401,7 +401,7 @@ def test_no_model_says_why_the_meaning_judge_cannot_run(project: Path, monkeypat
     _edit(project, REFORMATTED)
     monkeypatch.setattr(repin, "open_judge", lambda core: None)
     monkeypatch.setattr(repin, "judge_gap", lambda core: "the claude command was not found")
-    result, _ = _resolve(project, jev=JevTier(Backend(0.4), 0.8) if tier else None)
+    result, _ = _resolve(project, decider=DeciderTier(Backend(0.4), 0.8) if tier else None)
     ((link, why),) = result.refused
     assert why.startswith(links.NO_MODEL) and "the claude command was not found" in why
     assert ("less than its threshold" in why) == bool(tier)

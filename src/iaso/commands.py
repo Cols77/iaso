@@ -36,7 +36,7 @@ CONFIG_TEMPLATE = """\
 #   affirmations: [ok, okay, yes, approve, approved, confirm, confirmed, agreed, lgtm,
 #                  go ahead, sounds good]
 # judgment:
-#   backend: jev               # jev | disabled; none set: judging raises an error
+#   backend: judge                 # judge | disabled; none set: judging raises an error
 #   hook_timeout_ms: 800
 # escalation: {max_requirements: 3, max_features: 1, diff_lines: 400, diff_files: 10}
 # trace:
@@ -246,7 +246,7 @@ def cmd_repin(command: str, argv: list[str]) -> int:
                              "judges the meaning unchanged; refuses otherwise")
     parser.add_argument("--dry-run", action="store_true",
                         help="change nothing (no record file, no log entry) and list what it "
-                             "would repin; with --after-tests it asks the models only (JEV, "
+                             "would repin; with --after-tests it asks the models only (judge, "
                              "Sonnet and the Opus diagnosis; no tests, no question)")
     parser.add_argument("--note", default="")
     args = parser.parse_args(argv)

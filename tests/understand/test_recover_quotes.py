@@ -136,7 +136,7 @@ class Jev:
 
         self.asked += 1
         if self.favour is None:
-            raise JudgmentUnavailable("JEV", "timed out")
+            raise JudgmentUnavailable("judge", "timed out")
         ((_, question),) = questions
         probabilities = {}
         for name, _ in question.criteria:
@@ -171,7 +171,7 @@ def _picks(favour: str, span: str, supports: bool = True, reason: str = "it says
 
 
 def _cascade(core, jev, sonnet, opus=None) -> Cascade:
-    return Cascade(core, jev=jev, picker=ModelPicker(sonnet),
+    return Cascade(core, decider=jev, picker=ModelPicker(sonnet),
                    examiner=ModelExaminer(opus or Dispatcher("opus", None)))
 
 
@@ -314,7 +314,7 @@ def test_no_model_answer_decides_nothing(project: Path, transcripts: Path) -> No
     outcome = recover.recover(core, ["INT-020"], transcripts=transcripts,
                               cascade=_cascade(core, Jev(None), Dispatcher("sonnet", None)))
     assert outcome.findings == [] and outcome.errors[0][0] == "INT-020"
-    assert "JEV" in outcome.errors[0][1]
+    assert "judge" in outcome.errors[0][1]
     outcome = recover.recover(core, ["INT-020"], transcripts=transcripts,
                               cascade=_cascade(core, Jev("digest"), Dispatcher("sonnet", None)))
     assert outcome.findings == [] and "no answer" in outcome.errors[0][1]
@@ -414,17 +414,17 @@ def test_a_short_message_shown_whole_is_long_enough(project: Path, transcripts: 
 def _real_jev(core, monkeypatch, urlopen):
     import urllib.request
 
-    from iaso.judgment.jev import JevBackend, JevClient
+    from iaso.judgment.decider import DeciderBackend, DeciderClient
     from iaso.judgment.tiers import Thresholds
 
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
-    return JevBackend(core, JevClient(base_url="https://jev.invalid", key="k", timeout_s=1),
-                      model="jev", validated_against=None, thresholds=Thresholds())
+    return DeciderBackend(core, DeciderClient(base_url="https://jev.invalid", key="k", timeout_s=1),
+                      model="judge", validated_against=None, thresholds=Thresholds())
 
 
 def test_jev_ranker_speaks_the_real_jev_request_and_answer_shapes(
         project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Contract: the ranker's call goes through the real ``JevBackend`` and ``JevClient``
+    """Contract: the ranker's call goes through the real ``DeciderBackend`` and ``DeciderClient``
     (a canned HTTP answer, no network) and reads the real ``JudgmentRecord`` it returns."""
     import io
 
@@ -464,13 +464,13 @@ def test_jev_ranker_speaks_the_real_jev_request_and_answer_shapes(
     messages = [recover.Message(text=t, at=f"2026-10-0{n + 4}T00:00:00Z", session="s",
                                 path="p") for n, t in enumerate((OCT4, DIGEST, OTHER))]
     view = recover.record_view(open_core(project).index()["INT-020"])
-    ranked = recover.JevRanker(backend).rank(view, messages)
+    ranked = recover.DeciderRanker(backend).rank(view, messages)
 
     (body,) = sent
-    assert body["model"] == "jev" and isinstance(body["state"], str)
+    assert body["model"] == "judge" and isinstance(body["state"], str)
     question = body["questions"]["source"]
     assert question["type"] == "choice"
-    assert question["instructions"] == recover.JevRanker.QUESTION
+    assert question["instructions"] == recover.DeciderRanker.QUESTION
     assert set(question["criteria"]) == {"m0", "m1", "m2", "none"}
     assert DIGEST in body["state"] and "INT-020" in body["state"]
     (record,) = returned
@@ -489,6 +489,6 @@ def test_jev_ranker_reports_an_unreachable_real_backend(project: Path,
         raise urllib.error.URLError("timed out")
 
     backend = _real_jev(open_core(project), monkeypatch, urlopen)
-    with pytest.raises(recover.RecoveryError, match="JEV"):
-        recover.JevRanker(backend).rank({"id": "INT-020"}, [recover.Message(
+    with pytest.raises(recover.RecoveryError, match="judge"):
+        recover.DeciderRanker(backend).rank({"id": "INT-020"}, [recover.Message(
             text=DIGEST, at="2026-10-06", session="s", path="p")])
