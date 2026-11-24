@@ -21,6 +21,7 @@ committed. Every entry records the session marker in force.
 
 from __future__ import annotations
 
+import contextlib
 import heapq
 import json
 import os
@@ -104,9 +105,26 @@ _AT_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})Z$")
 _MIGRATED_MICROS = "000000"
 # SR-287: a kind's archive segment, one canonical entry per line, appended by the landing's
 # compaction. Hooks and session start read live entry files only (``LIVE_ONLY``, set by the
-# hook runner); every other reader (validate, explain, calibration, judge jobs) reads through.
+# hook runner), and so do brief, status and show (``LIVE_COMMANDS``, SR-376); every other reader
+# (validate, explain, calibration, judge jobs) reads through.
 SEGMENT = "archive.jsonl"
 LIVE_ONLY = False
+# SR-376: the commands that answer from the live entries alone (under 3 seconds); an archive
+# segment is read only to validate the chain or judge a record.
+LIVE_COMMANDS = frozenset({"brief", "status", "show"})
+
+
+@contextlib.contextmanager
+def live_only(on: bool = True) -> Iterator[None]:
+    """Readers inside this block open no archive segment (``on``), then the switch is put
+    back as it was."""
+    global LIVE_ONLY
+    was = LIVE_ONLY
+    LIVE_ONLY = LIVE_ONLY or on
+    try:
+        yield
+    finally:
+        LIVE_ONLY = was
 
 
 class LogLockTimeout(RuntimeError):
