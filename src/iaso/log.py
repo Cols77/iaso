@@ -85,6 +85,12 @@ OWNER_TEXT_FIELDS: dict[str, tuple[str, ...]] = {
     "waiver": ("reason",),
     "escalation-declined": ("quote",),   # the relayed decline; the owner's own has none
     "config": ("quote",),                # the typed /iaso auto-approve command
+    "rejection": ("quote",),             # the owner's words the reader took as the "no"
+}
+# report-0078885f: the same for text held inside each item of an entry's ``records``: the
+# premise a rejection pins is the owner's messages and answers the judge read.
+OWNER_TEXT_RECORD_FIELDS: dict[str, tuple[str, ...]] = {
+    "rejection": ("premise",),
 }
 # SR-376: telemetry. The live entry files are ignored by git (the records folder's .gitignore);
 # the landing moves every one older than the landing into the kind's tracked segment, liveness
@@ -1169,6 +1175,23 @@ def split_owner_words(kind: str, payload: Mapping[str, Any]
         kept.pop(field)
         kept[f"{field}_digest"] = digest
         held.setdefault(digest, {"digest": digest, "field": field, "text": value})
+    nested = OWNER_TEXT_RECORD_FIELDS.get(kind, ())
+    items = kept.get("records")
+    if nested and isinstance(items, (list, tuple)):
+        out: list[Any] = []
+        for item in items:
+            if isinstance(item, Mapping):
+                item = dict(item)
+                for field in nested:
+                    value = item.get(field)
+                    if value is None or value == "" or value == {}:
+                        continue
+                    digest = words_digest(value)
+                    item.pop(field)
+                    item[f"{field}_digest"] = digest
+                    held.setdefault(digest, {"digest": digest, "field": field, "text": value})
+            out.append(item)
+        kept["records"] = out
     return kept, list(held.values())
 
 
