@@ -66,7 +66,10 @@ def _decision(root: Path) -> Any:
 
 def _commit_lanes(main: Path, other: Path) -> None:
     from iaso.approvals import approve
+    from iaso.capture import proof
 
+    # reworded on feat-x, so it owes a proof; agreed as post-merge, it does not hold the merge
+    proof.set_plan(open_core(other), "SR-005", "see it", "live-session", True)
     approve(open_core(other), ["SR-005"])
     # no SR trailer: SR-005 is touched by its record, and delivers nothing to prove (DEC-256)
     commit_all(other, "feat-x's relay")
