@@ -171,7 +171,6 @@ def _draw_proofs(core: Any, data: dict[str, Any]) -> bool:
     set with ``intent progress``: the proofs shown over the proofs the intent requires, the
     requirements not shown left (the pane names them). Nothing outside the build step: the
     clarify and plan steps' tasks are their own words. Returns whether it drew."""
-    from iaso.capture import proof
 
     if data.get("step") != "build" or not data.get("intent"):
         return False
@@ -359,7 +358,6 @@ def _pane(core: Any, data: Mapping[str, Any]) -> dict[str, Any]:
     """SR-305: what the band's loop pane adds to the state: the records of the loop's intent
     (the intent and the requirements and decisions linked to it) by title, and each
     requirement's proof shown or not."""
-    from iaso.capture import proof
 
     intent = data.get("intent")
     index = core.index()

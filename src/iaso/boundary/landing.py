@@ -638,7 +638,8 @@ def slim_copies(root: Path) -> tuple[list[tuple[str, int]], list[str]]:
 
     root = Path(root).resolve()
     wt_dir = state_dir(root) / "wt"
-    busy = {selfdebug._slug(c["id"]) for c in debug.open_cases(root) if progress._alive(c.get("pid"))}
+    busy = {selfdebug._slug(c["id"]) for c in debug.open_cases(root)
+            if progress._alive(c.get("pid"))}
     done: list[tuple[str, int]] = []
     skipped: list[str] = []
     for block in _git(root, "worktree", "list", "--porcelain").split(chr(10) * 2):

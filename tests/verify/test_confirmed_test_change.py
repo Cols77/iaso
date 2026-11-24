@@ -232,7 +232,7 @@ def test_a_test_change_flag_is_decided_by_the_judge_cascade_and_never_asked_of_t
     answers = dict(zip(levels, (
         {"verdict": "real", "probability": 0.5},          # unsure: one level up
         {"verdict": "to_pass", "probability": 0.6},       # the reported reading: unsure too
-        {"verdict": "to_pass", "probability": 0.9, "reason": "it expects the opposite"})))
+        {"verdict": "to_pass", "probability": 0.9, "reason": "it expects the opposite"}), strict=False))
     asked: list[str] = []
 
     class Level:

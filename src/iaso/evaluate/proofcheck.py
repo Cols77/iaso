@@ -223,8 +223,10 @@ def evaluate_proofs(core: Any, ids: list[str], *, run: Any = evaluate,
     def one(item: tuple[str, list[Any]]) -> Verdict:
         name, members = item
         intent = index.get(name)
+        said = "" if intent is None else str(
+            intent.fields.get("readback") or intent.fields.get("statement") or "")
         told = "" if intent is None or intent.kind != "intent" else (
-            f"{intent.id}: {intent.title}\n{intent.fields.get('readback') or intent.fields.get('statement') or ''}\n"
+            f"{intent.id}: {intent.title}\n{said}\n"
             "Exercise this intent end to end through the proofs of its requirements below; "
             "give one verdict for the whole.\n\n")
         try:

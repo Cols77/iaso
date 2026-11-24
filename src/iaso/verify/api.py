@@ -1115,7 +1115,8 @@ class Verify:
         No plugin report, an unfinished session, or an exit status other than 0 (passed) or
         1 (tests failed) means pytest stopped before running the selection (a broken
         ``conftest.py``, a usage error, an internal error); an unfinished session with any
-        other status was interrupted (killed, out of memory) and marks nothing failed. Exit 5 (nothing collected) counts
+        other status was interrupted (killed, out of memory) and marks nothing failed. Exit 5
+        (nothing collected) counts
         only when the selection, or the full suite, had known test nodes."""
         from iaso.verify.evidence import INTERRUPTED_PREFIX, STARTUP_FAILURE_STATUSES
 

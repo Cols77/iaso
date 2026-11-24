@@ -683,7 +683,8 @@ def expand_test_run(payload: Mapping[str, Any]) -> dict[str, Any]:
     nodes = []
     for file, rows in (slim.get("files") or {}).items():
         for name, outcome, test_hash, closure, duration, *extra in rows:
-            if isinstance(test_hash, str) and not test_hash.startswith("sha256:") and len(test_hash) == 64:
+            if isinstance(test_hash, str) and not test_hash.startswith("sha256:") \
+                    and len(test_hash) == 64:
                 test_hash = "sha256:" + test_hash
             node = {"id": file if name is None else f"{file}::{name}", "outcome": outcome,
                     "duration_s": duration, "closure": None if closure is None
