@@ -12,6 +12,7 @@ regression rule (R3) reads the same index (``policy.py``).
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import subprocess
 import time
@@ -22,12 +23,33 @@ from typing import Any
 from iaso.contracts import NodeEvidence
 from iaso.normalize import canonical_json, file_digest, sha256_bytes
 
-INDEX_VERSION = 7  # 3: a full run must collect cleanly to count; 4: its failures are kept;
+INDEX_VERSION = 8  # 3: a full run must collect cleanly to count; 4: its failures are kept;
 # 5: a regression is kept until a pass on the test body that passed before it ("regressed");
 # 6: the cursor is the entry names applied (one file per entry, SP6 6.3), not a byte offset;
-# 7: a run's commit ("head") is kept, so a hidden regression names the body that passed
+# 7: a run's commit ("head") is kept, so a hidden regression names the body that passed;
+# 8: an interrupted run's "failed to collect" marks are dropped (report-48447765)
 PASS_OUTCOMES = frozenset({"passed", "flaky"})
 GOOD_OUTCOMES = frozenset({"passed", "flaky", "skipped", "xfailed"})
+# pytest's own word that it could not start the session: 3 internal error, 4 usage error (a
+# broken conftest.py). An unfinished session with any other status was interrupted.
+STARTUP_FAILURE_STATUSES = frozenset({3, 4})
+INTERRUPTED_PREFIX = "pytest was interrupted before the session finished"
+_OLD_UNFINISHED = re.compile(r"pytest stopped before the session finished "
+                             r"\(exit status (-?\d+|None)\)")
+
+
+def interrupted(aborted: Any) -> bool:
+    """Whether a run's ``aborted`` reason says pytest was interrupted mid-run (killed, out of
+    memory), not that it could not start. Entries written before the two were told apart say
+    "stopped before the session finished" for both; their exit status tells them apart."""
+    text = str(aborted or "")
+    if text.startswith(INTERRUPTED_PREFIX):
+        return True
+    old = _OLD_UNFINISHED.fullmatch(text)
+    if not old:
+        return False
+    status = old.group(1)
+    return status == "None" or int(status) not in STARTUP_FAILURE_STATUSES
 _CACHE_PARTS = frozenset({"__pycache__", ".pytest_cache"})
 
 
@@ -169,9 +191,11 @@ def apply_entry(index: dict[str, Any], payload: Mapping[str, Any], at: str = "")
     run_id = str(payload.get("run_id", ""))
     env = payload.get("env") or {}
     nodes = index["nodes"]
+    # an interrupted run never reached these tests: no outcome, earlier evidence stands
+    never_ran = interrupted(payload.get("aborted"))
     for node in payload.get("nodes") or []:
         node_id = str(node.get("id", ""))
-        if not node_id:
+        if not node_id or (never_ran and node.get("failed_phase") == "collect"):
             continue
         rec = {"run_id": run_id, "outcome": node.get("outcome"),
                "closure": node.get("closure"), "test_hash": node.get("test_hash"),

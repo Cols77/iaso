@@ -1018,7 +1018,8 @@ class Verify:
             self._flaky_rerun(outcome, tree=tree, key=key, timeout=timeout)
         if not outcome.discarded and not result.timed_out:
             self._collection_failures(result, targets, aborted=aborted is not None
-                                      and not aborted.startswith("pytest is not installed"))
+                                      and not aborted.startswith("pytest is not installed")
+                                      and not ev.interrupted(aborted))
         payload = self._payload(outcome, tree=tree, key=key, full=full, budget=budget,
                                 selection=report.selection, infra=infra, files=files,
                                 identity=self.identity(compute=True), aborted=aborted,
@@ -1108,13 +1109,21 @@ class Verify:
 
         No plugin report, an unfinished session, or an exit status other than 0 (passed) or
         1 (tests failed) means pytest stopped before running the selection (a broken
-        ``conftest.py``, a usage error, an internal error). Exit 5 (nothing collected) counts
+        ``conftest.py``, a usage error, an internal error); an unfinished session with any
+        other status was interrupted (killed, out of memory) and marks nothing failed. Exit 5 (nothing collected) counts
         only when the selection, or the full suite, had known test nodes."""
+        from iaso.verify.evidence import INTERRUPTED_PREFIX, STARTUP_FAILURE_STATUSES
+
         status = result.exit_status
         if not result.finished:
             said = [n for n in result.notes if n.startswith("pytest is not installed")]
-            return said[0] if said else (
-                f"pytest stopped before the session finished (exit status {status})")
+            if said:
+                return said[0]
+            if status in STARTUP_FAILURE_STATUSES:
+                return f"pytest stopped before the session finished (exit status {status})"
+            # killed or died mid-run (report-48447765): the tests it never reached did not
+            # fail, they have no outcome; the run is to be repeated
+            return f"{INTERRUPTED_PREFIX} (exit status {status})"
         if status in (0, 1):
             return None
         if status == 5:
