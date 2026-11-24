@@ -559,10 +559,8 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     failing_tests = failing_tests_of(core, verification)
     main = ours == default_branch_of(root)   # DEC-271: tests, questions, proofs hold main only
     proofs = delivered_proofs(core, messages, base=base, paths=paths) if main else []
-    if main:   # report-683650f8: a flag the judge left standing is asked like a question
-        from iaso.understand.testchange import flag_questions
-
-        questions = [*questions, *flag_questions(core, verification)]
+    # report-4901add3: a hidden-regression flag is never a question; it holds as a failing
+    # test (``failing_tests_of``) with the work the judge cascade left
     # a settled conflict holds once: git wrote this commit's tree before its hook ran, so
     # the commit that finishes it ("finish the merge") records the settled version
     held = bool(collisions or unstaged or unreadable or settled
@@ -618,6 +616,16 @@ def open_questions_on(core: Any, required: Sequence[str]) -> list[dict[str, Any]
     return rows
 
 
+def flag_work(item: Mapping[str, Any]) -> str:
+    """report-4901add3: the work a hidden-regression flag on this failing test asks for, when
+    the judge cascade read the change and did not clear it; '' while it is still reading."""
+    for hidden in item.get("hidden_nodes") or ():
+        judge = hidden.get("judge") if isinstance(hidden, Mapping) else None
+        if isinstance(judge, Mapping) and judge.get("work"):
+            return str(judge["work"])
+    return ""
+
+
 def failing_tests_of(core: Any, verification: Mapping[str, Any]) -> list[dict[str, Any]]:
     """SR-260 (c), SR-254: the acceptance tests ``merge._verification`` holds on, read from
     the evidence with no test run (the report's ``failing`` and ``unverified``):
@@ -629,6 +637,9 @@ def failing_tests_of(core: Any, verification: Mapping[str, Any]) -> list[dict[st
             for item in items:
                 if key == "failing":
                     state = "regression" if item.get("regression") else "failing"
+                    work = flag_work(item)
+                    if work:    # report-4901add3: the workflow's work; the owner is not asked
+                        state += f", its test was changed just to pass: {work}"
                 else:
                     state = "never run" if item.get("state") == "none" else \
                         "stale since its last pass"

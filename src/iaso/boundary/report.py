@@ -373,10 +373,8 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
                                     only=None if coverage is None else coverage.judged)
         proofs = delivered_proofs(core, delivered, base=fork, paths=paths)
     questions = open_questions_on(core, required)
-    if into_default or preview:   # report-683650f8: flags the judge left standing, as questions
-        from iaso.understand.testchange import flag_questions
-
-        questions += flag_questions(core, verification)
+    # report-4901add3: a hidden-regression flag is never a question to the owner; it holds
+    # as a failing test, naming the work the judge cascade left (``merge.failing_line``)
 
     report = MergeReport(
         base=base, fork=fork, head=head, changed=tuple(paths), touched=tuple(touched),

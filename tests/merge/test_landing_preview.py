@@ -2,8 +2,9 @@
 left unproven or a real open owner decision. A branch's own check against the default branch
 lists the proofs its landing will owe (the preview never holds the branch's check); only a
 requirement whose behaviour the merge changes owes a proof; a question the merge holds on
-travels with its options, so the landing session asks it once; a hidden-regression flag the
-judge left standing is asked the same way, and the owner's "needed" ends it."""
+travels with its options, so the landing session asks it once. A hidden-regression flag is
+not such a question (report-4901add3, owner 2026-11-24): the judge cascade decides it, and one
+it did not clear is work the landing does."""
 
 from __future__ import annotations
 
@@ -80,31 +81,39 @@ def test_a_question_the_landing_holds_on_travels_with_its_options(repo: Path) ->
     assert row["question"] == "Which way?" and row["records"] == ["SR-001"]
 
 
-def test_a_flag_the_judge_left_standing_is_asked_and_the_owners_needed_ends_it(
+def test_a_flag_the_judges_did_not_clear_is_work_the_landing_does_and_no_question(
         repo: Path) -> None:
+    """report-4901add3: the merge check names the work on the failing test's own row; nothing
+    builds an owner question from a flag. An answer the owner gave while flags were still
+    asked (report-683650f8) stands."""
+    from iaso.boundary.premerge import failing_tests_of
+    from iaso.merge import failing_line
     from iaso.understand import testchange
     from iaso.understand.judge import answers_by_key
 
     project(repo)
     core = open_core(repo)
-    judge = {"real": False, "verdict": "to_pass", "probability": 0.8, "reason": "deleted"}
-    verification = {"failing": {"SR-001": [{
-        "test": "tests/test_mod.py", "masked": True, "failing": True,
-        "hidden_nodes": [{"node": "tests/test_mod.py::test_add", "requirements": ["SR-001"],
-                          "judge": judge}]}]}}
-    [row] = testchange.flag_questions(core, verification)
-    assert row["records"] == ["SR-001"] and row["titles"] == ["add returns the sum"]
-    assert row["options"][0]["label"] == testchange.NEEDED
-    assert "made just to pass: deleted" in row["header"]
-    pending = {**verification}
-    pending["failing"]["SR-001"][0]["hidden_nodes"][0]["judge"] = {"real": False,
-                                                                   "pending": True}
-    assert testchange.flag_questions(core, pending) == []   # no verdict yet: nothing to ask
     node, srs = "tests/test_mod.py::test_add", ["SR-001"]
+    judge = {"real": False, "verdict": "to_pass", "probability": 0.9, "final": True,
+             "work": testchange.WORK}
+    item = {"test": "tests/test_mod.py", "masked": True, "failing": True, "regression": True,
+            "hidden_nodes": [{"node": node, "requirements": srs, "judge": judge}]}
+    [row] = failing_tests_of(core, {"failing": {"SR-001": [item]}})
+    assert row["id"] == "SR-001"
+    assert row["state"] == "regression, its test was changed just to pass: " + testchange.WORK
+    line = failing_line("SR-001", item)
+    assert "a judge read the test change as made just to pass; " + testchange.WORK in line
+    assert "restore the original check" in testchange.WORK
+    assert "requirement change" in testchange.WORK
+    reading = {**item, "hidden_nodes": [{"node": node, "requirements": srs,
+                                         "judge": {"real": False, "pending": True}}]}
+    [row] = failing_tests_of(core, {"failing": {"SR-001": [reading]}})
+    assert row["state"] == "regression"          # still being read: no work named yet
+    assert testchange.WORK not in failing_line("SR-001", reading)
+    # no owner question can be built from a flag any more
+    assert not hasattr(testchange, "flag_questions") and not hasattr(testchange, "flag_key")
+    asked = testchange.flag_question(node, srs)   # the earlier question's wording
     assert not testchange.owner_needed(answers_by_key(core), node, srs)
     core.log_append_many("events", [("question-answer", {
-        "question": row["question"], "answer": testchange.NEEDED, "via": "question-tool"})])
+        "question": asked, "answer": "The change was needed", "via": "question-tool"})])
     assert testchange.owner_needed(answers_by_key(open_core(repo)), node, srs)
-    core.log_append_many("events", [("question-answer", {
-        "question": row["question"], "answer": testchange.RESTORE, "via": "question-tool"})])
-    assert not testchange.owner_needed(answers_by_key(open_core(repo)), node, srs)

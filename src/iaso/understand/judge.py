@@ -1120,11 +1120,10 @@ def key_of_label(label: Any) -> str:
 
 
 def _bind_flags(core: Any, session: str, worded: Mapping[str, Any], digest: str) -> None:
-    """report-5f6565d7: the wording covers no question this checkout's sessions hold open: the
-    hidden-regression flag questions (the merge check's, in no session's question file), or,
-    report-307d2564, questions another checkout's sessions filed. The earlier answer is
-    pointed at each key it covers, once; no record goes back to the judge here, and the next
-    check reads it (``testchange.owner_needed``)."""
+    """report-307d2564: the wording covers no question this checkout's sessions hold open:
+    questions another checkout's sessions filed. The earlier answer is pointed at each key it
+    covers, once; no record goes back to the judge here. (A hidden-regression flag is no
+    longer a question: report-4901add3.)"""
     flags = [str(k) for k in worded["covers"]]
     if not flags or any(e.kind == "answer-bound" and e.payload.get("answer") == digest
                         for e in core.events()):
