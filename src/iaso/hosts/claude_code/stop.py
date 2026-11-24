@@ -210,18 +210,26 @@ def _masked_line(index: Mapping[str, Any], item: Mapping[str, Any]) -> str:
     judge = item.get("judge") or {}
     if judge.get("failed"):  # SR-245: name the judge and the reason when none could answer
         judged = (f" No judge could read the change ({judge['failed']['judge']}): "
-                  f"{judge['failed']['reason']}; the flag stays.")
+                  f"{judge['failed']['reason']}; the flag stays and the reading is tried again.")
     elif judge.get("pending"):
         judged = " A judge is reading the change; the flag stays until it answers."
+    elif judge.get("work"):     # report-4901add3: the cascade decided; the owner is not asked
+        return _clip(f"iaso: regression hidden: {item['node']} passed in run "
+                     f"{item.get('passed_in') or '?'}, then failed, and passes now only because "
+                     f"the test itself was changed. It verifies {'; '.join(parts)}, which the "
+                     "owner confirmed. The judges read the change as made just so the test "
+                     "passes. This is your work, not a question for the owner: "
+                     f"{judge['work']}. It holds the merge until then.", 700)
     elif judge.get("verdict"):
-        judged = " A judge read the change as made just so the test passes."
+        judged = " A judge was not sure of the change; a larger one is reading it."
     else:
-        judged = ""
+        judged = " A judge will read the change; the flag stays until it answers."
+    # report-4901add3: the judges decide a flag; the owner is told the regression, asked nothing
     return _clip(f"iaso: regression hidden: {item['node']} passed in run "
                  f"{item.get('passed_in') or '?'}, then failed, and passes now only because "
                  f"the test itself was changed. It verifies {'; '.join(parts)}, which the "
-                 f"owner confirmed.{judged} Tell the owner, with a read-back of the code and "
-                 "test change, and ask how to proceed; a test is not rewritten to pass.", 600)
+                 f"owner confirmed.{judged} Tell the owner what worked before and now fails; "
+                 "ask them nothing about the flag; a test is not rewritten to pass.", 600)
 
 
 def _regression_line(node: str, evidence: Any) -> str:

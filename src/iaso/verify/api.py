@@ -784,6 +784,7 @@ class Verify:
                     "requirements": requirements}
             if answers is None:
                 answers = judge_answers(core)
+            # an answer the owner gave while flags were still asked stands; none is asked now
             if testchange.owner_needed(answers, node_id, list(requirements)):
                 continue
             if verdicts is None:
@@ -800,16 +801,20 @@ class Verify:
         (report-fba0ba92, SR-207): ``{real, verdict, probability, reason}``, ``real`` only on
         a confident "real, needed". Until a ``testchange`` job answers, the flag stays
         (``{real: False, pending: True}``) and the job is queued; no hook calls a model
-        (SR-273)."""
+        (SR-273). report-4901add3: the job's cascade decides, never the owner. A reading
+        logged unsure before the cascade is made again one level up, and one that left the
+        flag standing is made again when a requirement the test verifies changed; a final
+        reading that is not real carries ``work`` (``testchange.WORK``)."""
         from iaso.understand import testchange
 
         key = testchange.key_of(self.core, str(item["node"]), item.get("failed_in"), head,
                                 deleted)
         found = verdicts.get(tuple(key))
-        if found is not None:
+        start = None if found is None else testchange.again(self.core, item, found)
+        if found is not None and start is None:
             return found
         try:
-            failed = testchange.enqueue(self.core, item, head, deleted)
+            failed = testchange.enqueue(self.core, item, head, deleted, start)
         except Exception:  # noqa: BLE001 - a queue failure keeps the flag, never breaks a check
             failed = None
         return {"real": False, "pending": True, **({"failed": failed} if failed else {})}
