@@ -400,12 +400,18 @@ def unconfirmed_proofs(core: Core, ids: Sequence[str]) -> list[dict[str, Any]]:
     """SR-260 (d), DEC-256: the requirements of ``ids`` (those a merge into the default
     branch delivers) whose proof is not shown working or not confirmed by the owner:
     ``{id, title, why}``, ``why`` ``not shown working`` or ``not confirmed by you``. A
-    post-merge proof (SR-341) is none of them: it is shown after the landing."""
+    post-merge proof (SR-341) is none of them: it is shown after the landing. Nor is a
+    requirement a later one superseded on the way (SR-164): the merge delivers the one that
+    replaced it, and that one owes the proof."""
+    from iaso.query import retired_ids
+
     index = core.index()
+    retired = retired_ids(index)
     rows: list[dict[str, Any]] = []
     for record_id in dict.fromkeys(ids):
         record = index.get(record_id)
-        if record is None or record.kind != "requirement" or post_merge(record):
+        if record is None or record.kind != "requirement" or post_merge(record) \
+                or record_id in retired:
             continue
         if not shown_working(record):
             rows.append({"id": record_id, "title": record.title, "why": "not shown working"})
