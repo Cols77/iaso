@@ -940,7 +940,10 @@ IDs, no unconfirmed edits of confirmed records, hash chain intact), the claims c
 log-integrity check against git, then promotes the resulting evidence into the committed log.
 This is the only place where heavy guarantees are paid for.
 
-## 8. Optional judgment backend (JEV) and the heuristic default
+## 8. Historical judgment backend design
+
+This section records the original design. INT-142 and its successor requirements describe
+the current OpenRouter judge and its primary and fallback models.
 
 Some loop decisions are classifications: does this prompt change that requirement, is this
 diff cosmetic or material, does this code still fit its requirement. iaso answers them with a

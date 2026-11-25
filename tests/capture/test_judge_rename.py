@@ -70,6 +70,9 @@ def test_ex3_automatic_confirmation_is_off_until_calibrated(repo: Path, monkeypa
     state = auto_approve_state(open_core(repo))
     assert not state.effective and "calibrat" in state.reason
     assert state.calibrated_version is None
+    from iaso.capture.judgecmd import decider_status
+
+    assert "calibrated_version" not in decider_status(open_core(repo))
     stub.close()
 
 

@@ -79,7 +79,7 @@ def decider_status(core: Core, *, probe: bool = False) -> dict[str, Any]:
         if version:
             validated = decider.get("validated_against")
             out["version_drift"] = bool(validated) and not same_version(version, validated)
-    calibration = latest_calibration(core)
+    calibration = latest_calibration(core, backend="judge")
     if calibration is not None:
         per_kind = calibration.payload.get("per_kind") or {}
         out["calibrated_version"] = calibration.payload.get("model_version")
