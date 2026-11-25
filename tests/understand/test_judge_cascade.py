@@ -60,10 +60,10 @@ def world(repo: Path, write_record):
     return repo
 
 
-def calibrate_to(core: Any, threshold: float = THRESHOLD) -> None:
+def calibrate_to(core: Any, threshold: float = THRESHOLD, *, model: str = "jev-1") -> None:
     kind = {"threshold": threshold, "passing": True}
     core.log_append("events", "calibration", {
-        "backend": "judge", "model_version": "jev-1", "form": "contradiction",
+        "backend": "judge", "model_version": model, "form": "contradiction",
         "per_kind": {"intent-readback": dict(kind), "example-restatement": dict(kind)}})
 
 

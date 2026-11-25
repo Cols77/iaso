@@ -74,7 +74,7 @@ def test_ex1_a_restating_requirement_is_judge_approved_with_no_question(
     use_jev(world, stub, monkeypatch)
     core = open_core(world)
     switch_on(core)
-    calibrate_to(core)                  # SR-461: no automatic confirmation before a calibration
+    calibrate_to(core, model=stub.model)  # SR-461: the configured model must be calibrated
     model = FakeDispatcher()
     applied = judged(core, ["SR-001"], verdict.open_decider(core), model)
     asked = [q for request in stub.requests for q in request["questions"].values()]
