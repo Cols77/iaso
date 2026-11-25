@@ -366,6 +366,8 @@ def cmd_decider(command: str, argv: list[str]) -> int:
                      "on your own decisions before any auto-approval).")
     parser.add_argument("action", choices=["status", "setup", "calibrate"])
     parser.add_argument("--probe", action="store_true", help="status: one call, 2 s limit")
+    parser.add_argument("--fallback", action="store_true",
+                        help="calibrate: measure the configured fallback model directly")
     parser.add_argument("--env-var", default=None,
                         help="setup: the variable that holds the credential (default: "
                         "OPENROUTER_API_KEY)")
@@ -386,7 +388,7 @@ def cmd_decider(command: str, argv: list[str]) -> int:
                                   env_file=args.env_file), False)
             return 0
         try:
-            entry, results = calibrate(core)
+            entry, results = calibrate(core, fallback=args.fallback)
         except CalibrationUnavailable as exc:
             emit({"calibrated": False, "reason": str(exc)} if args.as_json
                  else f"calibration: {exc}", args.as_json)

@@ -277,10 +277,11 @@ def logged_scores(core: Core) -> tuple[dict[tuple[str, str], float], str]:
     ``decider_score`` a judge model's verdict logged beside its own (SR-252); a judge model's
     confidence never sets the judge's threshold, and an old verdict with no marker is not taken as
     the judge's."""
+    from iaso.judgment.tiers import normalize_version
     from iaso.judgment.verdict import DECIDER
 
-    scores: dict[tuple[str, str], float] = {}
-    model = ""
+    scores_by_model: dict[str, dict[tuple[str, str], float]] = {}
+    resolved = ""
     for entry in words.events_of(core, ("verdict",)):
         payload = entry.payload
         if entry.kind != "verdict":
@@ -290,13 +291,20 @@ def logged_scores(core: Core) -> tuple[dict[tuple[str, str], float], str]:
             logged = _number(payload.get("score") or 0)
         if logged is None:
             continue
-        scores[(str(payload.get("id")), str(payload.get("hash")))] = logged
         model = str(payload.get("decider_version") or (
-            payload.get("model") if payload.get("by") == DECIDER else "") or model)
-    return scores, model
+            payload.get("model") if payload.get("by") == DECIDER else "") or "")
+        version = normalize_version(model)
+        if version:
+            scores_by_model.setdefault(version, {})[
+                (str(payload.get("id")), str(payload.get("hash")))] = logged
+            resolved = model
+    if len(scores_by_model) != 1:
+        return {}, ""  # mixed providers cannot establish a calibration
+    return next(iter(scores_by_model.values())), resolved
 
 
-def calibrate(core: Core, *, backend: Any = None) -> tuple[Any, dict[str, KindResult]]:
+def calibrate(core: Core, *, backend: Any = None,
+              fallback: bool = False) -> tuple[Any, dict[str, KindResult]]:
     """Measure the labelled set and append one ``calibration`` event. When the judge's logged
     verdicts score any labelled record, they are the scores (no model call; generated 'no'
     examples, which no verdict covers, are left out and the event says ``source: logged``).
@@ -304,13 +312,13 @@ def calibrate(core: Core, *, backend: Any = None) -> tuple[Any, dict[str, KindRe
     (nothing written) without it."""
     from iaso.normalize import canonical_json, sha256_bytes
 
-    logged, model = logged_scores(core)
+    logged, model = logged_scores(core) if not fallback else ({}, "")
     items = labelled_set(core)
 
     def known(i: Item) -> bool:   # a pinned score or a logged verdict scores it, no call
         return i.score is not None or (i.record, i.hash) in logged
 
-    source_logged = any(known(i) for i in items if not i.source.startswith("gen"))
+    source_logged = not fallback and any(known(i) for i in items if not i.source.startswith("gen"))
     if source_logged:
         # generated 'no' examples share their source record's id and hash, so a logged verdict
         # would score them as the record they were made from; no verdict covers them
@@ -331,6 +339,15 @@ def calibrate(core: Core, *, backend: Any = None) -> tuple[Any, dict[str, KindRe
             raise CalibrationUnavailable(NO_JUDGMENTS)
         if name != "judge":
             raise CalibrationUnavailable(NOT_APPLICABLE)
+        if fallback and not getattr(backend, "fallback_model", None):
+            raise CalibrationUnavailable("no fallback model is configured")
+        if hasattr(backend, "fallback_model"):
+            from copy import copy
+
+            backend = copy(backend)
+            if fallback:
+                backend.model = backend.fallback_model
+            backend.fallback_model = None  # a calibration measures just the selected model
         scores = []
         for item in items:
             try:
@@ -403,6 +420,21 @@ def latest_calibration(core: Core, *, backend: str | None = None) -> Any:
     entries = [e for e in words.events_of(core, ("calibration",)) if e.kind == "calibration"
                and (backend is None or e.payload.get("backend") == backend)]
     return entries[-1] if entries else None
+
+
+def calibrations_by_model(core: Core) -> dict[str, Any]:
+    """Latest calibration for each decision model, in event order."""
+    from iaso.judgment.tiers import normalize_version
+
+    entries = {}
+    for entry in words.events_of(core, ("calibration",)):
+        if entry.kind != "calibration" or entry.payload.get("backend") != "judge":
+            continue
+        model = normalize_version(entry.payload.get("model_version"))
+        if model is not None:
+            entries.pop(model, None)
+            entries[model] = entry
+    return entries
 
 
 def judge_calibrations(core: Core) -> list[Any]:

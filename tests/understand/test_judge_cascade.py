@@ -78,7 +78,8 @@ def fast_track_on(core: Any, monkeypatch: pytest.MonkeyPatch,
 
 def configure(repo: Path, extra: str = "") -> Any:
     (repo / ".iaso" / "config.yaml").write_text(
-        "judgment:\n  backend: jev\n" + extra, encoding="utf-8")
+        "judgment:\n  backend: judge\n  judge: {model: jev-1, fallback_model: ''}\n"
+        + extra, encoding="utf-8")
     return open_core(repo)
 
 

@@ -71,3 +71,30 @@ def test_ex3_automatic_confirmation_is_off_until_calibrated(repo: Path, monkeypa
     assert not state.effective and "calibrat" in state.reason
     assert state.calibrated_version is None
     stub.close()
+
+
+def test_confirmation_waits_for_both_models_to_be_calibrated(
+        repo: Path, write_record, monkeypatch) -> None:
+    from jev_fixtures import owner_decisions
+    from judge_stub import HEYGEN, PERPLEXITY, use_judge
+
+    from iaso.api import open_core
+    from iaso.capture.autoapprove import auto_approve_state
+
+    stub = DecisionsStub()
+    try:
+        use_judge(repo, stub, monkeypatch)
+        owner_decisions(repo, write_record)
+        assert run(repo, "config", "auto-approve", "on") == 0
+
+        run(repo, "judge", "calibrate")
+        assert set(stub.models) == {HEYGEN}
+        state = auto_approve_state(open_core(repo))
+        assert not state.effective and PERPLEXITY in state.reason
+
+        stub.requests.clear()
+        run(repo, "judge", "calibrate", "--fallback")
+        assert set(stub.models) == {PERPLEXITY}
+        assert auto_approve_state(open_core(repo)).effective
+    finally:
+        stub.close()

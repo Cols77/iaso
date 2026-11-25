@@ -34,7 +34,7 @@ from collections.abc import Collection, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from iaso.contracts import AutoApproveState, LogEntry
-from iaso.judgment.tiers import same_version
+from iaso.judgment.tiers import normalize_version, same_version
 
 # R14/R18: owner-visible judge and auto-approval text names the /iaso command or plain words,
 # never a CLI command (judge status, config show, the refusals of config auto-approve on).
@@ -86,14 +86,18 @@ def auto_approve_state(core: Core, *, with_model: bool = False) -> AutoApproveSt
     """``with_model``: also find the last judge model seen, a walk back through the judgments
     that only ``config show`` prints (the status line never pays it, report-30e224a3)."""
     from iaso import words
-    from iaso.capture.calibrate import latest_calibration
+    from iaso.capture.calibrate import calibrations_by_model
     from iaso.capture.ownerconfig import latest, source_of
 
     switch = latest(words.events_of(core, ("prompt", "owner-words", "config")))
     settings = switch.payload["auto_approve"] if switch is not None else None
     configured = bool(settings and settings.get("enabled"))
     mirror = bool(core.config.auto_approve.enabled)
-    calibration = latest_calibration(core, backend="judge")
+    calibrations = calibrations_by_model(core) if configured or with_model else {}
+    judge = core.config.judgment.judge
+    missing = [str(model) for key in ("model", "fallback_model")
+               if (model := judge.get(key)) and normalize_version(model) not in calibrations]
+    calibration = next(reversed(calibrations.values()), None)
     calibrated = str(calibration.payload.get("model_version")) if calibration else None
     seen = _last_model_version(core) if with_model else None
     ready, why = decider_ready(core)
@@ -101,9 +105,8 @@ def auto_approve_state(core: Core, *, with_model: bool = False) -> AutoApproveSt
         reason = "off"
     elif not ready:
         reason = why
-    elif calibration is None:
-        # SR-461: only the owner turns it on, after
-        reason = f"the judge needs calibration first ({CALIBRATE_HINT})"
+    elif missing:
+        reason = f"the judge needs calibration for {', '.join(missing)} ({CALIBRATE_HINT})"
     else:
         reason = "on"
     settings = settings or {}

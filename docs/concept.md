@@ -7,6 +7,10 @@ trial. A record is confirmed by the owner's answer on a card, by the owner's own
 alone never confirms. There is no settle on/off, triage offer, `iaso relay`, `/iaso confirm`
 or agent-run conflict relay; passages below that name them are history.
 
+Current judge (INT-142): iaso uses HeyGen Decision Turbo and falls back to Perplexity Decider
+V1.3 through OpenRouter. Automatic confirmation waits for calibration of both models. The
+original judge descriptions below record the earlier design.
+
 Status: reference document. Written 2026-10-05 from the owner intent brief of the same day.
 The owner does not review this document; independent verifier agents check it, and every
 iaso artifact, against the owner's words quoted below. When this document and the owner's

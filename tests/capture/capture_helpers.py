@@ -143,7 +143,7 @@ def use_jev(repo: Path, stub: JevStub, monkeypatch, *, extra: str = "") -> None:
 
     (repo / ".iaso" / "config.yaml").write_text(
         "judgment:\n  backend: jev\n  hook_timeout_ms: 2000\n"
-        f"  jev: {{base_url: '{stub.url}'}}\n" + extra, encoding="utf-8")
+        f"  judge: {{base_url: '{stub.url}', fallback_model: ''}}\n" + extra, encoding="utf-8")
     monkeypatch.setenv("OPENROUTER_API_KEY", KEY)
     monkeypatch.setattr(jev_mod, "user_store_path", lambda: repo.parent / "home" / "judge")
 

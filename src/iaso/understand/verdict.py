@@ -92,7 +92,7 @@ def _option_text(option: Any) -> str:
 
 
 def decider_verdict(core: Any, entry: Mapping[str, Any], backend: Any,
-                    calibration: Any) -> dict[str, Any] | None:
+                    calibrations: Mapping[str, Any] | None) -> dict[str, Any] | None:
     """the judge's scores of one entry, or None when it has no claim kind or no premise, or judge
     did not answer as judge: ``{score, verdict, clears, judge, model_version, confidence,
     confidence_label, fingerprints, parts, calibration, threshold, claim_kind}``. judge is asked
@@ -104,7 +104,7 @@ def decider_verdict(core: Any, entry: Mapping[str, Any], backend: Any,
     ``JudgmentUnavailable`` when judge cannot answer."""
     from iaso.capture.autoapprove import DECIDER_FLOOR, _kind_threshold
     from iaso.capture.calibrate import _hypotheses, form_gap
-    from iaso.judgment.tiers import same_version
+    from iaso.judgment.tiers import normalize_version
 
     kind = CLAIM_KIND.get(str(entry.get("kind")))
     record = core.index().get(str(entry.get("id")))
@@ -117,12 +117,10 @@ def decider_verdict(core: Any, entry: Mapping[str, Any], backend: Any,
     if not judgments or any(not j.backend.startswith("judge:") for j in judgments):
         return None
     version = judgments[0].backend.split(":", 1)[1]
-    threshold = None
-    if calibration is not None and not form_gap(core, calibration):   # SR-183: same form
-        threshold = _kind_threshold(calibration, kind)
-        if threshold is not None and not same_version(
-                version, calibration.payload.get("model_version")):
-            threshold = None            # another version's calibration raises nothing
+    model = normalize_version(version)
+    calibration = (calibrations or {}).get(model) if model else None
+    threshold = (_kind_threshold(calibration, kind)
+                 if calibration is not None and not form_gap(core, calibration) else None)
     floor = max(DECIDER_FLOOR, threshold or 0.0)   # DEC-143: the floor needs no calibration
     weakest = min(judgments, key=lambda j: j.probability or 0.0)
     labels = {j.verdict for j in judgments}
@@ -141,7 +139,7 @@ def _ask_decider(core: Any, entries: list[Mapping[str, Any]],
                  backend: Any) -> tuple[dict[str, dict[str, Any]], str]:
     """``({id: the judge's scores}, why judge stopped)``: judge is asked whenever a backend exists;
     a missing or other-form calibration only means the 0.9 floor (DEC-143)."""
-    from iaso.capture.calibrate import latest_calibration
+    from iaso.capture.calibrate import calibrations_by_model
     from iaso.judgment import JudgmentUnavailable, get_backend, judge_down, judge_up
 
     if backend is None:
@@ -152,11 +150,11 @@ def _ask_decider(core: Any, entries: list[Mapping[str, Any]],
             cause, code, detail = str(exc), exc.code, exc.detail
         judge_down(core.root, "decision", cause, code=code, detail=detail)
         return {}, cause
-    calibration = latest_calibration(core)
+    calibrations = calibrations_by_model(core)
     scored: dict[str, dict[str, Any]] = {}
     for entry in entries:
         try:
-            found = decider_verdict(core, entry, backend, calibration)
+            found = decider_verdict(core, entry, backend, calibrations)
         except JudgmentUnavailable as exc:
             judge_down(core.root, "decision", str(exc), code=exc.code, detail=exc.detail)
             return scored, str(exc)

@@ -106,7 +106,8 @@ checks nothing of the request and answers `ask` with iaso's judge's questions, o
   copied. Then run `{iaso} judge status --probe` and report it. Never ask them to type a
   command or paste the key; never print, echo or read out the key or the env file.
 - `judge calibrate` (also "measure the judge", "is the judge good enough to confirm for me?"):
-  run `{iaso} judge calibrate` and say in their terms whether the judge, tried on their
+  run `{iaso} judge calibrate`, then `{iaso} judge calibrate --fallback` when a fallback is
+  configured, and say in their terms whether each judge, tried on their
   own past yes and no answers, can be trusted to confirm records that only restate their
   words: for each kind of record, passing or not, how many of their answers it was tried on,
   and what is missing when it does not pass. Calibrating approves nothing and turns nothing
