@@ -101,8 +101,8 @@ checks nothing of the request and answers `ask` with iaso's judge's questions, o
   file or the user store; never the key), whether it answered and the model version it
   resolved. One tiny call; nothing from the repository is sent.
 - `judge setup` (also their words, "set up the judge"): run
-  `{iaso} judge setup --env-var OPENROUTER_API_KEY`, adding `--env-file <path>` when they name an env
-  file outside the repository that holds the key; it is read there in place and never
+  `{iaso} judge setup --env-var OPENROUTER_API_KEY`, adding `--env-file <path>` when they name
+  an env file outside the repository that holds the key; it is read there in place and never
   copied. Then run `{iaso} judge status --probe` and report it. Never ask them to type a
   command or paste the key; never print, echo or read out the key or the env file.
 - `judge calibrate` (also "measure the judge", "is the judge good enough to confirm for me?"):
