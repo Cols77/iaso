@@ -399,8 +399,9 @@ def form_gap(core: Core, calibration: Any) -> str | None:
             f"{calibration_form(calibration)})")
 
 
-def latest_calibration(core: Core) -> Any:
-    entries = [e for e in words.events_of(core, ("calibration",)) if e.kind == "calibration"]
+def latest_calibration(core: Core, *, backend: str | None = None) -> Any:
+    entries = [e for e in words.events_of(core, ("calibration",)) if e.kind == "calibration"
+               and (backend is None or e.payload.get("backend") == backend)]
     return entries[-1] if entries else None
 
 

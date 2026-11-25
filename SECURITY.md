@@ -6,9 +6,9 @@ iaso sends no telemetry. It keeps its records in your repository and calls out o
 
 - `claude -p`: the judge, the evaluator and the background fixer run your local `claude` CLI
   (`src/iaso/selfdebug.py` and `src/iaso/evaluate/`). It runs on your machine under your own Claude login.
-- JEV (the intent judge): sent only when you set a key (`TYPESAFE_API_KEY`, or `OPENROUTER_API_KEY`
-  with the OpenRouter provider). The request goes to `api.typesafe.ai` (default) or `openrouter.ai`.
-  With no key set, nothing is sent. The calls are in `src/iaso/judgment/jev.py`
+- Intent judge: with `OPENROUTER_API_KEY` configured, iaso sends judgment requests to OpenRouter
+  for HeyGen Decision Turbo and falls back to Perplexity Decider when HeyGen is unavailable or out
+  of credits. With no key configured, it sends no request. The calls are in `src/iaso/judgment/decider.py`
   and `src/iaso/understand/dispatch/openrouter.py`.
 - Loopback only: `src/iaso/browser/launch.py` checks the local browser server on `127.0.0.1`.
 - First use of the plugin: `plugin/bin/iaso` builds iaso's own Python environment once. With `uv`

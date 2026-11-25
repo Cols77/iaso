@@ -93,7 +93,7 @@ def auto_approve_state(core: Core, *, with_model: bool = False) -> AutoApproveSt
     settings = switch.payload["auto_approve"] if switch is not None else None
     configured = bool(settings and settings.get("enabled"))
     mirror = bool(core.config.auto_approve.enabled)
-    calibration = latest_calibration(core)
+    calibration = latest_calibration(core, backend="judge")
     calibrated = str(calibration.payload.get("model_version")) if calibration else None
     seen = _last_model_version(core) if with_model else None
     ready, why = decider_ready(core)

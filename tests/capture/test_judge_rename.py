@@ -56,12 +56,18 @@ def test_ex3_automatic_confirmation_is_off_until_calibrated(repo: Path, monkeypa
     old = JevStub()                                          # switched on before the change
     use_jev(repo, old, monkeypatch)
     assert run(repo, "config", "auto-approve", "on") == 0
+    open_core(repo).log_append("events", "calibration", {
+        "backend": "jev", "model_version": "typesafe/jev-1.13", "form": "contradiction",
+        "per_kind": {"intent-readback": {"passing": True, "threshold": 0.9}},
+    })
     old.close()
     stub = DecisionsStub()
     (repo / ".iaso" / "config.yaml").write_text(
         "judgment:\n  backend: judge\n  hook_timeout_ms: 2000\n"
         f"  judge: {{base_url: '{stub.url}'}}\n", encoding="utf-8")
     monkeypatch.setenv("OPENROUTER_API_KEY", "or-test-key-abcdefghij")
+    judge_once(repo)
     state = auto_approve_state(open_core(repo))
     assert not state.effective and "calibrat" in state.reason
+    assert state.calibrated_version is None
     stub.close()
