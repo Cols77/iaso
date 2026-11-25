@@ -46,3 +46,17 @@ def test_ex1_ex2_ex3_the_band_follows_the_judge_through_a_fall_back(
     assert data["judge_model"] == "HeyGen Decision Turbo" and not data["judge_notice"]
     assert stub.models == [HEYGEN, HEYGEN, PERPLEXITY, HEYGEN]
     stub.close()
+
+
+def test_the_band_names_perplexity_without_claiming_credits_ran_out(
+        repo: Path, monkeypatch) -> None:
+    stub = DecisionsStub(lambda model: "down" if model == HEYGEN else "ok")
+    try:
+        use_judge(repo, stub, monkeypatch)
+        judge_once(repo)
+
+        data = band(repo)
+        assert data["judge_model"] == "Perplexity Decider V1.3"
+        assert data["judge_notice"] == ""
+    finally:
+        stub.close()

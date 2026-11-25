@@ -322,9 +322,12 @@ class DeciderBackend:
         request = JudgmentRequest(state=state.text, questions=tuple(questions),
                                   model=self.model, truncation=state.truncation)
         record = self.client.judge(request)
+        heygen_out_of_credits = False
         if record.outcome != "ok" and self.fallback_model:
             # HeyGen out of credits (402) or unreachable: the same question to the fallback;
             # the next call asks the first model again
+            heygen_out_of_credits = (self.model == DEFAULT_MODEL_ALIAS
+                                     and self.client.last_error == "HTTP 402")
             request = dataclasses.replace(request, model=self.fallback_model)
             record = self.client.judge(request)
         if record.outcome != "ok":
@@ -335,7 +338,8 @@ class DeciderBackend:
         if record.resolved_version:
             from iaso.judgment.lastmodel import record as remember
 
-            remember(self.root, record.resolved_version)  # SR-460: the band names it
+            remember(self.root, record.resolved_version,
+                     heygen_out_of_credits=heygen_out_of_credits)
         return record
 
     def _judgment(self, record: JudgmentRecord, name: str, action: str, subject: str,

@@ -17,11 +17,12 @@ def _path(root: Path) -> Path:
     return state_dir(Path(root)) / "judge.json"
 
 
-def record(root: Path, model: str) -> None:
+def record(root: Path, model: str, *, heygen_out_of_credits: bool = False) -> None:
     try:
         path = _path(root)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"model": model}), encoding="utf-8")
+        data = {"model": model, "heygen_out_of_credits": heygen_out_of_credits}
+        path.write_text(json.dumps(data), encoding="utf-8")
     except OSError:
         pass
 
@@ -29,8 +30,11 @@ def record(root: Path, model: str) -> None:
 def band_fields(root: Path) -> dict[str, str]:
     """``judge_model`` (display name, "" before any judgment) and ``judge_notice``."""
     try:
-        model = str(json.loads(_path(root).read_text(encoding="utf-8")).get("model") or "")
+        data = json.loads(_path(root).read_text(encoding="utf-8"))
+        model = str(data.get("model") or "")
+        out_of_credits = data.get("heygen_out_of_credits") is True
     except (OSError, ValueError, AttributeError):
         model = ""
-    return {"judge_model": NAMES.get(model, model),
-            "judge_notice": NO_CREDITS if model.startswith("perplexity/") else ""}
+        out_of_credits = False
+    notice = NO_CREDITS if out_of_credits and model.startswith("perplexity/") else ""
+    return {"judge_model": NAMES.get(model, model), "judge_notice": notice}
