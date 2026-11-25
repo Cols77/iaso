@@ -9,10 +9,10 @@ INT read-backs, ``example-restatement`` for requirements: their wording and ever
   content and never revoked, and records the judge approved citing the owner's question-tool
   ``answers`` with no correction (source ``answer``, SR-252);
 - no (real): records the owner revoked, records edited after an auto-approval, and read-backs
-  the owner rejected as a misreading of their words (a ``capture-error`` rejection, pinned at
-  its hash; an ``intent-change`` rejection gets no label, SR-096, DEC-026 A). A rejection the
-  judge logged when the owner's answer corrected its reading (``by: owner-answer``, source
-  ``answer``) carries the judge's score logged at judgment time, used with no new call (SR-252 EX-4);
+  the owner rejected as a misreading of their words (a ``capture-error`` rejection, pinned at its
+  hash; an ``intent-change`` rejection gets no label, SR-096, DEC-026 A). A rejection the judge
+  logged when the owner's answer corrected its reading (``by: owner-answer``, source ``answer``)
+  carries the judge's score logged at judgment time, used with no new call (SR-252 EX-4);
 - no (generated): deterministic variations of the yes records (a will flipped to won't, a
   flipped result, a changed number), labelled ``generated``.
 
@@ -136,8 +136,8 @@ def variations(item: Item) -> list[Item]:
 
 
 def labelled_set(core: Core) -> list[Item]:
-    from iaso.understand.claim import premise_problem
     from iaso.confirm import checked, remaining
+    from iaso.understand.claim import premise_problem
 
     index = core.index()
     statuses = core.status()
@@ -273,9 +273,10 @@ def logged_scores(core: Core) -> tuple[dict[tuple[str, str], float], str]:
     version that gave the most recent one. The score is the judge's probability of ``benign`` on the
     approval question (SR-372; an older verdict logged its probability of entailment), logged
     at judgment time (SR-106), so calibration needs no call.
-    Only the judge's own score counts (SR-182): a verdict marked as the judge's, or the ``decider_score`` a
-    judge model's verdict logged beside its own (SR-252); a judge model's confidence never
-    sets the judge's threshold, and an old verdict with no marker is not taken as the judge's."""
+    Only the judge's own score counts (SR-182): a verdict marked as the judge's, or the
+    ``decider_score`` a judge model's verdict logged beside its own (SR-252); a judge model's
+    confidence never sets the judge's threshold, and an old verdict with no marker is not taken as
+    the judge's."""
     from iaso.judgment.verdict import DECIDER
 
     scores: dict[tuple[str, str], float] = {}

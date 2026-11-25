@@ -8,11 +8,11 @@ from pathlib import Path
 
 import pytest
 from conftest import git
-from understand.test_judge_job import SESSION, requirement_text
 
 from iaso.api import open_core
 from iaso.present import insights
 from iaso.understand import files, judge
+from understand.test_judge_job import SESSION, requirement_text
 
 pytestmark = [pytest.mark.sr("SR-361"), pytest.mark.work_scope]
 

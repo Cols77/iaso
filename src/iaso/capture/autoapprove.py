@@ -85,10 +85,9 @@ def decider_ready(core: Core) -> tuple[bool, str]:
 def auto_approve_state(core: Core, *, with_model: bool = False) -> AutoApproveState:
     """``with_model``: also find the last judge model seen, a walk back through the judgments
     that only ``config show`` prints (the status line never pays it, report-30e224a3)."""
+    from iaso import words
     from iaso.capture.calibrate import latest_calibration
     from iaso.capture.ownerconfig import latest, source_of
-
-    from iaso import words
 
     switch = latest(words.events_of(core, ("prompt", "owner-words", "config")))
     settings = switch.payload["auto_approve"] if switch is not None else None
@@ -103,7 +102,8 @@ def auto_approve_state(core: Core, *, with_model: bool = False) -> AutoApproveSt
     elif not ready:
         reason = why
     elif calibration is None:
-        reason = f"the judge needs calibration first ({CALIBRATE_HINT})"   # SR-461: only the owner turns it on, after
+        # SR-461: only the owner turns it on, after
+        reason = f"the judge needs calibration first ({CALIBRATE_HINT})"
     else:
         reason = "on"
     settings = settings or {}
@@ -154,14 +154,15 @@ def verdict_refusal(verdict: Mapping[str, Any]) -> str | None:
 DECIDER_FLOOR = 0.9   # SR-248: the judge's floor; no threshold or owner setting lowers it
 
 
-def _decider_auto(record: Any, decider: Mapping[str, Any], state: AutoApproveState
-              ) -> dict[str, Any] | None:
-    """The ``auto`` payload of the judge's scores ``decider`` on ``record``, or None unless judge clears
-    it: every part ``benign`` (SR-372: a restatement or a benign extension, no part
+def _decider_auto(record: Any, decider: Mapping[str, Any],
+                  state: AutoApproveState) -> dict[str, Any] | None:
+    """The ``auto`` payload of the judge's scores ``decider`` on ``record``, or None unless judge
+    clears it: every part ``benign`` (SR-372: a restatement or a benign extension, no part
     ``contradicts`` or ``extends``) with its probability strictly above max(0.9, the owner's
     minimum, the threshold), and the owner's minimum confidence label. The payload names the
     verdict."""
-    if not decider.get("clears") or decider.get("threshold") is None or decider.get("verdict") != "benign":
+    if (not decider.get("clears") or decider.get("threshold") is None
+            or decider.get("verdict") != "benign"):
         return None
     if CLAIM_KIND.get(record.kind) != decider.get("claim_kind"):
         return None
@@ -171,21 +172,24 @@ def _decider_auto(record: Any, decider: Mapping[str, Any], state: AutoApproveSta
     if CONFIDENCE_RANK.get(str(decider.get("confidence_label")), -1) < CONFIDENCE_RANK.get(
             state.min_confidence, 2):
         return None
-    return {"score": decider["score"], "verdict": "benign", "confidence": decider.get("confidence"),
+    return {"score": decider["score"], "verdict": "benign",
+            "confidence": decider.get("confidence"),
             "confidence_label": decider.get("confidence_label"), "backend": decider.get("judge"),
-            "model_version": decider.get("model_version"), "calibration": decider.get("calibration"),
-            "claim_kind": decider["claim_kind"], "judge": "judge", "threshold": decider["threshold"],
+            "model_version": decider.get("model_version"),
+            "calibration": decider.get("calibration"), "claim_kind": decider["claim_kind"],
+            "judge": "judge", "threshold": decider["threshold"],
             "min_probability": state.min_probability, "min_confidence": state.min_confidence,
-            "parts": decider.get("parts"), "fingerprints": list(decider.get("fingerprints") or ())}
+            "parts": decider.get("parts"),
+            "fingerprints": list(decider.get("fingerprints") or ())}
 
 
 def fast_track(core: Core, record: Any, decider: Mapping[str, Any]) -> dict[str, Any] | None:
     """The ``auto`` payload of a ``by: auto-judge`` approval of ``record`` on the judge's scores
-    ``decider`` (``understand.verdict.decider_verdict``), or None when it may not take the fast track
-    (SR-248, SR-250): the owner's switch in effect, judge clearing every part strictly above
-    its floor (DEC-143: calibrated or not), the premise the owner's verified words,
-    the owner's minimum confidence label, and a proposed record never approved before and in
-    no escalated set."""
+    ``decider`` (``understand.verdict.decider_verdict``), or None when it may not take the fast
+    track (SR-248, SR-250): the owner's switch in effect, judge clearing every part strictly above
+    its floor (DEC-143: calibrated or not), the premise the owner's verified words, the owner's
+    minimum confidence label, and a proposed record never approved before and in no escalated
+    set."""
     state = auto_approve_state(core)
     if not state.effective:
         return None

@@ -8,8 +8,6 @@ committed)."""
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import importlib.util
 import json
 import os
@@ -22,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from iaso import study
+from iaso.paths import state_dir
 
 CLIP = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 _FENCE = re.compile(r"^```video[ \t]*\n(.*?)\n```", re.M | re.S)

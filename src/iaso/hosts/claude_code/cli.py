@@ -7,10 +7,10 @@ beyond the standard library: each route imports only the module it needs, and
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import sys
 import time
+
+from iaso.paths import state_dir
 
 HOOK_MODULES: dict[str, str] = {
     "session-start": "iaso.hosts.claude_code.session_start",
@@ -24,7 +24,8 @@ HOOK_MODULES: dict[str, str] = {
     "pre-tool": "iaso.hosts.claude_code.pretool",  # SHOW's module; until then it allows
 }
 
-_HOOK_USAGE = ("usage: iaso hook {session-start|prompt|post-edit|edit-check|question-answer|stop|subagent-stop|session-end|pre-tool} [--root PATH]\n"
+_HOOK_USAGE = ("usage: iaso hook {session-start|prompt|post-edit|edit-check|question-answer|"
+               "stop|subagent-stop|session-end|pre-tool} [--root PATH]\n"
                "Claude Code hook entry points: read the host's JSON on stdin, answer on "
                "stdout, always exit 0.\n")
 

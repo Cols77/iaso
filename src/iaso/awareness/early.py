@@ -237,7 +237,8 @@ def _judge(backend: Any, theirs: str, record: Any) -> tuple[str, str, bool]:
 
 
 # the term overlap above which a live requirement is judged against a new one (SR-165)
-LIVE_OVERLAP = 1.5   # query.overlap is a weighted term count, not 0..1: related pairs score 1.9+, unrelated ~0.5
+# query.overlap is a weighted term count, not 0..1: related pairs score 1.9+, unrelated ~0.5
+LIVE_OVERLAP = 1.5
 
 
 LIVE_LIMIT = 8   # judged per new requirement: a related pair can rank 4th by words alone

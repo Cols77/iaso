@@ -186,7 +186,8 @@ class DeciderTier:
         self.backend, self.threshold = backend, float(threshold)
 
     def time_limit(self, seconds: float) -> None:
-        """SR-310: the judge's HTTP call answers within ``seconds`` or the tier passes (to Sonnet)."""
+        """SR-310: the judge's HTTP call answers within ``seconds`` or the tier passes (to
+        Sonnet)."""
         _cut_timeout(getattr(self.backend, "client", None), seconds)
 
     def clears(self, *, requirement: str, link_id: str, link_kind: str, path: str,

@@ -38,7 +38,6 @@ per session and nothing else.
   by a timeout so iaso never holds your session.
 - On Claude Code builds that load mods, a panel above the prompt with iaso's status and each
   card that waits for you, with buttons to confirm, ask for a change or leave it open.
-  A card is either a read-back of what iaso understood or a choice between options; when the
-  diagram mod is installed, a card can show a block diagram beside its question.
+  A card is either a read-back of what iaso understood or a choice between options.
 
 iaso is MIT licensed (see `LICENSE`).

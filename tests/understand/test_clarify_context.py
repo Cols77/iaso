@@ -171,7 +171,8 @@ def test_ex1_the_prompt_hook_puts_the_conversation_in_the_job_inputs(
     core = open_core(repo)
     transcript = _review_session(tmp_path, with_request=False)
     digest = log_prompt(repo, "/iaso clarify " + REQUEST, session=SESSION)
-    clarify.on_prompt(_ctx(transcript), core, {"digest": digest, "text": "/iaso clarify " + REQUEST})
+    clarify.on_prompt(_ctx(transcript), core,
+                      {"digest": digest, "text": "/iaso clarify " + REQUEST})
     job = _job(repo)
     assert job.inputs["context"]["last_reply"].endswith(FINDINGS)
     assert job.inputs["repository"]["root"] == str(repo)

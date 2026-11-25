@@ -22,8 +22,7 @@ from understand.test_judge_job import (
 from iaso.api import open_core
 from iaso.contracts import Judgment
 from iaso.hosts.claude_code import question_answer
-from iaso.understand import (cmd_clarify, files, jobs, judge, premise, queue, read, verdict,
-                               worker)
+from iaso.understand import cmd_clarify, files, jobs, judge, premise, queue, read, verdict, worker
 
 MESSAGE = "Pages should load faster."
 ASK = "Should every page load faster, or only the public ones?"

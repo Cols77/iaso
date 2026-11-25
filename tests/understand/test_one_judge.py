@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 import json
 import sys
 from pathlib import Path
@@ -23,11 +22,8 @@ from iaso.understand import files, hooks, judge  # noqa: E402
 from understand.fakes import as_worker  # noqa: E402
 from understand.test_judge_job import (  # noqa: E402
     SESSION,
-    decision_text,
-    intent_text,
     log_prompt,
     make_world,
-    requirement_text,
     verdict_answer,
 )
 

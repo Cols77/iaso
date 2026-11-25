@@ -30,7 +30,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from iaso.verify.envid import test_interpreter  # noqa: F401 - lives in envid, so session start skips this module
+from iaso.verify.envid import (
+    test_interpreter,  # noqa: F401 - lives in envid, so session start skips this module
+)
 
 PLUGIN = "iaso.verify.pytest_plugin"
 COV_PLUGIN = "iaso.verify.cov_plugin"  # SR-110: coverage contexts, one per test node
@@ -398,7 +400,7 @@ def run_pytest(root: Path, args: Sequence[str], *, timeout_s: float | None = Non
             os.remove(report_path)
         except OSError:
             pass
-    if result.timed_out:
+    if result.timed_out or not report:  # no report: killed mid-run (report-48447765)
         result.nodes = finished_nodes(_read_stream(stream_path))
     try:
         os.remove(stream_path)

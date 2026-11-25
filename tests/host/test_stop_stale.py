@@ -11,9 +11,9 @@ import time
 from pathlib import Path
 
 import pytest
+from core.stale_asked import asked
 from fakes import FakeVerify
 
-from core.stale_asked import asked
 from iaso import stale
 from iaso.api import open_core
 from iaso.contracts import NodeEvidence, Target

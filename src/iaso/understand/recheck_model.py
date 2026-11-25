@@ -96,7 +96,8 @@ def resolved_answers(payload: Mapping[str, Any], logged: Mapping[str, Mapping[st
     return logged if out is None else out
 
 
-def _spoken_asked(payload: Mapping[str, Any], answer: Mapping[str, Any], core: Any, message_sessions: Any = None
+def _spoken_asked(payload: Mapping[str, Any], answer: Mapping[str, Any], core: Any,
+                  message_sessions: Any = None
                   ) -> Mapping[str, Any] | None:
     """The approval's records whose message was spoken in the session of ``answer``, a plain
     question-tool answer to the agent's own question, as its ``asked``; None when there is

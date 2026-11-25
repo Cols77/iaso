@@ -9,8 +9,8 @@ answer is one of its option labels) names the records asked about at their versi
 and one bare judge job is queued for them: the worker rebuilds the premise with the answer and
 judges again (SR-212). An answer to the agent's own wording (``iaso question reword``,
 ``judge.reworded``) answers every judge question it covers, ``asked.keys`` naming each
-(SR-362), and every hidden-regression flag question it covers (``testchange.flag_key``,
-report-5f6565d7). An answer to a pending proof question (``proof_questions.json``, filed by ``iaso proof SR-### --ask``
+(SR-362). An answer to a pending proof question (``proof_questions.json``, filed by ``iaso
+proof SR-### --ask``
 in any checkout of this machine, matched by its key) carries ``proof: {record, hash,
 evidence_at}`` and the pending question is removed: the owner's yes is the only confirmation
 of a proof (DEC-257, ``proof.owner_confirmed``). The proof is tagged only when the question
@@ -190,7 +190,7 @@ def _match(core: Any, ctx: HookContext, entries: list[dict]) -> list[str]:
     """Tag each entry that answers a judge question (``asked``) or asks for its study first.
     Returns the keys of the questions matched."""
     from iaso.present import owner_text
-    from iaso.understand import judge, testchange
+    from iaso.understand import judge
 
     matched: list[str] = []
     own = list(judge.unanswered(core, ctx.session_id))
@@ -205,11 +205,8 @@ def _match(core: Any, ctx: HookContext, entries: list[dict]) -> list[str]:
         covers = (worded.get(key) or {}).get("covers") or ()
         found = next((q for q in left if q.get("key") == key), None) or next(
             (q for q in left if q.get("key") in covers), None)  # SR-362: the agent's wording
-        # report-5f6565d7: the hidden-regression flag questions the wording covers (the merge
-        # check builds them, no session files them) take the answer too
-        flags = [str(k) for k in covers if testchange.flag_key(str(k))]
         mine = [q for q in left if q in own]
-        if found is None and not flags and len(mine) == 1 and key_of(entry["answer"]) in {
+        if found is None and len(mine) == 1 and key_of(entry["answer"]) in {
                 key_of(o.get("label")) for o in mine[0].get("options") or ()
                 if isinstance(o, dict)}:     # the one open question reworded: its option picked
             found = mine[0]
@@ -251,9 +248,8 @@ def _match(core: Any, ctx: HookContext, entries: list[dict]) -> list[str]:
                     entry["asked"]["keys"] = list(dict.fromkeys(
                         [*entry["asked"].get("keys", [found.get("key")]), *copies]))
         elif covers and entry["answer"] != owner_text.STUDY_FIRST:
-            # none of the questions covered is open in this checkout (flags, or another
-            # checkout's): no record goes back to the judge here; each key takes the answer
-            # (``testchange.owner_needed`` reads a flag's)
+            # none of the questions covered is open in this checkout (another checkout's):
+            # no record goes back to the judge here; each key takes the answer
             entry["asked"] = {"job": None, "key": str(covers[0]), "principle": "",
                               "records": [], "keys": list(map(str, covers))}
             if _free_text(entry):

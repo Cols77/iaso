@@ -42,7 +42,8 @@ class DecisionsStub:
                         if q["type"] == "noul":
                             answers[name] = {"type": "noul", "noul": 0.95}
                         else:
-                            label = "benign" if "benign" in q["criteria"] else next(iter(q["criteria"]))
+                            label = ("benign" if "benign" in q["criteria"]
+                                     else next(iter(q["criteria"])))
                             answers[name] = {"type": "choice", "choice": label,
                                              "probabilities": {label: 0.9}, "confidence": 0.9}
                     data = json.dumps({"model": body["model"], "answers": answers}).encode()

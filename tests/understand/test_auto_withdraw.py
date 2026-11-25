@@ -1,9 +1,11 @@
 """SR-216: a question that no longer stands is withdrawn by iaso right after the link it holds
-is settled (the withdrawal is logged), and a judge question whose records are superseded or all approved is no longer
+is settled (the withdrawal is logged), and a judge question whose records are superseded or all
+approved is no longer
 asked; never told in an owner line (SR-373)."""
 
 from __future__ import annotations
 
+import importlib
 import types
 from pathlib import Path
 from typing import Any
@@ -15,13 +17,14 @@ from core.test_stale_resolve import (  # noqa: F401
     Runner,
     _backend,
     _edit,
-    project,
 )
 
 from iaso import links, stale
 from iaso.api import open_core
 from iaso.understand import judge
 from understand.test_judge_job import SESSION, requirement_text
+
+project = importlib.import_module("core.test_stale_resolve").project
 
 pytestmark = pytest.mark.sr("SR-216")
 

@@ -170,7 +170,8 @@ def test_capture_names_the_requirement_a_new_one_contradicts(calc: Path) -> None
 
 @pytest.mark.sr("SR-237")
 def test_capture_supersedes_adds_the_link_and_names_nothing_for_it(calc: Path) -> None:
-    from iaso.capture.capture import CaptureError, capture as run
+    from iaso.capture.capture import CaptureError
+    from iaso.capture.capture import capture as run
 
     first = run(open_core(calc), _relay_doc("The agent relays the choice the owner made"))
     old = first.written[1]

@@ -5,13 +5,13 @@ contradict the owner's words or add intent they did not give?" for the judge job
 judge is asked first for every record with a premise and a claim kind, calibrated or not, and its
 score is logged with the verdict. It clears a record when every part is ``benign`` (a
 restatement or a benign extension) strictly above the floor: 0.9, raised to the threshold of a
-passing calibration of the same judge version and question form (DEC-143: no calibration is
-needed); a cleared record that may take the fast track (``capture.autoapprove.fast_track``) is
-the judge's verdict, marked ``by: decider``, and the judge job approves it ``by: auto-judge``. Every other
+passing calibration of the same judge version and question form (DEC-143: no calibration is needed);
+a cleared record that may take the fast track (``capture.autoapprove.fast_track``) is the judge's
+verdict, marked ``by: decider``, and the judge job approves it ``by: auto-judge``. Every other
 record goes to the judge model (``understand.judge_model``, haiku by default, sonnet allowed),
 marked ``by: model``: a model verdict never takes the fast track
-(``iaso.judgment.verdict.refusal``); it asks only about a record that contradicts the owner or
-adds intent they did not give. With neither reachable the verdict waits and the step says so
+(``iaso.judgment.verdict.refusal``); it asks only about a record that contradicts the owner or adds
+intent they did not give. With neither reachable the verdict waits and the step says so
 once (SR-174); nothing is decided by rule (INT-029). Which judge answered is in the log."""
 
 from __future__ import annotations
@@ -91,14 +91,15 @@ def _option_text(option: Any) -> str:
     return f"{label} ({said})" if said else label
 
 
-def decider_verdict(core: Any, entry: Mapping[str, Any], backend: Any, calibration: Any
-                ) -> dict[str, Any] | None:
-    """the judge's scores of one entry, or None when it has no claim kind or no premise, or judge did
-    not answer as judge: ``{score, verdict, clears, judge, model_version, confidence,
+def decider_verdict(core: Any, entry: Mapping[str, Any], backend: Any,
+                    calibration: Any) -> dict[str, Any] | None:
+    """the judge's scores of one entry, or None when it has no claim kind or no premise, or judge
+    did not answer as judge: ``{score, verdict, clears, judge, model_version, confidence,
     confidence_label, fingerprints, parts, calibration, threshold, claim_kind}``. judge is asked
     the approval question (SR-372: contradicts, extends or benign, never entailment);
     ``verdict`` is the worst label over the parts and ``score`` the lowest probability of
-    ``benign``. ``clears`` when every part is ``benign`` strictly above the floor, max(0.9, the threshold of a passing calibration of the same
+    ``benign``. ``clears`` when every part is ``benign`` strictly above the floor, max(0.9, the
+    threshold of a passing calibration of the same
     version and question form) (SR-242 EX-5, DEC-143); ``threshold`` is that floor. Raises
     ``JudgmentUnavailable`` when judge cannot answer."""
     from iaso.capture.autoapprove import DECIDER_FLOOR, _kind_threshold
@@ -136,10 +137,10 @@ def decider_verdict(core: Any, entry: Mapping[str, Any], backend: Any, calibrati
             "threshold": floor, "claim_kind": kind}
 
 
-def _ask_decider(core: Any, entries: list[Mapping[str, Any]], backend: Any
-             ) -> tuple[dict[str, dict[str, Any]], str]:
-    """``({id: the judge's scores}, why judge stopped)``: judge is asked whenever a backend exists; a
-    missing or other-form calibration only means the 0.9 floor (DEC-143)."""
+def _ask_decider(core: Any, entries: list[Mapping[str, Any]],
+                 backend: Any) -> tuple[dict[str, dict[str, Any]], str]:
+    """``({id: the judge's scores}, why judge stopped)``: judge is asked whenever a backend exists;
+    a missing or other-form calibration only means the 0.9 floor (DEC-143)."""
     from iaso.capture.calibrate import latest_calibration
     from iaso.judgment import JudgmentUnavailable, get_backend, judge_down, judge_up
 
@@ -286,7 +287,8 @@ def cascade(core: Any, job: Job, *, system: str, schema: Mapping[str, Any],
                 gap = f"the records are too large for the judge model ({len(user)} characters)"
             try:
                 if gap:
-                    raise DispatchError("start", f"{decider_cause}; {gap}" if decider_cause else gap)
+                    raise DispatchError(
+                        "start", f"{decider_cause}; {gap}" if decider_cause else gap)
                 answer = _ask(core, dispatcher, sub, part, system, schema, on_step, user)
             except DispatchError as exc:     # SR-185: these records wait; the others go on
                 left, why = [e for p in parts[n:] for e in p], exc.message

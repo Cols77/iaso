@@ -81,7 +81,7 @@ def refusal(root: Path, session: str, tool: str, data: Mapping[str, Any]) -> str
     if not all(picks):
         return ("iaso: this record has a different version on another branch. Run "
                 "iaso clarify --wait --json and put the versions to the owner before editing.")
-    if any(pick != row["options"][0]["label"] for row, pick in zip(group, picks)):
+    if any(pick != row["options"][0]["label"] for row, pick in zip(group, picks, strict=False)):
         return "iaso: the owner did not choose this edit. Follow the recorded choice."
     return ""
 
@@ -114,9 +114,11 @@ def _question(conflict: Any, branch: str) -> dict[str, Any]:
         "options": [
             {"label": option(branch), "description": f"Use the edit proposed on {branch}."},
             {"label": option(conflict.branch),
-             "description": f"Keep the version on {conflict.branch} and leave this edit unwritten."},
+             "description": (f"Keep the version on {conflict.branch} "
+                             "and leave this edit unwritten.")},
             {"label": option("both"),
-             "description": "Prepare wording that combines both versions before retrying the edit."},
+             "description": ("Prepare wording that combines both versions "
+                             "before retrying the edit.")},
         ],
         "other": conflict.branch, "here": branch,
         "texts": {branch: conflict.ours, conflict.branch: conflict.theirs},

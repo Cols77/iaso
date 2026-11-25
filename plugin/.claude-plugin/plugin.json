@@ -1,20 +1,18 @@
 {
   "name": "iaso",
-  "version": "0.1.2204",
+  "version": "0.1.2281",
   "description": "Keep a coding agent's work aligned with what you asked for: your intent, the requirements and examples it becomes, and the checks that hold the code to them.",
   "author": {
     "name": "Colin AUBE"
   },
   "license": "MIT",
   "repository": "https://github.com/Cols77/iaso",
+  "homepage": "https://github.com/Cols77/iaso",
   "keywords": [
     "intent",
     "requirements",
     "alignment",
     "tests"
   ],
-  "types": "./types/index.d.ts",
-  "dependencies": [
-    "diagram@diagram-mod"
-  ]
+  "types": "./types/index.d.ts"
 }

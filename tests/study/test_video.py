@@ -167,7 +167,8 @@ def test_sr316_ex5_a_real_render_of_plain_text_without_latex(
         {"shows": "the recap", "subtitle": "Recap.", "seconds": 1.5, "recap": True}])
     assert _study(accepted, "storyboard", SLUG, "--clip", CLIP, "--file",
                   _file(tmp_path, "sb.json", json.dumps(board))) == 0
-    assert _study(accepted, "render", SLUG, "--clip", CLIP, "--scene", _file(tmp_path, "f.py", scene)) == 0
+    assert _study(accepted, "render", SLUG, "--clip", CLIP, "--scene",
+                  _file(tmp_path, "f.py", scene)) == 0
     video.job(accepted, SLUG, CLIP)       # the real Manim
     assert _state(accepted) == "checking", _state(accepted, "reason")
     assert video.path(accepted, SLUG, CLIP, ".mp4").stat().st_size > 0
@@ -185,7 +186,8 @@ def test_sr318_ex1_scene_and_mp4_sit_beside_the_study(
     assert (study.folder(accepted) / f"{SLUG}.md").is_file()
     for suffix in (".py", ".mp4", ".storyboard.json", ".vtt"):
         assert video.path(accepted, SLUG, CLIP, suffix).is_file()
-    assert study.folder(accepted) not in video.frames_dir(accepted, SLUG, CLIP).parents   # not committed
+    # not committed
+    assert study.folder(accepted) not in video.frames_dir(accepted, SLUG, CLIP).parents
 
 
 @pytest.mark.sr("SR-318")
@@ -206,7 +208,8 @@ def test_sr318_ex3_a_changed_scene_replaces_the_mp4(
     first = video.path(accepted, SLUG, CLIP, ".mp4").read_bytes()
     _study(accepted, "check", SLUG, "--clip", CLIP, "--pass", "--reviewer", "agent-2")
     monkeypatch.setattr(video, "run_manim", lambda s, m: _fake_mp4(m / "b.mp4", 6))
-    assert _study(accepted, "render", SLUG, "--clip", CLIP, "--scene", _file(tmp_path, "g.py", SCENE + "#\n")) == 0
+    assert _study(accepted, "render", SLUG, "--clip", CLIP, "--scene",
+                  _file(tmp_path, "g.py", SCENE + "#\n")) == 0
     video.job(accepted, SLUG, CLIP)
     assert video.path(accepted, SLUG, CLIP, ".mp4").read_bytes() != first
 
@@ -218,7 +221,8 @@ def test_sr318_ex3_a_changed_scene_replaces_the_mp4(
 def test_sr364_ex1_the_storyboard_is_kept_before_any_scene(accepted: Path, tmp_path: Path) -> None:
     assert _study(accepted, "storyboard", SLUG, "--clip", CLIP, "--file",
                   _file(tmp_path, "sb.json", json.dumps(_board()))) == 0
-    kept = json.loads(video.path(accepted, SLUG, CLIP, ".storyboard.json").read_text(encoding="utf-8"))
+    kept = json.loads(video.path(accepted, SLUG, CLIP,
+                                 ".storyboard.json").read_text(encoding="utf-8"))
     assert {"question", "goals", "context", "beats"} <= set(kept)
     assert not video.path(accepted, SLUG, CLIP, ".py").exists()
 
@@ -228,7 +232,8 @@ def test_sr364_ex2_a_missing_part_starts_no_render_and_is_named(
         accepted: Path, tmp_path: Path, popen: list[Any], capsys: pytest.CaptureFixture) -> None:
     scene = _file(tmp_path, "f.py", SCENE)
     store = video.path(accepted, SLUG, CLIP, ".storyboard.json")
-    assert _study(accepted, "render", SLUG, "--clip", CLIP, "--scene", scene) != 0      # no storyboard at all
+    # no storyboard at all
+    assert _study(accepted, "render", SLUG, "--clip", CLIP, "--scene", scene) != 0
     bad = _board()
     bad["beats"][1]["subtitle"] = ""
     for part, board in (("no goals", _board(goals=[])), ("no context", _board(context="")),
@@ -318,7 +323,8 @@ def test_sr366_ex1_a_pass_keeps_the_verdict_and_the_video_is_announced(
 def test_sr366_ex2_a_fail_shows_nothing_and_names_the_beat(
         accepted: Path, tmp_path: Path, popen: list[Any], fake: None) -> None:
     _rendered(accepted, tmp_path)
-    assert _study(accepted, "check", SLUG, "--clip", CLIP, "--fail", "--reviewer", "agent-2") != 0   # no reason
+    # no reason
+    assert _study(accepted, "check", SLUG, "--clip", CLIP, "--fail", "--reviewer", "agent-2") != 0
     assert _study(accepted, "check", SLUG, "--clip", CLIP, "--fail", "--reviewer", "agent-2",
                   "--reason", "beat 2 shows no judges") == 0
     assert _state(accepted) == "failed" and "beat 2" in _state(accepted, "reason")
@@ -336,7 +342,8 @@ def test_sr366_ex3_the_reviewer_gets_storyboard_cues_and_frames(
     assert [Path(p).name for p in seen["frames"]] == ["beat-1.png", "beat-2.png", "beat-3.png",
                                                       "last.png"]
     assert all(Path(p).is_file() for p in seen["frames"])
-    assert _study(accepted, "check", SLUG, "--clip", CLIP, "--pass", "--reviewer", " ") != 0     # a named reviewer
+    # a named reviewer
+    assert _study(accepted, "check", SLUG, "--clip", CLIP, "--pass", "--reviewer", " ") != 0
 
 
 def _fail(repo: Path, *finding: str) -> int:
@@ -357,7 +364,8 @@ def test_sr366_ex4_blocking_findings_allow_revisions_until_the_valve(
         video.job(accepted, SLUG, CLIP)
     assert _fail(accepted, "critical: still blank") == 0
     capsys.readouterr()
-    assert _study(accepted, "render", SLUG, "--clip", CLIP, "--scene", _file(tmp_path, "f.py", SCENE)) != 0
+    assert _study(accepted, "render", SLUG, "--clip", CLIP, "--scene",
+                  _file(tmp_path, "f.py", SCENE)) != 0
     assert "stands failed" in capsys.readouterr().err
     assert len(popen) == video.MAX_REVISIONS + 1 and _state(accepted) == "failed"
 
@@ -370,7 +378,8 @@ def test_sr366_ex5_low_findings_alone_accept_the_clip_with_notes(
     assert _fail(accepted, "bogus: x") != 0
     assert _fail(accepted, "low: label is tight", "low: slow fade") == 0
     assert _state(accepted) == "ready"
-    assert "label is tight" in _state(accepted, "reason") and "slow fade" in _state(accepted, "reason")
+    assert "label is tight" in _state(accepted, "reason") and "slow fade" in _state(accepted,
+                                                                                    "reason")
     assert "progress" not in study.get(accepted, SLUG)
 
 
@@ -442,7 +451,8 @@ def test_sr370_ex5_a_failed_clip_leaves_the_others(
 @pytest.mark.sr("SR-371")
 def test_sr371_ex3_progress_lasts_through_renders_and_ends_with_the_last_passed_check(
         repo: Path, tmp_path: Path, popen: list[Any], fake: None) -> None:
-    """SR-371 EX-3: `add` keeps the progress of a study with a clip; the last clip's pass ends it."""
+    """SR-371 EX-3: `add` keeps the progress of a study with a clip; the last clip's pass ends
+    it."""
     assert _study(repo, "propose", "--title", TITLE, "--why", "the owner asked",
                   "--depth", "video", "--asked") == 0
     study.choose(repo, SLUG, "video")

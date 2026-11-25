@@ -40,6 +40,9 @@ plugin/.claude-plugin/types/
 .iaso/log/trial/
 .iaso/log/unlink/
 .iaso/log/verdict/
+.iaso/log/selfdebug-review/
+.iaso/log/mod-hello/
+.iaso/log/browser-hello/
 
 # iaso's picture of what the owner understands: local to each machine
 /.iaso/understanding.md

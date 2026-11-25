@@ -15,8 +15,6 @@ Standard library only at import time: hooks start with minimal imports.
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import json
 from collections.abc import Callable, Mapping
 from dataclasses import replace
@@ -33,6 +31,7 @@ from iaso.hosts.claude_code.hookio import (
     safe_session_id,
 )
 from iaso.hosts.claude_code.providers import LAZY
+from iaso.paths import state_dir
 
 HOSTS = ("claude-code", "codex", "hermes", "cli")
 SELF_RECORDING_HOSTS = ("cli",)  # the fallback: the agent records the owner's message itself

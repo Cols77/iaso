@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from tests.plugin.helpers import (
+    env_with,
     hook_data,
     needs_sh,
     ready_home,
@@ -15,7 +16,6 @@ from tests.plugin.helpers import (
     run_hook,
     slashes,
     write_script,
-    env_with,
 )
 
 pytestmark = [needs_sh, pytest.mark.sr("SR-315")]

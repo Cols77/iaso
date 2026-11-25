@@ -135,3 +135,60 @@ def test_full_run_that_collects_nothing_from_known_tests_is_aborted(project: Pat
     assert report.exit_status == 5
     assert report.ok is False
     assert open_verify(open_core(project)).full_pending().pending is True
+
+
+# The inner run is serial, so the killer ends its own process (the pytest iaso started),
+# never a parent: under xdist the parent is the suite's own worker (report-48447765).
+KILLER_CONFTEST = """import os
+import signal
+
+
+def pytest_runtest_setup(item):
+    if item.name == "test_add_zero":
+        HOW
+"""
+
+
+@pytest.mark.sr("SR-254")
+@pytest.mark.parametrize("how", ["os._exit(1)", "os.kill(os.getpid(), signal.SIGKILL)"],
+                         ids=["exit-1", "sigkill"])
+def test_killed_session_records_no_failures_for_tests_it_never_ran(project: Path,
+                                                                   how: str) -> None:
+    targets = ["tests/test_mod.py", "tests/test_helper.py"]
+    first = open_verify(open_core(project)).run(nodes=targets)
+    assert first.ok
+    write(project, "tests/conftest.py", KILLER_CONFTEST.replace("HOW", how))
+    second = open_verify(open_core(project)).run(nodes=targets)
+    assert second.ok is False
+    assert second.aborted and "interrupted" in second.aborted
+    # the tests that finished before the kill are recorded; the one never run has no outcome
+    assert "tests/test_mod.py::test_add_zero" not in second.outcomes
+    assert second.outcomes and set(second.outcomes.values()) == {"passed"}
+    assert second.regressions == []
+    node = load_index(open_core(project))["nodes"]["tests/test_mod.py::test_add_zero"]
+    assert node["last"]["outcome"] == "passed"
+    assert node["last"]["run_id"] == first.run_id
+    assert "regressed" not in node
+
+
+@pytest.mark.sr("SR-254")
+def test_stored_interrupted_entry_no_longer_marks_its_tests_failed() -> None:
+    from iaso.verify.evidence import apply_entry
+
+    index: dict = {"nodes": {}, "full": None}
+    env = {"env_key": "E"}
+    apply_entry(index, {"run_id": "r1", "env": env, "nodes": [
+        {"id": "t.py::a", "outcome": "passed", "test_hash": "T"},
+        {"id": "t.py::b", "outcome": "passed", "test_hash": "T"}]})
+    killed = [{"id": "t.py::a", "outcome": "failed", "failed_phase": "collect",
+               "duration_s": 0.0, "test_hash": "T"}]
+    # an entry written before interruptions were told apart from a session that cannot start
+    apply_entry(index, {"run_id": "r2", "env": env, "exit_status": 1, "nodes": killed,
+                        "aborted": "pytest stopped before the session finished (exit status 1)"})
+    assert index["nodes"]["t.py::a"]["last"]["run_id"] == "r1"
+    assert "regressed" not in index["nodes"]["t.py::a"]
+    # a session that could not start (a broken conftest, exit status 4) still fails them
+    apply_entry(index, {"run_id": "r3", "env": env, "exit_status": 4, "nodes": killed,
+                        "aborted": "pytest stopped before the session finished (exit status 4)"})
+    assert index["nodes"]["t.py::a"]["last"]["outcome"] == "failed"
+    assert index["nodes"]["t.py::b"]["last"]["run_id"] == "r1"

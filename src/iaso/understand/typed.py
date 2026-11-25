@@ -88,7 +88,8 @@ def parse(text: Any) -> Typed | None:
         # SR-171, SR-193: the words are the request (intent also opens the loop)
         return Typed(verb, words=" ".join(rest.split()))
     if verb == "settle":
-        return Typed("settle")             # SR-134 EX-2: the switch is gone, the words are not a request
+        # SR-134 EX-2: the switch is gone, the words are not a request
+        return Typed("settle")
     return None
 
 

@@ -226,12 +226,12 @@ def score_judge(cases: Sequence[Case], verdicts: Sequence[Verdict],
     changed item is repinned, with the share of unchanged items it keeps."""
     truth = [c.label == "unchanged" for c in cases]
     said = [v.label == "unchanged" for v in verdicts]
-    pos = [v.score for v, t in zip(verdicts, truth) if t]
-    neg = [v.score for v, t in zip(verdicts, truth) if not t]
+    pos = [v.score for v, t in zip(verdicts, truth, strict=False) if t]
+    neg = [v.score for v, t in zip(verdicts, truth, strict=False) if not t]
     n = len(cases)
-    correct = sum(1 for a, t in zip(said, truth) if a == t)
-    false_repins = sum(1 for a, t in zip(said, truth) if a and not t)
-    kept = sum(1 for a, t in zip(said, truth) if a and t)
+    correct = sum(1 for a, t in zip(said, truth, strict=False) if a == t)
+    false_repins = sum(1 for a, t in zip(said, truth, strict=False) if a and not t)
+    kept = sum(1 for a, t in zip(said, truth, strict=False) if a and t)
     threshold: float | None = None
     threshold_recall: float | None = None
     if scored:
@@ -279,9 +279,10 @@ def table(results: Mapping[str, Mapping[str, Any]], cases: Sequence[Case] = (),
     rows.append(("recall kept at that threshold", *[
         "-" if not m[k]["scored"] else pct(m[k]["threshold_recall"]) for k in names]))
     width = [max(len(r[c]) for r in rows) for c in range(len(rows[0]))]
-    lines = ["  ".join(cell.ljust(w) for cell, w in zip(r, width)).rstrip() for r in rows]
+    lines = ["  ".join(cell.ljust(w) for cell, w in zip(r, width, strict=False)).rstrip()
+             for r in rows]
     for name in names:
-        wrong = [c.link_id for c, v in zip(cases, results[name]["verdicts"])
+        wrong = [c.link_id for c, v in zip(cases, results[name]["verdicts"], strict=False)
                  if c.label == "changed" and v.label == "unchanged"]
         if wrong:
             lines.append(f"{name} false repins: {', '.join(wrong)}")
@@ -301,7 +302,7 @@ def log_runs(core: Any, cases: Sequence[Case], results: Mapping[str, Mapping[str
                  "passed": (v.label == "unchanged") == (c.label == "unchanged"),
                  "false_gap": False, "expected": c.label, "verdict": v.label,
                  "score": round(v.score, 6)}
-                for c, v in zip(cases, res["verdicts"])]
+                for c, v in zip(cases, res["verdicts"], strict=False)]
         core.log_append("events", "eval-run", {
             "model": f"{name}:{res['model']}", "prompt_digest": prompt_digest(),
             "cases": rows, "passed": sum(1 for r in rows if r["passed"]),

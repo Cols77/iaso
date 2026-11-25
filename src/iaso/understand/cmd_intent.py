@@ -6,7 +6,8 @@ none. ``iaso intent gate clarify|plan --intent INT-### --findings FILE`` records
 judge gate: it passes only when no high or medium finding remains, and ``plan`` refuses while
 ``clarify`` has not passed; a refused gate leaves ``stopped`` (what the loop waits for) in the
 state. ``iaso intent progress --task <words> [--done N --total M] [--left <words>]...`` sets the
-current step's task the band's bar draws (SR-291) and the tasks left its pane names (SR-305). ``iaso intent done --intent INT-###`` refuses while the plan gate
+current step's task the band's bar draws (SR-291) and the tasks left its pane names (SR-305).
+``iaso intent done --intent INT-###`` refuses while the plan gate
 has not passed or a requirement of the intent lacks proof evidence that passed. ``iaso intent
 status`` lists the open loops.
 
@@ -22,18 +23,17 @@ confirms them.
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import argparse
 import json
 import os
 import sys
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from iaso.cliutil import EXIT_FINDINGS, EXIT_USAGE, add_common, emit, resolve_root
+from iaso.paths import state_dir
 from iaso.understand import files, gate
 
 LOOP_VERBS = ("open", "gate", "done", "status", "progress", "adopt", "drop")
@@ -171,13 +171,12 @@ def _draw_proofs(core: Any, data: dict[str, Any]) -> bool:
     set with ``intent progress``: the proofs shown over the proofs the intent requires, the
     requirements not shown left (the pane names them). Nothing outside the build step: the
     clarify and plan steps' tasks are their own words. Returns whether it drew."""
-    from iaso.capture import proof
 
     if data.get("step") != "build" or not data.get("intent"):
         return False
     held = data.get("tasks") if isinstance(data.get("tasks"), Mapping) else {}
     required = requirements_of(core, data["intent"])
-    missing = proof.not_shown(core, required)
+    missing = _owed(core, required)
     data["tasks"] = {
         "label": PROOFS_TASK, "done": len(required) - len(missing), "total": len(required) or None,
         "started_at": held.get("started_at") if held.get("label") == PROOFS_TASK else _now(),
@@ -286,6 +285,16 @@ def _study_hint(root: Path, path: Path, data: Mapping[str, Any]) -> None:
           "valuable stands out")
 
 
+def _owed(core: Any, required: Sequence[str]) -> list[dict[str, Any]]:
+    """SR-341: the proofs the loop still owes before it closes. A post-merge proof can only be
+    shown once the branch has landed, which comes after the loop closes, so it never holds it."""
+    from iaso.capture import proof
+
+    index = core.index()
+    return [row for row in proof.not_shown(core, required)
+            if not proof.post_merge(index[row["id"]])]
+
+
 def cmd_done(core: Any, args: argparse.Namespace) -> int:
     from iaso.capture import proof
 
@@ -297,9 +306,10 @@ def cmd_done(core: Any, args: argparse.Namespace) -> int:
     if not required:     # SR-197 EX-2: nothing captured is no proof shown
         missing.append(f"no requirement derives from {args.intent}: no proof to show")
     missing += [f"{row['id']} ({row['title']}): proof {row['why']}"
-                for row in proof.not_shown(core, required)]
+                for row in _owed(core, required)]
     missing += [f"{row['id']} ({row['title']}): proof {row['why']} "
-                f"(iaso evaluate proof {row['id']})" for row in proof.unverified(core, required)]
+                f"(iaso evaluate proof {args.intent}: one evaluator for the intent)"
+                for row in proof.unverified(core, required)]
     if missing:
         _draw_proofs(core, data)    # the task the band keeps is the real state, not stale words
         _stop(path, data, "proof shown" if _passed(data, "plan") else "the plan gate")
@@ -348,7 +358,6 @@ def _pane(core: Any, data: Mapping[str, Any]) -> dict[str, Any]:
     """SR-305: what the band's loop pane adds to the state: the records of the loop's intent
     (the intent and the requirements and decisions linked to it) by title, and each
     requirement's proof shown or not."""
-    from iaso.capture import proof
 
     intent = data.get("intent")
     index = core.index()
@@ -358,7 +367,7 @@ def _pane(core: Any, data: Mapping[str, Any]) -> dict[str, Any]:
         link.kind in ("derives_from", "decides") and link.target.record == intent
         for link in r.links))
     required = requirements_of(core, intent)
-    missing = {row["id"] for row in proof.not_shown(core, required)}
+    missing = {row["id"] for row in _owed(core, required)}
     return {"records": [{"id": i, "kind": index[i].kind, "title": index[i].title}
                         for i in [intent, *linked]],
             "proofs": [{"id": i, "title": index[i].title, "shown": i not in missing}

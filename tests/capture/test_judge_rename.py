@@ -48,10 +48,10 @@ def test_ex2_old_jev_settings_read_as_the_new_judge(repo: Path, monkeypatch) -> 
 
 
 def test_ex3_automatic_confirmation_is_off_until_calibrated(repo: Path, monkeypatch) -> None:
+    from capture_helpers import JevStub, use_jev
+
     from iaso.api import open_core
     from iaso.capture.autoapprove import auto_approve_state
-
-    from capture_helpers import JevStub, use_jev
 
     old = JevStub()                                          # switched on before the change
     use_jev(repo, old, monkeypatch)

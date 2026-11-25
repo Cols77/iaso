@@ -33,7 +33,8 @@ def plain(text: str, index: Mapping[str, Any]) -> str:
         title = f'"{record.title}"'
         if match.group(3):
             n = match.group(3)
-            return f"{title} ({owner_text.EXAMPLE_N.format(n=n) if match.group(2) != 'A' else f'assumption {n}'})"
+            return f"{title} ({owner_text.EXAMPLE_N.format(n=n) if match.group(2) != 'A'
+                               else f'assumption {n}'})"
         return title
 
     text = _EMPTY.sub("", _DIGEST.sub("", _ID.sub("", " ".join(str(text).split()))))

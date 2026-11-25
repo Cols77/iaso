@@ -7,10 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from mergedriver.mdhelpers import launcher_for, make_repo, run_git
 from iaso import cli
 from iaso.mergedriver import install, status, uninstall
 from iaso.mergedriver.gitconfig import ATTR_LINES, driver_command
+from mergedriver.mdhelpers import launcher_for, make_repo, run_git
 
 pytestmark = pytest.mark.sr("SR-256")
 

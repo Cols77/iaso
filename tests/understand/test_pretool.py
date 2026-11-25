@@ -74,7 +74,8 @@ def test_python_route_lets_the_card_diagram_through_while_closed(repo: Path) -> 
     ok = {"file_path": rf"C:\x\.iaso\session\{SESSION}\diagrams\ab12.html"}
     assert pretool.decide(repo, SESSION, "Write", ok) == {}
     bad = {"file_path": f"{repo}/.iaso/session/{SESSION}/diagrams/../../../src/a.py"}
-    assert pretool.decide(repo, SESSION, "Write", bad)["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert pretool.decide(repo, SESSION, "Write",
+                          bad)["hookSpecificOutput"]["permissionDecision"] == "deny"
 
 
 def test_edit_allowed_when_open(repo: Path) -> None:

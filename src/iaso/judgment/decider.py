@@ -1,4 +1,5 @@
-"""The judge adapter (spec 8.2): HeyGen Decision Turbo, then Perplexity Decider V1.3, typed judgments.
+"""The judge adapter (spec 8.2): HeyGen Decision Turbo, then Perplexity Decider V1.3,
+typed judgments.
 
 Active only when a key resolves for the variable ``judgment.judge.credential_env`` names
 (``OPENROUTER_API_KEY``): from the
@@ -546,8 +547,9 @@ def open_decider(core: Any, config: Any, *, hook: bool, thresholds: Thresholds) 
     decider = dict(config.judgment.judge or {})
     timeout = (max(0.05, float(config.judgment.hook_timeout_ms) / 1000.0) if hook
                else CLI_TIMEOUT_S)
-    client = DeciderClient(base_url=str(decider.get("base_url") or "https://openrouter.ai"), key=key,
-                       timeout_s=timeout, path=str(decider.get("path") or DECISIONS_PATH))
+    client = DeciderClient(base_url=str(decider.get("base_url") or "https://openrouter.ai"),
+                           key=key, timeout_s=timeout,
+                           path=str(decider.get("path") or DECISIONS_PATH))
     validated = decider.get("validated_against")
     return DeciderBackend(core, client, model=str(decider.get("model") or DEFAULT_MODEL_ALIAS),
                       validated_against=str(validated) if validated else None,

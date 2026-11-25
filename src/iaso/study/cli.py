@@ -1,4 +1,5 @@
-"""``iaso study propose|gather|progress|add|list|candidates|mark`` (SR-292..SR-294, SR-360; DEC-207).
+"""``iaso study propose|gather|progress|add|list|candidates|mark`` (SR-292..SR-294, SR-360;
+DEC-207).
 
 ``propose --title --why --depth md|diagrams|video [--topic]`` records an idea of a study for
 the session's open intent loop's current step (no page), refusing a second one for that step;
@@ -170,10 +171,12 @@ def run(command: str, argv: list[str]) -> int:
     adder = verbs.add_parser("add", help="write the study of an idea the owner accepted")
     adder.add_argument("slug")
     adder.add_argument("--file", required=True,
-                       help="the body: plain words; mermaid from depth diagrams, ```video clips at video")
+                       help="the body: plain words; mermaid from depth diagrams, "
+                            "```video clips at video")
     adder.add_argument("--records", nargs="*", default=[], metavar="ID",
                        help="the records it is written from (iaso study gather)")
-    progresser = verbs.add_parser("progress", help="the band's bar while an accepted study is written")
+    progresser = verbs.add_parser("progress",
+                                  help="the band's bar while an accepted study is written")
     progresser.add_argument("slug")
     progresser.add_argument("--step", default="", help="what you are doing, in a few words")
     progresser.add_argument("--done", type=int, default=0)

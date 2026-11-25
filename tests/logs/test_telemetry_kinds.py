@@ -10,12 +10,12 @@ import pytest
 from loadbound import assert_within
 from logutil import legacy_entry
 
-from logs.gitrepo import make_repo, run_git
 from iaso import log
 from iaso.api import open_core
 from iaso.boundary import landing
 from iaso.normalize import canonical_json
 from iaso.validate import validate
+from logs.gitrepo import make_repo, run_git
 
 pytestmark = pytest.mark.sr("SR-376")
 

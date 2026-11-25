@@ -14,8 +14,6 @@ Standard library only, so the post-edit fast path stays cheap.
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import contextlib
 import json
 import os
@@ -27,7 +25,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, TextIO
 
-from iaso.paths import holds_records
+from iaso.paths import holds_records, state_dir
 
 SKIP_BUDGET = "iaso: check skipped (budget)"
 SKIP_ERROR = "iaso: check skipped (error, see .iaso/session/errors.log)"

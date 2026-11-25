@@ -6,12 +6,12 @@ commented template included, stays byte for byte.
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
+
+from iaso.paths import state_dir
 
 
 def _load(text: str) -> dict[str, Any]:

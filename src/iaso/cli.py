@@ -118,7 +118,8 @@ intent capture:
   escalate     escalation suggestions; decline (the owner said no)
   spec         an escalated spec: show (every member in full, the set hash), state
   config       auto-approve on|off, evaluator always|ask and show (owner's terminal only)
-  judge        status, setup (the credential variable's name only), calibrate; or record a fidelity verdict
+  judge        status, setup (the credential variable's name only), calibrate; or \
+record a fidelity verdict
   study        propose | add | list | candidates | mark: at most one study idea per
                intent-loop step, written once the owner accepts it, read in the browser
                room; the understanding picture it corrects

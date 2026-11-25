@@ -6,6 +6,10 @@ from pathlib import Path
 
 import pytest
 
+from iaso import cli
+from iaso.api import open_core
+from iaso.contracts import Judgment
+from iaso.mergedriver import conflict_card, open_conflicts
 from mergedriver.mdhelpers import (
     OURS_STATEMENT,
     THEIRS_STATEMENT,
@@ -15,10 +19,6 @@ from mergedriver.mdhelpers import (
     iaso,
     record,
 )
-from iaso import cli
-from iaso.api import open_core
-from iaso.contracts import Judgment
-from iaso.mergedriver import conflict_card, open_conflicts
 
 pytestmark = pytest.mark.sr("SR-256")
 

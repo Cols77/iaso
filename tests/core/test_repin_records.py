@@ -10,8 +10,8 @@ import subprocess
 from pathlib import Path
 
 import pytest
-
 from core.stale_asked import asked
+
 from iaso import stale
 from iaso.api import open_core
 from iaso.cli import main

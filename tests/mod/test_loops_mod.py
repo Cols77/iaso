@@ -8,10 +8,10 @@ import json
 from pathlib import Path
 
 import pytest
-from mod.helpers import run_mod
 
 from iaso import cli
 from iaso.understand import cmd_intent, loops
+from mod.helpers import run_mod
 
 pytestmark = pytest.mark.sr("SR-393")
 

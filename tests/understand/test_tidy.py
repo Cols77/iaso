@@ -5,7 +5,6 @@ stubbed."""
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -39,7 +38,8 @@ def _waiting(repo: Path) -> str:
     files.write_json_atomic(judge.questions_path(repo, "cli"), [
         {"key": judge.question_key(ASKED), "job": "judge-0000000000000000", "header": "Branch",
          "records": [{"id": "SR-001", "hash": index["SR-001"].hash}], "question": ASKED,
-         "options": [{"label": "Keep", "description": ""}, {"label": "Delete", "description": ""}]}])
+         "options": [{"label": "Keep", "description": ""},
+                     {"label": "Delete", "description": ""}]}])
     (entry,) = open_core(repo).log_append_many("events", [("question-answer", {
         "session": SESSION, "question": ANSWERED, "answer": SAID, "via": "question-tool",
         "options": []})])

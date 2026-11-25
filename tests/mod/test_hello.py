@@ -7,9 +7,9 @@ import json
 from pathlib import Path
 
 import pytest
-from mod.helpers import DIGEST, KEY, SESSION, kinds, mod_json, run_mod
 
 from iaso.api import open_core
+from mod.helpers import DIGEST, KEY, SESSION, kinds, mod_json, run_mod
 
 pytestmark = pytest.mark.sr("SR-209")
 

@@ -62,18 +62,23 @@ def retry_failed(core: Any, session: str) -> list[str]:
 # report-a7830a1c: a failure the same inputs always meet again; a changed record is a new job
 PERMANENT = re.compile(r"too large for the judge model|request is too long", re.I)
 HOST_WAIT_S = (60, 300, 1800, 3600)   # by failures in a row: a host that cannot serve now
+# report-32b3356c (SR-273 EX-3): an unreachable model waits like a host failure. It stays a
+# counted failure (SR-273 EX-10), so it is matched here and not in ``contracts.INFRA``.
+UNREACHABLE = re.compile(r"could not be reached", re.I)
 
 
 def due(outcome: JobResult, in_row: int, now: float | None = None) -> bool:
     """Whether a failed job is worth running again now: never after a permanent failure; after a
-    host failure (``contracts.is_infra``: out of quota, not installed, disk full) or a timeout
+    host failure (``contracts.is_infra``: out of quota, not installed, disk full; or a model
+    that could not be reached, ``UNREACHABLE``) or a timeout
     (the model's, step ``timeout``, or the job's own limit, step ``deadline``; the owner,
     2026-11-22) only once the wait for this many failures in a row has passed since it failed;
     any other at once."""
     text = f"{outcome.error.step}: {outcome.error.message}" if outcome.error else ""
     if PERMANENT.search(text):
         return False
-    if not is_infra(text) and not text.startswith(("deadline:", "timeout:")):
+    if (not is_infra(text) and not UNREACHABLE.search(text)
+            and not text.startswith(("deadline:", "timeout:"))):
         return True
     wait = HOST_WAIT_S[min(max(in_row, 1), len(HOST_WAIT_S)) - 1]
     try:

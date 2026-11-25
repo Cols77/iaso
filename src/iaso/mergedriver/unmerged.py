@@ -12,10 +12,9 @@ import re
 import subprocess
 from collections.abc import Mapping
 from pathlib import Path
-
-from iaso.paths import state_dir
 from typing import Any
 
+from iaso.paths import state_dir
 from iaso.present import owner_text
 
 RECORD_FILE = re.compile(

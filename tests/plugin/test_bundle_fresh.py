@@ -29,8 +29,21 @@ def _build_plugin():
     return module
 
 
+def _on_main() -> bool:
+    import os
+    import subprocess
+
+    ref = subprocess.run(["git", "branch", "--show-current"], cwd=REPO, capture_output=True,
+                         text=True, check=False).stdout.strip()
+    return (ref or os.environ.get("GITHUB_REF_NAME", "")) == "main"
+
+
 def test_bundle_fresh() -> None:
-    assert _build_plugin().stale(wheel=False) == []
+    """DEC-604: only main's checkout is held to the bundle; a branch's landing rebuilds it."""
+    found = _build_plugin().stale(wheel=False)
+    if found and not _on_main():
+        pytest.skip("the landing rebuilds the bundle in main (DEC-604): " + "; ".join(found[:3]))
+    assert found == []
 
 
 @pytest.mark.sr("SR-377")
@@ -56,20 +69,13 @@ def test_versions_agree() -> None:
     assert market["plugins"][0]["version"] == version
 
 
-def test_the_diagram_dependency_names_its_marketplace() -> None:
-    # a bare "diagram" is looked up in iaso's own marketplace, where it is not: the update fails
-    manifest = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
-    market = json.loads((REPO / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))
-    assert manifest["dependencies"] == ["diagram@diagram-mod"]
-    assert market["allowCrossMarketplaceDependenciesOn"] == ["diagram-mod"]
-
-
 def test_hooks_cover_every_event() -> None:
     hooks = json.loads((PLUGIN / "hooks" / "hooks.json").read_text(encoding="utf-8"))
     assert hooks["modules"] == ["./register.tsx"]
     commands = {h["command"] for groups in hooks["hooks"].values() for g in groups
                 for h in g["hooks"]}
-    for event in ("session-start", "prompt", "pre-tool", "post-edit", "edit-check", "question-answer",
+    for event in ("session-start", "prompt", "pre-tool", "post-edit", "edit-check",
+                  "question-answer",
                   "stop"):
         assert f'sh "${{CLAUDE_PLUGIN_ROOT}}/bin/iaso-hook" {event}' in commands
     pre_tool = hooks["hooks"]["PreToolUse"][0]["matcher"].split("|")
@@ -374,3 +380,17 @@ def test_setting_the_version_drops_the_compiled_package(tmp_path: Path, monkeypa
     build.set_version("0.1.2")
     assert '"0.1.2"' in (src / "__init__.py").read_text(encoding="utf-8")
     assert not stale.exists()
+
+
+@pytest.mark.sr("SR-310")
+def test_the_skill_says_where_a_hook_limit_is_set() -> None:
+    """report-e32d52fb, SR-310 EX-6/EX-7: agents asked to raise a hook limit edited the host
+    timeouts in .claude/settings.json; the skill names the config file, forbids the host file,
+    and says to cap at 119 s and tell the owner the host would cut a longer hook first."""
+    skill = (REPO / "src" / "iaso" / "hosts" / "claude_code" / "templates" / "skills" /
+             "iaso-records" / "SKILL.md").read_text(encoding="utf-8")
+    assert "Asked to change a hook limit" in skill
+    line = " ".join(skill.split("Asked to change a hook limit", 1)[1].split("\n- ", 1)[0].split())
+    assert "`hard_limit_s:` under `hooks:` in `.iaso/config.yaml`" in line
+    assert "never edit `.claude/settings.json`" in line
+    assert "set 119" in line and "tell the owner the host would cut a longer hook first" in line
