@@ -218,8 +218,8 @@ def sweep_eval_scratch(root: Path, older_than_s: float = 86400, *,
     """Report report-0ab44aff, SR-301: the evaluator's leftover ``iaso-eval-*`` folders in the
     temp folder, untouched for a day, are removed unless one holds a worktree of this repository
     or a running process works in it; the paths removed. report-dadc31d7: the same for the
-    proof evaluator's ``iaso-proof-*``, coverage ``iaso-cov-*`` and test-run ``iaso-pytest-*`` folders and the old numbered
-    folders of pytest (``pytest-of-<user>/pytest-N``)."""
+    proof evaluator's ``iaso-proof-*``, coverage ``iaso-cov-*`` and test-run
+    ``iaso-pytest-*`` folders and the old numbered folders of pytest (``pytest-of-<user>/pytest-N``)."""
     import tempfile
 
     cutoff = (time.time() if now is None else now) - older_than_s
