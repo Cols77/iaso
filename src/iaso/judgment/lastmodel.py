@@ -10,7 +10,7 @@ from iaso.paths import state_dir
 
 NAMES = {"heygen/heygen-decision-1-turbo": "HeyGen Decision Turbo",
          "perplexity/pplx-decider-v1.3:free": "Perplexity Decider V1.3"}
-NO_CREDITS = "HeyGen has no more credits; Perplexity Decider V1.3 is answering"
+NO_CREDITS = "HeyGen has no more credits"
 
 
 def _path(root: Path) -> Path:

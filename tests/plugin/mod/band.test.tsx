@@ -3,7 +3,7 @@
 // are SR-409 and SR-413, in categories.test.tsx. Each case runs on the terminal and the desktop.
 import { describe, expect } from 'claude-code/testing'
 
-import { ROOT, SESSION } from './fixtures'
+import { PRESENT, ROOT, SESSION } from './fixtures'
 import { BAND, install, START, SURFACES, test, world } from './harness'
 
 const STATUS = `${ROOT}/.iaso/session/status.json`
@@ -20,6 +20,24 @@ for (const surface of SURFACES) {
       expect(await ui.find({ type: 'Text', text: 'invoices · late fees' })).toBeDefined()
       expect(await ui.find({ key: 'hide' })).toBeDefined()
       expect(await ui.findAll({ type: 'Button' })).toHaveLength(1)
+      await ui.unmount()
+    })
+
+    test('SR-460 EX-2: the active judge and credit notice share the status row', async ($, on) => {
+      const w = world()
+      w.files[STATUS] = JSON.stringify({ state: 'aligned' })
+      w.files[`${ROOT}/.iaso/session/${SESSION}/present.json`] = JSON.stringify({ ...PRESENT,
+        judge_model: 'Perplexity Decider V1.3', judge_notice: 'HeyGen has no more credits' })
+      install(on, w)
+      await $.session.start(START)
+      await $.turn.complete({ answer: 'Done.', durationMs: 1000, isAborted: false, turnId: 't-1', reason: 'answer' })
+      const ui = await $.ui.mount({ plugin: 'iaso', surface, ...BAND })
+      expect((await ui.find({ type: 'Text', text: /^iaso / }))?.text)
+        .toBe('iaso ✓ aligned · Perplexity Decider V1.3 · HeyGen has no more credits')
+      expect(await ui.findAll({ type: 'Text', text: /Perplexity Decider|HeyGen has no more credits/ }))
+        .toHaveLength(1)
+      await ui.press({ key: 'hide' })
+      expect(await ui.find({ type: 'Text', text: /Perplexity Decider|HeyGen has no more credits/ })).toBeUndefined()
       await ui.unmount()
     })
 
