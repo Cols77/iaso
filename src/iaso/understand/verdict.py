@@ -256,7 +256,6 @@ def cascade(core: Any, job: Job, *, system: str, schema: Mapping[str, Any],
         backend.client = dispatch.Unlocked(backend.client, guard, "judge")   # SR-387
     scored, decider_cause = _ask_decider(core, entries, backend)
     fast = _fast(core, entries, scored)
-    held = _held_line(core, decider_cause) if decider_cause else ""
     rest = [e for e in entries if str(e.get("id")) not in fast]
     verdicts: list[dict[str, Any]] = [
         {"id": i, "verdict": "supported", "confidence": j["score"], "beyond": [],
@@ -309,6 +308,10 @@ def cascade(core: Any, job: Job, *, system: str, schema: Mapping[str, Any],
         if unreachable:     # SR-359: the band's red line names this judge and the cause
             judge_down(core.root, label, why.removeprefix(f"{decider_cause}; "), slot="model",
                        code="not-configured" if gap else "")   # recheck_judges looks it up
+    settled = {str(v.get("id")) for v in verdicts
+               if v.get("by") == DECIDER or v.get("verdict") != "supported"}
+    pending = any(str(entry.get("id")) not in settled for entry in entries)
+    held = _held_line(core, decider_cause) if decider_cause and pending else ""
     line = held
     if left:
         from iaso.judgment import waiting_line

@@ -112,3 +112,15 @@ def test_ex4_every_record_answered_nothing_waits_and_no_line(partly: Any) -> Non
     _, done = partly(model)
     assert done.left == () and done.line == ""
     assert sorted(v["id"] for v in done.answer["verdicts"]) == ["INT-001", "SR-001"]
+
+
+def test_ex9_no_outage_notice_when_every_record_has_a_verdict(world: Path, monkeypatch) -> None:
+    core = configure(world)
+    fast_track_on(core, monkeypatch)
+    model = FakeDispatcher({"judge": verdict_answer(
+        ("INT-001", "beyond", 0.9), ("SR-001", "contradicts", 0.9))})
+
+    done = cascade(core, model)
+
+    assert done.left == () and done.line == ""
+    assert {v["id"] for v in done.answer["verdicts"]} == {"INT-001", "SR-001"}
