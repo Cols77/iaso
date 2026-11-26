@@ -21,8 +21,9 @@ def _security() -> str:
 def test_security_names_what_leaves_the_machine() -> None:
     text = _security()
     assert "claude -p" in text
-    assert "JEV" in text and "key" in text.lower()
-    assert "api.typesafe.ai" in text            # whom JEV is sent to
+    assert "OPENROUTER_API_KEY" in text and "With no key configured, it sends no request" in text
+    assert "OpenRouter" in text
+    assert "HeyGen Decision Turbo" in text and "Perplexity Decider" in text
     assert "telemetry" in text.lower() and re.search(r"no telemetry|sends no telemetry", text, re.I)
 
 
