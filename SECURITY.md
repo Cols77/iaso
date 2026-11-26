@@ -41,8 +41,8 @@ iaso sends no telemetry. It keeps its records in your repository and calls out o
 - Defect issues, off by default: with `debug.report_issues: true` in `.iaso/config.yaml` and the `gh`
   CLI installed, a defect iaso could not fix itself is filed as a GitHub issue under your `gh` login
   on `Cols77/iaso`, or the repository `debug.issues_repo` names (`src/iaso/selfdebug.py`). The issue
-  holds the defect's description, its log entry name and its repro command, never the content of your
-  records or code.
+  includes the defect kind, the local case filename, and the generic `iaso debug` command. Error messages,
+  tracebacks, project paths, and records stay in the local report.
 
 These are all the outgoing calls in the code: a search of `src/` and `plugin/` for `urlopen(`,
 `http.client`, `requests`, `httpx`, `aiohttp` and `fetch(` finds exactly the three files above,
