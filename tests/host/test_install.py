@@ -277,7 +277,9 @@ def test_slash_command_routes_plain_language_explain(repo: Path, no_claims) -> N
     _install(repo)
     text = (repo / ".claude" / "commands" / "iaso.md").read_text(encoding="utf-8")
     hint = next(line for line in text.splitlines() if line.startswith("argument-hint:"))
-    assert "explain <anything>" in hint
+    explain_hint = next(part.strip() for part in hint.split('"')[1].split("|")
+                        if part.strip().startswith("explain "))
+    assert explain_hint == "explain <anything>"
     assert "why <ID|path>" not in text
     assert "uv run --no-sync iaso explain <their words>" in text
     advertised = {part.split()[0] for part in hint.split('"')[1].split("|")}

@@ -34,7 +34,7 @@ from collections.abc import Collection, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from iaso.contracts import AutoApproveState, LogEntry
-from iaso.judgment.tiers import normalize_version, same_version
+from iaso.judgment.tiers import same_version
 
 # R14/R18: owner-visible judge and auto-approval text names the /iaso command or plain words,
 # never a CLI command (judge status, config show, the refusals of config auto-approve on).
@@ -94,9 +94,6 @@ def auto_approve_state(core: Core, *, with_model: bool = False) -> AutoApproveSt
     configured = bool(settings and settings.get("enabled"))
     mirror = bool(core.config.auto_approve.enabled)
     calibrations = calibrations_by_model(core) if configured or with_model else {}
-    judge = core.config.judgment.judge
-    missing = [str(model) for key in ("model", "fallback_model")
-               if (model := judge.get(key)) and normalize_version(model) not in calibrations]
     calibration = next(reversed(calibrations.values()), None)
     calibrated = str(calibration.payload.get("model_version")) if calibration else None
     seen = _last_model_version(core) if with_model else None
@@ -105,8 +102,6 @@ def auto_approve_state(core: Core, *, with_model: bool = False) -> AutoApproveSt
         reason = "off"
     elif not ready:
         reason = why
-    elif missing:
-        reason = f"the judge needs calibration for {', '.join(missing)} ({CALIBRATE_HINT})"
     else:
         reason = "on"
     settings = settings or {}

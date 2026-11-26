@@ -41,7 +41,7 @@ verify:
 judgment:
   backend: judge
 auto_approve:
-  enabled: false  # SR-461: off until the judge's models are calibrated; only the owner turns it on
+  enabled: false  # SR-461: only the owner turns it on; calibration is optional
   backend: judge
   min_probability: 0.9
   min_confidence: high

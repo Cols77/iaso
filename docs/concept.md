@@ -8,8 +8,8 @@ alone never confirms. There is no settle on/off, triage offer, `iaso relay`, `/i
 or agent-run conflict relay; passages below that name them are history.
 
 Current judge (INT-142): iaso uses HeyGen Decision Turbo and falls back to Perplexity Decider
-V1.3 through OpenRouter. Automatic confirmation waits for calibration of both models. The
-original judge descriptions below record the earlier design.
+V1.3 through OpenRouter. When the owner enables automatic confirmation, it uses a 0.9 base threshold without requiring calibration.
+The original judge descriptions below record the earlier design.
 
 Status: reference document. Written 2026-10-05 from the owner intent brief of the same day.
 The owner does not review this document; independent verifier agents check it, and every

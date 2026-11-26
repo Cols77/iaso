@@ -29,6 +29,7 @@ JUDGE_RECHECK_S = 15 * 60
 
 # Canned answers for the ``fake`` backend: {(action, subject): (verdict, confidence)}.
 FAKE_ANSWERS: dict[tuple[str, str], tuple[str, float]] = {}
+DECISION_JUDGE_LABEL = "decision judge"
 
 
 class JudgmentUnavailable(RuntimeError):
@@ -44,7 +45,8 @@ class JudgmentUnavailable(RuntimeError):
         self.cause = cause
         self.code = code
         self.detail = detail
-        super().__init__(f"{judge}: {cause}")
+        label = DECISION_JUDGE_LABEL if judge == "decision" else judge
+        super().__init__(f"{label}: {cause}")
 
 
 def _config(core: Any) -> Any:
@@ -270,13 +272,14 @@ def judge_down(root: Path, judge: str, cause: str, *, code: str = "", detail: st
     changed model replaces its line. ``checked`` is when the judge was last found down, for
     ``recheck_judges``; an unchanged line is rewritten only once a window."""
     code = code or cause_code(cause)
-    detail = detail or cause.removeprefix(f"{judge}: ")
+    label = DECISION_JUDGE_LABEL if judge == "decision" else f"{judge} judge"
+    detail = detail or cause.removeprefix(f"{label}: ").removeprefix(f"{judge}: ")
     plain = next(words for c, _, words in CAUSES if c == code)
     slot = slot or judge
     now = time.time() if now is None else now
     path, held = _judges(root)
     down = held.get("down") if isinstance(held.get("down"), dict) else {}
-    line = f"{judge} judge, {plain} ({detail})"
+    line = f"{label}, {plain} ({detail})"
     was = down.get(slot) if isinstance(down.get(slot), dict) else {}
     if was.get("line") != line or _stale(was, now):
         _keep(path, {**held, "down": {**down, slot: {"code": code, "cause": cause, "line": line,

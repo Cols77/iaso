@@ -1,5 +1,5 @@
 """SR-461: nothing names JEV or TypeSafe as the judge; old settings still load as the new
-judge; automatic confirmation is off until the two models are calibrated."""
+judge; automatic confirmation uses the base threshold without requiring calibration."""
 
 from __future__ import annotations
 
@@ -82,7 +82,7 @@ def test_existing_raw_store_reuses_only_an_openrouter_key(repo: Path, monkeypatc
     assert not (settings / "judge").exists()
 
 
-def test_ex3_automatic_confirmation_is_off_until_calibrated(repo: Path, monkeypatch) -> None:
+def test_ex3_automatic_confirmation_uses_the_floor_without_calibration(repo: Path, monkeypatch) -> None:
     from capture_helpers import JevStub, use_jev
 
     from iaso.api import open_core
@@ -103,7 +103,7 @@ def test_ex3_automatic_confirmation_is_off_until_calibrated(repo: Path, monkeypa
     monkeypatch.setenv("OPENROUTER_API_KEY", "or-test-key-abcdefghij")
     judge_once(repo)
     state = auto_approve_state(open_core(repo))
-    assert not state.effective and "calibrat" in state.reason
+    assert state.effective and state.min_probability == 0.9
     assert state.calibrated_version is None
     from iaso.capture.judgecmd import decider_status
 
@@ -111,7 +111,7 @@ def test_ex3_automatic_confirmation_is_off_until_calibrated(repo: Path, monkeypa
     stub.close()
 
 
-def test_confirmation_waits_for_both_models_to_be_calibrated(
+def test_the_two_models_can_be_calibrated_independently(
         repo: Path, write_record, monkeypatch) -> None:
     from jev_fixtures import owner_decisions
     from judge_stub import HEYGEN, PERPLEXITY, use_judge
@@ -128,7 +128,7 @@ def test_confirmation_waits_for_both_models_to_be_calibrated(
         run(repo, "judge", "calibrate")
         assert set(stub.models) == {HEYGEN}
         state = auto_approve_state(open_core(repo))
-        assert not state.effective and PERPLEXITY in state.reason
+        assert state.effective and state.min_probability == 0.9
 
         stub.requests.clear()
         run(repo, "judge", "calibrate", "--fallback")
@@ -136,3 +136,27 @@ def test_confirmation_waits_for_both_models_to_be_calibrated(
         assert auto_approve_state(open_core(repo)).effective
     finally:
         stub.close()
+
+
+def test_ex4_saved_approval_label_migrates_without_editing_audit_file(repo: Path) -> None:
+    from iaso import log
+    from iaso.normalize import canonical_json
+    from iaso.paths import IasoPaths
+
+    paths = IasoPaths(repo)
+    raw = {"v": log.SCHEMA, "kind": "approval", "at": "2026-11-01T00:00:00Z",
+           "marker": "worker", "payload": {"by": "auto-jev", "score": 0.95}, "prev": None}
+    raw["digest"] = log.entry_digest(raw)
+    name = log.migrated_name(raw)
+    assert name is not None
+    folder = paths.log_kind_dir("approval")
+    folder.mkdir(parents=True, exist_ok=True)
+    original = canonical_json(raw) + b"\n"
+    entry_file = folder / name
+    entry_file.write_bytes(original)
+
+    loaded, = log.read(paths, "events", ("approval",))
+    assert loaded.payload == {"by": "auto-judge", "score": 0.95}
+    assert loaded.digest == raw["digest"]
+    assert log.verify_chain(paths, "events") == []
+    assert entry_file.read_bytes() == original

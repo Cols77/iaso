@@ -448,7 +448,7 @@ class DeciderBackend:
         hashes = {str(e["link"]): e.get("hash") for e in packet.ends}
         return self._judgment(record, "fidelity", "fidelity", packet.requirement,
                               FIDELITY_LEVELS[level], requirement_hash=packet.requirement_hash,
-                              end_hashes=hashes, note="decider score (advisory)")
+                              end_hashes=hashes, note="decision judge score (advisory)")
 
     # -- sp2 11.2
     def entailment(self, premise: str, hypothesis: str, *, subject: str, claim_kind: str,

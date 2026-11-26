@@ -5,7 +5,7 @@
 iaso never reads, prints or stores the secret. ``config auto-approve on|off`` writes the
 owner's ``config`` event through ``approvals.require_owner`` (refused under the session marker
 and outside an interactive terminal, on every host) and the ``config.yaml`` mirror; ``on``
-refuses, writing nothing, without judge or its credential (and, to be in effect, a calibration).
+refuses, writing nothing, without the judge or its credential.
 """
 
 from __future__ import annotations
