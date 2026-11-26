@@ -219,25 +219,35 @@ def _split(job: Job, entries: list[Mapping[str, Any]]) -> list[list[Mapping[str,
 def _ask(core: Any, dispatcher: Any, sub: Job, part: list[Mapping[str, Any]], system: str,
          schema: Mapping[str, Any], on_step: Callable[[str], None], user: str) -> dict[str, Any]:
     """The judge model's answer; asked once more when a question of it cannot be shown
-    (SR-299 EX-3). The second answer stands: its unusable questions wait as before, and the
-    job goes to debugging as a case."""
+    (SR-299 EX-3). The retry replaces answers it gives, while unrelated verdicts omitted
+    by the retry still apply. Unusable questions go to debugging as a case."""
     from iaso.understand import judge, summary
 
-    def unusable(answer: Mapping[str, Any]) -> list[str]:
-        return [why for q in answer.get("questions") or ()
+    def unusable(answer: Mapping[str, Any]) -> list[tuple[Any, str]]:
+        return [(q, why) for q in answer.get("questions") or ()
                 for made, why in [judge._shaped(core, q, sub, judged, index)] if made is None]
 
     answer = dict(dispatcher.run(sub, system=system, schema=schema, on_step=on_step, user=user))
     index = core.index()
     judged = {str(e["id"]): str(e.get("hash")) for e in part}
-    if unusable(answer):
-        answer = dict(dispatcher.run(sub, system=system, schema=schema, on_step=on_step,
-                                     user=user))
+    bad = unusable(answer)
+    if bad:
+        affected = set()
+        for question, _ in bad:
+            names = question.get("records") if isinstance(question, Mapping) else None
+            affected.update(({str(name) for name in names or ()} & judged.keys()) or judged)
+        first = answer.get("verdicts") or ()
+        answer = dict(dispatcher.run(sub, system=system, schema=schema, on_step=on_step, user=user))
+        retried = answer.get("verdicts") or ()
+        replaced = {str(v.get("id")) for v in retried if isinstance(v, Mapping)}
+        replaced.update(affected)
+        answer["verdicts"] = [v for v in first if isinstance(v, Mapping)
+                              and str(v.get("id")) not in replaced] + list(retried)
         why = unusable(answer)
         if why:
             summary.write_cases(core, f"judge-{sub.id}-{part[0]['id']}", [{
                 "id": f"judge-question:{sub.id}", "kind": "judge-question",
-                "target": ", ".join(judged), "detail": f"asked twice: {why[0]}"}])
+                "target": ", ".join(judged), "detail": f"asked twice: {why[0][1]}"}])
     return answer
 
 

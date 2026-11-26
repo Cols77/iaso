@@ -430,6 +430,26 @@ def test_ex3_a_question_with_one_option_is_asked_again_once(
     assert len(good.ran("judge")) == 1                   # a usable question is not retried
 
 
+@pytest.mark.sr("SR-299")
+def test_ex3_retry_keeps_unrelated_verdicts(world: Path) -> None:  # noqa: F811
+    core = configure(world)
+    bad = asking("SR-001", options=[{"label": "Only", "consequence": "Nothing else."}])
+    replies = iter([
+        answer(("INT-001", "supported"), ("SR-001", "beyond"), questions=[bad]),
+        answer(("SR-001", "beyond"), questions=[bad]),
+    ])
+    model = FakeDispatcher({"judge": lambda _: next(replies)})
+    job = build_job(core, ["INT-001", "SR-001"])
+
+    done = verdict.cascade(core, job, system="judge", schema={}, decider=StubJev(0.1),
+                           dispatcher=model)
+    applied = judge.apply(core, job, done.answer)
+
+    assert any(e["kind"] == "verdict" and e["payload"]["id"] == "INT-001"
+               for e in applied.entries)
+    assert notes(world) and summary.open_cases(world)[0]
+
+
 @pytest.mark.sr("SR-298")
 def test_ex2_a_job_over_the_limit_is_split_not_failed(world: Path) -> None:  # noqa: F811
     """SR-298 EX-2: records making a 62,000-character job go as two or more model jobs each
