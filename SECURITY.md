@@ -7,6 +7,12 @@ iaso sends no telemetry. It keeps its records in your repository and calls out o
 - `claude -p`: the judge, the evaluator and, when selected, the background fixer run your local `claude` CLI
   (`src/iaso/understand/dispatch/claude_code.py`, `src/iaso/selfdebug.py` and `src/iaso/evaluate/`).
   It runs on your machine under your own Claude login.
+- Shipped Claude Code workflows start Claude model agents under your Claude login when invoked
+  (`plugin/workflows/intent-build.js`, `plugin/workflows/debug-cases.js`, and
+  `plugin/workflows/land.js`). Intent build supplies the intent and session IDs, plan summaries,
+  and any notes provided by the main session. Debug supplies each case's ID, kind, target,
+  and detail. Landing supplies the branch, worktree, and the checks to run. Prompts can include
+  previous agents' findings, and the agents can read context from their assigned worktree.
 - Reopening an intent loop starts a local interactive Claude session and passes it the loop's
   intent brief as the initial prompt. Claude processes it under your login (`src/iaso/understand/loops.py`).
 - Intent judge: with `OPENROUTER_API_KEY` configured, iaso sends judgment requests to OpenRouter
