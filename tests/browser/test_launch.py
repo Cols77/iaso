@@ -5,6 +5,9 @@ agent's marker, nothing opens."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+from unittest.mock import Mock
+
 import pytest
 from mod.helpers import DIGEST, KEY, run_mod
 from study.helpers import written
@@ -78,3 +81,21 @@ def test_sr294_ex2_without_the_owners_press_the_room_stays_closed(announced, mon
     assert _room(monkeypatch, capsys, root, slug, stdin)[0] == 3
     assert seen["started"] == [] and seen["opened"] == []
     assert study.get(root, slug)["status"] == "new"
+
+
+@pytest.mark.sr("SR-456")
+def test_room_check_uses_direct_loopback_even_with_http_proxy(monkeypatch) -> None:
+    monkeypatch.setenv("http_proxy", "http://proxy.example:3128")
+    monkeypatch.delenv("no_proxy", raising=False)
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    connection = Mock()
+    connection.getresponse.return_value = SimpleNamespace(status=200)
+    connect = Mock(return_value=connection)
+    monkeypatch.setattr(launch.http.client, "HTTPConnection", connect)
+
+    assert launch._alive(ORIGIN, "fixture-token")
+    assert not launch._alive("http://example.invalid:50123", "fixture-token")
+    connect.assert_called_once_with("127.0.0.1", 50123, timeout=2)
+    connection.request.assert_called_once_with(
+        "GET", "/api/studies", headers={"Authorization": "Bearer fixture-token"})
+    connection.close.assert_called_once()

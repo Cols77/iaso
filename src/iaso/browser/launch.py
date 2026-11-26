@@ -8,12 +8,13 @@ press then starts a new one. ``room.json`` in the session folder keeps the origi
 from __future__ import annotations
 
 import hashlib
+import http.client
 import os
 import subprocess
 import sys
 import urllib.parse
-import urllib.request
 import webbrowser
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -28,12 +29,15 @@ def room_token(key: str) -> str:
 
 
 def _alive(origin: str, token: str) -> bool:
-    request = urllib.request.Request(origin + "/api/studies",
-                                     headers={"Authorization": "Bearer " + token})
     try:
-        with urllib.request.urlopen(request, timeout=2) as answer:  # noqa: S310 - loopback
-            return answer.status == 200
-    except (OSError, ValueError):
+        port = urllib.parse.urlsplit(origin).port
+        if port is None or origin != f"http://127.0.0.1:{port}":
+            return False
+        # A direct connection ignores proxy variables and cannot follow a redirect.
+        with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=2)) as conn:
+            conn.request("GET", "/api/studies", headers={"Authorization": "Bearer " + token})
+            return conn.getresponse().status == 200
+    except (OSError, ValueError, http.client.HTTPException):
         return False
 
 
