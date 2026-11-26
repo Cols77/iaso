@@ -89,14 +89,24 @@ def _valid_key(value: str) -> bool:
         c.isspace() for c in value)
 
 
-def _store_key(root: Path | None) -> str | None:
+def _store_key(root: Path | None, name: str) -> str | None:
+    from iaso.legacy_settings import old_user_store_path
+
     store = user_store_path()
     try:
-        resolved = store.resolve()
-        if root is not None and resolved.is_relative_to(Path(root).resolve()):
+        if _inside(store, root):
             return None  # keys are never repository state
-        value = store.read_text(encoding="utf-8").strip()
-    except OSError:
+        try:
+            value = store.read_text(encoding="utf-8").strip()
+        except FileNotFoundError:
+            store = old_user_store_path(store)
+            if name != API_KEY_ENV or _inside(store, root):
+                return None
+            value = store.read_text(encoding="utf-8").strip()
+            # The retired store can also contain credentials for a different service.
+            if not value.startswith("sk-or-v1-"):
+                return None
+    except (OSError, UnicodeError):
         return None
     return value if _valid_key(value) else None
 
@@ -120,11 +130,20 @@ def _inside(path: Path, root: Path | None) -> bool:
 
 def user_env_file(root: Path | None = None) -> Path | None:
     """The env file ``judge.json`` names: absolute, outside the repository, else None."""
+    from iaso.legacy_settings import old_user_config_path
+
     config = user_config_path()
     try:
         if _inside(config, root):
             return None
-        data = json.loads(config.read_text(encoding="utf-8"))
+        try:
+            text = config.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            config = old_user_config_path(config)
+            if _inside(config, root):
+                return None
+            text = config.read_text(encoding="utf-8")
+        data = json.loads(text)
         raw = data.get("env_file") if isinstance(data, dict) else None
         if not isinstance(raw, str) or not raw.strip():
             return None
@@ -180,7 +199,7 @@ def _lookup(root: Path | None, env: Mapping[str, str] | None,
     value = _env_file_key(root, name) or ""
     if value:
         return "env-file", value
-    value = _store_key(root) or ""
+    value = _store_key(root, name) or ""
     return ("user-store", value) if value else None
 
 

@@ -3,6 +3,7 @@ judge; automatic confirmation is off until the two models are calibrated."""
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -45,6 +46,40 @@ def test_ex2_old_jev_settings_read_as_the_new_judge(repo: Path, monkeypatch) -> 
     judge_once(repo)
     assert stub.models == ["heygen/heygen-decision-1-turbo"]  # the old model name is not used
     stub.close()
+
+
+def test_existing_user_env_file_is_reused_without_copying_it(repo: Path, monkeypatch) -> None:
+    from iaso.judgment import decider
+
+    home = repo.parent / "user-home"
+    settings = home / ".config" / "iaso"
+    settings.mkdir(parents=True)
+    monkeypatch.setattr(decider, "user_config_path", lambda: settings / "judge.json")
+    env_file = home / "keys.env"
+    env_file.write_text("OPENROUTER_API_KEY=test-openrouter-key\n", encoding="utf-8")
+    (settings / "jev.json").write_text(json.dumps({"env_file": str(env_file)}), encoding="utf-8")
+
+    assert decider.key_source(repo, env={}) == "env-file"
+    assert decider.resolve_key(repo, env={}) == "test-openrouter-key"
+    assert not (settings / "judge.json").exists()
+
+    (settings / "judge.json").write_text("{}", encoding="utf-8")
+    assert decider.key_source(repo, env={}) is None
+
+
+def test_existing_raw_store_reuses_only_an_openrouter_key(repo: Path, monkeypatch) -> None:
+    from iaso.judgment import decider
+
+    settings = repo.parent
+    monkeypatch.setattr(decider, "user_store_path", lambda: settings / "judge")
+    retired = settings / "jev"
+    retired.write_text("other-provider-key", encoding="utf-8")
+    assert decider.key_source(repo, env={}) is None
+
+    retired.write_text("sk-or-v1-fixture", encoding="utf-8")
+    assert decider.key_source(repo, env={}) == "user-store"
+    assert decider.key_source(repo, env={}, name="CUSTOM_KEY") is None
+    assert not (settings / "judge").exists()
 
 
 def test_ex3_automatic_confirmation_is_off_until_calibrated(repo: Path, monkeypatch) -> None:

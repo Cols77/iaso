@@ -8,10 +8,21 @@ writes the old names back.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 _OLD = "jev"
 _DROPPED = ("provider", "model", "validated_against", "credential_env", "path", "fallback_model")
+
+
+def old_user_config_path(config: Path) -> Path:
+    """The retired filename for the user-level env-file pointer."""
+    return config.with_name(f"{_OLD}.json")
+
+
+def old_user_store_path(store: Path) -> Path:
+    """The retired filename for the raw credential store."""
+    return store.with_name(_OLD)
 
 
 def read_old_settings(data: Mapping[str, Any]) -> dict[str, Any]:
