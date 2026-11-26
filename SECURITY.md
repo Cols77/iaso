@@ -35,6 +35,9 @@ iaso sends no telemetry. It keeps its records in your repository and calls out o
   and write the isolated fix worktree; its CLI sends the job and any worktree context it reads to
   its configured model provider (`src/iaso/selfdebug.py`).
 - Loopback only: `src/iaso/browser/launch.py` checks the local browser server on `127.0.0.1`.
+  The browser UI uses the same origin and sends the room token to the local API for workspace details,
+  studies and their media, and reading or updating your understanding of the project
+  (`ui/src/lib/api.ts`, `ui/src/App.svelte`, and `ui/src/components/Studies.svelte`).
 - First use of the plugin: `plugin/bin/iaso` builds iaso's own Python environment once. With `uv`
   it runs `uv venv --python 3.12` (uv may download Python 3.12) and `uv pip install` of the wheel
   shipped in the plugin; without uv, `python -m venv` and `pip install` of that wheel. Installing the
