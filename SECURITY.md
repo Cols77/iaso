@@ -16,7 +16,8 @@ iaso sends no telemetry. It keeps its records in your repository and calls out o
   that endpoint and carry the configured judge credential.
 - OpenRouter model dispatch: when `understand.dispatch` selects `openrouter`, iaso sends the model
   job's instructions, inputs and response schema to OpenRouter's chat-completions endpoint. This
-  dispatch uses its configured model and requires an OpenRouter key. The calls are in
+  dispatch uses its configured model and requires an OpenRouter key. If `OPENROUTER_BASE_URL` is
+  set, it sends the job and bearer credential to that destination. The calls are in
   `src/iaso/understand/dispatch/openrouter.py`.
 - Codex and Hermes model dispatch: when `understand.dispatch` selects `codex` or `hermes`, iaso
   passes the model job to the local `codex exec` or `hermes -z` command. The CLI sends the job to
