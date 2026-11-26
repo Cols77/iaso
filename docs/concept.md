@@ -987,8 +987,7 @@ When the resolved model version differs from the version the thresholds were val
 against, automatic acceptance is suspended. Versions are compared through one normalizer (no
 vendor prefix, no leading `~`, no trailing `-YYYYMMDD` snapshot date, no zero patch), so
 `jev-1.13.0` and OpenRouter's `typesafe/jev-1.13-20260917` are one version; `jev-1.14` is a
-change. The same comparison serves tier routing, the logged `version_drift`, `iaso jev
-status` and the calibration checks of auto-approval. In the hook path, the call has a hard timeout of
+change. The same comparison serves tier routing, the logged `version_drift`, the former judge status command and the calibration checks of auto-approval. In the hook path, the call has a hard timeout of
 about 800 ms; a timeout, missing key or error falls back to the heuristic with one logged
 notice. State sent to the service is assembled only from tracked files, with secret-bearing
 paths excluded and deterministic truncation. Every judgment is an append-only log entry with
