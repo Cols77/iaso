@@ -1,4 +1,4 @@
-"""``iaso understand eval --repin --compare sonnet,haiku,sonnet-x3,decider [--set PATH]``: the
+"""``iaso understand eval --repin --compare sonnet,haiku,sonnet-x3,judge [--set PATH]``: the
 repin meaning judges side by side on the agreed labelled set ``evalset/repin_labelled.json``.
 
 Each item is one stale link (``SR-064#10``) and whether its change leaves everything the
@@ -10,8 +10,8 @@ skipped and named, never guessed.
 
 Judges: ``sonnet`` and ``haiku`` (the production ``ModelMeaningJudge`` through the configured
 dispatcher; the verdict alone counts), ``sonnet-x3`` (Sonnet asked three times; the score is
-the share of ``unchanged`` answers and it says unchanged only on 3/3) and ``decider`` (one
-requirement-aware yes/no through judge; the score is the probability of yes). Scored per judge:
+the share of ``unchanged`` answers and it says unchanged only on 3/3) and ``judge`` (one
+requirement-aware yes/no through the decision judge; the score is the probability of yes). Scored per judge:
 accuracy, the FALSE REPIN rate (said unchanged when the label is changed: the error that
 repins a link whose requirement is no longer met), recall of unchanged, and for a scored judge
 the lowest threshold at which nothing changed is repinned, with the recall it keeps. A judge
