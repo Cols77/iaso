@@ -7,9 +7,13 @@ iaso sends no telemetry. It keeps its records in your repository and calls out o
 - `claude -p`: the judge, the evaluator and the background fixer run your local `claude` CLI
   (`src/iaso/understand/dispatch/claude_code.py`, `src/iaso/selfdebug.py` and `src/iaso/evaluate/`).
   It runs on your machine under your own Claude login.
+- Reopening an intent loop starts a local interactive Claude session and passes it the loop's
+  intent brief as the initial prompt. Claude processes it under your login (`src/iaso/understand/loops.py`).
 - Intent judge: with `OPENROUTER_API_KEY` configured, iaso sends judgment requests to OpenRouter
   for HeyGen Decision Turbo and falls back to Perplexity Decider when HeyGen is unavailable or out
   of credits. With no key configured, it sends no request. The calls are in `src/iaso/judgment/decider.py`.
+  If you configure a different `judgment.judge.base_url` or `judgment.judge.path`, requests use
+  that endpoint and carry the configured judge credential.
 - OpenRouter model dispatch: when `understand.dispatch` selects `openrouter`, iaso sends the model
   job's instructions, inputs and response schema to OpenRouter's chat-completions endpoint. This
   dispatch uses its configured model and requires an OpenRouter key. The calls are in
