@@ -352,23 +352,28 @@ def test_ex6_two_cleared_by_jev_are_applied_and_three_wait_for_the_model(
 
 
 @pytest.mark.sr("SR-461")
-def test_without_a_calibration_the_switch_on_does_not_fast_track(
-        world: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """SR-461 EX-3: no calibration, the switch on from before, the judge at 0.99: automatic
-    confirmation is off and says it needs calibration; the judge model is asked."""
+@pytest.mark.parametrize(("score", "fast_tracked"), [(0.9, False), (0.99, True)])
+def test_without_calibration_the_enabled_switch_uses_the_base_threshold(
+        world: Path, monkeypatch: pytest.MonkeyPatch, score: float, fast_tracked: bool) -> None:
+    """SR-461 EX-3: without calibration, fast-track approval requires a score above 0.9."""
     from iaso.capture.autoapprove import auto_approve_state
 
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
     core = configure(world)
     core.log_append("events", "config", {"by": "owner", "auto_approve": {"enabled": True}})
     state = auto_approve_state(core)
-    assert not state.effective and "needs calibration" in state.reason
-    jev, model = StubJev(0.99), model_for("INT-001")
-    _, _, applied = judged(core, ["INT-001"], jev, model)
-    assert jev.calls == [("INT-001", "intent-readback")]
+    assert state.effective and state.min_probability == 0.9
+    decision_judge, model = StubJev(score), model_for("INT-001")
+    _, _, applied = judged(core, ["INT-001"], decision_judge, model)
+    assert decision_judge.calls == [("INT-001", "intent-readback")]
     logged = verdict_of(applied, "INT-001")
-    assert logged["decider_score"] == 0.99 and logged["decider_clears"] is True
-    assert approvals(applied) == [] and asked(model) == ["INT-001"]
+    assert logged["decider_score"] == score and logged["decider_clears"] is fast_tracked
+    if fast_tracked:
+        [approval] = approvals(applied)
+        assert approval["by"] == "auto-judge" and approval["auto"]["score"] == score
+        assert asked(model) == []
+    else:
+        assert approvals(applied) == [] and asked(model) == ["INT-001"]
 
 
 @pytest.mark.sr("SR-210")
