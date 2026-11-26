@@ -34,9 +34,10 @@ iaso sends no telemetry. It keeps its records in your repository and calls out o
   shipped in the plugin; without uv, `python -m venv` and `pip install` of that wheel. Installing the
   wheel downloads its one dependency, PyYAML, from PyPI. Nothing from your repository is sent.
 - Update check: since the plugin's `plugin.json` names its repository, a detached process runs
-  `git ls-remote https://github.com/Cols77/iaso refs/heads/main` at most every 15 minutes, to tell you
-  whether the installed plugin is behind GitHub's main (`src/iaso/build.py`). It reads one commit id
-  and sends nothing from your repository.
+  `git ls-remote https://github.com/Cols77/iaso refs/heads/main` to tell you whether the installed
+  plugin is behind GitHub's main (`src/iaso/build.py`). A successful check is cached for 15 minutes.
+  A failed check can be retried after 60 seconds. The check reads one commit ID and sends nothing
+  from your repository.
 - Defect issues, off by default: with `debug.report_issues: true` in `.iaso/config.yaml` and the `gh`
   CLI installed, a defect iaso could not fix itself is filed as a GitHub issue under your `gh` login
   on `Cols77/iaso`, or the repository `debug.issues_repo` names (`src/iaso/selfdebug.py`). The issue
