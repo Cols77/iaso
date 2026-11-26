@@ -5,11 +5,19 @@
 iaso sends no telemetry. It keeps its records in your repository and calls out only in these cases.
 
 - `claude -p`: the judge, the evaluator and the background fixer run your local `claude` CLI
-  (`src/iaso/selfdebug.py` and `src/iaso/evaluate/`). It runs on your machine under your own Claude login.
+  (`src/iaso/understand/dispatch/claude_code.py`, `src/iaso/selfdebug.py` and `src/iaso/evaluate/`).
+  It runs on your machine under your own Claude login.
 - Intent judge: with `OPENROUTER_API_KEY` configured, iaso sends judgment requests to OpenRouter
   for HeyGen Decision Turbo and falls back to Perplexity Decider when HeyGen is unavailable or out
-  of credits. With no key configured, it sends no request. The calls are in `src/iaso/judgment/decider.py`
-  and `src/iaso/understand/dispatch/openrouter.py`.
+  of credits. With no key configured, it sends no request. The calls are in `src/iaso/judgment/decider.py`.
+- OpenRouter model dispatch: when `understand.dispatch` selects `openrouter`, iaso sends the model
+  job's instructions, inputs and response schema to OpenRouter's chat-completions endpoint. This
+  dispatch uses its configured model and requires an OpenRouter key. The calls are in
+  `src/iaso/understand/dispatch/openrouter.py`.
+- Codex and Hermes model dispatch: when `understand.dispatch` selects `codex` or `hermes`, iaso
+  passes the model job to the local `codex exec` or `hermes -z` command. The CLI sends the job to
+  its configured model provider. The adapters are `src/iaso/understand/dispatch/codex.py` and
+  `src/iaso/understand/dispatch/hermes.py`.
 - Loopback only: `src/iaso/browser/launch.py` checks the local browser server on `127.0.0.1`.
 - First use of the plugin: `plugin/bin/iaso` builds iaso's own Python environment once. With `uv`
   it runs `uv venv --python 3.12` (uv may download Python 3.12) and `uv pip install` of the wheel
