@@ -25,6 +25,9 @@ def test_security_names_what_leaves_the_machine() -> None:
     assert "OpenRouter" in text
     assert "HeyGen Decision Turbo" in text and "Perplexity Decider" in text
     assert "telemetry" in text.lower() and re.search(r"no telemetry|sends no telemetry", text, re.I)
+    assert "Background fixer through Codex" in text
+    assert "defect's id, kind, target and detail" in text
+    assert "referenced record text" in text and "isolated fix worktree" in text
 
 
 def test_every_outgoing_call_in_the_code_is_one_security_md_names() -> None:

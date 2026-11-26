@@ -4,7 +4,7 @@
 
 iaso sends no telemetry. It keeps its records in your repository and calls out only in these cases.
 
-- `claude -p`: the judge, the evaluator and the background fixer run your local `claude` CLI
+- `claude -p`: the judge, the evaluator and, when selected, the background fixer run your local `claude` CLI
   (`src/iaso/understand/dispatch/claude_code.py`, `src/iaso/selfdebug.py` and `src/iaso/evaluate/`).
   It runs on your machine under your own Claude login.
 - Reopening an intent loop starts a local interactive Claude session and passes it the loop's
@@ -23,6 +23,11 @@ iaso sends no telemetry. It keeps its records in your repository and calls out o
   passes the model job to the local `codex exec` or `hermes -z` command. The CLI sends the job to
   its configured model provider. The adapters are `src/iaso/understand/dispatch/codex.py` and
   `src/iaso/understand/dispatch/hermes.py`.
+- Background fixer through Codex: when `understand.dispatch` routes the fixer to `codex`, iaso
+  invokes the local `codex exec` command with the defect's id, kind, target and detail, its log
+  entry, the referenced record text, the diagnosis and notes from earlier rounds. Codex can read
+  and write the isolated fix worktree; its CLI sends the job and any worktree context it reads to
+  its configured model provider (`src/iaso/selfdebug.py`).
 - Loopback only: `src/iaso/browser/launch.py` checks the local browser server on `127.0.0.1`.
 - First use of the plugin: `plugin/bin/iaso` builds iaso's own Python environment once. With `uv`
   it runs `uv venv --python 3.12` (uv may download Python 3.12) and `uv pip install` of the wheel
