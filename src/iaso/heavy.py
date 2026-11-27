@@ -39,17 +39,12 @@ def _holder(lock: Path) -> tuple[str, int | None]:
 
 
 def _dead(pid: int | None) -> bool:
-    # shortcut: no takeover on Windows (os.kill(pid, 0) would terminate the process), and a
-    # lock with no pid line is only waited for; upgrade with a Windows process probe if needed.
-    if pid is None or os.name == "nt":
+    # shortcut: a lock with no pid line is only waited for
+    if pid is None:
         return False
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return True
-    except OSError:
-        return False
-    return False
+    from iaso.understand.worker import _pid_alive  # asks Windows without signalling
+
+    return not _pid_alive(pid)
 
 
 @contextlib.contextmanager
