@@ -81,6 +81,8 @@ def test_a_model_call_past_the_limit_is_one_failure_and_opens_no_case(
 
 def test_a_timeout_the_environment_caused_counts_for_nothing(repo, monkeypatch, cases) -> None:
     core, dispatcher, applied = _limited(repo, monkeypatch, 1)
+    # the host answers by itself just past the limit: a slow machine must not ring first
+    monkeypatch.setattr(worker, "ALARM_GRACE_S", 10)
 
     def limited_host(job, *, system, user, schema, on_step):
         time.sleep(timebox.left() + 0.02)

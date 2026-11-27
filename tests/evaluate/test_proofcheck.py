@@ -121,6 +121,29 @@ def test_sr397_ex8_case_folder_loads_and_iaso_evaluate_case_runs_it(tmp_path, mo
     assert seen == [task]
 
 
+def test_evaluate_case_without_claude_prints_an_iaso_line_not_a_traceback(
+        tmp_path, monkeypatch, capsys) -> None:
+    """report-a53d464c: no claude command is one iaso line and a non-zero exit, no traceback."""
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".claude-partial").write_text("", encoding="utf-8")   # an update in progress
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.delenv("APPDATA", raising=False)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    folder = tmp_path / "mycase"
+    folder.mkdir()
+    (folder / "requests.json").write_text('["hello"]', encoding="utf-8")
+    code = cli.main(["evaluate", "case", str(folder), "--root", str(tmp_path),
+                     "--runs-dir", str(tmp_path / "runs")])
+    out = capsys.readouterr()
+    assert code not in (0, None)
+    lines = out.out.strip().splitlines()
+    assert len(lines) == 1 and lines[0].startswith("iaso: evaluate case: the claude command")
+    assert "Traceback" not in out.out + out.err
+    assert not (tmp_path / "runs").exists()
+
+
 def test_sr397_ex10_the_sandbox_finds_claude_and_reaches_the_judge(core, tmp_path,
                                                                   monkeypatch) -> None:
     """A case run in the evaluator's sandbox finds the installed claude although the launching

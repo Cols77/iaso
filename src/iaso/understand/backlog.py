@@ -25,6 +25,7 @@ from iaso.understand import files, jobs
 
 PASS = "backlog"
 KINDS_JUDGED = ("intent", "requirement", "decision")
+ENDED = "ended.json"     # the SessionEnd hook's marker in a session folder
 
 
 @dataclass
@@ -97,12 +98,13 @@ def queued_ids(core: Any, session: str) -> set[str]:
 
 def other_loops(core: Any, session: str) -> set[str]:
     """The intents of the loops other sessions of this checkout still run (SR-301): their own
-    gates judge their records; the backlog leaves them alone."""
+    gates judge their records; the backlog leaves them alone. A session that ended (its folder
+    holds the SessionEnd marker) runs no gate any more, so its loops hold nothing back."""
     from iaso.understand.cmd_intent import _passed, loops
 
     return {str(d["intent"]) for p, d in loops(core.root) if d.get("intent")
             and p.parent.parent.name != session and not d.get("handed_to")
-            and not _passed(d, "build")}
+            and not _passed(d, "build") and not (p.parent.parent / ENDED).is_file()}
 
 
 def waiting(core: Any, session: str) -> list[str]:

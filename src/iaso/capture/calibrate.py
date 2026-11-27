@@ -162,7 +162,8 @@ def labelled_set(core: Core) -> list[Item]:
         if entry.kind != "rejection" or entry.payload.get("reason") != "capture-error":
             continue  # an intent change gets no label (SR-096, DEC-026 A)
         answered = entry.payload.get("by") == "owner-answer"
-        for pinned in entry.payload.get("records") or []:
+        # the premise text is local (DEC-116), joined by its digest; elsewhere: no label
+        for pinned in words.joined_records(core, entry):
             if not isinstance(pinned, Mapping):
                 continue
             record_id, pin = str(pinned.get("id")), str(pinned.get("hash"))

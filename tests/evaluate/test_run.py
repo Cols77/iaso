@@ -251,6 +251,19 @@ def test_the_scratch_repository_hears_the_stand_in_tool(tmp_path):
     assert heard["hooks"][0]["command"].endswith("hook question-answer")
 
 
+@pytest.mark.sr("SR-396")
+def test_the_stand_in_answer_is_logged_before_the_agent_goes_on(tmp_path):
+    """report-787ac9d0: the scripted owner answers at once and the agent's next step captures
+    the evaluator pick, which reads the logged answer (``proof.require_pick``): a hook the host
+    runs in the background logs it too late, and the pick is refused."""
+    from iaso.hosts.claude_code import ask_gate
+
+    scratch = run.scratch_repo(tmp_path)
+    groups = json.loads((scratch / ".claude" / "settings.json").read_text())["hooks"]["PostToolUse"]
+    (heard,) = [g for g in groups if g["matcher"] == ask_gate.STAND_IN_TOOL]
+    assert not any(hook.get("async") for hook in heard["hooks"])
+
+
 @pytest.mark.sr("SR-344")
 def test_the_scratch_repository_has_a_judge_by_default(tmp_path):
     """eval-8ba65c4a: with no judge named, the agent's capture is never checked, and the agent
