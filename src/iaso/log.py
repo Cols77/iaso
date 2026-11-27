@@ -59,6 +59,7 @@ SHARED_KINDS = frozenset({
     "judgment", "test-run",
     "revocation", "escalation-declined", "renumber", "import", "claims-ingest",
     "conflict-resolution", "waiver",
+    "rejection",          # DEC-598: the owner's "no", with only the digests of their words
     "proof-confirmed",    # DEC-116: the owner's yes to a proof (the outcome, not their words)
     "proof-verified", "proof-not-verified", "proof-overruled",  # SR-397: outcomes only
     "test-change-verdict",   # SR-207: a judge's reading of a test edit that hid a regression
