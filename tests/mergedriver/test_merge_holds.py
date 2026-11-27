@@ -405,3 +405,23 @@ def question_answer_key(text: str) -> str:
     from iaso.understand.judge import question_key
 
     return question_key(text)
+
+
+def test_the_same_evidence_recorded_again_keeps_the_owners_yes(delivered, hook_input) -> None:
+    """report-c7619a26: recording identical evidence again stamped a new time and ended the
+    owner's yes, so the merge was held again; evidence that differs still ends it."""
+    root, _ = delivered
+    run_git(root, "merge", "--no-commit", "--no-ff", "--no-verify", "feat-x")
+    old = "2026-01-01T00:00:00Z"      # an earlier second, so a new stamp would differ
+    proof.set_evidence(open_core(root), "SR-001", "https://x.test/run", "it printed both pins",
+                       passed=True, at=old)
+    _answer(root, hook_input, proof.ask(open_core(root), "SR-001", "test-session"), proof.YES)
+    assert proof.owner_confirmed(open_core(root), "SR-001")
+    proof.set_evidence(open_core(root), "SR-001", "https://x.test/run", "it printed both pins",
+                       passed=True)
+    core = open_core(root)
+    assert proof.evidence_of(core.index()["SR-001"])["at"] == old
+    assert proof.owner_confirmed(core, "SR-001")
+    proof.set_evidence(open_core(root), "SR-001", "https://x.test/run", "it printed one pin",
+                       passed=True)
+    assert not proof.owner_confirmed(open_core(root), "SR-001")

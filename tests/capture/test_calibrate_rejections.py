@@ -122,3 +122,26 @@ def test_a_version_the_owner_later_confirmed_is_not_a_no(
     _reject(repo, "INT-016", "capture-error")
     approvals.approve(open_core(repo), ["INT-016"])
     assert _rejected(repo) == []
+
+
+@pytest.mark.sr("SR-376")
+def test_a_written_rejection_keeps_digests_not_the_owners_words(
+        repo: Path, write_record, monkeypatch, stub) -> None:
+    """DEC-116, SR-376 (report-0078885f): the shared rejection entry holds the digest of the
+    owner's quote and of the premise each record pins, never the text; the text is a local
+    owner-words entry, and calibration still labels the 'no' from it."""
+    use_jev(repo, stub, monkeypatch)
+    _propose(repo, write_record, "INT-016", "UNFAITHFUL records your solution")
+    said = "INT-016: that is not what I asked"
+    _reject(repo, "INT-016", "capture-error", said)
+
+    core = open_core(repo)
+    [entry] = [e for e in core.events() if e.kind == "rejection"]
+    [pinned] = entry.payload["records"]
+    assert "premise" not in pinned and pinned["premise_digest"]
+    assert "quote" not in entry.payload and entry.payload["quote_digest"]
+    assert said not in json.dumps(entry.payload)
+    held = [e.payload["digest"] for e in core.events() if e.kind == "owner-words"]
+    assert pinned["premise_digest"] in held and entry.payload["quote_digest"] in held
+    [item] = _rejected(repo)
+    assert (item.record, item.label) == ("INT-016", "no") and item.premise.strip()

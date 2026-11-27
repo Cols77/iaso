@@ -193,14 +193,34 @@ def _landed_decisions(core: Any, before: str, head: str) -> list[Any]:
 
 
 def _in_use(path: Path) -> bool:
-    """A running process works inside ``path`` (an evaluator's agent or its checks)."""
-    for proc in Path("/proc").glob("[0-9]*/cwd"):   # shortcut: Linux only; elsewhere none seen
+    """A running process works inside ``path`` (an evaluator's agent or its checks), or names
+    it in its command line or environment (a pytest run's ``--basetemp``, a coverage run's
+    ``IASO_COV_DATA``; report-52fb1885; Linux only)."""
+    needle = str(path).encode()
+    if sys.platform == "darwin":                    # no /proc: lsof lists each cwd
+        try:
+            listed = subprocess.run(["lsof", "-d", "cwd", "-Fn"], capture_output=True,
+                                    text=True, errors="replace", timeout=60).stdout
+        except (OSError, subprocess.SubprocessError):
+            return True                             # cannot tell: the folder stays
+        cwds = [Path(line[1:]) for line in listed.splitlines() if line.startswith("n")]
+        if not cwds:
+            return True
+    else:                       # shortcut: Windows sees none (it refuses to remove a held cwd)
+        cwds = Path("/proc").glob("[0-9]*/cwd")
+    for proc in cwds:
         try:
             here = proc.resolve()
         except OSError:
             continue
         if here == path or path in here.parents:
             return True
+        for name in ("cmdline", "environ"):
+            try:
+                if needle in (proc.parent / name).read_bytes():
+                    return True
+            except OSError:
+                continue
     return False
 
 
@@ -209,8 +229,9 @@ def sweep_eval_scratch(root: Path, older_than_s: float = 86400, *,
     """Report report-0ab44aff, SR-301: the evaluator's leftover ``iaso-eval-*`` folders in the
     temp folder, untouched for a day, are removed unless one holds a worktree of this repository
     or a running process works in it; the paths removed. report-dadc31d7: the same for the
-    proof evaluator's ``iaso-proof-*`` and coverage ``iaso-cov-*`` folders and the old numbered
-    folders of pytest (``pytest-of-<user>/pytest-N``)."""
+    proof evaluator's ``iaso-proof-*``, coverage ``iaso-cov-*`` and test-run
+    ``iaso-pytest-*`` folders and the old numbered folders of pytest
+    (``pytest-of-<user>/pytest-N``)."""
     import tempfile
 
     cutoff = (time.time() if now is None else now) - older_than_s
@@ -218,7 +239,7 @@ def sweep_eval_scratch(root: Path, older_than_s: float = 86400, *,
     gone: list[str] = []
     tmp = Path(tempfile.gettempdir())
     found = [*tmp.glob("iaso-eval-*"), *tmp.glob("iaso-proof-*"), *tmp.glob("iaso-cov-*"),
-             *tmp.glob("pytest-of-*/pytest-[0-9]*")]
+             *tmp.glob("iaso-pytest-*"), *tmp.glob("pytest-of-*/pytest-[0-9]*")]
     for path in sorted(found):
         try:
             if not path.is_dir() or path.is_symlink() or path.stat().st_mtime >= cutoff:
@@ -539,6 +560,24 @@ def _loop_reason(root: Path, tree: Path, branch: str) -> str:
     return "an open intent loop names it" if named else ""
 
 
+# report (iaso-ple, 2026-11-27): a status listing leaves out ignored files, so a worktree whose
+# only work was ignored output (a runs/ folder of trial evidence) was removed with it
+REGENERATED = frozenset({"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", ".venv",
+                         "venv", "node_modules"})                       # caches, at any depth
+BUILD_OUTPUT = frozenset({"build", "dist"})   # only as top-level folders: docs/build may be work
+
+
+def ignored_work(tree: Path) -> list[str]:
+    """The ignored files and folders of ``tree`` that are work, not regenerated caches or
+    iaso's own records folder: a reason to keep the worktree."""
+    from iaso.paths import state_dir
+
+    own = state_dir(tree).name
+    out = _git(tree, "ls-files", "-o", "-i", "--exclude-standard", "--directory", "-z")
+    return [p for p in out.split(chr(0)) if p and p.split("/")[0] not in BUILD_OUTPUT | {own}
+            and not REGENERATED & set(p.rstrip("/").split("/"))]
+
+
 def finished_worktrees(root: Path, before: str, head: str) -> tuple[list[str], list[str]]:
     """``(removed, kept)`` worktree names: every other worktree whose branch has a commit of its
     own and is merged into ``head`` (this landing's or an earlier one's) is removed with its
@@ -570,7 +609,10 @@ def finished_worktrees(root: Path, before: str, head: str) -> tuple[list[str], l
         try:
             dirty = [x for x in _git(tree, "status", "--porcelain", "--untracked-files=all"
                                      ).splitlines() if not log.untracked_own(tree, x)]
-            reason = "uncommitted changes" if dirty else _loop_reason(root, tree, branch)
+            work = [] if dirty else ignored_work(tree)
+            reason = ("uncommitted changes" if dirty else
+                      f"ignored files that may be work ({', '.join(work[:3])})" if work else
+                      _loop_reason(root, tree, branch))
             if not reason:
                 _git(root, "worktree", "remove", "--force", str(tree))   # the branch stays
                 removed.append(tree.name)
@@ -620,8 +662,12 @@ def idle_debug_copies(root: Path) -> tuple[list[tuple[Path, str, int]], list[str
             continue
         dirty = [x for x in _git(tree, "status", "--porcelain", "--untracked-files=all"
                                  ).splitlines() if not log.untracked_own(tree, x)]
+        work = [] if dirty else ignored_work(tree)
         if dirty:
             kept.append(f"debug work copy {tree.name} is idle but kept: uncommitted changes")
+        elif work:
+            kept.append(f"debug work copy {tree.name} is idle but kept: ignored files that may "
+                        f"be work ({', '.join(work[:3])})")
         else:
             idle.append((tree, branch, _size_mb(tree)))
     return sorted(idle, key=lambda i: -i[2]), kept

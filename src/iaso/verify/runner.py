@@ -304,6 +304,17 @@ class StreamWatch:
             pass
 
 
+def _sweep_leftovers(root: Any) -> None:
+    """The day-old scratch folders no live process uses (the landing's sweep, SR-301), at the
+    start of each run; advisory, never fails the run."""
+    try:
+        from iaso.boundary.landing import sweep_eval_scratch
+
+        sweep_eval_scratch(Path(root))
+    except Exception:  # noqa: BLE001 - housekeeping, not the run
+        pass
+
+
 def run_pytest(root: Path, args: Sequence[str], *, timeout_s: float | None = None,
                workers: int = 0, cov: CovSpec | None = None, progress: Any = None,
                step: str | None = None, interpreter: str | None = None) -> RunResult:
@@ -359,6 +370,7 @@ def run_pytest(root: Path, args: Sequence[str], *, timeout_s: float | None = Non
     # Each run's tmp_path folders live under a base of its own, removed when the run ends:
     # pytest's keep-3 cleanup of /tmp/pytest-of-<user> did not keep up with many sessions'
     # runs and used up /tmp's inodes (and, on tmpfs, its memory).
+    _sweep_leftovers(root)   # report-d5a411ff: a killed run's folders do not wait for a landing
     basetemp = tempfile.mkdtemp(prefix="iaso-pytest-")
     cmd.append(f"--basetemp={basetemp}")
     start = time.monotonic()
