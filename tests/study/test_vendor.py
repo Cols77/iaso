@@ -23,6 +23,7 @@ def test_ex1_manim_is_installed_and_the_render_uses_no_opengl(tmp_path, monkeypa
     OpenGL."""
     assert re.search(r"^video = \[\"manim>=", (SKILL.parents[6] / "pyproject.toml").read_text(
         encoding="utf-8"), re.M)   # the extra brings it; the env may not be synced yet
+    pytest.importorskip("manim", reason="needs Manim: install iaso[video]")
     seen: list[str] = []
 
     def fake(cmd, **kw):

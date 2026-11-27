@@ -195,9 +195,20 @@ def _landed_decisions(core: Any, before: str, head: str) -> list[Any]:
 def _in_use(path: Path) -> bool:
     """A running process works inside ``path`` (an evaluator's agent or its checks), or names
     it in its command line or environment (a pytest run's ``--basetemp``, a coverage run's
-    ``IASO_COV_DATA``; report-52fb1885)."""
+    ``IASO_COV_DATA``; report-52fb1885; Linux only)."""
     needle = str(path).encode()
-    for proc in Path("/proc").glob("[0-9]*/cwd"):   # shortcut: Linux only; elsewhere none seen
+    if sys.platform == "darwin":                    # no /proc: lsof lists each cwd
+        try:
+            listed = subprocess.run(["lsof", "-d", "cwd", "-Fn"], capture_output=True,
+                                    text=True, errors="replace", timeout=60).stdout
+        except (OSError, subprocess.SubprocessError):
+            return True                             # cannot tell: the folder stays
+        cwds = [Path(line[1:]) for line in listed.splitlines() if line.startswith("n")]
+        if not cwds:
+            return True
+    else:                       # shortcut: Windows sees none (it refuses to remove a held cwd)
+        cwds = Path("/proc").glob("[0-9]*/cwd")
+    for proc in cwds:
         try:
             here = proc.resolve()
         except OSError:

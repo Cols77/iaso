@@ -45,7 +45,7 @@ def _file(tmp_path: Path, name: str, text: str) -> str:
 
 
 def _fake_mp4(path: Path, seconds: int = 4) -> Path:
-    import av
+    av = pytest.importorskip("av", reason="needs PyAV, which comes with iaso[video]")
 
     with av.open(str(path), "w") as out:
         stream = out.add_stream("mpeg4", rate=5)
@@ -157,6 +157,7 @@ def test_sr316_ex4_other_depths_start_no_render(
 @pytest.mark.sr("SR-316")
 def test_sr316_ex5_a_real_render_of_plain_text_without_latex(
         accepted: Path, tmp_path: Path, popen: list[Any]) -> None:
+    pytest.importorskip("manim", reason="needs Manim: install iaso[video]")
     scene = ("from manim import *\n\nclass S(Scene):\n    def construct(self):\n"
              "        for word in ('one', 'two'):\n"
              "            self.add(Text(word))\n            self.wait(1)\n"
