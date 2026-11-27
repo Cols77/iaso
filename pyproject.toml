@@ -1,6 +1,6 @@
 [project]
 name = "iaso"
-version = "0.1.2281"
+version = "0.1.2330"
 description = "Keep a coding agent's work aligned with the owner's intent, grounded in the project's own records."
 readme = "README.md"
 authors = [
@@ -23,6 +23,7 @@ build-backend = "uv_build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]   # `from tests.…` also under bare `pytest`, not only `python -m pytest`
 addopts = "-q"
 markers = ["sr(id): links a test to a iaso requirement",
            "jev_live: calls the live JEV service; skipped unless its credential is set",

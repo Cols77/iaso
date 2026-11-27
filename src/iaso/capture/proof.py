@@ -379,7 +379,7 @@ def unverified(core: Core, ids: Sequence[str]) -> list[dict[str, Any]]:
 def evaluator_confirmed(core: Core, record_id: str) -> bool:
     """SR-397: the last ``proof-verified`` / ``proof-overruled`` entry for ``record_id`` at its
     current hash (or the one a renumber carries) and current evidence is ``proof-verified``.
-    Hand-recorded evidence changes ``at`` and a reword the hash: both end it."""
+    Hand-recorded evidence that differs changes ``at`` and a reword the hash: both end it."""
     from iaso.ids import approval_aliases
 
     record = core.index().get(record_id)
@@ -532,9 +532,18 @@ def set_evidence(core: Core, sr_id: str, where: str, summary: str, passed: bool,
     if not summary:
         raise CaptureError("--summary says what the evidence shows")
     fields = record_fields(record)
+    where = _where(core, where)
+    if at is None:
+        # report-c7619a26: the same evidence recorded again (same place, summary and outcome)
+        # keeps its time, so the owner's yes or a verdict given on it still stands
+        old = evidence_of(record) or {}
+        if (_flat(old.get("at")) and old.get("where") == where
+                and _flat(old.get("summary")) == summary
+                and old.get("passed") is bool(passed)):
+            at = _flat(old.get("at"))
     fields["evidence"] = {
         "at": at or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "summary": summary, "where": _where(core, where), "passed": bool(passed)}
+        "summary": summary, "where": where, "passed": bool(passed)}
     core.write_record("requirement", fields, record.body, record_id=record.id)
     # report-d7f2612b: an open intent loop building this requirement redraws its band task
     # from the proofs now shown; the evidence stands even when no loop file could be written

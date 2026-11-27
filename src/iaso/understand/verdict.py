@@ -33,11 +33,12 @@ _UNSET: Any = object()
 
 class Waiting(Exception):
     """No judge can be reached: the job waits. ``line`` is the one line to say so, or ''
-    when it was said already in this session window."""
+    when it was said already in this session window. ``asked`` is True when the judge model
+    was asked and failed (the job's failure, SR-325 EX-5), False when nobody could be asked."""
 
-    def __init__(self, cause: str, line: str = "") -> None:
+    def __init__(self, cause: str, line: str = "", *, asked: bool = False) -> None:
         super().__init__(cause)
-        self.cause, self.line = cause, line
+        self.cause, self.line, self.asked = cause, line, asked
 
 
 @dataclass(frozen=True)
@@ -266,7 +267,7 @@ def cascade(core: Any, job: Job, *, system: str, schema: Mapping[str, Any],
          "jev": dict(j)} for i, j in fast.items()]
     names = ["jev"] if fast else []
     extra: dict[str, Any] = {}
-    left, why = [], ""
+    left, why, asked = [], "", False
     if rest:
         model = str(core.config.understand.judge_model)
         try:
@@ -292,6 +293,7 @@ def cascade(core: Any, job: Job, *, system: str, schema: Mapping[str, Any],
             except DispatchError as exc:     # SR-185: these records wait; the others go on
                 left, why = [e for p in parts[n:] for e in p], exc.message
                 unreachable = unreachable or not gap
+                asked = not gap         # the model was asked and failed: the job's failure
                 break
             for raw in answer.get("verdicts") or ():
                 if isinstance(raw, Mapping):
@@ -317,5 +319,5 @@ def cascade(core: Any, job: Job, *, system: str, schema: Mapping[str, Any],
         why = f"{', '.join(str(e.get('id')) for e in left)}: {why}"
         line = "\n".join(t for t in (held, waiting_line(core.root, STEP, why)) if t)
         if not verdicts:
-            raise Waiting(why, line)
+            raise Waiting(why, line, asked=asked)
     return Cascaded({**extra, "verdicts": verdicts}, "+".join(names) or "none", tuple(left), line)

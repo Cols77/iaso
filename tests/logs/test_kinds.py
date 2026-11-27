@@ -49,6 +49,10 @@ def test_ex3_every_kind_is_in_exactly_one_set_and_ignored_exactly(tmp_path: Path
     used = set()
     for arg in re.findall(r'log_append\(\s*(?:"[a-z]+"|[\w.()]+),\s*("[a-z0-9-]+"|[A-Z_]+)', src):
         used.add(arg.strip('"') if arg.startswith('"') else consts.get(arg, arg))
+    # an entry built as a dict and appended later (a rejection) names its kind the same way
+    used |= set(re.findall(r'\{"kind": "([a-z0-9-]+)", "payload"', src))
+    # and a batch append names it in each pair: log_append_many("events", [("kind", entry) ...
+    used |= set(re.findall(r'log_append_many\([^\n]*\[\(\s*"([a-z0-9-]+)"', src))
     assert used, "no kind found"
     assert not log.SHARED_KINDS & log.LOCAL_KINDS
     unlisted = used - log.SHARED_KINDS - log.LOCAL_KINDS
