@@ -53,7 +53,7 @@ def test_fewer_than_twenty_decisions_is_not_passing(repo: Path, write_record, mo
     result = entry.payload["per_kind"]["intent-readback"]
     assert not result["passing"] and "18 of your decisions, 20 needed" in result["reasons"]
     capsys.readouterr()
-    assert run(repo, "config", "auto-approve", "on") == 0  # SR-461: a calibration exists
+    assert run(repo, "config", "auto-approve", "on") == 0  # SR-461: no passing one is needed
     from iaso.capture.autoapprove import auto_approve_state
 
     assert auto_approve_state(open_core(repo)).effective and "config" in event_kinds(repo)

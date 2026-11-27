@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 _OLD = "jev"
+OLD_SETUP_KIND = f"{_OLD}-setup"
 _DROPPED = ("provider", "model", "validated_against", "credential_env", "path", "fallback_model")
 
 

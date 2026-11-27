@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from iaso.contracts import LogEntry, LogStream, MigrationReport
+from iaso.legacy_settings import OLD_SETUP_KIND, read_old_payload
 from iaso.normalize import canonical_json, sha256_bytes
 from iaso.paths import IasoPaths, state_dir
 
@@ -96,6 +97,7 @@ LOCAL_KINDS = frozenset({
     "question-withdrawn", "answer-read",
     # DEC-605, DEC-607: machine-local; a debug case's review, a mod's and the browser's hello
     "selfdebug-review", "mod-hello", "browser-hello",
+    OLD_SETUP_KIND,   # old setup entries still on disk stay ignored by git
 }) | OWNER_WORDS_KINDS
 
 _KIND_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
@@ -701,8 +703,6 @@ def expand_test_run(payload: Mapping[str, Any]) -> dict[str, Any]:
 def _to_entry(stream: LogStream, raw: Mapping[str, Any], offset: int, name: str) -> LogEntry:
     """A ``LogEntry`` built without the frozen dataclass's per-field ``__setattr__`` (a
     third of a warm read of 2000 entries); same class, same fields."""
-    from iaso.legacy_settings import read_old_payload
-
     get = raw.get
     if get("kind") == "test-run" and "slim" in (get("payload") or ()):
         raw = {**raw, "payload": expand_test_run(raw["payload"])}

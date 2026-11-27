@@ -82,7 +82,8 @@ def test_existing_raw_store_reuses_only_an_openrouter_key(repo: Path, monkeypatc
     assert not (settings / "judge").exists()
 
 
-def test_ex3_automatic_confirmation_uses_the_floor_without_calibration(repo: Path, monkeypatch) -> None:
+def test_ex3_automatic_confirmation_uses_the_floor_without_calibration(
+        repo: Path, monkeypatch) -> None:
     from capture_helpers import JevStub, use_jev
 
     from iaso.api import open_core

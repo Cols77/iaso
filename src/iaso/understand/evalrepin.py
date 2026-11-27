@@ -11,7 +11,8 @@ skipped and named, never guessed.
 Judges: ``sonnet`` and ``haiku`` (the production ``ModelMeaningJudge`` through the configured
 dispatcher; the verdict alone counts), ``sonnet-x3`` (Sonnet asked three times; the score is
 the share of ``unchanged`` answers and it says unchanged only on 3/3) and ``judge`` (one
-requirement-aware yes/no through the decision judge; the score is the probability of yes). Scored per judge:
+requirement-aware yes/no through the decision judge; the score is the probability of yes). Scored
+per judge:
 accuracy, the FALSE REPIN rate (said unchanged when the label is changed: the error that
 repins a link whose requirement is no longer met), recall of unchanged, and for a scored judge
 the lowest threshold at which nothing changed is repinned, with the recall it keeps. A judge

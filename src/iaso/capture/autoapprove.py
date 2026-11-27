@@ -8,8 +8,8 @@ Effective only when all of these hold:
   ``auto_approve`` is a mirror: on without that event is off, and ``iaso validate`` warns;
 - judge is configured and its credential is present (nothing else auto-approves).
 
-Calibration on the owner's own answers must exist first (SR-461); a passing one of the resolved
-model version and question form raises the floor to its threshold; any other is ignored.
+No calibration is needed (DEC-143, SR-461): a passing one of the resolved model version and question
+form only raises the floor to its threshold; any other is ignored and nothing is suspended.
 
 The judge job asks judge for every record (one cascade, SR-242); ``fast_track`` says whether a
 record judge clears is approved there without a question (SR-248): a proposed INT or requirement
@@ -103,7 +103,7 @@ def auto_approve_state(core: Core, *, with_model: bool = False) -> AutoApproveSt
     elif not ready:
         reason = why
     else:
-        reason = "on"
+        reason = "on"              # DEC-143: no calibration is needed
     settings = settings or {}
     return AutoApproveState(
         configured=configured, effective=reason == "on", reason=reason,

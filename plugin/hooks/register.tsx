@@ -48,16 +48,14 @@ const knownAtom = atom({ plugin: 'iaso', key: 'known' } as const, iaso.NO_KNOWN)
 const PANE_COLUMNS = 400
 let paneWidth = 80
 
-function statusLine(view: IasoView, showJudge: boolean): string {
+function statusLine(view: IasoView): string {
   const waiting = view.status?.awaiting ?? 0 // SR-337 EX-1: status.json's count, never a card
   const state = view.status?.state ?? ''
   const glyph = waiting ? GLYPHS['awaits you'] : GLYPHS[state] ?? '·'
   const word = waiting ? T.awaiting(waiting) : state || T.nothingAwaits
   const judged = view.status?.judged ? T.judged(view.status.judged) : '' // SR-251
-  const judge = showJudge ? view.present : null
   // SR-358 EX-6: the running plugin's version, always, last so the line still begins with the name (SR-415)
-  return [`${view.status?.name || T.name} ${glyph} ${word}`, judged, judge?.judge_model, judge?.judge_notice,
-    view.status?.progress, view.status?.version]
+  return [`${view.status?.name || T.name} ${glyph} ${word}`, judged, view.status?.progress, view.status?.version]
     .filter(Boolean).join(' · ')
 }
 
@@ -351,7 +349,7 @@ function writingBar(done: number, total: number): string {
 function drawBand(ui: Ui, view: IasoView, band: IasoBand, known: number, loops: IasoLoops, columns: number, color: string,
                   brass: string, session: string) {
   const { Box, Button, Text } = ui
-  const head = statusLine(view, !band.isHidden)
+  const head = statusLine(view)
   if (band.isHidden) {
     return (
       <Box flexDirection="row" gap={1}>
@@ -377,6 +375,7 @@ function drawBand(ui: Ui, view: IasoView, band: IasoBand, known: number, loops: 
     <Box flexDirection="column" width={columns}>
       <Box flexDirection="row" gap={1}>
         <Text bold color={color}>{head}</Text>
+        {view.present?.judge_model ? <Text key="judge" dimColor>{view.present.judge_model}</Text> : null}
         {st?.summary ? <Text dimColor>{st.summary}</Text> : null}
         {chips.map(c => c ? (
           <Button key={`chip:${c.key}`} plain onPress={() => {}}>
@@ -385,6 +384,7 @@ function drawBand(ui: Ui, view: IasoView, band: IasoBand, known: number, loops: 
         ) : null)}
         <Button key="hide" label={T.hide} plain onPress={() => {}} />
       </Box>
+      {view.present?.judge_notice ? <Text key="judge-notice" color={brass}>{view.present.judge_notice}</Text> : null}
       {loop ? loopLines(ui, loop, loops.rows.find(r => r.kind === 'intent' && r.session === session)?.goal || T.loopTitle,
         band.loopFolded === true, color, brass) : null}
       {view.line ? <Text key="line" dimColor>{view.line}</Text> : null}

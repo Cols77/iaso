@@ -39,6 +39,7 @@ def test_ex1_ex2_ex3_the_band_follows_the_judge_through_a_fall_back(
     data = band(repo)
     assert data["judge_model"] == "Perplexity Decider V1.3"
     assert "HeyGen has no more credits" in data["judge_notice"]
+    assert "Perplexity Decider V1.3" in data["judge_notice"]
 
     out["heygen"] = False                                       # EX-3
     judge_once(repo)
