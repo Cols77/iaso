@@ -4,6 +4,7 @@ the worktree keeps it), SR-329 (the tidy commit takes the shared log entries the
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -111,3 +112,26 @@ def test_ex4_another_session_s_entry_is_not_taken_by_a_later_landing(repo: Path)
     put(repo, "waiver", {"n": 1})             # another session, after the first tidy commit
     landing.land(repo, head(repo), sha)
     assert len([p for p in _entries(repo) if "/waiver/" in p]) == 1
+
+
+@pytest.mark.sr("SR-320")
+def test_a_finished_worktree_holding_ignored_work_is_kept(repo: Path, tmp_path: Path) -> None:
+    # iaso-ple, 2026-11-27: a worktree whose only work was an ignored runs/ folder (the only copy
+    # of trial evidence) was removed with it; caches and iaso's own folder are not work
+    tree = tmp_path / "wt-feat"
+    run_git(repo, "worktree", "add", "-q", "-b", "feat", str(tree))
+    (tree / ".gitignore").write_text("runs/\n__pycache__/\n", encoding="utf-8")
+    docs(tree, "work.md")
+    commit_all(tree, "work")
+    (tree / "runs").mkdir()
+    (tree / "runs" / "trial-4.json").write_text("{}", encoding="utf-8")
+    (tree / "__pycache__").mkdir()
+    (tree / "__pycache__" / "x.pyc").write_bytes(b"")
+    before = head(repo)
+    run_git(repo, "merge", "-q", "--no-ff", "--no-verify", "-m", "m", "feat")
+    removed, kept = landing.finished_worktrees(repo, before, head(repo))
+    assert tree.exists() and removed == []
+    assert kept == ["worktree wt-feat finished but kept: ignored files that may be work (runs/)"]
+    shutil.rmtree(tree / "runs")                     # once it is gone, the worktree goes
+    removed, kept = landing.finished_worktrees(repo, before, head(repo))
+    assert removed == ["wt-feat"] and not tree.exists()

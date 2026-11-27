@@ -549,6 +549,23 @@ def _loop_reason(root: Path, tree: Path, branch: str) -> str:
     return "an open intent loop names it" if named else ""
 
 
+# report (iaso-ple, 2026-11-27): a status listing leaves out ignored files, so a worktree whose
+# only work was ignored output (a runs/ folder of trial evidence) was removed with it
+REGENERATED = frozenset({"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", ".venv",
+                         "venv"})
+
+
+def ignored_work(tree: Path) -> list[str]:
+    """The ignored files and folders of ``tree`` that are work, not regenerated caches or
+    iaso's own records folder: a reason to keep the worktree."""
+    from iaso.paths import state_dir
+
+    own = state_dir(tree).name
+    out = _git(tree, "ls-files", "-o", "-i", "--exclude-standard", "--directory", "-z")
+    return [p for p in out.split(chr(0)) if p and p.split("/")[0] != own
+            and not REGENERATED & set(p.rstrip("/").split("/"))]
+
+
 def finished_worktrees(root: Path, before: str, head: str) -> tuple[list[str], list[str]]:
     """``(removed, kept)`` worktree names: every other worktree whose branch has a commit of its
     own and is merged into ``head`` (this landing's or an earlier one's) is removed with its
@@ -580,7 +597,10 @@ def finished_worktrees(root: Path, before: str, head: str) -> tuple[list[str], l
         try:
             dirty = [x for x in _git(tree, "status", "--porcelain", "--untracked-files=all"
                                      ).splitlines() if not log.untracked_own(tree, x)]
-            reason = "uncommitted changes" if dirty else _loop_reason(root, tree, branch)
+            work = [] if dirty else ignored_work(tree)
+            reason = ("uncommitted changes" if dirty else
+                      f"ignored files that may be work ({', '.join(work[:3])})" if work else
+                      _loop_reason(root, tree, branch))
             if not reason:
                 _git(root, "worktree", "remove", "--force", str(tree))   # the branch stays
                 removed.append(tree.name)
@@ -630,8 +650,12 @@ def idle_debug_copies(root: Path) -> tuple[list[tuple[Path, str, int]], list[str
             continue
         dirty = [x for x in _git(tree, "status", "--porcelain", "--untracked-files=all"
                                  ).splitlines() if not log.untracked_own(tree, x)]
+        work = [] if dirty else ignored_work(tree)
         if dirty:
             kept.append(f"debug work copy {tree.name} is idle but kept: uncommitted changes")
+        elif work:
+            kept.append(f"debug work copy {tree.name} is idle but kept: ignored files that may "
+                        f"be work ({', '.join(work[:3])})")
         else:
             idle.append((tree, branch, _size_mb(tree)))
     return sorted(idle, key=lambda i: -i[2]), kept
