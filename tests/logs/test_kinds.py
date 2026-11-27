@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -33,14 +35,27 @@ def test_ex1_status_lists_only_shared_entries(tmp_path: Path) -> None:
     assert ".iaso/log/verdict/" not in status
 
 
-def test_ex2_status_reads_a_clone_without_local_kinds(tmp_path: Path) -> None:
-    root = _scratch(tmp_path)
-    core = open_core(root)
-    core.log_append("events", "verdict", {"record": "SR-001"})
-    assert {e.kind for e in log.read(IasoPaths(root), "events")} == {"verdict"}
-    for d in (root / ".iaso" / "log" / "verdict").glob("*.json"):
-        d.unlink()  # the other clone never had them
-    assert list(log.read(IasoPaths(root), "events")) == []  # readers cope with none
+def test_ex2_status_reads_a_clone_without_local_kinds(repo: Path, write_record) -> None:
+    from understand.test_judge_job import approve, make_world
+
+    (sr,) = make_world(repo, write_record, count=1)
+    core = open_core(repo)
+    approve(core, sr)
+    core.log_append("events", "judgment", {"record": sr, "verdict": "agrees"})
+    core.log_append("events", "verdict", {"record": sr})
+
+    def status() -> str:
+        return subprocess.run([sys.executable, "-m", "iaso", "status"], cwd=repo,
+                              capture_output=True, text=True, check=True).stdout
+
+    here = status()
+    assert "requirements: 1 total, 1 confirmed" in here
+    gone = [p for kind in log.LOCAL_KINDS
+            for p in (repo / ".iaso" / "log" / kind).glob("*.json")]
+    assert any(p.parent.name == "verdict" for p in gone)
+    for p in gone:
+        p.unlink()  # the other clone never had them
+    assert status() == here  # still confirmed, nothing more waits on a judge
 
 
 def test_ex3_every_kind_is_in_exactly_one_set_and_ignored_exactly(tmp_path: Path) -> None:
