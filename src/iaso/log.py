@@ -1532,6 +1532,40 @@ def migrate(paths: IasoPaths, *, dry_run: bool) -> MigrationReport:
                            remaining=remaining, dry_run=dry_run)
 
 
+def carry_local_entries(main: Path, tree: Path) -> list[str]:
+    """DEC-116 (report-48c5faa0): before the worktree ``tree`` is removed, its log entries that
+    exist nowhere else are copied into the main checkout's log, where the other checkouts read
+    them: the owner's-words kinds and the live telemetry files. Returns the ``kind/file`` names
+    copied. A file git tracks in the worktree (its branch keeps it) or that the main checkout
+    already has byte for byte is left alone; nothing is staged. An entry that cannot be copied,
+    or whose name the main checkout holds with other content, raises ``OSError``."""
+    main = Path(main).resolve()
+    tree = Path(tree).resolve()
+    source, target = state_dir(tree) / "log", state_dir(main) / "log"
+    if tree == main or not source.is_dir() or source.resolve() == target.resolve():
+        return []
+    tracked = tracked_names(tree)
+    carried: list[str] = []
+    for kind in sorted(OWNER_WORDS_KINDS | TELEMETRY_KINDS):
+        try:
+            names = sorted(os.listdir(source / kind))
+        except OSError:
+            continue                      # the worktree logged none of this kind
+        for name in names:
+            rel = f"{kind}/{name}"
+            if not name.endswith(".json") or rel in tracked:
+                continue
+            data = (source / kind / name).read_bytes()
+            try:
+                _write_new(IasoPaths(main), target / kind, data, [name])   # SR-232: no replace
+            except FileExistsError:
+                if (target / kind / name).read_bytes() != data:
+                    raise OSError(f"log entry {rel} differs in the main checkout") from None
+                continue
+            carried.append(rel)
+    return carried
+
+
 def tracked_names(root: Path) -> set[str]:
     """The committed entry files (``kind/file``) of the log, as ``git ls-files`` lists them."""
     import subprocess
