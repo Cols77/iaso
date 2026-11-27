@@ -213,6 +213,54 @@ def contains(root: Path, head: str | None, default_tip: str | None, *,
     return bool(known.get(key))
 
 
+def still_differs(root: Path, wt: Path, head: str | None, default_tip: str | None,
+                  paths: Sequence[str]) -> set[str] | None:
+    """Of ``paths``, those whose file in the worktree ``wt`` (read, never written) differs
+    from the merge base of ``head`` and the default branch (at ``default_tip``): what that
+    branch changes and the default branch has not taken. None when that cannot be known. The
+    merge base's blobs are cached by the two commits and the paths (two git calls once)."""
+    wanted = sorted(set(paths))
+    if not head or not default_tip or not wanted:
+        return None
+    import hashlib
+
+    key = f"base:{head}:{default_tip}:{hashlib.sha256(chr(0).join(wanted).encode()).hexdigest()}"
+    cache = state_dir(Path(root)) / "cache" / LANDED
+    try:
+        known = json.loads(cache.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        known = {}
+    known = known if isinstance(known, dict) else {}
+    blobs = known.get(key)
+    if not isinstance(blobs, dict):
+        base = (_git(root, "merge-base", default_tip, head) or "").strip()
+        out = _git(root, "ls-tree", "-z", base, "--", *wanted) if base else None
+        if out is None:
+            return None
+        blobs = {}
+        for entry in filter(None, out.split("\0")):
+            meta, _, name = entry.partition("\t")
+            blobs[name] = meta.split()[2]
+        known = dict(list(known.items())[-(LANDED_MAX - 1):])
+        known[key] = blobs
+        try:
+            _write(cache, known)
+        except OSError:
+            pass
+
+    def blob(rel: str) -> str | None:
+        # shortcut: raw bytes, sha1 only; under autocrlf or a sha256 repository every file
+        # reads as differing (the list is then trusted), hash through git if that matters
+        try:
+            content = (wt / rel).read_bytes()
+        except OSError:
+            return None
+        return hashlib.sha1(b"blob %d\0" % len(content) + content,
+                            usedforsecurity=False).hexdigest()
+
+    return {p for p in wanted if blob(p) != blobs.get(p)}
+
+
 def moved_since(data: Mapping[str, Any], branch: str | None, head: str | None) -> bool:
     """Whether a worktree is no longer where its ``changing.json`` (``data``) describes it:
     its branch or its HEAD (read from git's files) changed since it published: a commit or a
