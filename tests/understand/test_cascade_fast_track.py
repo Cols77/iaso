@@ -376,6 +376,39 @@ def test_without_calibration_the_enabled_switch_uses_the_base_threshold(
         assert approvals(applied) == [] and asked(model) == ["INT-001"]
 
 
+@pytest.mark.sr("SR-461")
+def test_old_automatic_approval_still_confirms_the_record(world: Path, monkeypatch) -> None:
+    from dataclasses import replace
+
+    from iaso import log
+    from iaso.confirm import entry_problem
+    from iaso.normalize import canonical_json
+
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    core = configure(world)
+    core.log_append("events", "config", {"by": "owner", "auto_approve": {"enabled": True}})
+    _, _, applied = judged(core, ["INT-001"], StubJev(0.99))
+    write(world, applied)
+    core = open_core(world)
+    [entry] = core.log_read("events", kinds=["approval"])
+    path = core.paths.log_dir / entry.name
+    raw = json.loads(path.read_bytes())
+    raw["payload"]["by"] = "auto-jev"
+    raw["payload"]["auto"]["judge"] = "jev"
+    raw["digest"] = log.entry_digest(raw)
+    original = canonical_json(raw) + b"\n"
+    path.write_bytes(original)
+
+    core = open_core(world)
+    status = core.status(["INT-001"])["INT-001"]
+    assert (status.confirmation, status.approved_by) == ("confirmed", "auto-judge")
+    assert path.read_bytes() == original
+    [loaded] = core.log_read("events", kinds=["approval"])
+    assert loaded.digest == raw["digest"]
+    modified = replace(loaded, payload={**loaded.payload, "records": []})
+    assert "modified" in (entry_problem(modified, set(), ()) or "")
+
+
 @pytest.mark.sr("SR-210")
 @pytest.mark.parametrize("kind,payload", [
     ("approval", {"by": "auto-judge", "records": [{"id": "INT-001", "hash": "sha256:0"}]}),

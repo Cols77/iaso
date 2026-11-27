@@ -53,8 +53,14 @@ def entry_problem(entry: LogEntry, prompt_digests: set[str],
                   affirmations: Sequence[str], core: Any = None) -> str | None:
     """Why an approval or revocation entry fails its re-check, or None (spec 5.6)."""
     payload: Mapping[str, Any] = entry.payload
+    stored = entry.stored_payload if entry.stored_payload is not None else payload
+    if entry.stored_payload is not None:
+        from iaso.legacy_settings import read_old_payload
+
+        if payload != read_old_payload(stored):
+            return f"{entry.kind} entry does not match its stored payload (modified)"
     if entry.digest != entry_digest({"v": 1, "kind": entry.kind, "at": entry.at,
-                                     "marker": entry.marker, "payload": dict(payload),
+                                     "marker": entry.marker, "payload": dict(stored),
                                      "prev": entry.prev}):
         return f"{entry.kind} entry does not match its digest (modified)"
     by = payload.get("by")

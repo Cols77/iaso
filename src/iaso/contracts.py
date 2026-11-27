@@ -116,6 +116,7 @@ class LogEntry:
     offset: int = -1                      # byte offset of a legacy line; -1 for an entry file
     name: str = ""                        # "<kind>/<stamp>-<suffix>.json", or
     #                                       "events.jsonl:<line>" for a legacy line (SP6 6.3)
+    stored_payload: Mapping[str, Any] | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True)

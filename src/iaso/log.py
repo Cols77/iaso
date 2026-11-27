@@ -707,10 +707,12 @@ def _to_entry(stream: LogStream, raw: Mapping[str, Any], offset: int, name: str)
     if get("kind") == "test-run" and "slim" in (get("payload") or ()):
         raw = {**raw, "payload": expand_test_run(raw["payload"])}
         get = raw.get
+    stored = get("payload") or {}
+    payload = read_old_payload(stored)
     entry = object.__new__(LogEntry)
     entry.__dict__.update(stream=stream, kind=str(get("kind", "")), at=str(get("at", "")),
                           marker=str(get("marker", "none")),
-                          payload=read_old_payload(get("payload") or {}),
+                          payload=payload, stored_payload=stored if payload is not stored else None,
                           prev=get("prev"), digest=str(get("digest", "")), offset=offset,
                           name=name)
     return entry
