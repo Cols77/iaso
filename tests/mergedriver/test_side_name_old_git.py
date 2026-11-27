@@ -9,7 +9,7 @@ import pytest
 
 from iaso.mergedriver.driver import labels_of
 
-pytestmark = pytest.mark.sr("SR-257")
+pytestmark = pytest.mark.sr("SR-256")
 
 
 def test_the_incoming_side_is_named_by_its_branch_without_labels(
