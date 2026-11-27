@@ -30,4 +30,9 @@ def test_bundle_fresh_holds_on_a_bare_checkout(tmp_path: Path) -> None:
         [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-n", "0", "-q", "-x",
          "tests/plugin/test_bundle_fresh.py::test_bundle_fresh"],
         cwd=checkout, env=env, capture_output=True, text=True, encoding="utf-8", timeout=600)
+    if result.returncode:   # kept for the run record, which drops the failure text
+        (REPO / ".iaso" / "cache" / "bundle-fresh-failure.txt").write_text(
+            f"exit {result.returncode}\n{result.stdout[-6000:]}\n{result.stderr[-3000:]}\n"
+            + "\n".join(f"{k}={v}" for k, v in sorted(env.items())
+                        if k.startswith(("IASO_", "PYTEST_", "GIT_", "CLAUDE"))), encoding="utf-8")
     assert result.returncode == 0, result.stdout[-3000:] + result.stderr[-1000:]
