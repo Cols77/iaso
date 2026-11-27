@@ -540,42 +540,14 @@ def _loop_reason(root: Path, tree: Path, branch: str) -> str:
 
 
 def carry_local_entries(root: Path, tree: Path) -> list[str]:
-    """DEC-116 (report-48c5faa0): before a worktree is removed, its log entries that exist
-    nowhere else are copied into the main checkout's log, where the other checkouts read them:
-    the owner's-words kinds (``log.OWNER_WORDS_KINDS``) and the live telemetry files. Returns
-    the ``kind/file`` names copied. A file git tracks in the worktree (its branch keeps it) or
-    that the main checkout already has byte for byte is left alone; nothing is staged. An entry
-    that cannot be copied, or whose name the main checkout holds with other content, raises
-    ``OSError``: the caller keeps the worktree."""
+    """DEC-116 (report-48c5faa0): before a worktree is removed, the log code copies its local
+    entries into the main checkout's log (``log.carry_local_entries``). ``OSError`` or a git
+    failure means the caller keeps the worktree."""
     from iaso import log
 
     main = Path(_git(root, "worktree", "list", "--porcelain"
-                     ).splitlines()[0][len("worktree "):]).resolve()
-    tree = Path(tree).resolve()
-    source, target = state_dir(tree) / "log", state_dir(main) / "log"
-    if tree == main or not source.is_dir() or source.resolve() == target.resolve():
-        return []
-    tracked = log.tracked_names(tree)
-    carried: list[str] = []
-    for kind in sorted(log.OWNER_WORDS_KINDS | log.TELEMETRY_KINDS):
-        try:
-            names = sorted(os.listdir(source / kind))
-        except OSError:
-            continue                      # the worktree logged none of this kind
-        for name in names:
-            rel = f"{kind}/{name}"
-            if not name.endswith(".json") or rel in tracked:
-                continue
-            if (target / kind / name).exists():
-                if (target / kind / name).read_bytes() != (source / kind / name).read_bytes():
-                    raise OSError(f"log entry {rel} differs in the main checkout")
-                continue
-            (target / kind).mkdir(parents=True, exist_ok=True)
-            part = target / kind / (name + ".part")   # no reader takes a half-written entry
-            shutil.copyfile(source / kind / name, part)
-            os.replace(part, target / kind / name)
-            carried.append(rel)
-    return carried
+                     ).splitlines()[0][len("worktree "):])
+    return log.carry_local_entries(main, tree)
 
 
 def finished_worktrees(root: Path, before: str, head: str) -> tuple[list[str], list[str]]:
