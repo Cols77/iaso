@@ -539,6 +539,45 @@ def _loop_reason(root: Path, tree: Path, branch: str) -> str:
     return "an open intent loop names it" if named else ""
 
 
+def carry_local_entries(root: Path, tree: Path) -> list[str]:
+    """DEC-116 (report-48c5faa0): before a worktree is removed, its log entries that exist
+    nowhere else are copied into the main checkout's log, where the other checkouts read them:
+    the owner's-words kinds (``log.OWNER_WORDS_KINDS``) and the live telemetry files. Returns
+    the ``kind/file`` names copied. A file git tracks in the worktree (its branch keeps it) or
+    that the main checkout already has byte for byte is left alone; nothing is staged. An entry
+    that cannot be copied, or whose name the main checkout holds with other content, raises
+    ``OSError``: the caller keeps the worktree."""
+    from iaso import log
+
+    main = Path(_git(root, "worktree", "list", "--porcelain"
+                     ).splitlines()[0][len("worktree "):]).resolve()
+    tree = Path(tree).resolve()
+    source, target = state_dir(tree) / "log", state_dir(main) / "log"
+    if tree == main or not source.is_dir() or source.resolve() == target.resolve():
+        return []
+    tracked = log.tracked_names(tree)
+    carried: list[str] = []
+    for kind in sorted(log.OWNER_WORDS_KINDS | log.TELEMETRY_KINDS):
+        try:
+            names = sorted(os.listdir(source / kind))
+        except OSError:
+            continue                      # the worktree logged none of this kind
+        for name in names:
+            rel = f"{kind}/{name}"
+            if not name.endswith(".json") or rel in tracked:
+                continue
+            if (target / kind / name).exists():
+                if (target / kind / name).read_bytes() != (source / kind / name).read_bytes():
+                    raise OSError(f"log entry {rel} differs in the main checkout")
+                continue
+            (target / kind).mkdir(parents=True, exist_ok=True)
+            part = target / kind / (name + ".part")   # no reader takes a half-written entry
+            shutil.copyfile(source / kind / name, part)
+            os.replace(part, target / kind / name)
+            carried.append(rel)
+    return carried
+
+
 def finished_worktrees(root: Path, before: str, head: str) -> tuple[list[str], list[str]]:
     """``(removed, kept)`` worktree names: every other worktree whose branch has a commit of its
     own and is merged into ``head`` (this landing's or an earlier one's) is removed with its
@@ -572,6 +611,7 @@ def finished_worktrees(root: Path, before: str, head: str) -> tuple[list[str], l
                                      ).splitlines() if not log.untracked_own(tree, x)]
             reason = "uncommitted changes" if dirty else _loop_reason(root, tree, branch)
             if not reason:
+                carry_local_entries(root, tree)   # DEC-116: the owner's words stay on the machine
                 _git(root, "worktree", "remove", "--force", str(tree))   # the branch stays
                 removed.append(tree.name)
                 continue
@@ -673,11 +713,12 @@ def remove_idle(root: Path) -> tuple[list[tuple[str, int]], list[str]]:
     removed: list[tuple[str, int]] = []
     for tree, _branch, mb in idle:
         try:
+            carry_local_entries(root, tree)
             _git(root, "worktree", "remove", "--force", str(tree))
             removed.append((tree.name, mb))
-        except subprocess.CalledProcessError as exc:
-            kept.append(f"debug work copy {tree.name} is idle but kept: "
-                        f"{(exc.stderr or str(exc)).strip().splitlines()[-1][:120]}")
+        except (OSError, subprocess.CalledProcessError) as exc:
+            why = ((getattr(exc, "stderr", "") or str(exc)).strip().splitlines() or ["?"])[-1]
+            kept.append(f"debug work copy {tree.name} is idle but kept: {why[:120]}")
     return removed, kept
 
 
