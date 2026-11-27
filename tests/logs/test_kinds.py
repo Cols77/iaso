@@ -10,7 +10,6 @@ from unittest.mock import patch
 
 from iaso import log
 from iaso.api import open_core
-from iaso.paths import IasoPaths
 
 from .gitrepo import commit_all, make_repo, run_git
 
