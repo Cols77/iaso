@@ -263,8 +263,11 @@ def run(command: str, argv: list[str]) -> int:
     if handler is None:
         print(f"iaso: '{command}' is not available in this build", file=sys.stderr)
         return EXIT_USAGE
+    from iaso import log
+
     try:
-        return handler(command, argv)
+        with log.live_only(command in log.LIVE_COMMANDS):  # SR-376: no archive segment
+            return handler(command, argv)
     except SystemExit as exc:  # argparse usage errors and --help
         code = exc.code
         return code if isinstance(code, int) else EXIT_USAGE

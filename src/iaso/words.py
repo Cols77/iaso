@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
-from iaso.log import OWNER_TEXT_FIELDS
+from iaso.log import OWNER_TEXT_FIELDS, OWNER_TEXT_RECORD_FIELDS
 
 
 def events_of(core: Any, kinds: Collection[str]) -> Sequence[Any]:
@@ -41,6 +41,29 @@ def joined(core: Any, entry: Any, said: Mapping[str, Any] | None = None) -> dict
         if field not in payload and digest in said:
             payload[field] = said[str(digest)]
     return payload
+
+
+def joined_records(core: Any, entry: Any, said: Mapping[str, Any] | None = None
+                   ) -> list[Any]:
+    """``entry``'s ``records`` items with the text split out of them (a rejection's premise)
+    put back from ``said`` where this machine holds it; an item whose words are elsewhere
+    keeps its digest only (report-0078885f)."""
+    items = list(entry.payload.get("records") or ())
+    fields = OWNER_TEXT_RECORD_FIELDS.get(entry.kind, ())
+    if not any(isinstance(i, Mapping) and f"{f}_digest" in i and f not in i
+               for i in items for f in fields):
+        return items
+    said = held(core) if said is None else said
+    out: list[Any] = []
+    for item in items:
+        if isinstance(item, Mapping):
+            item = dict(item)
+            for field in fields:
+                digest = item.get(f"{field}_digest")
+                if field not in item and digest in said:
+                    item[field] = said[str(digest)]
+        out.append(item)
+    return out
 
 
 def unavailable(core: Any, entry: Any) -> bool:

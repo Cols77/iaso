@@ -84,6 +84,24 @@ def test_ex1_another_sessions_open_loop_is_left_to_its_own_gate(
     assert backlog.queue_waiting(core, SESSION).records == len(ids["beta"])
 
 
+@pytest.mark.sr("SR-301")
+def test_an_ended_sessions_open_loop_no_longer_holds_its_records_back(
+        repo: Path, write_record, engine_standins) -> None:
+    """report-71ed05ef: session s2 opened a loop on INT-001 and ended without finishing or
+    handing it over: no gate of it will run again, so the backlog judges its records."""
+    from iaso.hosts.claude_code.session_end import MARKER
+    from iaso.understand import backlog, cmd_intent, files
+
+    ids = bulk(repo, write_record, {"alpha": 2, "beta": 2})
+    path = cmd_intent.open_loop(repo, "s2", "sha256:" + "c" * 64)
+    files.write_json_atomic(path, {**files.read_json(path), "intent": "INT-001"})
+    files.write_json_atomic(path.parent.parent / MARKER, {"ended": "2026-11-21T00:00:00Z"})
+    core = open_core(repo)
+    everything = set(ids["alpha"]) | set(ids["beta"])
+    assert set(backlog.waiting(core, SESSION)) == everything
+    assert backlog.queue_waiting(core, SESSION).records == len(everything)
+
+
 def test_ex1_the_session_start_queue_marks_no_pass_so_turn_ends_stay_fast(
         repo: Path, write_record, engine_standins, monkeypatch: pytest.MonkeyPatch) -> None:
     """SR-298 EX-1: the spawned process queues only; no pass is marked, so no turn end runs
