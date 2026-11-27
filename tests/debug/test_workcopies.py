@@ -5,6 +5,7 @@ disk is nearly full (SR-402). Git is real; the free space is stubbed."""
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -118,7 +119,8 @@ def test_sr401_ex5_prune_removes_every_idle_copy_and_says_how_many(
     trees = [copy(main, c) for c in ("case-a", "case-b", "case-c")]
     assert cli.main(["debug", "prune", "--root", str(main)]) == 0
     assert not any(t.exists() for t in trees)
-    assert "removed 3 idle work copies" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "removed 3 idle work copies" in out and re.search(r"\(\d+ MB freed\)", out)
 
 
 @pytest.mark.sr("SR-401")

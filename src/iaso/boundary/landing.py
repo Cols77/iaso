@@ -563,7 +563,8 @@ def _loop_reason(root: Path, tree: Path, branch: str) -> str:
 # report (iaso-ple, 2026-11-27): a status listing leaves out ignored files, so a worktree whose
 # only work was ignored output (a runs/ folder of trial evidence) was removed with it
 REGENERATED = frozenset({"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", ".venv",
-                         "venv", "node_modules", "build", "dist"})   # caches and build output
+                         "venv", "node_modules"})                       # caches, at any depth
+BUILD_OUTPUT = frozenset({"build", "dist"})   # only as top-level folders: docs/build may be work
 
 
 def ignored_work(tree: Path) -> list[str]:
@@ -573,7 +574,7 @@ def ignored_work(tree: Path) -> list[str]:
 
     own = state_dir(tree).name
     out = _git(tree, "ls-files", "-o", "-i", "--exclude-standard", "--directory", "-z")
-    return [p for p in out.split(chr(0)) if p and p.split("/")[0] != own
+    return [p for p in out.split(chr(0)) if p and p.split("/")[0] not in BUILD_OUTPUT | {own}
             and not REGENERATED & set(p.rstrip("/").split("/"))]
 
 
