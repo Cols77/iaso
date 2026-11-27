@@ -156,6 +156,11 @@ def _branch_name(root: Path, label: str) -> str:
 def _theirs_name(root: Path, label: str) -> str:
     if label and not re.fullmatch(r"[0-9a-f]{7,40}(?: .*)?", label):
         return label
+    # report-a6fd219a: a git older than 2.44 passes no label, and MERGE_HEAD is not written yet
+    # while the driver runs; git merge names the incoming side in GITHEAD_<sha>
+    named = {v for k, v in os.environ.items() if k.startswith("GITHEAD_") and v}
+    if len(named) == 1 and not re.fullmatch(r"[0-9a-f]{7,40}", name := named.pop()):
+        return name
     for head in SIDE_HEADS:
         sha = _git(root, "rev-parse", "-q", "--verify", head)
         if sha:
