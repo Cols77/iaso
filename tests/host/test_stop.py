@@ -272,6 +272,18 @@ def test_git_status_changes_count_without_touched(project: Path, hook_input) -> 
     assert verify.select_calls == [("src/calc.py",)]
 
 
+def test_another_sessions_staged_merge_is_not_this_turn(project: Path, hook_input) -> None:
+    """report-33b8b875: a trial merge staged in the shared checkout by another session is
+    not this session's work; only unstaged/untracked paths fall back to git status."""
+    import subprocess
+    start_turn(project)
+    (project / "src" / "calc.py").write_text("def add(a, b):\n    return b + a\n", "utf-8")
+    subprocess.run(["git", "add", "src/calc.py"], cwd=project, check=True)
+    verify = FakeVerify(nodes=(NODE,), evidence_map=fresh(NODE))
+    run_stop(project, hook_input, verify=verify)
+    assert verify.select_calls == []
+
+
 def test_verify_unavailable_degrades(project: Path, hook_input) -> None:
     start_turn(project)
     edit(project, "src/calc.py", "def add(a, b):\n    return b + a\n")

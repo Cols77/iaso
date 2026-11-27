@@ -84,9 +84,8 @@ def logged_prompt(core: Any, digest: str) -> Mapping[str, Any] | None:
     return found
 
 
-def stated_records(core: Any, prompt_at: str = "") -> dict[str, tuple[str, bool]]:
-    """``{id: (hash, shown)}`` of the reply before the prompt (``stated.json``); empty when
-    that file was written after the prompt (then it is not the reply the owner answered)."""
+def _stated_file(core: Any, prompt_at: str = "") -> Mapping[str, Any]:
+    """``stated.json`` of the reply before the prompt; empty when there is none."""
     try:
         data = json.loads(core.paths.stated.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -94,10 +93,14 @@ def stated_records(core: Any, prompt_at: str = "") -> dict[str, tuple[str, bool]
     if not isinstance(data, Mapping):
         return {}
     stated_at = str(data.get("at") or "")
-    if stated_at and prompt_at and stated_at > prompt_at:
-        return {}
+    return {} if stated_at and prompt_at and stated_at > prompt_at else data
+
+
+def stated_records(core: Any, prompt_at: str = "") -> dict[str, tuple[str, bool]]:
+    """``{id: (hash, shown)}`` of the reply before the prompt (``stated.json``); empty when
+    that file was written after the prompt (then it is not the reply the owner answered)."""
     out: dict[str, tuple[str, bool]] = {}
-    for item in data.get("records") or []:
+    for item in _stated_file(core, prompt_at).get("records") or []:
         if isinstance(item, Mapping) and isinstance(item.get("id"), str):
             out[item["id"]] = (str(item.get("hash") or ""), item.get("shown") is not False)
     return out
@@ -147,6 +150,48 @@ def shown_items(core: Any, prompt_at: str = "") -> list[dict[str, Any]]:
             if shown and rid in index and index[rid].hash == stated_hash]
 
 
+def keep_reply(core: Any, transcript: Any, message: str) -> None:
+    """SR-214: keep the agent's last message with the stated set of that reply, when the owner
+    saw it. The prompt hook does this, as the host has written the reply to its transcript by
+    then. Once per stated set: each stop writes a new one, for the reply it ended."""
+    from iaso.understand import clarify
+
+    stated = _stated_file(core)
+    if not stated.get("reply_seen") or stated.get("reply") or not stated.get("records"):
+        return
+    talk = clarify.conversation(transcript, message)
+    if talk and talk.get("last_reply"):
+        files.write_json_atomic(core.paths.stated, {**stated, "reply": talk["last_reply"]})
+
+
+def reply_part(core: Any, prompt_at: str = "") -> dict[str, Any]:
+    """SR-214: the inputs for reading the agent's last message: ``reply``, and as ``stated``
+    the records of that reply still at their version, no panel having shown them. They count
+    as shown only when the reader says the reply talked about them (``_with_talked_about``).
+    Empty when the reply was not seen or is not kept: those records get no reading."""
+    data = _stated_file(core, prompt_at)
+    reply = str(data.get("reply") or "") if data.get("reply_seen") else ""
+    if not reply:
+        return {}
+    index = core.index()
+    stated = [{"id": i["id"], "hash": index[i["id"]].hash, "text": record_text(index[i["id"]])}
+              for i in data.get("records") or ()
+              if isinstance(i, Mapping) and i.get("shown") is False and i.get("id") in index
+              and index[i["id"]].hash == i.get("hash")]
+    return {"reply": reply, "stated": stated} if stated else {}
+
+
+def _with_talked_about(inputs: Mapping[str, Any], answer: Any, index: Mapping[str, Any]
+                       ) -> Mapping[str, Any]:
+    """``inputs`` with the stated records the reader says the last reply talked about moved to
+    ``shown``, so the exact checks of ``apply`` hold for them as for any shown record (EX-7)."""
+    talked = answer.get("talked_about") if isinstance(answer, Mapping) else None
+    names = {normalize_id(n, index) for n in talked or () if isinstance(n, str)}
+    moved = [i for i in inputs.get("stated") or ()
+             if isinstance(i, Mapping) and str(i.get("id")) in names]
+    return {**inputs, "shown": [*(inputs.get("shown") or ()), *moved]} if moved else inputs
+
+
 # --------------------------------------------------------------------------- the kind
 
 
@@ -167,10 +212,11 @@ def build(core: Any, session: str, **context: Any) -> Job | None:
     shown = shown_items(core, str(logged.get("at") or ""))
     questions = [*conflict_items.items(core, str(logged.get("at") or "")),
                  *judge_items(core, session)]
-    if not shown and not questions:
+    from_reply = reply_part(core, str(logged.get("at") or ""))
+    if not shown and not questions and not from_reply:
         return None
     inputs = {"message": {"digest": logged["digest"], "text": logged["text"]},
-              "shown": shown, "questions": questions}
+              "shown": shown, "questions": questions, **from_reply}
     return files.make_job("read", session, SCHEMA_ID, inputs, created=_utc_now())
 
 
@@ -194,10 +240,20 @@ def recompute(core: Any, job: Job) -> Mapping[str, Any] | None:
                  for i in job.inputs.get("shown") or ()
                  if isinstance(i, Mapping) and str(i.get("id")) in index
                  and index[str(i.get("id"))].hash == i.get("hash")]
+    from_reply = reply_part(core, str(logged.get("at") or ""))
+    if not from_reply and job.inputs.get("reply"):
+        index = core.index()
+        stated = [{"id": str(i.get("id")), "hash": str(i.get("hash")),
+                   "text": record_text(index[str(i.get("id"))])}
+                  for i in job.inputs.get("stated") or ()
+                  if isinstance(i, Mapping) and str(i.get("id")) in index
+                  and index[str(i.get("id"))].hash == i.get("hash")]
+        from_reply = {"reply": str(job.inputs["reply"]), "stated": stated} if stated else {}
     return {"message": {"digest": logged["digest"], "text": logged["text"]},
             "shown": shown,
             "questions": [*conflict_items.items(core, str(logged.get("at") or "")),
-                          *judge_items(core, job.session)]}
+                          *judge_items(core, job.session)],
+            **from_reply}
 
 
 def describe(job: Job) -> str:
@@ -216,6 +272,9 @@ def on_prompt(ctx: Any, core: Any, entry: Any) -> str | None:
         if parsed.command in ("auto-approve", "evaluator"):
             typed.switch_now(core, parsed, str(entry.get("digest") or ""), session)
         return None                       # auto-approve, undo, go, settle: no reading
+    data = getattr(ctx, "data", None)
+    keep_reply(core, data.get("transcript_path") if isinstance(data, Mapping) else None,
+               str(entry.get("text") or ""))
     job = build(core, session, message=entry)
     if job is None:
         return None
@@ -293,6 +352,7 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
                                           "nothing was confirmed",))
     work = answer_mod.Answering(core, job.session, job=job, digest=digest,
                                 message=str(logged["text"]))
+    inputs = _with_talked_about(inputs, answer, work.index)
     if digest not in {e.payload.get("digest") for e in core.events() if e.kind == "prompt"}:
         work.entries.append({"kind": "prompt", "payload": {
             "digest": digest, "session": logged.get("session"), "at": logged.get("at")}})

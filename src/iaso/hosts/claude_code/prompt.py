@@ -78,7 +78,8 @@ def _append_jsonl(path: Path, item: Mapping[str, Any]) -> None:
 # structural and exact: these tags (an unclosed one runs to the end) and this marker line.
 _ENVELOPE = re.compile(
     r"<(task-notification|system-reminder)>.*?(?:</\1>|\Z)"
-    r"|^[ \t]*\[SYSTEM NOTIFICATION - NOT USER INPUT\].*\Z",
+    r"|^[ \t]*\[SYSTEM NOTIFICATION - NOT USER INPUT\].*\Z"
+    r"|^[ \t]*usage limit has reset, continue[ \t]*$",
     re.DOTALL | re.MULTILINE)
 
 
@@ -237,6 +238,17 @@ def escalation_hint(core: Any, index: Mapping[str, Any], strong: Sequence[str],
             "the owner decides.")
 
 
+def _judge_model_reachable(core: Any) -> bool:
+    """Whether the judge model can answer (it approves records with no ``judgment.backend``,
+    so the hook must not say there is no judge then). Never raises: a hook calls it."""
+    try:
+        from iaso.understand.verdict import model_gap
+
+        return not model_gap(core, str(core.config.understand.judge_model))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def intent_lines(ctx: HookContext, core: Any, index: Mapping[str, Any],
                  statuses: Mapping[str, Any], ids: Sequence[str], text: str, digest: str,
                  backend: Any, injected: Sequence[str] | None = None,
@@ -267,8 +279,10 @@ def intent_lines(ctx: HookContext, core: Any, index: Mapping[str, Any],
         if isinstance(exc, JudgmentUnavailable):
             # INT-029: the cause in one line, once per session (the Line is deduplicated by
             # its subject and state); no rule-based judge answers in its place
-            out.append(Line(f"iaso: judging unavailable: {exc}", subject="judging-unavailable",
-                            state=str(exc)))
+            said = (f"iaso: intent check not run: {exc.cause}; the judge model still judges "
+                    "records" if exc.code == "not-configured" and _judge_model_reachable(core)
+                    else f"iaso: judging unavailable: {exc}")
+            out.append(Line(said, subject="judging-unavailable", state=str(exc)))
         else:
             out.append(Line("iaso: intent check unavailable"))
     if judgments is None:

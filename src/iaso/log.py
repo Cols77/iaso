@@ -60,6 +60,7 @@ SHARED_KINDS = frozenset({
     "judgment", "test-run",
     "revocation", "escalation-declined", "renumber", "import", "claims-ingest",
     "conflict-resolution", "waiver",
+    "merge-override",     # the owner's bypass of a held merge is never silent (premerge)
     "rejection",          # DEC-598: the owner's "no", with only the digests of their words
     "proof-confirmed",    # DEC-116: the owner's yes to a proof (the outcome, not their words)
     "proof-verified", "proof-not-verified", "proof-overruled",  # SR-397: outcomes only
@@ -103,6 +104,7 @@ LOCAL_KINDS = frozenset({
     "job-note", "triage", "merge-evidence", "repin", "relink", "unlink", "eval-run", "judge-setup",
     "intent-gate", "intent-done", "card-unsettled", "answer-unbound",
     "question-withdrawn", "answer-read",
+    "study-choice",     # the owner's press on a study idea; the studies stay on the machine too
     # DEC-605, DEC-607: machine-local; a debug case's review, a mod's and the browser's hello
     "selfdebug-review", "mod-hello", "browser-hello",
     OLD_SETUP_KIND,   # old setup entries still on disk stay ignored by git
@@ -227,6 +229,23 @@ def _sort_name(name: str) -> tuple[str, str]:
 # --------------------------------------------------------------------------- lock
 
 
+def _holder_dead(path: Path) -> bool:
+    """The lock file names a pid that no longer runs (a crashed or killed hook)."""
+    try:
+        pid = int(path.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return False
+    if pid <= 0 or pid == os.getpid() or os.name == "nt":
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
 class _Lock:
     """The per-worktree log lock (``.iaso/cache/log.lock``); nothing spans worktrees."""
 
@@ -244,7 +263,8 @@ class _Lock:
                 return self
             except FileExistsError:
                 try:
-                    if time.time() - self.path.stat().st_mtime > LOCK_STALE_S:
+                    if (time.time() - self.path.stat().st_mtime > LOCK_STALE_S
+                            or _holder_dead(self.path)):
                         os.remove(self.path)
                         continue
                 except OSError:
@@ -1535,6 +1555,40 @@ def migrate(paths: IasoPaths, *, dry_run: bool) -> MigrationReport:
     return MigrationReport(lines=lines, written=tuple(written), skipped=skipped,
                            refused=tuple(refused), truncated=tuple(truncated),
                            remaining=remaining, dry_run=dry_run)
+
+
+def carry_local_entries(main: Path, tree: Path) -> list[str]:
+    """DEC-116 (report-48c5faa0): before the worktree ``tree`` is removed, its log entries that
+    exist nowhere else are copied into the main checkout's log, where the other checkouts read
+    them: the owner's-words kinds and the live telemetry files. Returns the ``kind/file`` names
+    copied. A file git tracks in the worktree (its branch keeps it) or that the main checkout
+    already has byte for byte is left alone; nothing is staged. An entry that cannot be copied,
+    or whose name the main checkout holds with other content, raises ``OSError``."""
+    main = Path(main).resolve()
+    tree = Path(tree).resolve()
+    source, target = state_dir(tree) / "log", state_dir(main) / "log"
+    if tree == main or not source.is_dir() or source.resolve() == target.resolve():
+        return []
+    tracked = tracked_names(tree)
+    carried: list[str] = []
+    for kind in sorted(OWNER_WORDS_KINDS | TELEMETRY_KINDS):
+        try:
+            names = sorted(os.listdir(source / kind))
+        except OSError:
+            continue                      # the worktree logged none of this kind
+        for name in names:
+            rel = f"{kind}/{name}"
+            if not name.endswith(".json") or rel in tracked:
+                continue
+            data = (source / kind / name).read_bytes()
+            try:
+                _write_new(IasoPaths(main), target / kind, data, [name])   # SR-232: no replace
+            except FileExistsError:
+                if (target / kind / name).read_bytes() != data:
+                    raise OSError(f"log entry {rel} differs in the main checkout") from None
+                continue
+            carried.append(rel)
+    return carried
 
 
 def tracked_names(root: Path) -> set[str]:

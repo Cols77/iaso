@@ -191,7 +191,11 @@ FF_HOLD_REMOVED = "iaso: merges into {branch} may fast-forward again"
 # -- the plugin (SP7 4, SR-082 to SR-084)
 INIT_DONE = ("iaso now follows this repository. It will show what you asked for, keep the work "
              "tied to it and check merges and pushes.")
-COMMIT_MSG_INSTALLED = ("iaso: each commit is checked for the requirement it says it serves")
+INIT_RESTART = ("iaso: restart the session once so the new hooks take effect; /iaso intent "
+                "works after that")
+INIT_JEV_UNSET = ("iaso: the judge (JEV) is not configured yet; say \"set up JEV\" to choose the "
+                  "backend and where its key lives")
+COMMIT_MSG_INSTALLED =("iaso: each commit is checked for the requirement it says it serves")
 FOREIGN_COMMIT_MSG_HOOK = ("iaso: your own commit-msg hook was kept; say \"call iaso from my "
                            "commit-msg hook\" to add the check of the requirement each commit "
                            "serves")

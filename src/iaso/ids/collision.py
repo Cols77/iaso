@@ -228,6 +228,12 @@ def kept_one(core: Any, base: str | None, reported: set[str]) -> list[Collision]
         both = sorted((_added(root, start, ours) & _added(root, start, theirs)) - seen)
         if not both:
             continue
+        # a record file the fork held in another folder was moved by both sides (the rename
+        # to IASO), not added twice: its reworded copy is one record, merged
+        held = {n.rsplit("/", 1)[-1] for n in git(
+            root, "ls-tree", "-r", "--name-only", "-z", start).stdout.decode(
+                "utf-8", "replace").split("\0")}
+        both = [p for p in both if p.rsplit("/", 1)[-1] not in held]
         texts = blobs(root, [f"{side}:{p}" for p in both for side in (ours, theirs)])
         for n, path in enumerate(both):
             kept, incoming = texts[2 * n], texts[2 * n + 1]

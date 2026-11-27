@@ -38,6 +38,7 @@ plugin/.claude-plugin/types/
 .iaso/log/read-entry/
 .iaso/log/relink/
 .iaso/log/repin/
+.iaso/log/study-choice/
 .iaso/log/triage/
 .iaso/log/trial/
 .iaso/log/unlink/

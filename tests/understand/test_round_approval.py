@@ -379,3 +379,28 @@ def test_an_answer_to_the_agents_own_question_reaches_the_judge_of_the_same_sess
     core = open_core(world)
     record = core.index()["SR-001"]
     assert [e.digest for e in premise.answer_entries(core, record)] == [digest]
+
+
+@pytest.mark.sr("SR-450")
+def test_a_decisions_own_answers_are_found_in_the_one_scan_of_the_log() -> None:
+    """SR-450 EX-3: a decision is judged with the answer it was written from, and finding it
+    reads the event log once for the job, not once more for each decision."""
+    from types import SimpleNamespace as NS
+
+    from iaso.understand import premise
+
+    class Counted(list):
+        scans = 0
+
+        def __iter__(self):  # type: ignore[no-untyped-def]
+            Counted.scans += 1
+            return super().__iter__()
+
+    events = Counted([NS(kind="question-answer", digest=f"sha256:{n}", payload={
+        "question": f"Question {n}?", "answer": "Yes", "via": "question-tool"}) for n in range(3)])
+    core = NS(events=lambda: events)
+    for n in range(3):
+        fields = {"question": f"question  {n}?", "chosen": "Yes (kept)"}
+        decision = NS(kind="decision", fields=fields)
+        assert [e.digest for e in premise.decided_by(core, decision)] == [f"sha256:{n}"]
+    assert Counted.scans == 1

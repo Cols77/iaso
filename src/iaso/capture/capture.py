@@ -137,7 +137,9 @@ class _Plan:
             for path in paths:
                 if core.hash_target(Target(path=path)) is None:
                     raise CaptureError(f"requirements[{n}]: implemented_by {path} does not "
-                                       "exist (link it once the file exists)")
+                                       "exist yet: capture without implemented_by, then link "
+                                       "it once the file exists (iaso link SR-### "
+                                       "implemented_by <path>)")
             fields: dict[str, Any] = {"title": title,
                                       "statement": " ".join(str(item.get("statement")
                                                                 or title).split())}
