@@ -137,3 +137,18 @@ def test_the_tidy_sweeps_old_proof_cov_and_pytest_numbered_folders(
         os.utime(d, (two_days, two_days))
     assert sorted(landing.sweep_eval_scratch(repo)) == sorted(str(d) for d in old)
     assert fresh.exists() and not any(d.exists() for d in old)
+
+
+def test_without_proc_a_working_process_is_asked_of_lsof(tmp_path, monkeypatch):
+    """report-0ab44aff on macOS: the folder a process works in stays; no answer keeps it too."""
+    import subprocess
+    import sys
+    from types import SimpleNamespace
+
+    here = tmp_path.resolve()
+    monkeypatch.setattr(sys, "platform", "darwin")
+    said = f"p1\nfcwd\nn{here}/sub\n"
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: SimpleNamespace(stdout=said))
+    assert landing._in_use(here) and not landing._in_use(here / "other")
+    said = ""
+    assert landing._in_use(here)
