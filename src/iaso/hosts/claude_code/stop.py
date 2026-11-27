@@ -118,6 +118,10 @@ def _git_status(root: Path, timeout: float) -> list[str] | None:
         status, path = entry[:2], entry[3:]
         if "R" in status or "C" in status:
             skip_next = True  # the next entry is the original path
+        if status[0] not in " ?" and status[1] == " ":
+            # staged only: a merge or add made outside this session's edits (report-33b8b875);
+            # the session's own edits are named in touched.txt
+            continue
         out.append(path)
     return out
 
@@ -245,7 +249,8 @@ def write_stated(ctx: HookContext, turn: Mapping[str, Any], index: Mapping[str, 
                  conflicts: Sequence[Mapping[str, Any]] = ()) -> None:
     """The stated set of this reply: what a bare affirmation of the owner may confirm.
 
-    The one writer of ``stated.json``, so it holds the guarantee "``shown`` only when the
+    The one writer of ``stated.json`` (the prompt hook only adds the reply: ``read.keep_reply``,
+    where ``reply_seen`` allows it), so it holds the guarantee "``shown`` only when the
     owner sees the card" for every host: a drawn card reaches the owner only while iaso's
     panel is active (``present.json``), otherwise the agent's channel alone (SR-295)
     (``ctx.extra["display"]``, set by
@@ -265,6 +270,8 @@ def write_stated(ctx: HookContext, turn: Mapping[str, Any], index: Mapping[str, 
         "at": utc_now(), "session": ctx.session_id,
         "reply_after_prompt": turn.get("prompt_digest"),
         "records": [{"id": i, "hash": index[i].hash, "shown": i in shown} for i in stated_ids]}
+    if seen and stated_ids:  # SR-214: the owner saw this reply; the reader decides what it said
+        data["reply_seen"] = True
     if seen and conflicts:  # sp6 8.4: the conflict cards this reply showed the owner
         data["conflicts"] = [dict(c) for c in conflicts]
     if seen and early:  # R17: the early conflict cards this reply showed the owner

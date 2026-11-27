@@ -96,3 +96,20 @@ def test_env_key_follows_the_test_interpreter_not_iasos(tmp_path: Path, monkeypa
     assert len(keys) == 1
     assert envid.env_parts(tmp_path, str(exe))["home"] == "C:/py"
     assert envid.env_parts(tmp_path, str(exe))["python"] == "CPython 3.12.1"
+
+
+@pytest.mark.sr("SR-255")
+def test_interpreter_falls_back_to_main_checkouts_venv_in_a_worktree(tmp_path: Path) -> None:
+    import subprocess
+
+    from iaso.verify.envid import test_interpreter as pick
+
+    main, wt = tmp_path / "main", tmp_path / "wt"
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*git, "init", "-q", str(main)], check=True)
+    subprocess.run([*git, "-C", str(main), "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+    subprocess.run([*git, "-C", str(main), "worktree", "add", "-q", str(wt)], check=True)
+    py = main / ".venv" / "bin" / "python"
+    py.parent.mkdir(parents=True)
+    py.write_text("")
+    assert pick(wt) == str(py)

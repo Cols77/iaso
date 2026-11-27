@@ -205,6 +205,9 @@ def test_hold_can_be_switched_off_for_one_commit(tmp_path: Path) -> None:
     _git(root, "merge", "--no-commit", "feat-x")
     done = _git(root, "-c", "iaso.mergeHold=false", "commit", "-m", "Merge feat-x")
     assert done.returncode == 0, done.stdout + done.stderr
+    from iaso.api import open_core
+
+    assert "merge-override" in [e.kind for e in open_core(root).events()]
 
 
 # --------------------------------------------------------------- rebase, cherry-pick, revert

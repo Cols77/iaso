@@ -296,7 +296,8 @@ def wait(core: Any, session: str | None = None, *, timeout: float | None = None,
         session = current_session(root)
     logged = latest_prompt(core, session)
     if logged is None:
-        return Outcome("ready", "", [READY])
+        # no owner message to check: the open judge questions are still handed over
+        return _with_asks(core, session or "default", Outcome("ready", "", [READY]))
     session = str(logged.get("session") or session or "default")
     digest = str(logged["digest"])
     from iaso.awareness import edit_conflict

@@ -192,3 +192,20 @@ def test_a_session_in_a_worktree_cannot_write_into_mains_checkout(repo: Path,
     assert not main_guard.refusal(wt, "Write", {"file_path": str(wt / "app.py")}, data)
     assert not main_guard.refusal(repo, "Write", {"file_path": str(wt / "app.py")},
                                   {"cwd": str(repo)})
+
+
+def test_iaso_write_command_asking_for_help_is_not_refused(main: Path) -> None:
+    assert not refused(bash(main, "uv run --no-sync iaso capture --help"))
+    assert not refused(bash(main, "iaso decide -h"))
+    assert refused(bash(main, "iaso capture --stdin"))
+
+
+def test_untracked_iaso_dir_leaves_records_open_in_mains_checkout(main: Path) -> None:
+    git(main, "rm", "-r", "-q", "--cached", "--ignore-unmatch", ".iaso")
+    git(main, "commit", "-q", "--allow-empty", "-m", "untrack")
+    assert bash(main, "iaso capture x") == {}
+    edit_call = {"file_path": str(main / ".iaso" / "n.md"), "content": "y\n"}
+    assert pretool.decide(main, "s1", "Write", edit_call, {"cwd": str(main)}) == {}
+    assert refused(bash(main, "echo x > src/app.py"))        # code edits stay refused
+    code_call = {"file_path": str(main / "src" / "app.py"), "content": "y\n"}
+    assert refused(pretool.decide(main, "s1", "Write", code_call, {"cwd": str(main)}))

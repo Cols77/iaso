@@ -77,7 +77,9 @@ def route(core: Any) -> str:
 
 def _git(cwd: Path, *args: str, check: bool = True) -> str:
     done = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True,
-                          encoding="utf-8", check=check)
+                          encoding="utf-8")
+    if check and done.returncode:
+        raise RuntimeError(f"git {args[0]} failed: {(done.stderr or done.stdout).strip()}")
     return done.stdout
 
 
@@ -336,6 +338,18 @@ def _runner(wt_core: Any) -> Runner:
     return run
 
 
+def _carried(root: Path, wt: Path) -> bool:
+    """DEC-116 (report-48c5faa0): the copy's local log entries of the owner's words and its
+    live telemetry are in the main checkout's log, so the copy may go; False keeps it."""
+    from iaso.boundary.landing import carry_local_entries
+
+    try:
+        carry_local_entries(root, wt)
+    except (OSError, subprocess.CalledProcessError):
+        return False
+    return True
+
+
 def _changed(wt: Path) -> list[str]:
     _git(wt, "add", "-A")
     return _git(wt, "diff", "--cached", "--name-only", "HEAD").split()
@@ -426,6 +440,8 @@ def drop_copy(root: Path, wt: Path, branch: str) -> bool:
     head = _git(wt, "rev-parse", "HEAD", check=False).strip()
     if not head or head != _git(root, "rev-parse", "--verify", "-q", branch,
                                 check=False).strip():
+        return False
+    if not _carried(root, wt):
         return False
     _git(root, "worktree", "remove", "--force", str(wt), check=False)
     from iaso.understand.recover import forget_sessions_under
@@ -534,9 +550,12 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                         debug._update(root, [case["id"]], stage="tests")
                         state, why = _verify(core, wt_core, wt, test, runner, judge, baseline,
                                              session, case)
+                    if not state:       # a refused commit fails the round with its cause
+                        _commit(wt, wt_core, case)
                 except Exception as exc:  # noqa: BLE001 - a round that crashes is a failed round
                     if is_infra(str(exc)) or getattr(exc, "errno", 0) == 28:
-                        if made and not _own_commits(root, branch) and not _changed(wt):
+                        if made and not _own_commits(root, branch) and not _changed(wt) \
+                                and _carried(root, wt):
                             _git(root, "worktree", "remove", "--force", str(wt), check=False)
                         return Outcome("waiting", branch, f"{exc}; not counted as a round, "
                                        "the case stays open and runs again when it is gone",
@@ -550,7 +569,6 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                     line = waiting_line(root, "self-debug", why) or ""
                     return Outcome("held", branch, why, line, tried)
                 if not state:
-                    _commit(wt, wt_core, case)
                     debug._update(root, [case["id"]], branch=branch)   # DEC-317: ready to land
                     debug.resolve(root, [case["id"]])
                     drop_copy(root, wt, branch)   # report-251bc353: the branch keeps it

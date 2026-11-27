@@ -144,7 +144,6 @@ def commit_hook_text(interpreter: str) -> str:
             'd=$(git rev-parse --absolute-git-dir 2>/dev/null) || exit 0\n'
             '[ -f "$d/MERGE_HEAD" ] || [ -f "$d/CHERRY_PICK_HEAD" ] || [ -f "$d/REVERT_HEAD" ] '
             '|| [ -d "$d/rebase-merge" ] || [ -d "$d/rebase-apply" ] || exit 0\n'
-            f'[ "$(git config --bool {HOLD_KEY})" = false ] && exit 0\n'
             "if env | grep -q '^GITHEAD_' && grep -qs '" + HOOK_MARKER + "' "
             f'"$(git rev-parse --git-path hooks/{HOOK})"; then exit 0; fi\n'
             + launcher.git_hook_line(interpreter, COMMIT_HOOK,
@@ -344,6 +343,7 @@ class PremergeReport:
     intent_conflicts: tuple[Mapping[str, Any], ...] = ()  # {ic, record, title, card}
     collisions: tuple[Mapping[str, Any], ...] = ()       # {id, line}
     unstaged: tuple[str, ...] = ()       # .iaso/ paths that differ from the index committed
+    outside: tuple[str, ...] = ()        # .iaso/ edits the merge does not touch: listed only
     unreadable: tuple[Mapping[str, Any], ...] = ()       # {path, line}
     settled: tuple[str, ...] = ()        # R17: conflicts the owner's earlier answer settled
     stale_links: tuple[str, ...] = ()    # SR-166: links the merge leaves stale
@@ -505,6 +505,11 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     else:
         changed = _git(root, "diff", "--cached", "--name-only", "-z", base) or ""
     paths = sorted({p for p in changed.split("\0") if p})
+    # edits in the checkout that are no part of the merge (pin edits of background jobs,
+    # another session's records) are listed, never a hold; only a path the merge changes
+    # and left unstaged holds
+    outside = tuple(p for p in unstaged if p not in paths)
+    unstaged = tuple(p for p in unstaged if p in paths)
     # (commit, message) pairs: an incoming commit's trailers are read through any renumber
     messages: list[tuple[str, str]] = []
     for sha, _ in heads:
@@ -574,8 +579,9 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
                             failing_tests=tuple(failing_tests), proofs=tuple(proofs),
                             verify_lines=tuple(verification_lines(verification)),
                             intent_conflicts=tuple(conflicts), collisions=tuple(collisions),
-                            unstaged=unstaged, unreadable=unreadable, settled=settled,
-                            stale_links=tuple(stale_links), untested_links=tuple(untested_links),
+                            unstaged=unstaged, outside=outside, unreadable=unreadable,
+                            settled=settled, stale_links=tuple(stale_links),
+                            untested_links=tuple(untested_links),
                             validate_errors=tuple(validate_errors),
                             contradictions=tuple(contradictions),
                             contradiction_notes=tuple(contradiction_notes),
@@ -722,7 +728,9 @@ def merged_messages(root: Path, base: str, *, own_too: bool = False,
     progress (``incoming_heads``). A commit made on the branch itself is no delivery
     (DEC-256: a proof holds a merge into the default branch, not a direct commit), unless
     ``own_too``: a branch previewing its landing into the default branch delivers them all
-    (report-683650f8)."""
+    (report-683650f8). ``only`` (the pre-push hook, report-ba903806): of ``base..HEAD``, just
+    these commits; the rest were brought by landings whose own check already asked for their
+    proofs."""
     root = Path(root)
     own = set() if own_too else set(
         (_git(root, "rev-list", "--first-parent", f"{base}..HEAD") or "").split())
@@ -982,6 +990,9 @@ def render(report: PremergeReport) -> list[str]:
         out.append(owner_text.PREMERGE_UNSTAGED_HEADER)
         out.extend(_capped([owner_text.PREMERGE_UNSTAGED.format(path=path, finish=finish)
                             for path in report.unstaged]))
+    if report.outside:
+        out.append("edits in the checkout that are not part of this merge (listed, not held):")
+        out.extend(_capped([f"  {path}" for path in report.outside]))
     if report.exit and report.operation == "fast-forward":
         out.append(owner_text.FF_UNDONE.format(merging=report.merging, into=report.into))
     elif report.exit:
@@ -1004,8 +1015,25 @@ def commit_hook_skips(root: Path) -> bool:
     if git_operation(Path(root)) is None:
         return True
     if (_git(Path(root), "config", "--bool", HOLD_KEY) or "").strip() == "false":
+        log_hold_bypass(Path(root))
         return True
     return under_git_merge() and hook_state(Path(root), HOOK) == "iaso"
+
+
+def log_hold_bypass(root: Path) -> None:
+    """The owner's ``-c iaso.mergeHold=false`` lets a held merge be recorded; the bypass is
+    logged (an ``events`` entry ``merge-override``) so it is never silent. Advisory."""
+    from iaso.mergedriver.driver import git_operation
+
+    try:
+        from iaso.api import open_core
+
+        head = (_git(root, "rev-parse", "-q", "--verify", "MERGE_HEAD") or "").strip()
+        open_core(root).log_append("events", "merge-override", {
+            "operation": git_operation(root), "merging": head,
+            "into": (_git(root, "rev-parse", "HEAD") or "").strip(), "via": HOLD_KEY})
+    except Exception:  # noqa: BLE001 - the owner's bypass is never blocked by logging
+        pass
 
 
 def _apply_settled(core: Any) -> list[str]:

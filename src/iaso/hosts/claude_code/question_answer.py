@@ -152,6 +152,7 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str]) -> l
     matched = _step(ctx, skipped, "match", lambda: _match(core, ctx, entries), [])
     _step(ctx, skipped, "conflicts",
           lambda: _apply_conflicts(core, ctx.session_id, entries, key_of))
+    _step(ctx, skipped, "named conflicts", lambda: _apply_named_conflicts(core, entries))
     elsewhere = _step(ctx, skipped, "proofs",
                       lambda: _tag_proofs(core, ctx.session_id, entries, key_of), [])
     _step(ctx, skipped, "waivers", lambda: _tag_waivers(core, ctx.session_id, entries, key_of))
@@ -200,6 +201,20 @@ def _match(core: Any, ctx: HookContext, entries: list[dict]) -> list[str]:
                   if q.get("key") not in {o.get("key") for o in own}]
     key_of = judge.question_key
     worded = {w.get("key"): w for w in judge.reworded(core.root, ctx.session_id)}
+    # a question a worktree's judge raised (and the agent's wording of it, made there) is
+    # answered by the owner's answer given where the hook root is another checkout
+    here = {q.get("key") for q in left}
+    home: dict[int, Any] = {}
+    for where, q, ours in judge.unanswered_siblings(core, ctx.session_id):
+        if "reworded" in q:
+            worded.setdefault(q["reworded"].get("key"), q["reworded"])
+        elif q.get("key") not in here:
+            here.add(q.get("key"))
+            left.append(q)
+            home[id(q)] = where
+            if ours:
+                own.append(q)
+    relay: dict[int, Any] = {}
     for entry in entries:
         key = key_of(entry["question"])
         covers = (worded.get(key) or {}).get("covers") or ()
@@ -210,6 +225,13 @@ def _match(core: Any, ctx: HookContext, entries: list[dict]) -> list[str]:
                 key_of(o.get("label")) for o in mine[0].get("options") or ()
                 if isinstance(o, dict)}:     # the one open question reworded: its option picked
             found = mine[0]
+        if found is None and len(mine) > 1:
+            # a reworded question: the open questions offering the option, the nearest in words
+            picked = key_of(entry["answer"])
+            offering = [q for q in mine if picked in {
+                key_of(o.get("label")) for o in q.get("options") or () if isinstance(o, dict)}]
+            found = offering[0] if len(offering) == 1 else _nearest(
+                entry["question"], offering or mine)
         if found is not None and entry["answer"] == owner_text.STUDY_FIRST:
             from iaso import study
 
@@ -228,6 +250,8 @@ def _match(core: Any, ctx: HookContext, entries: list[dict]) -> list[str]:
             # SR-361 EX-3: the answer to a principle reaches the records of all its questions
             group = [*merged, *(q for q in left if found.get("principle")
                                 and q.get("principle") == found.get("principle"))]
+            if id(found) in home:
+                relay[id(entry)] = home[id(found)]
             entry["asked"] = {"job": found.get("job"), "key": found.get("key"),
                               "principle": found.get("principle") or "",
                               "records": _carried(core, list({
@@ -257,6 +281,24 @@ def _match(core: Any, ctx: HookContext, entries: list[dict]) -> list[str]:
     return matched
 
 
+def _nearest(asked: str, candidates: list[dict]) -> dict | None:
+    """The one candidate whose question shares most words with ``asked`` (at least half of the
+    smaller wording, and strictly more than any other); None when none stands out."""
+    from iaso.understand import judge
+
+    want = judge._tokens(judge.question_key(asked))
+    scored = []
+    for q in candidates:
+        words = judge._tokens(judge.question_key(str(q.get("question") or "")))
+        shared = len(want & words)
+        if want and words and shared * 2 >= min(len(want), len(words)):
+            scored.append((shared / len(want | words), q))
+    scored.sort(key=lambda s: -s[0])
+    if scored and (len(scored) == 1 or scored[0][0] > scored[1][0]):
+        return scored[0][1]
+    return None
+
+
 def _carried(core: Any, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """SR-216 EX-9: a record superseded while its question was open takes the answer through
     its replacement (at the replacement's current hash), so the old question is closed by it
@@ -274,6 +316,35 @@ def _carried(core: Any, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
             rid, item = later, {**r, "id": later, "hash": index[later].hash}
         out.setdefault(rid, item)
     return list(out.values())
+
+
+def _apply_named_conflicts(core, entries: list[dict]) -> None:
+    """A merge conflict the agent put to the owner with the question tool (the card tells it
+    to): a question naming the conflict (its IC handle or its title) whose answer is one side
+    (ours, theirs, combined) is applied as the owner's own choice, like the terminal's."""
+    from iaso.mergedriver import conflicts
+
+    try:
+        open_ = conflicts.open_conflicts(core)
+    except Exception:  # noqa: BLE001 - logging the owner's answers comes first
+        return
+    for entry in entries:
+        if entry.get("asked") or entry.get("proof") or _free_text(entry):
+            continue
+        question = str(entry["question"]).casefold()
+        named = [c for c in open_ if c.ic.casefold() in question
+                 or (c.title and c.title.casefold() in question)]
+        if len(named) != 1:
+            continue
+        conflict = named[0]
+        try:
+            take = conflicts.normalize_take(conflict, str(entry["answer"]).removesuffix(
+                " version").removeprefix("Keep "))
+            conflicts.apply_choice(core, conflict, take, by="owner",
+                                   quote=str(entry["answer"]))
+        except conflicts.ConflictError:
+            continue
+        open_ = [c for c in open_ if c is not conflict]
 
 
 def _free_text(entry: dict[str, Any]) -> bool:
@@ -431,19 +502,31 @@ def _tag_proofs(core, session: str, entries: list[dict], key_of) -> list[tuple[A
     elsewhere: list[tuple[Any, dict]] = []
     for root, path in _proof_files(core, session):
         asked = proof.pending(root, path.parent.name)
-        hits = [(e, q) for e in entries if "proof" not in e for q in asked
-                if q.get("key") == key_of(e["question"])]
-        if not hits:
+        if not asked or all("proof" in e for e in entries):
             continue
         try:
             where = core if root == Path(core.root) else open_core(root)
         except Exception:  # noqa: BLE001 - a broken checkout never loses the owner's answer
             continue
-        for entry, found in hits:
-            if "proof" in entry:
+        hits = []
+        for e in entries:
+            if "proof" in e:
+                continue
+            for q in asked:
+                shown = e["question"]
+                if q.get("key") != key_of(shown):
+                    # the agent kept iaso's wording and added context after it: the same
+                    # question, asked as the record's current evidence words it
+                    wording = proof.question_of(where.index().get(str(q.get("record"))))
+                    if not wording or not shown.startswith(wording):
+                        continue
+                    shown = wording
+                hits.append((e, q, shown))
+        for entry, found, shown in hits:
+            if "proof" in entry or found not in asked:
                 continue
             asked.remove(found)
-            tag = proof.confirmation(where, found.get("record"), entry["question"],
+            tag = proof.confirmation(where, found.get("record"), shown,
                                      [o["label"] for o in entry["options"]])
             if tag is not None:
                 entry["proof"] = tag
