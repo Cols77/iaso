@@ -15,7 +15,6 @@ import re
 import sys
 from pathlib import Path
 
-
 OLD = "plu" + "mb"          # the old name, never written whole in a source file
 OLD_DIR = "." + OLD
 NEW = "iaso"
@@ -52,7 +51,8 @@ def find_old(start: Path) -> Path | None:
 
 
 def _git(root: Path, *args: str):
-    import subprocess   # lazy: every command checks for an old project, and the hook fast path imports no subprocess
+    # lazy: every command checks for an old project, and the hook fast path imports no subprocess
+    import subprocess
 
     from iaso.background import child_env
 
@@ -141,7 +141,7 @@ def _pairs(old, new):
         for k, v in old.items():
             yield from _pairs(v, new.get(rewrite_text(k)))
     elif isinstance(old, list) and isinstance(new, list):
-        for u, v in zip(old, new):
+        for u, v in zip(old, new, strict=False):
             yield from _pairs(u, v)
 
 
@@ -151,9 +151,12 @@ def _log_entry(text: str, hashes: dict[str, str]) -> str:
 
     old = json.loads(text)
     entry = _map_strings(old, lambda s: _follow(rewrite_text(s), hashes))
-    if isinstance(old, dict) and old.get("kind") == "premise" and isinstance(old.get("payload"), dict):
-        entry["payload"]["text"] = old["payload"].get("text")   # the owner's message, verbatim: its digest names it
-    for was, now in _pairs(old, entry):   # a quote_digest is the digest of its own, rewritten, quote
+    if isinstance(old, dict) and old.get("kind") == "premise" and isinstance(old.get("payload"),
+                                                                             dict):
+        # the owner's message, verbatim: its digest names it
+        entry["payload"]["text"] = old["payload"].get("text")
+    # a quote_digest is the digest of its own, rewritten, quote
+    for was, now in _pairs(old, entry):
         if was.get("quote_digest") == sha256_text(str(was.get("quote"))):
             now["quote_digest"] = sha256_text(str(now["quote"]))
     if isinstance(entry, dict) and "digest" in entry:
@@ -173,16 +176,16 @@ def repair_messages(root: Path) -> list[str]:
     remapped to the digest of the rewritten text gets its own back in every entry. Each change is
     checked: the old text's digest must be the entry's, or appear in the session files. Approval
     entries are never read or written."""
+    from iaso.approvals import prompt_digest
     from iaso.log import entry_digest
     from iaso.normalize import canonical_json, sha256_text
-
-    from iaso.approvals import prompt_digest
 
     root = Path(root)
     log, session = root / ".iaso" / "log", root / ".iaso" / "session"
     tracked = set(_git(root, "ls-files", "-z", log.relative_to(root).as_posix()).stdout.split("\0"))
     known: set[str] = set()   # every digest the (never rewritten) session files hold
-    back: dict[str, str] = {}  # a remapped message digest -> its own, from the session's message texts
+    # a remapped message digest -> its own, from the session's message texts
+    back: dict[str, str] = {}
     for p in session.rglob("*") if session.is_dir() else ():
         if not p.is_file() or p.stat().st_size >= 50_000_000:
             continue
@@ -192,7 +195,8 @@ def repair_messages(root: Path) -> list[str]:
             try:
                 for text in _strings(json.loads(raw)):
                     if OLD in text.lower() and prompt_digest(text) in raw:
-                        for remapped in (sha256_text(rewrite_text(text)), prompt_digest(rewrite_text(text))):
+                        for remapped in (sha256_text(rewrite_text(text)),
+                                         prompt_digest(rewrite_text(text))):
                             back[remapped] = prompt_digest(text)
             except ValueError:
                 pass
@@ -309,14 +313,16 @@ def _adopt_leftovers(root: Path, old: Path, new: Path,
             for member in tar:
                 if member.isfile() and member.name.endswith((".md", ".json")):
                     try:
-                        texts.append((Path(member.name), tar.extractfile(member).read().decode("utf-8")))
+                        texts.append((Path(member.name),
+                                      tar.extractfile(member).read().decode("utf-8")))
                     except (UnicodeDecodeError, OSError):
                         continue
         seed = _hash_map(texts)
     left: list[str] = []
     _merge_dirs(old, new, left, shifted)
     if left:
-        notes.append(f"iaso: {len(left)} files stayed in {OLD_DIR}/ because .iaso/ holds one: {left[:3]}")
+        notes.append(f"iaso: {len(left)} files stayed in {OLD_DIR}/ "
+                     f"because .iaso/ holds one: {left[:3]}")
     return seed, notes
 
 
@@ -337,7 +343,8 @@ def _carry_user_config() -> list[str]:
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
             carried += 1
-    return [f"iaso: copied {carried} user-level settings files from {old} to {new}"] if carried else []
+    return ([f"iaso: copied {carried} user-level settings files from {old} to {new}"]
+            if carried else [])
 
 
 def convert(root: Path) -> list[str]:
@@ -358,7 +365,8 @@ def convert(root: Path) -> list[str]:
     hashes = _settle(texts, {**seed, **_hash_map(texts)})
     for p, text in texts:
         if p.suffix == ".jsonl" and "log" in p.parts:   # an archive segment: one entry a line
-            changed = "".join(_log_entry(line, hashes) for line in text.splitlines() if line.strip())
+            changed = "".join(_log_entry(line, hashes) for line in text.splitlines()
+                              if line.strip())
         elif p.suffix == ".json" and "log" in p.parts:
             try:
                 changed = _log_entry(text, hashes)
@@ -370,13 +378,15 @@ def convert(root: Path) -> list[str]:
             p.write_text(changed, encoding="utf-8", newline="\n")
     _rename_migrated(new)
     for p in sorted(new.rglob("*"), key=lambda q: len(q.parts), reverse=True):
-        if OLD in p.name and not _SKIP & set(p.relative_to(new).parts):   # file names follow the text
+        # file names follow the text
+        if OLD in p.name and not _SKIP & set(p.relative_to(new).parts):
             p.rename(p.with_name(rewrite_text(p.name)))
     for p in _outside(root):
         text = p.read_text(encoding="utf-8", errors="replace")
         if rewrite_text(text) != text:
             p.write_text(rewrite_text(text), encoding="utf-8", newline="\n")
-    if merged:   # the move was file by file: stage it as the rename it is, not deletions beside untracked files
+    # the move was file by file: stage it as the rename it is, not deletions beside untracked files
+    if merged:
         _git(root, "add", "-A", "--ignore-errors", "--", OLD_DIR, *map(str, shifted))
     return [f"iaso: {root} is an old project ({OLD_DIR}/); converted to .iaso/", *notes,
             *_carry_user_config(),

@@ -5,8 +5,6 @@ side by side, and records each verdict through ``proof.record_verdict`` (the onl
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import hashlib
 import json
 import os
@@ -20,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from iaso.evaluate import run as runmod
+from iaso.paths import state_dir
 
 VERDICTS = ("verified", "not verified", "could not check")
 TREE_NOT_HELD = "the evaluator changed the built tree"   # DEC-471
@@ -161,6 +160,9 @@ def evaluate(root: Path, name: str, subject: str, *, model: str = "sonnet", minu
             verdict, summary = "could not check", TREE_NOT_HELD
         return Verdict(name, verdict, summary, Path(), checked)
     finally:
+        from iaso.understand.recover import forget_sessions_under
+
+        forget_sessions_under(workspace)   # report-251bc353: nor the host's session folder
         shutil.rmtree(workspace, ignore_errors=True)
 
 
@@ -179,27 +181,63 @@ def _report(folder: Path, stamp: str, v: Verdict) -> Verdict:
     return Verdict(v.name, v.verdict, v.summary, path, v.checked)
 
 
+def _intent_of(index: Any, record: Any) -> str:
+    """The intent a requirement derives from (its first such link), else ``""``."""
+    for link in record.links:
+        target = index.get(link.target.record or "")
+        if link.kind in ("derives_from", "decides") and target is not None \
+                and target.kind == "intent":
+            return str(target.id)
+    return ""
+
+
 def evaluate_proofs(core: Any, ids: list[str], *, run: Any = evaluate,
                     **kw: Any) -> list[dict[str, Any]]:
-    """SR-399: one evaluator per proof, at the same time; SR-397: each verdict recorded here, in
-    ``ids`` order. Refused before anything runs for a proof the owner did not pick it for."""
+    """One evaluator per intent (owner 2026-11-24, DEC-619; before that one per proof,
+    SR-399): the requirements of ``ids`` are grouped by the intent they derive from, an intent
+    id stands for its requirements that carry a proof, and each group gets one run that
+    exercises the intent through all their proofs and gives one verdict, recorded on each of
+    them (SR-397). A requirement of no intent is run alone. The groups run at the same time.
+    Refused before anything runs for a proof the owner did not pick the evaluator for."""
     from iaso.capture import proof
+    from iaso.understand.cmd_intent import requirements_of
 
-    ids = list(dict.fromkeys(ids))
+    index = core.index()
+    wanted: list[str] = []
+    for i in dict.fromkeys(ids):
+        record = index.get(i)
+        if record is not None and record.kind == "intent":
+            wanted += [r for r in requirements_of(core, i) if proof.proof_of(index[r])]
+        else:
+            wanted.append(i)
+    ids = list(dict.fromkeys(wanted))
     records = [proof._requirement(core, i) for i in ids]
     for record in records:
         if not proof.evaluator_picked(record, core):
             raise ValueError(f"the owner did not pick the evaluator for {record.id}: show the "
                              f"proof and ask them, iaso proof {record.id} --ask")
-    def one(record: Any) -> Verdict:
+    groups: dict[str, list[Any]] = {}
+    for record in records:
+        groups.setdefault(_intent_of(index, record) or record.id, []).append(record)
+
+    def one(item: tuple[str, list[Any]]) -> Verdict:
+        name, members = item
+        intent = index.get(name)
+        said = "" if intent is None else str(
+            intent.fields.get("readback") or intent.fields.get("statement") or "")
+        told = "" if intent is None or intent.kind != "intent" else (
+            f"{intent.id}: {intent.title}\n{said}\n"
+            "Exercise this intent end to end through the proofs of its requirements below; "
+            "give one verdict for the whole.\n\n")
         try:
-            return run(Path(core.root), record.id, subject(record), **kw)
+            return run(Path(core.root), name, told + "\n".join(subject(r) for r in members),
+                       **kw)
         except Exception as exc:  # noqa: BLE001 - one evaluator's crash keeps the others' verdicts
-            return Verdict(record.id, "could not check",
+            return Verdict(name, "could not check",
                            f"the evaluator's run failed: {type(exc).__name__}: {exc}", Path())
 
-    with ThreadPoolExecutor(max_workers=len(ids)) as pool:
-        verdicts = list(pool.map(one, records))
+    with ThreadPoolExecutor(max_workers=len(groups) or 1) as pool:
+        verdicts = list(pool.map(one, groups.items()))
     # written once every evaluator is done: a report in the tree while another runs would read
     # to that evaluator as the built tree changing under it (DEC-471)
     folder, stamp = kw.get("runs_dir") or state_dir(Path(core.root)) / "proofs", \
@@ -211,13 +249,15 @@ def evaluate_proofs(core: Any, ids: list[str], *, run: Any = evaluate,
     core = open_core(core.root)   # the records as they are now, not as read before the runs
     rows = []
     for v in verdicts:
-        if v.verdict != "could not check" and core.index()[v.name].hash != given[v.name]:
-            # SR-397 EX-6: a verdict counts only for the words the evaluator was given
-            v = Verdict(v.name, "could not check",
-                        "the requirement was reworded while the evaluator ran", v.report)
-        got = proof.record_verdict(core, v.name, v.verdict, v.summary, str(v.report))
-        rows.append({"id": v.name, "verdict": v.verdict, "summary": v.summary,
-                     "report": str(v.report), "retry_left": got.get("retry_left", False)})
+        for record in groups[v.name]:
+            verdict, summary = v.verdict, v.summary
+            if verdict != "could not check" and core.index()[record.id].hash != given[record.id]:
+                # SR-397 EX-6: a verdict counts only for the words the evaluator was given
+                verdict, summary = "could not check", \
+                    "the requirement was reworded while the evaluator ran"
+            got = proof.record_verdict(core, record.id, verdict, summary, str(v.report))
+            rows.append({"id": record.id, "verdict": verdict, "summary": summary,
+                         "report": str(v.report), "retry_left": got.get("retry_left", False)})
     return rows
 
 
@@ -250,10 +290,24 @@ def check_fix(root: Path, case: dict[str, Any], branch: str, *, run: Any = evalu
     from iaso import selfdebug
 
     tree = selfdebug._checked_out(Path(root), branch)
-    if tree is None:   # never judge another tree in the fix's place
-        return f"no worktree holds {branch}: the fix could not be checked"
-    reported = case.get("detail") or case.get("what") or case.get("id")
-    text = (f"Defect {case.get('id')}: {reported}\n\nCheck on this tree that the reported "
-            "behaviour is gone.\n")
-    v = run(tree, f"fix-{case.get('id')}", text, **kw)
-    return "" if v.verdict == "verified" else v.summary
+    made = None
+    if tree is None:   # report-251bc353: the case copy is gone once its fix is committed;
+        # the branch is checked out for the check alone, never another tree in its place
+        made = Path(tempfile.mkdtemp(prefix="iaso-fixcheck-")) / "tree"
+        done = subprocess.run(["git", "worktree", "add", "-q", "--detach", str(made), branch],
+                              cwd=root, capture_output=True, text=True)
+        if done.returncode != 0:
+            shutil.rmtree(made.parent, ignore_errors=True)
+            return f"no worktree holds {branch}: the fix could not be checked"
+        tree = made
+    try:
+        reported = case.get("detail") or case.get("what") or case.get("id")
+        text = (f"Defect {case.get('id')}: {reported}\n\nCheck on this tree that the reported "
+                "behaviour is gone.\n")
+        v = run(tree, f"fix-{case.get('id')}", text, **kw)
+        return "" if v.verdict == "verified" else v.summary
+    finally:
+        if made is not None:
+            subprocess.run(["git", "worktree", "remove", "--force", str(made)], cwd=root,
+                           capture_output=True)
+            shutil.rmtree(made.parent, ignore_errors=True)

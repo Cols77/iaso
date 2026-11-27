@@ -102,10 +102,12 @@ def validate(core: Core) -> list[Finding]:
             problem = kind_problem(link, record)
             if problem:
                 add("error", "kind", link.id, problem)
-            # shortcut: IDs are allocated in order; use the record's first commit date if renumbering breaks that
+            # shortcut: IDs are allocated in order; use the record's first commit date if
+            # renumbering breaks that
             elif link.kind == "supersedes" and link.target.record:
                 old, new = link.target.record, record.id
-                if old.split("-")[0] == new.split("-")[0] and int(old.split("-")[1]) > int(new.split("-")[1]):
+                if (old.split("-")[0] == new.split("-")[0]
+                        and int(old.split("-")[1]) > int(new.split("-")[1])):
                     add("warning", "supersedes", link.id, f"supersedes a newer record {old}: "
                         "the newer one is usually the owner's current intent")
                 from iaso.links import live_examples  # SR-164: a retired record's tests

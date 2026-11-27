@@ -205,9 +205,8 @@ def test_a_commanded_check_with_no_gap_still_hands_over_the_open_judge_questions
         repo: Path, write_record, engine_standins: Any) -> None:
     """The ask gate counts the judge's open questions; ``--wait`` must say ``ask`` with them,
     not ``ready`` with none, or the agent never learns what to ask."""
-    from understand.test_judge_job import intent_text
-
     from iaso.understand import judge
+    from understand.test_judge_job import intent_text
 
     write_record(repo, intent_text(1, "Pages should load faster.", "Make pages load faster"))
     engine_standins.dispatcher.script = {"clarify": NO_GAP}

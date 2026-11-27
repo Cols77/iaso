@@ -1,4 +1,5 @@
-"""SR-254 EX-22: a repin waits while a covering test needed the automatic retry (report-9bfacadd)."""
+"""SR-254 EX-22: a repin waits while a covering test needed the automatic retry
+(report-9bfacadd)."""
 from types import SimpleNamespace
 
 import pytest

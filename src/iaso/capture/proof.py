@@ -241,10 +241,17 @@ def ask(core: Core, sr_id: str, session: str) -> dict[str, Any]:
         raise CaptureError(f"{sr_id} is verified by the evaluator the owner picked: tell the "
                            "owner the verdict and where the evidence is; ask nothing (they "
                            f"overrule it by saying so: iaso proof {sr_id} --overrule)")
-    question = question_of(record)
-    if question is None:
+    if evaluator_said_no(core, record):
+        raise CaptureError(f"{sr_id}: the evaluator said not verified; the owner is not asked "
+                           "to turn that into a yes. Fix it and run the evaluator again")
+    if not shown_working(record):
         raise CaptureError(f"{sr_id} is not shown working: record passing evidence first "
                            f"(iaso proof {sr_id} --evidence ... --summary ... --passed)")
+    question = question_of(record, core.root)
+    if question is None:
+        raise CaptureError(f"{sr_id}: its evidence shows the owner nothing to look at; record "
+                           "the run's captured output (a file in the repository) or a link "
+                           "where it is watched, not the requirement's own code or text")
     entry = {"key": question_key(question), "record": record.id, "hash": record.hash,
              "evidence_at": _flat(evidence_of(record).get("at"))}
     kept = [q for q in pending(core.root, session) if q.get("record") != record.id]
@@ -257,15 +264,58 @@ def ask(core: Core, sr_id: str, session: str) -> dict[str, Any]:
                      "delivers it keeps waiting until you have seen it working"}]}]}
 
 
-def question_of(record: Any) -> str | None:
-    """The owner's question for ``record``'s current passing evidence (its title, what the
-    evidence showed and where); None unless it is shown working."""
+SHOWN_LINES = 30   # the end of a captured output the proof question shows
+
+
+def shown_proof(root: Any, record: Any) -> str | None:
+    """report-251bc353: what the owner can look at for ``record``'s evidence: the link where
+    it is watched, or the end of the captured output it printed (a file kept in the
+    repository). None when there is nothing to look at: no kept file, or a file that is the
+    requirement's own code, test or skill text (that is not a run)."""
+    from iaso.hashing import clean_rel_path, target_path
+
+    evidence = evidence_of(record)
+    where = _flat((evidence or {}).get("where"))
+    if not where or where.endswith("(not kept)"):
+        return None
+    if "://" in where:
+        return f"Watch it at {where}"
+    rel = clean_rel_path(where) or where
+    own = {clean_rel_path(target_path(link.target) or "") for link in record.links
+           if link.kind in ("implemented_by", "verified_by")}
+    if rel in own:
+        return None
+    try:
+        text = (Path(root) / rel).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    printed = "\n".join(text.strip("\n").splitlines()[-SHOWN_LINES:])
+    return f"What it printed ({rel}):\n{printed}" if printed.strip() else None
+
+
+def evaluator_said_no(core: Core, record: Any) -> bool:
+    """report-251bc353: the last evaluator verdict on ``record`` (at its current words) is
+    ``not verified``. Hand-recorded passing evidence does not turn it into an owner yes/no:
+    only another evaluator run (or a change of the requirement) opens it again."""
+    last = None
+    for entry in core.events():
+        p = entry.payload
+        if entry.kind in (VERIFIED, NOT_VERIFIED, OVERRULED) and p.get("record") == record.id:
+            last = (entry.kind, p.get("hash"))
+    return last is not None and last[0] == NOT_VERIFIED and last[1] == record.hash
+
+
+def question_of(record: Any, root: Any = None) -> str | None:
+    """The owner's question for ``record``'s current passing evidence: its title, what the
+    evidence showed, and the proof itself (``shown_proof``: where to watch it or what it
+    printed); None unless it is shown working and there is a proof to show."""
     evidence = evidence_of(record)
     if evidence is None or not shown_working(record):
         return None
-    where = _flat(evidence.get("where"))
-    return f"Did you see {record.title} working?\n\n{_flat(evidence.get('summary'))}" + (
-        f" ({where})" if where else "")
+    shown = shown_proof(root if root is not None else ".", record)
+    if shown is None:
+        return None
+    return f"Did you see {record.title} working?\n\n{_flat(evidence.get('summary'))}\n\n{shown}"
 
 
 def confirmation(core: Core, record_id: Any, question: str,
@@ -276,7 +326,7 @@ def confirmation(core: Core, record_id: Any, question: str,
     at another record, another question or evidence that did not pass."""
     record = core.index().get(str(record_id))
     if record is None or record.kind != "requirement" or YES not in labels \
-            or question_of(record) != question:
+            or question_of(record, core.root) != question:
         return None
     return {"record": record.id, "hash": record.hash,
             "evidence_at": _flat(evidence_of(record).get("at"))}
@@ -367,7 +417,7 @@ def record_verdict(core: Core, sr_id: str, verdict: str, summary: str,
         raise CaptureError(f"unknown verdict {verdict!r}")
     ok = verdict == "verified"
     first = not ok and not _failures_since_verified(core, sr_id)
-    record = set_evidence(core, sr_id, where, summary, passed=ok)
+    record = set_evidence(core, sr_id, where, summary, passed=ok, by_evaluator=True)
     payload = {"record": record.id, "hash": record.hash,
                "evidence_at": _flat(evidence_of(record).get("at"))}
     core.log_append("events", VERIFIED if ok else NOT_VERIFIED,
@@ -400,14 +450,21 @@ def unconfirmed_proofs(core: Core, ids: Sequence[str]) -> list[dict[str, Any]]:
     """SR-260 (d), DEC-256: the requirements of ``ids`` (those a merge into the default
     branch delivers) whose proof is not shown working or not confirmed by the owner:
     ``{id, title, why}``, ``why`` ``not shown working`` or ``not confirmed by you``. A
-    post-merge proof (SR-341) is none of them: it is shown after the landing."""
+    post-merge proof (SR-341) is none of them: it is shown after the landing. Nor is a
+    requirement a later one superseded on the way (SR-164): the merge delivers the one that
+    replaced it, and that one owes the proof."""
+    from iaso.query import retired_ids
+
     index = core.index()
+    retired = retired_ids(index)
     rows: list[dict[str, Any]] = []
     for record_id in dict.fromkeys(ids):
         record = index.get(record_id)
-        if record is None or record.kind != "requirement" or post_merge(record):
+        if record is None or record.kind != "requirement" or post_merge(record) \
+                or record_id in retired:
             continue
-        if not shown_working(record):
+        if evaluator_said_no(core, record) or not shown_working(record):
+            # report-251bc353: an evaluator's no is not shown working, whatever was recorded
             rows.append({"id": record_id, "title": record.title, "why": "not shown working"})
         elif not confirmed(core, record_id):
             rows.append({"id": record_id, "title": record.title,
@@ -463,10 +520,14 @@ def set_plan(core: Core, sr_id: str, plan: str | None, kind: str | None,
 
 
 def set_evidence(core: Core, sr_id: str, where: str, summary: str, passed: bool,
-                 at: str | None = None) -> Record:
+                 at: str | None = None, *, by_evaluator: bool = False) -> Record:
     from iaso.capture.records import record_fields
 
     record = _requirement(core, sr_id)
+    if passed and not by_evaluator and evaluator_said_no(core, record):
+        raise CaptureError(f"{sr_id}: the evaluator said not verified; passing evidence "
+                           "recorded by hand does not overrule it. Fix it and run the "
+                           "evaluator again")
     summary = _flat(summary)
     if not summary:
         raise CaptureError("--summary says what the evidence shows")

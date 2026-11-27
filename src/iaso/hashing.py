@@ -12,8 +12,6 @@ so its link dangles. Directories, globs and line numbers are never ends (concept
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import ast
 import contextlib
 import functools
@@ -30,6 +28,7 @@ from typing import Any
 
 from iaso.contracts import Record, Target
 from iaso.normalize import file_digest, sha256_text
+from iaso.paths import state_dir
 
 _PARAM_ID = re.compile(r"\[.*\]$")
 _LINE_BREAK = re.compile(r"\r\n|\r|\n")  # the line breaks ast counts

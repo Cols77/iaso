@@ -27,24 +27,23 @@ for calibration (SR-252 EX-4). It returns the log entries: the worker writes the
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import json
 import os
 import re
 from collections.abc import Collection, Mapping, Sequence
+from datetime import UTC, datetime
 from functools import cached_property
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from iaso.approvals import approval_items
 from iaso.contracts import Applied, Job
 from iaso.judgment.verdict import BY
+from iaso.paths import state_dir
 from iaso.present import owner_text
 from iaso.understand import backlog, files, premise
-from iaso.understand import words as wording
 from iaso.understand import verdict as verdict_cascade
+from iaso.understand import words as wording
 
 kind = "judge"
 SCHEMA_ID = "judge.v1"
@@ -481,9 +480,9 @@ def _gone_branches(root: Path, branches: set[str]) -> set[str]:
 def _stamp(question: dict[str, Any], branch: str) -> dict[str, Any]:
     """A new question carries when and on which branch it was asked (SR-216: a newer request
     replaces it; its merged or deleted branch withdraws it). ``branch`` is read once per write."""
-    from datetime import datetime, timezone
+    from datetime import datetime
 
-    question.setdefault("at", datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    question.setdefault("at", datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"))
     if branch:
         question.setdefault("branch", branch)
     return question
@@ -1121,11 +1120,10 @@ def key_of_label(label: Any) -> str:
 
 
 def _bind_flags(core: Any, session: str, worded: Mapping[str, Any], digest: str) -> None:
-    """report-5f6565d7: the wording covers no question this checkout's sessions hold open: the
-    hidden-regression flag questions (the merge check's, in no session's question file), or,
-    report-307d2564, questions another checkout's sessions filed. The earlier answer is
-    pointed at each key it covers, once; no record goes back to the judge here, and the next
-    check reads it (``testchange.owner_needed``)."""
+    """report-307d2564: the wording covers no question this checkout's sessions hold open:
+    questions another checkout's sessions filed. The earlier answer is pointed at each key it
+    covers, once; no record goes back to the judge here. (A hidden-regression flag is no
+    longer a question: report-4901add3.)"""
     flags = [str(k) for k in worded["covers"]]
     if not flags or any(e.kind == "answer-bound" and e.payload.get("answer") == digest
                         for e in core.events()):

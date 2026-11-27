@@ -6,6 +6,9 @@ from pathlib import Path
 
 import pytest
 
+from iaso import cli
+from iaso.api import open_core
+from iaso.mergedriver import open_conflicts
 from mergedriver.mdhelpers import (
     BASE_STATEMENT,
     OURS_STATEMENT,
@@ -13,14 +16,11 @@ from mergedriver.mdhelpers import (
     conflicted,
     events,
     ex,
-    parse,
     iaso,
+    parse,
     record,
     write_record,
 )
-from iaso import cli
-from iaso.api import open_core
-from iaso.mergedriver import open_conflicts
 
 pytestmark = pytest.mark.sr("SR-256")
 SR = ".iaso/requirements/SR-005.md"

@@ -87,7 +87,8 @@ def test_sr397_ex1_verified_records_evidence_and_confirms(core) -> None:
 
 
 @pytest.mark.parametrize("fake", [Fake({"SR-001": None}),
-                                  Fake({"SR-001": ("could not check", "needs the owner's screen")})])
+                                  Fake({"SR-001": ("could not check",
+                                                   "needs the owner's screen")})])
 def test_sr397_ex3_could_not_check_asks_the_owner_and_writes_nothing(core, fake) -> None:
     rows = go(core, ["SR-001"], fake)
     line = proofcheck.lines(rows)[0]
@@ -172,14 +173,16 @@ def test_sr397_ex10_the_sandbox_finds_claude_and_reaches_the_judge(core, tmp_pat
 
 def test_dec471_an_evaluator_that_changes_the_tree_could_not_check(core) -> None:
     rows = go(core, ["SR-001"], Fake(touch=core.root))
-    assert rows[0]["verdict"] == "could not check" and "changed the built tree" in rows[0]["summary"]
+    assert (rows[0]["verdict"] == "could not check"
+            and "changed the built tree" in rows[0]["summary"])
     assert "evidence" not in open_core(core.root).index()["SR-001"].fields
 
 
 def test_dec471_an_edit_to_an_already_changed_file_is_seen(core) -> None:
     (Path(core.root) / "README.md").write_text("dirty before the run\n", encoding="utf-8")
     rows = go(core, ["SR-001"], Fake(touch=core.root))
-    assert rows[0]["verdict"] == "could not check" and "changed the built tree" in rows[0]["summary"]
+    assert (rows[0]["verdict"] == "could not check"
+            and "changed the built tree" in rows[0]["summary"])
 
 
 def test_sr397_ex6_reworded_while_the_evaluator_ran_is_not_recorded(core, write_record) -> None:
@@ -192,13 +195,25 @@ def test_sr397_ex6_reworded_while_the_evaluator_ran_is_not_recorded(core, write_
     assert not proof.confirmed(open_core(core.root), "SR-001")
 
 
-def test_one_evaluators_crash_keeps_the_others_verdicts(core) -> None:
+def _second_intent(core, write_record):
+    """INT-002 with one requirement, SR-004, next to INT-001's three."""
+    write_record(core.root, INT.replace("INT-001", "INT-002"))
+    write_record(core.root, SR.format(id="SR-004"))
+    c = open_core(core.root)
+    c.add_link("SR-004", "derives_from", Target(record="INT-002"))
+    proof.set_plan(c, "SR-004", "run the SR-004 command", "command", evaluator=True)
+    return open_core(core.root)
+
+
+def test_one_evaluators_crash_keeps_the_others_verdicts(core, write_record) -> None:
+    core = _second_intent(core, write_record)
+
     def run(root, name, subject, **kw):
-        if name == "SR-002":
+        if name == "INT-002":
             raise RuntimeError("boom")
         return proofcheck.evaluate(root, name, subject, claude=Fake(), binary="claude")
 
-    rows = proofcheck.evaluate_proofs(core, ["SR-001", "SR-002"], run=run)
+    rows = proofcheck.evaluate_proofs(core, ["SR-001", "SR-004"], run=run)
     assert [r["verdict"] for r in rows] == ["verified", "could not check"]
     assert proof.confirmed(open_core(core.root), "SR-001")
 
@@ -257,22 +272,34 @@ def test_sr398_ex3_second_not_verified_has_no_retry_left(core) -> None:
     assert "still not verified after the retry" in line and "nothing is merged" in line
 
 
-def test_sr399_ex1_three_evaluators_run_at_the_same_time(core) -> None:
-    for i in ("SR-003",):
-        proof.set_plan(core, i, None, None, evaluator=True)
-    core = open_core(core.root)
-    fake = Fake(barrier=threading.Barrier(3, timeout=10))
-    rows = go(core, IDS, fake)
-    assert len(fake.calls) == 3 and len({r["report"] for r in rows}) == 3
-    assert [r["id"] for r in rows] == list(IDS)
-
-
-def test_sr399_ex2_one_not_verified_leaves_the_others_confirmed(core) -> None:
+def test_one_evaluator_per_intent_gives_one_verdict_to_all_its_proofs(core) -> None:
+    # owner 2026-11-24 (DEC-619): the evaluator exercises the intent once, not each requirement
     proof.set_plan(core, "SR-003", None, None, evaluator=True)
+    fake = Fake()
+    rows = go(open_core(core.root), ["INT-001"], fake)
+    assert len(fake.calls) == 1 and len({r["report"] for r in rows}) == 1
+    assert [r["id"] for r in rows] == list(IDS)
+    message = fake.calls[0]["message"]
+    assert "Ground the work." in message and all(f"run the {i} command" in message for i in IDS)
+    assert all(proof.confirmed(open_core(core.root), i) for i in IDS)
+    again = Fake()
+    go(open_core(core.root), ["SR-001", "SR-002"], again)     # named one by one: still one run
+    assert len(again.calls) == 1
+
+
+def test_evaluators_of_two_intents_run_at_the_same_time(core, write_record) -> None:
+    core = _second_intent(core, write_record)
+    fake = Fake(barrier=threading.Barrier(2, timeout=10))
+    rows = go(core, ["SR-001", "SR-004"], fake)
+    assert len(fake.calls) == 2 and len({r["report"] for r in rows}) == 2
+
+
+def test_not_verified_leaves_every_proof_of_the_intent_unconfirmed(core, write_record) -> None:
+    core = _second_intent(core, write_record)
+    go(core, ["SR-001", "SR-002", "SR-004"], Fake({"SR-001": ("not verified", "missing")}))
     core = open_core(core.root)
-    go(core, IDS, Fake({"SR-002": ("not verified", "missing")}))
-    core = open_core(core.root)
-    assert [proof.confirmed(core, i) for i in IDS] == [True, False, True]
+    assert [proof.confirmed(core, i) for i in ("SR-001", "SR-002", "SR-004")] \
+        == [False, False, True]
 
 
 def test_sr399_ex3_one_id_one_run(core) -> None:
@@ -281,7 +308,8 @@ def test_sr399_ex3_one_id_one_run(core) -> None:
     assert len(fake.calls) == 1
 
 
-def test_sr397_ex1_the_cli_prints_the_lines_and_exits_by_the_verdicts(core, monkeypatch, capsys) -> None:
+def test_sr397_ex1_the_cli_prints_the_lines_and_exits_by_the_verdicts(core, monkeypatch,
+                                                                      capsys) -> None:
     fake = Fake({"SR-001": ("not verified", "gap")})
     real = proofcheck.evaluate_proofs
     monkeypatch.setattr(proofcheck, "evaluate_proofs",

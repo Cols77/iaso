@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from mergedriver.mdhelpers import conflicted
 from iaso import cli
+from mergedriver.mdhelpers import conflicted
 
 pytestmark = pytest.mark.sr("SR-267")
 IDS = re.compile(r"\b(IC|SR|INT|DEC)-\d+")

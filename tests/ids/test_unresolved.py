@@ -13,11 +13,11 @@ from pathlib import Path
 
 import pytest
 
-from ids import scenario
-from ids.gitrepo import commit_all, run_git
 from iaso import ids
 from iaso.api import open_core
 from iaso.cli import main
+from ids import scenario
+from ids.gitrepo import commit_all, run_git
 
 pytestmark = pytest.mark.sr("SR-257")
 

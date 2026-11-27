@@ -161,7 +161,8 @@ def queue_waiting(core: Any, session: str, *, mark: bool = True) -> Started:
 def start(core: Any, session: str, skip: set[str] = frozenset(), *,
           mark: bool = True) -> Started:
     """Queue the judge jobs of the pass: one per intent, covering the records that have no
-    judgment of their current version (and not in ``skip``). Idempotent: a job is its records, so jobs already
+    judgment of their current version (and not in ``skip``). Idempotent: a job is its records, so
+    jobs already
     queued or done are the same jobs. Marks the pass as started so ``resume`` continues it."""
     from iaso.understand import judge, queue
 

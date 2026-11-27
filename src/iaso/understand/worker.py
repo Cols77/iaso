@@ -487,7 +487,8 @@ class _Pass:
         self._error(job, "deadline", f"the job ran past its {job_limit:g} s limit while "
                                      f"{phase}{why}", started, t0)
 
-    def _prepare(self, job: Job, started: str, t0: float) -> tuple[Any, Job, Any, str, tuple[int, int]] | None:
+    def _prepare(self, job: Job, started: str, t0: float) -> tuple[Any, Job, Any, str,
+                                                                   tuple[int, int]] | None:
         """What execute does before the model call; None when the job ended here."""
         from iaso.understand.kinds import KINDS
 
@@ -820,7 +821,8 @@ def run_loop(core: Any, session: str) -> None:
         finally:
             release(root, session, token)
             forget = getattr(core, "forget_log", None)
-            if forget is not None:   # the worker lives long: no pass keeps the log (report-30e224a3)
+            # the worker lives long: no pass keeps the log (report-30e224a3)
+            if forget is not None:
                 forget()
         left = bool(jobs.pending(root, session)
                     or (files.session_dir(root, session) / AFTER_STOP).exists())

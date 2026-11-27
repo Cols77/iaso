@@ -231,13 +231,14 @@ def score_judge(items: Sequence[Mapping[str, Any]],
     above the threshold) with the recall it keeps."""
     truth = [i["expected"] == "supported" for i in items]
     said = [v.label == "supported" for v in verdicts]
-    pos = [s for s, t in zip((v.score for v in verdicts), truth) if t]
-    neg = [s for s, t in zip((v.score for v in verdicts), truth) if not t]
+    pos = [s for s, t in zip((v.score for v in verdicts), truth, strict=False) if t]
+    neg = [s for s, t in zip((v.score for v in verdicts), truth, strict=False) if not t]
     n = len(items)
-    correct = sum(1 for a, t in zip(said, truth) if a == t)
-    false_accepts = sum(1 for a, t in zip(said, truth) if a and not t)
-    kept = sum(1 for a, t in zip(said, truth) if a and t)
-    brier = sum((v.score - (1.0 if t else 0.0)) ** 2 for v, t in zip(verdicts, truth)) / n
+    correct = sum(1 for a, t in zip(said, truth, strict=False) if a == t)
+    false_accepts = sum(1 for a, t in zip(said, truth, strict=False) if a and not t)
+    kept = sum(1 for a, t in zip(said, truth, strict=False) if a and t)
+    brier = sum((v.score - (1.0 if t else 0.0)) ** 2 for v,
+                t in zip(verdicts, truth, strict=False)) / n
     ceiling = max(neg) if neg else None
     above = sorted(s for s in pos if ceiling is None or s > ceiling)
     threshold = above[0] if above else None
@@ -256,7 +257,7 @@ def compare(judges: Sequence[Any], items: Sequence[Mapping[str, Any]],
     """Run every judge over every item. Any judge failure raises (no partial comparison)."""
     out: dict[str, dict[str, Any]] = {}
     for judge in judges:
-        verdicts = [judge.judge(item, ctx) for item, ctx in zip(items, contexts)]
+        verdicts = [judge.judge(item, ctx) for item, ctx in zip(items, contexts, strict=False)]
         out[judge.name] = {"model": judge.model, "verdicts": verdicts,
                            "metrics": score_judge(items, verdicts)}
     return out
@@ -280,7 +281,7 @@ def table(results: Mapping[str, Mapping[str, Any]]) -> str:
     rows.append(("recall kept at that threshold", *[pct(m[k]["threshold_recall"])
                                                    for k in names]))
     width = [max(len(r[c]) for r in rows) for c in range(len(rows[0]))]
-    return "\n".join("  ".join(cell.ljust(w) for cell, w in zip(r, width)).rstrip()
+    return "\n".join("  ".join(cell.ljust(w) for cell, w in zip(r, width, strict=False)).rstrip()
                      for r in rows)
 
 
@@ -294,7 +295,7 @@ def log_runs(core: Any, items: Sequence[Mapping[str, Any]],
                   "passed": (v.label == "supported") == (item["expected"] == "supported"),
                   "false_gap": False, "expected": item["expected"], "verdict": v.label,
                   "score": round(v.score, 6), "calibration": item.get("calibration", "none")}
-                 for item, v in zip(items, res["verdicts"])]
+                 for item, v in zip(items, res["verdicts"], strict=False)]
         core.log_append("events", "eval-run", {
             "model": f"{name}:{res['model']}", "prompt_digest": prompt_digest(),
             "cases": cases, "passed": sum(1 for c in cases if c["passed"]),

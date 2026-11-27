@@ -36,6 +36,7 @@ const WORKTREE = [
 const QUESTION = [
   'You ask the owner nothing. If the work would change what a confirmed requirement means,',
   'stop and return it as a question with options and what each option does.',
+  'A failing test the merge check calls hidden (a judge read its test change as made just to pass) is work, never a question: restore the original check, or change the requirement first and then the test in a commit naming it. The judges decide it; the owner is not asked.',
 ].join('\n')
 const STATE = [
   'You are one agent of the iaso workflow intent-build, building the intent: ' + intent + '.',

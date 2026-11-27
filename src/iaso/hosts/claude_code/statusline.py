@@ -6,15 +6,13 @@ Reads one JSON file and recomputes nothing. Standard library only.
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import json
 import os
 import sys
 from pathlib import Path
 from typing import Any, TextIO
 
-from iaso.paths import holds_records
+from iaso.paths import holds_records, state_dir
 
 NO_STATUS = "iaso | no status yet"
 

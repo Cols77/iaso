@@ -12,7 +12,8 @@ def test_ex1_paste_and_own_words_open_the_loop():
     assert parse(LOGGED) == Typed("intent", words=(
         "Keep iaso fit by itself. Make the merge the place where cleanliness is enforced. "
         "Also improve parallel intent loops work."))
-    paste = '<pasted_content id="1">/iaso intent keep iaso fit</pasted_content>also fix the worktrees'
+    paste = ('<pasted_content id="1">/iaso intent keep iaso fit</pasted_content>'
+             'also fix the worktrees')
     assert parse(paste) == Typed("intent", words="keep iaso fit also fix the worktrees")
 
 

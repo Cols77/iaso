@@ -30,7 +30,8 @@ def accepted(title, why, step):
     return slug
 
 
-study.add(root, accepted("How iaso's background jobs run", "the plan adds a job", "plan"), body=f"""## The dispatcher
+study.add(root, accepted("How iaso's background jobs run", "the plan adds a job", "plan"),
+          body=f"""## The dispatcher
 
 A **dispatcher** hands each job to a worker.
 

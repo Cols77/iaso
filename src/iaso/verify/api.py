@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from iaso.contracts import FullPending, NodeEvidence, Selection
+from iaso.paths import state_dir
 
 DERIVED_VERSION = 2
 # A hook parses at most this many files of a stale or missing test map inline (about 20 ms
@@ -172,7 +171,8 @@ class Verify:
         """The interpreter the tests run in: the environment their evidence belongs to."""
         from iaso.verify.envid import test_interpreter
 
-        return test_interpreter(self.root, str(getattr(self.core.config.verify, "python", "") or ""))
+        return test_interpreter(self.root,
+                                str(getattr(self.core.config.verify, "python", "") or ""))
 
     def env_key(self) -> str:
         if self._env_key is None:
@@ -585,7 +585,8 @@ class Verify:
         return out
 
     def requirement_failures(self, ids: Iterable[str] | None = None, *,
-                             statuses: Mapping[str, Any] | None = None) -> dict[str, list[dict[str, Any]]]:
+                             statuses: Mapping[str, Any] | None = None) -> dict[str,
+                                     list[dict[str, Any]]]:
         """Requirements whose acceptance tests fail: ``{SR: [{test, examples, state,
         regression, stale, last_run}]}``.
 
@@ -643,11 +644,12 @@ class Verify:
         refs = list(dict.fromkeys(t for tests in per_record.values() for t in tests))
         evidence = self.evidence(refs) if refs else {}
         masked: dict[str, set[str]] = {}  # test file -> SRs whose changed test hid a regression
-        nodes: dict[str, list[dict[str, Any]]] = {}   # test file -> its flags
+        nodes: dict[str, list[dict[str, Any]]] = {}   # test file -> its flags, with the judge
         for item in self.masked_regressions(statuses=statuses) if refs else ():
             masked.setdefault(item["node"].split("::", 1)[0], set()).update(item["requirements"])
             nodes.setdefault(item["node"].split("::", 1)[0], []).append(
-                {"node": item["node"], "requirements": sorted(item["requirements"])})
+                {"node": item["node"], "requirements": sorted(item["requirements"]),
+                 "judge": item.get("judge")})
         out: dict[str, list[dict[str, Any]]] = {}
         for record_id, tests in per_record.items():
             items = []
@@ -711,10 +713,11 @@ class Verify:
         marks it ``masked_by`` that run; a deleted node counts too) and its file is a
         ``verified_by`` end of a requirement the owner has approved (confirmed or an
         unconfirmed edit) whose current content no standing approval pinned
-        (``confirm.approved_test_pins``). Only a pass of the original test body or the
-        owner's agreement resolves it (DEC-261: no judge releases it); the owner agrees by
-        confirming the requirement with the changed test or by answering the flag's question
-        "needed". ``files`` limits it to those test files."""
+        (``confirm.approved_test_pins``), and a judge did not read the change as real and
+        needed (``_judge_test_change``: a change made just to pass, or no verdict yet,
+        keeps it; each item carries the ``judge`` answer). Rerunning the original test, or
+        the owner confirming the requirement with the changed test (``iaso approve``), also
+        resolves it. ``files`` limits it to those test files."""
         from iaso.confirm import approved_test_pins, confirm_events, verified_end
         from iaso.verify.markers import strip_param
 
@@ -762,7 +765,8 @@ class Verify:
         from iaso.understand import testchange
         from iaso.understand.judge import answers_by_key as judge_answers
 
-        answers: Mapping[str, str] | None = None   # read once, only when a flag stands
+        answers: Mapping[str, str] | None = None
+        verdicts: dict[tuple[str, ...], dict[str, Any]] | None = None
         tmap = self.test_map()
         out = []
         for node_id, regression in sorted(regressed):
@@ -780,10 +784,40 @@ class Verify:
                     "requirements": requirements}
             if answers is None:
                 answers = judge_answers(core)
+            # an answer the owner gave while flags were still asked stands; none is asked now
             if testchange.owner_needed(answers, node_id, list(requirements)):
-                continue  # report-683650f8: the owner answered the flag's question: needed
-            out.append(item)
+                continue
+            if verdicts is None:
+                verdicts = testchange.verdicts(core)
+            item["judge"] = self._judge_test_change(item, regression.get("head"), deleted,
+                                                   verdicts)
+            if not item["judge"].get("real"):
+                out.append(item)
         return out
+
+    def _judge_test_change(self, item: Mapping[str, Any], head: str | None, deleted: bool,
+                           verdicts: Mapping[tuple[str, ...], dict[str, Any]]) -> dict[str, Any]:
+        """The background judge's verdict on the test change that hid a regression
+        (report-fba0ba92, SR-207): ``{real, verdict, probability, reason}``, ``real`` only on
+        a confident "real, needed". Until a ``testchange`` job answers, the flag stays
+        (``{real: False, pending: True}``) and the job is queued; no hook calls a model
+        (SR-273). report-4901add3: the job's cascade decides, never the owner. A reading
+        logged unsure before the cascade is made again one level up, and one that left the
+        flag standing is made again when a requirement the test verifies changed; a final
+        reading that is not real carries ``work`` (``testchange.WORK``)."""
+        from iaso.understand import testchange
+
+        key = testchange.key_of(self.core, str(item["node"]), item.get("failed_in"), head,
+                                deleted)
+        found = verdicts.get(tuple(key))
+        start = None if found is None else testchange.again(self.core, item, found)
+        if found is not None and start is None:
+            return found
+        try:
+            failed = testchange.enqueue(self.core, item, head, deleted, start)
+        except Exception:  # noqa: BLE001 - a queue failure keeps the flag, never breaks a check
+            failed = None
+        return {"real": False, "pending": True, **({"failed": failed} if failed else {})}
 
     def affected_requirements(self, paths: Iterable[str]) -> list[str]:
         """Confirmed requirements (confirmed or an unconfirmed edit) whose acceptance tests
@@ -989,7 +1023,8 @@ class Verify:
             self._flaky_rerun(outcome, tree=tree, key=key, timeout=timeout)
         if not outcome.discarded and not result.timed_out:
             self._collection_failures(result, targets, aborted=aborted is not None
-                                      and not aborted.startswith("pytest is not installed"))
+                                      and not aborted.startswith("pytest is not installed")
+                                      and not ev.interrupted(aborted))
         payload = self._payload(outcome, tree=tree, key=key, full=full, budget=budget,
                                 selection=report.selection, infra=infra, files=files,
                                 identity=self.identity(compute=True), aborted=aborted,
@@ -1038,7 +1073,8 @@ class Verify:
         failed = sorted(n for n, d in result.nodes.items() if d.get("outcome") == "failed")
         if not failed:
             return
-        if not same_tree(tree, tree_identity(self.root), key, env_key(self.root, self.test_python())):
+        if not same_tree(tree, tree_identity(self.root), key,
+                         env_key(self.root, self.test_python())):
             return
         again = run_selection(self.core, failed, timeout_s=timeout, tmap=self.test_map())
         if again.discarded or again.result.timed_out:
@@ -1078,13 +1114,22 @@ class Verify:
 
         No plugin report, an unfinished session, or an exit status other than 0 (passed) or
         1 (tests failed) means pytest stopped before running the selection (a broken
-        ``conftest.py``, a usage error, an internal error). Exit 5 (nothing collected) counts
+        ``conftest.py``, a usage error, an internal error); an unfinished session with any
+        other status was interrupted (killed, out of memory) and marks nothing failed. Exit 5
+        (nothing collected) counts
         only when the selection, or the full suite, had known test nodes."""
+        from iaso.verify.evidence import INTERRUPTED_PREFIX, STARTUP_FAILURE_STATUSES
+
         status = result.exit_status
         if not result.finished:
             said = [n for n in result.notes if n.startswith("pytest is not installed")]
-            return said[0] if said else (
-                f"pytest stopped before the session finished (exit status {status})")
+            if said:
+                return said[0]
+            if status in STARTUP_FAILURE_STATUSES:
+                return f"pytest stopped before the session finished (exit status {status})"
+            # killed or died mid-run (report-48447765): the tests it never reached did not
+            # fail, they have no outcome; the run is to be repeated
+            return f"{INTERRUPTED_PREFIX} (exit status {status})"
         if status in (0, 1):
             return None
         if status == 5:
@@ -1155,7 +1200,7 @@ class Verify:
                 closure = closure_digest((p, inputs.get(p, "missing")) for p in depths
                                          if p in tmap.files)
             nodes.append({"id": node_id, "outcome": data.get("outcome"),
-                          "duration_s": data.get("duration_s"), "closure": closure,
+                          "duration_s": _ms10(data.get("duration_s")), "closure": closure,
                           "test_hash": tmap.node_hash(node_id),
                           **({"failed_phase": data["failed_phase"]}
                              if data.get("failed_phase") == "collect" else {}),
@@ -1186,3 +1231,9 @@ class Verify:
             payload["aborted"] = aborted
         payload["self"] = payload_checksum(payload)
         return payload
+
+
+def _ms10(seconds: Any) -> Any:
+    """A test's duration to 10 ms: the entry is stored slim (SR-454) and its checksum must
+    survive the round trip, so the rounding happens before the payload is summed."""
+    return round(seconds, 2) if isinstance(seconds, float) else seconds

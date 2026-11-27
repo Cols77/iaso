@@ -5,7 +5,8 @@ The set is anchored on an ``INT`` with ``mode: escalated`` and a ``members`` lis
 ``approval`` event confirms the anchor and every member at their hashes and carries
 ``set: {anchor, hash}``, where the hash is ``sha256(canonical_json(sorted [id, hash]
 pairs))`` over the anchor and its members. An edit of any member afterwards makes that member
-an unconfirmed edit and the set ``unconfirmed``. No command writes it: the judge worker does (SR-210, SR-380).
+an unconfirmed edit and the set ``unconfirmed``. No command writes it: the judge worker does
+(SR-210, SR-380).
 """
 
 from __future__ import annotations

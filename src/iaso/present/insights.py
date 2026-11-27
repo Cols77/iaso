@@ -13,13 +13,12 @@ library only at import: each builder imports what it needs.
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import json
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from iaso.paths import state_dir
 from iaso.present.delta import Line
 
 BRIEF_SEEN = "brief_seen.json"   # .iaso/session/: record hashes at the last session brief

@@ -76,3 +76,11 @@ def repin_all(root: Path) -> None:
     from iaso.links import repin
 
     repin(open_core(root), all_stale=True)
+
+
+def reword(root: Path, record_id: str = "SR-001") -> None:
+    """Change the words of a requirement (its statement), as a changed intent does."""
+    path = next((root / ".iaso" / "requirements").glob(f"{record_id}*"))
+    text = path.read_text(encoding="utf-8")
+    line = next(x for x in text.splitlines() if x.startswith("statement:"))
+    path.write_text(text.replace(line, line.rstrip(".") + ", always."), encoding="utf-8")

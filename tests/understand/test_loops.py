@@ -3,17 +3,16 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
+from capture.capture_helpers import log_prompt
+from conftest import git
 
 from iaso import cli
 from iaso.understand import cmd_intent, files, gate, loops
-
-from capture.capture_helpers import log_prompt
-from conftest import git
 from understand.test_judge_job import intent_text, requirement_text
 
 pytestmark = pytest.mark.sr("SR-390")
@@ -95,7 +94,7 @@ def test_ex5_a_refused_gate_or_a_closed_gate_says_what_it_waits_for(repo: Path) 
 
 
 def test_ex6_a_gone_sessions_loop_is_idle_below_with_its_date(repo: Path) -> None:
-    old = (datetime.now(timezone.utc) - timedelta(days=21)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    old = (datetime.now(UTC) - timedelta(days=21)).strftime("%Y-%m-%dT%H:%M:%SZ")
     _loop(repo, "gone", "sha256:" + "b" * 64, opened_at=old, stages={
         "clarify": {"state": "open"}, "plan": {"state": "open"}, "build": {"state": "open"}})
     _loop(repo)
@@ -169,7 +168,7 @@ def test_agents_unavailable_falls_back_to_recent_session_writes(
     _loop(repo)
     monkeypatch.setattr(loops, "claude_sessions", lambda: None)
     assert _only(loops.listing(repo))["live"] is True
-    old = datetime.now(timezone.utc) + timedelta(hours=1)
+    old = datetime.now(UTC) + timedelta(hours=1)
     assert _only(loops.listing(repo, now=old))["live"] is False
 
 

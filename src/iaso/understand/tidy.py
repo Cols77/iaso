@@ -198,7 +198,7 @@ def _settle(core: Any, session: str, settlements: Any, confirmed: Mapping[str, s
     puts back."""
     from iaso import links
     from iaso.mergedriver.driver import git_operation
-    from iaso.understand import judge, worker
+    from iaso.understand import judge
 
     if git_operation(Path(core.root)) is not None:
         return      # report-8f8dd5df: no repin mid-merge; the questions wait for the next tidy
@@ -260,10 +260,8 @@ def _reword_contradicting(core: Any, session: str, asked: Mapping[str, Any],
 def undo_settlement(core: Any, key: str) -> bool:
     """``iaso question reopen``: put back what the latest settlement of ``key`` changed, a
     reworded statement and the repinned links. False when it settled nothing."""
-    from iaso import links
+    from iaso import links, words
     from iaso.understand import judge
-
-    from iaso import words
 
     mine = [e for e in words.events_of(core, ("question-withdrawn", "answer-unbound"))
             if e.kind in ("question-withdrawn", "answer-unbound")

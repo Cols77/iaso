@@ -210,5 +210,6 @@ def test_ex10_vendored_example_files_are_traced_like_any_copied_file(repo: Path)
     beside = vendored.replace("/vendor/", "/own/")
     core = open_core(repo)
     assert trace.is_source_path(core.config, beside)
-    assert trace.is_source_path(core.config, vendored)         # DEC-386: SR-353 holds for vendored files
+    # DEC-386: SR-353 holds for vendored files
+    assert trace.is_source_path(core.config, vendored)
     assert trace.untraced_paths(core, [vendored, beside]) == [vendored, beside]

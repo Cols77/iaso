@@ -2,20 +2,30 @@
 
 from __future__ import annotations
 
+import importlib
 import os
 from pathlib import Path
 from typing import Any
 
 import pytest
+from debug.staged import ok_stages  # SR-388: the diagnosis and the review, scripted
+from debug.test_selffix import (  # noqa: F401
+    CASE,
+    TEST,
+    Fixer,
+    Judge,
+    Runner,
+    fixes_add,
+    fixes_nothing,
+    no_real_models,
+)
 
 from iaso import debug, selfdebug
 from iaso.api import open_core
 from iaso.understand import loops
 from iaso.understand.repin import Meaning
-from debug.staged import ok_stages  # SR-388: the diagnosis and the review, scripted
 
-from debug.test_selffix import (CASE, TEST, Fixer, Judge, Runner, fixes_add,  # noqa: F401
-                                fixes_nothing, no_real_models, iaso_repo)
+iaso_repo = importlib.import_module("debug.test_selffix").iaso_repo
 
 pytestmark = pytest.mark.sr("SR-391")
 

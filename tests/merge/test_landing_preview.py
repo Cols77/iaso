@@ -2,15 +2,16 @@
 left unproven or a real open owner decision. A branch's own check against the default branch
 lists the proofs its landing will owe (the preview never holds the branch's check); only a
 requirement whose behaviour the merge changes owes a proof; a question the merge holds on
-travels with its options, so the landing session asks it once; a hidden-regression flag the
-judge left standing is asked the same way, and the owner's "needed" ends it."""
+travels with its options, so the landing session asks it once. A hidden-regression flag is
+not such a question (report-4901add3, owner 2026-11-24): the judge cascade decides it, and one
+it did not clear is work the landing does."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 import pytest
-from merge_helpers import commit, git, project, repin_all, write
+from merge_helpers import commit, git, project, repin_all, reword, write
 
 from iaso import approvals
 from iaso.api import open_core
@@ -25,9 +26,9 @@ def test_a_branch_checked_against_main_previews_the_proofs_its_landing_owes(repo
     approvals.approve(open_core(repo), ["SR-001", "SR-002", "INT-001"])
     commit(repo, "project")
     git(repo, "checkout", "-q", "-b", "feat")
-    write(repo, "src/pkg/mod.py", "def add(a, b):\n    return b + a\n")
+    reword(repo)
     repin_all(repo)
-    commit(repo, "reorder add\n\nSR: SR-001")
+    commit(repo, "reword SR-001\n\nSR: SR-001")
     bare = merge_report(open_core(repo), "main", run_full=False)
     assert [(p["id"], p["why"]) for p in bare.proofs] == [("SR-001", "not shown working")]
     assert not bare.into_default
@@ -35,20 +36,22 @@ def test_a_branch_checked_against_main_previews_the_proofs_its_landing_owes(repo
     assert owner_text.PREMERGE_PROOFS_PREVIEW_HEADER.format(into="the default branch") in text
     assert owner_text.PREMERGE_PROOFS_HEADER.format(into="the default branch") not in text
     # the preview never holds: the exit is the one the same branch had with no delivery
-    git(repo, "commit", "-q", "--amend", "-m", "reorder add")
+    git(repo, "commit", "-q", "--amend", "-m", "reword SR-001")
     assert merge_report(open_core(repo), "main", run_full=False).exit == bare.exit
 
 
 def test_only_changed_behaviour_owes_a_proof(repo: Path) -> None:
-    """Owner 2026-11-08, "Only changed behaviour": SR-001's code changed, so it owes its
-    proof; SR-002 is only named, by a commit touching nothing outside .iaso/, so it does not."""
+    """Owner 2026-11-24: SR-001 is reworded, so it owes its proof; SR-002's code changed under
+    words that stand (its tests verify it) and a commit touching only .iaso/ names it: no proof."""
     project(repo)
     approvals.approve(open_core(repo), ["SR-001", "SR-002", "INT-001"])
     commit(repo, "project")
     git(repo, "checkout", "-q", "-b", "feat")
-    write(repo, "src/pkg/mod.py", "def add(a, b):\n    return b + a\n")
+    reword(repo)
     repin_all(repo)
-    commit(repo, "reorder add\n\nSR: SR-001")
+    commit(repo, "reword SR-001\n\nSR: SR-001")
+    write(repo, "src/pkg/other.py", "X = 1\n")
+    commit(repo, "code under SR-002\n\nSR: SR-002")
     write(repo, ".iaso/log/note.json", "{}\n")
     commit(repo, "a log entry naming a requirement\n\nSR: SR-002")
     report = merge_report(open_core(repo), "main", run_full=False)
@@ -80,26 +83,39 @@ def test_a_question_the_landing_holds_on_travels_with_its_options(repo: Path) ->
     assert row["question"] == "Which way?" and row["records"] == ["SR-001"]
 
 
-def test_a_hidden_regression_flag_is_asked_and_the_owners_needed_ends_it(repo: Path) -> None:
-    """SR-207, DEC-261: every standing flag is put to the owner; no judge reading comes first."""
+def test_a_flag_the_judges_did_not_clear_is_work_the_landing_does_and_no_question(
+        repo: Path) -> None:
+    """report-4901add3: the merge check names the work on the failing test's own row; nothing
+    builds an owner question from a flag. An answer the owner gave while flags were still
+    asked (report-683650f8) stands."""
+    from iaso.boundary.premerge import failing_tests_of
+    from iaso.merge import failing_line
     from iaso.understand import testchange
     from iaso.understand.judge import answers_by_key
 
     project(repo)
     core = open_core(repo)
-    verification = {"failing": {"SR-001": [{
-        "test": "tests/test_mod.py", "masked": True, "failing": True,
-        "hidden_nodes": [{"node": "tests/test_mod.py::test_add", "requirements": ["SR-001"]}]}]}}
-    [row] = testchange.flag_questions(core, verification)
-    assert row["records"] == ["SR-001"] and row["titles"] == ["add returns the sum"]
-    assert row["options"][0]["label"] == testchange.NEEDED
-    assert row["options"][1]["label"] == f"{testchange.RESTORE} (Recommended)"
-    assert "judge" not in row["header"]
     node, srs = "tests/test_mod.py::test_add", ["SR-001"]
+    judge = {"real": False, "verdict": "to_pass", "probability": 0.9, "final": True,
+             "work": testchange.WORK}
+    item = {"test": "tests/test_mod.py", "masked": True, "failing": True, "regression": True,
+            "hidden_nodes": [{"node": node, "requirements": srs, "judge": judge}]}
+    [row] = failing_tests_of(core, {"failing": {"SR-001": [item]}})
+    assert row["id"] == "SR-001"
+    assert row["state"] == "regression, its test was changed just to pass: " + testchange.WORK
+    line = failing_line("SR-001", item)
+    assert "a judge read the test change as made just to pass; " + testchange.WORK in line
+    assert "restore the original check" in testchange.WORK
+    assert "requirement change" in testchange.WORK
+    reading = {**item, "hidden_nodes": [{"node": node, "requirements": srs,
+                                         "judge": {"real": False, "pending": True}}]}
+    [row] = failing_tests_of(core, {"failing": {"SR-001": [reading]}})
+    assert row["state"] == "regression"          # still being read: no work named yet
+    assert testchange.WORK not in failing_line("SR-001", reading)
+    # no owner question can be built from a flag any more
+    assert not hasattr(testchange, "flag_questions") and not hasattr(testchange, "flag_key")
+    asked = testchange.flag_question(node, srs)   # the earlier question's wording
     assert not testchange.owner_needed(answers_by_key(core), node, srs)
     core.log_append_many("events", [("question-answer", {
-        "question": row["question"], "answer": testchange.NEEDED, "via": "question-tool"})])
+        "question": asked, "answer": "The change was needed", "via": "question-tool"})])
     assert testchange.owner_needed(answers_by_key(open_core(repo)), node, srs)
-    core.log_append_many("events", [("question-answer", {
-        "question": row["question"], "answer": testchange.RESTORE, "via": "question-tool"})])
-    assert not testchange.owner_needed(answers_by_key(open_core(repo)), node, srs)

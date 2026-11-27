@@ -13,8 +13,6 @@ under the verify fingerprint, so a warm start builds no test map.
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import os
 import time
 from pathlib import Path
@@ -28,6 +26,7 @@ from iaso.hosts.claude_code.hookio import (
     run_hook,
 )
 from iaso.hosts.claude_code.providers import LAZY, verify_api
+from iaso.paths import state_dir
 
 HARD_CAP = 40
 NOT_CHECKED = "tests: not checked (budget)"
@@ -237,7 +236,8 @@ def _handle(ctx: HookContext, verify: Any, timer: StepTimer) -> HookOutput:
 
         lines += emitter.add(at_session_start(core, ctx.deadline))
         ctx.keep(lines)
-    if not ctx.deadline.expired():  # SR-298: records waiting on a judge are queued in the background
+    # SR-298: records waiting on a judge are queued in the background
+    if not ctx.deadline.expired():
         from iaso.understand import backlog
 
         backlog.spawn(core, ctx.session_id)

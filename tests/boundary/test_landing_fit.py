@@ -9,10 +9,10 @@ import time
 from pathlib import Path
 
 import pytest
-
 from boundary.test_landing import docs, head, land_branch
 from core.test_log_compaction import put
 from mergedriver.mdhelpers import commit_all, run_git
+
 from iaso.boundary import landing
 from iaso.boundary.premerge import install_land_hook, unstaged_iaso
 

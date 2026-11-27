@@ -172,6 +172,9 @@ def test_two_worktrees_propose_change_and_merge(repo: Path, tmp_path: Path) -> N
     approve(open_core(wt_a), ["SR-001", sr_a])               # the owner confirms feat-a's work
     # no SR trailers: the records are touched by their files, and a trailer would deliver
     # requirements whose proofs hold a merge into main (SR-260, DEC-256)
+    for sr in ("SR-001", sr_a):  # new or reworded: owes a proof, agreed as post-merge
+        ok(wt_a, "proof", sr, "--plan", "see it work", "--kind", "command", "--post-merge")
+    ok(wt_b, "proof", sr_b, "--plan", "see it work", "--kind", "command", "--post-merge")
     commit(wt_a, "relay affirms")
     commit(wt_b, "relay groups")
 
@@ -208,7 +211,8 @@ def test_two_worktrees_propose_change_and_merge(repo: Path, tmp_path: Path) -> N
     check = iaso(repo, "merge-check", "main", "--no-run")
     assert check.returncode == 4, check.stdout + check.stderr   # waits for the owner
     assert "intent conflicts wait for your choice (/iaso conflicts):" in check.stdout
-    assert "IC-001 on \"relay checks\"" in check.stdout and "on SR-001" not in check.stdout, check.stdout
+    assert ("IC-001 on \"relay checks\"" in check.stdout
+            and "on SR-001" not in check.stdout), check.stdout
     assert A_STATEMENT in check.stdout and B_STATEMENT in check.stdout, check.stdout
     data = json.loads(iaso(repo, "merge-check", "main", "--no-run", "--json").stdout)
     data = data.get("merge", data)

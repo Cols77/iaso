@@ -22,8 +22,6 @@ would start past the soft budget is skipped and named in the status line."""
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import hashlib
 import os
 import re
@@ -45,6 +43,7 @@ from iaso.hosts.claude_code.hookio import (
     write_json_atomic,
 )
 from iaso.hosts.claude_code.providers import LAZY, verify_api
+from iaso.paths import state_dir
 from iaso.trace import is_code_path
 
 IGNORED_PREFIXES = (".iaso/session/", ".iaso/cache/", ".iaso/log/", ".iaso/view/", ".git/")
@@ -208,11 +207,29 @@ def _masked_line(index: Mapping[str, Any], item: Mapping[str, Any]) -> str:
                     f"given {example.given}, when {example.when}, then {example.then}"))
                     + "\"")
         parts.append(f"{record_id} " + ("; ".join(texts) if texts else "(no example named)"))
+    judge = item.get("judge") or {}
+    if judge.get("failed"):  # SR-245: name the judge and the reason when none could answer
+        judged = (f" No judge could read the change ({judge['failed']['judge']}): "
+                  f"{judge['failed']['reason']}; the flag stays and the reading is tried again.")
+    elif judge.get("pending"):
+        judged = " A judge is reading the change; the flag stays until it answers."
+    elif judge.get("work"):     # report-4901add3: the cascade decided; the owner is not asked
+        return _clip(f"iaso: regression hidden: {item['node']} passed in run "
+                     f"{item.get('passed_in') or '?'}, then failed, and passes now only because "
+                     f"the test itself was changed. It verifies {'; '.join(parts)}, which the "
+                     "owner confirmed. The judges read the change as made just so the test "
+                     "passes. This is your work, not a question for the owner: "
+                     f"{judge['work']}. It holds the merge until then.", 700)
+    elif judge.get("verdict"):
+        judged = " A judge was not sure of the change; a larger one is reading it."
+    else:
+        judged = " A judge will read the change; the flag stays until it answers."
+    # report-4901add3: the judges decide a flag; the owner is told the regression, asked nothing
     return _clip(f"iaso: regression hidden: {item['node']} passed in run "
                  f"{item.get('passed_in') or '?'}, then failed, and passes now only because "
                  f"the test itself was changed. It verifies {'; '.join(parts)}, which the "
-                 f"owner confirmed. Tell the owner, with a read-back of the code and "
-                 "test change, and ask how to proceed; a test is not rewritten to pass.", 600)
+                 f"owner confirmed.{judged} Tell the owner what worked before and now fails; "
+                 "ask them nothing about the flag; a test is not rewritten to pass.", 600)
 
 
 def _regression_line(node: str, evidence: Any) -> str:
@@ -230,7 +247,8 @@ def write_stated(ctx: HookContext, turn: Mapping[str, Any], index: Mapping[str, 
 
     The one writer of ``stated.json``, so it holds the guarantee "``shown`` only when the
     owner sees the card" for every host: a drawn card reaches the owner only while iaso's
-    panel is active (``present.json``), otherwise the agent's channel alone (SR-295) (``ctx.extra["display"]``, set by
+    panel is active (``present.json``), otherwise the agent's channel alone (SR-295)
+    (``ctx.extra["display"]``, set by
     ``hosts.neutral.handle_event``): ``owner`` (the host shows ``owner_lines``) keeps
     ``shown``; ``unseen`` (the host could not show them) writes no record as shown;
     ``status`` (a status refresh, e.g. Codex's ``notify``) leaves the stated set of the reply
@@ -436,7 +454,8 @@ def _behaviour(core: Any, index: Mapping[str, Any], nodes: Iterable[str],
     return list(titles)
 
 
-def _next_action(ctx: HookContext, core: Any, index: Any, turn: Mapping[str, Any], turn_path: Path, active: bool, v: Verified,
+def _next_action(ctx: HookContext, core: Any, index: Any, turn: Mapping[str, Any], turn_path: Path,
+                 active: bool, v: Verified,
                  changed: Sequence[str], asked: dict[str, Any],
                  queued: Sequence[str], turn_start: float
                  ) -> tuple[HookOutput | None, list[str]]:
@@ -624,7 +643,8 @@ def stale_hold(ctx: HookContext, core: Any, index: Mapping[str, Any],
     """SR-111 EX-3: ``(block reasons, summary lines)`` for the links this turn made stale.
 
     A stale link the turn caused (against the baseline the prompt hook wrote) that no open
-    question holds keeps the turn open, naming it, up to ``hooks.stale_holds_max`` consecutive holds;
+    question holds keeps the turn open, naming it, up to ``hooks.stale_holds_max`` consecutive
+    holds;
     then the turn is let go with an owner question per link. The links stale before the turn are
     listed to the agent once per session and never block: in the block when there is one,
     else queued for the next prompt hook (``stale.take_before``). Without a baseline of this

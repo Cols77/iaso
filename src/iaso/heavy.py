@@ -73,7 +73,7 @@ def _check_space(cwd: Path, what: str) -> None:
 
     if os.environ.get("IASO_SKIP_SPACE_CHECK"):    # the tests run on whatever disk they have
         return
-    from iaso import selfdebug   # the disk floor of SR-402, one number for both (DEC-495)
+    from iaso import selfdebug  # the disk floor of SR-402, one number for both (DEC-495)
 
     for where, floor in ((Path(cwd), selfdebug.FLOOR_GB), (Path(tempfile.gettempdir()),
                                                          TMP_FLOOR_GB)):

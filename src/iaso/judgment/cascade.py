@@ -9,12 +9,11 @@ of the three interruption triggers (spec 6.5); otherwise the agent is told not t
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import json
 from pathlib import Path
 
 from iaso.contracts import EscalationRequest, Judgment
+from iaso.paths import state_dir
 
 # The three interruption triggers of spec 6.5.
 TRIGGERS = frozenset({"intent-change", "decision", "regression"})

@@ -3,8 +3,6 @@ job id. One writer per file is named in the plan; this module only knows the sha
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import hashlib
 import json
 import os
@@ -24,6 +22,7 @@ from iaso.contracts import (
     JobResult,
     Progress,
 )
+from iaso.paths import state_dir
 
 _SAFE = re.compile(r"[^A-Za-z0-9_-]+")
 CLI_SESSION = "cli"

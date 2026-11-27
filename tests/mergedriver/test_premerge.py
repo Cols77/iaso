@@ -9,22 +9,23 @@ from pathlib import Path
 
 import pytest
 
+from iaso import cli
+from iaso.api import open_core
+from iaso.boundary.premerge import HOOK_MARKER, check, install_hook, uninstall_hook
+from iaso.capture import proof
 from mergedriver.mdhelpers import (
     THEIRS_STATEMENT,
     commit_all,
     conflicted,
     events,
     ex,
+    iaso,
     install_driver,
     make_repo,
-    iaso,
     record,
     run_git,
     write_record,
 )
-from iaso import cli
-from iaso.api import open_core
-from iaso.boundary.premerge import HOOK_MARKER, check, install_hook, uninstall_hook
 
 FOREIGN = "#!/bin/sh\necho foreign\n"
 
@@ -47,6 +48,8 @@ def _diverged(tmp_path: Path, *, theirs_statement: str = THEIRS_STATEMENT,
                               examples=[ex(1)]))
     commit_all(root, "ours")
     write_record(other, record(statement=theirs_statement, examples=[ex(1)]))
+    # the reworded requirement owes a proof; agreed as post-merge, it does not hold the merge
+    proof.set_plan(open_core(other), "SR-005", "see it", "live-session", True)
     if approve_theirs:
         from iaso.approvals import approve
 
@@ -117,6 +120,7 @@ def test_quick_check_prints_only_what_holds_not_unconfirmed_or_undeclared(tmp_pa
     commit_all(root, "main side")
     (other / "src").mkdir()
     (other / "src" / "relay.py").write_text("x = 1\n", encoding="utf-8")
+    write_record(other, record(statement="s, always.", examples=[ex(1)]))  # reworded: proof owed
     commit_all(other, "relay\n\nSR: SR-005")
     merged = run_git(root, "merge", "--no-edit", "feat-x", check=False)
     output = merged.stdout + merged.stderr
@@ -280,7 +284,8 @@ def test_pre_push_hook_never_calls_a_judgment_backend(
         f"refs/heads/main {head} refs/heads/main {'0' * 40}\n"))
     assert _hook_pre_push(open_core(repo), False) != 0
     out = capsys.readouterr().out
-    assert "Conflict IC-001 on \"relay checks\"" in out and "Compatible? no judgment available" in out
+    assert ("Conflict IC-001 on \"relay checks\"" in out
+            and "Compatible? no judgment available" in out)
     assert backend.calls == 0
     assert [p for p in events(repo, "judgment") if p.get("subject") == "IC-001"] == []
     merge_report(open_core(repo), head, run_full=False)  # interactive: live
@@ -358,6 +363,7 @@ def test_merge_check_asks_about_contradicting_requirements(
     root, other = _branch_pair(tmp_path)
     write_record(other, record("SR-006", "relay pins nothing",
                                statement="A relay pins no stated record.", examples=[ex(1)]))
+    proof.set_plan(open_core(other), "SR-006", "see it", "live-session", True)  # new: proof owed
     commit_all(other, "SR-006")
     report = _merge_report(root)
     assert any("SR-006 contradicts SR-005" in line for line in report.contradictions)

@@ -34,6 +34,7 @@ const WORKTREE = [
 const QUESTION = [
   'You ask the owner nothing. If something holds on a choice only the owner can make, or a link whose meaning changed,',
   'stop and return it as a question with options and what each option does.',
+  'A failing test the merge check calls hidden (a judge read its test change as made just to pass) is work, never a question: restore the original check, or change the requirement first and then the test in a commit naming it. The judges decide it; the owner is not asked.',
 ].join('\n')
 const STATE = 'You are one step of the iaso workflow land, getting branch ' + branch + ' ready to land in main. Steps run in order; yours is named below. You never merge the branch into main: the main session does that.'
 

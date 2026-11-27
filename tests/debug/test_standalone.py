@@ -20,8 +20,8 @@ from tests.debug.test_selffix import (  # noqa: F401 - fixtures and helpers
     _fix,
     fixes_add,
     fixes_nothing,
-    no_real_models,
     iaso_repo,
+    no_real_models,
 )
 
 pytestmark = pytest.mark.sr("SR-328")

@@ -18,8 +18,6 @@ weakest first and as badges.
 
 from __future__ import annotations
 
-from iaso.paths import state_dir
-
 import hashlib
 import json
 import subprocess
@@ -27,6 +25,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
+
+from iaso.paths import state_dir
 
 QUESTIONS: Mapping[tuple[str, str], str] = {
     ("intent", "requirement"): "Does this requirement serve this intent?",

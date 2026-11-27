@@ -11,7 +11,8 @@ KIND_MODULES: dict[str, str] = {"read": "iaso.understand.read",
                                 "clarify": "iaso.understand.clarify",
                                 "tidy": "iaso.understand.tidy",
                                 "question": "iaso.understand.question",
-                                "selfdebug": "iaso.understand.selfdebug"}
+                                "selfdebug": "iaso.understand.selfdebug",
+                                "testchange": "iaso.understand.testchange"}
 
 
 class _Kinds:

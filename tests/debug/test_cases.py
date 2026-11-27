@@ -10,8 +10,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from core.stale_asked import asked
+
 from iaso import debug, stale
 from iaso.api import open_core
 from iaso.contracts import Job, JobError, JobResult, Target
