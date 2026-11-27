@@ -220,6 +220,9 @@ def run(command: str, argv: list[str]) -> int:
         return int(exc.code) if isinstance(exc.code, int) else EXIT_USAGE
     root = resolve_root(args.root)
     try:
+        if args.verb in ("propose", "add", "list", "candidates"):
+            # report-386acc31: only the owner's press on the band is a choice on an idea
+            study.unpressed(root)
         if args.verb == "propose":
             from iaso.api import open_core
             from iaso.understand import cmd_intent
@@ -241,6 +244,7 @@ def run(command: str, argv: list[str]) -> int:
             from iaso.api import open_core
 
             body = Path(args.file).read_text(encoding="utf-8")
+            study.adopt(root, args.slug)    # an idea filed in main's checkout
             core = open_core(root)
             index = core.index()
             unknown = [i for i in args.records if i not in index]

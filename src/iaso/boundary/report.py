@@ -81,6 +81,9 @@ class MergeReport:
     proofs: tuple[Mapping[str, Any], ...] = ()        # {id, title, why}
     # DEC-271: tests, questions and proofs hold only a merge into the default branch
     into_default: bool = True
+    # report-ba903806 (the pre-push hook): the first-parent commits of the range a landing's
+    # own merge check already covered; left out of every section above
+    landed: tuple[str, ...] = ()
 
 
 def as_dict(report: MergeReport) -> dict[str, Any]:
@@ -275,7 +278,11 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     """Every section of the merge boundary against ``base``; runs the full suite at most once
     (only with ``run_full``) and records the merge evidence on green (only with
     ``run_full``). ``hook`` (the pre-push hook): intent-conflict cards use logged judgments
-    only, never a live backend call."""
+    only, never a live backend call. ``coverage`` (the pre-push hook, ``landed.Coverage``,
+    report-ba903806): what a landing's own merge check already covered is left out: its
+    changes and trailers, the commits it brought (their proofs) and the log entries it
+    changed; when every commit of the range landed that way, full verification is not
+    pending: nothing pushed awaits the suite."""
     from iaso.boundary.fidelity import fidelity_rows, jev_scores, repinned_unjudged
     from iaso.boundary.fullrun import full_run, record_merge_evidence
     from iaso.boundary.gates import claims_gate, link_rows
@@ -390,7 +397,8 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
         legacy_log_lines=_legacy_log_lines(core),
         not_shown=tuple(_not_shown(core, touched)),
         questions=tuple(questions), proofs=tuple(proofs),
-        into_default=into_default)
+        into_default=into_default,
+        landed=() if coverage is None else tuple(coverage.covered))
     unmerged, conflicts = _merge_state(core, hook)
     report = _replace(report, unmerged=tuple(unmerged), intent_conflicts=tuple(conflicts))
     if not hook:   # the pre-push hook makes no live judge call; the pre-merge hook did these
@@ -449,6 +457,8 @@ def _full_run_line(run: Mapping[str, Any], verification: Mapping[str, Any]) -> s
         if failed:
             line += f" ({len(failed)} failed: {', '.join(failed[:3])}" + (
                 " ...)" if len(failed) > 3 else ")")
+        if run.get("aborted"):
+            line += f" - {run['aborted']}"
         return line + "; never repeated in this check"
     if run.get("waived"):
         return f"full run: waived by the owner for this exact change ({reasons})"

@@ -560,6 +560,17 @@ def _loop_reason(root: Path, tree: Path, branch: str) -> str:
     return "an open intent loop names it" if named else ""
 
 
+def carry_local_entries(root: Path, tree: Path) -> list[str]:
+    """DEC-116 (report-48c5faa0): before a worktree is removed, the log code copies its local
+    entries into the main checkout's log (``log.carry_local_entries``). ``OSError`` or a git
+    failure means the caller keeps the worktree."""
+    from iaso import log
+
+    main = Path(_git(root, "worktree", "list", "--porcelain"
+                     ).splitlines()[0][len("worktree "):])
+    return log.carry_local_entries(main, tree)
+
+
 # report (iaso-ple, 2026-11-27): a status listing leaves out ignored files, so a worktree whose
 # only work was ignored output (a runs/ folder of trial evidence) was removed with it
 REGENERATED = frozenset({"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", ".venv",
@@ -614,6 +625,7 @@ def finished_worktrees(root: Path, before: str, head: str) -> tuple[list[str], l
                       f"ignored files that may be work ({', '.join(work[:3])})" if work else
                       _loop_reason(root, tree, branch))
             if not reason:
+                carry_local_entries(root, tree)   # DEC-116: the owner's words stay on the machine
                 _git(root, "worktree", "remove", "--force", str(tree))   # the branch stays
                 removed.append(tree.name)
                 continue
@@ -660,9 +672,12 @@ def idle_debug_copies(root: Path) -> tuple[list[tuple[Path, str, int]], list[str
                                   "HEAD"], cwd=root, capture_output=True).returncode == 0
         if own or not in_head or _loop_reason(root, tree, branch):
             continue
-        dirty = [x for x in _git(tree, "status", "--porcelain", "--untracked-files=all"
-                                 ).splitlines() if not log.untracked_own(tree, x)]
-        work = [] if dirty else ignored_work(tree)
+        try:
+            dirty = [x for x in _git(tree, "status", "--porcelain", "--untracked-files=all"
+                                     ).splitlines() if not log.untracked_own(tree, x)]
+            work = [] if dirty else ignored_work(tree)
+        except (OSError, subprocess.CalledProcessError):
+            continue  # a gone or unreadable copy is skipped, as in inflight_paths
         if dirty:
             kept.append(f"debug work copy {tree.name} is idle but kept: uncommitted changes")
         elif work:
@@ -719,11 +734,12 @@ def remove_idle(root: Path) -> tuple[list[tuple[str, int]], list[str]]:
     removed: list[tuple[str, int]] = []
     for tree, _branch, mb in idle:
         try:
+            carry_local_entries(root, tree)
             _git(root, "worktree", "remove", "--force", str(tree))
             removed.append((tree.name, mb))
-        except subprocess.CalledProcessError as exc:
-            kept.append(f"debug work copy {tree.name} is idle but kept: "
-                        f"{(exc.stderr or str(exc)).strip().splitlines()[-1][:120]}")
+        except (OSError, subprocess.CalledProcessError) as exc:
+            why = ((getattr(exc, "stderr", "") or str(exc)).strip().splitlines() or ["?"])[-1]
+            kept.append(f"debug work copy {tree.name} is idle but kept: {why[:120]}")
     return removed, kept
 
 

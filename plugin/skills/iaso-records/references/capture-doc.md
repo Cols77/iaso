@@ -39,8 +39,10 @@ sha256 of the owner's message: `message_digest` in `iaso clarify --wait --json`.
 - `supersedes: ["SR-###"]` on a requirement retires existing requirements the new one replaces
   (a `supersedes` link; capture names the old one's still-tested examples, so move them with
   `updates` first). Capture also names live requirements the new ones contradict or may change.
-- `implemented_by` names the paths the requirement changes; `decides: ["#1"]` points at the
-  first requirement of this document.
+- `implemented_by` names paths that already exist; capture runs before the code, so for a file
+  not written yet leave it out and link it once the file exists
+  (`iaso link SR-### implemented_by <path>`); `decides: ["#1"]` points at the first
+  requirement of this document.
 - An escalated request sets `"mode": "escalated"` in `intent`; then show
   `iaso spec show INT-###`.
 

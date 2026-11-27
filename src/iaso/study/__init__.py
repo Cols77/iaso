@@ -5,7 +5,9 @@ recommend, depth, status``, then the body in plain words with an optional mermai
 starts as an idea (DEC-207): a title, one line of why and the depth the agent recommends, with
 no body (``idea``). The owner's press in the band accepts it at a depth (``accepted``) or
 declines it (``declined``, never proposed again); only an accepted idea is written (``new``),
-at the chosen depth, then read (``opened``, ``known``, ``deeper``). A study proposed ahead of
+at the chosen depth, then read (``opened``, ``known``, ``deeper``). The press is logged
+(``study-choice``); an idea whose file says accepted or declined with no such press is an idea
+again (``unpressed``): only the owner chooses. A study proposed ahead of
 the owner's waiting questions (SR-336) holds their keys in ``serves`` and belongs to no loop step.
 A written study keeps the records it was written from (SR-360, DEC-335) in ``records``, each
 with its content hash; when one changes, ``changed`` names it and the band offers a rewrite at
@@ -38,6 +40,7 @@ OFFERED = DEPTHS
 MARKS = {"opened": "opened", "known": "known", "deeper": "deeper"}
 PICTURE_LIMIT = 65536
 FIRST = "study_first.json"     # the session's 'Study it first' choice (SR-336)
+CHOICE = "study-choice"        # the log kind of the owner's press on an idea (report-386acc31)
 _LINE = re.compile(r"^\s*-\s*(knows|needs)\s*:\s*(.+?)\s*$", re.IGNORECASE)
 _SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,79}")
 
@@ -154,6 +157,27 @@ def get(root: Path, slug: str) -> dict[str, Any]:
     return found
 
 
+def adopt(root: Path, slug: str) -> bool:
+    """A study idea filed in main's checkout (the main guard keeps a loop's records in a
+    worktree) is copied into ``root``'s own studies when ``root`` is a worktree without it.
+    True when ``root`` holds the study afterwards."""
+    if not isinstance(slug, str) or not _SLUG.fullmatch(slug):
+        return False
+    if (folder(root) / f"{slug}.md").is_file():
+        return True
+    from iaso.awareness import gitfiles
+
+    common = gitfiles.common_dir(Path(root))
+    if common is None or common.name != ".git":
+        return False
+    main = common.parent
+    theirs = folder(main) / f"{slug}.md"
+    if main.resolve() == Path(root).resolve() or not theirs.is_file() or _parse(theirs) is None:
+        return False
+    _write(folder(root) / f"{slug}.md", theirs.read_text(encoding="utf-8"))
+    return True
+
+
 def slug_of(root: Path, title: str) -> str:
     base = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:60].strip("-") or "study"
     slug, n = base, 2
@@ -265,10 +289,44 @@ def choose(root: Path, slug: str, depth: str | None) -> dict[str, Any]:
         raise ValueError(f"the study {found['title']} is no longer an idea")
     if depth is not None and depth not in OFFERED:
         raise ValueError(f"the depth is one of {', '.join(OFFERED)}")
+    status = "accepted" if depth else "declined"
     _write(folder(root) / f"{slug}.md", _front({
-        **_fields(found), "depth": depth or "",
-        "status": "accepted" if depth else "declined"}) + found["body"])
+        **_fields(found), "depth": depth or "", "status": status}) + found["body"])
+    from iaso.api import open_core
+
+    # the press itself, with the marker in force: what makes the file's status a choice
+    open_core(root).log_append("events", CHOICE, {"slug": slug, "status": status,
+                                                  "depth": depth or ""})
     return get(root, slug)
+
+
+def _pressed(root: Path) -> set[tuple[str, str, str]]:
+    """The choices the panel pressed: ``(slug, status, depth)`` of each ``study-choice`` entry
+    logged without the agent marker."""
+    from iaso import log
+    from iaso.paths import IasoPaths
+
+    return {(str(e.payload.get("slug")), str(e.payload.get("status")),
+             str(e.payload.get("depth") or ""))
+            for e in log.read(IasoPaths(Path(root)), "events", kinds=[CHOICE])
+            if e.marker == "none"}
+
+
+def unpressed(root: Path) -> list[str]:
+    """report-386acc31: an idea the file says is accepted or declined while the owner pressed
+    no such choice on the band (an edit of the file, never ``choose``) is an idea again, so the
+    band offers it and the owner picks. The slugs set back."""
+    held = [s for s in studies(root) if s["status"] in ("accepted", "declined")]
+    if not held:
+        return []
+    pressed = _pressed(root)
+    out = []
+    for s in held:
+        if (s["slug"], s["status"], s.get("depth") or "") not in pressed:
+            _write(folder(root) / f"{s['slug']}.md", _front({
+                **_fields(s), "depth": "", "status": "idea"}) + s["body"])
+            out.append(s["slug"])
+    return out
 
 
 def accepted(root: Path) -> list[dict[str, Any]]:
@@ -344,7 +402,7 @@ def add(root: Path, slug: str, body: str, records: list[dict[str, str]] | None =
     none it says no record covers the topic (EX-3). A study the owner asked to rewrite is
     written again at its depth."""
     found = get(root, slug)
-    if found["status"] != "accepted" and found.get("refresh") != "asked":
+    if found["status"] not in ("accepted", "new") and found.get("refresh") != "asked":
         raise ValueError(f"the study {found['title']} is not accepted by the owner"
                          + (" yet: propose it and wait" if found["status"] == "idea" else ""))
     if not body.strip():

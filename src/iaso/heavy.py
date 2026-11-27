@@ -2,6 +2,7 @@
 
 ``<git common dir>/iaso-heavy.lock``, created exclusively, shared by every session and
 worktree. Line 1 says what the job is (people and scripts cat it); line 2 is ``pid <n>``.
+Waiters take it in the order they came: each holds a ticket in ``iaso-heavy.queue/``.
 ``iaso heavy -- <command...>`` runs any command under it.
 """
 
@@ -16,7 +17,7 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 
-HEAVY_WAIT_S = float(os.environ.get("IASO_HEAVY_WAIT_S") or 20.0)
+HEAVY_WAIT_S = float(os.environ.get("IASO_HEAVY_WAIT_S") or 1.0)
 HELD = "IASO_HEAVY_HELD"
 _TURNS = threading.RLock()      # SR-388: threads of one process take turns too
 
@@ -79,6 +80,21 @@ def _check_space(cwd: Path, what: str) -> None:
                              "again")
 
 
+def _first(ticket: Path) -> bool:
+    """No living process has waited longer than ``ticket``'s (written again if it is gone);
+    the tickets of processes that are gone are removed."""
+    ticket.parent.mkdir(exist_ok=True)
+    ticket.touch()
+    for other in sorted(ticket.parent.iterdir()):
+        if other.name >= ticket.name:
+            break
+        pid = other.name.rpartition("-")[2]
+        if not (pid.isdigit() and _dead(int(pid))):
+            return False
+        other.unlink(missing_ok=True)
+    return True
+
+
 @contextlib.contextmanager
 def _heavy(cwd: Path, what: str) -> Iterator[None]:
     """Hold the lock for the block: wait while another job holds it (saying once what for),
@@ -89,26 +105,33 @@ def _heavy(cwd: Path, what: str) -> Iterator[None]:
     _check_space(cwd, what)
     lock = common_dir(Path(cwd)) / "iaso-heavy.lock"
     told = False
-    while True:
-        try:
-            with open(lock, "x", encoding="utf-8") as fh:
-                fh.write(f"{' '.join(what.split())}\npid {os.getpid()}\n")
-            break
-        except (FileExistsError, PermissionError):
-            job, pid = _holder(lock)
-            if _dead(pid):
-                print(f"iaso: taking over the heavy lock of process {pid}, no longer "
-                      f"running: {job}", file=sys.stderr)
-                if _holder(lock)[1] == pid:    # still the dead one: another taker may have won
-                    lock.unlink(missing_ok=True)
-                continue
-            if not told:
-                print(f"iaso: waiting for {job or 'another heavy job'}"
-                      + ("" if pid else " (a lock written by hand: if it is your own, run the "
-                         "command through `iaso heavy --` or set IASO_HEAVY_HELD=1)"),
-                      file=sys.stderr)
-                told = True
-            time.sleep(HEAVY_WAIT_S)
+    # report-4dab45ee: a job that releases and takes again at once queues behind the waiters
+    ticket = lock.with_name("iaso-heavy.queue") / f"{time.time_ns():020d}-{os.getpid()}"
+    try:
+        while True:
+            try:
+                if not _first(ticket):
+                    raise FileExistsError(lock)
+                with open(lock, "x", encoding="utf-8") as fh:
+                    fh.write(f"{' '.join(what.split())}\npid {os.getpid()}\n")
+                break
+            except (FileExistsError, PermissionError):
+                job, pid = _holder(lock)
+                if _dead(pid):
+                    print(f"iaso: taking over the heavy lock of process {pid}, no longer "
+                          f"running: {job}", file=sys.stderr)
+                    if _holder(lock)[1] == pid:  # still the dead one: another taker may have won
+                        lock.unlink(missing_ok=True)
+                    continue
+                if not told:
+                    hand = "" if pid or not lock.exists() else (
+                        " (a lock written by hand: if it is your own, run the command through "
+                        "`iaso heavy --` or set IASO_HEAVY_HELD=1)")
+                    print(f"iaso: waiting for {job or 'another heavy job'}{hand}", file=sys.stderr)
+                    told = True
+                time.sleep(HEAVY_WAIT_S)
+    finally:
+        ticket.unlink(missing_ok=True)
     os.environ[HELD] = "1"
     try:
         yield

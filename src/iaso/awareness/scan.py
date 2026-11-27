@@ -10,7 +10,9 @@ SR-079).
   learned at the session start, one git call per pair of commits, cached) only its pending
   edits count; a worktree whose HEAD or branch moved since it published (a commit no
   session saw) counts for nothing once the default branch holds its HEAD
-  (``publish.moved_since``, ``publish.contains``), however idle it stays;
+  (``publish.moved_since``, ``publish.contains``), however idle it stays, and otherwise
+  only for the listed files that still differ from the merge base of its HEAD and the
+  default branch (``publish.still_differs``);
 - branches without a worktree, from ``.iaso/cache/awareness-branches.json``; with
   ``scan_branches`` (the session start only) the branches whose tip moved are rescanned first,
   newest first, one ``git diff`` each, at most ``awareness.branch_max`` and
@@ -43,6 +45,7 @@ from iaso.awareness.publish import (
     landed,
     moved_since,
     read_changing,
+    still_differs,
     tip,
 )
 from iaso.contracts import Overlap
@@ -97,7 +100,8 @@ def _from_worktree(core: Any, wt: gitfiles.Worktree, mine: set[str], max_age_s: 
     data = read_changing(path)
     if data is None:
         return []
-    if moved_since(data, wt.branch, wt.head):
+    moved = moved_since(data, wt.branch, wt.head)
+    if moved:
         # the worktree committed (or switched branches) since its last session published:
         # its list, pending edits included, is older than its HEAD. Once the default
         # branch holds that HEAD (or the worktree left the branch it described), nothing it
@@ -109,7 +113,22 @@ def _from_worktree(core: Any, wt: gitfiles.Worktree, mine: set[str], max_age_s: 
     raw_records = data.get("records")
     records: Mapping[str, Any] = raw_records if isinstance(raw_records, Mapping) else {}
     paths = [str(p) for p in data.get("paths") or [] if isinstance(p, str)]
-    if landed(Path(core.root), data, default_tip):
+    kept = None
+    if moved:
+        # unmerged, but the default branch may have taken part of it since the list was
+        # published (a merge, then one more commit): what it already holds is not in flight
+        listed = sorted({str(p) for key in ("paths", "pending") for p in data.get(key) or []
+                         if isinstance(p, str)})
+        kept = still_differs(Path(core.root), wt.path, wt.head, default_tip, listed)
+    if kept is not None:
+        taken = [p for p in listed if p not in kept]
+        gone = ({i for ids in core.records_for_paths(taken).values() for i in ids}
+                if taken else set())
+        if kept:
+            gone -= {i for ids in core.records_for_paths(sorted(kept)).values() for i in ids}
+        paths = [p for p in paths if p in kept]
+        records = {k: v for k, v in records.items() if k not in gone}
+    elif landed(Path(core.root), data, default_tip):
         # the default branch took this branch whole since it published: only its edits
         # since its last commit are still in flight (R17), never what it committed
         paths = [str(p) for p in data.get("pending") or [] if isinstance(p, str)]
