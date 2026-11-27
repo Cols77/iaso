@@ -151,3 +151,34 @@ def test_a_heavy_job_does_not_start_when_the_disk_or_temp_is_short(
     with pytest.raises(heavy.SpaceShort, match="floor is 1 GB"):
         with heavy.heavy(tmp_path, "iaso tests run"):
             pass
+
+
+@pytest.mark.sr("SR-386")
+def test_a_free_lock_goes_to_the_job_that_waited_longest(
+        gitrepo: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    """report-4dab45ee: a job taking the lock again at once starved a waiting one. A new
+    comer queues behind a live waiter, even with the lock free; a dead one's place is
+    dropped."""
+    from iaso import heavy
+
+    monkeypatch.delenv(heavy.HELD, raising=False)
+    lock, queue = gitrepo / ".git" / "iaso-heavy.lock", gitrepo / ".git" / "iaso-heavy.queue"
+    queue.mkdir()
+    done = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"],
+                          capture_output=True, text=True)
+    gone = queue / f"{1:020d}-{done.stdout.strip()}"
+    waiter = queue / f"{2:020d}-{os.getppid()}"
+    gone.touch()
+    waiter.touch()
+    slept: list[bool] = []
+
+    def waiter_takes_its_turn(_s: float) -> None:
+        slept.append(lock.exists())
+        assert len(list(queue.iterdir())) == 2      # the waiter's ticket and this job's
+        waiter.unlink()
+
+    monkeypatch.setattr(heavy.time, "sleep", waiter_takes_its_turn)
+    with heavy.heavy(gitrepo, "a looping job"):
+        assert slept == [False] and not list(queue.iterdir())
+    err = capsys.readouterr().err
+    assert err.count("waiting for another heavy job") == 1 and "by hand" not in err
