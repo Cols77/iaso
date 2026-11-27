@@ -137,3 +137,47 @@ def test_the_tidy_sweeps_old_proof_cov_and_pytest_numbered_folders(
         os.utime(d, (two_days, two_days))
     assert sorted(landing.sweep_eval_scratch(repo)) == sorted(str(d) for d in old)
     assert fresh.exists() and not any(d.exists() for d in old)
+
+
+def test_a_folder_a_live_process_names_survives_the_sweep_and_a_run_sweeps_at_its_start(
+        repo: Path, tmp_path, monkeypatch):
+    """report-d5a411ff, report-52fb1885: an old iaso-pytest-* folder goes, even at the start of
+    a pytest run; one a live process only names on its command line or in its environment
+    (a --basetemp, IASO_COV_DATA) stays."""
+    import os
+    import subprocess
+    import sys
+    import time
+
+    from iaso.verify import runner
+
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+    old, by_cmd, by_env = (tmp_path / f"iaso-pytest-{n}" for n in ("old", "cmd", "env"))
+    for d in (old, by_cmd, by_env):
+        (d / "sub").mkdir(parents=True)
+        os.utime(d, (time.time() - 2 * 86400,) * 2)
+    cmd = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)",
+                            f"--basetemp={by_cmd}"])
+    env = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"],
+                           env={**os.environ, "IASO_COV_DATA": str(by_env / "data")})
+    try:
+        runner._sweep_leftovers(repo)
+    finally:
+        cmd.kill()
+        env.kill()
+    assert not old.exists() and by_cmd.exists() and by_env.exists()
+
+
+def test_without_proc_a_working_process_is_asked_of_lsof(tmp_path, monkeypatch):
+    """report-0ab44aff on macOS: the folder a process works in stays; no answer keeps it too."""
+    import subprocess
+    import sys
+    from types import SimpleNamespace
+
+    here = tmp_path.resolve()
+    monkeypatch.setattr(sys, "platform", "darwin")
+    said = f"p1\nfcwd\nn{here}/sub\n"
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: SimpleNamespace(stdout=said))
+    assert landing._in_use(here) and not landing._in_use(here / "other")
+    said = ""
+    assert landing._in_use(here)

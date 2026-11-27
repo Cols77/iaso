@@ -57,11 +57,15 @@ def _case(command: str, argv: list[str]) -> int:
     except (OSError, ValueError) as exc:
         print(f"iaso: evaluate case: {exc}")
         return 2
-    runmod.run_task(resolve_root(args.root), task, model=args.model,
-                    owner=owner.ScriptedOwner(args.owner_model),
-                    runs_dir=Path(args.runs_dir) if args.runs_dir else None,
-                    limits={"exchanges": args.max_exchanges, "turns": args.max_turns,
-                            "minutes": args.max_minutes})
+    try:
+        runmod.run_task(resolve_root(args.root), task, model=args.model,
+                        owner=owner.ScriptedOwner(args.owner_model),
+                        runs_dir=Path(args.runs_dir) if args.runs_dir else None,
+                        limits={"exchanges": args.max_exchanges, "turns": args.max_turns,
+                                "minutes": args.max_minutes})
+    except RuntimeError as exc:   # no claude command, no free run folder: one line, no traceback
+        print(f"iaso: evaluate case: {exc}")
+        return 1
     return 0
 
 

@@ -400,10 +400,11 @@ class _Pass:
                                    "a larger budget",
                             log=json.dumps(new["last"]))
 
-    def _finish(self, job: Job, result: JobResult) -> None:
+    def _finish(self, job: Job, result: JobResult, *, counted: bool = True) -> None:
         ledger.record(self.root, self.session, job.id)
         jobs.write_result(self.root, self.session, result)
-        self._count(job, result)
+        if counted:             # a job that only waits is neither a failure nor a reset
+            self._count(job, result)
         self.ran.append(job.id)
 
     def _step_text(self, job: Job) -> str:
@@ -420,14 +421,15 @@ class _Pass:
         return Reporter(self.root, self.session, job.kind)
 
     def _error(self, job: Job, step: str, message: str, started: str, t0: float,
-               dispatcher: str = "") -> None:
+               dispatcher: str = "", *, counted: bool = True) -> None:
         try:
             self._progress(job).failed(FAILED_STEP.format(step=self._step_text(job)))
         except Exception:  # noqa: BLE001 - the line is a courtesy
             pass
         self._finish(job, JobResult(
             job=job.id, status="error", error=JobError(step, message), dispatcher=dispatcher,
-            started=started, finished=jobs.now(), run_s=round(time.perf_counter() - t0, 3)))
+            started=started, finished=jobs.now(), run_s=round(time.perf_counter() - t0, 3)),
+            counted=counted)
 
     # -- order
     def process(self, job: Job) -> None:
@@ -532,10 +534,10 @@ class _Pass:
         """What execute does after the call: the line, the schema check, apply, the result."""
         if got[-1]:
             self._say(got[-1])
-        if got[0] == "err":
+        if got[0] in ("err", "wait"):
             if got[3]:    # SR-217 EX-4: a configured dispatcher failed: said once
                 self._unreached(module)
-            self._error(job, got[1], got[2], started, t0, got[3])
+            self._error(job, got[1], got[2], started, t0, got[3], counted=got[0] == "err")
             return
         _, answer, dname, left, _line = got
         found = schema_check.problems(answer, module.schema)
@@ -586,16 +588,20 @@ class _Pass:
     def _call(self, module: Any, job: Job, guard: Any = None) -> tuple[Any, ...]:
         """SR-387: the one way to ask. No side effect on results, the ledger, failures.json, the
         progress file or the session's lines, so it may run in a thread: ``("ok", answer,
-        dispatcher, left, line)`` or ``("err", step, message, dispatcher, line)``. With a
+        dispatcher, left, line)`` or ``("err", step, message, dispatcher, line)``; ``"wait"``
+        in place of ``"err"`` when no judge could be asked (it counts for nothing). With a
         ``guard`` (a Lock the calling thread holds) it is let go only while the model is out."""
         cascade = getattr(module, "cascade", None)
         if cascade is not None:             # SR-182: the kind chooses who answers
+            # SR-325 EX-5: the cascade's own dispatcher gets the larger budget of a retry too
             scale = dispatch.budget_scale.set(budget_scale_for(self.root, self.session))
             try:
                 done = cascade(self.core, job, system=agents.load(job.kind),
                                schema=module.schema, **({"guard": guard} if guard else {}))
             except module.Waiting as wait:
-                return "err", "dispatch", str(wait.cause), "", wait.line or ""
+                # nobody could be asked: the job waits, which is no failure of the job
+                how = "err" if getattr(wait, "asked", False) else "wait"
+                return how, "dispatch", str(wait.cause), "", wait.line or ""
             except DispatchError as exc:
                 return "err", exc.step, exc.message, "", ""
             except Exception as exc:  # noqa: BLE001 - any failure of a judge is the job's

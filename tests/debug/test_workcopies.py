@@ -5,6 +5,7 @@ disk is nearly full (SR-402). Git is real; the free space is stubbed."""
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -125,7 +126,8 @@ def test_sr401_ex5_prune_removes_every_idle_copy_and_says_how_many(
     trees = [copy(main, c) for c in ("case-a", "case-b", "case-c")]
     assert cli.main(["debug", "prune", "--root", str(main)]) == 0
     assert not any(t.exists() for t in trees)
-    assert "removed 3 idle work copies" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "removed 3 idle work copies" in out and re.search(r"\(\d+ MB freed\)", out)
 
 
 @pytest.mark.sr("SR-401")
@@ -183,6 +185,8 @@ def test_sr402_a_refused_fix_leaves_the_case_open(main: Path,
     commit_all(main, "iaso-shaped")
     debug.open_case(main, id="case-a", kind="hook-error", target="stop", detail="boom")
     monkeypatch.setattr(shutil, "disk_usage", lambda p: LOW)
+    # a machine without claude would answer "waiting" before the disk is looked at
+    monkeypatch.setattr("iaso.hosts.claude_code.claude_binary", lambda: "claude")
     out = selfdebug.fix(open_core(main), {"id": "case-a", "kind": "hook-error",
                                           "target": "stop", "detail": "boom"})
     assert out.state == "refused" and "floor is 5 GB" in out.detail
@@ -213,3 +217,23 @@ def test_sr400_slim_runs_while_a_case_is_open(main: Path) -> None:
     run_git(main, "worktree", "add", "-q", "-b", "debug/case-a", str(tree))
     done, _ = landing.slim_copies(main)
     assert [n for n, _ in done] == ["debug-case-a"]      # no fixer runs on it: slimmed
+
+
+@pytest.mark.sr("SR-401")
+def test_sr401_an_idle_copy_holding_ignored_work_is_kept_and_one_holding_caches_goes(
+        main: Path) -> None:
+    # owner 2026-11-27: known caches and build output aside, ignored files keep an idle copy
+    for case in "ab":
+        tree = main / ".iaso" / "wt" / f"debug-case-{case}"
+        run_git(main, "worktree", "add", "-q", "-b", f"debug/case-{case}", str(tree))
+    exclude = main / ".git" / "info" / "exclude"
+    exclude.write_text(exclude.read_text() + "notes/\n__pycache__/\n")
+    work, cache = (main / ".iaso" / "wt" / f"debug-case-{c}" for c in "ab")
+    (work / "notes").mkdir()
+    (work / "notes" / "trial.txt").write_text("the only copy\n", encoding="utf-8")
+    (cache / "__pycache__").mkdir()
+    (cache / "__pycache__" / "x.pyc").write_bytes(b"")
+    idle, kept = landing.idle_debug_copies(main)
+    assert [t.name for t, _, _ in idle] == ["debug-case-b"]
+    assert kept == ["debug work copy debug-case-a is idle but kept: ignored files that may be "
+                    "work (notes/)"]
