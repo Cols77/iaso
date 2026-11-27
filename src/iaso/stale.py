@@ -680,7 +680,9 @@ def settle_drift(core: Core, session: str, rows: Sequence[Row],
             continue
         cause = step.unreachable
         for link, why in step.refused:  # SR-325 EX-2; no model holds instead (SR-220 EX-5)
-            if not why.startswith(NO_MODEL) and why != OUT_OF_TIME:
+            # a change put to the owner (SR-300 EX-3) is handled, not a iaso failure
+            if (not why.startswith(NO_MODEL) and why != OUT_OF_TIME
+                    and link not in getattr(step, "asked", ())):
                 debug.open_case(core.root, id=link, kind="stale-refused", target=link,
                                 detail=why)
         if cause and waiting is not None:

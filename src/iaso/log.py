@@ -59,6 +59,7 @@ SHARED_KINDS = frozenset({
     "judgment", "test-run",
     "revocation", "escalation-declined", "renumber", "import", "claims-ingest",
     "conflict-resolution", "waiver",
+    "merge-override",     # the owner's bypass of a held merge is never silent (premerge)
     "rejection",          # DEC-598: the owner's "no", with only the digests of their words
     "proof-confirmed",    # DEC-116: the owner's yes to a proof (the outcome, not their words)
     "proof-verified", "proof-not-verified", "proof-overruled",  # SR-397: outcomes only
@@ -102,6 +103,7 @@ LOCAL_KINDS = frozenset({
     "job-note", "triage", "merge-evidence", "repin", "relink", "unlink", "eval-run", "jev-setup",
     "intent-gate", "intent-done", "card-unsettled", "answer-unbound",
     "question-withdrawn", "answer-read",
+    "study-choice",     # the owner's press on a study idea; the studies stay on the machine too
     # DEC-605, DEC-607: machine-local; a debug case's review, a mod's and the browser's hello
     "selfdebug-review", "mod-hello", "browser-hello",
 }) | OWNER_WORDS_KINDS
@@ -225,6 +227,23 @@ def _sort_name(name: str) -> tuple[str, str]:
 # --------------------------------------------------------------------------- lock
 
 
+def _holder_dead(path: Path) -> bool:
+    """The lock file names a pid that no longer runs (a crashed or killed hook)."""
+    try:
+        pid = int(path.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return False
+    if pid <= 0 or pid == os.getpid() or os.name == "nt":
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
 class _Lock:
     """The per-worktree log lock (``.iaso/cache/log.lock``); nothing spans worktrees."""
 
@@ -242,7 +261,8 @@ class _Lock:
                 return self
             except FileExistsError:
                 try:
-                    if time.time() - self.path.stat().st_mtime > LOCK_STALE_S:
+                    if (time.time() - self.path.stat().st_mtime > LOCK_STALE_S
+                            or _holder_dead(self.path)):
                         os.remove(self.path)
                         continue
                 except OSError:

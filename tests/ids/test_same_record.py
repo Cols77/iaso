@@ -81,3 +81,26 @@ def test_a_different_title_is_still_a_collision(tmp_path: Path) -> None:
     run_git(root, "merge", "--no-edit", "side", check=False)
     [found] = ids.collisions(open_core(root))
     assert found.sides == ("relay checks", "export csv")
+
+
+def test_a_record_both_sides_moved_and_reworded_is_not(tmp_path: Path) -> None:
+    """Both branches moved the records folder (the rename to IASO) and one reworded a record:
+    the file is new at its path on both sides, but the record was there at the fork."""
+    root = make_repo(tmp_path / "r")
+    old = root / "old" / "requirements"
+    old.mkdir(parents=True)
+    (old / "SR-009.md").write_text(record_text("SR-009", TITLE), encoding="utf-8")
+    commit_all(root, "the record, in the old folder")
+    for branch, title in (("side", "reworded on the side"), ("main", TITLE)):
+        run_git(root, "checkout", "-q", "-B", branch, "main" if branch == "side" else "main")
+        if branch == "main":
+            run_git(root, "checkout", "-q", "main")
+        (old / "SR-009.md").unlink(missing_ok=True)
+        write(root, "SR-009", title)
+        commit_all(root, f"{branch} moves the folder")
+        run_git(root, "checkout", "-q", "main")
+    run_git(root, "merge", "--no-edit", "side", check=False)
+    write(root, "SR-009", "reworded on the side")
+    run_git(root, "add", "-A")
+    run_git(root, "commit", "-q", "--no-verify", "--no-edit")
+    assert ids.collisions(open_core(root), "HEAD^1") == ()

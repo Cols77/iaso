@@ -256,6 +256,7 @@ def _base_lines(core: Core, commit: str, stream: str) -> list[str]:
             if line.strip()]
 
 
+_LOG_PREFIX = ".iaso/log/"
 def _digest_in(text: str | bytes) -> str | None:
     """The ``digest`` of one JSON entry, or None when it is not one."""
     try:
@@ -268,7 +269,9 @@ def _digest_in(text: str | bytes) -> str | None:
 def log_integrity(core: Core, base: str, *,
                   only: Collection[str] | None = None) -> tuple[list[str], dict[str, set[str]]]:
     """Problems (log entries present at the merge base and since modified or deleted) and the
-    digests present there (SP6 6.4).
+    digests present there (SP6 6.4). ``only`` (the pre-push hook, report-ba903806): the paths
+    still to judge; an entry file changed outside them was a landing's own change, which its
+    merge check covered: it counts as gone, not as a problem.
 
     Entry files: one ``git diff --name-status --no-renames <fork> -- .iaso/log/`` reports
     every entry file modified or deleted since the fork, in the working tree. Legacy JSONL

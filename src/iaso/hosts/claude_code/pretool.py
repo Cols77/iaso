@@ -109,8 +109,35 @@ def decide(root: Path | str, session: str, tool: str,
 
         conflict = refusal(Path(root).resolve(), session, tool, tool_input or {})
         return _deny(conflict) if conflict else {}
+    if _unrelated_to_hold(root, session, state, path):
+        return {}   # SR-378: only an edit that touches the held record waits
     reason = state.reason if state.reason and "\\" not in state.reason else FALLBACK_REASON
     return _deny(REASON.format(reason=reason))
+
+
+def _unrelated_to_hold(root: Path | str, session: str, held: Any, path: str) -> bool:
+    """An intent-change hold ("intent change: SR-1 EX-1") that a later owner message has
+    passed over waits only for files linked to its record. Any doubt keeps the hold."""
+    from iaso.understand.gate import INTENT_CHANGE
+
+    reason = held.reason
+    if not reason.startswith(INTENT_CHANGE) or not path:
+        return False
+    try:
+        from iaso.api import open_core
+        from iaso.understand.cmd_clarify import latest_prompt
+
+        core = open_core(Path(root))
+        latest = latest_prompt(core, session)
+        if latest is None or str(latest.get("digest")) == held.message_digest:
+            return False   # the held message is still the newest: it holds every edit
+
+        base = str(Path(root).resolve()).replace("\\", "/") + "/"
+        rel = path.removeprefix(base)
+        held = reason.removeprefix(INTENT_CHANGE).split()[:1]
+        return not set(held) & set(core.records_for_paths([rel])[rel])
+    except Exception:  # noqa: BLE001 - the guard never blocks on its own failure
+        return False
 
 
 def main(*, root: Path | str | None = None, watchdog: bool = True, start: float | None = None,

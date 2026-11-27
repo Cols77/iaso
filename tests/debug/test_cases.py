@@ -87,6 +87,26 @@ def test_ex2_a_refused_link_is_one_case_naming_it_and_asks_nothing(
     assert asked(stale_link, "s1") == []
 
 
+def test_ex2_a_judged_meaning_change_goes_to_the_owner_not_to_a_debug_case(
+        stale_link: Path, monkeypatch) -> None:
+    """The step handled the link (SR-300 EX-3: one owner question); that is no iaso failure,
+    so no debug case is opened for iaso to fix (case DEC-262#0)."""
+    from iaso.understand import judge as judge_mod
+    from iaso.understand import repin as meaning_check
+
+    class Changed:
+        def same_meaning(self, **shown):
+            return meaning_check.Meaning(False, "the line now carries no count")
+
+    monkeypatch.setattr(meaning_check, "open_judge", lambda core: Changed())
+    monkeypatch.setattr(meaning_check, "open_jev_tier", lambda core: None)
+    core = open_core(stale_link)
+    stale.settle_drift(core, "s1", [SimpleNamespace(record="DEC-001")])
+    asked = json.loads(judge_mod.questions_path(stale_link, "s1").read_text(encoding="utf-8"))
+    assert [q["job"] for q in asked] == [f"debug:{LINK}"]
+    assert debug.open_cases(stale_link) == []
+
+
 def test_ex3_each_case_is_rerun_once_and_listed_with_the_counts(
         stale_link: Path, monkeypatch, capsys) -> None:
     debug.open_case(stale_link, id=LINK, kind="stale-refused", target=LINK, detail="refused")
@@ -127,6 +147,23 @@ def test_ex5_the_third_failure_in_a_row_is_one_case(repo: Path) -> None:
     (row,) = debug.open_cases(repo)
     assert row["kind"] == "job-failed" and row["target"] == "read-0123"
     assert "dispatch" in row["log"]
+
+
+def test_ex5_the_case_of_a_failed_job_says_what_went_wrong(repo: Path, monkeypatch) -> None:
+    """A judge job whose inputs raise: the case names the error, not only the step, since the
+    fixer gets the case's log and not the session's result files."""
+    from iaso.understand import judge
+
+    def broken(core: object, job: Job) -> None:
+        raise ValueError("record SR-9 is unreadable")
+
+    monkeypatch.setattr(judge, "recompute", broken)
+    run = worker._Pass(open_core(repo), "s1", "tok")
+    for n in range(3):
+        run.process(Job(id=f"judge-{n}", kind="judge", session="s1"))
+    (row,) = debug.open_cases(repo)
+    assert json.loads(row["log"])["step"] == "inputs"
+    assert json.loads(row["log"])["message"] == "ValueError: record SR-9 is unreadable"
 
 
 def test_ex1_one_cause_seen_by_two_processes_is_one_case(repo: Path) -> None:

@@ -286,3 +286,15 @@ def test_ex3_three_cases_limit_two_run_side_by_side_with_their_test_runs_in_turn
     assert subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"],
                           cwd=iaso_repo, capture_output=True, text=True
                           ).stdout == " M .iaso/config.yaml\n"     # only this test's limit
+
+
+def test_a_refused_commit_fails_the_round_with_git_stderr(iaso_repo: Path) -> None:
+    hook = iaso_repo / ".git" / "hooks" / "pre-commit"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\necho no-commit-today >&2\nexit 1\n", "utf-8")
+    hook.chmod(0o755)
+    trail: list = []
+    out, _ = _run(iaso_repo, Fixer(trail, fixes_add), Stage("diagnosis", [diagnosis()], trail),
+                  Stage("review", [OK], trail), rounds=1)
+    assert out.state == "reported" and "no-commit-today" in out.detail
+    assert _commits(iaso_repo) == "0"

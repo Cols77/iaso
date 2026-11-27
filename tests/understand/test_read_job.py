@@ -143,6 +143,60 @@ def test_unshown_records_are_not_in_the_shown_set(five) -> None:
     assert read.build(five, SESSION, message={"digest": digest, "text": message}) is None
 
 
+def test_a_stated_record_the_last_message_talked_about_gets_read(
+        five, engine_standins, tmp_path: Path) -> None:
+    """The owner chose it: no summary comes back; the reader takes from the agent's last message
+    which stated records it talked about, and only those count as shown (EX-7)."""
+    from iaso.understand import read
+    from understand.fakes import as_worker
+
+    state(five, ["SR-001", "SR-002"], shown=False)
+    stated = json.loads(five.paths.stated.read_text("utf-8"))
+    five.paths.stated.write_text(json.dumps({**stated, "reply_seen": True}), "utf-8")
+    reply = "The reminder now goes out at nine."
+    transcript = tmp_path / "t.jsonl"
+    transcript.write_text("\n".join(json.dumps(e) for e in [
+        {"type": "user", "message": {"role": "user", "content": "change the reminder"}},
+        {"type": "assistant", "message": {"role": "assistant", "content": [
+            {"type": "text", "text": reply}]}}]) + "\n", "utf-8")
+    message = "ok"
+    digest = log_prompt(five, message)
+    ctx = SimpleNamespace(session_id=SESSION, root=five.root,
+                          data={"transcript_path": str(transcript)})
+
+    first = read.on_prompt(ctx, five, {"digest": digest, "text": message})
+
+    assert first is not None
+    (queued,) = files.jobs_dir(five.root, SESSION).glob("*.json")
+    job = files.job_from_json(files.read_json(queued))
+    assert job.inputs["shown"] == [] and job.inputs["reply"] == reply
+    assert [i["id"] for i in job.inputs["stated"]] == ["SR-001", "SR-002"]
+    assert read.recompute(five, job) == job.inputs
+    index = five.index()
+    entries = [{"id": i, "hash": index[i].hash, "answer": "accepted", "evidence": "ok",
+                "confidence": 0.95} for i in ("SR-001", "SR-002")]
+    with as_worker(five.root, SESSION):
+        applied = read.apply(five, job, {"talked_about": ["SR-001"], "entries": entries})
+    (kept,) = [e["payload"] for e in applied.entries if e["kind"] == "pre-intent"]
+    assert kept["asked"]["records"] == [{"id": "SR-001", "hash": index["SR-001"].hash}]
+    assert kept["question"]    # the record's text, as for any shown record
+    assert any("SR-002 was not shown" in note for note in applied.notes)
+
+
+def test_a_reply_the_owner_did_not_see_gets_no_reading(five, engine_standins,
+                                                       tmp_path: Path) -> None:
+    from iaso.understand import read
+
+    state(five, ["SR-001"], shown=False)
+    transcript = tmp_path / "t.jsonl"
+    transcript.write_text(json.dumps({"type": "assistant", "message": {
+        "role": "assistant", "content": [{"type": "text", "text": "words"}]}}) + "\n", "utf-8")
+    digest = log_prompt(five, "ok")
+    ctx = SimpleNamespace(session_id=SESSION, root=five.root,
+                          data={"transcript_path": str(transcript)})
+    assert read.on_prompt(ctx, five, {"digest": digest, "text": "ok"}) is None
+
+
 def test_schema_has_only_four_answers() -> None:
     from iaso.understand import read
 

@@ -672,9 +672,12 @@ def idle_debug_copies(root: Path) -> tuple[list[tuple[Path, str, int]], list[str
                                   "HEAD"], cwd=root, capture_output=True).returncode == 0
         if own or not in_head or _loop_reason(root, tree, branch):
             continue
-        dirty = [x for x in _git(tree, "status", "--porcelain", "--untracked-files=all"
-                                 ).splitlines() if not log.untracked_own(tree, x)]
-        work = [] if dirty else ignored_work(tree)
+        try:
+            dirty = [x for x in _git(tree, "status", "--porcelain", "--untracked-files=all"
+                                     ).splitlines() if not log.untracked_own(tree, x)]
+            work = [] if dirty else ignored_work(tree)
+        except (OSError, subprocess.CalledProcessError):
+            continue  # a gone or unreadable copy is skipped, as in inflight_paths
         if dirty:
             kept.append(f"debug work copy {tree.name} is idle but kept: uncommitted changes")
         elif work:

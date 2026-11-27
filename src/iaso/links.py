@@ -451,6 +451,9 @@ class AfterTests:
     # SR-114: what Opus found for each link Sonnet says changed (see ``_diagnosis_item``)
     diagnoses: list[dict[str, Any]] = field(default_factory=list)
     unreachable: str = ""   # SR-174: why no model could judge (the check waits, nothing decided)
+    # SR-300 EX-3: the refused links whose change went to the owner as one question: handled,
+    # so no debug case (SR-325 is for a step that fails, not for one that asks)
+    asked: list[str] = field(default_factory=list)
 
 
 def _segment(text: str, qualname: str | None) -> str | None:
@@ -587,6 +590,7 @@ def end_texts(root: Path, link: Link) -> tuple[str, str] | None:
     return None
 
 
+DISCARD_RETRIES = 2  # reruns of a discarded run before the link is refused
 REPIN_BUDGET_S = 120.0  # an explicit repin is not a hook: the turn budget would cut it short
 # SR-310: inside a hook the stale check gets the hook's remaining time, never more; a link it
 # cannot reach in time waits (SR-174), it is not refused and no case is opened
@@ -618,7 +622,14 @@ def default_runner(core: Core,
     def run(paths: list[str]) -> tuple[bool, str]:
         from iaso.verify import open_verify
 
-        report = open_verify(core).run(changed=paths, budget_s=test_budget_s(core, budget_s))
+        lane = open_verify(core)
+        report = lane.run(changed=paths, budget_s=test_budget_s(core, budget_s))
+        for _ in range(DISCARD_RETRIES):
+            # a run discarded because its inputs moved during it gives no evidence either
+            # way: run it again on the settled inputs before saying the tests do not pass
+            if not getattr(report, "discarded", None) or report.failed or report.timed_out:
+                break
+            report = lane.run(changed=paths, budget_s=test_budget_s(core, budget_s))
         deferred = getattr(getattr(report, "selection", None), "deferred", ())
         if budget_s is not None and (report.timed_out if report.run_id is not None
                                      else bool(deferred)):
@@ -855,7 +866,19 @@ def _pinned_text(root: Path, record: Record, pin_hash: str, link: Link | None = 
         old = parsed(text, record.path)
         if old is not None:
             return record_text(old)
-    return None
+    # a pin made on an uncommitted version keeps it as a blob (_keep_pinned_version)
+    store = _blob_store(root)
+    try:
+        import json
+        blob = json.loads(store.read_text(encoding="utf-8")).get(pin_hash) if store else None
+    except (OSError, ValueError):
+        blob = None
+    text = _git_text(root, ["cat-file", "blob", blob]) if blob else None
+    try:
+        old = parse_record(text, record.path) if text is not None else None
+    except Exception:  # noqa: BLE001
+        return None
+    return record_text(old) if old is not None and old.hash == pin_hash else None
 
 
 def _kept_text(root: Path, pin_hash: str) -> str | None:
@@ -958,6 +981,7 @@ def _ask_owner(core: Core, result: AfterTests, record: Record | None, target: Re
                      "description": f'Does: "{target.title}" goes back to what it said when you '
                                     "answered. Leaves undone: the work that changed it is not "
                                     "applied."}]})
+    result.asked.append(link.id)
     result.refused.append((link.id, f"{refusal}; one question to the owner through the "
                            f"question tool; on \"it still holds\", iaso repin {link.id}"))
 

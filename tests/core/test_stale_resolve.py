@@ -281,3 +281,39 @@ def test_a_run_stopped_at_the_time_limit_says_so(project: Path, monkeypatch) -> 
     ok, detail = links.default_runner(open_core(project))(["src/a.py"])
     assert not ok and detail == "stopped at the time limit"
 
+
+def test_a_run_discarded_because_its_inputs_changed_is_run_again(project: Path,
+                                                                  monkeypatch) -> None:
+    """A run discarded because its inputs moved during it gives no evidence: the stale check
+    runs it again on the settled inputs instead of refusing the link as failing (SR-206#9)."""
+    from iaso.verify import api as verify_api
+
+    reports = [verify_api.RunReport(run_id="r1", discarded="inputs changed"),
+               verify_api.RunReport(run_id="r2")]
+    calls: list[list[str]] = []
+
+    class Lane:
+        def run(self, changed, budget_s=None):
+            calls.append(list(changed))
+            return reports[len(calls) - 1]
+
+    monkeypatch.setattr("iaso.verify.open_verify", lambda core: Lane())
+    ok, detail = links.default_runner(open_core(project))(["src/a.py"])
+    assert ok and detail == "passed" and len(calls) == 2
+
+
+def test_a_run_discarded_every_time_is_still_refused(project: Path, monkeypatch) -> None:
+    """Reruns are bounded: inputs that keep moving still refuse the link, saying why."""
+    from iaso.verify import api as verify_api
+
+    class Lane:
+        runs = 0
+
+        def run(self, changed, budget_s=None):
+            Lane.runs += 1
+            return verify_api.RunReport(run_id=f"r{Lane.runs}", discarded="inputs changed")
+
+    monkeypatch.setattr("iaso.verify.open_verify", lambda core: Lane())
+    ok, detail = links.default_runner(open_core(project))(["src/a.py"])
+    assert not ok and detail == "discarded: inputs changed"
+    assert Lane.runs == 1 + links.DISCARD_RETRIES

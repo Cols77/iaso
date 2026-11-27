@@ -73,3 +73,30 @@ def test_a_stand_in_call_is_logged_like_an_askuserquestion_call(repo: Path, hook
     first, second = _answers(repo)
     assert first.payload == second.payload
     assert first.payload["answer"] == "now" and first.payload["via"] == "question-tool"
+
+
+def test_an_answer_in_main_reaches_a_worktrees_judge_question(repo: Path, hook_input,
+                                                              tmp_path: Path) -> None:
+    """report-955ebdc4: a judge question raised in a worktree, which the agent put in its own
+    words there (``iaso question reword``), is answered by the owner's question-tool answer
+    given in a session whose hook root is the main checkout."""
+    import subprocess
+
+    from iaso.understand import files, judge
+
+    wt = tmp_path / "wt"
+    subprocess.run(["git", "worktree", "add", "-b", "side", str(wt)], cwd=repo, check=True,
+                   capture_output=True)
+    raised = "Should SR-001 hold the slow tests back until the fast ones pass?"
+    files.write_json_atomic(judge.questions_path(wt, "test-session"), [{
+        "key": judge.question_key(raised), "question": raised, "job": "j",
+        "options": [{"label": "now"}, {"label": "later"}],
+        "records": [{"id": "SR-001", "hash": "h"}]}])
+    worded = ASKED["questions"][0]
+    judge.reword(open_core(wt), "test-session", [judge.question_key(raised)],
+                 worded["question"], worded["header"], worded["options"])
+    assert judge.unanswered(open_core(wt), "test-session") != []
+    _run(repo, hook_input, {"answers": {worded["question"]: "later"}})
+    (entry,) = _answers(repo)
+    assert entry.payload["asked"]["key"] == judge.question_key(raised)
+    assert judge.unanswered(open_core(wt), "test-session") == []
