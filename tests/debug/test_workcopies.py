@@ -176,6 +176,8 @@ def test_sr402_a_refused_fix_leaves_the_case_open(main: Path,
     commit_all(main, "iaso-shaped")
     debug.open_case(main, id="case-a", kind="hook-error", target="stop", detail="boom")
     monkeypatch.setattr(shutil, "disk_usage", lambda p: LOW)
+    # a machine without claude would answer "waiting" before the disk is looked at
+    monkeypatch.setattr("iaso.hosts.claude_code.claude_binary", lambda: "claude")
     out = selfdebug.fix(open_core(main), {"id": "case-a", "kind": "hook-error",
                                           "target": "stop", "detail": "boom"})
     assert out.state == "refused" and "floor is 5 GB" in out.detail
