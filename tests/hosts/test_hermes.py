@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from hosts.hermes_probe.hook_contract import SOURCE_ROOT
 from hosts_helpers import approvals_written, approve_in_agent_shell, make_project, snapshot
 
 from iaso.cli import main
@@ -19,6 +20,9 @@ from iaso.hosts.common import command_line, launcher_argv
 from iaso.hosts.hermes import install as hermes
 
 pytestmark = pytest.mark.sr("SR-283")
+needs_hermes = pytest.mark.skipif(
+    not (SOURCE_ROOT / "hermes_cli").is_dir(),
+    reason=f"no Hermes source checkout at {SOURCE_ROOT} (set HERMES_AGENT_SRC)")
 
 
 @pytest.fixture
@@ -203,13 +207,12 @@ def test_plugin_registers_bare_skills_only_when_files_match(project: Path) -> No
     assert set(ctx.skills) == {"iaso-clarify"}
 
 
+@needs_hermes
 def test_pinned_hermes_skill_view_resolves_only_qualified_names(project: Path,
                                                                tmp_path: Path) -> None:
     hermes.install(project, launcher="path")
     env = os.environ.copy()
     env["HERMES_HOME"] = str(tmp_path / "hermes-home")
-    from hosts.hermes_probe.hook_contract import SOURCE_ROOT
-
     env["PYTHONPATH"] = os.pathsep.join([str(Path(__file__).resolve().parents[2] / "src"),
                                          str(SOURCE_ROOT)])
     probe = Path(__file__).parent / "hermes_probe" / "skill_resolution.py"
@@ -222,6 +225,7 @@ def test_pinned_hermes_skill_view_resolves_only_qualified_names(project: Path,
     assert not data["flat"]["success"]
 
 
+@needs_hermes
 def test_hook_contract_probe_consumes_source_fixture() -> None:
     probe = Path(__file__).parent / "hermes_probe" / "hook_contract.py"
     result = subprocess.run([sys.executable, str(probe)], capture_output=True,
@@ -235,6 +239,7 @@ def test_hook_contract_probe_consumes_source_fixture() -> None:
     assert data["parentless_cron_authenticated"] is False
 
 
+@needs_hermes
 def test_hook_contract_rejects_invented_absent_field() -> None:
     from hosts.hermes_probe import hook_contract
 
