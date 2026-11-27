@@ -1513,14 +1513,13 @@ def carry_local_entries(main: Path, tree: Path) -> list[str]:
             rel = f"{kind}/{name}"
             if not name.endswith(".json") or rel in tracked:
                 continue
-            if (target / kind / name).exists():
-                if (target / kind / name).read_bytes() != (source / kind / name).read_bytes():
-                    raise OSError(f"log entry {rel} differs in the main checkout")
+            data = (source / kind / name).read_bytes()
+            try:
+                _write_new(IasoPaths(main), target / kind, data, [name])   # SR-232: no replace
+            except FileExistsError:
+                if (target / kind / name).read_bytes() != data:
+                    raise OSError(f"log entry {rel} differs in the main checkout") from None
                 continue
-            (target / kind).mkdir(parents=True, exist_ok=True)
-            part = target / kind / (name + ".part")   # no reader takes a half-written entry
-            part.write_bytes((source / kind / name).read_bytes())
-            os.replace(part, target / kind / name)
             carried.append(rel)
     return carried
 
