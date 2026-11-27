@@ -563,7 +563,7 @@ def _loop_reason(root: Path, tree: Path, branch: str) -> str:
 # report (iaso-ple, 2026-11-27): a status listing leaves out ignored files, so a worktree whose
 # only work was ignored output (a runs/ folder of trial evidence) was removed with it
 REGENERATED = frozenset({"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", ".venv",
-                         "venv"})
+                         "venv", "node_modules", "build", "dist"})   # caches and build output
 
 
 def ignored_work(tree: Path) -> list[str]:
@@ -661,8 +661,12 @@ def idle_debug_copies(root: Path) -> tuple[list[tuple[Path, str, int]], list[str
             continue
         dirty = [x for x in _git(tree, "status", "--porcelain", "--untracked-files=all"
                                  ).splitlines() if not log.untracked_own(tree, x)]
+        work = [] if dirty else ignored_work(tree)
         if dirty:
             kept.append(f"debug work copy {tree.name} is idle but kept: uncommitted changes")
+        elif work:
+            kept.append(f"debug work copy {tree.name} is idle but kept: ignored files that may "
+                        f"be work ({', '.join(work[:3])})")
         else:
             idle.append((tree, branch, _size_mb(tree)))
     return sorted(idle, key=lambda i: -i[2]), kept

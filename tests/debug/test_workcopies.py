@@ -208,3 +208,23 @@ def test_sr400_slim_runs_while_a_case_is_open(main: Path) -> None:
     run_git(main, "worktree", "add", "-q", "-b", "debug/case-a", str(tree))
     done, _ = landing.slim_copies(main)
     assert [n for n, _ in done] == ["debug-case-a"]      # no fixer runs on it: slimmed
+
+
+@pytest.mark.sr("SR-401")
+def test_sr401_an_idle_copy_holding_ignored_work_is_kept_and_one_holding_caches_goes(
+        main: Path) -> None:
+    # owner 2026-11-27: known caches and build output aside, ignored files keep an idle copy
+    for case in "ab":
+        tree = main / ".iaso" / "wt" / f"debug-case-{case}"
+        run_git(main, "worktree", "add", "-q", "-b", f"debug/case-{case}", str(tree))
+    exclude = main / ".git" / "info" / "exclude"
+    exclude.write_text(exclude.read_text() + "notes/\n__pycache__/\n")
+    work, cache = (main / ".iaso" / "wt" / f"debug-case-{c}" for c in "ab")
+    (work / "notes").mkdir()
+    (work / "notes" / "trial.txt").write_text("the only copy\n", encoding="utf-8")
+    (cache / "__pycache__").mkdir()
+    (cache / "__pycache__" / "x.pyc").write_bytes(b"")
+    idle, kept = landing.idle_debug_copies(main)
+    assert [t.name for t, _, _ in idle] == ["debug-case-b"]
+    assert kept == ["debug work copy debug-case-a is idle but kept: ignored files that may be "
+                    "work (notes/)"]
