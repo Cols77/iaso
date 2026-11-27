@@ -90,6 +90,7 @@ HOLD_KEY = "iaso.mergeHold"
 NL = "\n"
 NO_FF = "--no-ff"
 NO_FF_KEY = "iaso.noFastForward"   # set when iaso added --no-ff (so uninstall removes it)
+JUDGE_S = 60  # the longest one rewording judgment may take
 CAP = 10
 
 
@@ -672,7 +673,8 @@ def delivered_proofs(core: Any, messages: Sequence[tuple[str, str]], *, base: st
     is a changed intent, which the proof exercises. A requirement whose linked code or tests
     changed while its words stand owes none: its tests verify it and the judges keep it
     coherent with them (owner 2026-11-24, report-251bc353; before that, linked code or a
-    commit naming it also counted, owner 2026-11-08). Without ``base`` (no way to compare),
+    commit naming it also counted, owner 2026-11-08). DEC-628: a reworded one the judge reads
+    as no change of behaviour owes none either. Without ``base`` (no way to compare),
     the requirements the incoming commits' SR trailers name."""
     from iaso.capture.proof import unconfirmed_proofs
     from iaso.claims import claimed_ids, trailer_aliases
@@ -683,7 +685,34 @@ def delivered_proofs(core: Any, messages: Sequence[tuple[str, str]], *, base: st
         aliases = trailer_aliases(core)
         return unconfirmed_proofs(core, [i for sha, message in messages
                                          for i in claimed_ids(aliases, sha, message)])
-    return unconfirmed_proofs(core, _reworded(core, base, paths, core.index()))
+    index = core.index()
+    rows = unconfirmed_proofs(core, _reworded(core, base, paths, index))
+    return [r for r in rows if _behaviour_changed(core, base, r["id"], index)]
+
+
+def _behaviour_changed(core: Any, base: str, rid: str, index: Mapping[str, Any]) -> bool:
+    """DEC-628: whether the reworded requirement ``rid`` owes an evaluator run. A new one
+    does; one the meaning judge reads as only aligned with decisions already made (those that
+    ``decides`` it) does not. No judge or no usable answer: it does."""
+    from iaso.understand.repin import open_judge
+
+    record = index[rid]
+    before = _git(Path(core.root), "show", f"{base}:{record.path}")
+    judge = None if before is None else open_judge(core)
+    if judge is None:
+        return True
+    judge.time_limit(JUDGE_S)
+    decided = [f"{d.id}: {d.fields.get('chosen') or ''}" for d in index.values()
+               if d.kind == "decision" and any(
+                   link.kind == "decides" and link.target.record == rid for link in d.links)]
+    after = (Path(core.root) / record.path).read_text(encoding="utf-8", errors="replace")
+    asked = ("Judge only whether this requirement's rewording changes the behaviour it asks "
+             "for. Wording that only brings it in line with these decisions already made is "
+             "unchanged: " + ("; ".join(decided) or "none") + ".\n\n" + before)
+    verdict = judge.same_meaning(requirement=asked, link_id=rid, link_kind="reworded",
+                                 path=record.path, before=before.split("\nlinks:")[0],
+                                 after=after.split("\nlinks:")[0])
+    return verdict.unchanged is not True
 
 
 def merged_messages(root: Path, base: str, *, own_too: bool = False,

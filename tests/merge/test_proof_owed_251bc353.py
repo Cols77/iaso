@@ -154,3 +154,27 @@ def test_a_finished_case_copy_is_removed_once_its_branch_keeps_it(
     listed = subprocess.run(["git", "worktree", "list"], cwd=repo, capture_output=True,
                             text=True).stdout
     assert str(trees[0]) not in listed
+
+
+@pytest.mark.parametrize("unchanged, owed", [(True, []), (False, ["SR-001"]),
+                                             (None, ["SR-001"])])
+def test_a_reword_the_judge_reads_as_no_change_of_behaviour_owes_no_proof(
+        repo: Path, monkeypatch: pytest.MonkeyPatch, unchanged: bool | None,
+        owed: list[str]) -> None:
+    """DEC-628: only a change of behaviour owes an evaluator run; no usable answer owes it."""
+    from iaso.understand import repin
+
+    class Judge:
+        def time_limit(self, seconds: float) -> None:
+            pass
+
+        def same_meaning(self, **asked: str) -> repin.Meaning:
+            assert asked["before"] != asked["after"]
+            return repin.Meaning(unchanged, "stub")
+
+    monkeypatch.setattr(repin, "open_judge", lambda core: Judge())
+    _feat(repo)
+    reword(repo)
+    repin_all(repo)
+    commit(repo, "reword SR-001\n\nSR: SR-001")
+    assert _owed(repo) == owed
