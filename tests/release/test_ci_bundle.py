@@ -18,7 +18,10 @@ pytestmark = pytest.mark.sr("SR-455")
 
 def test_bundle_fresh_holds_on_a_bare_checkout(tmp_path: Path) -> None:
     archive = tmp_path / "head.tar"
-    subprocess.run(["git", "archive", "-o", str(archive), "HEAD"], cwd=REPO, check=True)
+    # without the log: half a gigabyte the check never reads, which filled a RAM-backed temp
+    # folder in the middle of a full run and failed this test only there (report-b83aebee)
+    subprocess.run(["git", "archive", "-o", str(archive), "HEAD", "--", ".",
+                    ":(exclude).iaso/log"], cwd=REPO, check=True)
     checkout = tmp_path / "checkout"
     with tarfile.open(archive) as tar:
         tar.extractall(checkout, filter="data")
