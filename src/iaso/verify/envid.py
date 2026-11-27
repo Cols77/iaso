@@ -19,7 +19,8 @@ from iaso.paths import state_dir
 
 def test_interpreter(root: Path | str, configured: str = "") -> str:
     """The interpreter that runs the repository's tests: ``verify.python`` when set, else the
-    repository's ``.venv`` (or the main checkout's, in a linked worktree) when it exists, else the one iaso runs in. Under the plugin that
+    repository's ``.venv`` (or the main checkout's, in a linked worktree) when it exists, else the
+    one iaso runs in. Under the plugin that
     last one is iaso's private environment, which has no pytest and none of the project's
     test dependencies, so a project with a ``.venv`` is run there."""
     if configured:
@@ -38,7 +39,8 @@ def _main_checkout(root: Path | str) -> Path | None:
     import subprocess
 
     try:
-        out = subprocess.run(["git", "-C", str(root), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        out = subprocess.run(["git", "-C", str(root), "rev-parse", "--path-format=absolute",
+                              "--git-common-dir"],
                              capture_output=True, text=True, timeout=10).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return None

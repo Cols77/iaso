@@ -1,4 +1,5 @@
-"""report-b8d5754f: a plain host line is not the owner's; the early question tells both sides apart."""
+"""report-b8d5754f: a plain host line is not the owner's; the early question tells both
+sides apart."""
 from __future__ import annotations
 
 from iaso.awareness import early

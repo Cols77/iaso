@@ -61,7 +61,8 @@ def _clip_pair(theirs: str, ours: str, width: int = 160) -> tuple[str, str]:
     ca, cb = _clip(a, width), _clip(b, width)
     if ca != cb or a == b:
         return ca, cb
-    at = next((i for i, (x, y) in enumerate(zip(a, b, strict=False)) if x != y), min(len(a), len(b)))
+    at = next((i for i, (x, y) in enumerate(zip(a, b, strict=False)) if x != y),
+              min(len(a), len(b)))
     start = max(0, at - 20)
     pre = "..." if start else ""
     return pre + _clip(a[start:], width - len(pre)), pre + _clip(b[start:], width - len(pre))

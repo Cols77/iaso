@@ -125,7 +125,8 @@ def _bash_refuses(top: Path, base: Path, words: list[str]) -> bool:
     args = iaso_args(words)
     if args is not None:
         if args[1:2] in (["-h"], ["--help"]) or _records_untracked(top):
-            return False  # direct subcommand help exits during argument parsing; help writes nothing
+            # direct subcommand help exits during argument parsing; help writes nothing
+            return False
         sub = next((a for a in args if not a.startswith("-")), "")
         return sub in IASO_WRITES or (
             sub == "intent" and any(a == "--quote" or a.startswith("--quote=") for a in args))
