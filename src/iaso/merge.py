@@ -319,11 +319,13 @@ def log_integrity(core: Core, base: str, *,
             gone.add(name)
             kind = name.split("/", 1)[0]
             if kind not in archived:   # SR-322 EX-4: a compaction moved it into its segment
-                try:
-                    with open(f"{core.root}/{prefix}{kind}/{log.SEGMENT}", "rb") as fh:
-                        archived[kind] = {_digest_in(line) for line in fh} - {None}
-                except OSError:
-                    archived[kind] = set()
+                archived[kind] = set()
+                for part in log.segment_parts(f"{core.root}/{prefix}{kind}"):
+                    try:
+                        with open(part, "rb") as fh:
+                            archived[kind] |= {_digest_in(line) for line in fh} - {None}
+                    except OSError:
+                        pass
             if _digest_in(_git(core, "show", f"{fork}:{path}", check=False)) in archived[kind]:
                 continue
             problems.append(f"{path}: entry deleted since merge-base {fork[:12]}")
