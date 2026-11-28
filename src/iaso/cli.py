@@ -279,7 +279,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         try:
             return int(run(command, args[1:]) or 0)
         finally:
-            commit_records()
+            # git runs these in the middle of its own merge or commit: HEAD must not move
+            if not (command == "merge-driver" or "--hook" in args or "check-msg" in args[1:2]):
+                commit_records()
     except SystemExit as exc:  # a module's argparse --help or usage error
         code = exc.code
         return code if isinstance(code, int) else (0 if code is None else 2)

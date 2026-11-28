@@ -167,3 +167,12 @@ def test_a_hook_commits_what_it_wrote(repo, monkeypatch):
                                                              "session_id": "s"})))
     assert run_hook("stop", handler, root=repo, watchdog=False) == 0
     assert dirty(repo) == []
+
+
+@pytest.mark.parametrize("argv", [["merge-driver", "x"], ["merge-check", "--hook", "x"],
+                                  ["trailers", "check-msg", "x"]])
+def test_a_command_git_runs_never_commits(monkeypatch, argv):
+    ran = []
+    monkeypatch.setattr("iaso.cli.commit_records", lambda: ran.append(1))
+    main(argv)   # refused for its arguments or not: nothing is committed either way
+    assert ran == []
