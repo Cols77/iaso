@@ -47,6 +47,17 @@ def markers(root: Path) -> dict[str, dict]:
     return out
 
 
+def _records_only(root: Path, sha: str, subject: str) -> bool:
+    """A commit ``log.commit_written`` made: its subject, and nothing outside iaso's folder."""
+    from iaso.log import RECORDS_SUBJECT
+
+    if subject != RECORDS_SUBJECT:
+        return False
+    paths = _paths(_git(root, "diff", "--relative", "--name-only", "-z", f"{sha}^1", sha))
+    prefix = f"{state_dir(root).name}/"
+    return bool(paths) and all(p.startswith(prefix) for p in paths)
+
+
 def landed(root: Path, base: str) -> Coverage:
     """The coverage of ``base..HEAD`` by the landings this checkout recorded."""
     from iaso.boundary.landing import tidy_subject
@@ -85,7 +96,9 @@ def landed(root: Path, base: str) -> Coverage:
                 covered.update(row[0] for row in rows[i:until])
                 tidy_head = sha
                 continue
-        if tidy_head and len(parents) == 1 and subjects.get(sha) == tidy_subject(tidy_head):
+        if len(parents) == 1 and _records_only(root, sha, subjects.get(sha, "")):
+            covered.add(sha)   # iaso's own small commit: nothing a push has to judge
+        elif tidy_head and len(parents) == 1 and subjects.get(sha) == tidy_subject(tidy_head):
             covered.add(sha)
         else:
             tidy_head = ""

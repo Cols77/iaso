@@ -54,9 +54,36 @@ def picture_path(root: Path) -> Path:
 
 
 def _write(path: Path, text: str) -> None:
+    from iaso import log
+
+    # the checkout: a study sits two folders below it, the picture one
+    log.note_write(path.parents[2 if path.parent.name == "studies" else 1], path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     tmp.write_text(text, encoding="utf-8", newline="\n")
+    os.replace(tmp, path)
+
+
+def _marks_path(root: Path) -> Path:
+    return state_dir(Path(root)) / "cache" / "study-marks.json"
+
+
+def _marks(root: Path) -> dict[str, dict[str, str]]:
+    try:
+        held = json.loads(_marks_path(root).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return held if isinstance(held, dict) else {}
+
+
+def _set_mark(root: Path, slug: str, changed: str, refresh: str) -> None:
+    """Whether a study is out of date and what the owner answered: derived on this checkout,
+    kept in its cache, never in the tracked file (DEC-634)."""
+    held = {**_marks(root), slug: {"changed": changed, "refresh": refresh}}
+    path = _marks_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(held, ensure_ascii=False), encoding="utf-8")
     os.replace(tmp, path)
 
 
@@ -144,7 +171,8 @@ def studies(root: Path) -> list[dict[str, Any]]:
     base = folder(root)
     paths = sorted(base.glob("*.md"), key=lambda p: (p.stat().st_mtime_ns, p.name)) \
         if base.is_dir() else []
-    return [s for p in paths if (s := _parse(p))]
+    marks = _marks(root)
+    return [{**s, **marks.get(s["slug"], {})} for p in paths if (s := _parse(p))]
 
 
 def get(root: Path, slug: str) -> dict[str, Any]:
@@ -154,7 +182,7 @@ def get(root: Path, slug: str) -> dict[str, Any]:
     found = _parse(path) if path.is_file() else None
     if found is None:
         raise LookupError("Unknown study")
-    return found
+    return {**found, **_marks(root).get(slug, {})}
 
 
 def adopt(root: Path, slug: str) -> bool:
@@ -260,7 +288,8 @@ def first_keys(root: Path, session: str) -> set[str]:
 
 
 def _fields(found: dict[str, Any]) -> dict[str, Any]:
-    return {k: v for k, v in found.items() if k not in ("slug", "body", "status")}
+    skip = ("slug", "body", "status", "changed", "refresh")   # the last two: ``_set_mark``
+    return {k: v for k, v in found.items() if k not in skip}
 
 
 def progress(root: Path, slug: str, step: str = "", done: int = 0, total: int = 0, *,
@@ -425,7 +454,8 @@ def add(root: Path, slug: str, body: str, records: list[dict[str, str]] | None =
     head = "" if records or NO_RECORD in body else NO_RECORD + "\n\n"
     tail = ("\n\nWritten from: " + ", ".join(f"{r['id']} {r['title']}" for r in records)
             if records else "")
-    fields = {**_fields(found), "records": records, "changed": "", "refresh": ""}
+    fields = {**_fields(found), "records": records}
+    _set_mark(root, slug, "", "")
     if not clips:      # with clips the bar goes when the last passes its check (video.check)
         fields.pop("progress", None)
     _write(folder(root) / f"{slug}.md",
@@ -447,9 +477,7 @@ def out_of_date(root: Path, index: Any) -> list[str]:
         if changed:
             out.append(s["slug"])
         if changed != s.get("changed", ""):
-            _write(folder(root) / f"{s['slug']}.md", _front({
-                **_fields(s), "changed": changed, "refresh": "", "status": s["status"]})
-                + s["body"])
+            _set_mark(root, s["slug"], changed, "")
     return out
 
 
@@ -459,9 +487,7 @@ def refresh(root: Path, slug: str, yes: bool) -> dict[str, Any]:
     found = get(root, slug)
     if not found.get("changed"):
         raise ValueError(f"the study {found['title']} is not out of date")
-    _write(folder(root) / f"{slug}.md", _front({
-        **_fields(found), "refresh": "asked" if yes else "no", "status": found["status"]})
-        + found["body"])
+    _set_mark(root, slug, found["changed"], "asked" if yes else "no")
     return get(root, slug)
 
 

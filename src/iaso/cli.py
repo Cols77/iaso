@@ -235,6 +235,15 @@ def utf8_output() -> None:
             pass
 
 
+def commit_records() -> None:
+    """The end of a unit of work: commit what it wrote in main's checkout (DEC-634)."""
+    log = sys.modules.get("iaso.log")   # nothing was written without it
+    if log is None:
+        return
+    for line in log.commit_written():
+        print(line, file=sys.stderr)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """`iaso <command> ...`: import ROUTES[command] lazily and return its run()."""
     utf8_output()
@@ -267,7 +276,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if run is None:
         return _not_available(command)
     try:
-        return int(run(command, args[1:]) or 0)
+        try:
+            return int(run(command, args[1:]) or 0)
+        finally:
+            # git runs these in the middle of its own merge or commit: HEAD must not move
+            if not (command == "merge-driver" or "--hook" in args or "check-msg" in args[1:2]):
+                commit_records()
     except SystemExit as exc:  # a module's argparse --help or usage error
         code = exc.code
         return code if isinstance(code, int) else (0 if code is None else 2)

@@ -7,6 +7,7 @@ import json
 import os
 import time
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 from iaso.contracts import KIND_DIR, Record
@@ -183,6 +184,7 @@ class Store:
         data = ordered_frontmatter(kind, record_id, fields)
         text = "---\n" + dump_frontmatter(data) + "---\n" + body
         path.parent.mkdir(parents=True, exist_ok=True)
+        _note_write(self.paths.root, path)
         path.write_bytes(text.encode("utf-8"))
         self.invalidate()
         return self.index()[record_id]
@@ -201,9 +203,16 @@ class Store:
         else:
             data.pop("links", None)
         new_text = "---\n" + dump_frontmatter(data) + "---\n" + body
+        _note_write(self.paths.root, path)
         path.write_bytes(new_text.encode("utf-8"))
         self.invalidate()
         return self.index()[record_id]
+
+
+def _note_write(root: Path, path: Path) -> None:
+    from iaso import log
+
+    log.note_write(root, path)
 
 
 # -- the index cache (spec 10): parsed frontmatter keyed by each file's content digest, so a
