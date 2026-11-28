@@ -53,7 +53,8 @@ def _records_only(root: Path, sha: str, subject: str) -> bool:
 
     if subject != RECORDS_SUBJECT:
         return False
-    paths = _paths(_git(root, "diff", "--relative", "--name-only", "-z", f"{sha}^1", sha))
+    paths = _paths(_git(root, "diff", "--relative", "--name-only", "--no-renames", "-z",
+                        f"{sha}^1", sha))
     prefix = f"{state_dir(root).name}/"
     return bool(paths) and all(p.startswith(prefix) for p in paths)
 
