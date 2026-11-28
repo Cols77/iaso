@@ -343,7 +343,7 @@ class PremergeReport:
     intent_conflicts: tuple[Mapping[str, Any], ...] = ()  # {ic, record, title, card}
     collisions: tuple[Mapping[str, Any], ...] = ()       # {id, line}
     unstaged: tuple[str, ...] = ()       # .iaso/ paths that differ from the index committed
-    outside: tuple[str, ...] = ()        # .iaso/ edits the merge does not touch: listed only
+    outside: tuple[str, ...] = ()        # .iaso/ edits the merge does not touch: never printed
     unreadable: tuple[Mapping[str, Any], ...] = ()       # {path, line}
     settled: tuple[str, ...] = ()        # R17: conflicts the owner's earlier answer settled
     stale_links: tuple[str, ...] = ()    # SR-166: links the merge leaves stale
@@ -506,8 +506,8 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
         changed = _git(root, "diff", "--cached", "--name-only", "-z", base) or ""
     paths = sorted({p for p in changed.split("\0") if p})
     # edits in the checkout that are no part of the merge (pin edits of background jobs,
-    # another session's records) are listed, never a hold; only a path the merge changes
-    # and left unstaged holds
+    # another session's records) never hold and are listed in the full report only (SR-374
+    # EX-6); only a path the merge changes and left unstaged holds
     outside = tuple(p for p in unstaged if p not in paths)
     unstaged = tuple(p for p in unstaged if p in paths)
     # (commit, message) pairs: an incoming commit's trailers are read through any renumber
@@ -990,9 +990,6 @@ def render(report: PremergeReport) -> list[str]:
         out.append(owner_text.PREMERGE_UNSTAGED_HEADER)
         out.extend(_capped([owner_text.PREMERGE_UNSTAGED.format(path=path, finish=finish)
                             for path in report.unstaged]))
-    if report.outside:
-        out.append("edits in the checkout that are not part of this merge (listed, not held):")
-        out.extend(_capped([f"  {path}" for path in report.outside]))
     if report.exit and report.operation == "fast-forward":
         out.append(owner_text.FF_UNDONE.format(merging=report.merging, into=report.into))
     elif report.exit:

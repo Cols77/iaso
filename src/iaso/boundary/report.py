@@ -67,6 +67,7 @@ class MergeReport:
     # SR-127, DEC-037: touched requirements whose proof was not shown working ({id, title,
     # why}: no proof, not run, failed); information for the owner, never a hold
     not_shown: tuple[Mapping[str, Any], ...] = ()
+    uncommitted: tuple[str, ...] = ()  # .iaso/ edits git will not record: listed, never a hold
     # SR-165, SR-166: the sections the pre-merge hook prints (``premerge.drift_problems``):
     # new stale links and links to untested files hold (exit 1), contradictions wait (exit 4)
     stale_links: tuple[str, ...] = ()
@@ -292,6 +293,7 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
         delivered_proofs,
         merged_messages,
         open_questions_on,
+        unstaged_iaso,
     )
     from iaso.merge import (
         GitError,
@@ -400,7 +402,8 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
         into_default=into_default,
         landed=() if coverage is None else tuple(coverage.covered))
     unmerged, conflicts = _merge_state(core, hook)
-    report = _replace(report, unmerged=tuple(unmerged), intent_conflicts=tuple(conflicts))
+    report = _replace(report, unmerged=tuple(unmerged), intent_conflicts=tuple(conflicts),
+                      uncommitted=tuple(unstaged_iaso(Path(core.root))))
     if not hook:   # the pre-push hook makes no live judge call; the pre-merge hook did these
         from iaso.boundary.premerge import drift_problems
 
@@ -528,6 +531,9 @@ def render(report: MergeReport) -> list[str]:
     from iaso.boundary.premerge import drift_lines
 
     out.extend(drift_lines(report))
+    if report.uncommitted:
+        out.append("uncommitted record files in the checkout (listed, not held):")
+        out.extend(_capped([f"  {path}" for path in report.uncommitted]))
     if report.unmerged:
         from iaso.mergedriver.unmerged import unmerged_lines
 
