@@ -150,8 +150,8 @@ def cmd_init(command: str, argv: list[str]) -> int:
             backend = str(load_config(root).judgment.backend).strip().lower()
         except Exception:  # an unreadable config is reported by the commands that need it
             backend = ""
-        if backend != "jev":
-            summary.append(owner_text.INIT_JEV_UNSET)
+        if backend != "judge":
+            summary.append(owner_text.INIT_JUDGE_UNSET)
         emit(summary, False)
         return 0
     if args.as_json:
