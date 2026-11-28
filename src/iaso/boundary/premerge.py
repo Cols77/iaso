@@ -504,9 +504,10 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     else:
         changed = _git(root, "diff", "--cached", "--name-only", "-z", base) or ""
     paths = sorted({p for p in changed.split("\0") if p})
-    # edits in the checkout that are no part of the merge: each writer commits its own, so
-    # one left over holds a merge into the default branch (DEC-634); elsewhere it is listed
-    outside = tuple(p for p in unstaged if p not in paths)
+    # record edits in the checkout that are no part of the merge: each writer commits its own
+    # since DEC-634's first step (3e3b2a928), so one left over holds a merge into the default
+    # branch; elsewhere it is listed. Log entries not committed yet never hold (SR-260)
+    outside = tuple(p for p in unstaged if p not in paths and not p.startswith(".iaso/log/"))
     unstaged = tuple(p for p in unstaged if p in paths)
     # (commit, message) pairs: an incoming commit's trailers are read through any renumber
     messages: list[tuple[str, str]] = []
