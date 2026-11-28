@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from capture_helpers import log_prompt
+from conftest import git
 
 from iaso.api import open_core
 from iaso.capture import evaluatorpref, proof
@@ -81,3 +82,13 @@ def test_ex5_the_terminal_command_writes_nothing_in_an_agents_shell(
     agent_shell_setup(monkeypatch)
     assert run(repo, "config", "evaluator", "always") != 0
     assert not _picked(repo)
+
+
+def test_a_worktree_sees_the_choice_typed_in_main(repo_core, repo: Path) -> None:
+    """report-f0c5d74b: the typed words stay in main, so a linked worktree reads main's."""
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "records")
+    _type(repo, "/iaso evaluator always")
+    wt = repo.parent / "wt"
+    git(repo, "worktree", "add", "-q", "-b", "side", str(wt))
+    assert evaluatorpref.always(open_core(wt))
