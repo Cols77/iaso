@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -64,7 +65,9 @@ def test_install_idempotent_preserves_foreign(project: Path) -> None:
     assert "notify" not in config        # Codex ignores it in a project's config
     for event in ("SessionStart", "UserPromptSubmit", "Stop"):
         ours = [h["command"] for g in hooks[event] for h in g["hooks"] if "--host" in h["command"]]
-        assert Path(shlex.split(ours[0])[0]).is_absolute()   # no PATH lookup by the host
+        program = shlex.split(ours[0])[0]
+        if program != "uv" or shutil.which("uv"):    # report-a6fd219a: no uv, nothing to resolve
+            assert Path(program).is_absolute()       # no PATH lookup by the host
 
 
 def test_hook_program_is_absolute(project: Path) -> None:

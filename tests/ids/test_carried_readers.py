@@ -95,7 +95,9 @@ def _renumbered(tmp_path: Path, hook_input: Any, *, escalated: bool = False,
 
 
 def _report(origin: Path):
-    report = merge_report(open_core(origin), "HEAD^1", run_full=False)
+    # iaso commits what it writes in main (DEC-634), so the merge need not be the tip
+    merged = run_git(origin, "rev-list", "--merges", "-1", "HEAD").strip()
+    report = merge_report(open_core(origin), f"{merged}^1", run_full=False)
     assert report.error is None or report.error == "", report.error
     return report
 

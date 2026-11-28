@@ -1,0 +1,225 @@
+"""DEC-634: what a unit of work writes in main's checkout is committed by that unit."""
+
+from __future__ import annotations
+
+import io
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from iaso import log, study
+from iaso.api import open_core
+from iaso.awareness import inflight
+from iaso.boundary.landed import landed
+from iaso.cli import main
+from iaso.hosts.claude_code.hookio import run_hook
+from iaso.paths import IasoPaths
+
+
+def git(root, *args):
+    return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True,
+                          check=True).stdout
+
+
+@pytest.fixture
+def repo(repo, monkeypatch):
+    """The adopted scratch checkout on main, with a code file, as a fresh process sees it."""
+    monkeypatch.setattr(log, "_WRITTEN", {})
+    monkeypatch.setattr(log, "_RECORDS", {})
+    (repo / "code.txt").write_text("one\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "start")
+    return repo
+
+
+def write(root, rel, text, *, note=True):
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if note:
+        log.note_write(root, path)
+    path.write_text(text)
+
+
+def dirty(root):
+    return sorted(line[3:] for line in git(root, "status", "--porcelain",
+                                           "--untracked-files=all").splitlines())
+
+
+def test_commits_only_what_this_unit_wrote(repo):
+    write(repo, ".iaso/decisions/DEC-002.md", "theirs\n", note=False)
+    (repo / "code.txt").write_text("staged by someone\n")
+    git(repo, "add", "code.txt")
+    write(repo, ".iaso/decisions/DEC-001.md", "mine\n")
+
+    assert log.commit_written() == []
+
+    assert git(repo, "show", "--name-only", "--format=%s", "HEAD").split("\n")[0] \
+        == log.RECORDS_SUBJECT
+    assert git(repo, "show", "--name-only", "--format=", "HEAD").split() \
+        == [".iaso/decisions/DEC-001.md"]
+    assert dirty(repo) == [".iaso/decisions/DEC-002.md", "code.txt"]
+    assert landed(repo, "HEAD~1").covered == (git(repo, "rev-parse", "HEAD").strip(),)
+
+
+def test_a_file_changed_before_the_write_is_left_with_one_line(repo):
+    write(repo, ".iaso/decisions/DEC-001.md", "theirs\n", note=False)
+    write(repo, ".iaso/decisions/DEC-001.md", "theirs and mine\n")
+
+    lines = log.commit_written()
+
+    assert len(lines) == 1 and "DEC-001" in lines[0]
+    assert dirty(repo) == [".iaso/decisions/DEC-001.md"]
+
+
+def test_a_merge_in_progress_skips_with_one_line(repo):
+    (repo / ".git" / "MERGE_HEAD").write_text(git(repo, "rev-parse", "HEAD"))
+    write(repo, ".iaso/decisions/DEC-001.md", "mine\n")
+
+    lines = log.commit_written()
+
+    assert len(lines) == 1 and "MERGE_HEAD" in lines[0]
+    assert dirty(repo) == [".iaso/decisions/DEC-001.md"]
+
+
+def test_a_failing_commit_never_raises_and_unstages(repo):
+    hook = repo / ".git" / "hooks" / "prepare-commit-msg"   # --no-verify does not skip it
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    write(repo, ".iaso/decisions/DEC-001.md", "mine\n")
+
+    lines = log.commit_written()
+
+    assert len(lines) == 1
+    assert git(repo, "diff", "--cached", "--name-only") == ""
+
+
+def test_a_worktree_and_another_branch_are_left_alone(repo):
+    git(repo, "switch", "-q", "-c", "work")
+    write(repo, ".iaso/decisions/DEC-001.md", "mine\n")
+    head = git(repo, "rev-parse", "HEAD")
+
+    assert log.commit_written() == []
+    assert git(repo, "rev-parse", "HEAD") == head
+
+
+def test_local_kinds_and_owner_words_are_never_committed(repo):
+    paths = IasoPaths(repo)
+    log.append(paths, "events", "prompt", {"text": "the owner's words"})
+    head = git(repo, "rev-parse", "HEAD")
+
+    assert log.commit_written() == []   # only local files changed: no commit
+    assert git(repo, "rev-parse", "HEAD") == head
+
+    log.append(paths, "events", "approval", {"by": "judge"})
+    log.commit_written()
+
+    committed = git(repo, "show", "--name-only", "--format=", "HEAD").split()
+    assert committed and all("/approval/" in p for p in committed)
+
+
+def test_code_renamed_into_the_records_folder_is_not_covered(repo):
+    git(repo, "mv", "code.txt", ".iaso/code.txt")
+    git(repo, "commit", "-q", "-m", log.RECORDS_SUBJECT)
+
+    assert landed(repo, "HEAD~1").covered == ()
+
+
+# -- each writer leaves main clean
+
+
+def test_record_writer_leaves_main_clean(repo):
+    store = open_core(repo).store
+    record = store.write_record("decision", {"title": "t", "question": "q", "chosen": "c",
+                                             "alternatives": ["a"]})
+    assert log.commit_written() == []
+    assert dirty(repo) == []
+
+    store.set_links(record.id, [])
+    log.commit_written()
+    assert dirty(repo) == []
+
+
+def test_a_command_commits_its_study_idea_when_it_ends(repo):
+    assert main(["study", "propose", "--root", str(repo), "--session", "s", "--title",
+                 "How merges are held", "--why", "asked", "--depth", "diagrams",
+                 "--asked"]) == 0
+    assert dirty(repo) == []
+
+
+def test_study_marks_and_the_picture_leave_main_clean(repo):
+    slug = study.propose(repo, title="How merges are held", why="asked", depth="diagrams",
+                         loop="", step="", asked=True)
+    study.choose(repo, slug, "diagrams")
+    study.add(repo, slug, "A merge waits.\n")
+    study.mark(repo, slug, "known")
+    study.save_picture(repo, "I know merges.")
+
+    assert log.commit_written() == []
+    assert dirty(repo) == []
+
+    head = git(repo, "rev-parse", "HEAD")
+    study._set_mark(repo, slug, "A merge is held", "")   # what ``out_of_date`` writes
+    study.refresh(repo, slug, False)   # both are this checkout's cache: no commit
+    assert log.commit_written() == []
+    assert (dirty(repo), git(repo, "rev-parse", "HEAD")) == ([], head)
+    assert study.get(repo, slug)["refresh"] == "no"
+    assert [s["refresh"] for s in study.studies(repo)] == ["no"]
+
+
+def test_a_hook_commits_what_it_wrote(repo, monkeypatch):
+    def handler(ctx):
+        log.append(IasoPaths(ctx.root), "events", "approval", {"by": "judge"})
+
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"cwd": str(repo),
+                                                             "session_id": "s"})))
+    assert run_hook("stop", handler, root=repo, watchdog=False) == 0
+    assert dirty(repo) == []
+
+
+def test_a_hook_hands_its_commit_to_a_background_process(repo, monkeypatch):
+    monkeypatch.setenv("IASO_FAKE_DISPATCH", "1")
+    monkeypatch.setenv("PYTHONPATH", str(Path(log.__file__).parents[1]))
+    write(repo, ".iaso/decisions/DEC-001.md", "mine\n")
+    head = git(repo, "rev-parse", "HEAD")
+    started = []
+    popen = subprocess.Popen
+
+    def spy(argv, **options):
+        if argv[1:2] == ["-c"]:
+            started.append(popen(argv, **options))
+            return started[-1]
+        return popen(argv, **options)
+
+    monkeypatch.setattr(subprocess, "Popen", spy)
+    log.commit_later()
+    [child] = started
+    assert child.wait(timeout=30) == 0
+    assert dirty(repo) == []
+    assert git(repo, "rev-parse", "HEAD") != head
+
+
+def test_a_claim_of_main_drops_what_the_commit_holds_and_keeps_its_answers(repo):
+    store = open_core(repo).store
+    record = store.write_record("decision", {"title": "t", "question": "q", "chosen": "c",
+                                             "alternatives": ["a"]})
+    entry = inflight.record_entry(open_core(repo).index()[record.id])
+    conflict = {"record": record.id, "with": "work:", "dec": record.id}
+    inflight.record_claim(open_core(repo), records={record.id: entry}, summary="s", intent=None,
+                          conflicts=[conflict])
+    log.commit_written()
+
+    [claim] = inflight.read(repo, allow_git=True)[1]["claims"]
+    assert claim["head"] == git(repo, "rev-parse", "HEAD").strip()
+    assert claim["records"] == {} and claim["conflicts"] == [conflict]
+
+
+@pytest.mark.parametrize("argv", [["merge-driver", "x"], ["merge-check", "--hook", "x"],
+                                  ["trailers", "check-msg", "x"], ["hook", "x"],
+                                  ["hooks", "status"]])
+def test_a_command_git_runs_never_commits(monkeypatch, argv):
+    ran = []
+    monkeypatch.setattr("iaso.cli.commit_records", lambda: ran.append(1))
+    main(argv)   # refused for its arguments or not: nothing is committed either way
+    assert ran == []

@@ -243,6 +243,10 @@ def evaluate_proofs(core: Any, ids: list[str], *, run: Any = evaluate,
     folder, stamp = kw.get("runs_dir") or state_dir(Path(core.root)) / "proofs", \
         time.strftime("%Y%m%dT%H%M%S")
     verdicts = [_report(folder, stamp, v) for v in verdicts]
+    from iaso import log
+
+    for v in verdicts:   # a new name each time, so nothing of another session's is in it
+        log.note_write(core.root, v.report, new=True)
     given = {r.id: r.hash for r in records}
     from iaso.api import open_core
 

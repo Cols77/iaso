@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from iaso.contracts import LogEntry
@@ -65,7 +66,17 @@ def latest(entries: Sequence[LogEntry]) -> str | None:
 
 
 def always(core: Core) -> bool:
-    return latest(core.events()) == ALWAYS
+    """The owner's choice here, else in the main checkout of a linked worktree: the typed
+    words that validate it stay in main (DEC-116), so a worktree's own log cannot show it
+    (report-f0c5d74b). A choice made here wins over main's."""
+    state = latest(core.events())
+    if state is None:
+        from iaso.api import open_core
+        from iaso.understand.cmd_intent import _checkouts
+
+        for checkout in _checkouts(Path(core.root))[1:]:
+            state = latest(open_core(checkout).events())
+    return state == ALWAYS
 
 
 def set_terminal(core: Core, value: str) -> LogEntry:

@@ -844,7 +844,10 @@ def land(root: Path, head: str, before: str, session: str | None = None) -> dict
     step("sessions", lambda: ended.extend(ended_sessions(root, session)))
     step("backlog", do_queue)
     step("counts", lambda: cases.extend(status_cases(open_core(root), session, queued_line)))
-    moved = sum(1 for p in archived if not p.endswith("archive.jsonl"))
+    from iaso import log as iaso_log
+
+    # a path under a kind's folder that is no part of its segment is a moved entry
+    moved = sum(1 for p in archived if not iaso_log.is_segment(p.rsplit("/", 1)[-1]))
     parts = [f"tidied {', '.join([*removed, *outside])}" if removed or outside
              else "nothing to tidy",
              f"compacted {moved} log entries" if moved else "",

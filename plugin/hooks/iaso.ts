@@ -424,13 +424,23 @@ async function studyFiles(io: Io, link: IasoLink): Promise<StudyFile[]> {
   } catch {
     return found
   }
+  // out of date and the owner's answer are this checkout's cache, not the study file
+  let marks: Record<string, { changed?: string; refresh?: string } | undefined> = {}
+  if (names.length) {
+    try {
+      marks = JSON.parse(await io.read(join(link.root, stateOf(link.root), 'cache', 'study-marks.json'))) ?? {}
+    } catch {
+      marks = {}
+    }
+  }
   for (const name of names) {
     try {
       const text = await io.read(join(folder, name))
       const title = front(text, 'title')
       if (title) {
         found.push({ title, slug: name.slice(0, -3), status: front(text, 'status'), why: front(text, 'why'),
-          recommend: front(text, 'recommend'), changed: front(text, 'changed'), refresh: front(text, 'refresh'), progress: progressOf(text) })
+          recommend: front(text, 'recommend'), changed: marks[name.slice(0, -3)]?.changed ?? front(text, 'changed'),
+          refresh: marks[name.slice(0, -3)]?.refresh ?? front(text, 'refresh'), progress: progressOf(text) })
       }
     } catch {
       // a study being written: the next read names it

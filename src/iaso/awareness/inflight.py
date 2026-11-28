@@ -701,6 +701,34 @@ def sync_decisions(core: Any) -> bool:
     return True
 
 
+def follow(root: Path, branch: str, old: str, new: str, committed: Iterable[str]) -> None:
+    """The default branch moved only by iaso's own commit of ``committed`` (DEC-634). Its claims
+    made at ``old`` move to ``new``: the records that commit holds clear as after any commit
+    (SR-259 EX-10), while the answers a claim carries and its uncommitted records stay."""
+    paths = set(committed)
+
+    def mine(claim: Mapping[str, Any]) -> bool:
+        return claim.get("branch") == branch and claim.get("head") == old
+
+    if not any(mine(c) for c in read(root)[1].get("claims") or []):
+        return
+
+    def mutate(data: dict[str, Any]) -> dict[str, Any]:
+        claims = []
+        for claim in data.get("claims") or []:
+            if mine(claim):
+                claim["head"] = new
+                claim["records"] = {k: v for k, v in (claim.get("records") or {}).items()
+                                    if _entry_path(k, v, {}) not in paths}
+                if not claim["records"] and not claim.get("conflicts"):
+                    continue
+            claims.append(claim)
+        data["claims"] = claims
+        return data
+
+    update(root, mutate)
+
+
 # ------------------------------------------------------------------ the default branch since
 
 
