@@ -1343,7 +1343,6 @@ def _commit_in(root: Path) -> str:
     try:
         if new:
             _run_git(root, "add", paths=new)
-        old = _run_git(root, "rev-parse", "HEAD").strip()
         _run_git(root, "commit", "-q", "--no-verify", "-m", f"{RECORDS_SUBJECT}\n\nSR: SR-329",
                  paths=sorted(changed))
     except Exception:
@@ -1354,8 +1353,13 @@ def _commit_in(root: Path) -> str:
         records.pop(path, None)
     from iaso.awareness import inflight
 
-    branch = (root / ".git" / "HEAD").read_text(encoding="utf-8").strip().split("heads/", 1)[1]
-    inflight.follow(root, branch, old, _run_git(root, "rev-parse", "HEAD").strip(), changed)
+    try:
+        branch = (root / ".git" / "HEAD").read_text(encoding="utf-8").strip().split("heads/", 1)[1]
+        # the commit's own parent: another session may have committed since this one began
+        new, old = _run_git(root, "rev-parse", "HEAD", "HEAD^").split()
+        inflight.follow(root, branch, old, new, changed)
+    except Exception as exc:  # noqa: BLE001 - the commit is made: only the claims stayed
+        return f"{kept} iaso: records committed, but main's claims did not move: {exc}".strip()
     return kept
 
 

@@ -119,6 +119,13 @@ def test_local_kinds_and_owner_words_are_never_committed(repo):
     assert committed and all("/approval/" in p for p in committed)
 
 
+def test_code_renamed_into_the_records_folder_is_not_covered(repo):
+    git(repo, "mv", "code.txt", ".iaso/code.txt")
+    git(repo, "commit", "-q", "-m", log.RECORDS_SUBJECT)
+
+    assert landed(repo, "HEAD~1").covered == ()
+
+
 # -- each writer leaves main clean
 
 
@@ -209,7 +216,8 @@ def test_a_claim_of_main_drops_what_the_commit_holds_and_keeps_its_answers(repo)
 
 
 @pytest.mark.parametrize("argv", [["merge-driver", "x"], ["merge-check", "--hook", "x"],
-                                  ["trailers", "check-msg", "x"]])
+                                  ["trailers", "check-msg", "x"], ["hook", "x"],
+                                  ["hooks", "status"]])
 def test_a_command_git_runs_never_commits(monkeypatch, argv):
     ran = []
     monkeypatch.setattr("iaso.cli.commit_records", lambda: ran.append(1))
