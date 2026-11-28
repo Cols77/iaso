@@ -16,9 +16,13 @@ from mergedriver.mdhelpers import commit_all, ex, make_repo, record, run_git, wr
 def test_edits_outside_the_merge_hold_main_only(tmp_path: Path, into: str, code: int) -> None:
     root = make_repo(tmp_path / "main")
     write_record(root, record("SR-001", "first", statement="One.", examples=[ex(1)]))
-    entry = root / ".iaso" / "log" / "note.txt"
-    entry.parent.mkdir(parents=True, exist_ok=True)
-    entry.write_text("one\n", encoding="utf-8")
+    # not records: a log entry, a proof, a study and the config never hold
+    others = [root / ".iaso" / name for name in
+              ("config.yaml", "log/note.txt", "proofs/a.md", "studies/s.md")]
+    for other in others:
+        other.parent.mkdir(parents=True, exist_ok=True)
+        if not other.exists():
+            other.write_text("# one\n", encoding="utf-8")
     commit_all(root, "SR-001")
     wt = tmp_path / "wt"
     run_git(root, "worktree", "add", "-q", "-b", "feat-y", str(wt))
@@ -27,10 +31,13 @@ def test_edits_outside_the_merge_hold_main_only(tmp_path: Path, into: str, code:
     if into != "main":
         run_git(root, "switch", "-q", "-c", into)
     write_record(root, record("SR-002", "other", statement="Other.", examples=[ex(1)]))
-    entry.write_text("one\ntwo\n", encoding="utf-8")   # a log entry never holds
+    for other in others:
+        other.write_text(other.read_text(encoding="utf-8") + "# two\n", encoding="utf-8")
     run_git(root, "merge", "--no-commit", "--no-ff", "feat-y")
     report = check(open_core(root))
     path = ".iaso/requirements/SR-002.md"
     assert report.exit == code, report.lines
-    assert report.outside == (path,) and not report.unstaged
+    assert path in report.outside and len(report.outside) == 5 and not report.unstaged
+    holds = [line for line in report.lines if "holds the merge" in line]
+    assert [path in line for line in holds] == ([True] if code else []), report.lines
     assert any(path in line for line in report.lines), report.lines
