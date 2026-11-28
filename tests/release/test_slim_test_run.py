@@ -27,18 +27,20 @@ H = "sha256:" + "ab" * 32
 
 
 def _payload(tests: int = 3500, files: int = 250) -> dict:
-    """A full run shaped like today's: per node id, outcome, closure, hash, attempts, time."""
+    """A full run shaped like a real one: per node id, outcome, closure, hash, attempts, time;
+    test names as long as the real ones (about 50 characters) and 700 tracked files."""
     nodes = []
     for i in range(tests):
         f = i % files
-        nodes.append({"id": f"tests/area{f % 20}/test_file_{f}.py::test_case_{i}",
+        name = f"test_a_behaviour_with_a_name_as_long_as_ours_here_{i:04d}"  # real ones are long
+        nodes.append({"id": f"tests/a{f % 20}/test_{f}.py::{name}",
                       "outcome": "passed" if i % 97 else "failed",
                       "closure": "sha256:" + f"{f:02x}" * 32,
                       "test_hash": "sha256:" + f"{i:016x}" * 4,
                       "duration_s": 0.01 * (i % 7), "attempts": ["passed"]})
     return {"run_id": "r1", "full": True, "exit_status": 1, "collection_errors": [],
             "env": {"env_key": H, "identity": H}, "tree": {"head": "a" * 40},
-            "files": {f"src/iaso/mod{i}.py": H for i in range(300)}, "nodes": nodes}
+            "files": {f"src/iaso/mod{i}.py": H for i in range(700)}, "nodes": nodes}
 
 
 def _write_legacy(root: Path, payload: dict) -> Path:
@@ -73,7 +75,7 @@ def test_each_closure_hash_is_listed_once_and_no_redundant_attempts(tmp_path: Pa
     core.log_append("evidence", "test-run", _payload(600, 20))
     folder = IasoPaths(tmp_path / "r").log_kind_dir("test-run")
     text = next(folder.glob("*.json")).read_text(encoding="utf-8")
-    closure = f"{3:02x}" * 32  # stored without the shared "sha256:" prefix
+    closure = log._pack_hash("sha256:" + f"{3:02x}" * 32)
     assert text.count(closure) == 1
     assert text.count('"attempts"') == 0
 
@@ -109,6 +111,19 @@ def test_a_slim_entry_gives_the_landing_the_same_latest_full_run(tmp_path: Path)
     assert {n["id"]: (n["outcome"], n["closure"], n["test_hash"]) for n in latest["nodes"]} == \
         {n["id"]: (n["outcome"], n["closure"], n["test_hash"]) for n in payload["nodes"]}
     assert json.dumps(fullrun.clean_pass(latest))
+
+
+def test_an_earlier_slim_entry_with_hex_hashes_reads_the_same() -> None:
+    """EX-2: entries already written with the 64 hex characters still read."""
+    payload = _payload(20, 4)
+    old = log.slim_test_run(payload)
+    old["slim"]["closures"] = [log._unpack_hash(c)[7:] for c in old["slim"]["closures"]]
+    for rows in old["slim"]["files"].values():
+        for row in rows:
+            row[2] = log._unpack_hash(row[2])[7:]
+    new = log.expand_test_run(log.slim_test_run(payload))
+    assert log.expand_test_run(old)["nodes"] == new["nodes"]
+    assert log.expand_test_run(old)["nodes"][0]["test_hash"] == payload["nodes"][0]["test_hash"]
 
 
 @pytest.mark.sr("SR-322")

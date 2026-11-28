@@ -21,6 +21,7 @@ committed. Every entry records the session marker in force.
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import heapq
 import json
@@ -758,21 +759,39 @@ def slim_test_run(payload: Mapping[str, Any]) -> dict[str, Any]:
         closure = node.get("closure")
         if closure is not None and closure not in closures:
             closures.append(closure)
-        test_hash, duration = node.get("test_hash"), node.get("duration_s")
-        if isinstance(test_hash, str) and test_hash.startswith("sha256:"):
-            test_hash = test_hash[7:]  # the prefix is the same on every row; expand puts it back
-        row = [rest if sep else None, node.get("outcome"), test_hash,
+        duration = node.get("duration_s")
+        row = [rest if sep else None, node.get("outcome"), _pack_hash(node.get("test_hash")),
                None if closure is None else closures.index(closure), duration]
         extra = {k: v for k, v in node.items() if k not in _SLIM_KEYS}
         if len(node.get("attempts") or ()) > 1:
             extra["attempts"] = node["attempts"]
         files.setdefault(file, []).append(row + [extra] if extra else row)
-    out["slim"] = {"closures": [c[7:] if isinstance(c, str) and c.startswith("sha256:") else c
-                                for c in closures], "files": files}
+    out["slim"] = {"closures": [_pack_hash(c) for c in closures], "files": files}
     return out
 
 
 _SLIM_KEYS = frozenset({"id", "outcome", "test_hash", "closure", "duration_s", "attempts"})
+_SHA_HEX = re.compile(r"sha256:[0-9a-f]{64}")
+_PACKED = re.compile(r"[A-Za-z0-9+/]{43}")
+_HEX = re.compile(r"[0-9a-f]{64}")
+
+
+def _pack_hash(value: Any) -> Any:
+    """A ``sha256:`` hex hash as 43 base64 characters (SR-454: the hashes are most of a
+    full run's entry); anything else as it is."""
+    if isinstance(value, str) and _SHA_HEX.fullmatch(value):
+        return base64.b64encode(bytes.fromhex(value[7:])).decode("ascii")[:43]
+    return value
+
+
+def _unpack_hash(value: Any) -> Any:
+    """``_pack_hash`` undone; also reads the earlier slim form, the bare 64 hex characters."""
+    if isinstance(value, str):
+        if _PACKED.fullmatch(value):
+            return "sha256:" + base64.b64decode(value + "=").hex()
+        if _HEX.fullmatch(value):
+            return "sha256:" + value
+    return value
 
 
 def expand_test_run(payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -780,17 +799,13 @@ def expand_test_run(payload: Mapping[str, Any]) -> dict[str, Any]:
     slim = payload.get("slim")
     if not isinstance(slim, dict):
         return payload  # type: ignore[return-value]
-    closures = ["sha256:" + c if isinstance(c, str) and len(c) == 64 else c
-                for c in slim.get("closures") or []]
+    closures = [_unpack_hash(c) for c in slim.get("closures") or []]
     nodes = []
     for file, rows in (slim.get("files") or {}).items():
         for name, outcome, test_hash, closure, duration, *extra in rows:
-            if isinstance(test_hash, str) and not test_hash.startswith("sha256:") \
-                    and len(test_hash) == 64:
-                test_hash = "sha256:" + test_hash
             node = {"id": file if name is None else f"{file}::{name}", "outcome": outcome,
                     "duration_s": duration, "closure": None if closure is None
-                    else closures[closure], "test_hash": test_hash}
+                    else closures[closure], "test_hash": _unpack_hash(test_hash)}
             if extra:
                 node.update(extra[0])
             node.setdefault("attempts", [outcome])
