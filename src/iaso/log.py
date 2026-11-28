@@ -1122,6 +1122,108 @@ def stage_written(root: Path | str, timeout: float | None = None) -> list[str]:
     return own
 
 
+RECORDS_SUBJECT = "iaso: records written"
+_RECORDS: dict[str, dict[str, bool]] = {}   # checkout -> file this process wrote -> clean before
+_IN_PROGRESS = ("index.lock", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge",
+                "rebase-apply")
+
+
+def _on_default(root: Path) -> bool:
+    """True in a repository's main checkout with the default branch checked out."""
+    try:    # a worktree's ``.git`` is a file: reading a HEAD inside it fails
+        head = (root / ".git" / "HEAD").read_text(encoding="utf-8").strip()
+    except OSError:
+        return False
+    from iaso.boundary.premerge import default_branch_of
+
+    return head == f"ref: refs/heads/{default_branch_of(root)}"
+
+
+def _run_git(root: Path, *args: str, paths: Sequence[str] = ()) -> str:
+    import subprocess
+
+    done = subprocess.run(["git", *args, *(["--", *paths] if paths else [])], cwd=root,
+                          env={**os.environ, "GIT_LITERAL_PATHSPECS": "1"}, timeout=30,
+                          capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if done.returncode:
+        raise RuntimeError(f"git {args[0]}: {done.stderr.strip()[:200]}")
+    return done.stdout
+
+
+def _status(root: Path, paths: Sequence[str]) -> dict[str, str]:
+    """``{path: two-letter state}`` of those of ``paths`` that differ from HEAD (never an
+    ignored one)."""
+    out = _run_git(root, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all",
+                   paths=paths)
+    return {item[3:]: item[:2] for item in out.split("\0") if item}
+
+
+def note_write(root: Path | str, path: Path | str, *, new: bool = False) -> None:
+    """Call before writing a record file: ``commit_written`` takes it only when it held no
+    uncommitted change before this process's first write to it (SR-329). ``new``: called after
+    writing a file this process itself created."""
+    key = os.path.realpath(root)
+    if not _on_default(Path(key)):
+        return
+    rel = os.path.relpath(os.path.realpath(path), key).replace(os.sep, "/")
+    held = _RECORDS.setdefault(key, {})
+    if rel not in held:
+        try:
+            held[rel] = new or not _status(Path(key), [rel])
+        except Exception:  # noqa: BLE001 - unknown is not clean; the write itself goes on
+            held[rel] = False
+
+
+def commit_written() -> list[str]:
+    """End of one unit of work (a command, a hook, a worker job): in a main checkout on the
+    default branch, one commit of exactly the record files and shared log entries this process
+    wrote and git does not ignore (DEC-634). Never another session's file, never other staged
+    work, never a local kind. Never raises: returns one line for each checkout where something
+    stays uncommitted."""
+    lines = []
+    for key in sorted({*_WRITTEN, *_RECORDS}):
+        try:
+            line = _commit_in(Path(key))
+        except Exception as exc:  # noqa: BLE001 - a commit never fails the unit of work
+            line = f"iaso: what iaso wrote in {key} stays uncommitted: {exc}"
+        if line:
+            lines.append(" ".join(line.split()))
+    return lines
+
+
+def _commit_in(root: Path) -> str:
+    records = _RECORDS.get(str(root), {})
+    entries = written_here(root)
+    if not (records or entries) or not _on_default(root):
+        return ""
+    own = committable(root, [*(p for p, clean in records.items() if clean), *entries])
+    changed = _status(root, own) if own else {}
+    others = [p for p, clean in records.items() if not clean]
+    kept = (f"iaso: left uncommitted, changed before iaso wrote: {', '.join(others)}"
+            if others and _status(root, others) else "")
+    for path in others:
+        del records[path]
+    if not changed:
+        return kept
+    held = [name for name in _IN_PROGRESS if (root / ".git" / name).exists()]
+    if held:
+        return (f"iaso: {len(changed)} file(s) iaso wrote stay uncommitted: {held[0]} shows a "
+                "git command in progress")
+    new = [p for p, state in changed.items() if state == "??"]
+    try:
+        if new:
+            _run_git(root, "add", paths=new)
+        _run_git(root, "commit", "-q", "--no-verify", "-m", f"{RECORDS_SUBJECT}\n\nSR: SR-329",
+                 paths=sorted(changed))
+    except Exception:
+        if new:
+            _run_git(root, "reset", "-q", paths=new)
+        raise
+    for path in changed:
+        records.pop(path, None)
+    return kept
+
+
 def append(paths: IasoPaths, stream: LogStream, kind: str,
            payload: Mapping[str, Any]) -> LogEntry:
     """Write one entry as its own file under the per-worktree log lock; returns it."""

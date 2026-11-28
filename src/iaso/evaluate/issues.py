@@ -34,6 +34,9 @@ def collect(scratch: Path, run_dir: Path, root: Path, run_id: str, task: str,
     if found:
         target = Path(root).joinpath(*ACCUMULATED)
         target.parent.mkdir(parents=True, exist_ok=True)
+        from iaso import log
+
+        log.note_write(root, target)
         with target.open("a", encoding="utf-8", newline="\n") as handle:
             for row in found:
                 handle.write(json.dumps({**row, "run": run_id, "task": task, "model": model},

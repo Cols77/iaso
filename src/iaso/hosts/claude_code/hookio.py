@@ -435,6 +435,9 @@ def run_hook(name: str, handler: Callable[[HookContext], HookOutput | None], *,
         if lane is not None:
             lane.HOOK_PROCESS = was_hook
         iaso_log.LIVE_ONLY = was_live
+        from iaso.cli import commit_records
+
+        commit_records()   # after the hook's output is out
     return 0
 
 
