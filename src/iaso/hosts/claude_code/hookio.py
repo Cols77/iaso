@@ -434,7 +434,8 @@ def run_hook(name: str, handler: Callable[[HookContext], HookOutput | None], *,
         _close_hash_cache()
         if lane is not None:
             lane.HOOK_PROCESS = was_hook
-        iaso_log.commit_later()   # after the hook's output is out
+        # starts a detached process that commits the records: the hook neither commits nor waits
+        iaso_log.commit_later()
         iaso_log.LIVE_ONLY = was_live
     return 0
 
