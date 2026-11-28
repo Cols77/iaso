@@ -701,6 +701,24 @@ def sync_decisions(core: Any) -> bool:
     return True
 
 
+def follow(root: Path, branch: str, old: str, new: str) -> None:
+    """The default branch moved only by iaso's own commit of its writes (DEC-634): its claims
+    made at ``old``, with the answers they carry, are still in flight at ``new``."""
+    def mine(claim: Mapping[str, Any]) -> bool:
+        return claim.get("branch") == branch and claim.get("head") == old
+
+    if not any(mine(c) for c in read(root)[1].get("claims") or []):
+        return
+
+    def mutate(data: dict[str, Any]) -> dict[str, Any]:
+        for claim in data.get("claims") or []:
+            if mine(claim):
+                claim["head"] = new
+        return data
+
+    update(root, mutate)
+
+
 # ------------------------------------------------------------------ the default branch since
 
 

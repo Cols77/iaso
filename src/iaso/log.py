@@ -1142,20 +1142,26 @@ def _on_default(root: Path) -> bool:
 def _run_git(root: Path, *args: str, paths: Sequence[str] = ()) -> str:
     import subprocess
 
+    from iaso import timebox
+
     done = subprocess.run(["git", *args, *(["--", *paths] if paths else [])], cwd=root,
-                          env={**os.environ, "GIT_LITERAL_PATHSPECS": "1"}, timeout=30,
+                          env={**os.environ, "GIT_LITERAL_PATHSPECS": "1"},
+                          timeout=timebox.cap(10.0),
                           capture_output=True, text=True, encoding="utf-8", errors="replace")
     if done.returncode:
         raise RuntimeError(f"git {args[0]}: {done.stderr.strip()[:200]}")
     return done.stdout
 
 
-def _status(root: Path, paths: Sequence[str]) -> dict[str, str]:
-    """``{path: two-letter state}`` of those of ``paths`` that differ from HEAD (never an
-    ignored one)."""
-    out = _run_git(root, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all",
-                   paths=paths)
-    return {item[3:]: item[:2] for item in out.split("\0") if item}
+def _status(root: Path, paths: Sequence[str]) -> dict[str, bool]:
+    """``{path: untracked}`` of those of ``paths`` that differ from HEAD (never an ignored
+    one). Not ``git status``: a hook keeps to its one pass over the tree."""
+    def names(*args: str) -> list[str]:
+        return [p for p in _run_git(root, *args, "-z", paths=paths).split("\0") if p]
+
+    changed = dict.fromkeys(names("diff", "--name-only", "--no-renames", "--relative", "HEAD"),
+                            False)
+    return changed | dict.fromkeys(names("ls-files", "-o", "--exclude-standard"), True)
 
 
 def note_write(root: Path | str, path: Path | str, *, new: bool = False) -> None:
@@ -1209,10 +1215,11 @@ def _commit_in(root: Path) -> str:
     if held:
         return (f"iaso: {len(changed)} file(s) iaso wrote stay uncommitted: {held[0]} shows a "
                 "git command in progress")
-    new = [p for p, state in changed.items() if state == "??"]
+    new = [p for p, untracked in changed.items() if untracked]
     try:
         if new:
             _run_git(root, "add", paths=new)
+        old = _run_git(root, "rev-parse", "HEAD").strip()
         _run_git(root, "commit", "-q", "--no-verify", "-m", f"{RECORDS_SUBJECT}\n\nSR: SR-329",
                  paths=sorted(changed))
     except Exception:
@@ -1221,6 +1228,10 @@ def _commit_in(root: Path) -> str:
         raise
     for path in changed:
         records.pop(path, None)
+    from iaso.awareness import inflight
+
+    branch = (root / ".git" / "HEAD").read_text(encoding="utf-8").strip().split("heads/", 1)[1]
+    inflight.follow(root, branch, old, _run_git(root, "rev-parse", "HEAD").strip())
     return kept
 
 
@@ -1692,9 +1703,12 @@ def tracked_names(root: Path) -> set[str]:
     """The committed entry files (``kind/file``) of the log, as ``git ls-files`` lists them."""
     import subprocess
 
+    from iaso import timebox
+
     prefix = f"{state_dir(root).name}/log/"
     out = subprocess.run(["git", "ls-files", "--", prefix], cwd=root, capture_output=True,
-                         text=True, encoding="utf-8", errors="replace", check=True).stdout
+                         text=True, encoding="utf-8", errors="replace", check=True,
+                         timeout=timebox.cap(10.0)).stdout
     return {p[len(prefix):] for p in out.split("\n") if p.startswith(prefix)}
 
 

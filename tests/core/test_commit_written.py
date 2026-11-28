@@ -151,7 +151,8 @@ def test_study_marks_and_the_picture_leave_main_clean(repo):
     assert dirty(repo) == []
 
     head = git(repo, "rev-parse", "HEAD")
-    study.refresh(repo, slug, False)   # the answer is this checkout's cache: no commit
+    study._set_mark(repo, slug, "A merge is held", "")   # what ``out_of_date`` writes
+    study.refresh(repo, slug, False)   # both are this checkout's cache: no commit
     assert log.commit_written() == []
     assert (dirty(repo), git(repo, "rev-parse", "HEAD")) == ([], head)
     assert study.get(repo, slug)["refresh"] == "no"

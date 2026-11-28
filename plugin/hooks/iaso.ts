@@ -424,10 +424,12 @@ async function studyFiles(io: Io, link: IasoLink): Promise<StudyFile[]> {
   }
   // out of date and the owner's answer are this checkout's cache, not the study file
   let marks: Record<string, { changed?: string; refresh?: string } | undefined> = {}
-  try {
-    marks = JSON.parse(await io.read(join(link.root, stateOf(link.root), 'cache', 'study-marks.json'))) ?? {}
-  } catch {
-    marks = {}
+  if (names.length) {
+    try {
+      marks = JSON.parse(await io.read(join(link.root, stateOf(link.root), 'cache', 'study-marks.json'))) ?? {}
+    } catch {
+      marks = {}
+    }
   }
   for (const name of names) {
     try {
