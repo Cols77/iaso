@@ -511,8 +511,8 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     else:
         changed = _git(root, "diff", "--cached", "--name-only", "-z", base) or ""
     paths = sorted({p for p in changed.split("\0") if p})
-    # edits in the checkout that are no part of the merge are listed; in the default branch a
-    # record file among them also holds: each writer commits its own since DEC-634's first
+    # edits in the checkout that are no part of the merge: a work branch lists them; in the
+    # default branch a record file among them holds: each writer commits its own since DEC-634's first
     # step (3e3b2a928). Log entries, proofs, studies and config never hold (SR-260)
     outside = tuple(p for p in unstaged if p not in paths)
     unstaged = tuple(p for p in unstaged if p in paths)
@@ -970,14 +970,14 @@ def render(report: PremergeReport) -> list[str]:
         out.append(owner_text.PREMERGE_UNSTAGED_HEADER)
         out.extend(_capped([owner_text.PREMERGE_UNSTAGED.format(path=path, finish=finish)
                             for path in report.unstaged]))
+    # the default branch prints only what holds (SR-260); a work branch lists the rest
     holding = [p for p in report.outside if report.into_default and _record_file(p)]
     if holding:
         out.append(owner_text.PREMERGE_OUTSIDE_HEADER)
         out.extend(_capped([owner_text.PREMERGE_OUTSIDE.format(path=path) for path in holding]))
-    listed = [p for p in report.outside if p not in holding]
-    if listed:
+    elif report.outside and not report.into_default:
         out.append("edits in the checkout that are not part of this merge (listed, not held):")
-        out.extend(_capped([f"  {path}" for path in listed]))
+        out.extend(_capped([f"  {path}" for path in report.outside]))
     if report.exit and report.operation == "fast-forward":
         out.append(owner_text.FF_UNDONE.format(merging=report.merging, into=report.into))
     elif report.exit:

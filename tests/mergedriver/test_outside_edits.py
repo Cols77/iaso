@@ -1,5 +1,6 @@
 """An uncommitted record file the merge does not touch holds a merge into main (DEC-634:
-each writer commits its own writes); a merge into a work branch only lists it."""
+each writer commits its own writes); a merge into a work branch only lists it.
+Proofs, studies, config and log entries never hold."""
 
 from __future__ import annotations
 
@@ -41,3 +42,5 @@ def test_edits_outside_the_merge_hold_main_only(tmp_path: Path, into: str, code:
     holds = [line for line in report.lines if "holds the merge" in line]
     assert [path in line for line in holds] == ([True] if code else []), report.lines
     assert any(path in line for line in report.lines), report.lines
+    listed = [line for line in report.lines if "proofs/a.md" in line]
+    assert bool(listed) == (into != "main"), report.lines
