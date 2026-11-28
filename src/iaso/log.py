@@ -1504,7 +1504,8 @@ def archive(paths: IasoPaths, names: Iterable[str]) -> list[str]:
                     if size and size + len(line) > SEGMENT_CAP:   # this part is full
                         if lines:
                             batches.append((segment, lines))
-                        segment = directory / f"archive-{_part_number(segment.name) + 1:04d}.jsonl"
+                        part = str(_part_number(segment.name) + 1).zfill(4)
+                        segment = directory / f"archive-{part}.jsonl"
                         lines, size = [], 0
                     lines.append(line)
                     size += len(line)
