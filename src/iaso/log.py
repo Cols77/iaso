@@ -21,6 +21,7 @@ committed. Every entry records the session marker in force.
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import heapq
 import json
@@ -117,6 +118,13 @@ _MIGRATED_MICROS = "000000"
 # hook runner), and so do brief, status and show (``LIVE_COMMANDS``, SR-376); every other reader
 # (validate, explain, calibration, judge jobs) reads through.
 SEGMENT = "archive.jsonl"
+# report-cffe5cf9: a segment is a row of parts, ``archive.jsonl`` then ``archive-0002.jsonl``,
+# ``archive-0003.jsonl`` ...; the compaction appends to the last one and starts the next
+# before a part would pass ``SEGMENT_CAP`` bytes, so no committed file grows without bound (a
+# git host warns above 50 MB and refuses a file above 100 MB). A part past the cap already
+# is left as it is and never written again.
+SEGMENT_CAP = 40 * 1024 * 1024
+_PART_RE = re.compile(r"^archive(?:-(\d{4,}))?\.jsonl$")
 LIVE_ONLY = False
 # SR-376: the commands that answer from the live entries alone (under 3 seconds); an archive
 # segment is read only to validate the chain or judge a record.
@@ -216,6 +224,55 @@ def _new_name(now: float) -> str:
     micros = int(round((now % 1) * 1_000_000)) % 1_000_000 or 1  # .000000 marks a migration
     stamp = time.strftime("%Y%m%dT%H%M%S", time.gmtime(now))
     return f"{stamp}.{micros:06d}Z-{uuid.uuid4().hex[:8]}.json"
+
+
+def is_segment(file_name: str) -> bool:
+    """``file_name`` is a part of a kind's archive segment."""
+    return _PART_RE.match(file_name) is not None
+
+
+def _part_number(file_name: str) -> int:
+    match = _PART_RE.match(file_name)
+    return int(match.group(1) or 1) if match else 0
+
+
+def segment_parts(directory: Path | str) -> list[Path]:
+    """The parts of the archive segment in a kind's folder, oldest first."""
+    try:
+        names = [n for n in os.listdir(directory) if is_segment(n)]
+    except OSError:
+        return []
+    return [Path(directory) / n for n in sorted(names, key=lambda n: (_part_number(n), n))
+            if (Path(directory) / n).is_file()]
+
+
+def segment_digests(directory: Path | str) -> set[str]:
+    """The digests of the entries a kind's archive segment keeps, over all its parts."""
+    out: set[str] = set()
+    for part in segment_parts(directory):
+        try:
+            data = part.read_bytes()
+        except OSError:
+            continue
+        for line in data.splitlines():
+            if not line.strip():
+                continue
+            try:
+                raw = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(raw, dict) and isinstance(raw.get("digest"), str):
+                out.add(raw["digest"])
+    return out
+
+
+def _segment_ref(rest: str) -> tuple[str, int] | None:
+    """``(part, line number)`` of an archived entry's name after its folder
+    (``archive.jsonl:7``), or None for any other name."""
+    part, sep, number = rest.rpartition(":")
+    if sep and number.isdigit() and is_segment(part):
+        return part, int(number)
+    return None
 
 
 def _sort_name(name: str) -> tuple[str, str]:
@@ -444,8 +501,9 @@ def _scan_dirs(paths: IasoPaths, stream: LogStream, dirs: list[tuple[str, str]],
     for kind, directory in dirs:
         prefix = kind + "/"
         for item in _entry_files(directory):
-            if item.name == SEGMENT:
-                segments.append(kind)
+            if is_segment(item.name):
+                if kind not in segments:
+                    segments.append(kind)
                 continue
             name = prefix + item.name
             try:
@@ -701,21 +759,39 @@ def slim_test_run(payload: Mapping[str, Any]) -> dict[str, Any]:
         closure = node.get("closure")
         if closure is not None and closure not in closures:
             closures.append(closure)
-        test_hash, duration = node.get("test_hash"), node.get("duration_s")
-        if isinstance(test_hash, str) and test_hash.startswith("sha256:"):
-            test_hash = test_hash[7:]  # the prefix is the same on every row; expand puts it back
-        row = [rest if sep else None, node.get("outcome"), test_hash,
+        duration = node.get("duration_s")
+        row = [rest if sep else None, node.get("outcome"), _pack_hash(node.get("test_hash")),
                None if closure is None else closures.index(closure), duration]
         extra = {k: v for k, v in node.items() if k not in _SLIM_KEYS}
         if len(node.get("attempts") or ()) > 1:
             extra["attempts"] = node["attempts"]
         files.setdefault(file, []).append(row + [extra] if extra else row)
-    out["slim"] = {"closures": [c[7:] if isinstance(c, str) and c.startswith("sha256:") else c
-                                for c in closures], "files": files}
+    out["slim"] = {"closures": [_pack_hash(c) for c in closures], "files": files}
     return out
 
 
 _SLIM_KEYS = frozenset({"id", "outcome", "test_hash", "closure", "duration_s", "attempts"})
+_SHA_HEX = re.compile(r"sha256:[0-9a-f]{64}")
+_PACKED = re.compile(r"[A-Za-z0-9+/]{43}")
+_HEX = re.compile(r"[0-9a-f]{64}")
+
+
+def _pack_hash(value: Any) -> Any:
+    """A ``sha256:`` hex hash as 43 base64 characters (SR-454: the hashes are most of a
+    full run's entry); anything else as it is."""
+    if isinstance(value, str) and _SHA_HEX.fullmatch(value):
+        return base64.b64encode(bytes.fromhex(value[7:])).decode("ascii")[:43]
+    return value
+
+
+def _unpack_hash(value: Any) -> Any:
+    """``_pack_hash`` undone; also reads the earlier slim form, the bare 64 hex characters."""
+    if isinstance(value, str):
+        if _PACKED.fullmatch(value):
+            return "sha256:" + base64.b64decode(value + "=").hex()
+        if _HEX.fullmatch(value):
+            return "sha256:" + value
+    return value
 
 
 def expand_test_run(payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -723,17 +799,13 @@ def expand_test_run(payload: Mapping[str, Any]) -> dict[str, Any]:
     slim = payload.get("slim")
     if not isinstance(slim, dict):
         return payload  # type: ignore[return-value]
-    closures = ["sha256:" + c if isinstance(c, str) and len(c) == 64 else c
-                for c in slim.get("closures") or []]
+    closures = [_unpack_hash(c) for c in slim.get("closures") or []]
     nodes = []
     for file, rows in (slim.get("files") or {}).items():
         for name, outcome, test_hash, closure, duration, *extra in rows:
-            if isinstance(test_hash, str) and not test_hash.startswith("sha256:") \
-                    and len(test_hash) == 64:
-                test_hash = "sha256:" + test_hash
             node = {"id": file if name is None else f"{file}::{name}", "outcome": outcome,
                     "duration_s": duration, "closure": None if closure is None
-                    else closures[closure], "test_hash": test_hash}
+                    else closures[closure], "test_hash": _unpack_hash(test_hash)}
             if extra:
                 node.update(extra[0])
             node.setdefault("attempts", [outcome])
@@ -787,20 +859,23 @@ def _ordered(items: list[tuple[tuple[Any, ...], LogEntry]]) -> list[LogEntry]:
 
 
 def segment_lines(paths: IasoPaths, stream: LogStream,
-                  kinds: Iterable[str] | None = None) -> Iterator[tuple[str, int, bytes]]:
-    """``(kind, line number, line)`` of every archive segment of ``stream`` (SR-287), or of
-    ``kinds`` only (the kinds a listing found a segment in)."""
+                  kinds: Iterable[str] | None = None
+                  ) -> Iterator[tuple[str, str, int, bytes]]:
+    """``(kind, part, line number, line)`` of every archive segment of ``stream`` (SR-287),
+    or of ``kinds`` only (the kinds a listing found a segment in): every part of a segment,
+    oldest first, the line number counted within its part (report-cffe5cf9)."""
     wanted = None if kinds is None else set(kinds)
     for kind, directory in _kind_dirs(paths, stream):
         if wanted is not None and kind not in wanted:
             continue
-        try:
-            data = (Path(directory) / SEGMENT).read_bytes()
-        except OSError:
-            continue
-        for number, line in enumerate(data.splitlines(), 1):
-            if line.strip():
-                yield kind, number, line
+        for part in segment_parts(directory):
+            try:
+                data = part.read_bytes()
+            except OSError:
+                continue
+            for number, line in enumerate(data.splitlines(), 1):
+                if line.strip():
+                    yield kind, part.name, number, line
 
 
 def _all_entries(paths: IasoPaths, stream: LogStream,
@@ -842,12 +917,12 @@ def _all_entries(paths: IasoPaths, stream: LogStream,
         seen.add(digest)
         entry = _to_entry(stream, raw, offset, f"{legacy}:{number}")
         items.append(((entry.at, 0, "", "", offset), entry))
-    for kind, number, line in archived:
+    for kind, part, number, line in archived:
         raw = _parse_entry(line)
         if raw is None or str(raw.get("digest", "")) in seen:
             continue
         seen.add(str(raw.get("digest", "")))
-        name = f"{kind}/{SEGMENT}:{number}"
+        name = f"{kind}/{part}:{number}"
         items.append(((str(raw.get("at", "")), 1, *_sort_name(name), 0),
                       _to_entry(stream, raw, -1, name)))
     result = _ordered(items)
@@ -900,11 +975,12 @@ def chain_order(paths: IasoPaths, stream: LogStream,
             except OSError:
                 continue
             size, mtime = st.st_size, st.st_mtime_ns
-            if item.name == SEGMENT:
-                hit = cached_segments.get(kind)
+            if is_segment(item.name):
+                key = f"{kind}/{item.name}"   # one cache row per part of a segment
+                hit = cached_segments.get(key)
                 ok = (type(hit) is list and len(hit) == 3 and hit[0] == size
                       and hit[1] == mtime and isinstance(hit[2], list))
-                segments[kind] = hit if ok else [size, mtime, None]
+                segments[key] = hit if ok else [size, mtime, None]
                 continue
             name = f"{kind}/{item.name}"
             hit = cached.get(name)
@@ -925,11 +1001,16 @@ def chain_order(paths: IasoPaths, stream: LogStream,
                     got[name] = None
             fresh[name][2] = _chain_row(got[name])
     if not LIVE_ONLY:
-        for kind, hit in segments.items():
-            if hit[2] is None:
-                changed = True
-                hit[2] = [[number, *row] for _, number, line in segment_lines(paths, stream, [kind])
-                          if (row := _chain_row(_parse_entry(line))) is not None]
+        stale = {key for key, hit in segments.items() if hit[2] is None}
+        if stale:
+            changed = True
+            for key in stale:
+                segments[key][2] = []
+            for kind, part, number, line in segment_lines(
+                    paths, stream, {key.partition("/")[0] for key in stale}):
+                row = _chain_row(_parse_entry(line))
+                if f"{kind}/{part}" in stale and row is not None:
+                    segments[f"{kind}/{part}"][2].append([number, *row])
     changed = changed or segments.keys() != cached_segments.keys()
     try:
         legacy_present = paths.log_path(stream).stat().st_size > 0
@@ -962,12 +1043,13 @@ def chain_order(paths: IasoPaths, stream: LogStream,
         links.append(((row[1], 0, "", "", offset),
                       _Link(f"{legacy}:{number}", row[0], row[2], row[3], offset)))
     if not LIVE_ONLY:
-        for kind, (_size, _mtime, rows) in segments.items():
-            for number, entry_kind, at, digest, prev in rows or ():
+        for key in sorted(segments, key=lambda k: (k.partition("/")[0],
+                                                   _part_number(k.partition("/")[2]), k)):
+            for number, entry_kind, at, digest, prev in segments[key][2] or ():
                 if digest in seen:
                     continue
                 seen.add(digest)
-                name = f"{kind}/{SEGMENT}:{number}"
+                name = f"{key}:{number}"
                 links.append(((at, 1, *_sort_name(name), 0),
                               _Link(name, entry_kind, digest, prev, -1)))
     ordered = [(link.name, link.kind, link.offset)
@@ -999,7 +1081,7 @@ def read_kinds(paths: IasoPaths, stream: LogStream, kinds: Iterable[str],
         folder, _, rest = name.partition("/")
         if not rest:
             continue                      # a legacy line, below
-        if rest.startswith(SEGMENT + ":"):
+        if _segment_ref(rest) is not None:
             archived.add(folder)
         elif folder in wanted:
             folders.add(folder)
@@ -1012,8 +1094,8 @@ def read_kinds(paths: IasoPaths, stream: LogStream, kinds: Iterable[str],
         raws.update(_scan_kind(paths, stream, folder).files)
     names = {name for name, _, _ in chosen}
     if archived:
-        for kind, number, line in segment_lines(paths, stream, archived):
-            name = f"{kind}/{SEGMENT}:{number}"
+        for kind, part, number, line in segment_lines(paths, stream, archived):
+            name = f"{kind}/{part}:{number}"
             if name in names:
                 raws[name] = _parse_entry(line)
     if any("/" not in name for name in names):
@@ -1030,7 +1112,7 @@ def last_of(paths: IasoPaths, stream: LogStream, kinds: Collection[str],
             order: Sequence[tuple[str, str, int]] | None = None) -> LogEntry | None:
     """The latest entry of ``kinds`` in the full read's order that ``match`` accepts, read one
     entry at a time from the newest: the latest of a large kind without loading the kind."""
-    archives: dict[str, list[bytes]] = {}
+    archives: dict[tuple[str, str], list[bytes]] = {}
     for name, kind, offset in reversed(order or chain_order(paths, stream)):
         if kind not in kinds:
             continue
@@ -1040,12 +1122,12 @@ def last_of(paths: IasoPaths, stream: LogStream, kinds: Collection[str],
             if not rest:                  # a legacy line
                 raw = next((_parse_entry(line) for number, _, line in _legacy_lines(paths, stream)
                             if f"{paths.log_path(stream).name}:{number}" == name), None)
-            elif rest.startswith(SEGMENT + ":"):
-                if folder not in archives:
-                    archives[folder] = (paths.log_kind_dir(folder) / SEGMENT).read_bytes(
+            elif (ref := _segment_ref(rest)) is not None:
+                part, number = ref
+                if (folder, part) not in archives:
+                    archives[folder, part] = (paths.log_kind_dir(folder) / part).read_bytes(
                     ).splitlines()
-                number = int(rest.rpartition(":")[2])
-                lines = archives[folder]
+                lines = archives[folder, part]
                 raw = _parse_entry(lines[number - 1]) if 0 < number <= len(lines) else None
             else:
                 raw = _parse_entry(_read_file(str(paths.log_dir / name)))
@@ -1339,7 +1421,7 @@ def verify_chain(paths: IasoPaths, stream: LogStream) -> list[str]:
         for item in sorted(_entry_files(directory), key=lambda e: e.name):
             name = f"{kind}/{item.name}"
             parsed = parse_name(item.name)
-            if item.name == SEGMENT:
+            if is_segment(item.name):
                 continue
             if parsed is None:
                 problems.append(f"{name}: not an entry file name (<stamp>-<suffix>.json)")
@@ -1364,8 +1446,8 @@ def verify_chain(paths: IasoPaths, stream: LogStream) -> list[str]:
             if isinstance(digest, str):
                 digests.add(digest)
             files.append((name, raw))
-    for kind, number, line in segment_lines(paths, stream):
-        name = f"{kind}/{SEGMENT} line {number}"
+    for kind, part, number, line in segment_lines(paths, stream):
+        name = f"{kind}/{part} line {number}"
         raw = _parse_entry(line)
         if raw is None:
             problems.append(f"{name}: not a JSON object")
@@ -1415,13 +1497,17 @@ def archive(paths: IasoPaths, names: Iterable[str]) -> list[str]:
     with _Lock(paths):
         for kind, file_names in sorted(by_kind.items()):
             directory = paths.log_kind_dir(kind)
-            segment = directory / SEGMENT
+            have = segment_digests(directory)
+            parts = segment_parts(directory)
+            # report-cffe5cf9: the last part takes the entries, and a new part starts before
+            # one would pass the cap; a part is only ever appended to, never renamed
+            segment = parts[-1] if parts else directory / SEGMENT
             try:
-                have = {str(json.loads(line).get("digest")) for line in
-                        segment.read_bytes().splitlines() if line.strip()}
-            except (OSError, ValueError, AttributeError):
-                have = set()
+                size = segment.stat().st_size
+            except OSError:
+                size = 0
             lines: list[bytes] = []
+            batches: list[tuple[Path, list[bytes]]] = []
             moved: list[str] = []
             for file_name in file_names:
                 raw = _read_json(directory / file_name)
@@ -1429,19 +1515,29 @@ def archive(paths: IasoPaths, names: Iterable[str]) -> list[str]:
                     continue  # an unreadable or edited entry stays where validate reports it
                 moved.append(file_name)
                 if str(raw.get("digest")) not in have:
-                    lines.append(canonical_json(raw) + b"\n")
+                    line = canonical_json(raw) + b"\n"
+                    if size and size + len(line) > SEGMENT_CAP:   # this part is full
+                        if lines:
+                            batches.append((segment, lines))
+                        part = str(_part_number(segment.name) + 1).zfill(4)
+                        segment = directory / f"archive-{part}.jsonl"
+                        lines, size = [], 0
+                    lines.append(line)
+                    size += len(line)
                     have.add(str(raw.get("digest")))
             if lines:
-                with open(segment, "ab") as handle:
-                    handle.write(b"".join(lines))
+                batches.append((segment, lines))
+            for part, part_lines in batches:
+                with open(part, "ab") as handle:
+                    handle.write(b"".join(part_lines))
                     handle.flush()
                     os.fsync(handle.fileno())
-                changed.append(segment.relative_to(paths.root).as_posix())
+                changed.append(part.relative_to(paths.root).as_posix())
                 # report-937394d2: a segment this process wrote or created is its own, so a
                 # later ``stage_written`` takes it along with the removals of the moved entries
                 written = _WRITTEN.setdefault(os.path.realpath(paths.root), [])
-                if f"{kind}/{SEGMENT}" not in written:
-                    written.append(f"{kind}/{SEGMENT}")
+                if f"{kind}/{part.name}" not in written:
+                    written.append(f"{kind}/{part.name}")
             for file_name in moved:  # removed only once the segment holds it
                 try:
                     os.remove(directory / file_name)
@@ -1652,7 +1748,7 @@ def untracked_telemetry_out(root: Path, paths: Iterable[str]) -> list[str]:
     def loose(p: str) -> bool:
         parts = p.split("/")
         return (len(parts) == 4 and p.startswith(prefix) and parts[2] in TELEMETRY_KINDS
-                and parts[3] != SEGMENT)
+                and not is_segment(parts[3]))
 
     if not any(loose(p) for p in paths):
         return paths

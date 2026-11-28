@@ -23,11 +23,12 @@ from typing import Any
 from iaso.contracts import NodeEvidence
 from iaso.normalize import canonical_json, file_digest, sha256_bytes
 
-INDEX_VERSION = 8  # 3: a full run must collect cleanly to count; 4: its failures are kept;
+INDEX_VERSION = 9  # 3: a full run must collect cleanly to count; 4: its failures are kept;
 # 5: a regression is kept until a pass on the test body that passed before it ("regressed");
 # 6: the cursor is the entry names applied (one file per entry, SP6 6.3), not a byte offset;
 # 7: a run's commit ("head") is kept, so a hidden regression names the body that passed;
 # 8: an interrupted run's "failed to collect" marks are dropped (report-48447765)
+# 9: hashes of slim test runs are stored in base64 (SR-454); an older build read them raw
 PASS_OUTCOMES = frozenset({"passed", "flaky"})
 GOOD_OUTCOMES = frozenset({"passed", "flaky", "skipped", "xfailed"})
 # pytest's own word that it could not start the session: 3 internal error, 4 usage error (a

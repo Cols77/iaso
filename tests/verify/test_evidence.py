@@ -39,6 +39,7 @@ def test_run_appends_test_run_entry_with_tree_and_env(project: Path) -> None:
     assert payload["tree"]["dirty"].startswith("sha256:")
     assert payload["env"]["env_key"] == envid.env_key(project)
     assert "identity" in payload["env"]  # VS3: null when the environment is unknown
+    assert "deferred" not in payload["selection"]  # report-cffe5cf9: nothing reads it back
     ids = {n["id"]: n for n in payload["nodes"]}
     assert set(ids) == {"tests/test_mod.py::test_add", "tests/test_mod.py::test_add_zero"}
     node = ids["tests/test_mod.py::test_add"]
