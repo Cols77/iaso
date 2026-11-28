@@ -26,6 +26,7 @@ import heapq
 import json
 import os
 import re
+import sys
 import time
 import uuid
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
@@ -1197,6 +1198,47 @@ def commit_written() -> list[str]:
     return lines
 
 
+def commit_later() -> None:
+    """A hook's end: its commit is not work the reader waits for, so a background process makes
+    it (SR-375, SR-310). Under pytest it runs here, unless IASO_FAKE_DISPATCH."""
+    if os.environ.get("PYTEST_CURRENT_TEST") and not os.environ.get("IASO_FAKE_DISPATCH"):
+        with live_only():
+            for line in commit_written():
+                print(line, file=sys.stderr)
+        return
+    for key in sorted({*_WRITTEN, *_RECORDS}):
+        try:
+            records = _RECORDS.get(key, {})
+            if not (records or written_here(key)) or not _on_default(Path(key)):
+                continue    # only local files: no process
+            import subprocess   # here: the post-edit fast path imports none (SR-011)
+
+            from iaso.background import popen_options
+
+            job = json.dumps([key, records, _WRITTEN.get(key, [])])
+            subprocess.Popen([sys.executable, "-c", "from iaso.log import commit_job; commit_job()",
+                              job], **popen_options(key))
+        except Exception as exc:  # noqa: BLE001 - a commit never fails the unit of work
+            print(f"iaso: what iaso wrote in {key} stays uncommitted: {exc}", file=sys.stderr)
+
+
+def commit_job() -> None:
+    """The process ``commit_later`` starts: commit what the hook wrote. A line saying what
+    stays uncommitted goes to the hooks' error log, since nobody reads this process's output."""
+    global LIVE_ONLY
+    LIVE_ONLY = True    # SR-287 EX-4: part of a hook, so no archive segment is opened
+    key, records, names = json.loads(sys.argv[1])
+    _RECORDS[key], _WRITTEN[key] = records, names
+    for _ in range(40):     # another git command holds the index for a moment
+        if not (Path(key) / ".git" / "index.lock").exists():
+            break
+        time.sleep(0.25)
+    from iaso.hosts.claude_code.hookio import log_error
+
+    for line in commit_written():
+        log_error(Path(key), "records-commit", line)
+
+
 def _commit_in(root: Path) -> str:
     records = _RECORDS.get(str(root), {})
     entries = written_here(root)
@@ -1231,7 +1273,7 @@ def _commit_in(root: Path) -> str:
     from iaso.awareness import inflight
 
     branch = (root / ".git" / "HEAD").read_text(encoding="utf-8").strip().split("heads/", 1)[1]
-    inflight.follow(root, branch, old, _run_git(root, "rev-parse", "HEAD").strip())
+    inflight.follow(root, branch, old, _run_git(root, "rev-parse", "HEAD").strip(), changed)
     return kept
 
 

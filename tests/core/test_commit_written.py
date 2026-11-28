@@ -5,11 +5,13 @@ from __future__ import annotations
 import io
 import json
 import subprocess
+from pathlib import Path
 
 import pytest
 
 from iaso import log, study
 from iaso.api import open_core
+from iaso.awareness import inflight
 from iaso.boundary.landed import landed
 from iaso.cli import main
 from iaso.hosts.claude_code.hookio import run_hook
@@ -167,6 +169,43 @@ def test_a_hook_commits_what_it_wrote(repo, monkeypatch):
                                                              "session_id": "s"})))
     assert run_hook("stop", handler, root=repo, watchdog=False) == 0
     assert dirty(repo) == []
+
+
+def test_a_hook_hands_its_commit_to_a_background_process(repo, monkeypatch):
+    monkeypatch.setenv("IASO_FAKE_DISPATCH", "1")
+    monkeypatch.setenv("PYTHONPATH", str(Path(log.__file__).parents[1]))
+    write(repo, ".iaso/decisions/DEC-001.md", "mine\n")
+    head = git(repo, "rev-parse", "HEAD")
+    started = []
+    popen = subprocess.Popen
+
+    def spy(argv, **options):
+        if argv[1:2] == ["-c"]:
+            started.append(popen(argv, **options))
+            return started[-1]
+        return popen(argv, **options)
+
+    monkeypatch.setattr(subprocess, "Popen", spy)
+    log.commit_later()
+    [child] = started
+    assert child.wait(timeout=30) == 0
+    assert dirty(repo) == []
+    assert git(repo, "rev-parse", "HEAD") != head
+
+
+def test_a_claim_of_main_drops_what_the_commit_holds_and_keeps_its_answers(repo):
+    store = open_core(repo).store
+    record = store.write_record("decision", {"title": "t", "question": "q", "chosen": "c",
+                                             "alternatives": ["a"]})
+    entry = inflight.record_entry(open_core(repo).index()[record.id])
+    conflict = {"record": record.id, "with": "work:", "dec": record.id}
+    inflight.record_claim(open_core(repo), records={record.id: entry}, summary="s", intent=None,
+                          conflicts=[conflict])
+    log.commit_written()
+
+    [claim] = inflight.read(repo, allow_git=True)[1]["claims"]
+    assert claim["head"] == git(repo, "rev-parse", "HEAD").strip()
+    assert claim["records"] == {} and claim["conflicts"] == [conflict]
 
 
 @pytest.mark.parametrize("argv", [["merge-driver", "x"], ["merge-check", "--hook", "x"],
