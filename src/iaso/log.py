@@ -27,6 +27,7 @@ import heapq
 import json
 import os
 import re
+import sys
 import time
 import uuid
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
@@ -1204,6 +1205,164 @@ def stage_written(root: Path | str, timeout: float | None = None) -> list[str]:
     return own
 
 
+RECORDS_SUBJECT = "iaso: records written"
+_RECORDS: dict[str, dict[str, bool]] = {}   # checkout -> file this process wrote -> clean before
+_IN_PROGRESS = ("index.lock", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge",
+                "rebase-apply")
+
+
+def _on_default(root: Path) -> bool:
+    """True in a repository's main checkout with the default branch checked out."""
+    try:    # a worktree's ``.git`` is a file: reading a HEAD inside it fails
+        head = (root / ".git" / "HEAD").read_text(encoding="utf-8").strip()
+    except OSError:
+        return False
+    from iaso.boundary.premerge import default_branch_of
+
+    return head == f"ref: refs/heads/{default_branch_of(root)}"
+
+
+def _run_git(root: Path, *args: str, paths: Sequence[str] = ()) -> str:
+    import subprocess
+
+    from iaso import timebox
+
+    done = subprocess.run(["git", *args, *(["--", *paths] if paths else [])], cwd=root,
+                          env={**os.environ, "GIT_LITERAL_PATHSPECS": "1"},
+                          timeout=timebox.cap(10.0),
+                          capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if done.returncode:
+        raise RuntimeError(f"git {args[0]}: {done.stderr.strip()[:200]}")
+    return done.stdout
+
+
+def _status(root: Path, paths: Sequence[str]) -> dict[str, bool]:
+    """``{path: untracked}`` of those of ``paths`` that differ from HEAD (never an ignored
+    one). Not ``git status``: a hook keeps to its one pass over the tree."""
+    def names(*args: str) -> list[str]:
+        return [p for p in _run_git(root, *args, "-z", paths=paths).split("\0") if p]
+
+    changed = dict.fromkeys(names("diff", "--name-only", "--no-renames", "--relative", "HEAD"),
+                            False)
+    return changed | dict.fromkeys(names("ls-files", "-o", "--exclude-standard"), True)
+
+
+def note_write(root: Path | str, path: Path | str, *, new: bool = False) -> None:
+    """Call before writing a record file: ``commit_written`` takes it only when it held no
+    uncommitted change before this process's first write to it (SR-329). ``new``: called after
+    writing a file this process itself created."""
+    key = os.path.realpath(root)
+    if not _on_default(Path(key)):
+        return
+    rel = os.path.relpath(os.path.realpath(path), key).replace(os.sep, "/")
+    held = _RECORDS.setdefault(key, {})
+    if rel not in held:
+        try:
+            held[rel] = new or not _status(Path(key), [rel])
+        except Exception:  # noqa: BLE001 - unknown is not clean; the write itself goes on
+            held[rel] = False
+
+
+def commit_written() -> list[str]:
+    """End of one unit of work (a command, a hook, a worker job): in a main checkout on the
+    default branch, one commit of exactly the record files and shared log entries this process
+    wrote and git does not ignore (DEC-634). Never another session's file, never other staged
+    work, never a local kind. Never raises: returns one line for each checkout where something
+    stays uncommitted."""
+    lines = []
+    for key in sorted({*_WRITTEN, *_RECORDS}):
+        try:
+            line = _commit_in(Path(key))
+        except Exception as exc:  # noqa: BLE001 - a commit never fails the unit of work
+            line = f"iaso: what iaso wrote in {key} stays uncommitted: {exc}"
+        if line:
+            lines.append(" ".join(line.split()))
+    return lines
+
+
+def commit_later() -> None:
+    """A hook's end: its commit is not work the reader waits for, so a background process makes
+    it (SR-375, SR-310). Under pytest it runs here, unless IASO_FAKE_DISPATCH."""
+    if os.environ.get("PYTEST_CURRENT_TEST") and not os.environ.get("IASO_FAKE_DISPATCH"):
+        with live_only():
+            for line in commit_written():
+                print(line, file=sys.stderr)
+        return
+    for key in sorted({*_WRITTEN, *_RECORDS}):
+        try:
+            records = _RECORDS.get(key, {})
+            if not (records or written_here(key)) or not _on_default(Path(key)):
+                continue    # only local files: no process
+            import subprocess   # here: the post-edit fast path imports none (SR-011)
+
+            from iaso.background import popen_options
+
+            job = json.dumps([key, records, _WRITTEN.get(key, [])])
+            subprocess.Popen([sys.executable, "-c", "from iaso.log import commit_job; commit_job()",
+                              job], **popen_options(key))
+        except Exception as exc:  # noqa: BLE001 - a commit never fails the unit of work
+            print(f"iaso: what iaso wrote in {key} stays uncommitted: {exc}", file=sys.stderr)
+
+
+def commit_job() -> None:
+    """The process ``commit_later`` starts: commit what the hook wrote. A line saying what
+    stays uncommitted goes to the hooks' error log, since nobody reads this process's output."""
+    global LIVE_ONLY
+    LIVE_ONLY = True    # SR-287 EX-4: part of a hook, so no archive segment is opened
+    key, records, names = json.loads(sys.argv[1])
+    _RECORDS[key], _WRITTEN[key] = records, names
+    for _ in range(40):     # another git command holds the index for a moment
+        if not (Path(key) / ".git" / "index.lock").exists():
+            break
+        time.sleep(0.25)
+    from iaso.hosts.claude_code.hookio import log_error
+
+    for line in commit_written():
+        log_error(Path(key), "records-commit", line)
+
+
+def _commit_in(root: Path) -> str:
+    records = _RECORDS.get(str(root), {})
+    entries = written_here(root)
+    if not (records or entries) or not _on_default(root):
+        return ""
+    own = committable(root, [*(p for p, clean in records.items() if clean), *entries])
+    changed = _status(root, own) if own else {}
+    others = [p for p, clean in records.items() if not clean]
+    kept = (f"iaso: left uncommitted, changed before iaso wrote: {', '.join(others)}"
+            if others and _status(root, others) else "")
+    for path in others:
+        del records[path]
+    if not changed:
+        return kept
+    held = [name for name in _IN_PROGRESS if (root / ".git" / name).exists()]
+    if held:
+        return (f"iaso: {len(changed)} file(s) iaso wrote stay uncommitted: {held[0]} shows a "
+                "git command in progress")
+    new = [p for p, untracked in changed.items() if untracked]
+    try:
+        if new:
+            _run_git(root, "add", paths=new)
+        _run_git(root, "commit", "-q", "--no-verify", "-m", f"{RECORDS_SUBJECT}\n\nSR: SR-329",
+                 paths=sorted(changed))
+    except Exception:
+        if new:
+            _run_git(root, "reset", "-q", paths=new)
+        raise
+    for path in changed:
+        records.pop(path, None)
+    from iaso.awareness import inflight
+
+    try:
+        branch = (root / ".git" / "HEAD").read_text(encoding="utf-8").strip().split("heads/", 1)[1]
+        # the commit's own parent: another session may have committed since this one began
+        new, old = _run_git(root, "rev-parse", "HEAD", "HEAD^").split()
+        inflight.follow(root, branch, old, new, changed)
+    except Exception as exc:  # noqa: BLE001 - the commit is made: only the claims stayed
+        return f"{kept} iaso: records committed, but main's claims did not move: {exc}".strip()
+    return kept
+
+
 def append(paths: IasoPaths, stream: LogStream, kind: str,
            payload: Mapping[str, Any]) -> LogEntry:
     """Write one entry as its own file under the per-worktree log lock; returns it."""
@@ -1686,9 +1845,12 @@ def tracked_names(root: Path) -> set[str]:
     """The committed entry files (``kind/file``) of the log, as ``git ls-files`` lists them."""
     import subprocess
 
+    from iaso import timebox
+
     prefix = f"{state_dir(root).name}/log/"
     out = subprocess.run(["git", "ls-files", "--", prefix], cwd=root, capture_output=True,
-                         text=True, encoding="utf-8", errors="replace", check=True).stdout
+                         text=True, encoding="utf-8", errors="replace", check=True,
+                         timeout=timebox.cap(10.0)).stdout
     return {p[len(prefix):] for p in out.split("\n") if p.startswith(prefix)}
 
 

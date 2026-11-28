@@ -136,7 +136,7 @@ def _answer_merged_then_changed(tmp_path: Path, hook_input: Any) -> tuple[Path, 
 
     main, other = _feat_x_lost(tmp_path, hook_input)
     write_record(other, "SR-005", "relay checks", feature="FEAT-002", statement=MAIN)
-    commit_all(main, "the owner's answer")
+    # main: iaso committed the owner's answer itself (DEC-634)
     commit_all(other, "adopt main's version")
     run_git(other, "merge", "-q", "--no-edit", "--no-ff", "main")
     assert any(r.kind == "decision" for r in open_core(other).index().values())
