@@ -166,8 +166,8 @@ def evaluate(root: Path, name: str, subject: str, *, model: str = "sonnet", minu
             got = runmod._codex_call(
                 binary, workspace, message, model=model_of(load_config(root), model, "codex"),
                 resume=False, system=system, timeout_s=minutes * 60, env=env,
-                extra=["--add-dir", str(root)], answer=workspace.parent / f"{workspace.name}.txt",
-                sandbox="danger-full-access")   # the case it runs starts codex turns of its own
+                extra=runmod.codex_contained(),
+                answer=workspace.parent / f"{workspace.name}.txt")
             (workspace.parent / f"{workspace.name}.txt").unlink(missing_ok=True)
         else:
             got = claude(binary, workspace, message, model=model, session_id=None,

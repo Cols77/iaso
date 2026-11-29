@@ -193,3 +193,11 @@ def test_a_provider_that_cannot_evaluate_is_not_replaced_by_claude(monkeypatch, 
     monkeypatch.setattr(providers, "provider_of", lambda *a, **k: ["hermes"])
     got = proofcheck.evaluate(tmp_path, "SR-1", "subject")
     assert got.verdict == "could not check" and "hermes" in got.summary
+
+
+@pytest.mark.sr("SR-466")
+def test_the_codex_evaluators_sandbox_is_contained(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
+    flags = " ".join(run.codex_contained())
+    assert "network_access=true" in flags and str(tmp_path / "codex") in flags
+    assert "danger-full-access" not in Path(proofcheck.__file__).read_text(encoding="utf-8")

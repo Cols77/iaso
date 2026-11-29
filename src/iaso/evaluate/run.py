@@ -221,15 +221,24 @@ def _codex_stand_in(folder: Path, ask: dict[str, str]) -> list[str]:
             "-c", f'{name}.default_tools_approval_mode="approve"']
 
 
+def codex_contained() -> list[str]:
+    """The Codex evaluator's sandbox (owner, 2026-11-29): ``workspace-write``, so it writes only
+    its work folder, the temporary folders and Codex's own; the network is on, because the case
+    it runs starts Codex sessions of its own. The built tree is read-only to it."""
+    own = os.environ.get("CODEX_HOME") or str(Path.home() / ".codex")
+    return ["-c", "sandbox_workspace_write.network_access=true",
+            "-c", f"sandbox_workspace_write.writable_roots={_toml([own])}"]
+
+
 def _codex_call(binary: str, cwd: Path, message: str, *, model: str, resume: bool, system: str,
                 timeout_s: float | None, env: dict[str, str] | None, extra: list[str],
-                answer: Path, sandbox: str = "workspace-write") -> dict[str, Any]:
+                answer: Path) -> dict[str, Any]:
     """One ``codex exec`` call in ``cwd`` (``exec resume --last`` when ``resume``: a resume has
     no ``-C`` or ``-s``, so the folder is the process's and the sandbox is a ``-c``)."""
     from iaso.background import GIT_HOOK_VARS
     from iaso.understand.dispatch import providers
 
-    flags = ["-c", f"sandbox_mode={_toml(sandbox)}", "--dangerously-bypass-hook-trust",
+    flags = ["-c", 'sandbox_mode="workspace-write"', "--dangerously-bypass-hook-trust",
              "--skip-git-repo-check", *(["-m", model] if model else []),
              "-o", str(answer), *extra]
     argv = ([binary, "exec", "resume", "--last", *flags, "-"] if resume else
