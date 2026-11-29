@@ -259,6 +259,22 @@ def _codex_cause(text: str) -> str:
     return text.strip()[-300:]
 
 
+def sandbox_leftovers(temp: Path) -> list[Path]:
+    """The folders a Codex sandbox makes in a folder it may write, to keep them read-only,
+    that are not there now."""
+    return [p for name in (".git", ".agents", ".codex") if not (p := temp / name).exists()]
+
+
+def remove_leftovers(absent: list[Path]) -> None:
+    """Remove those left behind empty (a cut-off sandbox does): an empty ``/tmp/.git`` makes
+    every temporary folder look like part of a repository. Only empty folders go."""
+    for path in absent:
+        try:
+            path.rmdir()
+        except OSError:
+            pass
+
+
 def _codex_call(binary: str, cwd: Path, message: str, *, model: str, resume: bool, system: str,
                 timeout_s: float | None, env: dict[str, str] | None, extra: list[str],
                 answer: Path) -> dict[str, Any]:

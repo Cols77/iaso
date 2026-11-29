@@ -239,3 +239,14 @@ def test_a_used_up_codex_limit_is_the_reported_cause_not_the_noise_after_it() ->
             "tokens used\n76,628\n")
     assert run._codex_cause(said).startswith("ERROR: You've hit your usage limit")
     assert run._codex_cause("boom\n") == "boom"
+
+
+@pytest.mark.sr("SR-466")
+def test_only_new_empty_sandbox_folders_are_removed_from_the_temporary_folder(tmp_path) -> None:
+    (tmp_path / ".codex").mkdir()                       # there before: never touched
+    absent = run.sandbox_leftovers(tmp_path)
+    (tmp_path / ".git").mkdir()                         # left empty by the sandbox
+    (tmp_path / ".agents").mkdir()
+    (tmp_path / ".agents" / "kept").write_text("x", encoding="utf-8")
+    run.remove_leftovers(absent)
+    assert sorted(p.name for p in tmp_path.iterdir()) == [".agents", ".codex"]

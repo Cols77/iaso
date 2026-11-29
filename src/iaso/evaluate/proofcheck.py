@@ -164,12 +164,14 @@ def evaluate(root: Path, name: str, subject: str, *, model: str = "sonnet", minu
             from iaso.config import load_config, model_of
 
             env[runmod.EVALUATOR_SANDBOX] = "1"
+            absent = runmod.sandbox_leftovers(Path(tempfile.gettempdir()))
             got = runmod._codex_call(
                 binary, workspace, message, model=model_of(load_config(root), model, "codex"),
                 resume=False, system=system, timeout_s=minutes * 60, env=env,
                 extra=runmod.codex_contained(),
                 answer=workspace.parent / f"{workspace.name}.txt")
             (workspace.parent / f"{workspace.name}.txt").unlink(missing_ok=True)
+            runmod.remove_leftovers(absent)
         else:
             got = claude(binary, workspace, message, model=model, session_id=None,
                          system=system, timeout_s=minutes * 60, env=env, max_turns=None,
