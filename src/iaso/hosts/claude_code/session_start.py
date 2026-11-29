@@ -144,6 +144,12 @@ def handle(ctx: HookContext, *, verify: Any = LAZY) -> HookOutput:
     from iaso.mod import handshake
 
     timer = StepTimer(ctx)
+    try:    # SR-462: which agent this session runs in, for the jobs it queues
+        from iaso.understand.dispatch import providers
+
+        providers.record_agent(ctx.root, ctx.session_id, providers.hook_agent())
+    except Exception:  # noqa: BLE001 - never costs the session its brief
+        pass
     # SR-125: host.json and the brief's record before any step the budget can cut, so the
     # panel finds iaso's interpreter even when the rest of this hook is cut short
     try:
