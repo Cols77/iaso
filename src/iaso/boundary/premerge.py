@@ -600,7 +600,8 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     # a settled conflict holds once: git wrote this commit's tree before its hook ran, so
     # the commit that finishes it ("finish the merge") records the settled version
     held = bool(collisions or unstaged or unreadable or settled
-                or stale_links or untested_links or validate_errors or (main and any(map(_record_file, outside))))
+                or stale_links or untested_links or validate_errors
+                or (main and any(map(_record_file, outside))))
     code = 1 if held else 5 if main and (verification_holds(verification) or proofs) else \
         4 if (conflicts or contradictions or (main and questions)) else 0
     report = PremergeReport(merging=theirs, into=ours, touched=tuple(touched),
