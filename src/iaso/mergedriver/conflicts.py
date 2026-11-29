@@ -247,16 +247,23 @@ def _differing(conflict: IntentConflict) -> tuple[str, dict[str, list[str]]]:
     shown = []
     for name, v in conflict.fields.items():
         a, b = (show_value(name, v.get(s)).split() for s in ("ours", "theirs"))
-        out = []
+        spans: list[list[int]] = []  # changed word ranges; spans 2 or fewer shared words apart join
         for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
             if op == "equal":
-                out.extend(a[i1:i2])
                 continue
+            if spans and i1 - spans[-1][1] <= 2:
+                spans[-1][1], spans[-1][3] = i2, j2
+            else:
+                spans.append([i1, i2, j1, j2])
+        out, at = [], 0
+        for i1, i2, j1, j2 in spans:
+            out.extend(a[at:i1])
+            at = i2
             x, y = " ".join(a[i1:i2]), " ".join(b[j1:j2])
             own["ours"] += [x] * bool(x)
             own["theirs"] += [y] * bool(y)
             out.append(f"[{ours}: {x or '(nothing)'} | {theirs}: {y or '(nothing)'}]")
-        text = " ".join(out)
+        text = " ".join(out + a[at:])
         shown.append(text if len(conflict.fields) == 1 else f"{field_name(name)}: {text}")
     return "\n".join(shown), own
 
@@ -600,6 +607,8 @@ def _asked(conflict: IntentConflict) -> tuple[dict[str, Any], dict[str, str | No
         if take in own:  # DEC-649: what it does and what it gives up
             gone = "; ".join(own["theirs" if take == "ours" else "ours"]) or "nothing of its own"
             what = f"{what}. Gives up: {gone}"
+        else:
+            what = f"{what}. Gives up the quick answer: you must word it yourself"
         options.append({"label": label, "description": what + why})
         takes[label] = take
     # SR-267: a question names the requirement by its title, never its id

@@ -40,10 +40,10 @@ def test_ex1_two_versions_differing_in_one_sentence_show_that_sentence_and_the_r
 
 def test_ex2_each_option_says_what_it_does_and_what_it_gives_up(repo: Path) -> None:
     q = _question(repo, base=record(statement="s", examples=[ex(1)]),
-                  ours=record(statement="s main", examples=[ex(1)]),
+                  ours=record(statement="s main", examples=[ex(1, then="main's result")]),
                   theirs=record(statement="s branch",
-                                examples=[ex(1), ex(2, then="the branch's new example")]))
+                                examples=[ex(1, then="the branch's new example")]))
     for option in q["options"]:
-        assert re.search(r"\bgives? up\b|\bloses?\b", option["description"]), option
+        assert re.search(r"\bgives? up\b|\bloses?\b", option["description"], re.I), option
     keep_main = next(o for o in q["options"] if o["label"].startswith("Keep main"))
     assert "the branch's new example" in keep_main["description"]   # what it gives up
