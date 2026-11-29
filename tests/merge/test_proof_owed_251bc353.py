@@ -169,9 +169,10 @@ def _decide(repo: Path) -> None:
     (True, (False, 0.97), ["SR-001"]),
     (True, (None, 0.0), ["SR-001"]),        # no usable answer
     (True, None, ["SR-001"]),               # the judge crashes
-    (False, (True, 0.99), ["SR-001"]),      # no decision made it: nothing to be aligned with
+    (False, (True, 0.99), []),              # no decision: the judge is still asked
+    (False, (False, 0.99), ["SR-001"]),
 ])
-def test_only_a_reword_surely_aligned_with_a_decision_owes_no_proof(
+def test_only_a_reword_surely_changing_no_behaviour_owes_no_proof(
         repo: Path, monkeypatch: pytest.MonkeyPatch, decided: bool,
         verdict: tuple[bool | None, float] | None, owed: list[str]) -> None:
     """DEC-628: only a change of behaviour owes an evaluator run; any doubt owes it. The judge
@@ -200,8 +201,5 @@ def test_only_a_reword_surely_aligned_with_a_decision_owes_no_proof(
     asked.clear()
     assert _owed(repo) == owed
     mine = [(s, u) for s, u in asked if "decisions" in u and "beyond" in s]
-    if decided:
-        assert mine and "DEC-001: Sum? Chosen: Say sum" in mine[0][1]
-        assert "Adding behaviour" in mine[0][0]
-    else:
-        assert not mine
+    assert mine and "Adding behaviour" in mine[0][0]
+    assert ("DEC-001: Sum? Chosen: Say sum" in mine[0][1]) is decided

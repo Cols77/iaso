@@ -742,8 +742,9 @@ def delivered_proofs(core: Any, messages: Sequence[tuple[str, str]], *, base: st
 def _behaviour_changed(core: Any, base: str, rid: str, index: Mapping[str, Any],
                        deadline: float) -> bool:
     """DEC-628: whether the reworded requirement ``rid`` owes an evaluator run. Only one the
-    judge surely reads as just aligned with the decisions that ``decides`` it owes none. A
-    new one, one no decision decides, and any failure to judge it all owe one."""
+    judge surely reads as no change of behaviour (said in other words, or just aligned with
+    the decisions that ``decides`` it, if any) owes none. A new one and any failure to
+    judge it owe one."""
     from iaso.understand.repin import open_judge
 
     record = index[rid]
@@ -752,7 +753,7 @@ def _behaviour_changed(core: Any, base: str, rid: str, index: Mapping[str, Any],
                if d.kind == "decision" and any(
                    link.kind == "decides" and link.target.record == rid for link in d.links)]
     left = deadline - time.monotonic()
-    if not decided or left <= 0:
+    if left <= 0:
         return True
     try:
         before = _git(Path(core.root), "show", f"{base}:{record.path}")
