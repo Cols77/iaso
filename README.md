@@ -8,7 +8,8 @@ and examples they become, and the checks that hold the code to them. It works in
 and you can inspect everything it does.
 
 
-https://github.com/user-attachments/assets/45246fda-cf7b-4be6-989c-1de14f45388f
+
+https://github.com/user-attachments/assets/9217fa75-7ae1-4135-9dee-46011c4a9ea9
 
 
 
