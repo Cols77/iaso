@@ -136,6 +136,7 @@ class Verify:
         self.root = Path(core.root)
         self.hook = hook
         self.base = ""  # a boundary check's base: a test deleted before it hides nothing
+        self._sources: dict[tuple[str, str], str | None] = {}
         self.map_missing: str | None = None  # hook mode: why the map was not built inline
         self._map: Any = None
         self._index: dict[str, Any] | None = None
@@ -719,7 +720,7 @@ class Verify:
         keeps it; each item carries the ``judge`` answer). Rerunning the original test, or
         the owner confirming the requirement with the changed test (``iaso approve``), also
         resolves it. ``files`` limits it to those test files. With ``base`` set, a node
-        already absent there is not counted: the change under check did not delete it."""
+        deleted before it is not counted (``_gone_before``)."""
         from iaso.confirm import approved_test_pins, confirm_events, verified_end
         from iaso.verify.markers import strip_param
 
@@ -780,7 +781,7 @@ class Verify:
             deleted = info is None or strip_param(node_id) not in info.get("nodes", {})
             if not regression.get("masked_by") and not deleted:
                 continue  # still failing: an ordinary regression (unresolved_regressions)
-            if deleted and self.base and self._absent_at(self.base, node_id):
+            if deleted and self._gone_before(node_id, regression.get("head")):
                 continue  # report-0a51576a: gone before this change, nothing it hid
             item = {"node": node_id, "passed_in": regression.get("passed_in"),
                     "failed_in": regression.get("failed_in"),
@@ -799,34 +800,50 @@ class Verify:
                 out.append(item)
         return out
 
-    def _absent_at(self, rev: str, node_id: str) -> bool:
-        """Whether commit ``rev`` surely holds no test ``node_id``. False when git or the
-        parse cannot tell."""
-        import ast
-        import subprocess
+    def _gone_before(self, node_id: str, head: str | None) -> bool:
+        """Whether the deleted test ``node_id`` was deleted before ``self.base``: ``head``,
+        the commit its last passing run started from, is in base's history and named it, and
+        base's file no longer does. A test the checked change added has no such ``head``.
+        Anything git cannot tell, or a name still written anywhere in the file (conditional,
+        assigned or inherited tests), is False. A branch forked before the deletion keeps
+        the flag until it merges the default branch in."""
+        import re
 
         from iaso.verify.markers import strip_param
 
+        if not self.base or not head:
+            return False
         path, *names = strip_param(node_id).split("::")
+        if self._git("merge-base", "--is-ancestor", head, self.base) is None:
+            return False
+        then, now = self._source(head, path), self._source(self.base, path)
+        if then is None or now is None:
+            return False
 
-        def git(*args: str) -> subprocess.CompletedProcess[str]:
-            return subprocess.run(["git", *args], cwd=self.root, capture_output=True, text=True,
-                                  encoding="utf-8", errors="replace", timeout=60)
+        def named(source: str, name: str) -> bool:
+            return re.search(rf"\b{re.escape(name)}\b", source) is not None
+
+        return all(named(then, n) for n in names) and not named(now, names[0])
+
+    def _source(self, rev: str, path: str) -> str | None:
+        """``path`` as commit ``rev`` holds it, "" when it surely does not, None when git
+        cannot tell. Read once per instance."""
+        if (rev, path) not in self._sources:
+            listed = self._git("ls-tree", "--name-only", rev, "--", path)
+            self._sources[rev, path] = (None if listed is None else "" if not listed.strip()
+                                        else self._git("show", f"{rev}:{path}"))
+        return self._sources[rev, path]
+
+    def _git(self, *args: str) -> str | None:
+        """git's output, or None when it fails."""
+        import subprocess
 
         try:
-            if git("rev-parse", "-q", "--verify", f"{rev}^{{commit}}").returncode:
-                return False
-            if not git("ls-tree", "--name-only", rev, "--", path).stdout.strip():
-                return True
-            scope = ast.parse(git("show", f"{rev}:{path}").stdout).body
-        except (OSError, SyntaxError, ValueError, subprocess.SubprocessError):
-            return False
-        for name in names:
-            found = next((n for n in scope if getattr(n, "name", None) == name), None)
-            if found is None:
-                return True
-            scope = getattr(found, "body", [])
-        return False
+            done = subprocess.run(["git", *args], cwd=self.root, capture_output=True,
+                                  text=True, encoding="utf-8", errors="replace", timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return done.stdout if done.returncode == 0 else None
 
     def _judge_test_change(self, item: Mapping[str, Any], head: str | None, deleted: bool,
                            verdicts: Mapping[tuple[str, ...], dict[str, Any]]) -> dict[str, Any]:
