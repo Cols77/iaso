@@ -205,3 +205,15 @@ def test_a_project_setting_does_not_pick_the_provider_of_agentless_work(
     write_yaml(world / ".iaso" / "config.yaml", {"understand": {"dispatch": "claude-code"}})
     with pytest.raises(NoModel):
         providers.provider_of(Core(world))
+
+
+@pytest.mark.sr("SR-462")
+def test_a_codex_hook_with_no_session_marker_still_records_codex(world, monkeypatch) -> None:
+    """Codex's hooks run outside the shell that carries the marker; ``--host`` names them."""
+    from iaso.contracts import TurnEvent
+    from iaso.hosts import neutral
+
+    monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "cli")
+    neutral.handle_event(TurnEvent(kind="session-start", root=world, session_id="sx",
+                                   host="codex"), verify=None)
+    assert providers.agent_of(Core(world), "sx") == "codex"
