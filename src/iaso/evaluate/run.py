@@ -216,7 +216,9 @@ def _codex_stand_in(folder: Path, ask: dict[str, str]) -> list[str]:
     inline = "{" + ", ".join(f"{k} = {_toml(v)}" for k, v in env.items()) + "}"
     return ["-c", f"{name}.command={_toml(sys.executable)}",
             "-c", f'{name}.args=["-m", "iaso.evaluate.ask_server"]',
-            "-c", f"{name}.env={inline}"]
+            "-c", f"{name}.env={inline}",
+            # a headless call has nobody to approve the tool: this one tool server is allowed
+            "-c", f'{name}.default_tools_approval_mode="approve"']
 
 
 def _codex_call(binary: str, cwd: Path, message: str, *, model: str, resume: bool, system: str,
