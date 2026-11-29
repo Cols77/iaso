@@ -31,9 +31,11 @@ def test_ex1_title_and_differing_words_side_by_side_rest_once(repo: Path) -> Non
 
 
 def test_ex2_each_option_says_what_it_does_and_gives_up(repo: Path) -> None:
+    # both sides rewrite EX-1, so the example conflicts: a one-sided new example merges in
+    # and no option gives it up
     q = _question(repo, record(statement="s", examples=[ex(1)]),
-                  record(statement="s1", examples=[ex(1)]),
-                  record(statement="s2", examples=[ex(1), ex(2, "a cart", "it totals", "the sum")]))
+                  record(statement="s1", examples=[ex(1, "an empty shelf", "it totals", "zero")]),
+                  record(statement="s2", examples=[ex(1, "a cart", "it totals", "the sum")]))
     said = {o["label"]: o["description"] for o in q["options"]}
     keep_main = next(d for lab, d in said.items() if "main" in lab)
     assert "Gives up:" in keep_main and "a cart" in keep_main
