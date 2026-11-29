@@ -177,6 +177,7 @@ def answer_entries(core: Any, record: Any) -> list[Any]:
         asked = p.get("asked") or bound.get(entry.digest)
         if entry.kind == "question-answer" and p.get("via") == "question-tool" \
                 and not asked and not p.get("study") and not p.get("free_text") \
+                and not p.get("non_answer") \
                 and p.get("session") in spoken:
             # the owner's answer to the agent's own question, in the session the record's
             # message was spoken in: it follows the loop into the worktree that captured the

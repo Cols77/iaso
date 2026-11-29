@@ -229,7 +229,7 @@ def _ask(core: Any, session: str, digest: str, questions: list[Mapping[str, Any]
     # it registered (``iaso question reword``) is matched
     worded = {w.get("key") for w in judge.reworded(root, session)}
     missed = bool(answers) and answers[-1].get("via") == "question-tool" \
-        and not any(answers[-1].get(k) for k in ("asked", "study")) \
+        and not any(answers[-1].get(k) for k in ("asked", "study", "non_answer")) \
         and judge.question_key(str(answers[-1].get("question") or "")) not in worded
     line = UNMATCHED if missed else ASK_QUESTIONS.format(n=len(questions))
     iasoish = sum(1 for q in questions if q.get("reword"))

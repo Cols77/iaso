@@ -200,7 +200,8 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     key_of = judge.question_key
     ctx.mark("open")
     lines += _step(ctx, skipped, "read", lambda: _read_replies(core, ctx, entries), [])
-    # a reply that is no answer is logged as the owner's words and closes nothing (SR-468)
+    # a reply that is no answer is logged as the owner's words, flagged ``non_answer``, and
+    # closes nothing: every reader of question-answer entries skips the flag (SR-468)
     live = [e for e in entries if not e.get("non_answer")]
     matched = _step(ctx, skipped, "match", lambda: _match(core, ctx, live), [])
     _step(ctx, skipped, "conflicts",
@@ -209,8 +210,6 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     elsewhere = _step(ctx, skipped, "proofs",
                       lambda: _tag_proofs(core, ctx.session_id, live, key_of), [])
     _step(ctx, skipped, "waivers", lambda: _tag_waivers(core, ctx.session_id, live, key_of))
-    for e in entries:
-        e.pop("non_answer", None)
     logged = core.log_append_many("events", [("question-answer", e) for e in entries])
     from iaso.awareness import edit_conflict
 

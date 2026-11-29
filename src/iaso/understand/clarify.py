@@ -91,6 +91,7 @@ def answered_for(core: Any, session: str, digest: str) -> list[dict[str, str]]:
              "text": str(e.payload.get("question") or ""),
              "answer": str(e.payload.get("answer") or "")}
             for e in core.events() if e.kind == "question-answer"
+            and not e.payload.get("non_answer")
             and e.payload.get("session") == session and e.payload.get("message_digest") == digest]
 
 

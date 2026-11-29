@@ -110,6 +110,7 @@ def require_pick(core: Core) -> None:
     for n, checkout in enumerate(cmd_intent._checkouts(root)):
         for e in (core if n == 0 else open_core(checkout)).events():
             if e.kind != "question-answer" or e.payload.get("session") != session \
+                    or e.payload.get("non_answer") \
                     or e.payload.get("via") != "question-tool" or e.at < since:
                 continue
             labels = [o.get("label") for o in e.payload.get("options") or []
