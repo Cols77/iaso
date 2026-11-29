@@ -89,7 +89,8 @@ def test_a_skipped_commit_is_made_by_the_next_unit_of_work(repo, monkeypatch, bl
     write(repo, ".iaso/decisions/DEC-001.md", "mine\n")
     assert len(log.commit_written()) == 1
     monkeypatch.setattr(log, "_RECORDS", {})    # the next process knows nothing of it
-    assert len(log.commit_written(repo)) == 1   # still blocked: kept for later
+    assert log.commit_written(repo) == []       # still blocked: kept, no second note
+    assert len(log._pending(repo.resolve())[0]) == 1
     (repo / ".git" / blocker).unlink()
 
     assert main(["study", "list", "--root", str(repo)]) == 0
@@ -132,6 +133,22 @@ def test_a_skipped_file_someone_else_changed_is_left(repo, monkeypatch):
 
     assert log.commit_written(repo) == []
     assert dirty(repo) == [".iaso/decisions/DEC-001.md"]
+
+
+def test_a_commit_another_process_made_first_is_no_failure(repo, monkeypatch):
+    run_git = log._run_git
+
+    def raced(root, *args, **kwargs):
+        done = run_git(root, *args, **kwargs)
+        if args[0] == "commit":
+            raise RuntimeError("git commit: nothing to commit")
+        return done
+
+    monkeypatch.setattr(log, "_run_git", raced)
+    write(repo, ".iaso/decisions/DEC-001.md", "mine\n")
+
+    assert log.commit_written() == []
+    assert dirty(repo) == [] and not log._pending(repo.resolve())[0]
 
 
 def test_a_failing_commit_never_raises_and_unstages(repo):

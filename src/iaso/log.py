@@ -1301,11 +1301,17 @@ def note_write(root: Path | str, path: Path | str, *, new: bool = False) -> None
             held[rel] = False
 
 
+def _waiting(root: Path) -> bool:
+    """True when a note of a skipped commit is there; an unreadable folder holds none."""
+    with contextlib.suppress(OSError):
+        return any(_pending_dir(root).glob("*.json"))
+    return False
+
+
 def _keys(root: Path | str | None) -> list[str]:
     """The checkouts with something to commit: what this process wrote in, and ``root`` when a
     skipped commit waits there."""
-    waiting = {os.path.realpath(root)} if root and any(
-        _pending_dir(Path(root)).glob("*.json")) else set()
+    waiting = {os.path.realpath(root)} if root and _waiting(Path(root)) else set()
     return sorted({*_WRITTEN, *_RECORDS, *waiting})
 
 
@@ -1337,9 +1343,16 @@ def commit_later(root: Path | str | None = None) -> None:
     for key in _keys(root):
         try:
             records = _RECORDS.get(key, {})
-            waiting = any(_pending_dir(Path(key)).glob("*.json"))
-            if not (records or written_here(key) or waiting) or not _on_default(Path(key)):
+            if not (records or written_here(key) or _waiting(Path(key))) \
+                    or not _on_default(Path(key)):
                 continue    # only local files: no process
+            if any((Path(key) / ".git" / n).exists() for n in _IN_PROGRESS if n != "index.lock"):
+                line = _commit_in(Path(key))   # a held merge or rebase: only noted, no process
+                if line:
+                    from iaso.hosts.claude_code.hookio import log_error
+
+                    log_error(Path(key), "records-commit", line)
+                continue
             import subprocess  # here: the post-edit fast path imports none (SR-011)
 
             from iaso.background import popen_options
@@ -1371,9 +1384,17 @@ def commit_job() -> None:
 def _commit_in(root: Path) -> str:
     records = _RECORDS.get(str(root), {})
     entries = written_here(root)
-    notes, waiting = _pending(root)
-    if not (records or entries or notes) or not _on_default(root):
+    if not (records or entries or _waiting(root)) or not _on_default(root):
         return ""
+    held = [name for name in _IN_PROGRESS if (root / ".git" / name).exists()]
+    if held:    # no git run and no note read: only what this process wrote is noted
+        own = sorted({*(p for p, clean in records.items() if clean), *entries})
+        if own:
+            _keep_pending(root, own)
+        records.clear()
+        return (f"iaso: {len(own)} file(s) iaso wrote stay uncommitted: {held[0]} shows a "
+                "git command in progress") if own else ""
+    notes, waiting = _pending(root)
     own = committable(root, sorted({*(p for p, clean in records.items() if clean), *entries,
                                     *waiting}))
     changed = _status(root, own) if own else {}
@@ -1395,11 +1416,6 @@ def _commit_in(root: Path) -> str:
     if not changed:
         settle()
         return kept
-    held = [name for name in _IN_PROGRESS if (root / ".git" / name).exists()]
-    if held:
-        settle(changed)
-        return (f"iaso: {len(changed)} file(s) iaso wrote stay uncommitted: {held[0]} shows a "
-                "git command in progress")
     new = [p for p, untracked in changed.items() if untracked]
     try:
         if new:
@@ -1407,9 +1423,16 @@ def _commit_in(root: Path) -> str:
         _run_git(root, "commit", "-q", "--no-verify", "-m", f"{RECORDS_SUBJECT}\n\nSR: SR-329",
                  paths=sorted(changed))
     except Exception:
-        if new:
-            _run_git(root, "reset", "-q", paths=new)
-        settle(changed)
+        still: Iterable[str] = changed
+        with contextlib.suppress(Exception):   # the commit's own error is the one to report
+            if new:
+                _run_git(root, "reset", "-q", paths=new)
+        with contextlib.suppress(Exception):
+            still = _status(root, sorted(changed))   # another process may have committed
+        with contextlib.suppress(Exception):
+            settle(still)
+        if not still:
+            return kept
         raise
     settle()
     from iaso.awareness import inflight
