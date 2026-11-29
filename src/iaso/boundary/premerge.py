@@ -399,6 +399,28 @@ def incoming_heads(root: Path) -> list[tuple[str, str]]:
     return [(sha, theirs if i == 0 else sha[:12]) for i, sha in enumerate(shas)]
 
 
+def held_work(root: Path) -> tuple[list[str], list[tuple[str, str]]]:
+    """``(paths, (commit, message))`` of the work the quick check holds on this branch: the
+    merge in progress, else the fast-forward ``run_post_merge`` just undid (git's last move
+    of HEAD was a reset back from ``ORIG_HEAD``). Empty when nothing is held (DEC-519)."""
+    shas = [sha for sha, _ in incoming_heads(root)]
+    if not shas:
+        undone = (_git(root, "rev-parse", "-q", "--verify", "ORIG_HEAD") or "").strip()
+        moved = _git(root, "log", "-g", "-1", "--format=%gs", "HEAD") or ""
+        if undone and moved.startswith("reset: moving to") \
+                and _git(root, "merge-base", "--is-ancestor", "HEAD", undone) is not None:
+            shas = [undone]
+    paths: list[str] = []
+    messages: list[tuple[str, str]] = []
+    for sha in shas:
+        paths += (_git(root, "diff", "--name-only", "-z", f"HEAD...{sha}") or "").split("\0")
+        for entry in (_git(root, "log", "--format=%H%x1f%B%x00", f"HEAD..{sha}") or "").split("\0"):
+            commit, _sep, message = entry.strip("\n").partition("\x1f")
+            if message.strip():
+                messages.append((commit, message))
+    return sorted({p for p in paths if p}), messages
+
+
 def unstaged_iaso(root: Path) -> list[str]:
     """The ``.iaso/`` paths whose work-tree content is not what git will record: changed
     or untracked against the index (inside a commit hook, ``GIT_INDEX_FILE`` names the index

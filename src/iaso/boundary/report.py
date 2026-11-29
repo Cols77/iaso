@@ -291,6 +291,7 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     from iaso.boundary.premerge import (
         default_branch_of,
         delivered_proofs,
+        held_work,
         merged_messages,
         open_questions_on,
         unstaged_iaso,
@@ -381,7 +382,13 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
         delivered = merged_messages(core.root, base, own_too=preview,
                                     only=None if coverage is None else coverage.judged)
         proofs = delivered_proofs(core, delivered, base=fork, paths=paths)
-    questions = open_questions_on(core, required)
+    # DEC-519: on the default branch the report also carries the questions of the merge the
+    # quick check holds, whose commits are not in base..HEAD, so the landing session asks them
+    asked_on = list(required)
+    if into_default:
+        held = touched_requirements(core, *held_work(Path(core.root)))
+        asked_on += required_records(core, held)
+    questions = open_questions_on(core, asked_on)
     # report-4901add3: a hidden-regression flag is never a question to the owner; it holds
     # as a failing test, naming the work the judge cascade left (``merge.failing_line``)
 
