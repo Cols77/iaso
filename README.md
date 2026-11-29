@@ -7,7 +7,10 @@ IASO keeps your intent in small Markdown records under `.iaso/` in your reposito
 and examples they become, and the checks that hold the code to them. It works in the background,
 and you can inspect everything it does.
 
-https://github.com/user-attachments/assets/ca58feb7-7bb8-455a-8908-550e0b601abc
+
+https://github.com/user-attachments/assets/45246fda-cf7b-4be6-989c-1de14f45388f
+
+
 
 ## Install
 
