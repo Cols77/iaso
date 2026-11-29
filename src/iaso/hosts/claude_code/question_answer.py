@@ -99,6 +99,7 @@ def handle(ctx: HookContext) -> HookOutput | None:
         matched = _log_answers(ctx, entries, skipped, lines) if entries else []
         _step(ctx, skipped, "note-asked", lambda: _note_asked(ctx, matched))
         if skipped:
+            lines.append(owner_text.STEPS_SKIPPED.format(steps=", ".join(skipped)))
             log_error(ctx.root, ctx.name, "no time left under the hard limit; steps not "
                                           "started: " + ", ".join(skipped))
     return HookOutput(additional_context="\n".join(lines)) if lines else None
@@ -135,21 +136,57 @@ def _step(ctx: HookContext, skipped: list[str], name: str, run: Callable[[], Any
         ctx.mark(name)
 
 
-def _read_replies(core: Any, ctx: HookContext, entries: list[dict]) -> list[str]:
+UNREAD_LIMIT = 2   # DEC-661: unread replies to one question before the agent says so plainly
+
+
+def _unread(ctx: HookContext, entry: dict, lines: list[str], *, read: bool) -> None:
+    """A reply the reader did not read: no answer, the question stays open. The count of such
+    replies to one question is kept in the session folder (DEC-661); a read reply resets it."""
+    import hashlib
+
+    from iaso.understand import files
+
+    path = files.session_dir(ctx.root, ctx.session_id) / "unread_replies.json"
+    counts = files.read_json(path)
+    counts = counts if isinstance(counts, dict) else {}
+    key = hashlib.sha256(entry["question"].encode("utf-8")).hexdigest()[:16]
+    n = 0 if read else int(counts.get(key) or 0) + 1
+    if n:
+        counts[key] = n
+    else:
+        counts.pop(key, None)
+    try:
+        files.write_json_atomic(path, counts)
+    except OSError:
+        pass
+    if read:
+        return
+    entry["non_answer"] = True
+    text = owner_text.REPLY_NOT_READ_AGAIN if n >= UNREAD_LIMIT else owner_text.REPLY_NOT_READ
+    lines.append(text.format(question=entry["question"], said=entry["answer"]))
+
+
+def _read_replies(core: Any, ctx: HookContext, entries: list[dict], lines: list[str],
+                  done: set[int]) -> None:
     """SR-468 (DEC-644): each reply in the owner's own words to a question that offered options
     is read by the independent reader, by meaning. One that asks back, asks for a change to the
     question, or picks nothing is no answer (``entry['non_answer']``); one the reader cannot
-    be reached for stays open too, nothing taken by word rules (SR-214 EX-14). It runs in the
-    hook, the one model call a hook makes (DEC-660, an exception to SR-378). Returns the
-    hook lines telling the agent to answer, then ask the same question again (DEC-645).
-    shortcut: the unreachable line repeats on each such reply, not once per session."""
+    be reached for stays open too, nothing taken by word rules (SR-214 EX-14). An answer must
+    pass the checks ``read.apply`` makes: the reader's confidence at the threshold and its
+    evidence in the reply. It runs in the hook, the one model call a hook makes (DEC-660, an
+    exception to SR-378). Appends the hook lines telling the agent to answer, then ask the same
+    question again (DEC-645) to ``lines``; ``done`` holds the ``id`` of each entry handled, so
+    the caller can flag the rest as unread when this is cut short."""
+    from iaso import timebox
     from iaso.contracts import Choice
     from iaso.understand import agents, dispatch, files, read
-    
-    lines: list[str] = []
+    from iaso.understand.threshold import reader_threshold
+
     for entry in entries:
         if not _free_text(entry):
             continue
+        if not timebox.left():      # no time for one more reader call: the rest are unread
+            break
         labels = [str(o.get("label")) for o in entry["options"] if o.get("label")]
         item = {"id": "reply", "question": entry["question"], "kind": "judge",
                 "text": entry["question"], "resolutions": labels, "record": "", "hash": "",
@@ -171,15 +208,24 @@ def _read_replies(core: Any, ctx: HookContext, entries: list[dict]) -> list[str]
             said, read_ok = {}, False
         mine = [e for e in said.get("entries") or () if isinstance(e, dict)
                 and e.get("id") == "reply"]
-        # an answer only when the reader found one: not open, not a question back with no pick
-        answered = read_ok and any(e.get("answer") not in (None, "open")
-                                   and not (e.get("asks_back") and not e.get("option"))
-                                   for e in mine)
-        if not answered:
+        threshold = reader_threshold(core)
+        # an answer only when the reader found one: not open, not a question back with no
+        # pick, sure enough, and its evidence occurs in the reply (as ``read.apply`` checks)
+        answered = read_ok and any(
+            e.get("answer") not in (None, "open")
+            and not (e.get("asks_back") and not e.get("option"))
+            and read._confidence(e.get("confidence")) >= threshold
+            and read.evidence_in(str(e.get("evidence") or ""), entry["answer"]) for e in mine)
+        if not read_ok:
+            _unread(ctx, entry, lines, read=False)
+        elif answered:
+            _unread(ctx, entry, lines, read=True)
+        else:
             entry["non_answer"] = True
-            text = owner_text.NOT_AN_ANSWER if read_ok else owner_text.REPLY_NOT_READ
-            lines.append(text.format(question=entry["question"], said=entry["answer"]))
-    return lines
+            lines.append(owner_text.NOT_AN_ANSWER.format(question=entry["question"],
+                                                         said=entry["answer"]))
+            _unread(ctx, entry, lines, read=True)    # it was read: the count starts again
+        done.add(id(entry))
 
 
 def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
@@ -199,7 +245,11 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     core = open_core(ctx.root)
     key_of = judge.question_key
     ctx.mark("open")
-    lines += _step(ctx, skipped, "read", lambda: _read_replies(core, ctx, entries), [])
+    done: set[int] = set()
+    _step(ctx, skipped, "read", lambda: _read_replies(core, ctx, entries, lines, done))
+    for entry in entries:       # the read was skipped or cut short: unread is no answer
+        if _free_text(entry) and id(entry) not in done:
+            _unread(ctx, entry, lines, read=False)
     # a reply that is no answer is logged as the owner's words, flagged ``non_answer``, and
     # closes nothing: every reader of question-answer entries skips the flag (SR-468)
     live = [e for e in entries if not e.get("non_answer")]

@@ -314,6 +314,13 @@ NOT_AN_ANSWER = ('The owner replied to the question "{question}" in their own wo
 REPLY_NOT_READ = ('The owner replied to the question "{question}" in their own words: "{said}". '
                   "The reply could not be read yet, so the question stays open. Ask the same "
                   "question again through the question tool.")
+REPLY_NOT_READ_AGAIN = ('The owner replied to the question "{question}" in their own words: '
+                        '"{said}". iaso cannot read typed replies right now and this is not the '
+                        "first one. Say plainly to the owner that iaso cannot read typed replies "
+                        "right now, then ask the same question again through the question tool "
+                        "offering only the options to pick.")
+STEPS_SKIPPED = ("iaso ran out of time answering the owner's reply and did not run: {steps}. "
+                 "What they said is logged; what it closes may stay open and be asked again.")
 CONFIRM_YOU_SAID = "you said: {evidence}"
 JUDGE_APPROVED = "approved on your behalf by the judge"   # SR-251: "N approved on ..."
 AWAITS_QUESTIONS = ("awaits you: {n} question{s} about what you asked ({said}); the agent asks "
