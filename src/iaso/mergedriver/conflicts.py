@@ -675,14 +675,15 @@ CACHED_ONLY = _CachedOnly()
 SHOWN_FILE = "conflicts-shown.json"
 
 
-def conflict_rows(core: Any, *, hook: bool) -> list[dict[str, Any]]:
+def conflict_rows(core: Any, *, hook: bool, settle: bool = False) -> list[dict[str, Any]]:
     """``[{ic, record, title, card}]`` of every open conflict, for the merge boundary. The one
     place the merge-time checks build cards: inside a git hook (``hook``: pre-merge-commit,
     pre-push) the card never calls a judgment backend and never writes the log; it shows a
     judgment only when one is already logged. ``/iaso merge-check`` and ``/iaso conflicts``
-    judge live."""
+    judge live. ``settle`` (the merge check only): same-meaning conflicts are settled first,
+    which writes the merged records; a listing never writes."""
     backend = CACHED_ONLY if hook else None
-    if not hook:  # SR-469: same meaning in other words is settled by iaso, never asked
+    if settle and not hook:  # SR-469: same meaning in other words is settled by iaso, never asked
         from iaso.mergedriver.samemeaning import settle_all
 
         settle_all(core)

@@ -1,5 +1,5 @@
 """SR-469 EX-1 (DEC-646): a conflict whose versions say the same thing in other words is settled
-by iaso itself: main's wording is kept and the other wording is noted on the record. A judge
+by iaso itself: main's wording is kept (whichever side main is in the merge) and the other wording is noted on the record. A judge
 reads by meaning (no word rules); a difference in an example or a decision's answer, an
 unreachable judge or a doubt leaves the conflict open for the owner."""
 
@@ -51,9 +51,16 @@ def settle(core: Any, conflict: IntentConflict) -> bool:
             return False
     except Exception:  # noqa: BLE001 - no judge, no settling: the owner is asked
         return False
-    note = "\n".join(f"Other wording of {cf.field_name(n)} ({conflict.labels[1]}): "
-                     f"{cf.show_value(n, v.get('theirs'))}" for n, v in fields.items())
-    cf.apply_choice(core, conflict, "ours", by="iaso-same-meaning")
+    from iaso.boundary.premerge import default_branch_of
+    from iaso.mergedriver.merge import main_is_theirs
+
+    # DEC-646: main's wording is kept; git's "ours" is the branch when main is merged into it
+    keep, other = (("theirs", "ours") if main_is_theirs(
+        conflict.labels, default_branch_of(core.root)) else ("ours", "theirs"))
+    label = conflict.labels[0 if other == "ours" else 1]
+    note = "\n".join(f"Other wording of {cf.field_name(n)} ({label}): "
+                     f"{cf.show_value(n, v.get(other))}" for n, v in fields.items())
+    cf.apply_choice(core, conflict, keep, by="iaso-same-meaning")
     record, data, body = cf._read_record(core, conflict)
     cf._write(core, record, data, (body.rstrip("\n") + "\n\n" if body.strip() else "") + note + "\n")
     return True
