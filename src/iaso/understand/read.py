@@ -380,7 +380,8 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
             "confidence": confidence, "evidence": evidence, "message_digest": digest}})
         if said == "open":
             asked_item = by_id.get(raw_id) or by_id.get(name) or by_record.get(name)
-            if asked_item is not None and asked_item.get("kind") in ("judge", "conflict"):
+            if asked_item is not None and raw.get("asks_back") \
+                    and asked_item.get("kind") in ("judge", "conflict"):
                 work.notes.append(owner_text.NOT_AN_ANSWER.format(
                     question=asked_item.get("text") or asked_item.get("question"),
                     said=evidence or work.message))
