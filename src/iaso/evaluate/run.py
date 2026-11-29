@@ -387,6 +387,19 @@ def run_task(root: Path, task: Any, *, model: str, owner: Any, runs_dir: Path | 
         shutil.rmtree(home, ignore_errors=True)
 
 
+def _log_turn(roots: tuple[Path, Path], job: str, provider: str, model: str,
+              error: str) -> None:
+    """SR-467: an evaluation turn in the model-run log of the repository it ran from and of
+    the scratch repository (kept in the run folder)."""
+    from iaso import modelruns
+    from iaso.contracts import host_unavailable
+
+    status = ("ran" if not error else
+              "waiting" if host_unavailable(error) else "failed")
+    for root in roots:
+        modelruns.record(root, job, "evaluation turn", provider, model, status, error)
+
+
 def _run_task(root: Path, task: Any, home: Path, *, model: str, owner: Any,
               runs_dir: Path | None, claude, now, binary: str,
               limits: dict[str, int | None] | None, agent: str = "claude-code") -> RunResult:
@@ -412,6 +425,8 @@ def _run_task(root: Path, task: Any, home: Path, *, model: str, owner: Any,
                          ask={"brief": task.owner_brief, "request": task.requests[n - 1],
                               "owner_model": str(getattr(owner, "model", "haiku"))})
             state["session"] = got.get("session_id") or state["session"]
+            _log_turn((root, scratch), f"{run_dir.name}-turn-{len(transcript)}", agent, model,
+                      str(got.get("error") or ""))
             turn = Turn("agent", got.get("text") or got.get("error") or "", n,
                         "capped" if got.get("capped") else "error" if got.get("error") else "")
         transcript.append(turn)

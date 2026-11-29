@@ -22,6 +22,9 @@ class ScriptedOwner:
                  timeout_s: float = 120, root: Path | None = None) -> None:
         self.model = model
         self.dispatcher = dispatcher or self._on_the_session_provider(model, timeout_s, root)
+        # SR-467: a real model call is logged (the stand-in question tool runs in the
+        # scratch repository, its folder); an injected dispatcher logs only with a root
+        self.log_root = root or (Path.cwd() if dispatcher is None else None)
         self.notes: list[str] = []  # dispatch failures, for the transcript
 
     @staticmethod
@@ -45,11 +48,25 @@ class ScriptedOwner:
     def answer(self, brief: str, request: str, reply: str) -> dict:
         system = agents.load("owner") + "\n\n# The owner's picture\n" + brief
         user = json.dumps({"request": request, "reply": reply}, ensure_ascii=False)
+        job = Job(id="owner-" + hashlib.sha256(user.encode()).hexdigest()[:16], kind="owner")
         try:
-            job = Job(id="owner-" + hashlib.sha256(user.encode()).hexdigest()[:16], kind="owner")
             got = self.dispatcher.run(job, system=system, user=user, schema=OWNER_SCHEMA,
                                       on_step=lambda _step: None)
+            self._log(job.id)
         except DispatchError as exc:
+            self._log(job.id, exc)
             self.notes.append(f"scripted owner unavailable: {exc}")
             return dict(SILENT)
         return {"asks": bool(got.get("asks")), "answer": str(got.get("answer", ""))}
+
+    def _log(self, job: str, exc: DispatchError | None = None) -> None:
+        if self.log_root is None:
+            return
+        from iaso import modelruns
+
+        who = (str(getattr(self.dispatcher, "name", "")),
+               str(getattr(self.dispatcher, "model", "") or ""))
+        if exc is None:
+            modelruns.record(self.log_root, job, "scripted owner", *who)
+        else:
+            modelruns.failed(self.log_root, job, "scripted owner", *who, exc)

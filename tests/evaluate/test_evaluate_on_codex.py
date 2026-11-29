@@ -212,3 +212,21 @@ def test_only_a_really_held_case_session_adds_no_sandbox_of_its_own(
     monkeypatch.setenv("HOME", str(tmp_path / ("missing" if refused else ".")))
     assert run.inside_evaluator_sandbox() is held
     assert list(tmp_path.iterdir()) == [] or not refused
+
+
+@pytest.mark.sr("SR-467")
+def test_the_scripted_owner_and_evaluation_turns_are_in_the_model_log(tmp_path) -> None:
+    from iaso import modelruns
+
+    class Fake:
+        name, model = "codex", "gpt-6-luna"
+
+        def run(self, job, **kw):
+            return {"asks": False, "answer": ""}
+
+    ownermod.ScriptedOwner(dispatcher=Fake(), root=tmp_path).answer("b", "r", "x")
+    scratch = tmp_path / "scratch"
+    run._log_turn((tmp_path, scratch), "t-turn-1", "codex", "gpt-6-luna", "")
+    assert [(r["kind"], r["provider"], r["model"]) for r in modelruns.read(tmp_path)] == [
+        ("scripted owner", "codex", "gpt-6-luna"), ("evaluation turn", "codex", "gpt-6-luna")]
+    assert [r["kind"] for r in modelruns.read(scratch)] == ["evaluation turn"]
