@@ -139,7 +139,8 @@ def _read_replies(core: Any, ctx: HookContext, entries: list[dict]) -> list[str]
     """SR-468 (DEC-644): each reply in the owner's own words to a question that offered options
     is read by the independent reader, by meaning. One that asks back, asks for a change to the
     question, or picks nothing is no answer (``entry['non_answer']``); one the reader cannot
-    be reached for stays open too, nothing taken by word rules (SR-214 EX-14). Returns the
+    be reached for stays open too, nothing taken by word rules (SR-214 EX-14). It runs in the
+    hook, the one model call a hook makes (DEC-660, an exception to SR-378). Returns the
     hook lines telling the agent to answer, then ask the same question again (DEC-645).
     shortcut: the unreachable line repeats on each such reply, not once per session."""
     from iaso.contracts import Choice
@@ -159,8 +160,9 @@ def _read_replies(core: Any, ctx: HookContext, entries: list[dict]) -> list[str]
             "questions": [item]}, created=read._utc_now())
         try:
             dispatcher = dispatch.configured(core)
-            if dispatcher.available():
-                raise RuntimeError("no reader")
+            missing = dispatcher.available()   # None when the reader is ready, else why not
+            if missing is not None:
+                raise RuntimeError(missing)
             said = dispatcher.run(job, system=agents.load("read"), schema=read.schema,
                                   user=json.dumps(job.inputs, ensure_ascii=False, indent=1),
                                   on_step=lambda text: None)
