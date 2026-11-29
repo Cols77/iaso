@@ -230,3 +230,12 @@ def test_the_scripted_owner_and_evaluation_turns_are_in_the_model_log(tmp_path) 
     assert [(r["kind"], r["provider"], r["model"]) for r in modelruns.read(tmp_path)] == [
         ("scripted owner", "codex", "gpt-6-luna"), ("evaluation turn", "codex", "gpt-6-luna")]
     assert [r["kind"] for r in modelruns.read(scratch)] == ["evaluation turn"]
+
+
+@pytest.mark.sr("SR-463")
+def test_a_used_up_codex_limit_is_the_reported_cause_not_the_noise_after_it() -> None:
+    said = ("ERROR: You've hit your usage limit. Try again at 8:15 PM.\n"
+            "ERROR codex_core::session: failed to record rollout items: thread x not found\n"
+            "tokens used\n76,628\n")
+    assert run._codex_cause(said).startswith("ERROR: You've hit your usage limit")
+    assert run._codex_cause("boom\n") == "boom"

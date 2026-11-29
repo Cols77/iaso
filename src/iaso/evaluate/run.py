@@ -248,6 +248,17 @@ def inside_evaluator_sandbox() -> bool:
         return True
 
 
+def _codex_cause(text: str) -> str:
+    """What to report of a failed Codex call: the line saying Codex cannot serve (its usage
+    limit) when there is one, since later noise follows it (SR-463), else the end."""
+    from iaso.contracts import host_unavailable
+
+    for line in reversed(text.splitlines()):
+        if host_unavailable(line):
+            return line.strip()[:300]
+    return text.strip()[-300:]
+
+
 def _codex_call(binary: str, cwd: Path, message: str, *, model: str, resume: bool, system: str,
                 timeout_s: float | None, env: dict[str, str] | None, extra: list[str],
                 answer: Path) -> dict[str, Any]:
@@ -282,7 +293,7 @@ def _codex_call(binary: str, cwd: Path, message: str, *, model: str, resume: boo
         reply = ""
     out["session_id"] = "last"   # the folder now holds a session to resume
     if done.returncode != 0 or not reply:
-        return {**out, "text": reply, "error": (done.stderr or done.stdout).strip()[-300:]
+        return {**out, "text": reply, "error": _codex_cause(f"{done.stdout}\n{done.stderr}")
                 or f"codex gave no answer (exit code {done.returncode})"}
     return {**out, "text": reply}
 
