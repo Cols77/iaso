@@ -342,7 +342,7 @@ class PremergeReport:
     intent_conflicts: tuple[Mapping[str, Any], ...] = ()  # {ic, record, title, card}
     collisions: tuple[Mapping[str, Any], ...] = ()       # {id, line}
     unstaged: tuple[str, ...] = ()       # .iaso/ paths that differ from the index committed
-    outside: tuple[str, ...] = ()        # .iaso/ edits the merge does not touch: listed only
+    outside: tuple[str, ...] = ()        # .iaso/ edits the merge does not touch
     unreadable: tuple[Mapping[str, Any], ...] = ()       # {path, line}
     settled: tuple[str, ...] = ()        # R17: conflicts the owner's earlier answer settled
     stale_links: tuple[str, ...] = ()    # SR-166: links the merge leaves stale
@@ -483,6 +483,13 @@ def check(core: Any, operation: str | None = None, *, hook: str | None = None,
                         settled=settled)
 
 
+def _record_file(path: str) -> bool:
+    """True for a record's own file, in the folders the merge driver treats as records."""
+    from iaso.mergedriver.driver import RECORD_DIRS
+
+    return path.endswith(".md") and path.startswith(tuple(f".iaso/{d}/" for d in RECORD_DIRS))
+
+
 def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
                  operation: str = "merge", unstaged: tuple[str, ...] = (),
                  unreadable: tuple[Mapping[str, Any], ...] | None = None,
@@ -504,9 +511,9 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     else:
         changed = _git(root, "diff", "--cached", "--name-only", "-z", base) or ""
     paths = sorted({p for p in changed.split("\0") if p})
-    # edits in the checkout that are no part of the merge (pin edits of background jobs,
-    # another session's records) are listed, never a hold; only a path the merge changes
-    # and left unstaged holds
+    # edits in the checkout that are no part of the merge: a work branch lists them; in the
+    # default branch a record file among them holds: each writer commits its own since DEC-634's first
+    # step (3e3b2a928). Log entries, proofs, studies and config never hold (SR-260)
     outside = tuple(p for p in unstaged if p not in paths)
     unstaged = tuple(p for p in unstaged if p in paths)
     # (commit, message) pairs: an incoming commit's trailers are read through any renumber
@@ -569,7 +576,7 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     # a settled conflict holds once: git wrote this commit's tree before its hook ran, so
     # the commit that finishes it ("finish the merge") records the settled version
     held = bool(collisions or unstaged or unreadable or settled
-                or stale_links or untested_links or validate_errors)
+                or stale_links or untested_links or validate_errors or (main and any(map(_record_file, outside))))
     code = 1 if held else 5 if main and (verification_holds(verification) or proofs) else \
         4 if (conflicts or contradictions or (main and questions)) else 0
     report = PremergeReport(merging=theirs, into=ours, touched=tuple(touched),
@@ -963,7 +970,12 @@ def render(report: PremergeReport) -> list[str]:
         out.append(owner_text.PREMERGE_UNSTAGED_HEADER)
         out.extend(_capped([owner_text.PREMERGE_UNSTAGED.format(path=path, finish=finish)
                             for path in report.unstaged]))
-    if report.outside:
+    # the default branch prints only what holds (SR-260); a work branch lists the rest
+    holding = [p for p in report.outside if report.into_default and _record_file(p)]
+    if holding:
+        out.append(owner_text.PREMERGE_OUTSIDE_HEADER)
+        out.extend(_capped([owner_text.PREMERGE_OUTSIDE.format(path=path) for path in holding]))
+    elif report.outside and not report.into_default:
         out.append("edits in the checkout that are not part of this merge (listed, not held):")
         out.extend(_capped([f"  {path}" for path in report.outside]))
     if report.exit and report.operation == "fast-forward":
