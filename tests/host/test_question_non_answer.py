@@ -38,7 +38,7 @@ def _reader(monkeypatch: pytest.MonkeyPatch, option: str | None) -> FakeDispatch
     def script(job):
         items = [q for q in (job.inputs or {}).get("questions") or () if isinstance(q, dict)]
         return {"entries": [{"id": q["id"], "hash": "", "answer": "change" if option else "open",
-                             "option": option, "change": None, "evidence": "x",
+                             "option": option, "asks_back": option is None, "change": None, "evidence": "x",
                              "confidence": 0.95} for q in items]}
     fake = FakeDispatcher(script=script)
     monkeypatch.setattr("iaso.understand.dispatch.configured", lambda *a, **k: fake)

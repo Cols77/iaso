@@ -144,8 +144,7 @@ def _read_replies(core: Any, ctx: HookContext, entries: list[dict]) -> list[str]
     shortcut: the unreachable line repeats on each such reply, not once per session."""
     from iaso.contracts import Choice
     from iaso.understand import agents, dispatch, files, read
-    from iaso.understand.threshold import reader_threshold
-
+    
     lines: list[str] = []
     for entry in entries:
         if not _free_text(entry):
@@ -170,11 +169,7 @@ def _read_replies(core: Any, ctx: HookContext, entries: list[dict]) -> list[str]
             said, read_ok = {}, False
         mine = [e for e in said.get("entries") or () if isinstance(e, dict)
                 and e.get("id") == "reply"]
-        answered = read_ok and any(
-            e.get("option") or (e.get("answer") in ("accepted", "rejected", "change")
-                                and not e.get("asks_back")
-                                and float(e.get("confidence") or 0) >= reader_threshold(core))
-            for e in mine)
+        answered = read_ok and not any(e.get("asks_back") and not e.get("option") for e in mine)
         if not answered:
             entry["non_answer"] = True
             text = owner_text.NOT_AN_ANSWER if read_ok else owner_text.REPLY_NOT_READ

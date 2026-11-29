@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from host.test_answer_rejudge import reader_takes_reply_as_answer  # noqa: F401
 from host.test_answer_rejudge import (  # noqa: F401
     ASK,
     answer,
