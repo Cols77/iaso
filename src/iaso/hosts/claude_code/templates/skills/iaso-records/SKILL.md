@@ -51,8 +51,8 @@ exists, and you never decide on your own that the owner approved.
    their consequences.
    A reply that asks back or asks to change the question and picks nothing is no answer:
    answer it or make the change, then ask the same question again (a hook line says so). Name
-   the thing by title, never id; show only the differing words of two versions side by side,
-   the rest once (changes a word or two apart join); each option: what it does, gives up.
+   the thing by title, never id; show only the differing words of two versions, marked, side
+   by side, the rest once (changes 1-2 words apart join); each option: what it does, gives up.
 5. What the stop hook hands you is for you, not the owner. One tagged "only the owner can
    settle this" (an open conflict, a regression on a confirmed requirement, a drift whose
    meaning changed): ask it at once with the question tool, plain words, options, no ids
