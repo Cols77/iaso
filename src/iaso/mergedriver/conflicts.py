@@ -680,8 +680,9 @@ def conflict_rows(core: Any, *, hook: bool, settle: bool = False) -> list[dict[s
     place the merge-time checks build cards: inside a git hook (``hook``: pre-merge-commit,
     pre-push) the card never calls a judgment backend and never writes the log; it shows a
     judgment only when one is already logged. ``/iaso merge-check`` and ``/iaso conflicts``
-    judge live. ``settle`` (the merge check only): same-meaning conflicts are settled first,
-    which writes the merged records; a listing never writes."""
+    judge live. ``settle`` (the merge check): same-meaning conflicts are settled first, which
+    writes the merged records. ``/iaso conflicts`` settles them in its own command before it
+    lists (mergedriver/cli.py, DEC-663); only the status and review listings leave it off."""
     backend = CACHED_ONLY if hook else None
     if settle and not hook:  # SR-469: same meaning in other words is settled by iaso, never asked
         from iaso.mergedriver.samemeaning import settle_all
