@@ -57,6 +57,7 @@ ROUTES: dict[str, str] = {
     "merge-check": "iaso.boundary.cli",
     # SP6 LOGS: one file per log entry; the migration of the legacy JSONL lines
     "log": "iaso.logcmd",
+    "models": "iaso.modelruns",   # INT-143, SR-467: which model ran each job
     # IDS (sub-project 6)
     "merge-fix": "iaso.ids.cli", "ids": "iaso.ids.cli",
     # MERGEDRIVER (sub-project 6): record files merge field by field; intent conflicts
@@ -102,6 +103,7 @@ records and integrity:
                or an ID); alias why
   proof        a requirement's planned proof (how you will see it working) and its evidence
   drift        drift signals only
+  models       the provider and model of every model run, and the jobs waiting (--json)
   log          migrate: move legacy JSONL log lines into one file per entry (digests kept)
 
 intent capture:

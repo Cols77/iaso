@@ -154,6 +154,44 @@ class Noticed:
         return self.inner.run(job, system=system, user=user, schema=schema, on_step=on_step)
 
 
+class Logged:
+    """``inner`` with each run noted in the model-run log (SR-467): the provider that served it
+    and its model, or, when it raised, that it waited (its provider could not serve) or failed,
+    with the cause."""
+
+    def __init__(self, inner: Any, root: Any, config: Any, level: str) -> None:
+        self.inner, self.root, self.config, self.level = inner, root, config, level
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.inner, name)
+
+    @property
+    def __class__(self) -> type:   # a check of the dispatcher's kind sees the host's
+        return type(self.inner)
+
+    def run(self, job: Job, *, system: str, user: str, schema: Mapping[str, Any],
+            on_step: Callable[[str], None]) -> Mapping[str, Any]:
+        from iaso import modelruns
+
+        try:
+            answer = self.inner.run(job, system=system, user=user, schema=schema,
+                                    on_step=on_step)
+        except Exception as exc:
+            modelruns.failed(self.root, job.id, job.kind, *self._served(), exc)
+            raise
+        modelruns.record(self.root, job.id, job.kind, *self._served())
+        return answer
+
+    def _served(self) -> tuple[str, str]:
+        from iaso.config import model_of
+
+        provider = str(getattr(self.inner, "name", ""))
+        host = next((h for h in getattr(self.inner, "hosts", [self.inner])
+                     if getattr(h, "name", None) == provider), self.inner)
+        model = getattr(host, "model", None)
+        return provider, str(model) if model else model_of(self.config, self.level, provider)
+
+
 def configured(core: Any, *, model: str | None = None, session: str | None = None,
                role: str | None = None) -> Dispatcher:
     """The one dispatcher; ``model`` (a level or a model) overrides ``understand.model`` for
@@ -172,6 +210,8 @@ def configured(core: Any, *, model: str | None = None, session: str | None = Non
     choices = providers.provider_of(core, session, role)
     hosts = [_host(core, config, choice, level, timeout_s) for choice in choices]
     out = hosts[0] if len(hosts) == 1 else FallbackDispatcher(hosts)
+    if core is not None:
+        out = Logged(out, core.root, config, level)
     notice = providers.project_notice(core, choices) if core is not None else None
     return Noticed(out, core, notice) if notice else out
 

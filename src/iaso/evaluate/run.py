@@ -68,9 +68,32 @@ def _name_the_judge(scratch: Path, host: Path | None) -> None:
                                          "judge": dict(judgment.judge)})
 
 
-def scratch_repo(parent: Path, host: Path | None = None) -> Path:
-    """A git repository with a first commit (so hooks work), adopted by iaso with the Claude
-    Code hooks installed (the owner's choice, DEC-306) and a judge named from ``host``."""
+def provider_of_session(root: Path) -> str:
+    """SR-466: ``codex`` when the session this runs from works in Codex, else ``claude-code``
+    (the evaluation's turns and evaluator run on the session's provider)."""
+    from iaso.contracts import NoModel
+    from iaso.understand.dispatch import providers
+
+    try:
+        names = providers.provider_of(Path(root), role="evaluator")
+    except NoModel:
+        return "claude-code"
+    return "codex" if names and names[0] == "codex" else "claude-code"
+
+
+def codex_binary() -> str | None:
+    import shutil as _shutil
+
+    return _shutil.which("codex")
+
+
+CODEX_MISSING = "the codex command was not found on this machine: Codex cannot run this here"
+
+
+def scratch_repo(parent: Path, host: Path | None = None, agent: str = "claude-code") -> Path:
+    """A git repository with a first commit (so hooks work), adopted by iaso with the hooks of
+    ``agent`` installed (Claude Code's by the owner's choice, DEC-306; SR-466: Codex's from a
+    Codex session) and a judge named from ``host``."""
     from iaso.commands import init_repo
     from iaso.hosts.claude_code import install
 
@@ -83,6 +106,11 @@ def scratch_repo(parent: Path, host: Path | None = None) -> Path:
     init_repo(root)
     _name_the_judge(root, host)
     _test_with_the_hosts_python(root, host)
+    if agent == "codex":
+        from iaso.hosts.codex import install as codex_install
+
+        codex_install.install(root)
+        return root
     install.install(root)
     _hear_stand_in(root)
     return root
@@ -144,6 +172,87 @@ def _stand_in(folder: Path, ask: dict[str, str] | None) -> tuple[list[str], list
     line = (f"\n\nTo ask the owner a question, call the {ask_gate.STAND_IN_TOOL} tool; the owner "
             "answers at once. Never write a question for the owner into your reply.")
     return ["--mcp-config", str(servers)], [ask_gate.STAND_IN_TOOL], line
+
+
+def codex_turn(binary: str, scratch: Path, message: str, *, model: str, session_id: str | None,
+               system: str, timeout_s: float | None, env: dict[str, str] | None = None,
+               max_turns: int | None = None, ask: dict[str, str] | None = None) -> dict[str, Any]:
+    """SR-466: one headless ``codex exec`` call in the scratch repository, the Codex form of
+    ``claude_turn``. The first turn starts a session; a later one (``session_id`` set) resumes
+    the newest session of this folder, which is the scratch repository's own. The system text
+    leads the first message (Codex has no system-prompt flag); ``ask`` gives the agent the
+    stand-in question tool as an MCP server. ``max_turns`` has no Codex counterpart."""
+    with tempfile.TemporaryDirectory(prefix="iaso-ask-") as folder:
+        config, extra = Path(folder), []
+        if ask:
+            extra = _codex_stand_in(config, ask)
+            system += (f"\n\nTo ask the owner a question, call the {ask_gate.STAND_IN_NAME} tool "
+                       "of the iaso_ask server; the owner answers at once. Never write a "
+                       "question for the owner into your reply.")
+        return _codex_call(binary, scratch, message, model=model, resume=bool(session_id),
+                           system=system, timeout_s=timeout_s, env=env, extra=extra,
+                           answer=config / "answer.txt")
+
+
+def _toml(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False)   # a JSON string, list or number is TOML too
+
+
+def _codex_stand_in(folder: Path, ask: dict[str, str]) -> list[str]:
+    """The ``-c`` overrides that register the stand-in question tool (``ask_server``) as an MCP
+    server of the call; its brief file is in ``folder``, outside the scratch repository."""
+    from iaso.background import GIT_HOOK_VARS
+    from iaso.understand.dispatch import providers
+
+    config = folder / "ask.json"
+    config.write_text(json.dumps(ask, ensure_ascii=False), encoding="utf-8")
+    keep = ("PATH", "HOME", "IASO_HOME", "CODEX_HOME", "OPENROUTER_API_KEY")
+    env = {k: v for k, v in os.environ.items() if k in keep and k not in GIT_HOOK_VARS}
+    env.update({ask_server.CONFIG_ENV: str(config), providers.MARKER: "codex",
+                "PYTHONPATH": str(Path(ask_server.__file__).resolve().parents[2])})
+    name = f"mcp_servers.{ask_gate.STAND_IN_SERVER}"
+    inline = "{" + ", ".join(f"{k} = {_toml(v)}" for k, v in env.items()) + "}"
+    return ["-c", f"{name}.command={_toml(sys.executable)}",
+            "-c", f'{name}.args=["-m", "iaso.evaluate.ask_server"]',
+            "-c", f"{name}.env={inline}"]
+
+
+def _codex_call(binary: str, cwd: Path, message: str, *, model: str, resume: bool, system: str,
+                timeout_s: float | None, env: dict[str, str] | None, extra: list[str],
+                answer: Path, sandbox: str = "workspace-write") -> dict[str, Any]:
+    """One ``codex exec`` call in ``cwd`` (``exec resume --last`` when ``resume``: a resume has
+    no ``-C`` or ``-s``, so the folder is the process's and the sandbox is a ``-c``)."""
+    from iaso.background import GIT_HOOK_VARS
+    from iaso.understand.dispatch import providers
+
+    flags = ["-c", f"sandbox_mode={_toml(sandbox)}", "--dangerously-bypass-hook-trust",
+             "--skip-git-repo-check", *(["-m", model] if model else []),
+             "-o", str(answer), *extra]
+    argv = ([binary, "exec", "resume", "--last", *flags, "-"] if resume else
+            [binary, "exec", "-C", str(cwd), *flags, "-"])
+    env = {k: v for k, v in (os.environ if env is None else env).items()
+           if k not in ("IASO_JOB", "IASO_WORKER", "CLAUDE_CODE_SESSION_ATTENDED")
+           and k not in GIT_HOOK_VARS}
+    env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
+    env[providers.MARKER] = "codex"
+    out = {"text": "", "session_id": "last" if resume else None, "capped": False, "error": ""}
+    text = message if resume or not system else f"{system}\n\n{message}"
+    try:
+        done = subprocess.run(argv, input=text, capture_output=True, text=True,
+                              encoding="utf-8", cwd=cwd, env=env, timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        return {**out, "capped": True, "error": "the call ran out of time"}
+    except OSError as exc:
+        return {**out, "error": str(exc)}
+    try:
+        reply = answer.read_text(encoding="utf-8").strip()
+    except OSError:
+        reply = ""
+    out["session_id"] = "last"   # the folder now holds a session to resume
+    if done.returncode != 0 or not reply:
+        return {**out, "text": reply, "error": (done.stderr or done.stdout).strip()[-300:]
+                or f"codex gave no answer (exit code {done.returncode})"}
+    return {**out, "text": reply}
 
 
 def _claude_call(binary: str, scratch: Path, message: str, *, model: str, session_id: str | None,
@@ -223,13 +332,22 @@ def run_task(root: Path, task: Any, *, model: str, owner: Any, runs_dir: Path | 
              limits: dict[str, int | None] | None = None) -> RunResult:
     from iaso.hosts.claude_code import claude_binary, claude_missing
 
+    agent = "claude-code"
+    if claude is claude_turn and binary is None and provider_of_session(root) == "codex":
+        # SR-466: the session works in Codex, so the turns are Codex turns on a Codex model
+        from iaso.config import load_config, model_of
+
+        agent, claude, binary = "codex", codex_turn, codex_binary()
+        if binary is None:
+            raise RuntimeError(CODEX_MISSING)
+        model = model_of(load_config(Path(root)), model, "codex")
     binary = binary or claude_binary()
     if binary is None:   # raised before any folder is made (SR-344 EX-3)
         raise RuntimeError(claude_missing())
     home = Path(tempfile.mkdtemp(prefix="iaso-eval-"))
     try:   # the run folder keeps what is needed; the scratch repository never outlives the run
         return _run_task(root, task, home, model=model, owner=owner, runs_dir=runs_dir,
-                         claude=claude, now=now, binary=binary, limits=limits)
+                         claude=claude, now=now, binary=binary, limits=limits, agent=agent)
     finally:
         from iaso.understand.recover import forget_sessions_under
 
@@ -239,13 +357,13 @@ def run_task(root: Path, task: Any, *, model: str, owner: Any, runs_dir: Path | 
 
 def _run_task(root: Path, task: Any, home: Path, *, model: str, owner: Any,
               runs_dir: Path | None, claude, now, binary: str,
-              limits: dict[str, int | None] | None) -> RunResult:
+              limits: dict[str, int | None] | None, agent: str = "claude-code") -> RunResult:
     limits = {**NO_LIMITS, **(limits or {})}
     run_cap_s = limits["minutes"] * 60 if limits["minutes"] else None
     root = Path(root)
     run_dir = _new_run_dir(runs_dir or state_dir(root) / "eval" / "runs",
                            f"{time.strftime('%Y%m%dT%H%M%S')}-{task.name}-{model}")
-    scratch = scratch_repo(home, host=root)
+    scratch = scratch_repo(home, host=root, agent=agent)
     transcript: list[Turn] = []
     state: dict[str, Any] = {"session": None, "start": now(), "out_of_time": False}
 

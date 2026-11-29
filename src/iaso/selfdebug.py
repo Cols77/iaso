@@ -224,12 +224,20 @@ class FixerDispatcher:
         hosts = providers.provider_of(
             SimpleNamespace(root=Path(self.root or worktree), config=self.config),
             self.session, "self-fix")
+        from iaso import modelruns
+        from iaso.config import model_of
+
+        root = Path(self.root or worktree)
+        job = f"self-fix-{self.agent}-round{round}"      # SR-467: every stage is logged
         for i, host in enumerate(hosts):
+            shown = model_of(self.config, model, host)
             try:
-                if host == "codex":
-                    return self.run_codex(user, worktree, model)
-                return self.run_claude(user, worktree, model)
+                got = (self.run_codex(user, worktree, model) if host == "codex"
+                       else self.run_claude(user, worktree, model))
+                modelruns.record(root, job, "self-fix", host, shown)
+                return got
             except Exception as exc:  # noqa: BLE001 - only a host that cannot serve moves on
+                modelruns.failed(root, job, "self-fix", host, shown, exc)
                 if i + 1 == len(hosts) or not host_unavailable(exc):
                     raise
         raise RuntimeError("no host is configured")   # unreachable: hosts is not empty
