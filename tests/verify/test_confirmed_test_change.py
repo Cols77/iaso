@@ -133,6 +133,98 @@ def test_a_requirement_owns_only_the_tests_its_link_reaches(confirmed) -> None:
     assert item["requirements"] == {"SR-001": ["EX-1"]}
 
 
+def test_a_test_deleted_before_the_checked_change_hides_nothing(confirmed) -> None:
+    """report-0a51576a: an old deletion, already in the base a boundary check compares with,
+    is not this change's; one made since that base still is."""
+    root, base = confirmed
+    write(root, "src/pkg/mod.py", SUBTRACT)
+    open_verify(open_core(root)).run(nodes=["tests/test_mod.py"])
+    write(root, "tests/test_mod.py", "def test_other():\n    assert True\n")
+    commit_all(root, "delete test_add")
+    verify = open_verify(open_core(root))
+    verify.base = base                       # the base still has it: this change deleted it
+    assert [i["node"] for i in verify.masked_regressions()] == ["tests/test_mod.py::test_add"]
+    verify.base = _head(root)                # gone before the change under check
+    assert verify.masked_regressions() == []
+
+
+@pytest.mark.parametrize("at_base", [
+    "if True:\n    def test_add():\n        pass\n",      # conditional
+    "def test_other():\n    pass\n\ntest_add = test_other\n",  # assigned
+])
+def test_a_name_the_base_still_writes_keeps_the_flag(confirmed, at_base: str) -> None:
+    """report-0a51576a: unsure that the test is gone means it is not exempt."""
+    root, _base = confirmed
+    write(root, "src/pkg/mod.py", SUBTRACT)
+    open_verify(open_core(root)).run(nodes=["tests/test_mod.py"])
+    write(root, "tests/test_mod.py", at_base)
+    commit_all(root, "rewrite")
+    verify = open_verify(open_core(root))
+    verify.base = _head(root)
+    assert not verify._gone_before("tests/test_mod.py::test_add", _base)
+
+
+def test_a_deleted_class_is_gone_and_a_bad_commit_is_not(confirmed) -> None:
+    root, _base = confirmed
+    write(root, "tests/test_cls.py", "class TestA:\n    def test_in(self):\n        pass\n")
+    commit_all(root, "class")
+    had = _head(root)
+    write(root, "tests/test_cls.py", "def test_other():\n    pass\n")
+    commit_all(root, "class gone")
+    verify = open_verify(open_core(root))
+    verify.base = _head(root)
+    node = "tests/test_cls.py::TestA::test_in"
+    assert verify._gone_before(node, had)
+    assert not verify._gone_before(node, "0" * 40) and not verify._gone_before(node, None)
+
+
+def test_a_test_the_checked_change_added_and_deleted_is_still_held(confirmed) -> None:
+    """report-0a51576a: absent at the base and now, but added, failed and removed since."""
+    root, base = confirmed
+    added = (root / "tests/test_mod.py").read_text(encoding="utf-8") + (
+        "\n\ndef test_added():\n    assert add(2, 2) == 4\n")
+    write(root, "tests/test_mod.py", added)
+    open_verify(open_core(root)).run(nodes=["tests/test_mod.py"])
+    write(root, "src/pkg/mod.py", SUBTRACT)
+    open_verify(open_core(root)).run(nodes=["tests/test_mod.py"])
+    write(root, "tests/test_mod.py", "def test_other():\n    assert True\n")
+    verify = open_verify(open_core(root))
+    verify.base = base
+    assert "tests/test_mod.py::test_added" in [i["node"] for i in verify.masked_regressions()]
+
+
+@pytest.mark.parametrize("deleted_by_branch", [False, True])
+def test_the_landing_check_in_main_holds_only_a_deletion_the_branch_brings(
+        confirmed, capsys, deleted_by_branch: bool) -> None:
+    """report-0a51576a: merging into the default branch (HEAD = main, so the fork is HEAD),
+    editing a test file brings back no flag on a test main had already deleted; a branch
+    that deletes the test itself is still held."""
+    from iaso.boundary import premerge
+
+    def git(*args: str) -> str:
+        return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True,
+                              check=True).stdout.strip()
+
+    root, _base = confirmed
+    write(root, "src/pkg/mod.py", SUBTRACT)
+    open_verify(open_core(root)).run(nodes=["tests/test_mod.py"])
+    write(root, "src/pkg/mod.py", "def add(a, b):\n    return a + b\n")
+    gone = "def test_other():\n    assert True\n"
+    if not deleted_by_branch:
+        write(root, "tests/test_mod.py", gone)
+    commit_all(root, "main moves on")
+    main = git("rev-parse", "--abbrev-ref", "HEAD")
+    git("checkout", "-q", "-b", "feat")
+    write(root, "tests/test_mod.py", gone + "\n# edited on the branch\n")
+    commit_all(root, "edit the test file")
+    merge_check(open_core(root), main, as_json=False)     # the branch's own preview (fork)
+    assert ("(regression" in capsys.readouterr().out) is deleted_by_branch
+    git("checkout", "-q", main)
+    git("merge", "-q", "--no-ff", "--no-commit", "feat")
+    lines = "\n".join(premerge.check(open_core(root)).lines)
+    assert ("(regression)" in lines) is deleted_by_branch, lines
+
+
 # -- report-fba0ba92: a background judge reads the test change before the flag drops ------------
 
 

@@ -464,6 +464,7 @@ def _verification(core: Core, touched: Sequence[str], paths: Sequence[str],
         return out
     try:
         verify = open_verify(core)
+        verify.base = fork
         pending = verify.full_pending()
         affected = [i for i in verify.affected_requirements(paths) if i not in touched]
         scope = sorted({*touched, *affected})
