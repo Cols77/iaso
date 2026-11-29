@@ -406,14 +406,19 @@ def incoming_heads(root: Path) -> list[tuple[str, str]]:
 def held_work(root: Path) -> tuple[list[str], list[tuple[str, str]]]:
     """``(paths, (commit, message))`` of the work the quick check holds on this branch: the
     merge in progress, else the fast-forward ``run_post_merge`` just undid (git's last move
-    of HEAD carries ``HELD_MOVE``; the owner's own reset does not). Empty when nothing is
-    held (DEC-519)."""
+    of HEAD, records commits aside, carries ``HELD_MOVE``; the owner's own reset does not).
+    Empty when nothing is held (DEC-519)."""
     shas = [sha for sha, _ in incoming_heads(root)]
     if not shas:
         undone = (_git(root, "rev-parse", "-q", "--verify", "ORIG_HEAD") or "").strip()
-        moved = _git(root, "log", "-g", "-1", "--format=%gs", "HEAD") or ""
+        # DEC-634: iaso commits its records on top of any command, the undo included
+        from iaso.log import RECORDS_SUBJECT
+
+        moves = (_git(root, "log", "-g", "-20", "--format=%H %gs", "HEAD") or "").splitlines()
+        at, _sep, moved = next((m for m in moves if not m.endswith(f"commit: {RECORDS_SUBJECT}")),
+                               "").partition(" ")
         if undone and moved.startswith(f"{HELD_MOVE}:") \
-                and _git(root, "merge-base", "--is-ancestor", "HEAD", undone) is not None:
+                and _git(root, "merge-base", "--is-ancestor", at, undone) is not None:
             shas = [undone]
     paths: list[str] = []
     messages: list[tuple[str, str]] = []
@@ -742,7 +747,8 @@ def _behaviour_changed(core: Any, base: str, rid: str, index: Mapping[str, Any],
     from iaso.understand.repin import open_judge
 
     record = index[rid]
-    decided = [f"{d.id}: {d.fields.get('chosen') or ''}" for d in index.values()
+    decided = [f"{d.id}: {d.fields.get('question') or ''} Chosen: {d.fields.get('chosen') or ''}"
+               for d in index.values()
                if d.kind == "decision" and any(
                    link.kind == "decides" and link.target.record == rid for link in d.links)]
     left = deadline - time.monotonic()

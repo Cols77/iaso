@@ -201,6 +201,7 @@ def test_only_a_reword_surely_aligned_with_a_decision_owes_no_proof(
     assert _owed(repo) == owed
     mine = [(s, u) for s, u in asked if "decisions" in u and "beyond" in s]
     if decided:
-        assert mine and "DEC-001: Say sum" in mine[0][1] and "Adding behaviour" in mine[0][0]
+        assert mine and "DEC-001: Sum? Chosen: Say sum" in mine[0][1]
+        assert "Adding behaviour" in mine[0][0]
     else:
         assert not mine

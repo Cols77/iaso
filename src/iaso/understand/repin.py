@@ -93,8 +93,8 @@ class ModelMeaningJudge:
         is, apart from bringing it in line with ``decisions``? Its own question
         (``agents/reword.md``): the repin one counts added behaviour as unchanged."""
         change = diff(before, after, path)
-        if len(change) > DIFF_MAX:
-            return Meaning(None, "the rewording is too large to judge")
+        if not change or len(change) > DIFF_MAX:
+            return Meaning(None, "the rewording shows no change or is too large to judge")
         return self._ask("reword", {"requirement": record, "decisions": decisions,
                                     "diff": change})
 

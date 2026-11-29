@@ -117,6 +117,8 @@ def test_ff_only_is_put_back(tmp_path: Path, command: list[str]) -> None:
     status = run_git(root, "status", "--porcelain").stdout
     assert status.strip() == "?? local.txt"
     assert "src/relay.py" in held_work(root)[0]      # DEC-519: its questions can still be asked
+    run_git(root, "commit", "-q", "--allow-empty", "-m", "iaso: records written")
+    assert "src/relay.py" in held_work(root)[0]      # a records commit on top forgets nothing
     commit_all(root, "local")
     run_git(root, "reset", "-q", "--hard", "HEAD~1")     # the owner's own reset holds nothing
     assert held_work(root) == ([], [])
