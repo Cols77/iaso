@@ -183,3 +183,13 @@ def test_ex2_the_scratch_repository_is_set_up_for_codex(built, codex_session, tm
                  runs_dir=tmp_path / "runs", limits={"exchanges": 3})
     (start,) = codex_starts(codex_session)
     assert ".codex" in start["files"] and "AGENTS.md" in start["files"]
+
+
+@pytest.mark.sr("SR-463")
+def test_a_provider_that_cannot_evaluate_is_not_replaced_by_claude(monkeypatch, tmp_path) -> None:
+    from iaso.evaluate import proofcheck
+    from iaso.understand.dispatch import providers
+
+    monkeypatch.setattr(providers, "provider_of", lambda *a, **k: ["hermes"])
+    got = proofcheck.evaluate(tmp_path, "SR-1", "subject")
+    assert got.verdict == "could not check" and "hermes" in got.summary

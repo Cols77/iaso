@@ -136,8 +136,12 @@ def evaluate(root: Path, name: str, subject: str, *, model: str = "sonnet", minu
     root = Path(root)
     from iaso.hosts.claude_code import claude_binary, claude_missing
 
-    codex = claude is runmod._claude_call and binary is None \
-        and runmod.provider_of_session(root) == "codex"   # SR-466: the session's provider
+    codex = False
+    if claude is runmod._claude_call and binary is None:   # SR-466: the session's provider
+        try:
+            codex = runmod.provider_of_session(root) == "codex"
+        except RuntimeError as exc:   # SR-463: could not check; claude is not borrowed
+            return Verdict(name, "could not check", str(exc), Path())
     if codex:
         binary = runmod.codex_binary()
         if binary is None:   # Codex cannot do it here: the cause is named, claude is not borrowed

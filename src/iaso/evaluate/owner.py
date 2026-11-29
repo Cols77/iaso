@@ -30,7 +30,11 @@ class ScriptedOwner:
         by the project's settings when ``root`` is given); otherwise Claude Code's, as before."""
         from iaso.evaluate.run import provider_of_session
 
-        if provider_of_session(root or Path.cwd()) == "codex":
+        try:
+            name = provider_of_session(root or Path.cwd())
+        except RuntimeError:   # the run itself refuses before the owner is ever asked
+            name = ""
+        if name == "codex":
             from iaso.config import Config, load_config, model_of
             from iaso.understand.dispatch.codex import CodexDispatcher
 

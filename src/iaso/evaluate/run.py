@@ -69,16 +69,18 @@ def _name_the_judge(scratch: Path, host: Path | None) -> None:
 
 
 def provider_of_session(root: Path) -> str:
-    """SR-466: ``codex`` when the session this runs from works in Codex, else ``claude-code``
-    (the evaluation's turns and evaluator run on the session's provider)."""
+    """SR-466: ``codex`` or ``claude-code``, the provider the evaluation's turns and evaluator
+    run on. SR-463: no other is borrowed, so ``RuntimeError`` names why when there is none."""
     from iaso.contracts import NoModel
     from iaso.understand.dispatch import providers
 
     try:
-        names = providers.provider_of(Path(root), role="evaluator")
-    except NoModel:
-        return "claude-code"
-    return "codex" if names and names[0] == "codex" else "claude-code"
+        name = providers.provider_of(Path(root), role="evaluator")[0]
+    except NoModel as exc:
+        raise RuntimeError(str(exc)) from exc
+    if name not in ("codex", "claude-code"):
+        raise RuntimeError(f"{name} cannot run an evaluation: only claude-code and codex can")
+    return name
 
 
 def codex_binary() -> str | None:

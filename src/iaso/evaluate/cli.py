@@ -114,7 +114,12 @@ def run(command: str, argv: list[str]) -> int:
     kw = {"model": args.model,
           "owner": owner.ScriptedOwner(args.owner_model, root=root),
           "runs_dir": Path(args.runs_dir) if args.runs_dir else None, "limits": named}
-    if runmod.provider_of_session(root) == "codex":   # SR-466: run_task finds codex itself
+    try:
+        provider = runmod.provider_of_session(root)
+    except RuntimeError as exc:
+        print(f"iaso: evaluate: {exc}")
+        return 1
+    if provider == "codex":   # SR-466: run_task finds codex itself
         if runmod.codex_binary() is None:
             print(f"iaso: evaluate: {runmod.CODEX_MISSING}")
             return 1
