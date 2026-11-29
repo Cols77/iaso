@@ -64,8 +64,10 @@ iaso.mergeHold=false commit`` (or ``... rebase --continue``) bypasses that one.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
+import time
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -90,7 +92,9 @@ HOLD_KEY = "iaso.mergeHold"
 NL = "\n"
 NO_FF = "--no-ff"
 NO_FF_KEY = "iaso.noFastForward"   # set when iaso added --no-ff (so uninstall removes it)
-JUDGE_S = 60  # the longest one rewording judgment may take
+JUDGE_S = 60  # the longest all rewording judgments of one check may take
+HELD_MOVE = "iaso held"   # the reflog name of the reset that undoes a held fast-forward
+SURE = 0.9    # below this the judge's "unchanged" does not drop a proof
 CAP = 10
 
 
@@ -402,12 +406,13 @@ def incoming_heads(root: Path) -> list[tuple[str, str]]:
 def held_work(root: Path) -> tuple[list[str], list[tuple[str, str]]]:
     """``(paths, (commit, message))`` of the work the quick check holds on this branch: the
     merge in progress, else the fast-forward ``run_post_merge`` just undid (git's last move
-    of HEAD was a reset back from ``ORIG_HEAD``). Empty when nothing is held (DEC-519)."""
+    of HEAD carries ``HELD_MOVE``; the owner's own reset does not). Empty when nothing is
+    held (DEC-519)."""
     shas = [sha for sha, _ in incoming_heads(root)]
     if not shas:
         undone = (_git(root, "rev-parse", "-q", "--verify", "ORIG_HEAD") or "").strip()
         moved = _git(root, "log", "-g", "-1", "--format=%gs", "HEAD") or ""
-        if undone and moved.startswith("reset: moving to") \
+        if undone and moved.startswith(f"{HELD_MOVE}:") \
                 and _git(root, "merge-base", "--is-ancestor", "HEAD", undone) is not None:
             shas = [undone]
     paths: list[str] = []
@@ -600,7 +605,8 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     # a settled conflict holds once: git wrote this commit's tree before its hook ran, so
     # the commit that finishes it ("finish the merge") records the settled version
     held = bool(collisions or unstaged or unreadable or settled
-                or stale_links or untested_links or validate_errors or (main and any(map(_record_file, outside))))
+                or stale_links or untested_links or validate_errors
+                or (main and any(map(_record_file, outside))))
     code = 1 if held else 5 if main and (verification_holds(verification) or proofs) else \
         4 if (conflicts or contradictions or (main and questions)) else 0
     report = PremergeReport(merging=theirs, into=ours, touched=tuple(touched),
@@ -723,32 +729,40 @@ def delivered_proofs(core: Any, messages: Sequence[tuple[str, str]], *, base: st
                                          for i in claimed_ids(aliases, sha, message)])
     index = core.index()
     rows = unconfirmed_proofs(core, _reworded(core, base, paths, index))
-    return [r for r in rows if _behaviour_changed(core, base, r["id"], index)]
+    # one time budget for every reword: this runs inside a git hook
+    deadline = time.monotonic() + JUDGE_S
+    return [r for r in rows if _behaviour_changed(core, base, r["id"], index, deadline)]
 
 
-def _behaviour_changed(core: Any, base: str, rid: str, index: Mapping[str, Any]) -> bool:
-    """DEC-628: whether the reworded requirement ``rid`` owes an evaluator run. A new one
-    does; one the meaning judge reads as only aligned with decisions already made (those that
-    ``decides`` it) does not. No judge or no usable answer: it does."""
+def _behaviour_changed(core: Any, base: str, rid: str, index: Mapping[str, Any],
+                       deadline: float) -> bool:
+    """DEC-628: whether the reworded requirement ``rid`` owes an evaluator run. Only one the
+    judge surely reads as just aligned with the decisions that ``decides`` it owes none. A
+    new one, one no decision decides, and any failure to judge it all owe one."""
     from iaso.understand.repin import open_judge
 
     record = index[rid]
-    before = _git(Path(core.root), "show", f"{base}:{record.path}")
-    judge = None if before is None else open_judge(core)
-    if judge is None:
-        return True
-    judge.time_limit(JUDGE_S)
     decided = [f"{d.id}: {d.fields.get('chosen') or ''}" for d in index.values()
                if d.kind == "decision" and any(
                    link.kind == "decides" and link.target.record == rid for link in d.links)]
-    after = (Path(core.root) / record.path).read_text(encoding="utf-8", errors="replace")
-    asked = ("Judge only whether this requirement's rewording changes the behaviour it asks "
-             "for. Wording that only brings it in line with these decisions already made is "
-             "unchanged: " + ("; ".join(decided) or "none") + ".\n\n" + before)
-    verdict = judge.same_meaning(requirement=asked, link_id=rid, link_kind="reworded",
-                                 path=record.path, before=before.split("\nlinks:")[0],
-                                 after=after.split("\nlinks:")[0])
-    return verdict.unchanged is not True
+    left = deadline - time.monotonic()
+    if not decided or left <= 0:
+        return True
+    try:
+        before = _git(Path(core.root), "show", f"{base}:{record.path}")
+        judge = None if before is None else open_judge(core)
+        if judge is None:
+            return True
+        judge.time_limit(left)
+        after = (Path(core.root) / record.path).read_text(encoding="utf-8", errors="replace")
+        verdict = judge.same_behaviour(record=rid, decisions=decided, path=record.path,
+                                       before=before.split("\nlinks:")[0],
+                                       after=after.split("\nlinks:")[0])
+    except Exception as exc:  # noqa: BLE001 - toward the proof, never a crashed merge
+        print(f"iaso: {rid} owes its proof: its rewording could not be judged ({exc})",
+              file=sys.stderr)
+        return True
+    return not (verdict.unchanged is True and verdict.confidence >= SURE)
 
 
 def merged_messages(root: Path, base: str, *, own_too: bool = False,
@@ -1154,12 +1168,19 @@ def run_post_merge(root: Path) -> int:
         print(line)
     if not report.exit:
         return _start_landing(root)
+    action = os.environ.get("GIT_REFLOG_ACTION")     # git merge set it to its own name
+    os.environ["GIT_REFLOG_ACTION"] = HELD_MOVE      # so ``held_work`` knows this reset
     try:
         _git(root, "reset", "-q", "--keep", before, check=True)
     except subprocess.CalledProcessError as exc:
         why = (exc.stderr or exc.stdout or "").strip().splitlines()
         print(owner_text.FF_NOT_UNDONE.format(into=report.into, merging=name,
                                               why=why[-1] if why else "git refused"))
+    finally:
+        if action is None:
+            del os.environ["GIT_REFLOG_ACTION"]
+        else:
+            os.environ["GIT_REFLOG_ACTION"] = action
     return report.exit
 
 
