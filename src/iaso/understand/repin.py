@@ -73,9 +73,6 @@ class ModelMeaningJudge:
                      before: str, after: str, requirement_before: str = "") -> Meaning:
         """``requirement_before``: the requirement's wording at the pin when it was reworded
         since; the end is then judged against the wording now, even with no code change."""
-        from iaso.understand import agents
-        from iaso.understand import schema as schema_check
-
         change = diff(before, after, path)
         if not change and not requirement_before:
             return Meaning(True, "the linked text is identical", 1.0)
@@ -88,11 +85,28 @@ class ModelMeaningJudge:
             inputs["requirement_before"] = requirement_before
             if not change:
                 inputs["end"] = after[:DIFF_MAX]
+        return self._ask(kind, inputs)
+
+    def same_behaviour(self, *, record: str, decisions: list[str], path: str,
+                       before: str, after: str) -> Meaning:
+        """DEC-628: does the rewording of requirement ``record`` leave what it asks for as it
+        is, apart from bringing it in line with ``decisions``? Its own question
+        (``agents/reword.md``): the repin one counts added behaviour as unchanged."""
+        change = diff(before, after, path)
+        if not change or len(change) > DIFF_MAX:
+            return Meaning(None, "the rewording shows no change or is too large to judge")
+        return self._ask("reword", {"requirement": record, "decisions": decisions,
+                                    "diff": change})
+
+    def _ask(self, prompt: str, inputs: Mapping[str, Any]) -> Meaning:
+        from iaso.understand import agents
+        from iaso.understand import schema as schema_check
+
         digest = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode("utf-8")).hexdigest()
         job = Job(id=f"repin-{digest[:16]}", kind=kind, schema=SCHEMA_ID, inputs=inputs)
         try:
             answer = dict(self.dispatcher.run(
-                job, system=agents.load(kind),
+                job, system=agents.load(prompt),
                 user=json.dumps(inputs, ensure_ascii=False, indent=1),
                 schema=schema, on_step=lambda step: None))
         except DispatchError as exc:

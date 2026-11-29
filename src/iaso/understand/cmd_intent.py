@@ -24,6 +24,7 @@ confirms them.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import os
 import sys
@@ -41,6 +42,14 @@ STAGES = ("clarify", "plan", "build")
 LEVELS = ("high", "medium", "low")
 BLOCKING = ("high", "medium")
 GATE_OPEN_REASON = "the intent loop reached a clear intent"
+# what a ready check says once the loop is open: its gates are still open, so the next action is
+# capture and the judge, never building (report-26082d0f)
+READY_LOOP = ("Nothing in your request needs asking. Build nothing yet: the intent loop's gates "
+              "are open. Next, capture the intent and its requirements as proposed records and "
+              "submit them for judgment (iaso intent gate clarify --intent INT-### --findings "
+              "FILE); build only after the clarify and plan gates pass.")
+READY_PLAN = ("Nothing in your request needs asking. Build nothing yet: next, write the plan and "
+              "pass the plan gate (iaso intent gate plan --intent INT-### --findings FILE).")
 PROOFS_TASK = "proofs shown"     # the build step's task as the loop's real state draws it
 
 
@@ -131,6 +140,22 @@ def _find(root: Path, session: str | None, intent: str) -> tuple[Path, dict[str,
 
 def _passed(data: Mapping[str, Any], stage: str) -> bool:
     return data["stages"].get(stage, {}).get("state") == "passed"
+
+
+def ready_in_loop(root: Path, session: str, outcome: Any) -> Any:
+    """report-26082d0f: while the checked message's unbuilt loop has not passed its clarify
+    and plan gates, a ready check names the next gate, never "start building". Any other
+    message is untouched (SR-193 EX-4)."""
+    from iaso.understand import cmd_clarify
+
+    live = [d for _, d in loops(root, session)
+            if d.get("digest") == outcome.digest
+            and not d.get("handed_to") and not _passed(d, "build")]
+    if outcome.state != "ready" or not live or _passed(live[-1], "plan"):
+        return outcome
+    told = READY_PLAN if _passed(live[-1], "clarify") else READY_LOOP
+    return dataclasses.replace(outcome, lines=[
+        told if line == cmd_clarify.READY else line for line in outcome.lines])
 
 
 def _session(args: argparse.Namespace, root: Path) -> str | None:
@@ -229,6 +254,8 @@ def cmd_open(core: Any, args: argparse.Namespace) -> int:
             and clarify.commanded_words(str(logged.get("text") or "")) is not None:
         opened = open_loop(root, str(logged.get("session") or session or "default"),
                            outcome.digest, str(logged.get("at") or ""))
+    if opened:
+        outcome = ready_in_loop(root, str(logged.get("session") or session or "default"), outcome)
     lines = [*outcome.lines, *(["iaso: intent loop open: " + opened.as_posix()] if opened else [])]
     emit({**outcome.as_json(), "loop": opened.as_posix() if opened else None, "lines": lines}
          if args.as_json else lines, args.as_json)
