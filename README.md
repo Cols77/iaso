@@ -7,6 +7,8 @@ IASO keeps your intent in small Markdown records under `.iaso/` in your reposito
 and examples they become, and the checks that hold the code to them. It works in the background,
 and you can inspect everything it does.
 
+https://github.com/user-attachments/assets/ca58feb7-7bb8-455a-8908-550e0b601abc
+
 ## Install
 
 In Claude Code, add this repository as a plugin marketplace and install IASO from it:
@@ -33,3 +35,8 @@ Anything else, in plain words: `/iaso explain <anything>`, `/iaso review`, `/ias
 ## Reference
 
 The command reference is the help text: `iaso --help`, and `iaso <command> --help`.
+
+
+
+
+
