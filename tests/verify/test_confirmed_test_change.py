@@ -133,6 +133,21 @@ def test_a_requirement_owns_only_the_tests_its_link_reaches(confirmed) -> None:
     assert item["requirements"] == {"SR-001": ["EX-1"]}
 
 
+def test_a_test_deleted_before_the_checked_change_hides_nothing(confirmed) -> None:
+    """report-0a51576a: an old deletion, already in the base a boundary check compares with,
+    is not this change's; one made since that base still is."""
+    root, base = confirmed
+    write(root, "src/pkg/mod.py", SUBTRACT)
+    open_verify(open_core(root)).run(nodes=["tests/test_mod.py"])
+    write(root, "tests/test_mod.py", "def test_other():\n    assert True\n")
+    commit_all(root, "delete test_add")
+    verify = open_verify(open_core(root))
+    verify.base = base                       # the base still has it: this change deleted it
+    assert [i["node"] for i in verify.masked_regressions()] == ["tests/test_mod.py::test_add"]
+    verify.base = _head(root)                # gone before the change under check
+    assert verify.masked_regressions() == []
+
+
 # -- report-fba0ba92: a background judge reads the test change before the flag drops ------------
 
 

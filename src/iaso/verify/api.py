@@ -135,6 +135,7 @@ class Verify:
         self.core = core
         self.root = Path(core.root)
         self.hook = hook
+        self.base = ""  # a boundary check's base: a test deleted before it hides nothing
         self.map_missing: str | None = None  # hook mode: why the map was not built inline
         self._map: Any = None
         self._index: dict[str, Any] | None = None
@@ -717,7 +718,8 @@ class Verify:
         needed (``_judge_test_change``: a change made just to pass, or no verdict yet,
         keeps it; each item carries the ``judge`` answer). Rerunning the original test, or
         the owner confirming the requirement with the changed test (``iaso approve``), also
-        resolves it. ``files`` limits it to those test files."""
+        resolves it. ``files`` limits it to those test files. With ``base`` set, a node
+        already absent there is not counted: the change under check did not delete it."""
         from iaso.confirm import approved_test_pins, confirm_events, verified_end
         from iaso.verify.markers import strip_param
 
@@ -778,6 +780,8 @@ class Verify:
             deleted = info is None or strip_param(node_id) not in info.get("nodes", {})
             if not regression.get("masked_by") and not deleted:
                 continue  # still failing: an ordinary regression (unresolved_regressions)
+            if deleted and self.base and self._absent_at(self.base, node_id):
+                continue  # report-0a51576a: gone before this change, nothing it hid
             item = {"node": node_id, "passed_in": regression.get("passed_in"),
                     "failed_in": regression.get("failed_in"),
                     "masked_by": regression.get("masked_by"),
@@ -794,6 +798,35 @@ class Verify:
             if not item["judge"].get("real"):
                 out.append(item)
         return out
+
+    def _absent_at(self, rev: str, node_id: str) -> bool:
+        """Whether commit ``rev`` surely holds no test ``node_id``. False when git or the
+        parse cannot tell."""
+        import ast
+        import subprocess
+
+        from iaso.verify.markers import strip_param
+
+        path, *names = strip_param(node_id).split("::")
+
+        def git(*args: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(["git", *args], cwd=self.root, capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace", timeout=60)
+
+        try:
+            if git("rev-parse", "-q", "--verify", f"{rev}^{{commit}}").returncode:
+                return False
+            if not git("ls-tree", "--name-only", rev, "--", path).stdout.strip():
+                return True
+            scope = ast.parse(git("show", f"{rev}:{path}").stdout).body
+        except (OSError, SyntaxError, ValueError, subprocess.SubprocessError):
+            return False
+        for name in names:
+            found = next((n for n in scope if getattr(n, "name", None) == name), None)
+            if found is None:
+                return True
+            scope = getattr(found, "body", [])
+        return False
 
     def _judge_test_change(self, item: Mapping[str, Any], head: str | None, deleted: bool,
                            verdicts: Mapping[tuple[str, ...], dict[str, Any]]) -> dict[str, Any]:
