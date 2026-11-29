@@ -237,6 +237,30 @@ def _side_text(conflict: IntentConflict, side: str) -> str:
                       for n, v in conflict.fields.items())
 
 
+def _differing(conflict: IntentConflict) -> tuple[str, dict[str, list[str]]]:
+    """SR-470 EX-1 (DEC-648): both versions in one text, the shared words once and the differing
+    words side by side, marked ``[main: x | feat: y]``; and what each side alone says."""
+    import difflib
+
+    ours, theirs = conflict.labels
+    own: dict[str, list[str]] = {"ours": [], "theirs": []}
+    shown = []
+    for name, v in conflict.fields.items():
+        a, b = (show_value(name, v.get(s)).split() for s in ("ours", "theirs"))
+        out = []
+        for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+            if op == "equal":
+                out.extend(a[i1:i2])
+                continue
+            x, y = " ".join(a[i1:i2]), " ".join(b[j1:j2])
+            own["ours"] += [x] * bool(x)
+            own["theirs"] += [y] * bool(y)
+            out.append(f"[{ours}: {x or '(nothing)'} | {theirs}: {y or '(nothing)'}]")
+        text = " ".join(out)
+        shown.append(text if len(conflict.fields) == 1 else f"{field_name(name)}: {text}")
+    return "\n".join(shown), own
+
+
 def _cached_judgment(core: Any, conflict: IntentConflict) -> Mapping[str, Any] | None:
     pair = [conflict.hashes["ours"], conflict.hashes["theirs"]]
     found = None
@@ -563,8 +587,7 @@ def _asked(conflict: IntentConflict) -> tuple[dict[str, Any], dict[str, str | No
     from iaso.understand import conflict_items
 
     ours, theirs = conflict.labels
-    said = "\n".join(owner_text.CONFLICT_SIDE.format(side=label, text=_side_text(conflict, side))
-                     for label, side in ((ours, "ours"), (theirs, "theirs")))
+    said, own = _differing(conflict)
     suggested = conflict.suggested or {}
     options, takes = [], {}
     for choice in conflict_items.item(conflict)["choices"]:
@@ -573,12 +596,17 @@ def _asked(conflict: IntentConflict) -> tuple[dict[str, Any], dict[str, str | No
         label = str(choice.get("change") or choice.get("label")) + (
             " (Recommended)" if first else "")
         why = f" {suggested.get('why')}" if first and suggested.get("why") else ""
-        options.append({"label": label, "description": str(choice.get("consequence")) + why})
+        what = str(choice.get("consequence"))
+        if take in own:  # DEC-649: what it does and what it gives up
+            gone = "; ".join(own["theirs" if take == "ours" else "ours"]) or "nothing of its own"
+            what = f"{what}. Gives up: {gone}"
+        options.append({"label": label, "description": what + why})
         takes[label] = take
     # SR-267: a question names the requirement by its title, never its id
     return {"question": f'"{conflict.title}": '
                         f"{owner_text.CONFLICT_ISSUE.format(ours=ours, theirs=theirs)}. "
-                        f"Which version holds?\n\n{said}",
+                        f"Which version holds? Words in [brackets] differ; the rest is shared."
+                        f"\n\n{said}",
             "header": "Conflict", "multiSelect": False, "options": options}, takes
 
 

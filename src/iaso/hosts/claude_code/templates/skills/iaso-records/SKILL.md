@@ -54,6 +54,9 @@ exists, and you never decide on your own that the owner approved.
    question stays open: answer what they asked or make the change, then ask the same question
    again through the question tool with that change made. A reply that picks and also asks is
    an answer: explain, do not re-ask. A hook line tells you when iaso read a reply this way.
+   Name the thing by its title in plain words, never its id. Between two versions, show only
+   the differing words side by side, marked, with the shared rest once. Each option's
+   description says what it does and what it gives up.
 5. What the stop hook hands you is for you, not the owner. One tagged "only the owner can
    settle this" (an open conflict, a regression on a confirmed requirement, a drift whose
    meaning changed): ask it at once with the question tool, plain words, options, no ids
