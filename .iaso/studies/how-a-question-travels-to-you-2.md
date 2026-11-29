@@ -6,5 +6,5 @@ loop: "3fb136db3498"
 why: "you asked to go deeper on it, and requested studies will sit on that same path"
 recommend: "diagrams"
 depth: ""
-status: "declined"
+status: "idea"
 ---
