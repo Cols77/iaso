@@ -130,6 +130,23 @@ def test_a_later_ready_check_names_the_next_gate_until_both_pass(
         assert "start building" in out and "Build nothing yet" not in out
 
 
+def test_an_ordinary_message_beside_an_open_loop_keeps_the_plain_ready_line(
+        repo: Path, engine_standins: Any, capsys: pytest.CaptureFixture) -> None:
+    """report-26082d0f, SR-193 EX-4: only the loop's own message is handed over."""
+    from iaso.understand import cmd_clarify
+
+    engine_standins.dispatcher.script = {"clarify": NO_GAP}
+    _say(repo, "/iaso intent " + WORDS)
+    worker.run_once(open_core(repo), SESSION)
+    assert _run(repo, "open", "--wait", "--timeout", "5") == 0
+    _say(repo, "also fix the typo in the README")
+    capsys.readouterr()
+    assert cmd_clarify.run(
+        "clarify", ["--wait", "--root", str(repo), "--session", SESSION, "--timeout", "5"]) == 0
+    out = capsys.readouterr().out
+    assert "start building" in out and "Build nothing yet" not in out
+
+
 def test_the_same_words_retyped_get_a_new_check_and_a_fresh_loop(
         repo: Path, engine_standins: Any) -> None:
     """A retyped /iaso intent is a new request: its check runs under its own job id, so the

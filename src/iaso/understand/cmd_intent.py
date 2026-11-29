@@ -143,12 +143,14 @@ def _passed(data: Mapping[str, Any], stage: str) -> bool:
 
 
 def ready_in_loop(root: Path, session: str, outcome: Any) -> Any:
-    """report-26082d0f: while the session's newest unbuilt loop has not passed its clarify
-    and plan gates, a ready check names the next gate, never "start building"."""
+    """report-26082d0f: while the checked message's unbuilt loop has not passed its clarify
+    and plan gates, a ready check names the next gate, never "start building". Any other
+    message is untouched (SR-193 EX-4)."""
     from iaso.understand import cmd_clarify
 
     live = [d for _, d in loops(root, session)
-            if not d.get("handed_to") and not _passed(d, "build")]
+            if d.get("digest") == outcome.digest
+            and not d.get("handed_to") and not _passed(d, "build")]
     if outcome.state != "ready" or not live or _passed(live[-1], "plan"):
         return outcome
     told = READY_PLAN if _passed(live[-1], "clarify") else READY_LOOP
