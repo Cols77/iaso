@@ -171,7 +171,10 @@ def _read_replies(core: Any, ctx: HookContext, entries: list[dict]) -> list[str]
             said, read_ok = {}, False
         mine = [e for e in said.get("entries") or () if isinstance(e, dict)
                 and e.get("id") == "reply"]
-        answered = read_ok and not any(e.get("asks_back") and not e.get("option") for e in mine)
+        # an answer only when the reader found one: not open, not a question back with no pick
+        answered = read_ok and any(e.get("answer") not in (None, "open")
+                                   and not (e.get("asks_back") and not e.get("option"))
+                                   for e in mine)
         if not answered:
             entry["non_answer"] = True
             text = owner_text.NOT_AN_ANSWER if read_ok else owner_text.REPLY_NOT_READ

@@ -103,6 +103,23 @@ def test_ex3_an_answer_that_also_asks_is_an_answer(repo, hook_input, core, monke
     assert judge.open_questions(open_core(repo), "test-session") == []
 
 
+def test_a_reply_the_reader_finds_no_answer_in_answers_nothing(repo, hook_input, core,
+                                                               monkeypatch) -> None:
+    """SR-212 (reworded): a reply that picks nothing and is no question back still closes
+    nothing; only a reply the reader finds an answer in closes its question."""
+    def script(job):
+        return {"entries": [{"id": q["id"], "hash": "", "answer": "open", "option": None,
+                             "asks_back": False, "change": None, "evidence": "x",
+                             "confidence": 0.95}
+                            for q in (job.inputs or {}).get("questions") or ()
+                            if isinstance(q, dict)]}
+    monkeypatch.setattr("iaso.understand.dispatch.configured",
+                        lambda *a, **k: FakeDispatcher(script=script))
+    said = "hmm, either could work"
+    out = _reply(repo, hook_input, said)
+    _not_an_answer(repo, out, said)
+
+
 def test_ex4_a_message_asking_about_an_option_leaves_the_question_open(core) -> None:
     _open(core, SESSION)
     said = "what would I lose with option 2?"
