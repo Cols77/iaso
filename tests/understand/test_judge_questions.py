@@ -468,6 +468,24 @@ def test_ex2_a_job_over_the_limit_is_split_not_failed(world: Path) -> None:  # n
     assert {v["id"] for v in done.answer["verdicts"]} == {e["id"] for e in entries}
 
 
+@pytest.mark.sr("SR-298")
+def test_ex5_a_record_too_big_alone_loses_whole_examples_not_its_statement(
+        world: Path) -> None:  # noqa: F811
+    """SR-298 EX-5: one record over the limit is sent with its statement and its first
+    examples whole, saying how many examples were left out."""
+    core = configure(world)
+    job = build_job(core, ["SR-001"])
+    examples = [f"EX-{n}: " + "x" * 20_000 for n in range(1, 6)]
+    entry = {**job.inputs["records"][0], "text": "\n".join(["The statement.", *examples])}
+    model = FakeDispatcher({"judge": lambda j: answer(("SR-001", "supported"))})
+    done = verdict.cascade(core, dataclasses.replace(job, inputs={"records": [entry]}),
+                           system="judge", schema={}, decider=StubJev(0.1), dispatcher=model)
+    (call,) = model.calls
+    assert not done.left and len(call["user"]) <= verdict.INPUT_MAX
+    assert "The statement." in call["user"] and examples[0] in call["user"]
+    assert examples[-1] not in call["user"] and "examples left out" in call["user"]
+
+
 # ---- SR-309 ---------------------------------------------------------------------------------
 
 

@@ -217,6 +217,27 @@ def _split(job: Job, entries: list[Mapping[str, Any]]) -> list[list[Mapping[str,
     return parts
 
 
+def _fitted(job: Job, entry: Mapping[str, Any]) -> Mapping[str, Any]:
+    """SR-298 EX-5: a record too big to send on its own loses whole related records, then
+    whole examples from the end, and says how many. Its statement and premise are never cut."""
+    out, left_out = dict(entry), 0
+    related = list(out.get("related") or ())
+    lines = str(out.get("text") or "").split("\n")
+
+    def over() -> bool:
+        return len(_dump({**job.inputs, "records": [out]})) > INPUT_MAX
+
+    while related and over():
+        related.pop()
+        out["related"] = related
+    while len(lines) > 1 and lines[-1].startswith("EX-") and over():
+        lines.pop()
+        left_out += 1
+        out["text"] = "\n".join(
+            [*lines, f"({left_out} examples left out: the record is too large to send whole)"])
+    return out
+
+
 def _ask(core: Any, dispatcher: Any, sub: Job, part: list[Mapping[str, Any]], system: str,
          schema: Mapping[str, Any], on_step: Callable[[str], None], user: str) -> dict[str, Any]:
     """The judge model's answer; asked once more when a question of it cannot be shown
@@ -289,6 +310,8 @@ def cascade(core: Any, job: Job, *, system: str, schema: Mapping[str, Any],
         unreachable = bool(gap)         # SR-359: a record too large is not the judge's fault
         parts = _split(job, rest)       # SR-298: split before sending
         for n, part in enumerate(parts):
+            if len(part) == 1:
+                part = [_fitted(job, part[0])]
             sub = dataclasses.replace(job, inputs={**job.inputs, "records": part})
             user = _dump(sub.inputs)
             if not gap and len(user) > INPUT_MAX:     # SR-245 EX-8: one record alone too big
