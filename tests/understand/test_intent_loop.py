@@ -78,6 +78,25 @@ def test_ex1_the_typed_command_is_checked_and_opens_the_loop(repo: Path, engine_
     assert not list((repo / ".iaso" / "intents").glob("*.md"))   # no record until it is clear
 
 
+def test_a_ready_check_of_an_open_loop_hands_over_to_capture_not_building(
+        repo: Path, engine_standins: Any, capsys: pytest.CaptureFixture) -> None:
+    """report-26082d0f: the loop's gates are still open, so the next action is capture and the
+    judge; the ordinary check keeps its own wording."""
+    from iaso.understand import cmd_clarify
+
+    engine_standins.dispatcher.script = {"clarify": NO_GAP}
+    _say(repo, "/iaso intent " + WORDS)
+    core = open_core(repo)
+    worker.run_once(core, SESSION)
+    assert cmd_clarify.wait(core, SESSION, timeout=5).lines[0] == cmd_clarify.READY
+    assert _run(repo, "open", "--wait", "--timeout", "5") == 0
+    out = capsys.readouterr().out
+    assert "intent loop open" in out
+    assert "start building" not in out
+    assert "capture the intent and its requirements" in out
+    assert "iaso intent gate clarify" in out and "Build nothing yet" in out
+
+
 def test_the_same_words_retyped_get_a_new_check_and_a_fresh_loop(
         repo: Path, engine_standins: Any) -> None:
     """A retyped /iaso intent is a new request: its check runs under its own job id, so the
