@@ -115,8 +115,9 @@ def reader_takes_reply_as_answer(monkeypatch: pytest.MonkeyPatch) -> None:
     """SR-468: a free-text reply is read by the independent reader; here it finds an answer (not
     a question back) in every reply, unless a test sets its own."""
     def script(job):
+        said = str(((job.inputs or {}).get("message") or {}).get("text") or "")
         return {"entries": [{"id": q["id"], "hash": "", "answer": "change", "option": None,
-                             "change": None, "asks_back": False, "evidence": "x",
+                             "change": None, "asks_back": False, "evidence": said,
                              "confidence": 0.95}
                             for q in (job.inputs or {}).get("questions") or ()
                             if isinstance(q, dict)]}
