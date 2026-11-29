@@ -449,7 +449,12 @@ class _Pass:
             elif need is None or need.status != "ok":
                 self._error(job, "needs", "the job it waits for did not end well", started, t0)
                 return
-        self.execute(job, started, t0)
+        try:
+            self.execute(job, started, t0)
+        finally:
+            from iaso.cli import commit_records
+
+            commit_records()
 
     # -- one job
     def _limit_s(self) -> float:

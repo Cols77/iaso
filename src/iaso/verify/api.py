@@ -1210,7 +1210,8 @@ class Verify:
             "env": {"env_key": key, "identity": identity},
             "selection": {
                 "changed": list(selection.changed) if selection else [],
-                "deferred": list(selection.deferred) if selection else [],
+                # report-cffe5cf9: the deferred files are not logged: nothing reads them
+                # back and they were half of an entry (SR-454)
                 "sampled": list(selection.sampled) if selection else [],
                 "unknown_coverage": list(selection.unknown_coverage) if selection else [],
                 "budget_s": budget},

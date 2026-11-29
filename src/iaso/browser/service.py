@@ -4,6 +4,7 @@ import threading
 from pathlib import Path
 
 from iaso import study
+from iaso.cli import commit_records
 from iaso.mod.session import refuse_under_marker
 
 
@@ -35,7 +36,9 @@ class BrowserService:
     def open_study(self, slug):
         """The owner reads a study: it is opened, and the band's study line goes (SR-294)."""
         with self.lock:
-            return self._video(study.mark(self.root, slug, "opened"))
+            opened = study.mark(self.root, slug, "opened")
+            commit_records()
+            return self._video(opened)
 
     @staticmethod
     def _video(s):
@@ -63,9 +66,11 @@ class BrowserService:
             raise ValueError("mark must be known or deeper")
         with self.lock:
             marked = study.mark(self.root, slug, how)
+            commit_records()
             return {"study": self._video(marked), "understanding": self._understanding()}
 
     def save_understanding(self, payload):
         with self.lock:
             study.save_picture(self.root, payload.get("text"))
+            commit_records()
             return self._understanding()
