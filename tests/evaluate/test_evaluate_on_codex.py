@@ -201,3 +201,14 @@ def test_the_codex_evaluators_sandbox_is_contained(monkeypatch, tmp_path) -> Non
     flags = " ".join(run.codex_contained())
     assert "network_access=true" in flags and str(tmp_path / "codex") in flags
     assert "danger-full-access" not in Path(proofcheck.__file__).read_text(encoding="utf-8")
+
+
+@pytest.mark.sr("SR-466")
+@pytest.mark.parametrize("marked, refused, held", [
+    ("1", True, True), ("1", False, False), ("", True, False)])
+def test_only_a_really_held_case_session_adds_no_sandbox_of_its_own(
+        monkeypatch, tmp_path, marked, refused, held) -> None:
+    monkeypatch.setenv(run.EVALUATOR_SANDBOX, marked)
+    monkeypatch.setenv("HOME", str(tmp_path / ("missing" if refused else ".")))
+    assert run.inside_evaluator_sandbox() is held
+    assert list(tmp_path.iterdir()) == [] or not refused

@@ -163,6 +163,7 @@ def evaluate(root: Path, name: str, subject: str, *, model: str = "sonnet", minu
         if codex:
             from iaso.config import load_config, model_of
 
+            env[runmod.EVALUATOR_SANDBOX] = "1"
             got = runmod._codex_call(
                 binary, workspace, message, model=model_of(load_config(root), model, "codex"),
                 resume=False, system=system, timeout_s=minutes * 60, env=env,

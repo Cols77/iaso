@@ -230,6 +230,24 @@ def codex_contained() -> list[str]:
             "-c", f"sandbox_workspace_write.writable_roots={_toml([own])}"]
 
 
+# set in the Codex evaluator's environment, so the Codex sessions its case starts know of it
+EVALUATOR_SANDBOX = "IASO_EVAL_SANDBOX"
+
+
+def inside_evaluator_sandbox() -> bool:
+    """Whether this process is held by the Codex evaluator's sandbox: it is marked so, and a
+    write to the home folder is really refused (the mark alone is never trusted). Codex cannot
+    start a sandbox inside one, so a session started here adds none and stays held by it
+    (owner, 2026-11-29: one outer sandbox)."""
+    if os.environ.get(EVALUATOR_SANDBOX) != "1":
+        return False
+    try:
+        with tempfile.TemporaryFile(prefix=".iaso-sandbox-check-", dir=Path.home()):
+            return False
+    except OSError:
+        return True
+
+
 def _codex_call(binary: str, cwd: Path, message: str, *, model: str, resume: bool, system: str,
                 timeout_s: float | None, env: dict[str, str] | None, extra: list[str],
                 answer: Path) -> dict[str, Any]:
@@ -238,7 +256,8 @@ def _codex_call(binary: str, cwd: Path, message: str, *, model: str, resume: boo
     from iaso.background import GIT_HOOK_VARS
     from iaso.understand.dispatch import providers
 
-    flags = ["-c", 'sandbox_mode="workspace-write"', "--dangerously-bypass-hook-trust",
+    mode = "danger-full-access" if inside_evaluator_sandbox() else "workspace-write"
+    flags = ["-c", f"sandbox_mode={_toml(mode)}", "--dangerously-bypass-hook-trust",
              "--skip-git-repo-check", *(["-m", model] if model else []),
              "-o", str(answer), *extra]
     argv = ([binary, "exec", "resume", "--last", *flags, "-"] if resume else
