@@ -90,6 +90,7 @@ HOLD_KEY = "iaso.mergeHold"
 NL = "\n"
 NO_FF = "--no-ff"
 NO_FF_KEY = "iaso.noFastForward"   # set when iaso added --no-ff (so uninstall removes it)
+JUDGE_S = 60  # the longest one rewording judgment may take
 CAP = 10
 
 
@@ -398,6 +399,28 @@ def incoming_heads(root: Path) -> list[tuple[str, str]]:
     return [(sha, theirs if i == 0 else sha[:12]) for i, sha in enumerate(shas)]
 
 
+def held_work(root: Path) -> tuple[list[str], list[tuple[str, str]]]:
+    """``(paths, (commit, message))`` of the work the quick check holds on this branch: the
+    merge in progress, else the fast-forward ``run_post_merge`` just undid (git's last move
+    of HEAD was a reset back from ``ORIG_HEAD``). Empty when nothing is held (DEC-519)."""
+    shas = [sha for sha, _ in incoming_heads(root)]
+    if not shas:
+        undone = (_git(root, "rev-parse", "-q", "--verify", "ORIG_HEAD") or "").strip()
+        moved = _git(root, "log", "-g", "-1", "--format=%gs", "HEAD") or ""
+        if undone and moved.startswith("reset: moving to") \
+                and _git(root, "merge-base", "--is-ancestor", "HEAD", undone) is not None:
+            shas = [undone]
+    paths: list[str] = []
+    messages: list[tuple[str, str]] = []
+    for sha in shas:
+        paths += (_git(root, "diff", "--name-only", "-z", f"HEAD...{sha}") or "").split("\0")
+        for entry in (_git(root, "log", "--format=%H%x1f%B%x00", f"HEAD..{sha}") or "").split("\0"):
+            commit, _sep, message = entry.strip("\n").partition("\x1f")
+            if message.strip():
+                messages.append((commit, message))
+    return sorted({p for p in paths if p}), messages
+
+
 def unstaged_iaso(root: Path) -> list[str]:
     """The ``.iaso/`` paths whose work-tree content is not what git will record: changed
     or untracked against the index (inside a commit hook, ``GIT_INDEX_FILE`` names the index
@@ -511,9 +534,10 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     else:
         changed = _git(root, "diff", "--cached", "--name-only", "-z", base) or ""
     paths = sorted({p for p in changed.split("\0") if p})
-    # edits in the checkout that are no part of the merge: a work branch lists them; in the
-    # default branch a record file among them holds: each writer commits its own since DEC-634's first
-    # step (3e3b2a928). Log entries, proofs, studies and config never hold (SR-260)
+    # edits in the checkout that are no part of the merge: in the default branch a record file
+    # among them holds, each writer committing its own since DEC-634's first step (3e3b2a928).
+    # Log entries, proofs, studies and config never hold (SR-260). What holds nothing is listed
+    # in the full report only (SR-374 EX-6)
     outside = tuple(p for p in unstaged if p not in paths)
     unstaged = tuple(p for p in unstaged if p in paths)
     # (commit, message) pairs: an incoming commit's trailers are read through any renumber
@@ -685,7 +709,8 @@ def delivered_proofs(core: Any, messages: Sequence[tuple[str, str]], *, base: st
     is a changed intent, which the proof exercises. A requirement whose linked code or tests
     changed while its words stand owes none: its tests verify it and the judges keep it
     coherent with them (owner 2026-11-24, report-251bc353; before that, linked code or a
-    commit naming it also counted, owner 2026-11-08). Without ``base`` (no way to compare),
+    commit naming it also counted, owner 2026-11-08). DEC-628: a reworded one the judge reads
+    as no change of behaviour owes none either. Without ``base`` (no way to compare),
     the requirements the incoming commits' SR trailers name."""
     from iaso.capture.proof import unconfirmed_proofs
     from iaso.claims import claimed_ids, trailer_aliases
@@ -696,7 +721,34 @@ def delivered_proofs(core: Any, messages: Sequence[tuple[str, str]], *, base: st
         aliases = trailer_aliases(core)
         return unconfirmed_proofs(core, [i for sha, message in messages
                                          for i in claimed_ids(aliases, sha, message)])
-    return unconfirmed_proofs(core, _reworded(core, base, paths, core.index()))
+    index = core.index()
+    rows = unconfirmed_proofs(core, _reworded(core, base, paths, index))
+    return [r for r in rows if _behaviour_changed(core, base, r["id"], index)]
+
+
+def _behaviour_changed(core: Any, base: str, rid: str, index: Mapping[str, Any]) -> bool:
+    """DEC-628: whether the reworded requirement ``rid`` owes an evaluator run. A new one
+    does; one the meaning judge reads as only aligned with decisions already made (those that
+    ``decides`` it) does not. No judge or no usable answer: it does."""
+    from iaso.understand.repin import open_judge
+
+    record = index[rid]
+    before = _git(Path(core.root), "show", f"{base}:{record.path}")
+    judge = None if before is None else open_judge(core)
+    if judge is None:
+        return True
+    judge.time_limit(JUDGE_S)
+    decided = [f"{d.id}: {d.fields.get('chosen') or ''}" for d in index.values()
+               if d.kind == "decision" and any(
+                   link.kind == "decides" and link.target.record == rid for link in d.links)]
+    after = (Path(core.root) / record.path).read_text(encoding="utf-8", errors="replace")
+    asked = ("Judge only whether this requirement's rewording changes the behaviour it asks "
+             "for. Wording that only brings it in line with these decisions already made is "
+             "unchanged: " + ("; ".join(decided) or "none") + ".\n\n" + before)
+    verdict = judge.same_meaning(requirement=asked, link_id=rid, link_kind="reworded",
+                                 path=record.path, before=before.split("\nlinks:")[0],
+                                 after=after.split("\nlinks:")[0])
+    return verdict.unchanged is not True
 
 
 def merged_messages(root: Path, base: str, *, own_too: bool = False,
@@ -970,14 +1022,12 @@ def render(report: PremergeReport) -> list[str]:
         out.append(owner_text.PREMERGE_UNSTAGED_HEADER)
         out.extend(_capped([owner_text.PREMERGE_UNSTAGED.format(path=path, finish=finish)
                             for path in report.unstaged]))
-    # the default branch prints only what holds (SR-260); a work branch lists the rest
+    # only what holds is printed (SR-374 EX-6): a record file outside the merge holds the
+    # default branch only (SR-260)
     holding = [p for p in report.outside if report.into_default and _record_file(p)]
     if holding:
         out.append(owner_text.PREMERGE_OUTSIDE_HEADER)
         out.extend(_capped([owner_text.PREMERGE_OUTSIDE.format(path=path) for path in holding]))
-    elif report.outside and not report.into_default:
-        out.append("edits in the checkout that are not part of this merge (listed, not held):")
-        out.extend(_capped([f"  {path}" for path in report.outside]))
     if report.exit and report.operation == "fast-forward":
         out.append(owner_text.FF_UNDONE.format(merging=report.merging, into=report.into))
     elif report.exit:
