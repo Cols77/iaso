@@ -37,13 +37,15 @@ class ScriptedOwner:
             name = provider_of_session(root or Path.cwd())
         except RuntimeError:   # the run itself refuses before the owner is ever asked
             name = ""
+        from iaso.config import Config, load_config, model_of
+
+        config = load_config(root) if root else Config()
         if name == "codex":
-            from iaso.config import Config, load_config, model_of
             from iaso.understand.dispatch.codex import CodexDispatcher
 
-            config = load_config(root) if root else Config()
             return CodexDispatcher(model=model_of(config, model, "codex"), timeout_s=timeout_s)
-        return ClaudeCodeDispatcher(model=model, timeout_s=timeout_s)
+        return ClaudeCodeDispatcher(model=model_of(config, model, "claude-code"),
+                                    timeout_s=timeout_s)
 
     def answer(self, brief: str, request: str, reply: str) -> dict:
         system = agents.load("owner") + "\n\n# The owner's picture\n" + brief

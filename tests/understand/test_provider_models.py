@@ -103,3 +103,30 @@ def test_an_account_without_the_default_falls_back_to_codexs_own_model_said_once
     assert model_asked(calls[-1]) is None               # Codex's own model: no -m
     said = [s for s in steps if "gpt-6-luna" in s]
     assert len(said) == 1                               # once, not at every job
+
+
+def test_a_model_chosen_for_claude_is_the_one_every_claude_run_starts_with(
+        tmp_path: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from iaso.evaluate import owner, proofcheck
+    from iaso.selfdebug import FixerDispatcher
+
+    monkeypatch.delenv("IASO_FAKE_DISPATCH", raising=False)
+    monkeypatch.setenv("IASO_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "cli")
+    bin_dir = fake_commands(tmp_path / "bin", codex=False)
+    monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin")
+    write_yaml(repo / ".iaso" / "config.yaml",
+               {"understand": {"models": {"claude-code": {"sonnet": "haiku", "haiku": "m-own"}}}})
+    with pytest.raises(Exception):   # the fake claude gives no answer; its argv is what counts
+        FixerDispatcher(root=repo)(round=1, worktree=repo, model="sonnet")
+    argv = started(bin_dir, "claude")[0]
+    assert argv[argv.index("--model") + 1] == "haiku"
+    assert owner.ScriptedOwner(root=repo).dispatcher.model == "m-own"
+    asked = []
+
+    def claude(*_args, model, **_kw):
+        asked.append(model)
+        return {"error": "stop here"}
+
+    proofcheck.evaluate(repo, "INT-1", "subject", claude=claude, binary="claude")
+    assert asked == ["haiku"]

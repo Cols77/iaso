@@ -243,13 +243,15 @@ class FixerDispatcher:
         raise RuntimeError("no host is configured")   # unreachable: hosts is not empty
 
     def run_claude(self, user: str, worktree: Path, model: str) -> dict[str, Any]:
+        from iaso.config import model_of
         from iaso.hosts.claude_code import claude_binary, claude_missing
         from iaso.understand.dispatch.claude_code import ClaudeCodeDispatcher
 
         binary = claude_binary()
         if binary is None:
             raise RuntimeError(claude_missing())
-        done = subprocess.run(self.command(binary, model), input=user, capture_output=True,
+        chosen = model_of(self.config, model, "claude-code")   # SR-464: the level's model
+        done = subprocess.run(self.command(binary, chosen), input=user, capture_output=True,
                               text=True, encoding="utf-8", cwd=worktree,
                               timeout=self.timeout_s)
         return dict(ClaudeCodeDispatcher.answer_of(done.stdout, done.returncode, done.stderr,

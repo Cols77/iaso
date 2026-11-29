@@ -391,15 +391,15 @@ def run_task(root: Path, task: Any, *, model: str, owner: Any, runs_dir: Path | 
              limits: dict[str, int | None] | None = None) -> RunResult:
     from iaso.hosts.claude_code import claude_binary, claude_missing
 
+    from iaso.config import load_config, model_of
+
     agent = "claude-code"
     if claude is claude_turn and binary is None and provider_of_session(root) == "codex":
         # SR-466: the session works in Codex, so the turns are Codex turns on a Codex model
-        from iaso.config import load_config, model_of
-
         agent, claude, binary = "codex", codex_turn, codex_binary()
         if binary is None:
             raise RuntimeError(CODEX_MISSING)
-        model = model_of(load_config(Path(root)), model, "codex")
+    model = model_of(load_config(Path(root)), model, agent)   # SR-464: the level's model
     binary = binary or claude_binary()
     if binary is None:   # raised before any folder is made (SR-344 EX-3)
         raise RuntimeError(claude_missing())
