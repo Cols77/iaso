@@ -108,3 +108,15 @@ def test_listing_the_conflicts_writes_nothing(repo: Path, monkeypatch: pytest.Mo
     before = (repo / SR).read_text(encoding="utf-8")
     assert len(conflicts.conflict_rows(open_core(repo), hook=False)) == 1
     assert (repo / SR).read_text(encoding="utf-8") == before and not fake.ran()
+
+
+def test_the_conflicts_command_settles_a_same_meaning_clash_and_asks_nothing(
+        repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    from iaso.mergedriver.cli import _conflicts
+    from iaso.present import owner_text
+
+    _judge(monkeypatch, FakeDispatcher(script=_same))
+    _statement_conflict(repo)
+    assert _conflicts(["--root", str(repo)]) == 0
+    assert owner_text.NO_CONFLICTS in capsys.readouterr().out
+    assert parse((repo / SR).read_text(encoding="utf-8"))[0]["statement"] == MAIN_WORDS
