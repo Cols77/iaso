@@ -512,8 +512,9 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
         changed = _git(root, "diff", "--cached", "--name-only", "-z", base) or ""
     paths = sorted({p for p in changed.split("\0") if p})
     # edits in the checkout that are no part of the merge: a work branch lists them; in the
-    # default branch a record file among them holds: each writer commits its own since DEC-634's first
-    # step (3e3b2a928). Log entries, proofs, studies and config never hold (SR-260)
+    # default branch a record file among them holds: each writer commits its own since
+    # DEC-634's first step (3e3b2a928). Log entries, proofs, studies and config never hold
+    # (SR-260)
     outside = tuple(p for p in unstaged if p not in paths)
     unstaged = tuple(p for p in unstaged if p in paths)
     # (commit, message) pairs: an incoming commit's trailers are read through any renumber
@@ -576,7 +577,8 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     # a settled conflict holds once: git wrote this commit's tree before its hook ran, so
     # the commit that finishes it ("finish the merge") records the settled version
     held = bool(collisions or unstaged or unreadable or settled
-                or stale_links or untested_links or validate_errors or (main and any(map(_record_file, outside))))
+                or stale_links or untested_links or validate_errors
+                or (main and any(map(_record_file, outside))))
     code = 1 if held else 5 if main and (verification_holds(verification) or proofs) else \
         4 if (conflicts or contradictions or (main and questions)) else 0
     report = PremergeReport(merging=theirs, into=ours, touched=tuple(touched),
