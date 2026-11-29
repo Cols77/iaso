@@ -40,3 +40,10 @@ def test_ex2_each_option_says_what_it_does_and_gives_up(repo: Path) -> None:
     keep_main = next(d for lab, d in said.items() if "main" in lab)
     assert "Gives up:" in keep_main and "a cart" in keep_main
     assert all("Gives up:" in d or "dropped" in d or "neither" in d.lower() for d in said.values())
+
+
+def test_ex3_changes_a_word_or_two_apart_join_into_one_pair(repo: Path) -> None:
+    q = _question(repo, record(statement="A green small cube."),
+                  record(statement="A red big round."),
+                  record(statement="A blue big square."))
+    assert "[main: red big round. | feat-x: blue big square.]" in q["question"]
