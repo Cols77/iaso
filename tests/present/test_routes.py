@@ -90,5 +90,6 @@ def test_iaso_command_routes_jev_calibrate() -> None:
     text = TEMPLATE.read_text(encoding="utf-8")
     hint = next(line for line in text.splitlines() if line.startswith("argument-hint:"))
     assert "judge calibrate" in hint
+    assert "explain <anything>" in hint and "explain <ID" not in hint   # SR-203 EX-5
     assert "Bash({iaso} judge calibrate:*)" in text and "`judge calibrate`" in text
     assert "run `{iaso} judge calibrate`" in text
