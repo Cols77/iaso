@@ -148,6 +148,36 @@ def test_a_test_deleted_before_the_checked_change_hides_nothing(confirmed) -> No
     assert verify.masked_regressions() == []
 
 
+@pytest.mark.parametrize("deleted_by_branch", [False, True])
+def test_the_landing_check_in_main_holds_only_a_deletion_the_branch_brings(
+        confirmed, deleted_by_branch: bool) -> None:
+    """report-0a51576a: merging into the default branch (HEAD = main, so the fork is HEAD),
+    editing a test file brings back no flag on a test main had already deleted; a branch
+    that deletes the test itself is still held."""
+    from iaso.boundary import premerge
+
+    def git(*args: str) -> str:
+        return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True,
+                              check=True).stdout.strip()
+
+    root, _base = confirmed
+    write(root, "src/pkg/mod.py", SUBTRACT)
+    open_verify(open_core(root)).run(nodes=["tests/test_mod.py"])
+    write(root, "src/pkg/mod.py", "def add(a, b):\n    return a + b\n")
+    gone = "def test_other():\n    assert True\n"
+    if not deleted_by_branch:
+        write(root, "tests/test_mod.py", gone)
+    commit_all(root, "main moves on")
+    main = git("rev-parse", "--abbrev-ref", "HEAD")
+    git("checkout", "-q", "-b", "feat")
+    write(root, "tests/test_mod.py", gone + "\n# edited on the branch\n")
+    commit_all(root, "edit the test file")
+    git("checkout", "-q", main)
+    git("merge", "-q", "--no-ff", "--no-commit", "feat")
+    lines = "\n".join(premerge.check(open_core(root)).lines)
+    assert ("(regression)" in lines) is deleted_by_branch, lines
+
+
 # -- report-fba0ba92: a background judge reads the test change before the flag drops ------------
 
 
