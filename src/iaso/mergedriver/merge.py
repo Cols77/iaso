@@ -28,7 +28,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from iaso.contracts import DriverResult
-from iaso.model import RecordError, load_yaml, record_hash, split_frontmatter
+from iaso.model import BOOKKEEPING, RecordError, load_yaml, record_hash, split_frontmatter
 from iaso.normalize import canonical_json, normalize_text
 from iaso.present import owner_text
 
@@ -313,6 +313,10 @@ def merge_texts(base: str, ours: str, theirs: str, *, labels: tuple[str, str],
             if tv is not MISSING:
                 result[key] = tv
             notes.append(f"{key} from {theirs_label}")
+            continue
+        if key in BOOKKEEPING:  # SR-469 EX-2: bookkeeping is never asked; main's side holds
+            if ov is not MISSING:
+                result[key] = ov
             continue
         lists = all(v is MISSING or isinstance(v, list) for v in (bv, ov, tv))
         if key == "examples" and lists:

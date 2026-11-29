@@ -215,7 +215,13 @@ def _same_version(entry: Mapping[str, Any], record: Any, *, planned: bool) -> bo
     if planned:
         return False
     theirs = str(entry.get("hash") or "")
-    return bool(theirs) and theirs == str(getattr(record, "hash", "") or "")
+    if bool(theirs) and theirs == str(getattr(record, "hash", "") or ""):
+        return True
+    from iaso.model import substance_hash  # SR-469 EX-2: only bookkeeping differs
+
+    substance = str(entry.get("substance") or "")
+    return bool(substance) and substance == substance_hash(
+        getattr(record, "fields", {}) or {}, str(getattr(record, "body", "")))
 
 
 # a JEV verdict at or above this confidence may say "compatible" on its own (R12, R17)

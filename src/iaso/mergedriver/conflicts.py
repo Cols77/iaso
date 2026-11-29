@@ -645,6 +645,10 @@ def conflict_rows(core: Any, *, hook: bool) -> list[dict[str, Any]]:
     judgment only when one is already logged. ``/iaso merge-check`` and ``/iaso conflicts``
     judge live."""
     backend = CACHED_ONLY if hook else None
+    if not hook:  # SR-469: same meaning in other words is settled by iaso, never asked
+        from iaso.mergedriver.samemeaning import settle_all
+
+        settle_all(core)
     return [{"ic": c.ic, "record": c.record, "title": c.title,
              "card": conflict_card(core, c, backend=backend)} for c in open_conflicts(core)]
 REQUESTED_FILE = "conflicts-requested.json"

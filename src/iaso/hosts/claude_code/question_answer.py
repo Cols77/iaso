@@ -41,6 +41,7 @@ from iaso.hosts.claude_code.hookio import (
     run_hook,
 )
 from iaso.paths import state_dir
+from iaso.present import owner_text
 
 
 def _answered(response: object) -> dict | None:
@@ -94,12 +95,13 @@ def handle(ctx: HookContext) -> HookOutput | None:
     # under it outlasts it (``timebox.cap``)
     with timebox.until(time_left_s(ctx)):
         skipped: list[str] = []
-        matched = _log_answers(ctx, entries, skipped) if entries else []
+        lines: list[str] = []
+        matched = _log_answers(ctx, entries, skipped, lines) if entries else []
         _step(ctx, skipped, "note-asked", lambda: _note_asked(ctx, matched))
         if skipped:
             log_error(ctx.root, ctx.name, "no time left under the hard limit; steps not "
                                           "started: " + ", ".join(skipped))
-    return None
+    return HookOutput(additional_context="\n".join(lines)) if lines else None
 
 
 HARD_RESERVE_S = 10.0  # kept under the watchdog's hard limit: the log write and the judge job
@@ -133,7 +135,55 @@ def _step(ctx: HookContext, skipped: list[str], name: str, run: Callable[[], Any
         ctx.mark(name)
 
 
-def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str]) -> list[str]:
+def _read_replies(core: Any, ctx: HookContext, entries: list[dict]) -> list[str]:
+    """SR-468 (DEC-644): each reply in the owner's own words to a question that offered options
+    is read by the independent reader, by meaning. One that asks back, asks for a change to the
+    question, or picks nothing is no answer (``entry['non_answer']``); one the reader cannot
+    be reached for stays open too, nothing taken by word rules (SR-214 EX-14). Returns the
+    hook lines telling the agent to answer, then ask the same question again (DEC-645).
+    shortcut: the unreachable line repeats on each such reply, not once per session."""
+    from iaso.contracts import Choice
+    from iaso.understand import agents, dispatch, files, read
+    from iaso.understand.threshold import reader_threshold
+
+    lines: list[str] = []
+    for entry in entries:
+        if not _free_text(entry):
+            continue
+        labels = [str(o.get("label")) for o in entry["options"] if o.get("label")]
+        item = {"id": "reply", "question": entry["question"], "kind": "judge",
+                "text": entry["question"], "resolutions": labels, "record": "", "hash": "",
+                "choices": [files.choice_to_json(Choice(label, "change", label))
+                            for label in labels]}
+        job = files.make_job("read", ctx.session_id, read.SCHEMA_ID, {
+            "message": {"digest": "", "text": entry["answer"]}, "shown": [],
+            "questions": [item]}, created=read._utc_now())
+        try:
+            dispatcher = dispatch.configured(core)
+            if dispatcher.available():
+                raise RuntimeError("no reader")
+            said = dispatcher.run(job, system=agents.load("read"), schema=read.schema,
+                                  user=json.dumps(job.inputs, ensure_ascii=False, indent=1),
+                                  on_step=lambda text: None)
+            read_ok = True
+        except Exception:  # noqa: BLE001 - a reader that cannot be reached leaves the question open
+            said, read_ok = {}, False
+        mine = [e for e in said.get("entries") or () if isinstance(e, dict)
+                and e.get("id") == "reply"]
+        answered = read_ok and any(
+            e.get("option") or (e.get("answer") in ("accepted", "rejected", "change")
+                                and not e.get("asks_back")
+                                and float(e.get("confidence") or 0) >= reader_threshold(core))
+            for e in mine)
+        if not answered:
+            entry["non_answer"] = True
+            text = owner_text.NOT_AN_ANSWER if read_ok else owner_text.REPLY_NOT_READ
+            lines.append(text.format(question=entry["question"], said=entry["answer"]))
+    return lines
+
+
+def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
+                 lines: list[str]) -> list[str]:
     """Case hook-question-answer-e98405d1: the owner's answers are logged whatever time is
     left. Before the log write, the matching and the three steps that rewrite pending question
     files each start only with time left (an answer logged unmatched leaves its question open,
@@ -149,24 +199,30 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str]) -> l
     core = open_core(ctx.root)
     key_of = judge.question_key
     ctx.mark("open")
-    matched = _step(ctx, skipped, "match", lambda: _match(core, ctx, entries), [])
+    lines += _step(ctx, skipped, "read", lambda: _read_replies(core, ctx, entries), [])
+    # a reply that is no answer is logged as the owner's words and closes nothing (SR-468)
+    live = [e for e in entries if not e.get("non_answer")]
+    matched = _step(ctx, skipped, "match", lambda: _match(core, ctx, live), [])
     _step(ctx, skipped, "conflicts",
-          lambda: _apply_conflicts(core, ctx.session_id, entries, key_of))
-    _step(ctx, skipped, "named conflicts", lambda: _apply_named_conflicts(core, entries))
+          lambda: _apply_conflicts(core, ctx.session_id, live, key_of))
+    _step(ctx, skipped, "named conflicts", lambda: _apply_named_conflicts(core, live))
     elsewhere = _step(ctx, skipped, "proofs",
-                      lambda: _tag_proofs(core, ctx.session_id, entries, key_of), [])
-    _step(ctx, skipped, "waivers", lambda: _tag_waivers(core, ctx.session_id, entries, key_of))
+                      lambda: _tag_proofs(core, ctx.session_id, live, key_of), [])
+    _step(ctx, skipped, "waivers", lambda: _tag_waivers(core, ctx.session_id, live, key_of))
+    for e in entries:
+        e.pop("non_answer", None)
     logged = core.log_append_many("events", [("question-answer", e) for e in entries])
     from iaso.awareness import edit_conflict
 
-    edit_conflict.apply_answers(core, ctx.session_id, entries)
-    others = _share_proofs(core, entries, elsewhere)
-    judge.rejudge(core, ctx.session_id, logged)
+    edit_conflict.apply_answers(core, ctx.session_id, live)
+    others = _share_proofs(core, live, elsewhere)
+    judge.rejudge(core, ctx.session_id, [
+        entry for entry, e in zip(logged, entries) if any(e is x for x in live)])
     ctx.mark("log")
 
     def open_gate() -> None:
         held = gate.state(Path(ctx.root), ctx.session_id)
-        if held.reason.startswith(gate.INTENT_CHANGE) and not any(
+        if live and held.reason.startswith(gate.INTENT_CHANGE) and not any(
                 e.get("asked") for e in entries):
             # SR-225 EX-5, SR-378 EX-3: the owner answered the change put to them (not a judge
             # question): the hold on the confirmed record opens, no check is rerun

@@ -306,6 +306,14 @@ STUDY_FIRST_NOTE = ("The band's study line opens the study in the room; the ques
                     "until you have read it.")
 GATE_CLOSED = "Waiting for your answer before building: {reason}"
 NOT_AVAILABLE = "not available in this build"
+# SR-468 (DEC-645): a reply that asks back or asks for a change answers nothing; told to the agent
+NOT_AN_ANSWER = ('The owner replied to the question "{question}" in their own words: "{said}". '
+                 "That is not an answer: nothing was closed and the question stays open. Answer "
+                 "what they asked, or make the change they asked for, then ask the same "
+                 "question again through the question tool, with that change made.")
+REPLY_NOT_READ = ('The owner replied to the question "{question}" in their own words: "{said}". '
+                  "The reply could not be read yet, so the question stays open. Ask the same "
+                  "question again through the question tool.")
 CONFIRM_YOU_SAID = "you said: {evidence}"
 JUDGE_APPROVED = "approved on your behalf by the judge"   # SR-251: "N approved on ..."
 AWAITS_QUESTIONS = ("awaits you: {n} question{s} about what you asked ({said}); the agent asks "
