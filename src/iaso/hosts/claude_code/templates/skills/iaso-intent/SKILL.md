@@ -102,9 +102,9 @@ evaluator picked): give the owner a guided check, one script in the repository t
 what it needs and runs with one command in another terminal (the evaluator's when it left
 one, else you write it), record it with `{iaso} proof SR-### --guided SCRIPT --expect TEXT
 --failure TEXT`, then ask with `{iaso} proof SR-### --ask`: only their yes releases it.
-Never for a proof the evaluator said not verified. The owner says they do not accept a verdict: `{iaso} proof
-SR-### --overrule`. Never record a verdict by hand. A post-merge proof with the evaluator
-picked is checked the same way the turn after the landing.
+Never for a proof the evaluator said not verified. The owner says they do not accept a
+verdict: `{iaso} proof SR-### --overrule`. Never record a verdict by hand. A post-merge
+proof with the evaluator picked is checked the same way the turn after the landing.
 
 Studies: write none before the owner accepts its idea. When iaso tells you an idea was
 accepted or a rewrite asked (the prompt's line, or `accepted` in the candidates), first run
