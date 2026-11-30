@@ -167,6 +167,9 @@ def _claude_call(binary: str, scratch: Path, message: str, *, model: str, sessio
     env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
     if tools:   # iaso's hooks: a question tool is present although nobody attends (DEC-407)
         env[ask_gate.STAND_IN_ENV] = "1"
+    from iaso.hosts.claude_code import login_args
+
+    argv[1:1] = login_args(env)   # report-31313dfd: started from an agent's shell
     out = {"text": "", "session_id": session_id, "capped": False, "error": ""}
     try:
         done = subprocess.run(argv, input=message, capture_output=True, text=True,

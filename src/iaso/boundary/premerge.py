@@ -711,8 +711,40 @@ def verification_lines(verification: Mapping[str, Any]) -> list[str]:
     return out
 
 
+def delivered_paths(root: Path, base: str) -> set[str] | None:
+    """report-f610d3e3, DEC-256: the paths the commits on HEAD's first-parent line since
+    ``base`` changed (a merge against its first parent, its resolution too; a fast-forwarded
+    commit like any other), and what a merge in progress brings. iaso's own records commit
+    (``landed._records_only``: a loop's records written in the default branch before their
+    code) and what only the working tree holds are none of them. None when git could not say
+    (the caller then counts every path)."""
+    from iaso.boundary.landed import _records_only
+
+    root = Path(root)
+    listed = _git(root, "log", "--first-parent", "--format=%H%x09%P%x09%s", f"{base}..HEAD")
+    if listed is None:
+        return None
+    ranges: list[tuple[str, str]] = []
+    for line in listed.splitlines():
+        sha, parents, subject = line.split("\t", 2)
+        before = parents.split()
+        # the subject alone is not enough: a hand-made commit of that name may carry code
+        if before and not (len(before) == 1 and _records_only(root, sha, subject)):
+            ranges.append((before[0], sha))
+    ranges += [(f"HEAD...{sha}", "") for sha, _ in incoming_heads(root)]
+    paths: set[str] = set()
+    for first, sha in ranges:
+        out = _git(root, "diff", "--relative", "--name-only", "--no-renames", "-z",
+                   *filter(None, (first, sha)))
+        if out is None:
+            return None
+        paths.update(p for p in out.split("\0") if p)
+    return paths
+
+
 def delivered_proofs(core: Any, messages: Sequence[tuple[str, str]], *, base: str = "",
-                     paths: Sequence[str] = ()) -> list[dict[str, Any]]:
+                     paths: Sequence[str] = (),
+                     brought_only: bool = False) -> list[dict[str, Any]]:
     """SR-260 (d), DEC-256, EX-28: the requirements a merge into the default branch delivers
     whose proof is not shown working or not confirmed by the owner
     (``proof.unconfirmed_proofs``). With ``base`` and ``paths`` (what the merge changes
@@ -722,7 +754,11 @@ def delivered_proofs(core: Any, messages: Sequence[tuple[str, str]], *, base: st
     coherent with them (owner 2026-11-24, report-251bc353; before that, linked code or a
     commit naming it also counted, owner 2026-11-08). DEC-628: a reworded one the judge reads
     as no change of behaviour owes none either. Without ``base`` (no way to compare),
-    the requirements the incoming commits' SR trailers name."""
+    the requirements the incoming commits' SR trailers name. ``brought_only`` (a range
+    already in the branch, report-f610d3e3): of ``paths``, only what the delivered commits
+    changed (``delivered_paths``); a requirement committed straight on the default branch
+    is listed only once a delivered commit names it or changes its record file, and its
+    words differ from ``base``."""
     from iaso.capture.proof import unconfirmed_proofs
     from iaso.claims import claimed_ids, trailer_aliases
 
@@ -733,6 +769,14 @@ def delivered_proofs(core: Any, messages: Sequence[tuple[str, str]], *, base: st
         return unconfirmed_proofs(core, [i for sha, message in messages
                                          for i in claimed_ids(aliases, sha, message)])
     index = core.index()
+    if brought_only:
+        brought = delivered_paths(Path(core.root), base)
+        if brought is not None:
+            # a landing that leaves a record file alone still delivers what its commits name
+            aliases = trailer_aliases(core)
+            named = {Path(index[i].path).as_posix() for sha, message in messages
+                     for i in claimed_ids(aliases, sha, message) if i in index}
+            paths = [p for p in paths if p in brought or p in named]
     rows = unconfirmed_proofs(core, _reworded(core, base, paths, index))
     # one time budget for every reword: this runs inside a git hook
     deadline = time.monotonic() + JUDGE_S

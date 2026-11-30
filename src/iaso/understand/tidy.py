@@ -101,7 +101,8 @@ def _answer_entries(core: Any) -> list[Any]:
     from iaso import words
 
     return [e for e in words.events_of(core, ("question-answer",)) if e.kind == "question-answer"
-            and e.payload.get("via") == "question-tool" and not e.payload.get("study")]
+            and e.payload.get("via") == "question-tool" and not e.payload.get("study")
+            and not e.payload.get("non_answer")]
 
 
 def _answers(core: Any) -> list[dict[str, str]]:
