@@ -244,16 +244,16 @@ def findings_from(path: str) -> list[dict[str, str]]:
 
 
 def cmd_open(core: Any, args: argparse.Namespace) -> int:
-    from iaso.stale import SESSION_ENV, _safe_session
+    from iaso.stale import _safe_session
     from iaso.understand import clarify, cmd_clarify
 
     root = Path(core.root)
     session = _session(args, root)
     thread = os.environ.get("CODEX_THREAD_ID", "").strip()
-    # a session named above the thread's id wins: Claude Code started from a Codex shell
-    # inherits CODEX_THREAD_ID
-    named = args.session or any(os.environ.get(n) for n in SESSION_ENV if n != "CODEX_THREAD_ID")
-    if thread and not named:   # DEC-667: only what Codex's own hook recorded for this thread
+    # Claude Code started from a Codex shell inherits CODEX_THREAD_ID; nothing else lifts the
+    # guard, so no --session or IASO_SESSION_ID points a Codex agent at another request
+    claude = any(os.environ.get(n) for n in ("CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID"))
+    if thread and not claude:   # DEC-667: only what Codex's own hook recorded for this thread
         session = _safe_session(thread)
         held = cmd_clarify.latest_prompt(core, session)
         if held is None or held.get("via") != "hook":

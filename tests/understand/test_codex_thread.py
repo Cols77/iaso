@@ -64,6 +64,12 @@ def test_ex2_without_a_host_recorded_request_no_loop_opens(
     assert cmd_intent.NO_THREAD_REQUEST in capsys.readouterr().err
     assert cmd_intent.run("intent", ["open", "--json", "--root", str(repo)]) == EXIT_FINDINGS
     assert json.loads(capsys.readouterr().out)["lines"] == [cmd_intent.NO_THREAD_REQUEST]
+    # naming a session, another's or the thread's own, does not lift the guard
+    for name in ("claude-other", THREAD):
+        monkeypatch.setenv("IASO_SESSION_ID", name)
+        assert cmd_intent.run("intent", ["open", "--session", name,
+                                         "--root", str(repo)]) == EXIT_FINDINGS
+    assert not cmd_intent.loops(repo)
     assert not cmd_intent.loops(repo)
 
 
