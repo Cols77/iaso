@@ -50,6 +50,8 @@ READY_LOOP = ("Nothing in your request needs asking. Build nothing yet: the inte
               "FILE); build only after the clarify and plan gates pass.")
 READY_PLAN = ("Nothing in your request needs asking. Build nothing yet: next, write the plan and "
               "pass the plan gate (iaso intent gate plan --intent INT-### --findings FILE).")
+NO_THREAD_REQUEST = ("iaso: Codex recorded no request of yours for this thread, so no intent loop "
+                     "opens. Trust iaso's hooks in Codex, then send $iaso-intent again.")
 PROOFS_TASK = "proofs shown"     # the build step's task as the loop's real state draws it
 
 
@@ -242,10 +244,18 @@ def findings_from(path: str) -> list[dict[str, str]]:
 
 
 def cmd_open(core: Any, args: argparse.Namespace) -> int:
+    from iaso.stale import _safe_session
     from iaso.understand import clarify, cmd_clarify
 
     root = Path(core.root)
     session = _session(args, root)
+    thread = os.environ.get("CODEX_THREAD_ID", "").strip()
+    if thread:   # DEC-667: only the request Codex's own hook recorded for this thread
+        session = _safe_session(thread)
+        held = cmd_clarify.latest_prompt(core, session)
+        if held is None or held.get("via") != "hook":
+            print(NO_THREAD_REQUEST, file=sys.stderr)
+            return EXIT_FINDINGS
     outcome = cmd_clarify.wait(core, session, timeout=args.timeout, stream=sys.stderr)
     logged = cmd_clarify.latest_prompt(core, session)
     opened = None

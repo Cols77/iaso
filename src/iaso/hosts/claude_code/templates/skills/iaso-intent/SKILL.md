@@ -21,6 +21,9 @@ keeps the agents.
 Open: `{iaso} intent open --wait` on the owner's words. It drafts the candidates (what will
 be done, what won't, assumptions labelled) and says which check it ran; act on that answer
 as iaso-clarify does (ready, ask, a choice question, couldn't check, waiting).
+In Codex the loop opens only from this thread's request as Codex's own hook recorded it. When
+`intent open` says none is recorded, tell the owner what it printed and stop: never record the
+message yourself (`{iaso} turn start`) to open the loop.
 
 The owner's band shows the loop's step and the current task: as you go, run
 `{iaso} intent progress --task <words> --done N --total M` in the owner's words
