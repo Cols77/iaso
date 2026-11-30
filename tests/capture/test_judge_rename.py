@@ -23,7 +23,8 @@ def test_ex1_the_source_and_a_new_repositorys_settings_name_neither(repo: Path) 
             for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
             if OLD.search(line)]
     assert not hits, hits[:10]
-    assert not [p for p in SRC.rglob("*") if OLD.search(p.name)]
+    assert not [p for p in SRC.rglob("*")
+                if "__pycache__" not in p.parts and OLD.search(p.name)]  # stale bytecode stays
     assert run(repo, "judge", "status") in (0, 1, 2)
     from iaso.api import open_core
 
