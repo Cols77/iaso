@@ -97,8 +97,12 @@ proofs and gives one verdict) and do what its line says.
 Verified: tell the owner the verdict and where the evidence is in your
 final message, ask nothing. Not verified: fix what it names and run it again, asking
 nothing; still not verified after that retry: tell the owner in one plain line what was not
-shown, and leave the loop open. Could not check: show that proof yourself and ask with
-`iaso proof SR-### --ask`. The owner says they do not accept a verdict: `iaso proof
+shown, and leave the loop open. Could not check, and every proof checked by hand (no
+evaluator picked): give the owner a guided check, one script in the repository that makes
+what it needs and runs with one command in another terminal (the evaluator's when it left
+one, else you write it), record it with `iaso proof SR-### --guided SCRIPT --expect TEXT
+--failure TEXT`, then ask with `iaso proof SR-### --ask`: only their yes releases it.
+Never for a proof the evaluator said not verified. The owner says they do not accept a verdict: `iaso proof
 SR-### --overrule`. Never record a verdict by hand. A post-merge proof with the evaluator
 picked is checked the same way the turn after the landing.
 

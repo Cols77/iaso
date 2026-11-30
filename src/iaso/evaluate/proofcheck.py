@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -47,7 +48,16 @@ with each tool's own option (git -C, iaso's --root, a path given to pytest).
 Be strict: verified only when you saw what the proof states. End by writing verdict.json in \
 your working folder: {"verdict": "verified" | "not verified" | "could not check", \
 "checked": "<what your case checked, in one or two sentences>", \
-"summary": "<what you saw, or what was not shown, or why you could not check>"}.
+"summary": "<what you saw, or what was not shown, or why you could not check>"}. When you \
+could not check only because of your own sandbox (a command your shell refuses, claude or the \
+scripted owner not logged in, no judge key, no network, out of time) and you found no failure \
+in the tree, add "limit": true; never for a proof that only the owner's own screen shows, never \
+for a case that did not reach its "given" by your own design, and never beside another verdict.
+When you could not check, also write check.sh in your working folder and add "expect" and \
+"failure" to verdict.json (one plain line each: what the owner sees when it works, and what \
+would mean it failed). The owner runs check.sh alone with one command, from the repository: it \
+makes everything it needs in a fresh temporary folder, finds the repository with \
+git rev-parse --show-toplevel, needs nothing from your working folder and prints what to look at.
 """
 
 
@@ -58,6 +68,10 @@ class Verdict:
     summary: str
     report: Path   # SR-397: the small report kept as evidence; the run folder is not kept
     checked: str = ""
+    limit: bool = False   # DEC-620: could not check, from the evaluator's own sandbox limit
+    check: str = ""       # SR-472: the guided check's script, in the repository once kept
+    expect: str = ""
+    failure: str = ""
 
 
 def subject(record: Any) -> str:
@@ -116,17 +130,31 @@ def live(root: Path, binary: str, env: dict[str, str]) -> str:
             "(`iaso evaluate case`) drives live sessions and the judge with them.\n")
 
 
-def _read_verdict(workspace: Path) -> tuple[str, str, str]:
-    """The verdict, what the evaluator saw, and what its case checked."""
+def _read_verdict(workspace: Path) -> tuple[str, str, str, bool]:
+    """The verdict, what the evaluator saw, what its case checked, and whether it could not
+    check from its own sandbox limit (DEC-620)."""
     try:
         data = json.loads((workspace / "verdict.json").read_text(encoding="utf-8"))
         verdict, summary = data["verdict"], str(data["summary"]).strip()
         checked = str(data.get("checked") or "").strip()
+        limit = data.get("limit") is True
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return "could not check", "the evaluator wrote no valid verdict.json", ""
+        return "could not check", "the evaluator wrote no valid verdict.json", "", False
     if verdict not in VERDICTS or not summary:
-        return "could not check", "the evaluator wrote no valid verdict.json", ""
-    return verdict, summary, checked
+        return "could not check", "the evaluator wrote no valid verdict.json", "", False
+    return verdict, summary, checked, limit and verdict == "could not check"
+
+
+def _read_check(workspace: Path) -> tuple[str, str, str]:
+    """SR-472: the text of the evaluator's check.sh and what it says working and failure look
+    like; empty unless all three are there."""
+    try:
+        data = json.loads((workspace / "verdict.json").read_text(encoding="utf-8"))
+        script = (workspace / "check.sh").read_text(encoding="utf-8")
+        expect, failure = str(data["expect"]).strip(), str(data["failure"]).strip()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return "", "", ""
+    return (script, expect, failure) if script.strip() and expect and failure else ("", "", "")
 
 
 def evaluate(root: Path, name: str, subject: str, *, model: str = "sonnet", minutes: int = 30,
@@ -153,12 +181,15 @@ def evaluate(root: Path, name: str, subject: str, *, model: str = "sonnet", minu
                      session_id=None, system=system, timeout_s=minutes * 60, env=env,
                      max_turns=None, extra=["--add-dir", str(root)],
                      tools=["Read", "Glob", "Grep", "Write", "Edit"])
-        verdict, summary, checked = _read_verdict(workspace)
-        if got.get("error"):
+        verdict, summary, checked, limit = _read_verdict(workspace)
+        if got.get("error"):   # the session itself, not the tree: the evaluator's own limit
+            limit = verdict != "not verified"   # a failure it found still goes to the owner
             verdict, summary = "could not check", f"the evaluator's session failed: {got['error']}"
         elif _fingerprint(root) != before:
-            verdict, summary = "could not check", TREE_NOT_HELD
-        return Verdict(name, verdict, summary, Path(), checked)
+            verdict, summary, limit = "could not check", TREE_NOT_HELD, False
+        check, expect, failure = _read_check(workspace) if verdict == "could not check" \
+            else ("", "", "")
+        return Verdict(name, verdict, summary, Path(), checked, limit, check, expect, failure)
     finally:
         from iaso.understand.recover import forget_sessions_under
 
@@ -178,7 +209,20 @@ def _report(folder: Path, stamp: str, v: Verdict) -> Verdict:
     path.write_text(f"# {v.name}: the evaluator's verdict\n\nVerdict: {v.verdict}\n\n"
                     f"Checked: {v.checked or 'not stated'}\n\nSaw: {v.summary}\n",
                     encoding="utf-8")
-    return Verdict(v.name, v.verdict, v.summary, path, v.checked)
+    check = ""
+    if v.check:     # v.check holds the script's text until it is kept here
+        script = path.with_name(path.stem + "-check.sh")
+        script.write_text(v.check, encoding="utf-8")
+        check = str(script)
+    return Verdict(v.name, v.verdict, v.summary, path, v.checked, v.limit, check, v.expect,
+                   v.failure)
+
+
+def _relative(root: Any, path: str) -> str:
+    """``path`` from the repository's root, as the owner runs it; unchanged outside it."""
+    if path and Path(path).resolve().is_relative_to(Path(root).resolve()):
+        return Path(path).resolve().relative_to(Path(root).resolve()).as_posix()
+    return path
 
 
 def _intent_of(index: Any, record: Any) -> str:
@@ -247,21 +291,36 @@ def evaluate_proofs(core: Any, ids: list[str], *, run: Any = evaluate,
 
     for v in verdicts:   # a new name each time, so nothing of another session's is in it
         log.note_write(core.root, v.report, new=True)
+        if v.check:
+            log.note_write(core.root, Path(v.check), new=True)
     given = {r.id: r.hash for r in records}
     from iaso.api import open_core
 
     core = open_core(core.root)   # the records as they are now, not as read before the runs
     rows = []
     for v in verdicts:
+        limited = []
         for record in groups[v.name]:
             verdict, summary = v.verdict, v.summary
-            if verdict != "could not check" and core.index()[record.id].hash != given[record.id]:
-                # SR-397 EX-6: a verdict counts only for the words the evaluator was given
+            # SR-397 EX-6: a verdict counts only for the words the evaluator was given
+            same = core.index()[record.id].hash == given[record.id]
+            if verdict != "could not check" and not same:
                 verdict, summary = "could not check", \
                     "the requirement was reworded while the evaluator ran"
+            limit = verdict == "could not check" and bool(getattr(v, "limit", False)) and same
             got = proof.record_verdict(core, record.id, verdict, summary, str(v.report))
+            if limit:
+                limited.append(record.id)
             rows.append({"id": record.id, "verdict": verdict, "summary": summary,
-                         "report": str(v.report), "retry_left": got.get("retry_left", False)})
+                         "report": str(v.report), "retry_left": got.get("retry_left", False),
+                         "limit": limit, "check": _relative(core.root, getattr(v, "check", "")),
+                         "expect": getattr(v, "expect", ""),
+                         "failure": getattr(v, "failure", "")})
+        if limited:   # DEC-620: the limit is filed as a defect, once per evaluator run
+            from iaso import debug
+
+            debug.flag(core.root, "The proof evaluator could not check "
+                       f"{', '.join(limited)} from its own sandbox limit: {v.summary}")
     return rows
 
 
@@ -280,10 +339,16 @@ def lines(rows: list[dict[str, Any]]) -> list[str]:
             out.append(f"iaso: {i} still not verified after the retry: tell the owner in one "
                        f"plain line what was not shown ({why}); the loop stays open and "
                        "nothing is merged")
-        else:
-            out.append(f"iaso: {i} could not be checked: {why}; show it yourself, record it "
-                       f"(iaso proof {i} --evidence ... --summary ... --passed) and ask the "
-                       f"owner (iaso proof {i} --ask)")
+        else:   # SR-472: the owner checks it by hand
+            filed = "; the evaluator's own sandbox limit is filed as a defect" \
+                if r.get("limit") else ""
+            run_it = (f"offer the guided check it wrote: iaso proof {i} --guided "
+                      f"{shlex.quote(r['check'])} --expect {shlex.quote(r['expect'])} "
+                      f"--failure {shlex.quote(r['failure'])}") if r.get("check") else (
+                f"it left no script: write one in the repository that checks it with one "
+                f"command, then iaso proof {i} --guided SCRIPT --expect ... --failure ...")
+            out.append(f"iaso: {i} could not be checked: {why}{filed}. The merge waits; "
+                       f"{run_it}, then iaso proof {i} --ask and ask the owner")
     return out
 
 
