@@ -387,5 +387,13 @@ def run(command: str, argv: list[str]) -> int:
     core = open_core(resolve_root(args.root))
     stream = sys.stderr
     outcome = wait(core, args.session, timeout=args.timeout, stream=stream)
+    from iaso.stale import SESSION_ENV, current_session
+    from iaso.understand import cmd_intent
+
+    session = args.session or (current_session(core.root)
+                               if any(os.environ.get(n) for n in SESSION_ENV) else None)
+    logged = latest_prompt(core, session) or {}
+    outcome = cmd_intent.ready_in_loop(
+        Path(core.root), str(logged.get("session") or session or "default"), outcome)
     emit(outcome.as_json() if args.as_json else outcome.lines, args.as_json)
     return 0

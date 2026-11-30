@@ -1212,13 +1212,19 @@ _IN_PROGRESS = ("index.lock", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "
 
 
 def _on_default(root: Path) -> bool:
-    """True in a repository's main checkout with the default branch checked out."""
+    """True in a repository's main checkout with the default branch checked out, or being
+    rebased (HEAD is detached then; the commit waits for the rebase to end)."""
     try:    # a worktree's ``.git`` is a file: reading a HEAD inside it fails
         head = (root / ".git" / "HEAD").read_text(encoding="utf-8").strip()
     except OSError:
         return False
     from iaso.boundary.premerge import default_branch_of
 
+    if not head.startswith("ref: "):
+        for name in ("rebase-merge", "rebase-apply"):
+            with contextlib.suppress(OSError):
+                head = "ref: " + (root / ".git" / name / "head-name").read_text(
+                    encoding="utf-8").strip()
     return head == f"ref: refs/heads/{default_branch_of(root)}"
 
 
@@ -1247,6 +1253,37 @@ def _status(root: Path, paths: Sequence[str]) -> dict[str, bool]:
     return changed | dict.fromkeys(names("ls-files", "-o", "--exclude-standard"), True)
 
 
+def _pending_dir(root: Path) -> Path:
+    return state_dir(root) / "session" / "records-pending"
+
+
+def _file_digest(root: Path, rel: str) -> str:
+    try:
+        return sha256_bytes((root / rel).read_bytes())
+    except OSError:
+        return ""   # a removed file
+
+
+def _pending(root: Path) -> tuple[list[Path], set[str]]:
+    """The notes of skipped commits, and the files they name that still hold what iaso left:
+    one changed since is its writer's to commit. One note a skip, so no lock is needed."""
+    notes = sorted(_pending_dir(root).glob("*.json"))
+    own = set()
+    for note in notes:
+        try:
+            held = json.loads(note.read_text(encoding="utf-8"))
+            own |= {rel for rel, digest in held.items() if _file_digest(root, rel) == digest}
+        except (OSError, ValueError, AttributeError):
+            continue    # taken by another process, or unreadable
+    return notes, own
+
+
+def _keep_pending(root: Path, paths: Iterable[str]) -> None:
+    note = _pending_dir(root) / f"{os.getpid()}-{time.time_ns()}.json"
+    note.parent.mkdir(parents=True, exist_ok=True)
+    _write_json_atomic(note, {rel: _file_digest(root, rel) for rel in paths})
+
+
 def note_write(root: Path | str, path: Path | str, *, new: bool = False) -> None:
     """Call before writing a record file: ``commit_written`` takes it only when it held no
     uncommitted change before this process's first write to it (SR-329). ``new``: called after
@@ -1258,19 +1295,34 @@ def note_write(root: Path | str, path: Path | str, *, new: bool = False) -> None
     held = _RECORDS.setdefault(key, {})
     if rel not in held:
         try:
-            held[rel] = new or not _status(Path(key), [rel])
+            held[rel] = (new or rel in _pending(Path(key))[1]
+                         or not _status(Path(key), [rel]))
         except Exception:  # noqa: BLE001 - unknown is not clean; the write itself goes on
             held[rel] = False
 
 
-def commit_written() -> list[str]:
+def _waiting(root: Path) -> bool:
+    """True when a note of a skipped commit is there; an unreadable folder holds none."""
+    with contextlib.suppress(OSError):
+        return any(_pending_dir(root).glob("*.json"))
+    return False
+
+
+def _keys(root: Path | str | None) -> list[str]:
+    """The checkouts with something to commit: what this process wrote in, and ``root`` when a
+    skipped commit waits there."""
+    waiting = {os.path.realpath(root)} if root and _waiting(Path(root)) else set()
+    return sorted({*_WRITTEN, *_RECORDS, *waiting})
+
+
+def commit_written(root: Path | str | None = None) -> list[str]:
     """End of one unit of work (a command, a hook, a worker job): in a main checkout on the
     default branch, one commit of exactly the record files and shared log entries this process
     wrote and git does not ignore (DEC-634). Never another session's file, never other staged
-    work, never a local kind. Never raises: returns one line for each checkout where something
-    stays uncommitted."""
+    work, never a local kind. A commit skipped earlier in ``root`` is made now. Never raises:
+    returns one line for each checkout where something stays uncommitted."""
     lines = []
-    for key in sorted({*_WRITTEN, *_RECORDS}):
+    for key in _keys(root):
         try:
             line = _commit_in(Path(key))
         except Exception as exc:  # noqa: BLE001 - a commit never fails the unit of work
@@ -1280,20 +1332,28 @@ def commit_written() -> list[str]:
     return lines
 
 
-def commit_later() -> None:
+def commit_later(root: Path | str | None = None) -> None:
     """A hook's end: its commit is not work the reader waits for, so a background process makes
     it (SR-375, SR-310). Under pytest it runs here, unless IASO_FAKE_DISPATCH."""
     if os.environ.get("PYTEST_CURRENT_TEST") and not os.environ.get("IASO_FAKE_DISPATCH"):
         with live_only():
-            for line in commit_written():
+            for line in commit_written(root):
                 print(line, file=sys.stderr)
         return
-    for key in sorted({*_WRITTEN, *_RECORDS}):
+    for key in _keys(root):
         try:
             records = _RECORDS.get(key, {})
-            if not (records or written_here(key)) or not _on_default(Path(key)):
+            if not (records or written_here(key) or _waiting(Path(key))) \
+                    or not _on_default(Path(key)):
                 continue    # only local files: no process
-            import subprocess   # here: the post-edit fast path imports none (SR-011)
+            if any((Path(key) / ".git" / n).exists() for n in _IN_PROGRESS if n != "index.lock"):
+                line = _commit_in(Path(key))   # a held merge or rebase: only noted, no process
+                if line:
+                    from iaso.hosts.claude_code.hookio import log_error
+
+                    log_error(Path(key), "records-commit", line)
+                continue
+            import subprocess  # here: the post-edit fast path imports none (SR-011)
 
             from iaso.background import popen_options
 
@@ -1317,28 +1377,45 @@ def commit_job() -> None:
         time.sleep(0.25)
     from iaso.hosts.claude_code.hookio import log_error
 
-    for line in commit_written():
+    for line in commit_written(key):
         log_error(Path(key), "records-commit", line)
 
 
 def _commit_in(root: Path) -> str:
     records = _RECORDS.get(str(root), {})
     entries = written_here(root)
-    if not (records or entries) or not _on_default(root):
+    if not (records or entries or _waiting(root)) or not _on_default(root):
         return ""
-    own = committable(root, [*(p for p, clean in records.items() if clean), *entries])
+    held = [name for name in _IN_PROGRESS if (root / ".git" / name).exists()]
+    if held:    # no git run and no note read: only what this process wrote is noted
+        own = sorted({*(p for p, clean in records.items() if clean), *entries})
+        if own:
+            _keep_pending(root, own)
+        records.clear()
+        return (f"iaso: {len(own)} file(s) iaso wrote stay uncommitted: {held[0]} shows a "
+                "git command in progress") if own else ""
+    notes, waiting = _pending(root)
+    own = committable(root, sorted({*(p for p, clean in records.items() if clean), *entries,
+                                    *waiting}))
     changed = _status(root, own) if own else {}
     others = [p for p, clean in records.items() if not clean]
     kept = (f"iaso: left uncommitted, changed before iaso wrote: {', '.join(others)}"
             if others and _status(root, others) else "")
     for path in others:
         del records[path]
+
+    def settle(skipped: Iterable[str] = ()) -> None:
+        """Replace the notes read by one of what is skipped now (SR-329)."""
+        if skipped:
+            _keep_pending(root, skipped)
+        for note in notes:
+            note.unlink(missing_ok=True)
+        for path in changed:
+            records.pop(path, None)
+
     if not changed:
+        settle()
         return kept
-    held = [name for name in _IN_PROGRESS if (root / ".git" / name).exists()]
-    if held:
-        return (f"iaso: {len(changed)} file(s) iaso wrote stay uncommitted: {held[0]} shows a "
-                "git command in progress")
     new = [p for p, untracked in changed.items() if untracked]
     try:
         if new:
@@ -1346,11 +1423,18 @@ def _commit_in(root: Path) -> str:
         _run_git(root, "commit", "-q", "--no-verify", "-m", f"{RECORDS_SUBJECT}\n\nSR: SR-329",
                  paths=sorted(changed))
     except Exception:
-        if new:
-            _run_git(root, "reset", "-q", paths=new)
+        still: Iterable[str] = changed
+        with contextlib.suppress(Exception):   # the commit's own error is the one to report
+            if new:
+                _run_git(root, "reset", "-q", paths=new)
+        with contextlib.suppress(Exception):
+            still = _status(root, sorted(changed))   # another process may have committed
+        with contextlib.suppress(Exception):
+            settle(still)
+        if not still:
+            return kept
         raise
-    for path in changed:
-        records.pop(path, None)
+    settle()
     from iaso.awareness import inflight
 
     try:

@@ -20,6 +20,7 @@ from iaso.api import open_core
 from iaso.boundary import merge_report
 from iaso.capture import proof
 from iaso.capture.records import CaptureError
+from iaso.contracts import Target
 
 pytestmark = pytest.mark.sr("SR-260")
 
@@ -154,3 +155,51 @@ def test_a_finished_case_copy_is_removed_once_its_branch_keeps_it(
     listed = subprocess.run(["git", "worktree", "list"], cwd=repo, capture_output=True,
                             text=True).stdout
     assert str(trees[0]) not in listed
+
+
+def _decide(repo: Path) -> None:
+    write(repo, ".iaso/decisions/DEC-001.md", "---\nid: DEC-001\ntitle: Sum?\nquestion: Sum?\n"
+          "chosen: Say sum\nalternatives:\n- Say total\n---\n")
+    open_core(repo).add_link("DEC-001", "decides", Target(record="SR-001"))
+
+
+@pytest.mark.parametrize("decided, verdict, owed", [
+    (True, (True, 0.97), []),
+    (True, (True, 0.5), ["SR-001"]),        # unsure
+    (True, (False, 0.97), ["SR-001"]),
+    (True, (None, 0.0), ["SR-001"]),        # no usable answer
+    (True, None, ["SR-001"]),               # the judge crashes
+    (False, (True, 0.99), []),              # no decision: the judge is still asked
+    (False, (False, 0.99), ["SR-001"]),
+])
+def test_only_a_reword_surely_changing_no_behaviour_owes_no_proof(
+        repo: Path, monkeypatch: pytest.MonkeyPatch, decided: bool,
+        verdict: tuple[bool | None, float] | None, owed: list[str]) -> None:
+    """DEC-628: only a change of behaviour owes an evaluator run; any doubt owes it. The judge
+    is asked its own question, with the deciding decisions, not the repin one."""
+    from iaso.understand import repin
+
+    asked: list[tuple[str, str]] = []
+
+    class Dispatcher:
+        def run(self, job, *, system, user, schema, on_step):
+            asked.append((system, user))
+            if verdict is None:
+                raise RuntimeError("boom")
+            if verdict[0] is None:
+                return {}
+            return {"verdict": "unchanged" if verdict[0] else "changed",
+                    "reason": "stub", "confidence": verdict[1]}
+
+    monkeypatch.setattr(repin, "open_judge", lambda core: repin.ModelMeaningJudge(Dispatcher()))
+    _feat(repo)
+    if decided:
+        _decide(repo)
+    reword(repo)
+    repin_all(repo)
+    commit(repo, "reword SR-001\n\nSR: SR-001")
+    asked.clear()
+    assert _owed(repo) == owed
+    mine = [(s, u) for s, u in asked if "decisions" in u and "beyond" in s]
+    assert mine and "Adding behaviour" in mine[0][0]
+    assert ("DEC-001: Sum? Chosen: Say sum" in mine[0][1]) is decided
