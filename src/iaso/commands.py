@@ -274,7 +274,8 @@ def cmd_repin(command: str, argv: list[str]) -> int:
             from iaso.heavy import heavy
 
             with heavy(core.root, "iaso repin --after-tests"):
-                outcome = repin_after_tests(core, args.selector, dry_run=args.dry_run)
+                outcome = repin_after_tests(core, args.selector, dry_run=args.dry_run,
+                                            own_change=True)   # DEC-668
             changes, refused, would = outcome.changes, outcome.refused, outcome.would
             diagnoses = outcome.diagnoses
         else:

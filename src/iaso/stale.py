@@ -677,7 +677,8 @@ def settle_drift(core: Core, session: str, rows: Sequence[Row],
                 said.append(line)
             continue
         try:
-            step = repin_after_tests(core, record, session=session, auto=True, budget_s=left)
+            step = repin_after_tests(core, record, session=session, auto=True, budget_s=left,
+                                     own_change=True)
         except Exception:  # noqa: BLE001 - an advisory lane never fails the stop
             continue
         cause = step.unreachable

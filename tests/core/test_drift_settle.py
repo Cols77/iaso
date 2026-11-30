@@ -138,6 +138,19 @@ def _contradiction(monkeypatch, other: str) -> None:
         other=other))
 
 
+@pytest.mark.sr("SR-198")
+def test_the_turns_own_change_is_diagnosed_as_its_own(project: Path, monkeypatch) -> None:
+    """DEC-680: the end-of-turn check tells the diagnosis the change is this session's, so a
+    requirement it outdated is reworded rather than asked about."""
+    (project / "src" / "calc.py").write_text(REFACTORED, "utf-8")
+    _models(monkeypatch, False)
+    seen: list[dict] = []
+    monkeypatch.setattr(repin, "open_diagnoser", lambda core: SimpleNamespace(
+        diagnose=lambda **kw: (seen.append(kw), (None, "no diagnosis"))[1]))
+    _settle(project)
+    assert [kw["own_change"] for kw in seen] == [True]
+
+
 def test_ex3_two_confirmed_records_that_contradict_raise_one_card_which_wins(
         project: Path, write_record, monkeypatch) -> None:
     write_record(project, SR2)
