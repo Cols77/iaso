@@ -120,3 +120,24 @@ def test_the_conflicts_command_settles_a_same_meaning_clash_and_asks_nothing(
     assert _conflicts(["--root", str(repo)]) == 0
     assert owner_text.NO_CONFLICTS in capsys.readouterr().out
     assert parse((repo / SR).read_text(encoding="utf-8"))[0]["statement"] == MAIN_WORDS
+
+
+def test_settling_inside_a_real_merge_stages_the_record_with_its_note(
+        repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+
+    from conftest import git
+
+    _judge(monkeypatch, FakeDispatcher(script=_same))
+    git(repo, "checkout", "-q", "-b", "work")
+    (repo / "notes.txt").write_text("work\n", encoding="utf-8")
+    git(repo, "add", "notes.txt")
+    git(repo, "commit", "-q", "-m", "work")
+    git(repo, "checkout", "-q", "main")
+    git(repo, "merge", "-q", "--no-ff", "--no-commit", "work")
+    _statement_conflict(repo)
+    assert conflicts.conflict_rows(open_core(repo), hook=False, settle=True) == []
+    staged = subprocess.run(["git", "show", f":{SR}"], cwd=repo, capture_output=True,
+                            text=True, check=True).stdout
+    assert staged == (repo / SR).read_text(encoding="utf-8")
+    assert f"Other wording of What it says (feat-x): {BRANCH_WORDS}" in staged

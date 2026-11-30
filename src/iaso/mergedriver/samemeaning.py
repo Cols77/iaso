@@ -63,6 +63,7 @@ def settle(core: Any, conflict: IntentConflict) -> bool:
     cf.apply_choice(core, conflict, keep, by="iaso-same-meaning")
     record, data, body = cf._read_record(core, conflict)
     cf._write(core, record, data, (body.rstrip("\n") + "\n\n" if body.strip() else "") + note + "\n")
+    cf.stage_choice(core, record.path)   # apply_choice staged it before the note: stage again
     return True
 
 
