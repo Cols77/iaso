@@ -33,18 +33,19 @@ def login_args(env: dict[str, str]) -> list[str]:
     """report-31313dfd: claude leaves its login variable out of the shell it gives its agent,
     so a claude started from that shell (an evaluator's case run, the judge inside it) is "Not
     logged in" where that variable was the only login. When ``env`` has none and the user's env
-    file (``jev.json``'s ``env_file``) holds one, the child reads it there through an
-    apiKeyHelper: never copied, printed or written. Else nothing: claude's own login stands."""
+    file (``jev.json``'s ``env_file``) holds a CLAUDE_CODE_OAUTH_TOKEN, the child reads it there
+    through an apiKeyHelper: never copied, printed or written. Else nothing: claude's own
+    login stands."""
     import json
     import shlex
     import sys
 
     from iaso.judgment.jev import _env_file_key
 
-    if any(env.get(n) for n in LOGIN_VARS):
-        return []
-    name = next((n for n in LOGIN_VARS if _env_file_key(None, n)), None)
-    if name is None:
+    name = "CLAUDE_CODE_OAUTH_TOKEN"
+    # only that token: an API key kept in the file for another tool would outrank a stored
+    # subscription login and switch the child's account
+    if any(env.get(n) for n in LOGIN_VARS) or not _env_file_key(None, name):
         return []
     package = str(Path(__file__).resolve().parents[3])   # the folder holding iaso
     code = (f"import sys; sys.path.insert(0, {package!r}); from iaso.judgment.jev import "

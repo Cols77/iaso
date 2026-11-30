@@ -41,8 +41,8 @@ def test_a_child_without_its_login_variable_reads_it_from_the_env_file(
     assert out.stdout == TOKEN
 
 
-@pytest.mark.parametrize("text", [None, "OTHER_KEY=x\n"])
-def test_no_env_file_login_leaves_claude_s_own_login(
+@pytest.mark.parametrize("text", [None, "OTHER_KEY=x\n", "ANTHROPIC_API_KEY=sk-ant-api\n"])
+def test_no_oauth_token_in_the_env_file_leaves_claude_s_own_login(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str | None) -> None:
     _env_file(tmp_path, monkeypatch, text)
     assert login_args({}) == []
@@ -52,3 +52,55 @@ def test_a_login_variable_already_present_is_left_as_it_is(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _env_file(tmp_path, monkeypatch, f"CLAUDE_CODE_OAUTH_TOKEN={TOKEN}\n")
     assert login_args({"ANTHROPIC_API_KEY": "sk-ant-api"}) == []
+
+
+def test_the_helper_works_from_folders_with_spaces(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+
+    home = tmp_path / "a home"
+    home.mkdir()
+    _env_file(home, monkeypatch, f"CLAUDE_CODE_OAUTH_TOKEN={TOKEN}\n")
+    python = tmp_path / "a python" / "python"
+    python.parent.mkdir()
+    python.symlink_to(sys.executable)
+    monkeypatch.setattr(sys, "executable", str(python))
+    helper = json.loads(login_args({})[1])["apiKeyHelper"]
+    out = subprocess.run(helper, shell=True, capture_output=True, text=True, check=True,
+                         env={**os.environ, "HOME": str(home)})
+    assert out.stdout == TOKEN
+
+
+def _ran(monkeypatch: pytest.MonkeyPatch, module: object, stdout: str) -> list[list[str]]:
+    seen: list[list[str]] = []
+
+    def run(argv, **kw):
+        seen.append(list(argv))
+        return subprocess.CompletedProcess(argv, 0, stdout, "")
+
+    monkeypatch.setattr(module.subprocess, "run", run)
+    return seen
+
+
+def test_the_evaluator_and_the_judge_launches_carry_the_helper(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from iaso.contracts import Job
+    from iaso.evaluate import run as runmod
+    from iaso.understand.dispatch import claude_code
+
+    _env_file(tmp_path, monkeypatch, f"CLAUDE_CODE_OAUTH_TOKEN={TOKEN}\n")
+    monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    seen = _ran(monkeypatch, runmod, json.dumps({"result": "ok"}))
+    runmod._claude_call("claude", tmp_path, "hi", model="haiku", session_id=None, system="",
+                        timeout_s=10, env=None, max_turns=None, extra=[], tools=[])
+    assert "--settings" in seen[0] and "apiKeyHelper" in seen[0][seen[0].index("--settings") + 1]
+    seen = _ran(monkeypatch, claude_code, json.dumps({"structured_output": {}, "result": ""}))
+    dispatcher = claude_code.ClaudeCodeDispatcher(env={"PATH": os.environ["PATH"]})
+    monkeypatch.setattr(dispatcher, "_binary", lambda: "claude")
+    try:
+        dispatcher.run(Job(id="j", kind="read", schema="read", inputs={}), system="s", user="u",
+                       schema={"type": "object"}, on_step=lambda step: None)
+    except Exception:  # noqa: BLE001 - the answer is not ours to check; the launch is
+        pass
+    assert "--settings" in seen[0]
