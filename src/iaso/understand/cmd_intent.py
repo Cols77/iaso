@@ -250,8 +250,9 @@ def cmd_open(core: Any, args: argparse.Namespace) -> int:
     root = Path(core.root)
     session = _session(args, root)
     thread = os.environ.get("CODEX_THREAD_ID", "").strip()
-    # Claude Code started from a Codex shell inherits CODEX_THREAD_ID; nothing else lifts the
-    # guard, so no --session or IASO_SESSION_ID points a Codex agent at another request
+    # Claude Code started from a Codex shell inherits CODEX_THREAD_ID, so a Claude session id
+    # lifts the guard (a Codex agent setting one itself: accepted); --session and
+    # IASO_SESSION_ID do not, so neither points it at another request
     claude = any(os.environ.get(n) for n in ("CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID"))
     if thread and not claude:   # DEC-667: only what Codex's own hook recorded for this thread
         session = _safe_session(thread)
