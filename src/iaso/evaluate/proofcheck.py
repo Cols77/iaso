@@ -57,7 +57,9 @@ When you could not check, also write check.sh in your working folder and add "ex
 "failure" to verdict.json (one plain line each: what the owner sees when it works, and what \
 would mean it failed). The owner runs check.sh alone with one command, from the repository: it \
 makes everything it needs in a fresh temporary folder, finds the repository with \
-git rev-parse --show-toplevel, needs nothing from your working folder and prints what to look at.
+git rev-parse --show-toplevel, runs the tool built from that checkout and never an installed \
+copy (the commands your system prompt gives), asks no model and needs no login unless the \
+proof is about one, needs nothing from your working folder and prints what to look at.
 """
 
 
