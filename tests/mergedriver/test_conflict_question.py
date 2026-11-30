@@ -112,3 +112,52 @@ def test_an_answer_that_applied_nothing_still_closes_the_question(held, hook_inp
     _answer(root, hook_input, asked, "Both")      # no combined version is proposed
     assert conflicts.pending(feat, "worktree-session") == []
     assert len(open_conflicts(open_core(feat))) == 1
+
+
+def _said(root: Path, hook_input, question: str, options: list, answer: str) -> str:
+    payload = hook_input("PostToolUse", tool_name="AskUserQuestion",
+                         tool_input={"questions": [{"question": question, "options": options}]},
+                         tool_response={"answers": {question: answer}})
+    out = io.StringIO()
+    assert question_answer.main(stdin=io.StringIO(payload), stdout=out, root=root) == 0
+    return out.getvalue()
+
+
+def test_an_unapplied_answer_says_so(held, hook_input) -> None:
+    root, _, asked = held
+    said = _said(root, hook_input, "IC-001: which holds?",
+                 asked["questions"][0]["options"], "Both")
+    assert "your answer on IC-001 was not applied" in said
+
+
+def test_a_leftover_pending_entry_applies_nothing(held, hook_input) -> None:
+    """The conflict's question changed since that entry was filed (a proposal was added)."""
+    root, feat, asked = held
+    core = open_core(feat)
+    conflicts.propose(core, "IC-001",
+                      dict.fromkeys(conflicts.find(core, "IC-001").fields, "x"),
+                      take="combined", why="both hold")
+    _said(root, hook_input, "IC-001: which holds?", asked["questions"][0]["options"], "Both")
+    assert len(open_conflicts(open_core(feat))) == 1
+
+
+def test_a_title_alone_names_no_other_checkouts_conflict(held, hook_input) -> None:
+    root, feat, asked = held
+    title = conflicts.find(open_core(feat), "IC-001").title
+    _said(root, hook_input, f"{title}: which holds?", asked["questions"][0]["options"],
+          "Keep main's version")
+    assert len(open_conflicts(open_core(feat))) == 1
+
+
+def test_an_error_in_the_other_checkout_loses_no_answer(
+        held, hook_input, monkeypatch: pytest.MonkeyPatch) -> None:
+    root, _, asked = held
+
+    def broken(*args, **kw):
+        raise OSError("disk gone")
+
+    monkeypatch.setattr(conflicts, "apply_choice", broken)
+    said = _said(root, hook_input, "IC-001: which holds?", asked["questions"][0]["options"],
+                 "Keep main's version")
+    assert "disk gone" in said
+    assert events(root, "question-answer")

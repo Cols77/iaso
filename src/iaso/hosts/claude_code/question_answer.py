@@ -256,9 +256,9 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     live = [e for e in entries if not e.get("non_answer")]
     matched = _step(ctx, skipped, "match", lambda: _match(core, ctx, live), [])
     _step(ctx, skipped, "conflicts",
-          lambda: _apply_conflicts(core, ctx.session_id, live, key_of))
+          lambda: _apply_conflicts(core, ctx.session_id, live, key_of, lines))
     _step(ctx, skipped, "named conflicts",
-          lambda: _apply_named_conflicts(core, ctx.session_id, live))
+          lambda: _apply_named_conflicts(core, ctx.session_id, live, lines))
     elsewhere = _step(ctx, skipped, "proofs",
                       lambda: _tag_proofs(core, ctx.session_id, live, key_of), [])
     _step(ctx, skipped, "waivers", lambda: _tag_waivers(core, ctx.session_id, live, key_of))
@@ -425,64 +425,84 @@ def _carried(core: Any, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return list(out.values())
 
 
-def _apply_named_conflicts(core, session: str, entries: list[dict]) -> None:
+NOT_APPLIED = ("iaso: your answer on {ic} was not applied ({why}): the conflict stays open; "
+               "its question is closed, ask it again with iaso conflict ask {ic}")
+
+
+def _apply_named_conflicts(core, session: str, entries: list[dict], lines: list[str]) -> None:
     """A merge conflict the agent put to the owner with the question tool (the card tells it
-    to): a question naming the conflict (its IC handle or its title) whose answer is one side
-    (ours, theirs, combined) is applied as the owner's own choice, like the terminal's.
-    report-d719918c: the conflict is looked for in this checkout and in every checkout where
-    ``iaso conflict ask`` filed it as pending (a landing session in main asks a worktree's
-    conflict in its own, shorter words), and is applied where it is; its pending question
-    then leaves the files of that checkout."""
+    to): a question naming the conflict whose answer is one side (ours, theirs, combined) is
+    applied as the owner's own choice, like the terminal's. report-d719918c: the conflict is
+    looked for in every checkout where ``iaso conflict ask`` filed its question as pending,
+    as that question reads now (a leftover or hand-written entry matches nothing), and is
+    applied where it is; another checkout's is named by its IC handle only. An answer that
+    applies nothing closes the question too (SR-212), and says so."""
     from iaso.api import open_core
     from iaso.mergedriver import conflicts
     from iaso.understand import files
+    from iaso.understand.judge import question_key
 
-    waiting = [e for e in entries if not (e.get("asked") or e.get("proof") or e.get("conflict")
-                                          or _free_text(e))]
+    waiting = [e for e in entries
+               if not (e.get("asked") or e.get("proof") or e.get("conflict"))]
     if not waiting:
         return
     here = Path(core.root)
-    found: list[tuple[Any, Any]] = []
-    try:
-        found = [(core, c) for c in conflicts.open_conflicts(core)]
-    except Exception:  # noqa: BLE001 - logging the owner's answers comes first
-        pass
     pending = _pending_files(core, session, conflicts.QUESTIONS_FILE)
-    filed: dict[Path, set[str]] = {}
+    filed: dict[Path, set[tuple[str, str]]] = {}
     for root, path in pending:
-        if root != here:
-            filed.setdefault(root, set()).update(
-                str(q.get("ic")) for q in conflicts.pending(root, path.parent.name))
-    for root, ics in filed.items():
+        filed.setdefault(root, set()).update(
+            (str(q.get("ic")), str(q.get("key")))
+            for q in conflicts.pending(root, path.parent.name))
+    found: list[tuple[Any, Any]] = []
+    for root, keys in filed.items():
         try:
-            where = open_core(root)
-            found += [(where, c) for c in conflicts.open_conflicts(where) if c.ic in ics]
+            where = core if root == here else open_core(root)
+            found += [(where, c) for c in conflicts.open_conflicts(where)
+                      if (c.ic, question_key(conflicts.question_of(c)["question"])) in keys]
         except Exception:  # noqa: BLE001 - a broken checkout never loses the owner's answer
             continue
-    for entry in waiting:
-        question = str(entry["question"]).casefold()
-        named = [(w, c) for w, c in found if c.ic.casefold() in question
-                 or (c.title and c.title.casefold() in question)]
-        if len(named) != 1:
-            continue
-        where, conflict = named[0]
-        answer = str(entry["answer"])
-        try:
-            picked = re.sub(r"\s*\(recommended\)\s*$", "", answer, flags=re.IGNORECASE)
-            take = conflicts.normalize_take(conflict, picked.removesuffix(
-                " version").removeprefix("Keep "))
-            done = conflicts.apply_choice(where, conflict, take, by="owner", quote=answer)
-        except conflicts.ConflictError:
-            continue
-        entry["conflict"] = {k: done.get(k) for k in ("ic", "record", "take")}
-        found = [(w, c) for w, c in found if c is not conflict]
+
+    def close(where, ic: str) -> None:
         for root, path in pending:
             if root != Path(where.root):
                 continue
             asked = conflicts.pending(root, path.parent.name)
-            kept = [q for q in asked if q.get("ic") != conflict.ic]
+            kept = [q for q in asked if q.get("ic") != ic]
             if len(kept) != len(asked):
-                files.write_json_atomic(path, kept)
+                try:
+                    files.write_json_atomic(path, kept)
+                except OSError as exc:
+                    lines.append(f"iaso: {ic}'s question could not be closed in {root}: {exc}")
+
+    for entry in waiting:
+        question = str(entry["question"]).casefold()
+        named = [(w, c) for w, c in found
+                 if re.search(rf"\b{re.escape(c.ic.casefold())}\b", question)
+                 or (w is core and c.title and c.title.casefold() in question)]
+        if not named:
+            continue
+        answer, why = str(entry["answer"]), ""
+        where, conflict = named[0]
+        if len(named) > 1:
+            why = "it names more than one open conflict"
+        elif _free_text(entry):
+            why = "it is not one of the choices"
+        else:
+            try:
+                picked = re.sub(r"\s*\(recommended\)\s*$", "", answer, flags=re.IGNORECASE)
+                take = conflicts.normalize_take(conflict, picked.removesuffix(
+                    " version").removeprefix("Keep "))
+                done = conflicts.apply_choice(where, conflict, take, by="owner", quote=answer)
+            except Exception as exc:  # noqa: BLE001 - another checkout's error loses no answer
+                why = " ".join(str(exc).split()).removeprefix("iaso: ")
+        if why:
+            for w, c in named:
+                lines.append(NOT_APPLIED.format(ic=c.ic, why=why))
+                close(w, c.ic)
+        else:
+            entry["conflict"] = {k: done.get(k) for k in ("ic", "record", "take")}
+            close(where, conflict.ic)
+        found = [(w, c) for w, c in found if (w, c) not in named]
 
 
 def _free_text(entry: dict[str, Any]) -> bool:
@@ -597,7 +617,8 @@ def _tag_waivers(core, session: str, entries: list[dict], key_of) -> None:
         files.write_json_atomic(path, asked)
 
 
-def _apply_conflicts(core, session: str, entries: list[dict], key_of) -> None:
+def _apply_conflicts(core, session: str, entries: list[dict], key_of,
+                     lines: list[str]) -> None:
     """report-cee7804c: an answer to a pending conflict question (``iaso conflict ask``, filed
     in the checkout that holds the conflict) is applied in that checkout, and the question
     leaves its file; the entry carries ``conflict: {ic, record, take}`` when it applied."""
@@ -625,7 +646,13 @@ def _apply_conflicts(core, session: str, entries: list[dict], key_of) -> None:
                 done = None
             if done is not None:
                 entry["conflict"] = {k: done.get(k) for k in ("ic", "record", "take")}
-        files.write_json_atomic(path, asked)
+            else:
+                lines.append(NOT_APPLIED.format(ic=found.get("ic"),
+                                                why="it could not be applied as a choice"))
+        try:
+            files.write_json_atomic(path, asked)
+        except OSError as exc:
+            lines.append(f"iaso: a conflict question could not be closed in {root}: {exc}")
 
 
 def _tag_proofs(core, session: str, entries: list[dict], key_of) -> list[tuple[Any, dict]]:
