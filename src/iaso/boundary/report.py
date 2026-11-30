@@ -381,7 +381,10 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     if into_default or preview:
         delivered = merged_messages(core.root, base, own_too=preview,
                                     only=None if coverage is None else coverage.judged)
-        proofs = delivered_proofs(core, delivered, base=fork, paths=paths)
+        # report-f610d3e3: a range already in the default branch owes only what its landings
+        # brought (DEC-256)
+        proofs = delivered_proofs(core, delivered, base=fork, paths=paths,
+                                  brought_only=into_default)
     # DEC-519: on the default branch the report also carries the questions of the merge the
     # quick check holds, whose commits are not in base..HEAD, so the landing session asks them
     asked_on = list(required)
