@@ -10,6 +10,7 @@ import pytest
 from capture.capture_helpers import log_prompt
 
 from iaso.api import open_core
+from iaso.cliutil import EXIT_FINDINGS
 from iaso.stale import SESSION_ENV
 from iaso.understand import clarify, cmd_intent, hooks, typed, worker
 
@@ -44,3 +45,20 @@ def test_ex1_the_thread_id_picks_this_threads_request(repo: Path, engine_standin
                                      "--root", str(repo)]) == 0
     assert cmd_intent.loop_path(repo, THREAD, digest).exists()
     assert not (repo / ".iaso" / "session" / "claude-other").exists()
+
+
+@pytest.mark.parametrize("via", ["turn", None], ids=["self-recorded", "nothing recorded"])
+def test_ex2_without_a_host_recorded_request_no_loop_opens(
+        repo: Path, via: str | None, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]) -> None:
+    for name in SESSION_ENV:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("CODEX_THREAD_ID", THREAD)
+    # another session's host-recorded command is never used in its place
+    log_prompt(repo, "/iaso intent something else", session="claude-other")
+    if via:
+        log_prompt(repo, "$iaso-intent " + WORDS, session=THREAD, via=via)
+    assert cmd_intent.run("intent", ["open", "--wait", "--timeout", "5",
+                                     "--root", str(repo)]) == EXIT_FINDINGS
+    assert cmd_intent.NO_THREAD_REQUEST in capsys.readouterr().err
+    assert not cmd_intent.loops(repo)
