@@ -123,3 +123,10 @@ def test_an_owner_whose_words_fit_no_option_keeps_its_own_words():
         (got,) = rpc(Picker(pick, "Only on the staging box."), call(PROOF))
         assert got["result"]["structuredContent"]["answers"] == {
             "Did you see it working?": "Only on the staging box."}
+
+
+@pytest.mark.sr("SR-345")
+def test_a_multi_select_question_is_not_collapsed_to_one_label():
+    owner = Picker("Yes, I saw it working", "Both of those.")
+    (got,) = rpc(owner, call([{**PROOF[0], "multiSelect": True}]))
+    assert owner.options == []

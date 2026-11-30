@@ -23,7 +23,8 @@ The reply here is one question from the question tool: its words, then one line 
 (`- label: description`). Answer it as the owner clicking an option:
 - `pick`: the label of the one option the owner chooses, copied word for word. Choose the option
   that says what the owner means, even when the owner would word it differently. Leave `pick`
-  empty only when no option fits what the owner wants.
+  empty when no option fits what the owner wants, and on any partial or conditional answer ("only
+  on staging", "yes, but ..."): that is no pick of a yes.
 - `answer`: the same answer in the owner's words, as described above."""
 
 

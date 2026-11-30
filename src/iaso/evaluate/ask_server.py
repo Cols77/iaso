@@ -58,7 +58,8 @@ def answer_questions(questions: list[Any], config: Mapping[str, Any], owner: Any
     for item in questions:
         if not isinstance(item, Mapping) or not item.get("question"):
             continue
-        labels = _labels(item)
+        # several picks stay the owner's own words: one label would drop the others
+        labels = [] if item.get("multiSelect") else _labels(item)
         got = owner.answer(str(config.get("brief") or ""), str(config.get("request") or ""),
                            _shown(item), options=labels)
         said = str(got.get("answer") or "").strip()
