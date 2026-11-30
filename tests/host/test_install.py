@@ -130,8 +130,8 @@ def test_skill_about_20_lines_names_test_map(repo: Path, no_claims) -> None:
     assert skill.startswith("---\nname: iaso-records\n")  # SR-120: /iaso is the command
     body = skill.split("---", 2)[2].strip().splitlines()
     # the context and the question rules (SR-248; SR-362 added three; SR-379 made it their home;
-    # SR-310 added four: where a hook limit is set)
-    assert 12 <= len(body) <= 51
+    # SR-310 added four: where a hook limit is set; SR-468 added eight)
+    assert 12 <= len(body) <= 60
     assert ".iaso/test_map.txt" in skill
     assert "uv run --no-sync iaso tests run --changed" in skill
     assert "never" in skill.lower() and "iaso approve" in skill

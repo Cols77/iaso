@@ -45,6 +45,10 @@ Rules:
 - A vague answer to a choice ("whatever works", "you pick", "up to you") is `open`: the
   question stays open until the person picks one.
 - Read an id that is typed loosely ("INT-24") as the id in `shown` ("INT-024").
+- Set `asks_back` to true for an open question when the message asks something back about it
+  ("what does that mean?", "what would I lose with option 2?") or asks for the question itself
+  to be changed ("say it without that word", "show me both versions") and picks no offered
+  choice. A message that picks a choice and also asks something is an answer: set `option`.
 - Never answer `accepted` for something the person only asked a question about.
 
 Answer with the JSON object the schema describes and nothing else.

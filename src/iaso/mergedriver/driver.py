@@ -199,9 +199,12 @@ def main(argv: list[str]) -> int:
     root = Path.cwd()
     from iaso.mergedriver.merge import merge_texts
 
+    from iaso.boundary.premerge import default_branch_of
+
     labels = labels_of(root, argv[4:6])
     result = merge_texts(_read(base_path), _read(ours_path), _read(theirs_path),
-                         labels=labels, reserve_ic=lambda: reserve_ic(root))
+                         labels=labels, reserve_ic=lambda: reserve_ic(root),
+                         main=default_branch_of(root))
     with open(ours_path, "wb") as handle:
         handle.write(result.text.encode("utf-8"))
     for note in result.notes:

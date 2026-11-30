@@ -101,7 +101,8 @@ def _print_report(core: Any, base: str, *, run_full: bool, as_json: bool,
         reporter.update(STEP_CHECK)
         with (heavy(core.root, "iaso merge-check --run") if run_full
               else contextlib.nullcontext()):
-            report = merge_report(core, base, run_full=run_full, hook=hook, coverage=coverage)
+            report = merge_report(core, base, run_full=run_full, hook=hook, coverage=coverage,
+                                  settle=True)   # SR-469: the merge check settles, a listing does not
         reporter.done(MERGE_END)
     if as_json:
         emit(as_dict(report), True)

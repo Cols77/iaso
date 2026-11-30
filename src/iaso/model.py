@@ -64,6 +64,17 @@ def record_hash(frontmatter: Mapping[str, Any], body: str) -> str:
     return sha256_bytes(canonical_json({"fields": fields, "body": normalize_text(body)}))
 
 
+# SR-469 (DEC-647, DEC-662): what two versions of a record may differ in without a question to
+# the owner; a proof plan and a frozen flag are not in it (they are asked like a statement)
+BOOKKEEPING = frozenset({"links", "evidence", "status", "notes", "hash", "hashes", "pin"})
+
+
+def substance_hash(frontmatter: Mapping[str, Any], body: str) -> str:
+    """``record_hash`` without the bookkeeping fields: equal means the two versions say the same."""
+    fields = {k: v for k, v in frontmatter.items() if k not in BOOKKEEPING}
+    return sha256_bytes(canonical_json({"fields": fields, "body": normalize_text(body)}))
+
+
 def parse_target(entry: Mapping[str, Any]) -> Target:
     def text(key: str) -> str | None:
         value = entry.get(key)

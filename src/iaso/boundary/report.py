@@ -264,18 +264,18 @@ def _not_shown(core: Any, touched: Sequence[str]) -> list[dict[str, Any]]:
         return []
 
 
-def _merge_state(core: Any, hook: bool) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+def _merge_state(core: Any, hook: bool, settle: bool = False) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """``(unmerged, intent_conflicts)`` of the working tree (sp6 10); inside a git hook the
     cards use logged judgments only (``conflict_rows``)."""
     from iaso.mergedriver.conflicts import conflict_rows
     from iaso.mergedriver.unmerged import unmerged_rows
 
-    return unmerged_rows(core), conflict_rows(core, hook=hook)
+    return unmerged_rows(core), conflict_rows(core, hook=hook, settle=settle)
 
 
 def merge_report(core: Any, base: str, *, run_full: bool = True,
                  runner: Runner | None = None, hook: bool = False,
-                 coverage: Coverage | None = None) -> MergeReport:
+                 coverage: Coverage | None = None, settle: bool = False) -> MergeReport:
     """Every section of the merge boundary against ``base``; runs the full suite at most once
     (only with ``run_full``) and records the merge evidence on green (only with
     ``run_full``). ``hook`` (the pre-push hook): intent-conflict cards use logged judgments
@@ -408,7 +408,7 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
         questions=tuple(questions), proofs=tuple(proofs),
         into_default=into_default,
         landed=() if coverage is None else tuple(coverage.covered))
-    unmerged, conflicts = _merge_state(core, hook)
+    unmerged, conflicts = _merge_state(core, hook, settle)
     report = _replace(report, unmerged=tuple(unmerged), intent_conflicts=tuple(conflicts),
                       uncommitted=tuple(unstaged_iaso(Path(core.root))))
     if not hook:   # the pre-push hook makes no live judge call; the pre-merge hook did these
