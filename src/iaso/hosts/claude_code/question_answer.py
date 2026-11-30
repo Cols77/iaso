@@ -27,6 +27,7 @@ question), the band's study line names that study and the question waits until i
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -256,7 +257,8 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     matched = _step(ctx, skipped, "match", lambda: _match(core, ctx, live), [])
     _step(ctx, skipped, "conflicts",
           lambda: _apply_conflicts(core, ctx.session_id, live, key_of))
-    _step(ctx, skipped, "named conflicts", lambda: _apply_named_conflicts(core, live))
+    _step(ctx, skipped, "named conflicts",
+          lambda: _apply_named_conflicts(core, ctx.session_id, live))
     elsewhere = _step(ctx, skipped, "proofs",
                       lambda: _tag_proofs(core, ctx.session_id, live, key_of), [])
     _step(ctx, skipped, "waivers", lambda: _tag_waivers(core, ctx.session_id, live, key_of))
@@ -423,33 +425,64 @@ def _carried(core: Any, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return list(out.values())
 
 
-def _apply_named_conflicts(core, entries: list[dict]) -> None:
+def _apply_named_conflicts(core, session: str, entries: list[dict]) -> None:
     """A merge conflict the agent put to the owner with the question tool (the card tells it
     to): a question naming the conflict (its IC handle or its title) whose answer is one side
-    (ours, theirs, combined) is applied as the owner's own choice, like the terminal's."""
+    (ours, theirs, combined) is applied as the owner's own choice, like the terminal's.
+    report-d719918c: the conflict is looked for in this checkout and in every checkout where
+    ``iaso conflict ask`` filed it as pending (a landing session in main asks a worktree's
+    conflict in its own, shorter words), and is applied where it is; its pending question
+    then leaves the files of that checkout."""
+    from iaso.api import open_core
     from iaso.mergedriver import conflicts
+    from iaso.understand import files
 
-    try:
-        open_ = conflicts.open_conflicts(core)
-    except Exception:  # noqa: BLE001 - logging the owner's answers comes first
+    waiting = [e for e in entries if not (e.get("asked") or e.get("proof") or e.get("conflict")
+                                          or _free_text(e))]
+    if not waiting:
         return
-    for entry in entries:
-        if entry.get("asked") or entry.get("proof") or _free_text(entry):
+    here = Path(core.root)
+    found: list[tuple[Any, Any]] = []
+    try:
+        found = [(core, c) for c in conflicts.open_conflicts(core)]
+    except Exception:  # noqa: BLE001 - logging the owner's answers comes first
+        pass
+    pending = _pending_files(core, session, conflicts.QUESTIONS_FILE)
+    filed: dict[Path, set[str]] = {}
+    for root, path in pending:
+        if root != here:
+            filed.setdefault(root, set()).update(
+                str(q.get("ic")) for q in conflicts.pending(root, path.parent.name))
+    for root, ics in filed.items():
+        try:
+            where = open_core(root)
+            found += [(where, c) for c in conflicts.open_conflicts(where) if c.ic in ics]
+        except Exception:  # noqa: BLE001 - a broken checkout never loses the owner's answer
             continue
+    for entry in waiting:
         question = str(entry["question"]).casefold()
-        named = [c for c in open_ if c.ic.casefold() in question
+        named = [(w, c) for w, c in found if c.ic.casefold() in question
                  or (c.title and c.title.casefold() in question)]
         if len(named) != 1:
             continue
-        conflict = named[0]
+        where, conflict = named[0]
+        answer = str(entry["answer"])
         try:
-            take = conflicts.normalize_take(conflict, str(entry["answer"]).removesuffix(
+            picked = re.sub(r"\s*\(recommended\)\s*$", "", answer, flags=re.IGNORECASE)
+            take = conflicts.normalize_take(conflict, picked.removesuffix(
                 " version").removeprefix("Keep "))
-            conflicts.apply_choice(core, conflict, take, by="owner",
-                                   quote=str(entry["answer"]))
+            done = conflicts.apply_choice(where, conflict, take, by="owner", quote=answer)
         except conflicts.ConflictError:
             continue
-        open_ = [c for c in open_ if c is not conflict]
+        entry["conflict"] = {k: done.get(k) for k in ("ic", "record", "take")}
+        found = [(w, c) for w, c in found if c is not conflict]
+        for root, path in pending:
+            if root != Path(where.root):
+                continue
+            asked = conflicts.pending(root, path.parent.name)
+            kept = [q for q in asked if q.get("ic") != conflict.ic]
+            if len(kept) != len(asked):
+                files.write_json_atomic(path, kept)
 
 
 def _free_text(entry: dict[str, Any]) -> bool:
@@ -584,7 +617,7 @@ def _apply_conflicts(core, session: str, entries: list[dict], key_of) -> None:
         for entry, found in hits:
             if found not in asked:
                 continue
-            asked.remove(found)
+            asked.remove(found)   # SR-212: any answer closes the question, applied or not
             try:
                 done = conflicts.answer_asked(where, found.get("ic"), entry["question"],
                                               entry["answer"])

@@ -77,3 +77,38 @@ def test_a_pending_entry_cannot_point_another_question_at_the_conflict(held, hoo
         [{"key": question_key("Which colour?"), "ic": "IC-001"}])
     _answer(root, hook_input, other, "Keep feat-x's version")
     assert len(open_conflicts(open_core(feat))) == 1
+
+
+def _proposed(feat: Path) -> dict:
+    """The agent proposed a combined version and recommends it; the question asked again."""
+    core = open_core(feat)
+    fields = dict.fromkeys(conflicts.find(core, "IC-001").fields,
+                           "the relay keeps both wordings")
+    conflicts.propose(core, "IC-001", fields, take="combined", why="both hold")
+    return conflicts.ask(open_core(feat), "IC-001", "worktree-session")
+
+
+def test_a_shortened_question_heard_in_main_settles_the_worktrees_conflict(
+        held, hook_input) -> None:
+    """Case report-d719918c: the landing session shows the conflict in its own words (the
+    generated question carries both whole versions), naming it; the owner's pick of the
+    recommended combined version is applied in the worktree that filed the question."""
+    root, feat, _ = held
+    asked = _proposed(feat)
+    assert "Both (Recommended)" in [o["label"] for o in asked["questions"][0]["options"]]
+    shown = {"questions": [{**asked["questions"][0],
+                            "question": "IC-001: main and feat-x disagree. Which holds?"}]}
+    _answer(root, hook_input, shown, "Both (Recommended)")
+    assert open_conflicts(open_core(feat)) == ()
+    (entry,) = events(feat, "conflict-resolution")
+    assert (entry["ic"], entry["take"], entry["by"]) == ("IC-001", "combined", "owner")
+    assert conflicts.pending(feat, "worktree-session") == []
+    assert events(root, "conflict-resolution") == []
+
+
+def test_an_answer_that_applied_nothing_still_closes_the_question(held, hook_input) -> None:
+    """SR-212: any answer closes the question; the conflict itself stays open."""
+    root, feat, asked = held
+    _answer(root, hook_input, asked, "Both")      # no combined version is proposed
+    assert conflicts.pending(feat, "worktree-session") == []
+    assert len(open_conflicts(open_core(feat))) == 1
