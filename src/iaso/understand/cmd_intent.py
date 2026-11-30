@@ -250,11 +250,17 @@ def cmd_open(core: Any, args: argparse.Namespace) -> int:
     root = Path(core.root)
     session = _session(args, root)
     thread = os.environ.get("CODEX_THREAD_ID", "").strip()
-    if thread:   # DEC-667: only the request Codex's own hook recorded for this thread
+    # Claude Code started from a Codex shell inherits CODEX_THREAD_ID; nothing else lifts the
+    # guard, so no --session or IASO_SESSION_ID points a Codex agent at another request
+    claude = any(os.environ.get(n) for n in ("CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID"))
+    if thread and not claude:   # DEC-667: only what Codex's own hook recorded for this thread
         session = _safe_session(thread)
         held = cmd_clarify.latest_prompt(core, session)
         if held is None or held.get("via") != "hook":
-            print(NO_THREAD_REQUEST, file=sys.stderr)
+            if args.as_json:
+                emit({"loop": None, "lines": [NO_THREAD_REQUEST]}, True)
+            else:
+                print(NO_THREAD_REQUEST, file=sys.stderr)
             return EXIT_FINDINGS
     outcome = cmd_clarify.wait(core, session, timeout=args.timeout, stream=sys.stderr)
     logged = cmd_clarify.latest_prompt(core, session)
