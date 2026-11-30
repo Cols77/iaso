@@ -476,6 +476,33 @@ def _segment(text: str, qualname: str | None) -> str | None:
     return textwrap.dedent("\n".join(_LINE_BREAK.split(text)[start - 1:node.end_lineno]))
 
 
+def _definition_pinned(text: str, pin_hash: str) -> str | None:
+    """The definition in ``text``, under any name, whose text hashes to ``pin_hash``: a
+    definition renamed after its pin, whose link was moved to the new name with the pin kept,
+    is in the earlier versions under its old name only (report-660de2f1). The hash covers the
+    whole definition, its name too, so only the pinned text itself can match."""
+    import ast
+    import textwrap
+
+    from iaso.hashing import _LINE_BREAK
+    from iaso.normalize import sha256_text
+
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return None
+    lines = _LINE_BREAK.split(text)
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) \
+                or node.end_lineno is None:
+            continue
+        start = min([node.lineno] + [d.lineno for d in node.decorator_list])
+        cut = textwrap.dedent("\n".join(lines[start - 1:node.end_lineno]))
+        if sha256_text(cut) == pin_hash:
+            return cut
+    return None
+
+
 def _git_text(root: Path, args: list[str]) -> str | None:
     import subprocess
 
@@ -576,17 +603,24 @@ def end_texts(root: Path, link: Link) -> tuple[str, str] | None:
         now = _segment((Path(root) / rel).read_text(encoding="utf-8"), qualname)
     except (OSError, UnicodeDecodeError):
         return None
+    seen: list[str] = []
     for sha, at in _versions(root, rel):
         for text in _texts_at(root, sha, at, rel):
             before = _segment(text, qualname)
             if before is not None and sha256_text(before) == link.pin.target:
                 return before, now or ""
+            seen.append(text)
     # shortcut: a loose blob can be pruned by git gc after ~2 weeks; record the pin in a ref if
     # repins come later than that
     text = _kept_text(root, link.pin.target)
     before = None if text is None else _segment(text, qualname)
     if before is not None and sha256_text(before) == link.pin.target:
         return before, now or ""
+    if qualname:   # the definition was renamed after the pin: the pinned text has the old name
+        for held in seen + ([text] if text is not None else []):
+            before = _definition_pinned(held, link.pin.target)
+            if before is not None:
+                return before, now or ""
     return None
 
 
