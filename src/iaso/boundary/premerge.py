@@ -755,8 +755,8 @@ def delivered_proofs(core: Any, messages: Sequence[tuple[str, str]], *, base: st
     the requirements the incoming commits' SR trailers name. ``brought_only`` (a range
     already in the branch, report-f610d3e3): of ``paths``, only what the delivered commits
     changed (``delivered_paths``); a requirement committed straight on the default branch
-    is listed only if a delivered commit changes its record file and its words differ from
-    ``base``."""
+    is listed only once a delivered commit names it or changes its record file, and its
+    words differ from ``base``."""
     from iaso.capture.proof import unconfirmed_proofs
     from iaso.claims import claimed_ids, trailer_aliases
 
@@ -770,7 +770,11 @@ def delivered_proofs(core: Any, messages: Sequence[tuple[str, str]], *, base: st
     if brought_only:
         brought = delivered_paths(Path(core.root), base, messages)
         if brought is not None:
-            paths = [p for p in paths if p in brought]
+            # a landing that leaves a record file alone still delivers what its commits name
+            aliases = trailer_aliases(core)
+            named = {Path(index[i].path).as_posix() for sha, message in messages
+                     for i in claimed_ids(aliases, sha, message) if i in index}
+            paths = [p for p in paths if p in brought or p in named]
     rows = unconfirmed_proofs(core, _reworded(core, base, paths, index))
     # one time budget for every reword: this runs inside a git hook
     deadline = time.monotonic() + JUDGE_S

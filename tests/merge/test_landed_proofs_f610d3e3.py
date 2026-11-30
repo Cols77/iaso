@@ -10,7 +10,7 @@ from merge_helpers import commit, git, project, repin_all, write
 
 from iaso import approvals
 from iaso.api import open_core
-from iaso.boundary import merge_report
+from iaso.boundary import merge_report, premerge
 from iaso.capture import proof
 from iaso.log import RECORDS_SUBJECT
 
@@ -56,3 +56,49 @@ def test_a_requirement_committed_straight_on_main_is_not_delivered(repo: Path) -
     commit(repo, "build the pictures\n\nSR: SR-003")
     _land(repo, "loop")
     assert sorted(p["id"] for p in _report(repo, run_full=False).proofs) == ["SR-003", "SR-004"]
+
+
+def _recorded_in_main(repo: Path) -> None:
+    _main(repo)
+    write(repo, ".iaso/requirements/SR-003.md", NEW.format(id="SR-003", title="Pictures"))
+    commit(repo, f"{RECORDS_SUBJECT}\n\nSR: SR-329")
+
+
+def _code_branch(repo: Path, message: str) -> None:
+    git(repo, "checkout", "-q", "-b", "loop")
+    write(repo, "src/pkg/mod.py", "def add(a, b):\n    return b + a\n")
+    repin_all(repo)
+    commit(repo, message)
+
+
+def _owed(repo: Path) -> list[str]:
+    return sorted(p["id"] for p in _report(repo, run_full=False).proofs)
+
+
+def test_a_landing_naming_the_requirement_owes_it_with_the_file_untouched(repo: Path) -> None:
+    _recorded_in_main(repo)
+    _code_branch(repo, "build the pictures\n\nSR: SR-003")
+    _land(repo, "loop")
+    assert _owed(repo) == ["SR-003"]
+
+
+def test_a_fast_forward_in_the_range_does_not_hide_a_landing(repo: Path) -> None:
+    _recorded_in_main(repo)
+    git(repo, "checkout", "-q", "-b", "quick")
+    write(repo, "notes.txt", "n\n")
+    commit(repo, "notes\n\nSR: SR-001")
+    git(repo, "checkout", "-q", "main")
+    git(repo, "merge", "-q", "--ff-only", "quick")
+    _code_branch(repo, "build the pictures\n\nSR: SR-003")
+    _land(repo, "loop")
+    assert _owed(repo) == ["SR-003"]
+
+
+def test_every_path_counts_when_git_cannot_say_what_was_brought(
+        repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _recorded_in_main(repo)
+    _code_branch(repo, "change add\n\nSR: SR-001")
+    _land(repo, "loop")
+    assert _owed(repo) == []
+    monkeypatch.setattr(premerge, "delivered_paths", lambda *a: None)
+    assert _owed(repo) == ["SR-003"]
