@@ -433,9 +433,11 @@ def unresolved(core: Core, session: str, state: TurnState) -> list[Row]:
 
 
 HOLD_LINE = "iaso: {record}'s link to {what} is stale and unresolved ({link})"
-HOLD_HOW = ("iaso: resolve each before ending the turn: rerun its tests and repin it "
-            "(iaso repin --after-tests <link>), reword the record so it agrees and repin "
-            "it, or ask the owner with the question tool. Held {n} of {max}.")
+HOLD_HOW = ("iaso: your change made each stale, so settle it before ending the turn: rerun "
+            "its tests and repin it (iaso repin --after-tests <link>), or update the code or "
+            "the record from your work's context so they agree and repin it; ask the owner "
+            "with the question tool only when you cannot tell which is off. Held {n} of "
+            "{max}.")
 BEFORE_LINE = ("iaso: {n} links were already stale before this turn and are not held: "
                "{links}")
 
@@ -661,7 +663,7 @@ def settle_drift(core: Core, session: str, rows: Sequence[Row],
 
     from iaso import debug
     from iaso.judgment import waiting_line
-    from iaso.links import NO_MODEL, OUT_OF_TIME, repin_after_tests
+    from iaso.links import CHANGED, NO_MODEL, OUT_OF_TIME, repin_after_tests
 
     said: list[str] = []
     end = None if budget_s is None else time.monotonic() + max(float(budget_s), 0.0)
@@ -675,13 +677,15 @@ def settle_drift(core: Core, session: str, rows: Sequence[Row],
                 said.append(line)
             continue
         try:
-            step = repin_after_tests(core, record, session=session, auto=True, budget_s=left)
+            step = repin_after_tests(core, record, session=session, auto=True, budget_s=left,
+                                     settles=True)
         except Exception:  # noqa: BLE001 - an advisory lane never fails the stop
             continue
         cause = step.unreachable
         for link, why in step.refused:  # SR-325 EX-2; no model holds instead (SR-220 EX-5)
-            # a change put to the owner (SR-300 EX-3) is handled, not a iaso failure
-            if (not why.startswith(NO_MODEL) and why != OUT_OF_TIME
+            # a change put to the owner (SR-300 EX-3) is handled, not a iaso failure; a
+            # changed meaning is this session's to settle, no debug case (DEC-668)
+            if (not why.startswith((NO_MODEL, CHANGED.split("{")[0])) and why != OUT_OF_TIME
                     and link not in getattr(step, "asked", ())):
                 debug.open_case(core.root, id=link, kind="stale-refused", target=link,
                                 detail=why)

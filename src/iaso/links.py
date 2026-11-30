@@ -706,7 +706,8 @@ def repin_after_tests(core: Core, selector: str, *,
                       runner: Callable[[list[str]], tuple[bool, str]] | None = None,
                       judge: Any = None, jev: Any = None, diagnoser: Any = None,
                       session: str | None = None, dry_run: bool = False,
-                      auto: bool = False, budget_s: float | None = None) -> AfterTests:
+                      auto: bool = False, budget_s: float | None = None,
+                      settles: bool = False) -> AfterTests:
     """Repin the stale links of ``selector`` (a link id or a record id) whose linked tests
     pass and whose change a model judges not to alter what the requirement relies on; refuse
     the others, with why. The judging is a cascade (SR-114): ``jev`` (the JEV tier, off
@@ -721,7 +722,10 @@ def repin_after_tests(core: Core, selector: str, *,
     and a changed meaning is one owner question through the question tool (SR-300 EX-3), not a
     diagnosis. ``budget_s`` (SR-310, a hook's remaining time): the test run is bounded by it,
     each model call is cut to the time left and none starts past it; the links not reached
-    wait (``unreachable`` says why), as when no model answers. Never confirms anything."""
+    wait (``unreachable`` says why), as when no model answers. ``settles`` (DEC-668): the
+    caller is the session that settles the link itself, so a diagnosis that only the owner
+    could settle files no question; the refusal hands it to the session, which asks only when
+    it cannot tell which is off. Never confirms anything."""
     result = AfterTests()
     states = _select_stale(core, selector)
     candidates = list(states)   # a reworded requirement is judged too (its old wording shown)
@@ -838,7 +842,7 @@ def repin_after_tests(core: Core, selector: str, *,
             pass
         elif not meaning.unchanged:
             _diagnose(core, result, record, link, shown, meaning.reason, diagnoser,
-                      session, dry_run, auto, budget_s=left())
+                      session, dry_run, auto, budget_s=left(), settles=settles)
         else:
             _repinned(core, result, link.id, "sonnet", meaning.reason + untested, dry_run)
     return result
@@ -1060,7 +1064,8 @@ def _diff_summary(before: str, after: str, path: str) -> str:
 
 def _diagnose(core: Core, result: AfterTests, record: Record | None, link: Link,
               shown: Mapping[str, str], reason: str, diagnoser: Any, session: str | None,
-              dry_run: bool, auto: bool = False, budget_s: float | None = None) -> None:
+              dry_run: bool, auto: bool = False, budget_s: float | None = None,
+              settles: bool = False) -> None:
     """Sonnet says the change matters: Opus says which way it goes (SR-113, SR-114 EX-3..5).
     No diagnosis (no model, no usable answer) is the plain refusal: nothing is guessed.
     ``budget_s`` (SR-310): the time left to the hook; Opus's call is cut to it."""
@@ -1097,7 +1102,12 @@ def _diagnose(core: Core, result: AfterTests, record: Record | None, link: Link,
         known = core.status([record_id, found.other]) if found.other in core.index() else {}
         asks = len(known) == 2 and all(s.confirmation == "confirmed" for s in known.values())
         item["other"] = found.other
-    if asks:
+    if asks and settles:   # DEC-668: the session settles what its change made stale
+        item["settle"] = True
+        action = (f"yours to settle: update the code or the requirement from your work's "
+                  f"context; ask the owner with the question tool only when you cannot tell "
+                  f"which is off: {found.explanation}")
+    elif asks:
         from iaso import stale
 
         if not dry_run:

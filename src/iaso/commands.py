@@ -274,7 +274,8 @@ def cmd_repin(command: str, argv: list[str]) -> int:
             from iaso.heavy import heavy
 
             with heavy(core.root, "iaso repin --after-tests"):
-                outcome = repin_after_tests(core, args.selector, dry_run=args.dry_run)
+                outcome = repin_after_tests(core, args.selector, dry_run=args.dry_run,
+                                            settles=True)   # DEC-668
             changes, refused, would = outcome.changes, outcome.refused, outcome.would
             diagnoses = outcome.diagnoses
         else:
@@ -323,6 +324,8 @@ DIAGNOSIS_LINES = {
 def _diagnosis_line(item: dict[str, Any], dry_run: bool) -> str:
     card = " (question filed)" if item.get("asked") else (
         " (dry run: no question filed)" if dry_run else "")
+    if item.get("settle"):
+        card = " (yours to settle; ask only if you cannot tell which is off)"
     return DIAGNOSIS_LINES[item["outcome"]].format(
         link=item["link"], card=card, topic=item["topic"], explanation=item["explanation"],
         record=item["record"], wording=item["proposed_wording"], other=item.get("other", ""))

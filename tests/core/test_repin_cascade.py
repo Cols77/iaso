@@ -313,9 +313,10 @@ def test_cli_prints_the_diagnosis(project: Path, capsys, monkeypatch) -> None:
     monkeypatch.setenv("IASO_SESSION_ID", "s1")
     assert main(["repin", "--after-tests", LINK, "--root", str(project)]) == 1
     out = capsys.readouterr()
-    assert f"{LINK} needs the owner (question filed): Adds numbers" in out.out
+    # DEC-668: the session that runs the repin settles it; no question is filed for it
+    assert f"{LINK} needs the owner (yours to settle" in out.out
     assert "1. Keep it and reword SR-001" in out.out
-    assert "filed as a question for the owner" in out.err
+    assert "yours to settle" in out.err and asked(project, "s1") == []
     assert main(["repin", "--after-tests", LINK, "--dry-run", "--json",
                  "--root", str(project)]) == 1
     data = json.loads(capsys.readouterr().out)

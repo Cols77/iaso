@@ -16,7 +16,7 @@ from iaso import debug, stale
 from iaso.api import open_core
 from iaso.contracts import Job, JobError, JobResult, Target
 from iaso.hosts.claude_code import hookio
-from iaso.links import NO_MODEL, AfterTests
+from iaso.links import CHANGED, NO_MODEL, AfterTests
 from iaso.understand import worker
 
 pytestmark = pytest.mark.sr("SR-325")
@@ -105,6 +105,18 @@ def test_ex2_a_judged_meaning_change_goes_to_the_owner_not_to_a_debug_case(
     asked = json.loads(judge_mod.questions_path(stale_link, "s1").read_text(encoding="utf-8"))
     assert [q["job"] for q in asked] == [f"debug:{LINK}"]
     assert debug.open_cases(stale_link) == []
+
+
+@pytest.mark.sr("SR-300")
+def test_a_changed_meaning_is_the_sessions_to_settle_no_case_no_question(
+        stale_link: Path, monkeypatch) -> None:
+    """DEC-668: the turn that made the link stale settles it: the debug workflow gets no
+    case for it and no question is filed for the owner."""
+    why = f"{CHANGED.format(reason='rounded')}; yours to settle"
+    calls = _repin(monkeypatch, AfterTests(refused=[(LINK, why)]))
+    stale.settle_drift(open_core(stale_link), "s1", [SimpleNamespace(record="SR-001")])
+    assert calls == ["SR-001"]
+    assert debug.open_cases(stale_link) == [] and asked(stale_link, "s1") == []
 
 
 def test_ex3_each_case_is_rerun_once_and_listed_with_the_counts(
