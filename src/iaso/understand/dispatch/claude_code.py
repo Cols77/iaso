@@ -70,12 +70,15 @@ class ClaudeCodeDispatcher:
         binary = self._binary()
         if binary is None:
             raise DispatchError("start", self.available() or "claude is not available")
+        from iaso.hosts.claude_code import login_args
+
         on_step("asking the model")
         workdir = tempfile.mkdtemp(prefix="iaso-job-")
         timeout = timebox.cap(self.timeout_s)    # never past the job's own limit
         try:
             done = subprocess.run(
-                self.command(binary, job, system, schema), input=user, capture_output=True,
+                self.command(binary, job, system, schema) + login_args(self.child_env(job)),
+                input=user, capture_output=True,
                 text=True, encoding="utf-8", cwd=workdir, env=self.child_env(job),
                 timeout=timeout)
         except subprocess.TimeoutExpired as exc:

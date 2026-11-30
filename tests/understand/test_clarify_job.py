@@ -99,6 +99,18 @@ def test_sr223_ex15_a_gap_the_owner_answered_is_not_asked_again(
         "Second?"]
 
 
+def test_sr468_a_reply_flagged_non_answer_does_not_close_a_gap_question(
+        repo: Path, engine_standins: Any) -> None:
+    gaps = [_gap("a", "First?", blocking=True), _gap("b", "Second?", blocking=True)]
+    core, _ = _asked("do two things", {"intent": "yes", "topic": "x", "gaps": gaps},
+                     repo, engine_standins)
+    core.log_append("events", "question-answer", {
+        "session": SESSION, "question": "First?", "options": [], "non_answer": True,
+        "answer": "what does that mean?", "message_digest": "sha256:x"})
+    assert [q["question"] for q in clarify.gap_questions(open_core(repo), SESSION)] == [
+        "First?", "Second?"]
+
+
 def test_sr131_ex3_three_gaps_with_recommendations_are_assumptions_and_no_card(
         repo: Path, engine_standins: Any) -> None:
     answer = {"intent": "yes", "topic": "export", "gaps": [

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -10,6 +11,7 @@ import pytest
 from capture.capture_helpers import log_prompt
 
 from iaso.api import open_core
+from iaso.cliutil import EXIT_FINDINGS
 from iaso.stale import SESSION_ENV
 from iaso.understand import clarify, cmd_intent, hooks, typed, worker
 
@@ -44,3 +46,45 @@ def test_ex1_the_thread_id_picks_this_threads_request(repo: Path, engine_standin
                                      "--root", str(repo)]) == 0
     assert cmd_intent.loop_path(repo, THREAD, digest).exists()
     assert not (repo / ".iaso" / "session" / "claude-other").exists()
+
+
+@pytest.mark.parametrize("via", ["turn", None], ids=["self-recorded", "nothing recorded"])
+def test_ex2_without_a_host_recorded_request_no_loop_opens(
+        repo: Path, via: str | None, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]) -> None:
+    for name in SESSION_ENV:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("CODEX_THREAD_ID", THREAD)
+    # another session's host-recorded command is never used in its place
+    log_prompt(repo, "/iaso intent something else", session="claude-other")
+    if via:
+        log_prompt(repo, "$iaso-intent " + WORDS, session=THREAD, via=via)
+    assert cmd_intent.run("intent", ["open", "--wait", "--timeout", "5",
+                                     "--root", str(repo)]) == EXIT_FINDINGS
+    assert cmd_intent.NO_THREAD_REQUEST in capsys.readouterr().err
+    assert cmd_intent.run("intent", ["open", "--json", "--root", str(repo)]) == EXIT_FINDINGS
+    assert json.loads(capsys.readouterr().out)["lines"] == [cmd_intent.NO_THREAD_REQUEST]
+    # naming a session, another's or the thread's own, does not lift the guard
+    for name in ("claude-other", THREAD):
+        monkeypatch.setenv("IASO_SESSION_ID", name)
+        assert cmd_intent.run("intent", ["open", "--session", name,
+                                         "--root", str(repo)]) == EXIT_FINDINGS
+    assert not cmd_intent.loops(repo)
+    assert not cmd_intent.loops(repo)
+
+
+def test_a_claude_session_started_from_a_codex_shell_opens_its_own_loop(
+        repo: Path, engine_standins: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in SESSION_ENV:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("CODEX_THREAD_ID", THREAD)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "claude-1")
+    engine_standins.dispatcher.script = {"clarify": NO_GAP}
+    text = "/iaso intent " + WORDS
+    digest = log_prompt(repo, text, session="claude-1")
+    hooks.on_prompt(SimpleNamespace(session_id="claude-1"), open_core(repo),
+                    {"digest": digest, "text": text})
+    worker.run_once(open_core(repo), "claude-1")
+    assert cmd_intent.run("intent", ["open", "--wait", "--timeout", "5",
+                                     "--root", str(repo)]) == 0
+    assert cmd_intent.loop_path(repo, "claude-1", digest).exists()

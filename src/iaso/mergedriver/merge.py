@@ -28,7 +28,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from iaso.contracts import DriverResult
-from iaso.model import RecordError, load_yaml, record_hash, split_frontmatter
+from iaso.model import BOOKKEEPING, RecordError, load_yaml, record_hash, split_frontmatter
 from iaso.normalize import canonical_json, normalize_text
 from iaso.present import owner_text
 
@@ -267,10 +267,17 @@ def _guess_id(*texts: str) -> tuple[str, str]:
     return "this record", ""
 
 
+def main_is_theirs(labels: tuple[str, str], main: str | None) -> bool:
+    """DEC-646: git's ``theirs`` is the default branch when it is merged into a branch."""
+    return bool(main) and labels[1] == main and labels[0] != main
+
+
 def merge_texts(base: str, ours: str, theirs: str, *, labels: tuple[str, str],
-                reserve_ic: Callable[[], str]) -> DriverResult:
-    """Merge one record file (sp6 7.3 to 7.6). ``labels`` are (ours, theirs)."""
+                reserve_ic: Callable[[], str], main: str | None = None) -> DriverResult:
+    """Merge one record file (sp6 7.3 to 7.6). ``labels`` are (ours, theirs); ``main`` is the
+    default branch's name: what is settled without a question keeps its side's version."""
     ours_label, theirs_label = labels
+    keep_theirs = main_is_theirs(labels, main)
     try:
         o_data, o_body = _parse(ours)
         t_data, t_body = _parse(theirs)
@@ -290,6 +297,7 @@ def merge_texts(base: str, ours: str, theirs: str, *, labels: tuple[str, str],
     result: dict[str, Any] = {}
     conflicts: dict[str, dict[str, Any]] = {}
     notes: list[str] = []
+    dropped: list[str] = []
     renamed: dict[str, str] = {}
     keys = list(dict.fromkeys([*b_data, *o_data, *t_data]))
     # examples first: a renumbered example renames theirs's links that name it
@@ -313,6 +321,14 @@ def merge_texts(base: str, ours: str, theirs: str, *, labels: tuple[str, str],
             if tv is not MISSING:
                 result[key] = tv
             notes.append(f"{key} from {theirs_label}")
+            continue
+        if key in BOOKKEEPING:  # SR-469 EX-2: bookkeeping is never asked; main's side holds
+            kept, other = (tv, ov) if keep_theirs else (ov, tv)
+            if kept is not MISSING:
+                result[key] = kept
+            if key != "links":   # DEC-662: what is dropped is noted on the record
+                dropped.append(f"Other {key} ({ours_label if keep_theirs else theirs_label}): "
+                               f"{'removed' if other is MISSING else other}")
             continue
         lists = all(v is MISSING or isinstance(v, list) for v in (bv, ov, tv))
         if key == "examples" and lists:
@@ -358,6 +374,9 @@ def merge_texts(base: str, ours: str, theirs: str, *, labels: tuple[str, str],
         else:
             conflicts["body"] = {"base": b_body, "ours": o_body, "theirs": t_body}
 
+    if dropped and "body" not in conflicts:
+        body = (body.rstrip("\n") + "\n\n" if body.strip() else "") + "\n".join(dropped) + "\n"
+        notes.append("bookkeeping of the default branch kept")
     what = ", ".join(notes)
     if not conflicts:
         line = owner_text.MERGED_FIELDS.format(record=record, title=title,
