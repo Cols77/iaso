@@ -711,24 +711,25 @@ def verification_lines(verification: Mapping[str, Any]) -> list[str]:
     return out
 
 
-def delivered_paths(root: Path, base: str,
-                    messages: Sequence[tuple[str, str]]) -> set[str] | None:
-    """report-f610d3e3, DEC-256: the paths the delivered commits of ``messages`` changed: what
-    each merge on HEAD's first-parent line that brought one of them changed against its first
-    parent (its resolution too), and what a merge in progress brings. A file only a direct
-    commit on the branch changed (a loop's records written in the default branch before its
-    code, ``log.commit_written``) or only the working tree holds is none of them. None when
-    git could not say (the caller then counts every path)."""
+def delivered_paths(root: Path, base: str) -> set[str] | None:
+    """report-f610d3e3, DEC-256: the paths the commits on HEAD's first-parent line since
+    ``base`` changed (a merge against its first parent, its resolution too; a fast-forwarded
+    commit like any other), and what a merge in progress brings. iaso's own records commit
+    (``log.RECORDS_SUBJECT``: a loop's records written in the default branch before their
+    code) and what only the working tree holds are none of them. None when git could not say
+    (the caller then counts every path)."""
+    from iaso.log import RECORDS_SUBJECT
+
     root = Path(root)
-    brought = {sha for sha, _ in messages}
-    ranges: list[tuple[str, str]] = []
-    listed = _git(root, "rev-list", "--first-parent", "--parents", f"{base}..HEAD")
+    listed = _git(root, "log", "--first-parent", "--format=%H%x09%P%x09%s", f"{base}..HEAD")
     if listed is None:
         return None
+    ranges: list[tuple[str, str]] = []
     for line in listed.splitlines():
-        sha, *parents = line.split()
-        if len(parents) > 1 and brought.intersection(parents[1:]):
-            ranges.append((parents[0], sha))
+        sha, parents, subject = line.split("\t", 2)
+        before = parents.split()
+        if before and not (len(before) == 1 and subject == RECORDS_SUBJECT):
+            ranges.append((before[0], sha))
     ranges += [(f"HEAD...{sha}", "") for sha, _ in incoming_heads(root)]
     paths: set[str] = set()
     for first, sha in ranges:
@@ -768,7 +769,7 @@ def delivered_proofs(core: Any, messages: Sequence[tuple[str, str]], *, base: st
                                          for i in claimed_ids(aliases, sha, message)])
     index = core.index()
     if brought_only:
-        brought = delivered_paths(Path(core.root), base, messages)
+        brought = delivered_paths(Path(core.root), base)
         if brought is not None:
             # a landing that leaves a record file alone still delivers what its commits name
             aliases = trailer_aliases(core)
