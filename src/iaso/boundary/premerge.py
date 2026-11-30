@@ -715,10 +715,10 @@ def delivered_paths(root: Path, base: str) -> set[str] | None:
     """report-f610d3e3, DEC-256: the paths the commits on HEAD's first-parent line since
     ``base`` changed (a merge against its first parent, its resolution too; a fast-forwarded
     commit like any other), and what a merge in progress brings. iaso's own records commit
-    (``log.RECORDS_SUBJECT``: a loop's records written in the default branch before their
+    (``landed._records_only``: a loop's records written in the default branch before their
     code) and what only the working tree holds are none of them. None when git could not say
     (the caller then counts every path)."""
-    from iaso.log import RECORDS_SUBJECT
+    from iaso.boundary.landed import _records_only
 
     root = Path(root)
     listed = _git(root, "log", "--first-parent", "--format=%H%x09%P%x09%s", f"{base}..HEAD")
@@ -728,7 +728,8 @@ def delivered_paths(root: Path, base: str) -> set[str] | None:
     for line in listed.splitlines():
         sha, parents, subject = line.split("\t", 2)
         before = parents.split()
-        if before and not (len(before) == 1 and subject == RECORDS_SUBJECT):
+        # the subject alone is not enough: a hand-made commit of that name may carry code
+        if before and not (len(before) == 1 and _records_only(root, sha, subject)):
             ranges.append((before[0], sha))
     ranges += [(f"HEAD...{sha}", "") for sha, _ in incoming_heads(root)]
     paths: set[str] = set()

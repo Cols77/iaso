@@ -102,3 +102,28 @@ def test_every_path_counts_when_git_cannot_say_what_was_brought(
     assert _owed(repo) == []
     monkeypatch.setattr(premerge, "delivered_paths", lambda *a: None)
     assert _owed(repo) == ["SR-003"]
+
+
+def test_a_records_subject_commit_that_carries_code_counts(repo: Path) -> None:
+    _main(repo)
+    write(repo, ".iaso/requirements/SR-003.md", NEW.format(id="SR-003", title="Pictures"))
+    write(repo, "src/pkg/mod.py", "def add(a, b):\n    return b + a\n")
+    repin_all(repo)
+    commit(repo, f"{RECORDS_SUBJECT}\n\nSR: SR-001")
+    git(repo, "checkout", "-q", "-b", "loop")
+    write(repo, "notes.txt", "n\n")
+    commit(repo, "notes\n\nSR: SR-001")
+    _land(repo, "loop")
+    assert _owed(repo) == ["SR-003"]
+
+
+def test_every_path_counts_when_git_itself_fails_and_an_unknown_name_is_ignored(
+        repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _recorded_in_main(repo)
+    _code_branch(repo, "change add\n\nSR: SR-001, SR-999")
+    _land(repo, "loop")
+    assert _owed(repo) == []
+    real = premerge._git
+    monkeypatch.setattr(premerge, "_git", lambda root, *args: None
+                        if args[:2] == ("log", "--first-parent") else real(root, *args))
+    assert _owed(repo) == ["SR-003"]
