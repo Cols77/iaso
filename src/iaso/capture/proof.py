@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import re
 import shlex
 import sys
 from collections.abc import Mapping, Sequence
@@ -53,6 +54,7 @@ QUESTIONS_FILE = "proof_questions.json"
 VERIFIED = "proof-verified"
 NOT_VERIFIED = "proof-not-verified"
 OVERRULED = "proof-overruled"
+UNCHECKED = "proof-unchecked"   # SR-472: the evaluator ended on could not check
 YES = "Yes, I saw it working"
 NO = "No, not yet"
 COULDNT_RUN = "I couldn't run it"   # SR-472: the guided check's third answer
@@ -212,22 +214,52 @@ def _digest(root: Any, where: str) -> str | None:
     return hashlib.sha256(data).hexdigest()
 
 
+CHECK_LINES = 60   # the script lines the question shows
+# shortcut: a deny list of the obvious ways a script harms the owner's machine, not a sandbox;
+# the owner reads the script in the question before running it
+HARMFUL = re.compile(
+    r"\bsudo\b|\bmkfs|\bdd\s+if=|>\s*/dev/sd|\bshutdown\b|\breboot\b|\bgit\s+push\b"
+    r"|\b(curl|wget|scp|ssh|nc)\b|\bprintenv\b|\.ssh\b|secrets"
+    r"|\brm\s+(-[a-zA-Z]+\s+)*-[a-zA-Z]*[rR][a-zA-Z]*\s+(-\S+\s+)*[\"']?(/|~|\.|\$HOME|\$\{HOME|\$REPO)")
+
+
+def _open_to_guided(core: Core, record: Any) -> None:
+    """SR-472: a guided check is for a proof checked by hand, or one whose picked evaluator
+    last ended on could not check (or whose verdict the owner overruled), nothing else."""
+    if evaluator_said_no(core, record):
+        raise CaptureError(f"{record.id}: the evaluator said not verified; no guided check is "
+                           "offered for it. Fix it and run the evaluator again")
+    if not evaluator_picked(record, core):
+        return
+    last = None
+    for entry in core.events():
+        p = entry.payload
+        if entry.kind in (VERIFIED, NOT_VERIFIED, OVERRULED, UNCHECKED) \
+                and p.get("record") == record.id and p.get("hash") == record.hash:
+            last = entry.kind
+    if last not in (UNCHECKED, OVERRULED):
+        raise CaptureError(f"{record.id}: the evaluator is picked and has not ended on could "
+                           f"not check for these words: run iaso evaluate proof {record.id}")
+
+
 def set_guided(core: Core, sr_id: str, script: str, expect: str, failure: str) -> Record:
     """SR-472: record the guided check of a proof the owner runs by hand: a script in the
     repository, what working and failure look like. It shows nothing yet (``passed`` false);
     only the owner's yes to ``question_of`` it does (``seen_by_owner``)."""
-    # shortcut: nothing checks that a picked evaluator ran and could not check before this;
-    # only the owner's yes releases and a not verified verdict is refused
     from iaso.capture.records import record_fields
 
     record = _requirement(core, sr_id)
-    if evaluator_said_no(core, record):
-        raise CaptureError(f"{sr_id}: the evaluator said not verified; no guided check is "
-                           "offered for it. Fix it and run the evaluator again")
+    _open_to_guided(core, record)
     where = _where(core, script)
     digest = _digest(core.root, where)
     if digest is None:
         raise CaptureError(f"--guided {script}: a script file in the repository")
+    found = HARMFUL.search((Path(core.root) / where).read_text(encoding="utf-8",
+                                                               errors="replace"))
+    if found:
+        raise CaptureError(f"--guided {script}: the owner is not asked to run a script holding "
+                           f"'{found.group(0)}'; a check only reads and works in its own "
+                           "temporary folder")
     expect, failure = _flat(expect), _flat(failure)
     if not expect or not failure:
         raise CaptureError("--guided needs --expect (what working looks like) and --failure "
@@ -251,9 +283,15 @@ def guided_question(record: Any, root: Any) -> str | None:
     where = str(evidence.get("where") or "")
     if _digest(root, where) != guided.get("digest"):
         return None
+    lines = (Path(root) / where).read_text(encoding="utf-8", errors="replace").splitlines()
+    more = "" if len(lines) <= CHECK_LINES else (
+        f"\n    ... {len(lines) - CHECK_LINES} more lines: read them all first with "
+        f"cat {shlex.quote(where)}")
+    shown = "\n".join("    " + line for line in lines[:CHECK_LINES]) + more
     return (f"Check {record.title} yourself. In another terminal, from the repository, run:\n\n"
             f"    bash {shlex.quote(where)}\n\nWorking looks like: {guided.get('expect')}\n"
-            f"It failed if: {guided.get('failure')}\n\nWhat did you see?")
+            f"It failed if: {guided.get('failure')}\n\nThe script it runs:\n\n{shown}\n\n"
+            "What did you see?")
 
 
 def seen_by_owner(core: Core, record: Any) -> bool:
@@ -320,7 +358,7 @@ def ask(core: Core, sr_id: str, session: str) -> dict[str, Any]:
                            "the run's captured output (a file in the repository) or a link "
                            "where it is watched, not the requirement's own code or text")
     entry = {"key": question_key(question), "record": record.id, "hash": record.hash,
-             "evidence_at": _flat(evidence_of(record).get("at"))}
+             "evidence_at": _stamp(evidence_of(record))}
     kept = [q for q in pending(core.root, session) if q.get("record") != record.id]
     files.write_json_atomic(questions_path(core.root, session), [*kept, entry])
     options = [{"label": YES, "description": "you watched the proof show it working; a "
@@ -392,6 +430,14 @@ def question_of(record: Any, root: Any = None) -> str | None:
     return f"Did you see {record.title} working?\n\n{_flat(evidence.get('summary'))}\n\n{shown}"
 
 
+def _stamp(evidence: Mapping[str, Any]) -> str:
+    """What an owner's yes names of ``evidence``: its time, and for a guided check the
+    script's digest too, so a script recorded again in the same second ends the yes."""
+    guided = evidence.get("guided")
+    at = _flat(evidence.get("at"))
+    return f"{at} {guided.get('digest')}" if isinstance(guided, Mapping) else at
+
+
 def confirmation(core: Core, record_id: Any, question: str,
                  labels: Sequence[Any]) -> dict[str, Any] | None:
     """The ``proof`` the question-answer hook puts on an answer (DEC-257): ``{record, hash,
@@ -403,7 +449,7 @@ def confirmation(core: Core, record_id: Any, question: str,
             or question_of(record, core.root) != question:
         return None
     return {"record": record.id, "hash": record.hash,
-            "evidence_at": _flat(evidence_of(record).get("at"))}
+            "evidence_at": _stamp(evidence_of(record))}
 
 
 def owner_confirmed(core: Core, record_id: str) -> bool:
@@ -418,7 +464,7 @@ def owner_confirmed(core: Core, record_id: str) -> bool:
     evidence = evidence_of(record) if record is not None else None
     if record is None or evidence is None:
         return False
-    at = _flat(evidence.get("at"))
+    at = _stamp(evidence)
     seen = {(record_id, record.hash)}
     carried = approval_aliases(core).get((record_id, record.hash))
     if carried:
@@ -484,8 +530,10 @@ def record_verdict(core: Core, sr_id: str, verdict: str, summary: str,
     """SR-397, SR-398: the only writer of an evaluator's verdict (the evaluator run calls it).
     ``verified`` records passing evidence and logs ``proof-verified``; ``not verified`` records
     failing evidence and logs ``proof-not-verified`` (``retry_left`` only on the first);
-    ``could not check`` writes nothing."""
+    ``could not check`` leaves the record as it is and logs ``proof-unchecked``."""
     if verdict == "could not check":
+        record = _requirement(core, sr_id)
+        core.log_append("events", UNCHECKED, {"record": record.id, "hash": record.hash})
         return {"verdict": verdict}
     if verdict not in ("verified", "not verified"):
         raise CaptureError(f"unknown verdict {verdict!r}")
