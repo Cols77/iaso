@@ -15,8 +15,9 @@ the answer at once.
 
 ## After a merge: two versions left in a record
 
-`{iaso} conflicts` lists them; put each to the owner with the question tool, and their
-pick chooses (or their own typed choose). They may answer in chat instead: iaso reads
+`{iaso} conflicts` lists them; for each, run `{iaso} conflict ask <IC>` and put the question
+it prints to the owner with the question tool, word for word, and their pick chooses (or
+their own typed choose); a reworded question applies nothing. They may answer in chat instead: iaso reads
 their reply against the question and applies it when they clearly pick one version with no
 change asked; otherwise the conflict stays open. Carry nothing yourself: passing on their
 words is refused. If they describe a combination, write it with
