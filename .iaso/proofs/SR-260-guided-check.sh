@@ -3,6 +3,9 @@
 # going through. A throwaway repository, the iaso of this checkout, no model asked. Your yes
 # is played by the script: nothing here is recorded in your project.
 set -eu
+# nothing of your setup or of an enclosing git command reaches the throwaway repository
+unset IASO_PLUGIN_ROOT CLAUDE_PLUGIN_DATA IASO_HOME GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+export GIT_CONFIG_GLOBAL=/dev/null
 REPO=$(git rev-parse --show-toplevel)
 PY=$(cd "$REPO" && cd "$(git rev-parse --git-common-dir)/.." && pwd)/.venv/bin/python
 export PYTHONPATH="$REPO/src"
@@ -14,6 +17,8 @@ git init -q -b main; git config user.email check@example.com; git config user.na
 git commit -q --allow-empty -m start
 iaso init >/dev/null
 iaso hooks install >/dev/null
+# the landing job a merge starts would tidy old temporary folders and may ask a model
+rm .git/hooks/post-commit
 git add -A; git commit -qm "set up"
 git checkout -qb feature
 iaso new requirement --title "Greets you" --statement "The tool greets you." >/dev/null
@@ -28,7 +33,7 @@ echo "1. Merging before you have said yes:"
 if git merge --no-ff feature -m "merge greeting" > merge.log 2>&1; then
   cat merge.log; fail "the merge went through without a yes"
 fi
-grep -q "Greets you" merge.log || { cat merge.log; fail "refused, but not for this proof"; }
+grep -q "Greets you.*you have not said you saw it working" merge.log || { cat merge.log; fail "refused, but not for this proof"; }
 grep "Greets you" merge.log | head -3
 echo "   => refused"
 
