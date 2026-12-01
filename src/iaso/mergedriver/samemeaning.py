@@ -1,7 +1,8 @@
 """SR-469 EX-1 (DEC-646): a conflict whose versions say the same thing in other words is settled
-by iaso itself: main's wording is kept (whichever side main is in the merge) and the other wording is noted on the record. A judge
-reads by meaning (no word rules); a difference in an example or a decision's answer, an
-unreachable judge or a doubt leaves the conflict open for the owner."""
+by iaso itself: main's wording is kept (whichever side main is in the merge) and the other
+wording is noted on the record. A judge reads by meaning (no word rules); a difference in an
+example or a decision's answer, an unreachable judge or a doubt leaves the conflict open for the
+owner."""
 
 from __future__ import annotations
 
@@ -62,7 +63,8 @@ def settle(core: Any, conflict: IntentConflict) -> bool:
                      f"{cf.show_value(n, v.get(other))}" for n, v in fields.items())
     cf.apply_choice(core, conflict, keep, by="iaso-same-meaning")
     record, data, body = cf._read_record(core, conflict)
-    cf._write(core, record, data, (body.rstrip("\n") + "\n\n" if body.strip() else "") + note + "\n")
+    kept = body.rstrip("\n") + "\n\n" if body.strip() else ""
+    cf._write(core, record, data, kept + note + "\n")
     cf.stage_choice(core, record.path)   # apply_choice staged it before the note: stage again
     return True
 
