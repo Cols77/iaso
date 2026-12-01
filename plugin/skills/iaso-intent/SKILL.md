@@ -102,7 +102,8 @@ the meaning changed.
 Proofs the owner picked the evaluator for are not shown by you: run `iaso evaluate proof
 INT-###` once the build is done (one evaluator exercises the intent through all its
 proofs and gives one verdict) and do what its line says.
-Verified: tell the owner the verdict and where the evidence is in your
+Verified: the proof is confirmed; tell the owner the verdict, that it is
+confirmed (never that their acceptance is pending) and where the evidence is in your
 final message, ask nothing. Not verified: fix what it names and run it again, asking
 nothing; still not verified after that retry: tell the owner in one plain line what was not
 shown, and leave the loop open. Could not check, and every proof checked by hand (no
