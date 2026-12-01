@@ -16,8 +16,8 @@ evidence_at}`` and the pending question is removed: the owner's yes is the only 
 of a proof (DEC-257, ``proof.owner_confirmed``). The proof is tagged only when the question
 shown is the one that record's current passing evidence asks, with YES among its options
 (``proof.confirmation``): ``.iaso/session`` is not guarded, so the pending entry only points.
-A stand-in call outside the evaluator's stand-in session (``ask_gate.STAND_IN_ENV`` not ``1``)
-is ignored: an agent's own server under that name must not speak for the owner (SR-210).
+A call of any other tool, the stand-in outside the evaluator's stand-in session
+(``ask_gate.STAND_IN_ENV`` not ``1``) included, is ignored: an agent's own server under that name must not speak for the owner (SR-210).
 The hook approves nothing. During a merge, rebase, cherry-pick or revert the entries are staged
 (``conflicts.stage_choice``) so the commit that finishes it carries them (SR-260 EX-28). A
 dismissed or unanswered question logs nothing. The answer
@@ -74,10 +74,10 @@ def _answered(response: object) -> dict | None:
 def handle(ctx: HookContext) -> HookOutput | None:
     from iaso.hosts.claude_code import ask_gate
 
-    # the stand-in is the owner's voice only in the evaluator's stand-in session (SR-210):
-    # anywhere else a tool of that name is one the agent could have registered itself
-    tool = ctx.data.get("tool_name")
-    if tool == ask_gate.STAND_IN_TOOL and tool not in ask_gate.question_tools():
+    # only a question tool speaks for the owner (SR-210): any other tool a hook matcher
+    # points here, the stand-in outside the evaluator's session included, is one the agent
+    # could have registered itself
+    if ctx.data.get("tool_name") not in ask_gate.question_tools():
         return None
     asked = ctx.data.get("tool_input")
     response = _answered(ctx.data.get("tool_response"))

@@ -133,3 +133,15 @@ def test_the_stand_in_is_a_question_tool_only_in_the_stand_in_session(
     assert ask_gate.question_tools() == ("AskUserQuestion",)
     monkeypatch.setenv(ask_gate.STAND_IN_ENV, "1")
     assert ask_gate.STAND_IN_TOOL in ask_gate.question_tools()
+
+
+@pytest.mark.sr("SR-210")
+def test_a_call_of_any_other_tool_logs_nothing(repo: Path, hook_input) -> None:
+    """report-d39d9c87: a hook matcher pointing another tool here never speaks for the owner."""
+    data = {"questions": ASKED["questions"],
+            "answers": {"Run the slow tests now or later?": "now"}}
+    payload = hook_input("PostToolUse", tool_name="mcp__x__ask", tool_input=ASKED,
+                         tool_response=data)
+    assert question_answer.main(stdin=io.StringIO(payload), stdout=io.StringIO(),
+                                root=repo) == 0
+    assert list(open_core(repo).log_read("events")) == []
