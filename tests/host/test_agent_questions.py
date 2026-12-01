@@ -10,13 +10,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from host.test_answer_rejudge import reader_takes_reply_as_answer  # noqa: F401
 from host.test_answer_rejudge import (  # noqa: F401
     ASK,
     answer,
     judge_asks,
     judge_jobs,
     logged,
+    reader_takes_reply_as_answer,  # noqa: F401
     world,
 )
 from understand.fakes import engine_standins  # noqa: F401 - the fixture
