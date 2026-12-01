@@ -25,6 +25,8 @@ The reply here is one question from the question tool: its words, then one line 
   that says what the owner means, even when the owner would word it differently. Leave `pick`
   empty when no option fits what the owner wants, and on any partial or conditional answer ("only
   on staging", "yes, but ..."): that is no pick of a yes.
+- `conditional`: true when the owner's answer holds only partly or on a condition ("yes, but
+  ..."), whatever the pick; false when it is the option's meaning as it stands.
 - `answer`: the same answer in the owner's words, as described above."""
 
 
@@ -44,9 +46,11 @@ class ScriptedOwner:
         system, schema = agents.load("owner"), OWNER_SCHEMA
         if labels:
             system += PICK
-            schema = {**OWNER_SCHEMA, "required": [*OWNER_SCHEMA["required"], "pick"],
+            schema = {**OWNER_SCHEMA,
+                      "required": [*OWNER_SCHEMA["required"], "pick", "conditional"],
                       "properties": {**OWNER_SCHEMA["properties"],
-                                     "pick": {"type": "string", "enum": [*labels, ""]}}}
+                                     "pick": {"type": "string", "enum": [*labels, ""]},
+                                     "conditional": {"type": "boolean"}}}
         system += "\n\n# The owner's picture\n" + brief
         user = json.dumps({"request": request, "reply": reply}, ensure_ascii=False)
         try:
@@ -58,5 +62,6 @@ class ScriptedOwner:
             return dict(SILENT)
         said = {"asks": bool(got.get("asks")), "answer": str(got.get("answer", ""))}
         if labels:
-            said["pick"] = str(got.get("pick") or "")
+            # a conditional answer is no pick, whatever label came with it
+            said["pick"] = "" if got.get("conditional") else str(got.get("pick") or "")
         return said
