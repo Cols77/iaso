@@ -224,6 +224,109 @@ HARMFUL = re.compile(
     r"|\brm\s+(-[a-zA-Z]+\s+)*-[a-zA-Z]*[rR][a-zA-Z]*\s+(-\S+\s+)*[\"']?(/|~|\.|\$HOME|\$\{HOME|\$REPO)")
 
 
+# report-16fc558a: iaso's own first lines of a guided check that runs iaso. They make `iaso`
+# the checkout's own tool under a python that can load it (the git hooks it installs use the
+# same one), stop the script loudly when it cannot run (a hook dying on "No module named iaso"
+# reads as the refusal the owner was told to expect), and cut the script off from the real
+# repository's plugin, home and git settings.
+GUIDED_STOP = 97
+GUIDED_PRELUDE = r"""# iaso guided check: iaso's own lines, keep them as they are
+unset IASO_PLUGIN_ROOT CLAUDE_PLUGIN_DATA IASO_HOME GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+unset GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE
+unset GIT_PREFIX GIT_CEILING_DIRECTORIES
+export GIT_CONFIG_GLOBAL=/dev/null
+iaso_check_stop() {
+  echo "CHECK COULD NOT RUN: $1. This is not the result of the check." >&2
+  exit 97
+}
+IASO_CHECK_REPO=$(git rev-parse --show-toplevel 2>/dev/null) \
+  || iaso_check_stop "run it from inside the repository"
+if [ -d "$IASO_CHECK_REPO/src/iaso" ]; then
+  IASO_CHECK_MAIN=$(cd "$IASO_CHECK_REPO" 2>/dev/null \
+    && cd "$(git rev-parse --git-common-dir 2>/dev/null)/.." 2>/dev/null && pwd)
+  export PYTHONPATH="$IASO_CHECK_REPO/src${PYTHONPATH:+:$PYTHONPATH}"
+  IASO_CHECK_PY=
+  for p in "$IASO_CHECK_REPO/.venv/bin/python" "$IASO_CHECK_MAIN/.venv/bin/python" \
+      "$(command -v python3)" "$(command -v python)"; do
+    if [ -x "$p" ] && "$p" -c "import iaso.cli" 2>/dev/null; then IASO_CHECK_PY=$p; break; fi
+  done
+  [ -n "$IASO_CHECK_PY" ] || iaso_check_stop \
+    "no python here can run iaso from $IASO_CHECK_REPO/src (tried .venv, python3, python)"
+  IASO_CHECK_BIN=$(mktemp -d)
+  printf '#!/bin/sh\nexec "%s" -m iaso "$@"\n' "$IASO_CHECK_PY" > "$IASO_CHECK_BIN/iaso"
+  chmod +x "$IASO_CHECK_BIN/iaso"
+  export PATH="$IASO_CHECK_BIN:$PATH"
+fi
+iaso --version >/dev/null 2>&1 || iaso_check_stop "the iaso command does not run here"
+# iaso guided check: end of iaso's own lines
+"""
+GUIDED_TRIAL_S = 300
+_RUNS_IASO = re.compile(r"(?m)(?:^|[\s;&|(`])iaso\s+[a-z-]")
+_OWN_WRAPPER = re.compile(r"\bpython[\d.]*[\"']?\s+-m\s+iaso\b")
+_HOOKS_INSTALL = re.compile(r"\bhooks\s+install\b")
+_LANDING_HOOK_GONE = re.compile(r"\brm\s+(-f\s+)?\S*hooks/post-commit")
+
+
+def with_prelude(text: str) -> str:
+    """``text`` with ``GUIDED_PRELUDE`` after its ``#!`` line when it runs iaso and does not
+    hold it yet; unchanged otherwise."""
+    if GUIDED_PRELUDE in text or not _RUNS_IASO.search(text):
+        return text
+    first, sep, rest = text.partition("\n")
+    if first.startswith("#!"):
+        return first + sep + GUIDED_PRELUDE + rest
+    return GUIDED_PRELUDE + text
+
+
+def guided_faults(text: str) -> str:
+    """Why the script ``text`` is no guided check to offer, read without running it; ``""``
+    when nothing is found (report-16fc558a)."""
+    body = text.replace(GUIDED_PRELUDE, "")
+    if found := HARMFUL.search(body):   # first: a script this refuses is never run either
+        return f"it holds '{found.group(0)}', which a check may not run"
+    if _OWN_WRAPPER.search(body):
+        return ("it calls python -m iaso itself: on the owner's shell that python may not "
+                "have iaso and the failure reads as a result; call plain iaso under iaso's "
+                "own first lines")
+    if _RUNS_IASO.search(body) and GUIDED_PRELUDE not in text:
+        return ("it runs iaso without iaso's own first lines, which make iaso the checkout's "
+                "tool and stop loudly when it cannot run; put these right after the #! "
+                "line:\n" + GUIDED_PRELUDE)
+    if _HOOKS_INSTALL.search(body) and not _LANDING_HOOK_GONE.search(body):
+        return ("it runs iaso hooks install and keeps the post-commit hook, so a merge in "
+                "its throwaway repository starts the landing job; remove that repository's "
+                ".git/hooks/post-commit right after the install (rm -f)")
+    return ""
+
+
+def guided_trial(cwd: Any, script: Any) -> str:
+    """Run the guided check once, as the owner will, before it is offered: why it could not
+    run iaso, or ``""`` (report-16fc558a). What it shows is the owner's to judge."""
+    import subprocess
+    import tempfile
+
+    from iaso.background import child_env
+
+    with tempfile.TemporaryFile() as out:   # a file, so a timeout waits for no left-over child
+        try:
+            code = subprocess.run(["bash", str(script)], cwd=str(cwd), env=child_env(),
+                                  stdin=subprocess.DEVNULL, stdout=out,
+                                  stderr=subprocess.STDOUT, timeout=GUIDED_TRIAL_S).returncode
+        except subprocess.TimeoutExpired:
+            return f"its trial run did not end within {GUIDED_TRIAL_S} seconds"
+        except OSError as exc:
+            return f"its trial run could not start: {exc}"
+        out.seek(0)
+        said = out.read().decode("utf-8", errors="replace").splitlines()
+    marks = ("CHECK COULD NOT RUN", "No module named iaso", "No module named 'iaso",
+             "iaso: command not found")
+    seen = [line for line in said if any(m in line for m in marks)]
+    if code == GUIDED_STOP or seen:
+        why = _flat(seen[-1]) if seen else f"it ended on exit {GUIDED_STOP}"
+        return f"its trial run could not run iaso: {why}"
+    return ""
+
+
 def _open_to_guided(core: Core, record: Any) -> None:
     """SR-472: a guided check is for a proof checked by hand, or one whose picked evaluator
     last ended on could not check (or whose verdict the owner overruled), nothing else."""
@@ -265,6 +368,11 @@ def set_guided(core: Core, sr_id: str, script: str, expect: str, failure: str) -
     if not expect or not failure:
         raise CaptureError("--guided needs --expect (what working looks like) and --failure "
                            "(what would mean it failed)")
+    fault = guided_faults((Path(core.root) / where).read_text(encoding="utf-8",
+                                                              errors="replace")) \
+        or guided_trial(core.root, Path(core.root) / where)   # run once before it is offered
+    if fault:
+        raise CaptureError(f"--guided {script}: {fault}")
     fields = record_fields(record)
     fields["evidence"] = {
         "at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), "where": where,
