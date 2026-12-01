@@ -81,12 +81,11 @@ CARD_JUDGED = "  Compatible? JEV: {verdict} ({probability:.2f}){reason}"
 CARD_NO_JUDGMENT = "  Compatible? no judgment available"
 CARD_UNAVAILABLE = "  Compatible? judging unavailable: {cause}"
 CARD_SAY = ("  Ask the owner with the question tool ({ours}'s, {theirs}'s, or combined): "
-            "file your plain wording first (iaso conflict ask {ic} --question ... "
-            "--options ...) and ask exactly what it prints; never in prose")
+            "file your plain wording of {ic} first (/iaso conflicts says how) and ask exactly "
+            "what is filed; never in prose")
 CARD_SAY_COMBINED = ("  Ask the owner with the question tool ({ours}'s, {theirs}'s, or the "
-                     "combined one): file your plain wording first (iaso conflict ask {ic} "
-                     "--question ... --options ...) and ask exactly what it prints; never in "
-                     "prose")
+                     "combined one): file your plain wording of {ic} first (/iaso conflicts "
+                     "says how) and ask exactly what is filed; never in prose")
 CONFLICTS_HEADER = "intent conflicts wait for your choice (/iaso conflicts):"
 NO_CONFLICTS = "iaso: no intent conflict waits for you"
 CONFLICTS_BRIEF = "iaso: {n} intent conflict(s) await your choice (/iaso conflicts)"

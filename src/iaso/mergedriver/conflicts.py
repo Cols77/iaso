@@ -26,6 +26,7 @@ from typing import Any
 from iaso.contracts import IntentConflict
 from iaso.model import record_hash
 from iaso.normalize import canonical_json, sha256_bytes
+from iaso.paths import state_dir
 from iaso.present import owner_text
 
 JUDGE_TIMEOUT_S = 5.0
@@ -640,9 +641,21 @@ def pending(root: Any, session: str) -> list[dict[str, Any]]:
 
 
 def shown_as(question: Mapping[str, Any]) -> list[Any]:
-    """The parts of a question-tool question an owner reads: its words, labels, descriptions."""
-    return [str(question.get("question")), [[str(o.get("label")), str(o.get("description") or "")]
-                                            for o in question.get("options") or ()]]
+    """Everything of a question-tool question the owner reads or that shapes the answer:
+    words, header, whether several may be picked, labels, descriptions, previews."""
+    return [str(question.get("question")), str(question.get("header") or ""),
+            bool(question.get("multiSelect")),
+            [[str(o.get("label")), str(o.get("description") or ""), str(o.get("preview") or "")]
+             for o in question.get("options") or ()]]
+
+
+def _facts(conflict: IntentConflict) -> str:
+    """What iaso itself says under the agent's words (SR-267, SR-470): the title and both
+    versions with the differing words side by side, and the proposed combined version."""
+    said = question_of(conflict)["question"]
+    combined = (conflict.proposed or {}).get("fields") or {}
+    return said + "".join(f"\nCombined, {field_name(name)}: {show_value(name, value)}"
+                          for name, value in combined.items())
 
 
 def _worded(conflict: IntentConflict, question: str | None, header: str | None,
@@ -665,12 +678,13 @@ def _worded(conflict: IntentConflict, question: str | None, header: str | None,
             raise ConflictError("iaso: --options is a JSON list of {label, description} with "
                                 "exactly these labels, in this order: "
                                 + "; ".join(labels)) from None
-    worded = {**own, "question": question or own["question"], "header": header or own["header"],
-              "options": given}
     if (question or header or options) and judge._LEFT_IN.search(" ".join(
-            [worded["question"], worded["header"], *(o["description"] for o in given)])):
+            [question or "", header or "",
+             *(str(o.get("description") or "") for o in (given if options else ()))])):
         raise ConflictError("iaso: put the question in the owner's terms, with no record id")
-    return worded
+    asked = own["question"] if not (question or header or options) else "\n\n".join(
+        filter(None, [question, _facts(conflict)]))
+    return {**own, "question": asked, "header": header or own["header"], "options": given}
 
 
 def ask(core: Any, ref: str, session: str, *, question: str | None = None,
@@ -684,10 +698,16 @@ def ask(core: Any, ref: str, session: str, *, question: str | None = None,
 
     conflict = find(core, ref)
     worded = _worded(conflict, question, header, options)
+    key = question_key(worded["question"])
+    for path in (state_dir(Path(core.root)) / "session").glob(f"*/{QUESTIONS_FILE}"):
+        for q in pending(core.root, path.parent.name):
+            if q.get("key") == key and q.get("ic") != conflict.ic:
+                raise ConflictError(f"iaso: that question is already filed for {q.get('ic')}; "
+                                    "word this one so the owner can tell them apart")
     kept = [q for q in pending(core.root, session) if q.get("ic") != conflict.ic]
     files.write_json_atomic(files.session_dir(Path(core.root), session) / QUESTIONS_FILE,
-                            [*kept, {"key": question_key(worded["question"]),
-                                     "ic": conflict.ic, "version": version_of(conflict),
+                            [*kept, {"key": key, "ic": conflict.ic, "title": conflict.title,
+                                     "version": version_of(conflict),
                                      "shown": shown_as(worded)}])
     return {"questions": [worded]}
 

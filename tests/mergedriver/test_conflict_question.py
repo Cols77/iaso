@@ -97,9 +97,11 @@ def test_an_answer_that_applied_nothing_still_closes_the_question(held, hook_inp
     assert len(open_conflicts(open_core(feat))) == 1
 
 
-def _said(root: Path, hook_input, question: str, options: list, answer: str) -> str:
+def _said(root: Path, hook_input, question: str, options: list, answer: str,
+          header: str = "") -> str:
     payload = hook_input("PostToolUse", tool_name="AskUserQuestion",
-                         tool_input={"questions": [{"question": question, "options": options}]},
+                         tool_input={"questions": [{"question": question, "options": options,
+                                                    "header": header}]},
                          tool_response={"answers": {question: answer}})
     out = io.StringIO()
     assert question_answer.main(stdin=io.StringIO(payload), stdout=out, root=root) == 0
@@ -175,7 +177,8 @@ def test_an_error_in_the_other_checkout_loses_no_answer(
 
     monkeypatch.setattr(conflicts, "apply_choice", broken)
     one = asked["questions"][0]
-    said = _said(root, hook_input, one["question"], one["options"], "Keep main's version")
+    said = _said(root, hook_input, one["question"], one["options"], "Keep main's version",
+                 one["header"])
     assert "disk gone" in said
     assert events(root, "question-answer")
 
@@ -212,3 +215,37 @@ def test_a_title_in_an_unfiled_question_is_said(held, hook_input) -> None:
     said = _said(feat, hook_input, f"{title}: which holds?", asked["questions"][0]["options"],
                  "Both")
     assert "no answer was applied to IC-001" in said
+
+
+def _worded(feat: Path, **kw) -> dict:
+    return conflicts.ask(open_core(feat), "IC-001", "worktree-session",
+                         question="Which wording of the relay should hold?", **kw)
+
+
+def test_iasos_own_facts_follow_the_agents_words(held) -> None:
+    _, feat, _ = held
+    asked = _worded(feat)["questions"][0]["question"]
+    title = conflicts.find(open_core(feat), "IC-001").title
+    assert asked.startswith("Which wording of the relay should hold?")
+    assert title in asked and "[main: " in asked
+
+
+@pytest.mark.parametrize("change", [{"header": "Other"}, {"multiSelect": True}])
+def test_a_changed_frame_applies_nothing(held, hook_input, change: dict) -> None:
+    root, feat, _ = held
+    asked = _worded(feat)
+    shown = {"questions": [{**asked["questions"][0], **change}]}
+    _answer(root, hook_input, shown, "Keep main's version")
+    assert len(open_conflicts(open_core(feat))) == 1
+
+
+def test_the_same_words_are_filed_for_one_conflict_only(held) -> None:
+    _, feat, _ = held
+    asked = _worded(feat)["questions"][0]["question"]
+    from iaso.understand import files
+    from iaso.understand.judge import question_key
+
+    files.write_json_atomic(files.session_dir(feat, "other") / conflicts.QUESTIONS_FILE,
+                            [{"key": question_key(asked), "ic": "IC-999"}])
+    with pytest.raises(conflicts.ConflictError, match="already filed for IC-999"):
+        _worded(feat)

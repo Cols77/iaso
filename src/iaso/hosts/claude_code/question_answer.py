@@ -256,7 +256,8 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     live = [e for e in entries if not e.get("non_answer")]
     matched = _step(ctx, skipped, "match", lambda: _match(core, ctx, live), [])
     _step(ctx, skipped, "conflicts",
-          lambda: _apply_conflicts(core, ctx.session_id, live, key_of, lines))
+          lambda: _apply_conflicts(core, ctx.session_id, live, key_of, lines,
+                                   (ctx.data.get("tool_input") or {}).get("questions") or []))
     elsewhere = _step(ctx, skipped, "proofs",
                       lambda: _tag_proofs(core, ctx.session_id, live, key_of), [])
     _step(ctx, skipped, "waivers", lambda: _tag_waivers(core, ctx.session_id, live, key_of))
@@ -542,7 +543,7 @@ NOT_FILED = ("iaso: no answer was applied to {ic}: that question was not filed w
 
 
 def _apply_conflicts(core, session: str, entries: list[dict], key_of,
-                     lines: list[str]) -> None:
+                     lines: list[str], raw: list) -> None:
     """report-cee7804c, report-d719918c, DEC-685: the owner's answer to a conflict question
     filed with ``iaso conflict ask`` is applied in the checkout that filed it, and only when
     what was shown (question, labels, descriptions) is what was filed there and the conflict
@@ -552,6 +553,7 @@ def _apply_conflicts(core, session: str, entries: list[dict], key_of,
     closes it, applied or not (SR-212); a mere mention closes nothing. An applied entry
     carries ``conflict: {ic, record, take}``."""
     from iaso.api import open_core
+    from iaso.capture import proof
     from iaso.mergedriver import conflicts
     from iaso.understand import files
 
@@ -562,26 +564,31 @@ def _apply_conflicts(core, session: str, entries: list[dict], key_of,
         named = {c.ic: c.title for c in conflicts.open_conflicts(core)}
     except Exception:  # noqa: BLE001 - logging the owner's answers comes first
         named = {}
-    named.update({str(q.get("ic")): named.get(str(q.get("ic"))) for _r, _p, q in pending})
+    named.update({str(q.get("ic")): named.get(str(q.get("ic"))) or q.get("title")
+                  for _r, _p, q in pending})
+    # a proof question may name a requirement a conflict is on: it is not a conflict question
+    proofs = {q.get("key") for root, path in _proof_files(core, session)
+              for q in proof.pending(root, path.parent.name)}
+    frames = {str(i.get("question")): i for i in raw if isinstance(i, dict)}
     closing: set[tuple[Path, str]] = set()
-    refused: dict[str, str] = {}
+    refused: dict[tuple[Any, str], str] = {}
     chosen: dict[tuple[Path, str], list[tuple[dict, Any, Any]]] = {}
 
-    def refuse(ic: str, why: str) -> None:
-        refused.setdefault(ic, NOT_APPLIED.format(ic=ic, why=why))
+    def refuse(root: Path, ic: str, why: str) -> None:
+        refused.setdefault((root, ic), NOT_APPLIED.format(ic=ic, why=why))
 
     for entry in entries:
         asked = str(entry["question"])
         hits = [p for p in pending if p[2].get("key") == key_of(asked)]
         if not hits:
-            if entry.get("asked") or entry.get("proof"):
+            if entry.get("asked") or entry.get("proof") or key_of(asked) in proofs:
                 continue
             for ic, title in named.items():
                 if re.search(rf"\b{re.escape(ic)}\b", asked, re.IGNORECASE) \
                         or title and title.casefold() in asked.casefold():
-                    refused.setdefault(ic, NOT_FILED.format(ic=ic))
+                    refused.setdefault((None, ic), NOT_FILED.format(ic=ic))
             continue
-        shown = conflicts.shown_as(entry)
+        shown = conflicts.shown_as(frames.get(asked) or entry)
         good: dict[tuple[Path, str], tuple[Any, Any]] = {}
         unread = False
         for root, path, q in hits:
@@ -590,36 +597,38 @@ def _apply_conflicts(core, session: str, entries: list[dict], key_of,
             try:
                 where = core if root == Path(core.root) else open_core(root)
                 conflict = conflicts.find(where, ic)
-                if q.get("shown") == shown and q.get("version") == conflicts.version_of(
-                        conflict):
+                labels = [o["label"] for o in conflicts.question_of(conflict)["options"]]
+                if q.get("shown") == shown and [o[0] for o in shown[3]] == labels \
+                        and q.get("version") == conflicts.version_of(conflict):
                     good[(root, ic)] = (where, q.get("version"))
                 else:
-                    refuse(ic, "what was shown or the conflict differs from what was filed")
+                    refuse(root, ic, "what was shown or the conflict differs from what was "
+                           "filed")
             except Exception as exc:  # noqa: BLE001 - another checkout loses no answer
                 unread = True
-                refuse(ic, "it cannot be read: " + " ".join(str(exc).split()))
+                refuse(root, ic, "it cannot be read: " + " ".join(str(exc).split()))
         if unread or len(good) > 1:
-            for _root, ic in good:
-                refuse(ic, "a checkout holding it cannot be read" if unread
+            for root, ic in good:
+                refuse(root, ic, "a checkout holding it cannot be read" if unread
                        else "the question is on file in more than one checkout")
             continue
         for target, (where, version) in good.items():
             chosen.setdefault(target, []).append((entry, where, version))
-    for (_root, ic), said in chosen.items():
+    for (root, ic), said in chosen.items():
         if len({entry["answer"] for entry, _w, _v in said}) > 1:
-            refuse(ic, "the answers contradict each other")
+            refuse(root, ic, "the answers contradict each other")
             continue
         entry, where, version = said[0]
         try:
             done = conflicts.answer_asked(where, ic, entry["answer"], version)
         except Exception as exc:  # noqa: BLE001 - the answer is still logged; it stays open
-            refuse(ic, " ".join(str(exc).split()))
+            refuse(root, ic, " ".join(str(exc).split()))
             continue
         if done is None:
-            refuse(ic, "it is not one of the choices")
+            refuse(root, ic, "it is not one of the choices")
         else:
             entry["conflict"] = {k: done.get(k) for k in ("ic", "record", "take")}
-            refused.pop(ic, None)     # applied: nothing says it stays open
+            refused.pop((None, ic), None)    # applied: a mention of it needs no line
     lines.extend(refused.values())
     for path in {path for path, _ic in closing}:
         gone = {ic for p, ic in closing if p == path}
