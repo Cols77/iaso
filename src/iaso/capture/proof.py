@@ -64,9 +64,15 @@ EVALUATOR_OPTION = "An independent evaluator checks it for me"   # the loop's pr
 _EVALUATOR = r"(?:(?:the|an) )?(?:independent )?(?:proof )?evaluator"
 _OBJECT = r"(?:it|this|(?:this|the) proofs?|them)"
 _DIRECTIVE = (rf"(?:(?:please )?use {_EVALUATOR}(?: (?:for|to check) {_OBJECT})?"
-              rf"|{_EVALUATOR} checks {_OBJECT}(?: for me)?)")
+              rf"|{_EVALUATOR} checks {_OBJECT}(?: for me)?)(?:,? please)?")
 _PICK = re.compile(rf"(?:(?:independent )?(?:proof )?evaluator(?:, already decided)?: )?"
                    rf"(?:yes(?:, {_DIRECTIVE})?|(?:yes, )?{_DIRECTIVE})[.!]?", re.IGNORECASE)
+_QUOTED = re.compile(r"""```.*?```|`[^`]*`|"[^"]*"|“[^”]*”|‘[^’]*’|«[^»]*»"""
+                     r"""|(?<!\w)'.*?'(?!\w)""", re.DOTALL)
+_TAKEN_BACK = re.compile(
+    r"\b(?:scrap|ignore|disregard|never ?mind|forget|cancel|instead|actually|on second thought"
+    r"|strike that|take that back|do not do|don'?t do|following|check\w*(?: \w+){0,3} myself)\b"
+    r"|^(?:no|nope|wait)\b|^(?:not|don'?t|do not|but)\W*$", re.IGNORECASE)
 
 
 def _flat(value: Any) -> str:
@@ -104,41 +110,85 @@ def evaluator_picked(record: Record, core: Core | None = None) -> bool:
     return proof is not None and evaluatorpref.always(core)
 
 
-def request_picks_evaluator(words: str) -> bool:
-    """Whether ``words`` plainly pick the evaluator: some sentence names it and every sentence
-    naming it is a pick. Silence, a no, a question or a condition picks nothing."""
-    # shortcut: a fixed set of phrasings, and a retraction that never says "evaluator" is not
-    # seen; ask the judge to read the sentence if owners' picks are missed
-    naming = [s for s in re.split(r"(?<=[.!?;])\s+", words.strip()) if "evaluat" in s.lower()]
-    return bool(naming) and all(_PICK.fullmatch(s) for s in naming)
+def request_picks_evaluator(text: str) -> bool:
+    """Whether the request ``text`` plainly picks the evaluator: a line or sentence outside any
+    quote is nothing but the pick, every other one naming the evaluator is too, and nothing
+    takes it back. Anything less clear picks nothing, so the owner is asked."""
+    # shortcut: a fixed set of phrasings and retraction words, erring towards asking; have the
+    # judge read the request if owners' picks are missed
+    body = re.sub(r"\A\s*[/$]iaso\S*(?:[ \t]+(?:intent|clarify)\b)?", "", text)
+    body = _QUOTED.sub(" … ", body)
+    if re.search(r'["`“”«»]|(?<!\w)\'|<pasted_content|^\s*>', body, re.MULTILINE):
+        return False
+    units = [u.strip() for u in re.split(r"(?<=[.!?])\s+|\n+", body) if u.strip()]
+    if any(_TAKEN_BACK.search(u) for u in units):
+        return False
+    naming = [n for n, u in enumerate(units) if "evaluat" in u.lower()]
+    return bool(naming) and all(
+        _PICK.fullmatch(units[n]) and not (n and units[n - 1].endswith(":")) for n in naming)
 
 
 def _picked_in_request(core: Core, session: str, digest: str) -> bool:
     """report-fe984f8c: the loop's opening request, as the host's prompt hook recorded the
-    owner typing it, picks the evaluator. A turn the agent recorded never counts (SR-210)."""
+    owner typing it, picks the evaluator, and no later message of theirs says otherwise. A
+    turn the agent recorded never counts (SR-210)."""
     from iaso.approvals import is_owner_entry
     from iaso.understand import clarify
 
+    said: list[Mapping[str, Any]] = []
     for line in core.paths.prompt_lines():
         try:
             entry = json.loads(line)
         except ValueError:
             continue
         if isinstance(entry, Mapping) and entry.get("session") == session \
-                and entry.get("digest") == digest and entry.get("via") == "hook" \
-                and is_owner_entry(entry):
-            text = str(entry.get("text") or "")
-            if "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest() == digest \
-                    and request_picks_evaluator(clarify.commanded_words(text) or ""):
-                return True
-    return False
+                and entry.get("via") == "hook" and is_owner_entry(entry):
+            said.append(entry)
+    opening = [e for e in said if e.get("digest") == digest
+               and "sha256:" + hashlib.sha256(str(e.get("text")).encode("utf-8")).hexdigest()
+               == digest and clarify.commanded_words(str(e.get("text"))) is not None
+               and request_picks_evaluator(str(e.get("text")))]
+    if not opening:
+        return False
+    since = min(str(e.get("at") or "") for e in opening)
+    return all(request_picks_evaluator(str(e.get("text"))) for e in said
+               if e.get("digest") != digest and str(e.get("at") or "") >= since
+               and "evaluat" in str(e.get("text")).lower())
 
 
-def require_pick(core: Core) -> None:
+def intents_of(core: Core, sr_id: str) -> list[tuple[str | None, str]]:
+    """``(intent, the digest prefix of the request it was captured from)`` for each intent
+    the requirement derives from."""
+    index = core.index()
+    out: list[tuple[str | None, str]] = []
+    for link in index[sr_id].links if sr_id in index else ():
+        target = index.get(link.target.record or "")
+        if link.kind == "derives_from" and target is not None and target.kind == "intent":
+            out.append((str(target.id), str(target.fields.get("prompt") or "")))
+    return out
+
+
+def _bound_pick(core: Core, session: str, held: Sequence[Mapping[str, Any]],
+                intent: str | None, prompt: str, declined: Sequence[str]) -> bool:
+    """Whether the request that opened this intent's own loop picked the evaluator: the loop
+    claimed by ``intent``, else an unclaimed one opened by the request it was captured from."""
+    prefix = prompt.removeprefix("sha256:")
+    own = [d for d in held
+           if (intent is not None and d.get("intent") == intent)
+           or (d.get("intent") is None and prefix
+               and str(d.get("digest")).removeprefix("sha256:").startswith(prefix))]
+    if not own:
+        return False
+    loop = own[-1]
+    return not any(at >= str(loop.get("opened_at") or "") for at in declined) \
+        and _picked_in_request(core, session, str(loop.get("digest")))
+
+
+def require_pick(core: Core, targets: Sequence[tuple[str | None, str]] = ()) -> None:
     """SR-396 EX-3: a new evaluator pick is refused unless the owner, in this session and since
-    its open loop opened, answered a question offering the evaluator, or the request that
-    opened the loop picked it and no such question was answered otherwise. A loop opened in
-    main keeps its answers in main's log, so that log is read too."""
+    its open loop opened, answered a question offering the evaluator, or, for every one of
+    ``targets`` (``intents_of``), the request that opened that intent's loop picked it. A loop
+    opened in main keeps its answers in main's log, so that log is read too."""
     from iaso.api import open_core
     from iaso.capture import evaluatorpref
     from iaso.stale import current_session
@@ -147,27 +197,29 @@ def require_pick(core: Core) -> None:
     if evaluatorpref.always(core):     # SR-434: the owner's standing choice is the pick
         return
     root = Path(core.root)
-    session = current_session(root)
+    # DEC-667: under Codex only its own thread; no session setting points at another's pick
+    session = cmd_intent.codex_thread() or current_session(root)
     held = [d for _, d in cmd_intent.loops(root, session)
             if not d.get("handed_to") and not cmd_intent._passed(d, "build")]
     since = str(held[-1].get("opened_at") or "") if held else ""
-    declined = False
+    declined: list[str] = []
     for n, checkout in enumerate(cmd_intent._checkouts(root)):
         for e in (core if n == 0 else open_core(checkout)).events():
             if e.kind != "question-answer" or e.payload.get("session") != session \
                     or e.payload.get("non_answer") \
-                    or e.payload.get("via") != "question-tool" or e.at < since:
+                    or e.payload.get("via") != "question-tool":
                 continue
             labels = [o.get("label") for o in e.payload.get("options") or []
                       if isinstance(o, Mapping)]
             # shortcut: a free-text answer counts as a pick unless it is another option's
             # label; judge the answer if a free-text "no" is ever taken as a pick
             if EVALUATOR_OPTION in labels:
-                if e.payload.get("answer") not in set(labels) - {EVALUATOR_OPTION}:
+                if e.payload.get("answer") in set(labels) - {EVALUATOR_OPTION}:
+                    declined.append(e.at)
+                elif e.at >= since:
                     return
-                declined = True
-    if held and not declined \
-            and _picked_in_request(core, session, str(held[-1].get("digest"))):
+    if targets and all(_bound_pick(core, session, held, intent, prompt, declined)
+                       for intent, prompt in targets):
         return
     raise CaptureError("the owner did not pick the evaluator in this loop: offer it at the "
                        f'proof question (first option "{EVALUATOR_OPTION}") and set it only '
@@ -865,7 +917,7 @@ def run(command: str, argv: list[str]) -> int:
                                f"stays; the owner's yes still confirms it (iaso proof "
                                f"{args.sr} --ask)")
         if args.evaluator and not evaluator_picked(record, core):
-            require_pick(core)
+            require_pick(core, intents_of(core, args.sr) or [(None, "")])
         if args.plan is not None or args.kind is not None or args.post_merge is not None \
                 or args.evaluator is not None:
             record, dropped = set_plan(core, args.sr, args.plan, args.kind, args.post_merge,
