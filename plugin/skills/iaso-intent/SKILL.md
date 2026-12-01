@@ -47,6 +47,11 @@ Stage A, clarify and integrate, until `iaso intent gate clarify` passes:
   change" and "contradicts" lines. A contradiction or an extension is a question to the
   owner, naming the requirement and its example, asked before the candidate is written;
   never a silent choice.
+- When the owner's opening request itself states how they will see it working, that is the
+  proof: do not ask for it again. When it also says in plain words to use the evaluator
+  ("use the independent evaluator", "evaluator: yes"), add `--evaluator` without asking;
+  when it plainly declines it, add nothing and do not offer it. Silence about the evaluator
+  is no decline: offer it. `--evaluator` refused: ask the question below, once.
 - Ask the owner how they will see this working ("how will you see this working?"); that is
   the proof, recorded on each requirement with `iaso proof SR-### --plan ... --kind
   live-session|hook|command|other`. A proof that can only be shown once the branch is in main

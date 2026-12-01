@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import re
 import shlex
 import sys
@@ -59,6 +60,13 @@ YES = "Yes, I saw it working"
 NO = "No, not yet"
 COULDNT_RUN = "I couldn't run it"   # SR-472: the guided check's third answer
 EVALUATOR_OPTION = "An independent evaluator checks it for me"   # the loop's proof question
+# report-fe984f8c: the sentences of an opening request that pick the evaluator
+_EVALUATOR = r"(?:(?:the|an) )?(?:independent )?(?:proof )?evaluator"
+_OBJECT = r"(?:it|this|(?:this|the) proofs?|them)"
+_DIRECTIVE = (rf"(?:(?:please )?use {_EVALUATOR}(?: (?:for|to check) {_OBJECT})?"
+              rf"|{_EVALUATOR} checks {_OBJECT}(?: for me)?)")
+_PICK = re.compile(rf"(?:(?:independent )?(?:proof )?evaluator(?:, already decided)?: )?"
+                   rf"(?:yes(?:, {_DIRECTIVE})?|(?:yes, )?{_DIRECTIVE})[.!]?", re.IGNORECASE)
 
 
 def _flat(value: Any) -> str:
@@ -96,10 +104,41 @@ def evaluator_picked(record: Record, core: Core | None = None) -> bool:
     return proof is not None and evaluatorpref.always(core)
 
 
+def request_picks_evaluator(words: str) -> bool:
+    """Whether ``words`` plainly pick the evaluator: some sentence names it and every sentence
+    naming it is a pick. Silence, a no, a question or a condition picks nothing."""
+    # shortcut: a fixed set of phrasings, and a retraction that never says "evaluator" is not
+    # seen; ask the judge to read the sentence if owners' picks are missed
+    naming = [s for s in re.split(r"(?<=[.!?;])\s+", words.strip()) if "evaluat" in s.lower()]
+    return bool(naming) and all(_PICK.fullmatch(s) for s in naming)
+
+
+def _picked_in_request(core: Core, session: str, digest: str) -> bool:
+    """report-fe984f8c: the loop's opening request, as the host's prompt hook recorded the
+    owner typing it, picks the evaluator. A turn the agent recorded never counts (SR-210)."""
+    from iaso.approvals import is_owner_entry
+    from iaso.understand import clarify
+
+    for line in core.paths.prompt_lines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, Mapping) and entry.get("session") == session \
+                and entry.get("digest") == digest and entry.get("via") == "hook" \
+                and is_owner_entry(entry):
+            text = str(entry.get("text") or "")
+            if "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest() == digest \
+                    and request_picks_evaluator(clarify.commanded_words(text) or ""):
+                return True
+    return False
+
+
 def require_pick(core: Core) -> None:
     """SR-396 EX-3: a new evaluator pick is refused unless the owner, in this session and since
-    its open loop opened, answered a question offering the evaluator. A loop opened in main
-    keeps its answers in main's log, so that log is read too."""
+    its open loop opened, answered a question offering the evaluator, or the request that
+    opened the loop picked it and no such question was answered otherwise. A loop opened in
+    main keeps its answers in main's log, so that log is read too."""
     from iaso.api import open_core
     from iaso.capture import evaluatorpref
     from iaso.stale import current_session
@@ -112,6 +151,7 @@ def require_pick(core: Core) -> None:
     held = [d for _, d in cmd_intent.loops(root, session)
             if not d.get("handed_to") and not cmd_intent._passed(d, "build")]
     since = str(held[-1].get("opened_at") or "") if held else ""
+    declined = False
     for n, checkout in enumerate(cmd_intent._checkouts(root)):
         for e in (core if n == 0 else open_core(checkout)).events():
             if e.kind != "question-answer" or e.payload.get("session") != session \
@@ -122,9 +162,13 @@ def require_pick(core: Core) -> None:
                       if isinstance(o, Mapping)]
             # shortcut: a free-text answer counts as a pick unless it is another option's
             # label; judge the answer if a free-text "no" is ever taken as a pick
-            if EVALUATOR_OPTION in labels and e.payload.get("answer") not in (
-                    set(labels) - {EVALUATOR_OPTION}):
-                return
+            if EVALUATOR_OPTION in labels:
+                if e.payload.get("answer") not in set(labels) - {EVALUATOR_OPTION}:
+                    return
+                declined = True
+    if held and not declined \
+            and _picked_in_request(core, session, str(held[-1].get("digest"))):
+        return
     raise CaptureError("the owner did not pick the evaluator in this loop: offer it at the "
                        f'proof question (first option "{EVALUATOR_OPTION}") and set it only '
                        "on their answer; a pick of an earlier loop does not carry over")
