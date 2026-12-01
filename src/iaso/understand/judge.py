@@ -581,7 +581,7 @@ def answers_by_key(core: Any) -> dict[str, str]:
             for key in e.payload["asked"].get("keys") or ():
                 out[str(key)] = said[str(e.payload.get("answer"))]
         elif e.kind == "question-answer" and not e.payload.get("free_text") \
-                and not e.payload.get("study"):
+                and not e.payload.get("study") and not e.payload.get("non_answer"):
             answer = str(e.payload.get("answer") or "")
             said[str(e.digest)] = answer
             out[question_key(str(e.payload.get("question") or ""))] = answer
@@ -631,7 +631,8 @@ def _closures(core: Any) -> tuple[set[str], dict[Topic, list[set[str]]]]:
     for e in events_of(core, ("question-answer", "answer-bound", "question-withdrawn",
                               "answer-unbound", "pre-intent")):
         # whichever session asked or answered: the owner's answer closes the question
-        if e.kind == "question-answer" and not e.payload.get("study"):
+        if e.kind == "question-answer" and not e.payload.get("study") \
+                and not e.payload.get("non_answer"):
             close(e.payload.get("asked"), question_key(str(e.payload.get("question") or "")),
                   topic=not e.payload.get("free_text"))
         elif e.kind == "answer-bound" and isinstance(e.payload.get("asked"), Mapping):
@@ -1113,6 +1114,7 @@ def _bind_earlier_answer(core: Any, session: str, worded: Mapping[str, Any]) -> 
     left = [q for q in unanswered_anywhere(core) if q.get("key") in worded["covers"]]
     said = next((e for e in reversed(core.events()) if e.kind == "question-answer"
                  and e.payload.get("session") == session and not e.payload.get("asked")
+                 and not e.payload.get("non_answer")
                  and question_key(str(e.payload.get("question") or "")) == worded["key"]), None)
     if said is None:
         return

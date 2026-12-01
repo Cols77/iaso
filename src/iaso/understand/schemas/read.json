@@ -24,6 +24,7 @@
           "rejection": {"type": ["string", "null"], "enum": ["misread", "intent-changed", null]},
           "change": {"type": ["string", "null"], "description": "What the owner asked to change, or the chosen version or combination."},
           "option": {"type": ["string", "null"], "description": "For a question that offers choices: the exact label of the one offered choice the message picks as it stands; null when it picks none or asks for a change to it."},
+          "asks_back": {"type": "boolean", "description": "True when the message asks a question back about the item, or asks for the question itself to be changed (reworded, shown differently), and picks no offered choice."},
           "evidence": {"type": "string", "description": "The owner's exact words that carry this answer, copied from the message."},
           "confidence": {"type": "number", "minimum": 0, "maximum": 1}
         }

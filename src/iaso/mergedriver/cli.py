@@ -41,6 +41,9 @@ def _conflicts(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     core = open_core(resolve_root(args.root))
     settled = _apply_settled(core)
+    from iaso.mergedriver.samemeaning import settle_all
+
+    settle_all(core)   # SR-469: a same-meaning clash is settled here too, never put to the owner
     found = list(mod.open_conflicts(core))
     early = _early_open(core, " ".join(args.words))
     if args.words and found:

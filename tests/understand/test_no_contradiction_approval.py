@@ -22,7 +22,6 @@ from understand import test_judge_cascade  # noqa: E402
 from understand.fakes import FakeDispatcher, as_worker  # noqa: E402
 from understand.test_judge_cascade import (  # noqa: E402
     StubJev,
-    calibrate_to,
     configure,
     fast_track_on,
 )

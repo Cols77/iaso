@@ -447,6 +447,10 @@ def record_entry(record: Any) -> dict[str, str]:
             or getattr(record, "title", ""))
     entry = {"title": str(getattr(record, "title", "")), "hash": str(getattr(record, "hash", "")),
              "text": _clip(str(text))}
+    if hasattr(record, "body"):  # SR-469: the version without its bookkeeping
+        from iaso.model import substance_hash
+
+        entry["substance"] = substance_hash(fields, str(record.body))
     if fields.get("feature"):
         entry["feature"] = str(fields["feature"])
     if getattr(record, "path", ""):
