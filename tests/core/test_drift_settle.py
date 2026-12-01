@@ -151,6 +151,36 @@ def test_the_turns_own_change_is_diagnosed_as_its_own(project: Path, monkeypatch
     assert [kw["own_change"] for kw in seen] == [True]
 
 
+@pytest.mark.sr("SR-198")
+def test_the_hook_hands_a_confirmed_rewording_to_the_session(project: Path, monkeypatch) -> None:
+    """DEC-680: the turn the diagnosis read is a guess, so the end-of-turn check rewrites no
+    confirmed requirement: the session is told the wording and rewords it from its work."""
+    (project / "src" / "calc.py").write_text(REFACTORED, "utf-8")
+    _models(monkeypatch, False, dict(outcome="reword", explanation="the turn asked for it",
+                                     topic="Adds numbers",
+                                     proposed_wording="add returns the total."))
+    monkeypatch.setattr(type(open_core(project)), "status", lambda self, ids: {
+        i: SimpleNamespace(confirmation="confirmed") for i in ids})
+    core = open_core(project)
+    said = stale.settle_drift(core, "s1", stale.stale_rows(core))
+    assert open_core(project).index()["SR-001"].fields["statement"] == "add returns the sum."
+    assert _state(project) == "stale" and asked(project, "s1") == []
+    (line,) = said
+    assert LINK in line and "add returns the total." in line
+
+
+@pytest.mark.sr("SR-198")
+def test_only_links_this_turn_made_stale_are_the_sessions_own(project: Path) -> None:
+    core = open_core(project)
+    assert stale.own_links(core, "s1") == set()      # no turn baseline: nothing is its own
+    stale.write_baseline(core, "s1", "t1")
+    (project / ".iaso" / "session" / "s1" / "turn.json").write_text('{"turn_id": "t1"}', "utf-8")
+    (project / "src" / "calc.py").write_text(REFACTORED, "utf-8")
+    assert stale.own_links(open_core(project), "s1") == {LINK}
+    stale.write_baseline(open_core(project), "s1", "t1")   # stale before the turn began
+    assert stale.own_links(open_core(project), "s1") == set()
+
+
 def test_ex3_two_confirmed_records_that_contradict_raise_one_card_which_wins(
         project: Path, write_record, monkeypatch) -> None:
     write_record(project, SR2)

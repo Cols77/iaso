@@ -119,6 +119,16 @@ def test_a_changed_meaning_is_the_sessions_to_settle_no_case_no_question(
     assert debug.open_cases(stale_link) == [] and asked(stale_link, "s1") == []
 
 
+@pytest.mark.sr("SR-300")
+def test_a_changed_link_of_a_record_that_waits_for_the_judge_keeps_its_case(
+        stale_link: Path, monkeypatch) -> None:
+    """The turn is not held for a record that waits, so its changed link is not dropped."""
+    _repin(monkeypatch, AfterTests(refused=[(LINK, CHANGED.format(reason="rounded"))],
+                                   unreachable="no model"))
+    stale.settle_drift(open_core(stale_link), "s1", [SimpleNamespace(record="SR-001")])
+    assert [c["target"] for c in debug.open_cases(stale_link)] == [LINK]
+
+
 def test_ex3_each_case_is_rerun_once_and_listed_with_the_counts(
         stale_link: Path, monkeypatch, capsys) -> None:
     debug.open_case(stale_link, id=LINK, kind="stale-refused", target=LINK, detail="refused")

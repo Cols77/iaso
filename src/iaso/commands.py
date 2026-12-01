@@ -274,8 +274,11 @@ def cmd_repin(command: str, argv: list[str]) -> int:
             from iaso.heavy import heavy
 
             with heavy(core.root, "iaso repin --after-tests"):
-                outcome = repin_after_tests(core, args.selector, dry_run=args.dry_run,
-                                            own_change=True)   # DEC-668
+                from iaso import stale
+
+                outcome = repin_after_tests(   # DEC-668: own links only are the session's
+                    core, args.selector, dry_run=args.dry_run,
+                    own=stale.own_links(core, stale.current_session(core.root)))
             changes, refused, would = outcome.changes, outcome.refused, outcome.would
             diagnoses = outcome.diagnoses
         else:
