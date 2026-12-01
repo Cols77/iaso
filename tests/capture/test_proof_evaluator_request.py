@@ -138,7 +138,7 @@ def test_a_later_answer_declining_wins_over_the_request(repo: Path) -> None:
 
 @pytest.mark.parametrize("thread, code", [(SESSION, 0), ("another-thread", 1)])
 def test_iaso_proof_evaluator_takes_the_pick_of_its_own_codex_thread_only(
-        repo: Path, write_record, monkeypatch, thread: str, code: int) -> None:
+        repo: Path, write_record, monkeypatch, capsys, thread: str, code: int) -> None:
     """End to end: under Codex, IASO_SESSION_ID cannot point at the thread that picked."""
     digest = _loop(repo, PICKED)
     write_record(repo, "---\nid: INT-001\ntitle: Greet\nquote: q\nreadback: Greet.\n"
@@ -147,7 +147,8 @@ def test_iaso_proof_evaluator_takes_the_pick_of_its_own_codex_thread_only(
     open_core(repo).add_link("SR-001", "derives_from", Target(record="INT-001"))
     monkeypatch.setenv("CODEX_THREAD_ID", thread)
     monkeypatch.setenv("IASO_SESSION_ID", SESSION)
-    got = main(["--root", str(repo), "proof", "SR-001", "--plan", "run it", "--kind",
-                "command", "--evaluator"])
+    monkeypatch.chdir(repo)
+    got = main(["proof", "SR-001", "--plan", "run it", "--kind", "command", "--evaluator"])
     assert (got == 0) is (code == 0)
+    assert ("did not pick the evaluator" in "".join(capsys.readouterr())) is (code != 0)
     assert proof.evaluator_picked(open_core(repo).index()["SR-001"]) is (code == 0)
