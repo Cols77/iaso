@@ -266,7 +266,7 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     edit_conflict.apply_answers(core, ctx.session_id, live)
     others = _share_proofs(core, live, elsewhere)
     judge.rejudge(core, ctx.session_id, [
-        entry for entry, e in zip(logged, entries) if any(e is x for x in live)])
+        entry for entry, e in zip(logged, entries, strict=False) if any(e is x for x in live)])
     ctx.mark("log")
 
     def open_gate() -> None:

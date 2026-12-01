@@ -7,11 +7,11 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from understand.fakes import FakeDispatcher
 
 from iaso.api import open_core
 from iaso.mergedriver import conflicts, merge_texts
 from mergedriver.mdhelpers import Counter, conflicted, ex, parse, record
-from understand.fakes import FakeDispatcher
 
 pytestmark = pytest.mark.sr("SR-469")
 SR = ".iaso/requirements/SR-005.md"

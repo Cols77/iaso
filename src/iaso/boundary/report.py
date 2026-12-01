@@ -264,7 +264,8 @@ def _not_shown(core: Any, touched: Sequence[str]) -> list[dict[str, Any]]:
         return []
 
 
-def _merge_state(core: Any, hook: bool, settle: bool = False) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+def _merge_state(core: Any, hook: bool, settle: bool = False
+                 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """``(unmerged, intent_conflicts)`` of the working tree (sp6 10); inside a git hook the
     cards use logged judgments only (``conflict_rows``)."""
     from iaso.mergedriver.conflicts import conflict_rows

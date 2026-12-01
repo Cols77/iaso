@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -139,3 +140,72 @@ def test_a_script_recorded_again_ends_the_yes(root: Path) -> None:
     (root / SCRIPT).write_text("echo another\n", encoding="utf-8")
     _offer(root)      # recorded again, possibly within the same second
     assert all(_owed(root))
+
+
+# report-16fc558a: a guided check runs the checkout's iaso or stops loudly; iaso never runs it
+# before it is offered
+
+USES_IASO = 'T=$(mktemp -d)\niaso init --root "$T"\necho "exit $?"\n'
+
+
+def _stub_iaso(tmp_path: Path, monkeypatch) -> None:
+    bin_dir = tmp_path / "stub-bin"
+    bin_dir.mkdir()
+    (bin_dir / "iaso").write_text("#!/bin/sh\necho iaso stub\n", encoding="utf-8")
+    (bin_dir / "iaso").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+
+
+def test_the_evaluators_script_gets_iasos_own_first_lines_and_is_never_run(root: Path, tmp_path,
+                                                                    monkeypatch) -> None:
+    _stub_iaso(tmp_path, monkeypatch)
+    line, = _evaluated(root, "#!/bin/bash\n" + USES_IASO)
+    kept, = (root / ".iaso" / "proofs").glob("*-check.sh")
+    text = kept.read_text(encoding="utf-8")
+    assert text.startswith("#!/bin/bash\n" + proof.GUIDED_PRELUDE) and text.endswith(USES_IASO)
+    for name in ("IASO_PLUGIN_ROOT", "CLAUDE_PLUGIN_DATA", "IASO_HOME", "GIT_DIR",
+                 "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_CONFIG_GLOBAL=/dev/null"):
+        assert name in proof.GUIDED_PRELUDE
+    assert f"--guided {kept.relative_to(root).as_posix()}" in line
+
+
+@pytest.mark.parametrize("body, why", [
+    (USES_IASO, "first lines"),
+    ('{prelude}"$PY" -m iaso status\n', "python -m iaso"),
+    ('{prelude}"$REPO/.venv/bin/iaso" status\n', "python -m iaso"),
+    ('{prelude}iaso hooks install\n# rm -f .git/hooks/post-commit\n', "post-commit"),
+    ('cat > w <<EOF\nPYTHONPATH="$REPO/src" exec python3 -m iaso "$@"\nEOF\n', "python -m iaso"),
+    ('{prelude}iaso hooks install --root "$S"\ngit -C "$S" merge feat\n', "post-commit"),
+])
+def test_a_script_that_can_pass_falsely_or_start_the_landing_job_is_refused(
+        root: Path, body: str, why: str) -> None:
+    (root / SCRIPT).write_text(body.replace("{prelude}", proof.GUIDED_PRELUDE),
+                               encoding="utf-8")
+    with pytest.raises(CaptureError, match=why):
+        _offer(root)
+
+
+def test_hooks_install_with_the_landing_hook_removed_passes_the_reading() -> None:
+    text = (proof.GUIDED_PRELUDE + 'iaso hooks install --root "$S"\n'
+            'rm -f "$S/.git/hooks/post-commit"\n')
+    assert proof.guided_faults(text) == ""
+
+
+def test_the_brief_tells_the_evaluator_how_a_check_script_runs_iaso() -> None:
+    brief = " ".join(proofcheck.BRIEF.split())
+    for said in ("plain `iaso`", "python -m iaso", ".git/hooks/post-commit",
+                 "user.name", "no session"):
+        assert said in brief
+
+
+def test_a_harmful_evaluator_script_is_neither_run_nor_kept(root: Path, tmp_path: Path) -> None:
+    ran = tmp_path / "ran"
+    line, = _evaluated(root, f"#!/bin/bash\ntouch '{ran.as_posix()}'\nsudo true\n")
+    assert not ran.exists() and not list((root / ".iaso" / "proofs").glob("*-check.sh"))
+    assert "it left no script" in line and "may not run" in line
+
+
+def test_iaso_never_runs_the_script_itself(root: Path, tmp_path: Path) -> None:
+    ran = tmp_path / "ran"
+    _evaluated(root, f"#!/bin/bash\ntouch '{ran.as_posix()}'\n")
+    assert not ran.exists() and list((root / ".iaso" / "proofs").glob("*-check.sh"))
