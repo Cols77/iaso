@@ -433,9 +433,10 @@ def _apply_named_conflicts(core, session: str, entries: list[dict], lines: list[
     """A merge conflict the agent put to the owner with the question tool (the card tells it
     to): a question naming the conflict whose answer is one side (ours, theirs, combined) is
     applied as the owner's own choice, like the terminal's. report-d719918c: the conflict is
-    looked for in every checkout where ``iaso conflict ask`` filed its question as pending,
-    as that question reads now (a leftover or hand-written entry matches nothing), and is
-    applied where it is; another checkout's is named by its IC handle only. An answer that
+    also looked for in every other checkout where ``iaso conflict ask`` filed its question as
+    pending, as that question reads now (a leftover or hand-written entry matches nothing),
+    and is applied where it is, only for one of its current options; another checkout's is
+    named by its IC handle only. An answer that
     applies nothing closes the question too (SR-212), and says so."""
     from iaso.api import open_core
     from iaso.mergedriver import conflicts
@@ -454,9 +455,15 @@ def _apply_named_conflicts(core, session: str, entries: list[dict], lines: list[
             (str(q.get("ic")), str(q.get("key")))
             for q in conflicts.pending(root, path.parent.name))
     found: list[tuple[Any, Any]] = []
+    try:     # report-480d900f: this checkout's own conflicts need no pending question
+        found = [(core, c) for c in conflicts.open_conflicts(core)]
+    except Exception:  # noqa: BLE001 - logging the owner's answers comes first
+        pass
     for root, keys in filed.items():
+        if root == here:
+            continue
         try:
-            where = core if root == here else open_core(root)
+            where = open_core(root)
             found += [(where, c) for c in conflicts.open_conflicts(where)
                       if (c.ic, question_key(conflicts.question_of(c)["question"])) in keys]
         except Exception:  # noqa: BLE001 - a broken checkout never loses the owner's answer
@@ -485,8 +492,9 @@ def _apply_named_conflicts(core, session: str, entries: list[dict], lines: list[
         where, conflict = named[0]
         if len(named) > 1:
             why = "it names more than one open conflict"
-        elif _free_text(entry):
-            why = "it is not one of the choices"
+        elif _free_text(entry) or where is not core and answer not in [
+                o["label"] for o in conflicts.question_of(conflict)["options"]]:
+            why = "it is not one of the choices as the question reads now"
         else:
             try:
                 picked = re.sub(r"\s*\(recommended\)\s*$", "", answer, flags=re.IGNORECASE)
