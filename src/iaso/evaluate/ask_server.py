@@ -63,8 +63,14 @@ def answer_questions(questions: list[Any], config: Mapping[str, Any], owner: Any
         got = owner.answer(str(config.get("brief") or ""), str(config.get("request") or ""),
                            _shown(item), options=labels)
         said = str(got.get("answer") or "").strip()
-        answers[str(item["question"])] = _picked(labels, str(got.get("pick") or ""), said) \
-            or said or NO_ANSWER
+        if got.get("conditional"):
+            # never a label, not even word for word: a conditional yes is no yes
+            picked = None
+            if _picked(labels, "", said):
+                said = f"Only on a condition: {said}"
+        else:
+            picked = _picked(labels, str(got.get("pick") or ""), said)
+        answers[str(item["question"])] = picked or said or NO_ANSWER
     return answers
 
 

@@ -64,4 +64,6 @@ class ScriptedOwner:
         if labels:
             # a conditional answer is no pick, whatever label came with it
             said["pick"] = "" if got.get("conditional") else str(got.get("pick") or "")
+            if got.get("conditional"):
+                said["conditional"] = True
         return said

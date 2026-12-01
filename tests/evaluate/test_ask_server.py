@@ -130,3 +130,15 @@ def test_a_multi_select_question_is_not_collapsed_to_one_label():
     owner = Picker("Yes, I saw it working", "Both of those.")
     (got,) = rpc(owner, call([{**PROOF[0], "multiSelect": True}]))
     assert owner.options == []
+
+
+@pytest.mark.sr("SR-345")
+def test_a_conditional_answer_worded_as_a_label_is_not_that_label():
+    class Hedging(Owner):
+        def answer(self, brief, request, reply, options=()):
+            return {**super().answer(brief, request, reply, options), "pick": "",
+                    "conditional": True}
+
+    (got,) = rpc(Hedging("Yes, I saw it working"), call(PROOF))
+    answer = got["result"]["structuredContent"]["answers"]["Did you see it working?"]
+    assert answer != "Yes, I saw it working" and "condition" in answer
