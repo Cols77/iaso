@@ -66,6 +66,12 @@ def _settle(repo: Path) -> None:
     stale.settle_drift(core, "s1", stale.stale_rows(core))
 
 
+def _turn(repo: Path) -> None:
+    """Turn ``t1`` of session ``s1`` starts here, as the prompt hook records it."""
+    stale.write_baseline(open_core(repo), "s1", "t1")
+    (repo / ".iaso" / "session" / "s1" / "turn.json").write_text('{"turn_id": "t1"}', "utf-8")
+
+
 def _state(repo: Path) -> str:
     return [s for s in open_core(repo).link_states(["SR-001"]) if s.link.id == LINK][0].state
 
@@ -142,6 +148,7 @@ def _contradiction(monkeypatch, other: str) -> None:
 def test_the_turns_own_change_is_diagnosed_as_its_own(project: Path, monkeypatch) -> None:
     """DEC-680: the end-of-turn check tells the diagnosis the change is this session's, so a
     requirement it outdated is reworded rather than asked about."""
+    _turn(project)
     (project / "src" / "calc.py").write_text(REFACTORED, "utf-8")
     _models(monkeypatch, False)
     seen: list[dict] = []
@@ -155,6 +162,7 @@ def test_the_turns_own_change_is_diagnosed_as_its_own(project: Path, monkeypatch
 def test_the_hook_hands_a_confirmed_rewording_to_the_session(project: Path, monkeypatch) -> None:
     """DEC-680: the turn the diagnosis read is a guess, so the end-of-turn check rewrites no
     confirmed requirement: the session is told the wording and rewords it from its work."""
+    _turn(project)
     (project / "src" / "calc.py").write_text(REFACTORED, "utf-8")
     _models(monkeypatch, False, dict(outcome="reword", explanation="the turn asked for it",
                                      topic="Adds numbers",
@@ -171,14 +179,41 @@ def test_the_hook_hands_a_confirmed_rewording_to_the_session(project: Path, monk
 
 @pytest.mark.sr("SR-198")
 def test_only_links_this_turn_made_stale_are_the_sessions_own(project: Path) -> None:
-    core = open_core(project)
-    assert stale.own_links(core, "s1") == set()      # no turn baseline: nothing is its own
-    stale.write_baseline(core, "s1", "t1")
-    (project / ".iaso" / "session" / "s1" / "turn.json").write_text('{"turn_id": "t1"}', "utf-8")
+    assert stale.own_links(open_core(project), "s1") == set()   # no baseline: nothing is own
+    _turn(project)
     (project / "src" / "calc.py").write_text(REFACTORED, "utf-8")
     assert stale.own_links(open_core(project), "s1") == {LINK}
     stale.write_baseline(open_core(project), "s1", "t1")   # stale before the turn began
     assert stale.own_links(open_core(project), "s1") == set()
+
+
+@pytest.mark.sr("SR-198")
+@pytest.mark.parametrize("merge", [["--no-ff"], ["--ff-only"], ["--no-ff", "--no-commit"]],
+                         ids=["merge commit", "fast-forward", "uncommitted merge"])
+def test_a_link_a_merge_made_stale_is_not_the_sessions_own(project: Path, merge) -> None:
+    """DEC-682: a landing's repin after merging the default branch settles the other line's
+    change, not this session's; the session's own commit in the same turn still counts."""
+    _git(project, "branch", "-M", "main")
+    _git(project, "checkout", "-q", "-b", "work")
+    _git(project, "checkout", "-q", "main")
+    (project / "src" / "calc.py").write_text(REFACTORED, "utf-8")
+    _git(project, "commit", "-q", "-am", "main moves calc")
+    _git(project, "checkout", "-q", "work")
+    _turn(project)
+    _git(project, "merge", "-q", *merge, "main")
+    core = open_core(project)
+    assert [r.link for r in stale.stale_rows(core)] == [LINK]
+    assert stale.own_links(core, "s1") == set()
+
+
+@pytest.mark.sr("SR-198")
+def test_the_turns_own_commit_on_a_branch_is_its_own(project: Path) -> None:
+    _git(project, "branch", "-M", "main")
+    _git(project, "checkout", "-q", "-b", "work")
+    _turn(project)
+    (project / "src" / "calc.py").write_text(REFACTORED, "utf-8")
+    _git(project, "commit", "-q", "-am", "the turn's own change")
+    assert stale.own_links(open_core(project), "s1") == {LINK}
 
 
 def test_ex3_two_confirmed_records_that_contradict_raise_one_card_which_wins(
