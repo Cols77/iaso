@@ -197,9 +197,8 @@ def main(argv: list[str]) -> int:
         return 2
     base_path, ours_path, theirs_path = argv[:3]
     root = Path.cwd()
-    from iaso.mergedriver.merge import merge_texts
-
     from iaso.boundary.premerge import default_branch_of
+    from iaso.mergedriver.merge import merge_texts
 
     labels = labels_of(root, argv[4:6])
     result = merge_texts(_read(base_path), _read(ours_path), _read(theirs_path),

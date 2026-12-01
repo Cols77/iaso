@@ -8,14 +8,13 @@ import io
 from pathlib import Path
 
 import pytest
+from understand.fakes import FakeDispatcher, as_worker
+from understand.test_read_apply import entries_of, write_applied
+from understand.test_read_job import SESSION, log_prompt, make_core, record_text
 
 from iaso.api import open_core
 from iaso.hosts.claude_code import question_answer
 from iaso.understand import judge, read
-from iaso.understand.dispatch import DispatchError
-from understand.fakes import FakeDispatcher, as_worker
-from understand.test_read_apply import entries_of, write_applied
-from understand.test_read_job import SESSION, log_prompt, make_core, record_text
 
 pytestmark = pytest.mark.sr("SR-468")
 

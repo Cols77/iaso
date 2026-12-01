@@ -57,9 +57,19 @@ When you could not check, also write check.sh in your working folder and add "ex
 "failure" to verdict.json (one plain line each: what the owner sees when it works, and what \
 would mean it failed). The owner runs check.sh alone with one command, from the repository: it \
 makes everything it needs in a fresh temporary folder, finds the repository with \
-git rev-parse --show-toplevel, runs the tool built from that checkout and never an installed \
-copy (the commands your system prompt gives), asks no model and needs no login unless the \
-proof is about one, needs nothing from your working folder and prints what to look at.
+git rev-parse --show-toplevel, asks no model and needs no login unless the proof is about \
+one, needs nothing from your working folder and prints what to look at. It calls the tool as \
+plain `iaso`: iaso puts its own lines at the top of the script, which make that command the \
+checkout's own tool under a python that has it, stop the script with a loud line when it \
+cannot run, and clear iaso's and git's location variables with no global git config (so set \
+user.name and user.email in every repository the script makes). Never write your own wrapper \
+and never call python -m iaso or python3 -m iaso: a python without iaso fails in a way that \
+reads as the expected refusal. Right after `iaso hooks install` in a throwaway repository, \
+remove its .git/hooks/post-commit (rm -f), so no merge there starts the landing job. Every \
+step is one the script itself carries out: the owner has no session there, so a step that \
+needs a question answered or the agent's work is left out, and the script shows only what it \
+can show alone. iaso never runs the script: it only reads it, and the owner reads it before \
+running it.
 """
 
 
@@ -208,15 +218,24 @@ def _report(folder: Path, stamp: str, v: Verdict) -> Verdict:
     while path.exists():
         n += 1
         path = folder / f"{v.name}-evaluator-{stamp}-{n}.md"
-    path.write_text(f"# {v.name}: the evaluator's verdict\n\nVerdict: {v.verdict}\n\n"
-                    f"Checked: {v.checked or 'not stated'}\n\nSaw: {v.summary}\n",
-                    encoding="utf-8")
-    check = ""
+    check, summary = "", v.summary
     if v.check:     # v.check holds the script's text until it is kept here
+        from iaso.capture import proof
+
+        # report-16fc558a: read, never run here: the owner runs it, after reading it
+        text = proof.with_prelude(v.check)
         script = path.with_name(path.stem + "-check.sh")
-        script.write_text(v.check, encoding="utf-8")
-        check = str(script)
-    return Verdict(v.name, v.verdict, v.summary, path, v.checked, v.limit, check, v.expect,
+        script.write_text(text, encoding="utf-8")
+        fault = proof.guided_faults(text)
+        if fault:
+            script.unlink(missing_ok=True)
+            summary += f" (the check script it wrote is not offered: {' '.join(fault.split())})"
+        else:
+            check = str(script)
+    path.write_text(f"# {v.name}: the evaluator's verdict\n\nVerdict: {v.verdict}\n\n"
+                    f"Checked: {v.checked or 'not stated'}\n\nSaw: {summary}\n",
+                    encoding="utf-8")
+    return Verdict(v.name, v.verdict, summary, path, v.checked, v.limit, check, v.expect,
                    v.failure)
 
 
