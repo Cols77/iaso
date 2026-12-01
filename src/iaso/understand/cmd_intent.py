@@ -254,6 +254,17 @@ def codex_thread() -> str | None:
     return _safe_session(thread) if thread and not claude else None
 
 
+def own_session() -> str | None:
+    """The session of the agent running this command as its host names it (Codex's thread,
+    else Claude Code's id), whatever IASO_SESSION_ID says; None outside both."""
+    from iaso.stale import _safe_session
+
+    for name in ("CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID"):
+        if named := os.environ.get(name, "").strip():
+            return _safe_session(named)
+    return codex_thread()
+
+
 def cmd_open(core: Any, args: argparse.Namespace) -> int:
     from iaso.understand import clarify, cmd_clarify
 

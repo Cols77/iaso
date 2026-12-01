@@ -60,19 +60,8 @@ YES = "Yes, I saw it working"
 NO = "No, not yet"
 COULDNT_RUN = "I couldn't run it"   # SR-472: the guided check's third answer
 EVALUATOR_OPTION = "An independent evaluator checks it for me"   # the loop's proof question
-# report-fe984f8c: the sentences of an opening request that pick the evaluator
-_EVALUATOR = r"(?:(?:the|an) )?(?:independent )?(?:proof )?evaluator"
-_OBJECT = r"(?:it|this|(?:this|the) proofs?|them)"
-_DIRECTIVE = (rf"(?:(?:please )?use {_EVALUATOR}(?: (?:for|to check) {_OBJECT})?"
-              rf"|{_EVALUATOR} checks {_OBJECT}(?: for me)?)(?:,? please)?")
-_PICK = re.compile(rf"(?:(?:independent )?(?:proof )?evaluator(?:, already decided)?: )?"
-                   rf"(?:yes(?:, {_DIRECTIVE})?|(?:yes, )?{_DIRECTIVE})[.!]?", re.IGNORECASE)
-_QUOTED = re.compile(r"""```.*?```|`[^`]*`|"[^"]*"|“[^”]*”|‘[^’]*’|«[^»]*»"""
-                     r"""|(?<!\w)'.*?'(?!\w)""", re.DOTALL)
-_TAKEN_BACK = re.compile(
-    r"\b(?:scrap|ignore|disregard|never ?mind|forget|cancel|instead|actually|on second thought"
-    r"|strike that|take that back|do not do|don'?t do|following|check\w*(?: \w+){0,3} myself)\b"
-    r"|^(?:no|nope|wait)\b|^(?:not|don'?t|do not|but)\W*$", re.IGNORECASE)
+# report-fe984f8c: the last line of an opening request that picks the evaluator
+REQUEST_PICK = "Evaluator: yes"
 
 
 def _flat(value: Any) -> str:
@@ -111,27 +100,15 @@ def evaluator_picked(record: Record, core: Core | None = None) -> bool:
 
 
 def request_picks_evaluator(text: str) -> bool:
-    """Whether the request ``text`` plainly picks the evaluator: a line or sentence outside any
-    quote is nothing but the pick, every other one naming the evaluator is too, and nothing
-    takes it back. Anything less clear picks nothing, so the owner is asked."""
-    # shortcut: a fixed set of phrasings and retraction words, erring towards asking; have the
-    # judge read the request if owners' picks are missed
-    body = re.sub(r"\A\s*[/$]iaso\S*(?:[ \t]+(?:intent|clarify)\b)?", "", text)
-    body = _QUOTED.sub(" … ", body)
-    if re.search(r'["`“”«»]|(?<!\w)\'|<pasted_content|^\s*>', body, re.MULTILINE):
-        return False
-    units = [u.strip() for u in re.split(r"(?<=[.!?])\s+|\n+", body) if u.strip()]
-    if any(_TAKEN_BACK.search(u) for u in units):
-        return False
-    naming = [n for n, u in enumerate(units) if "evaluat" in u.lower()]
-    return bool(naming) and all(
-        _PICK.fullmatch(units[n]) and not (n and units[n - 1].endswith(":")) for n in naming)
+    """Whether the last line of ``text`` is exactly ``Evaluator: yes`` (the owner's choice of
+    one exact line): no other wording is read, so anything else gets the owner asked."""
+    return text.rstrip().split("\n")[-1] == REQUEST_PICK
 
 
 def _picked_in_request(core: Core, session: str, digest: str) -> bool:
     """report-fe984f8c: the loop's opening request, as the host's prompt hook recorded the
-    owner typing it, picks the evaluator, and no later message of theirs says otherwise. A
-    turn the agent recorded never counts (SR-210)."""
+    owner typing it, picks the evaluator, and no later message of theirs names it without
+    picking it. A turn the agent recorded never counts (SR-210)."""
     from iaso.approvals import is_owner_entry
     from iaso.understand import clarify
 
@@ -197,8 +174,8 @@ def require_pick(core: Core, targets: Sequence[tuple[str | None, str]] = ()) -> 
     if evaluatorpref.always(core):     # SR-434: the owner's standing choice is the pick
         return
     root = Path(core.root)
-    # DEC-667: under Codex only its own thread; no session setting points at another's pick
-    session = cmd_intent.codex_thread() or current_session(root)
+    # DEC-667: an agent reads its own session only; no setting points it at another's pick
+    session = cmd_intent.own_session() or current_session(root)
     held = [d for _, d in cmd_intent.loops(root, session)
             if not d.get("handed_to") and not cmd_intent._passed(d, "build")]
     since = str(held[-1].get("opened_at") or "") if held else ""

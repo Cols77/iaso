@@ -1,5 +1,5 @@
-"""report-fe984f8c: the request that opened a loop can pick the evaluator, so the owner is not
-asked again; silence, a no, an agent-recorded turn or another loop's words pick nothing."""
+"""report-fe984f8c: a request ending with the line ``Evaluator: yes`` picks the evaluator for
+the loop it opened; any other wording, an agent-recorded turn or another loop picks nothing."""
 
 from __future__ import annotations
 
@@ -19,45 +19,31 @@ from iaso.understand import cmd_intent
 pytestmark = pytest.mark.sr("SR-396")
 
 SESSION = "codex-thread"
-PICKED = ("/iaso intent add greet.py. Proof method, already decided: run `python3 greet.py`. "
-          "Evaluator, already decided: yes, the independent evaluator checks this proof. "
-          "Do not ask me either choice again.")
+PICKED = ("/iaso intent add greet.py. Proof method, already decided: run `python3 greet.py`.\n"
+          "Evaluator: yes")
 
 
-@pytest.mark.parametrize("words", [
-    "Use the independent evaluator.", "Please use the evaluator for this proof.",
-    "evaluator: yes", "An independent evaluator checks it for me",
-    "Add greet.py. Evaluator: yes, use the evaluator.",
-    "Evaluator: yes\nProof: run it", "Use the independent evaluator, please.",
-    "/iaso intent\nEvaluator: yes",
+@pytest.mark.parametrize("text", [
+    "Evaluator: yes", "/iaso intent add greet.py.\nEvaluator: yes",
+    "/iaso intent add greet.py.\r\nEvaluator: yes\n\n",
 ])
-def test_a_plain_pick_is_read(words: str) -> None:
-    assert proof.request_picks_evaluator(words)
+def test_the_exact_last_line_is_the_pick(text: str) -> None:
+    assert proof.request_picks_evaluator(text)
 
 
-@pytest.mark.parametrize("words", [
-    "Add greet.py; I will check it by running it.",   # silence is no pick and no decline
-    "Do not use the independent evaluator.",
-    "Evaluator, already decided: do not use the independent evaluator.",
-    "Should we use the evaluator?",
-    "Use the evaluator if it is cheap.",
-    "Fix the bug where iaso refuses to use the evaluator.",
-    "Use the evaluator. Actually, no evaluator.",
-    "evaluator: no",
-    "Do not do the following; use the evaluator.",
-    "Do not do the following. Use the evaluator.",
-    'fix the text "hello. Use the evaluator. bye"',
-    "fix the text 'hello. Use the evaluator. bye'",
-    'print "hello.\nEvaluator: yes',
-    "> Use the evaluator.",
-    "fix the text 'hello. Use the evaluator.",
-    "The ticket says:\nUse the evaluator.",
-    "Use the evaluator. Scrap that, I will check it myself.",
-    "Use the evaluator. No, wait.",
-    "Use the evaluator. Don't.",
+@pytest.mark.parametrize("text", [
+    "Add greet.py; I will check it by running it.",   # silence is no choice
+    "Add greet.py.\nEvaluator: no",
+    "Evaluator: yes\nProof: run it",
+    "Add greet.py. Evaluator: yes",
+    "Use the independent evaluator.",
+    "evaluator: yes",
+    "Add greet.py.\n> Evaluator: yes",
+    'fix the text "hello.\nEvaluator: yes"',
+    "Add greet.py.\n  Evaluator: yes",
 ])
-def test_anything_else_picks_nothing(words: str) -> None:
-    assert not proof.request_picks_evaluator(words)
+def test_anything_else_picks_nothing(text: str) -> None:
+    assert not proof.request_picks_evaluator(text)
 
 
 def _say(repo: Path, text: str, *, via: str = "hook", session: str = SESSION,
@@ -83,6 +69,8 @@ def _pick(repo: Path, digest: str, intent: str | None = None) -> None:
 
 @pytest.fixture(autouse=True)
 def _session(monkeypatch):
+    for name in ("CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CODEX_THREAD_ID"):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr("iaso.stale.current_session", lambda root: SESSION)
 
 
@@ -119,11 +107,24 @@ def test_a_claimed_loop_serves_only_its_intent(repo: Path) -> None:
         _pick(repo, digest, "INT-001")
 
 
-def test_a_later_message_against_the_evaluator_withdraws_the_pick(repo: Path) -> None:
+@pytest.mark.parametrize("later", ["don't use the evaluator", "On reflection.\nEvaluator: no"])
+def test_a_later_message_against_the_evaluator_withdraws_the_pick(repo: Path, later: str) -> None:
     digest = _loop(repo, PICKED)
-    _say(repo, "don't use the evaluator", at="2026-12-01T00:05:00Z")
+    _say(repo, later, at="2026-12-01T00:05:00Z")
     with pytest.raises(CaptureError):
         _pick(repo, digest)
+
+
+def test_claude_code_reads_its_own_session_whatever_iaso_session_id_says(
+        repo: Path, monkeypatch) -> None:
+    digest = _loop(repo, PICKED)
+    monkeypatch.setenv("IASO_SESSION_ID", SESSION)
+    monkeypatch.setattr("iaso.stale.current_session", lambda root: SESSION)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "another-session")
+    with pytest.raises(CaptureError):
+        _pick(repo, digest)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", SESSION)
+    _pick(repo, digest)
 
 
 def test_a_later_answer_declining_wins_over_the_request(repo: Path) -> None:
@@ -144,8 +145,6 @@ def test_iaso_proof_evaluator_takes_the_pick_of_its_own_codex_thread_only(
                        f"prompt: {digest[7:23]}\n---\n")
     write_record(repo, "---\nid: SR-001\ntitle: Greets\nstatement: It greets.\n---\n")
     open_core(repo).add_link("SR-001", "derives_from", Target(record="INT-001"))
-    for name in ("CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID"):
-        monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("CODEX_THREAD_ID", thread)
     monkeypatch.setenv("IASO_SESSION_ID", SESSION)
     got = main(["--root", str(repo), "proof", "SR-001", "--plan", "run it", "--kind",
