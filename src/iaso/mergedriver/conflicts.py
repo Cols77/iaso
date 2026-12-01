@@ -623,6 +623,15 @@ def question_of(conflict: IntentConflict) -> dict[str, Any]:
     return _asked(conflict)[0]
 
 
+def version_of(conflict: IntentConflict) -> str:
+    """report-d719918c: the conflict's question as it reads now, its options and the proposed
+    combined text included: a pending question filed on another version matches nothing."""
+    from iaso.understand.judge import question_key
+
+    return question_key(json.dumps([question_of(conflict), combined_hash(conflict)],
+                                   ensure_ascii=False, sort_keys=True))
+
+
 def pending(root: Any, session: str) -> list[dict[str, Any]]:
     from iaso.understand import files
 
@@ -642,11 +651,12 @@ def ask(core: Any, ref: str, session: str) -> dict[str, Any]:
     kept = [q for q in pending(core.root, session) if q.get("ic") != conflict.ic]
     files.write_json_atomic(files.session_dir(Path(core.root), session) / QUESTIONS_FILE,
                             [*kept, {"key": question_key(question["question"]),
-                                     "ic": conflict.ic}])
+                                     "ic": conflict.ic, "version": version_of(conflict)}])
     return {"questions": [question]}
 
 
-def answer_asked(core: Any, ic: Any, question: str, answer: str) -> dict[str, Any] | None:
+def answer_asked(core: Any, ic: Any, question: str, answer: str,
+                 version: Any) -> dict[str, Any] | None:
     """The owner's question-tool answer applied (``by: owner``): only when the question
     asked is ``question_of`` that conflict now and the answer is one of its options, so a
     pending entry written by hand cannot point the owner's pick at another conflict."""
@@ -655,7 +665,8 @@ def answer_asked(core: Any, ic: Any, question: str, answer: str) -> dict[str, An
     except ConflictError:
         return None
     built, takes = _asked(conflict)
-    if built["question"] != question or not takes.get(answer):
+    if built["question"] != question or not takes.get(answer) \
+            or version != version_of(conflict):
         return None
     return apply_choice(core, conflict, str(takes[answer]), by="owner", quote=answer)
 

@@ -255,10 +255,11 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     # closes nothing: every reader of question-answer entries skips the flag (SR-468)
     live = [e for e in entries if not e.get("non_answer")]
     matched = _step(ctx, skipped, "match", lambda: _match(core, ctx, live), [])
+    handled: set[int] = set()    # the answers a pending conflict question already took
     _step(ctx, skipped, "conflicts",
-          lambda: _apply_conflicts(core, ctx.session_id, live, key_of, lines))
+          lambda: _apply_conflicts(core, ctx.session_id, live, key_of, lines, handled))
     _step(ctx, skipped, "named conflicts",
-          lambda: _apply_named_conflicts(core, ctx.session_id, live, lines))
+          lambda: _apply_named_conflicts(core, ctx.session_id, live, lines, handled))
     elsewhere = _step(ctx, skipped, "proofs",
                       lambda: _tag_proofs(core, ctx.session_id, live, key_of), [])
     _step(ctx, skipped, "waivers", lambda: _tag_waivers(core, ctx.session_id, live, key_of))
@@ -429,7 +430,8 @@ NOT_APPLIED = ("iaso: your answer on {ic} was not applied ({why}): the conflict 
                "its question is closed, ask it again with iaso conflict ask {ic}")
 
 
-def _apply_named_conflicts(core, session: str, entries: list[dict], lines: list[str]) -> None:
+def _apply_named_conflicts(core, session: str, entries: list[dict], lines: list[str],
+                           handled: set[int]) -> None:
     """A merge conflict the agent put to the owner with the question tool (the card tells it
     to): a question naming the conflict whose answer is one side (ours, theirs, combined) is
     applied as the owner's own choice, like the terminal's. report-d719918c: the conflict is
@@ -441,10 +443,9 @@ def _apply_named_conflicts(core, session: str, entries: list[dict], lines: list[
     from iaso.api import open_core
     from iaso.mergedriver import conflicts
     from iaso.understand import files
-    from iaso.understand.judge import question_key
 
-    waiting = [e for e in entries
-               if not (e.get("asked") or e.get("proof") or e.get("conflict"))]
+    waiting = [e for e in entries if id(e) not in handled
+               and not (e.get("asked") or e.get("proof") or e.get("conflict"))]
     if not waiting:
         return
     here = Path(core.root)
@@ -452,7 +453,7 @@ def _apply_named_conflicts(core, session: str, entries: list[dict], lines: list[
     filed: dict[Path, set[tuple[str, str]]] = {}
     for root, path in pending:
         filed.setdefault(root, set()).update(
-            (str(q.get("ic")), str(q.get("key")))
+            (str(q.get("ic")), str(q.get("version")))
             for q in conflicts.pending(root, path.parent.name))
     found: list[tuple[Any, Any]] = []
     try:     # report-480d900f: this checkout's own conflicts need no pending question
@@ -465,13 +466,13 @@ def _apply_named_conflicts(core, session: str, entries: list[dict], lines: list[
         try:
             where = open_core(root)
             found += [(where, c) for c in conflicts.open_conflicts(where)
-                      if (c.ic, question_key(conflicts.question_of(c)["question"])) in keys]
+                      if (c.ic, conflicts.version_of(c)) in keys]
         except Exception:  # noqa: BLE001 - a broken checkout never loses the owner's answer
             continue
 
-    def close(where, ic: str) -> None:
+    def close(where: Path | None, ic: str) -> None:
         for root, path in pending:
-            if root != Path(where.root):
+            if where is not None and root != where:
                 continue
             asked = conflicts.pending(root, path.parent.name)
             kept = [q for q in asked if q.get("ic") != ic]
@@ -487,6 +488,13 @@ def _apply_named_conflicts(core, session: str, entries: list[dict], lines: list[
                  if re.search(rf"\b{re.escape(c.ic.casefold())}\b", question)
                  or (w is core and c.title and c.title.casefold() in question)]
         if not named:
+            # a question on file for a conflict that reads otherwise now, or whose checkout
+            # cannot be opened: closed and said
+            for ic in sorted({ic for keys in filed.values() for ic, _ in keys}):
+                if re.search(rf"\b{re.escape(ic.casefold())}\b", question):
+                    lines.append(NOT_APPLIED.format(
+                        ic=ic, why="the question on file is out of date or cannot be read"))
+                    close(None, ic)
             continue
         answer, why = str(entry["answer"]), ""
         where, conflict = named[0]
@@ -506,11 +514,11 @@ def _apply_named_conflicts(core, session: str, entries: list[dict], lines: list[
         if why:
             for w, c in named:
                 lines.append(NOT_APPLIED.format(ic=c.ic, why=why))
-                close(w, c.ic)
+                close(Path(w.root), c.ic)
         else:
             entry["conflict"] = {k: done.get(k) for k in ("ic", "record", "take")}
-            close(where, conflict.ic)
-        found = [(w, c) for w, c in found if (w, c) not in named]
+            close(Path(where.root), conflict.ic)
+            found = [(w, c) for w, c in found if c is not conflict]
 
 
 def _free_text(entry: dict[str, Any]) -> bool:
@@ -626,7 +634,7 @@ def _tag_waivers(core, session: str, entries: list[dict], key_of) -> None:
 
 
 def _apply_conflicts(core, session: str, entries: list[dict], key_of,
-                     lines: list[str]) -> None:
+                     lines: list[str], handled: set[int]) -> None:
     """report-cee7804c: an answer to a pending conflict question (``iaso conflict ask``, filed
     in the checkout that holds the conflict) is applied in that checkout, and the question
     leaves its file; the entry carries ``conflict: {ic, record, take}`` when it applied."""
@@ -649,9 +657,10 @@ def _apply_conflicts(core, session: str, entries: list[dict], key_of,
             asked.remove(found)   # SR-212: any answer closes the question, applied or not
             try:
                 done = conflicts.answer_asked(where, found.get("ic"), entry["question"],
-                                              entry["answer"])
+                                              entry["answer"], found.get("version"))
             except Exception:  # noqa: BLE001 - the answer is still logged; the conflict stays
                 done = None
+            handled.add(id(entry))    # answered here, applied or not: never again by name
             if done is not None:
                 entry["conflict"] = {k: done.get(k) for k in ("ic", "record", "take")}
             else:

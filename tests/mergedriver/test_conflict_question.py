@@ -161,3 +161,39 @@ def test_an_error_in_the_other_checkout_loses_no_answer(
                  "Keep main's version")
     assert "disk gone" in said
     assert events(root, "question-answer")
+
+
+def _combined(feat: Path, text: str) -> None:
+    core = open_core(feat)
+    conflicts.propose(core, "IC-001",
+                      dict.fromkeys(conflicts.find(core, "IC-001").fields, text),
+                      take="combined", why="both hold")
+
+
+def test_a_replaced_proposal_is_never_applied_from_the_old_question(held, hook_input) -> None:
+    root, feat, _ = held
+    _combined(feat, "first wording")
+    asked = conflicts.ask(open_core(feat), "IC-001", "worktree-session")
+    _combined(feat, "second wording the owner never saw")
+    _answer(root, hook_input, asked, "Both (Recommended)")
+    assert len(open_conflicts(open_core(feat))) == 1
+    assert conflicts.pending(feat, "worktree-session") == []
+
+
+def test_an_out_of_date_question_on_file_is_said_and_closed(held, hook_input) -> None:
+    root, feat, asked = held
+    _combined(feat, "a wording")
+    said = _said(root, hook_input, "IC-001: which holds?", asked["questions"][0]["options"],
+                 "Both")
+    assert "your answer on IC-001 was not applied" in said
+    assert conflicts.pending(feat, "worktree-session") == []
+
+
+def test_an_answer_the_pending_question_refused_is_not_applied_by_name(
+        held, hook_input) -> None:
+    root, feat, _ = held
+    core = open_core(feat)
+    asked = conflicts.ask(core, "IC-001", "worktree-session")
+    _combined(feat, "a wording")     # the filed question is out of date, its text the same
+    _answer(feat, hook_input, asked, "Keep main's version")
+    assert len(open_conflicts(open_core(feat))) == 1
