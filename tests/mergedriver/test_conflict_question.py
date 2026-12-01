@@ -4,6 +4,7 @@ question-tool answer, applied in that worktree even when the session's hook runs
 from __future__ import annotations
 
 import io
+import json
 from pathlib import Path
 
 import pytest
@@ -151,9 +152,9 @@ def test_another_question_naming_the_conflict_applies_nothing_and_says_so(
         held, hook_input, question: str, options: list | None) -> None:
     root, feat, asked = held
     said = _said(root, hook_input, question, options or asked["questions"][0]["options"], "Both")
-    assert "your answer on IC-001 was not applied" in said
+    assert "no answer was applied to IC-001" in said
     assert len(open_conflicts(open_core(feat))) == 1
-    assert conflicts.pending(feat, "worktree-session") == []
+    assert len(conflicts.pending(feat, "worktree-session")) == 1     # a mention closes nothing
 
 
 def test_other_options_under_the_same_words_apply_nothing(held, hook_input) -> None:
@@ -178,3 +179,36 @@ def test_an_error_in_the_other_checkout_loses_no_answer(
     assert "disk gone" in said
     assert events(root, "question-answer")
 
+
+
+def test_the_agents_plain_wording_filed_first_applies_the_pick(held, hook_input) -> None:
+    """DEC-685: asked in plain words, filed first."""
+    root, feat, _ = held
+    options = [{"label": o["label"], "description": "in plain words"}
+               for o in conflicts.question_of(conflicts.find(open_core(feat), "IC-001"))[
+                   "options"]]
+    asked = conflicts.ask(open_core(feat), "IC-001", "worktree-session",
+                          question="Which wording of the relay should hold?",
+                          options=json.dumps(options))
+    _answer(root, hook_input, asked, "Keep feat-x's version")
+    assert open_conflicts(open_core(feat)) == ()
+
+
+@pytest.mark.parametrize("question, labels, why", [
+    ("Which holds for IC-001?", None, "no record id"),
+    (None, ["Keep main's version", "Neither"], "exactly these labels"),
+])
+def test_a_wording_with_an_id_or_other_labels_is_refused(held, question, labels, why) -> None:
+    _, feat, _ = held
+    options = json.dumps([{"label": x, "description": "d"} for x in labels]) if labels else None
+    with pytest.raises(conflicts.ConflictError, match=why):
+        conflicts.ask(open_core(feat), "IC-001", "worktree-session", question=question,
+                      options=options)
+
+
+def test_a_title_in_an_unfiled_question_is_said(held, hook_input) -> None:
+    root, feat, asked = held
+    title = conflicts.find(open_core(feat), "IC-001").title
+    said = _said(feat, hook_input, f"{title}: which holds?", asked["questions"][0]["options"],
+                 "Both")
+    assert "no answer was applied to IC-001" in said
