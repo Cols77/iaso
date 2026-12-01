@@ -68,8 +68,8 @@ reads as the expected refusal. Right after `iaso hooks install` in a throwaway r
 remove its .git/hooks/post-commit (rm -f), so no merge there starts the landing job. Every \
 step is one the script itself carries out: the owner has no session there, so a step that \
 needs a question answered or the agent's work is left out, and the script shows only what it \
-can show alone. iaso runs the script once before it is offered and drops one that cannot run \
-iaso.
+can show alone. iaso never runs the script: it only reads it, and the owner reads it before \
+running it.
 """
 
 

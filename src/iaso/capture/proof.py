@@ -215,7 +215,7 @@ def _digest(root: Any, where: str) -> str | None:
     return hashlib.sha256(data).hexdigest()
 
 
-CHECK_LINES = 60   # the script lines the question shows
+CHECK_LINES = 150   # the script lines the question shows
 # shortcut: a deny list of the obvious ways a script harms the owner's machine, not a sandbox;
 # the owner reads the script in the question before running it
 HARMFUL = re.compile(
@@ -279,8 +279,10 @@ def with_prelude(text: str) -> str:
 def guided_faults(text: str) -> str:
     """Why the script ``text`` is no guided check to offer, read without running it; ``""``
     when nothing is found (report-16fc558a)."""
-    body = re.sub(r"(?m)^\s*#.*$", "", text.replace(GUIDED_PRELUDE, ""))   # comments do nothing
-    if found := HARMFUL.search(body):   # first: a script this refuses is never run either
+    own = text.replace(GUIDED_PRELUDE, "")
+    body = re.sub(r"(?m)^\s*#.*$", "", own)   # a comment satisfies and breaks no check below
+    # comments and here-documents included: a "#" line there may still be written out and run
+    if found := HARMFUL.search(own):
         return f"it holds '{found.group(0)}', which a check may not run"
     if _OWN_WRAPPER.search(body):
         return ("it calls python -m iaso itself: on the owner's shell that python may not "
