@@ -229,7 +229,6 @@ HARMFUL = re.compile(
 # same one), stop the script loudly when it cannot run (a hook dying on "No module named iaso"
 # reads as the refusal the owner was told to expect), and cut the script off from the real
 # repository's plugin, home and git settings.
-GUIDED_STOP = 97
 GUIDED_PRELUDE = r"""# iaso guided check: iaso's own lines, keep them as they are
 unset IASO_PLUGIN_ROOT CLAUDE_PLUGIN_DATA IASO_HOME GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 unset GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE
@@ -260,9 +259,8 @@ fi
 iaso --version >/dev/null 2>&1 || iaso_check_stop "the iaso command does not run here"
 # iaso guided check: end of iaso's own lines
 """
-GUIDED_TRIAL_S = 300
 _RUNS_IASO = re.compile(r"(?m)(?:^|[\s;&|(`])iaso\s+[a-z-]")
-_OWN_WRAPPER = re.compile(r"\bpython[\d.]*[\"']?\s+-m\s+iaso\b")
+_OWN_WRAPPER = re.compile(r"-m\s+iaso\b|\bbin/iaso\b")   # any python, any installed copy
 _HOOKS_INSTALL = re.compile(r"\bhooks\s+install\b")
 _LANDING_HOOK_GONE = re.compile(r"\brm\s+(-f\s+)?\S*hooks/post-commit")
 
@@ -281,7 +279,7 @@ def with_prelude(text: str) -> str:
 def guided_faults(text: str) -> str:
     """Why the script ``text`` is no guided check to offer, read without running it; ``""``
     when nothing is found (report-16fc558a)."""
-    body = text.replace(GUIDED_PRELUDE, "")
+    body = re.sub(r"(?m)^\s*#.*$", "", text.replace(GUIDED_PRELUDE, ""))   # comments do nothing
     if found := HARMFUL.search(body):   # first: a script this refuses is never run either
         return f"it holds '{found.group(0)}', which a check may not run"
     if _OWN_WRAPPER.search(body):
@@ -296,34 +294,6 @@ def guided_faults(text: str) -> str:
         return ("it runs iaso hooks install and keeps the post-commit hook, so a merge in "
                 "its throwaway repository starts the landing job; remove that repository's "
                 ".git/hooks/post-commit right after the install (rm -f)")
-    return ""
-
-
-def guided_trial(cwd: Any, script: Any) -> str:
-    """Run the guided check once, as the owner will, before it is offered: why it could not
-    run iaso, or ``""`` (report-16fc558a). What it shows is the owner's to judge."""
-    import subprocess
-    import tempfile
-
-    from iaso.background import child_env
-
-    with tempfile.TemporaryFile() as out:   # a file, so a timeout waits for no left-over child
-        try:
-            code = subprocess.run(["bash", str(script)], cwd=str(cwd), env=child_env(),
-                                  stdin=subprocess.DEVNULL, stdout=out,
-                                  stderr=subprocess.STDOUT, timeout=GUIDED_TRIAL_S).returncode
-        except subprocess.TimeoutExpired:
-            return f"its trial run did not end within {GUIDED_TRIAL_S} seconds"
-        except OSError as exc:
-            return f"its trial run could not start: {exc}"
-        out.seek(0)
-        said = out.read().decode("utf-8", errors="replace").splitlines()
-    marks = ("CHECK COULD NOT RUN", "No module named iaso", "No module named 'iaso",
-             "iaso: command not found")
-    seen = [line for line in said if any(m in line for m in marks)]
-    if code == GUIDED_STOP or seen:
-        why = _flat(seen[-1]) if seen else f"it ended on exit {GUIDED_STOP}"
-        return f"its trial run could not run iaso: {why}"
     return ""
 
 
@@ -369,8 +339,7 @@ def set_guided(core: Core, sr_id: str, script: str, expect: str, failure: str) -
         raise CaptureError("--guided needs --expect (what working looks like) and --failure "
                            "(what would mean it failed)")
     fault = guided_faults((Path(core.root) / where).read_text(encoding="utf-8",
-                                                              errors="replace")) \
-        or guided_trial(core.root, Path(core.root) / where)   # run once before it is offered
+                                                              errors="replace"))
     if fault:
         raise CaptureError(f"--guided {script}: {fault}")
     fields = record_fields(record)

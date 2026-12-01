@@ -222,11 +222,11 @@ def _report(folder: Path, stamp: str, v: Verdict) -> Verdict:
     if v.check:     # v.check holds the script's text until it is kept here
         from iaso.capture import proof
 
-        # report-16fc558a: kept only once it ran here, under iaso's own first lines
+        # report-16fc558a: read, never run here: the owner runs it, after reading it
         text = proof.with_prelude(v.check)
         script = path.with_name(path.stem + "-check.sh")
         script.write_text(text, encoding="utf-8")
-        fault = proof.guided_faults(text) or proof.guided_trial(folder, script)
+        fault = proof.guided_faults(text)
         if fault:
             script.unlink(missing_ok=True)
             summary += f" (the check script it wrote is not offered: {' '.join(fault.split())})"

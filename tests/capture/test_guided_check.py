@@ -142,15 +142,10 @@ def test_a_script_recorded_again_ends_the_yes(root: Path) -> None:
     assert all(_owed(root))
 
 
-# report-16fc558a: a guided check runs the checkout's iaso or stops loudly, and is run once
+# report-16fc558a: a guided check runs the checkout's iaso or stops loudly; iaso never runs it
 # before it is offered
 
 USES_IASO = 'T=$(mktemp -d)\niaso init --root "$T"\necho "exit $?"\n'
-
-
-def _iaso_checkout_no_python_can_run(root: Path) -> None:
-    (root / "src" / "iaso").mkdir(parents=True)     # an iaso checkout whose code cannot load
-    (root / "src" / "iaso" / "__init__.py").write_text("", encoding="utf-8")
 
 
 def _stub_iaso(tmp_path: Path, monkeypatch) -> None:
@@ -161,14 +156,7 @@ def _stub_iaso(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
 
 
-def test_an_evaluators_script_that_cannot_run_iaso_is_not_offered(root: Path) -> None:
-    _iaso_checkout_no_python_can_run(root)
-    line, = _evaluated(root, USES_IASO)
-    assert "it left no script" in line and "CHECK COULD NOT RUN" in line
-    assert not list((root / ".iaso" / "proofs").glob("*-check.sh"))
-
-
-def test_the_evaluators_script_gets_iasos_own_first_lines_and_is_run(root: Path, tmp_path,
+def test_the_evaluators_script_gets_iasos_own_first_lines_and_is_never_run(root: Path, tmp_path,
                                                                     monkeypatch) -> None:
     _stub_iaso(tmp_path, monkeypatch)
     line, = _evaluated(root, "#!/bin/bash\n" + USES_IASO)
@@ -181,15 +169,11 @@ def test_the_evaluators_script_gets_iasos_own_first_lines_and_is_run(root: Path,
     assert f"--guided {kept.relative_to(root).as_posix()}" in line
 
 
-def test_a_script_whose_trial_run_cannot_run_iaso_is_refused(root: Path) -> None:
-    _iaso_checkout_no_python_can_run(root)
-    (root / SCRIPT).write_text(proof.GUIDED_PRELUDE + USES_IASO, encoding="utf-8")
-    with pytest.raises(CaptureError, match="CHECK COULD NOT RUN"):
-        _offer(root)
-
-
 @pytest.mark.parametrize("body, why", [
     (USES_IASO, "first lines"),
+    ('{prelude}"$PY" -m iaso status\n', "python -m iaso"),
+    ('{prelude}"$REPO/.venv/bin/iaso" status\n', "python -m iaso"),
+    ('{prelude}iaso hooks install\n# rm -f .git/hooks/post-commit\n', "post-commit"),
     ('cat > w <<EOF\nPYTHONPATH="$REPO/src" exec python3 -m iaso "$@"\nEOF\n', "python -m iaso"),
     ('{prelude}iaso hooks install --root "$S"\ngit -C "$S" merge feat\n', "post-commit"),
 ])
@@ -219,3 +203,9 @@ def test_a_harmful_evaluator_script_is_neither_run_nor_kept(root: Path, tmp_path
     line, = _evaluated(root, f"#!/bin/bash\ntouch '{ran.as_posix()}'\nsudo true\n")
     assert not ran.exists() and not list((root / ".iaso" / "proofs").glob("*-check.sh"))
     assert "it left no script" in line and "may not run" in line
+
+
+def test_iaso_never_runs_the_script_itself(root: Path, tmp_path: Path) -> None:
+    ran = tmp_path / "ran"
+    _evaluated(root, f"#!/bin/bash\ntouch '{ran.as_posix()}'\n")
+    assert not ran.exists() and list((root / ".iaso" / "proofs").glob("*-check.sh"))
