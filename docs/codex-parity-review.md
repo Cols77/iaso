@@ -48,7 +48,7 @@ Run the adapter tests and the installed-host check on the Codex release being as
 Use an adopted fixture repository with a default checkout and a linked worktree. On
 each, issue a shell redirect and an `apply_patch` write. Check the native hook decision
 and the files on disk. In a fresh thread with the synchronous tool, ask the complete
-question emitted by `iaso proof --ask` and check the resulting proof status after the
+question emitted by `iaso proof SR-### --ask --host codex` and check the proof after the
 answer. An automated client can check the wire and outcome in a fixture. A claim about
 an owner's live experience needs the owner to answer through the client under review.
 
@@ -57,6 +57,10 @@ With Codex CLI 0.173.0 installed, run the acceptance check with
 It uses a local scripted model and a disposable Codex profile.
 
 Codex documents the covered tool paths and their limits in its [hook reference](https://learn.chatgpt.com/docs/hooks#tool-coverage).
+In 0.173.0, the [async tool](https://github.com/openai/codex/blob/rust-v0.173.0/codex-rs/core/src/tools/handlers/request_user_input_async.rs)
+acknowledges that it displayed a question. The [TUI reply path](https://github.com/openai/codex/blob/rust-v0.173.0/codex-rs/tui/src/async_question_reply.rs)
+handles the later reply as text. Supporting that path for proof requires a host event
+that identifies an actual answer and ties it to the question, tool call and thread.
 
 ## Current host capabilities and mods
 

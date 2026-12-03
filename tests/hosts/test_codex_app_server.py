@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -120,7 +121,7 @@ def _call(name, args, call_id):
             "arguments": json.dumps(args)}
 
 
-def _exercise(client, items, root, *, guided):
+def _exercise(client, items, root, other, *, guided):
     started = client.request("thread/start", cwd=str(root), sandbox="workspace-write")
     thread = started["thread"]["id"]
     start = len(client.events)
@@ -128,11 +129,21 @@ def _exercise(client, items, root, *, guided):
     items.put({"type": "custom_tool_call", "id": "call_patch", "call_id": "call_patch",
                "name": "apply_patch",
                "input": "*** Begin Patch\n*** Add File: patch.txt\n+patch\n*** End Patch"})
+    items.put(_call("exec_command", {"cmd": "printf elsewhere > other.txt", "workdir": str(other)},
+                    "call_other"))
     if guided:
-        question = proof.ask(open_core(root), "SR-001", thread)["questions"][0]
-        question["id"] = "guided_proof"
-        question.pop("multiSelect")
-        items.put(_call("request_user_input", {"questions": [question]}, "call_proof"))
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("IASO_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID")}
+        env["CODEX_THREAD_ID"] = thread
+        output = subprocess.check_output(
+            [sys.executable, "-m", "iaso", "proof", "SR-001", "--ask", "--host", "codex"],
+            cwd=root, env=env, text=True, timeout=20)
+        request = json.loads(output)
+        question, = request["questions"]
+        core = open_core(root)
+        assert question["question"] == proof.question_of(core.index()["SR-001"], root)
+        assert proof.pending(root, thread)
+        items.put(_call("request_user_input", request, "call_proof"))
     items.put(MESSAGE)
 
     def reply(message):
@@ -142,7 +153,7 @@ def _exercise(client, items, root, *, guided):
         received, = message["params"]["questions"]
         assert received["id"] == question["id"]
         assert received["question"] == question["question"]
-        answer = {"answers": {"guided_proof": {"answers": [proof.YES]}}}
+        answer = {"answers": {received["id"]: {"answers": [proof.YES]}}}
         client.send(id=message["id"], result=answer)
 
     client.request("turn/start", threadId=thread,
@@ -152,7 +163,8 @@ def _exercise(client, items, root, *, guided):
     decisions = [e["params"]["run"]["status"] for e in client.events[start:]
                  if e.get("method") == "hook/completed"
                  and e["params"]["run"]["eventName"] == "preToolUse"]
-    assert decisions == (["completed", "completed"] if guided else ["blocked", "blocked"])
+    assert decisions == (["completed", "completed", "blocked"] if guided
+                         else ["blocked", "blocked", "completed"])
 
 
 @pytest.mark.sr("SR-384")
@@ -207,9 +219,11 @@ trust_level = "trusted"
             config += f'\n[hooks.state.{json.dumps(key)}]\ntrusted_hash = {json.dumps(digest)}\n'
         config_path.write_text(config, encoding="utf-8")
         with _app_server(binary, project, env, stderr) as client:
-            _exercise(client, items, project, guided=False)
+            _exercise(client, items, project, worktree, guided=False)
             assert not (project / "shell.txt").exists() and not (project / "patch.txt").exists()
-            _exercise(client, items, worktree, guided=True)
+            _exercise(client, items, worktree, project, guided=True)
+            assert not (project / "other.txt").exists()
+            assert (worktree / "other.txt").read_text(encoding="utf-8") == "elsewhere"
             assert (worktree / "shell.txt").read_text(encoding="utf-8") == "shell"
             assert (worktree / "patch.txt").read_text(encoding="utf-8").strip() == "patch"
             assert proof.owner_confirmed(open_core(worktree), "SR-001")

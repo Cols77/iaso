@@ -803,6 +803,8 @@ def run(command: str, argv: list[str]) -> int:
     parser.add_argument("--ask", action="store_true",
                         help="print the question-tool JSON asking the owner whether they saw "
                              "it working (refused unless the evidence passed)")
+    parser.add_argument("--host", choices=("claude-code", "codex"), default="claude-code",
+                        help="question format for --ask; Codex uses request_user_input")
     add_common(parser)
     try:
         args = parser.parse_args(argv)
@@ -856,7 +858,12 @@ def run(command: str, argv: list[str]) -> int:
         if args.ask:
             from iaso.stale import current_session
 
-            emit(ask(core, args.sr, current_session(core.root)), True)
+            request = ask(core, args.sr, current_session(core.root))
+            if args.host == "codex":
+                question, = request["questions"]
+                question["id"] = record.id
+                del question["multiSelect"]
+            emit(request, True)
             return 0
     except CaptureError as exc:
         print(f"iaso: {exc}", file=sys.stderr)
