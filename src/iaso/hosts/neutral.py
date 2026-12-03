@@ -15,9 +15,10 @@ Standard library only at import time: hooks start with minimal imports.
 
 from __future__ import annotations
 
+import io
 import json
-from collections.abc import Callable, Mapping
-from dataclasses import replace
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -211,3 +212,36 @@ def as_json(output: TurnOutput) -> str:
     return json.dumps({"agent_context": list(output.agent_context),
                        "owner_lines": list(output.owner_lines), "block": output.block,
                        "status_line": output.status_line}, ensure_ascii=False)
+
+
+@dataclass(frozen=True)
+class _ToolDecision:
+    output: dict[str, Any]
+
+    def render(self) -> str:
+        return json.dumps(self.output)
+
+
+def run_tool_guard(data: dict[str, Any], calls: Sequence[tuple[str, dict[str, Any]]], *,
+                   root: str | None, start: float) -> int:
+    from iaso.hosts.claude_code import hookio, pretool
+
+    def guard(ctx: HookContext) -> _ToolDecision | None:
+        for tool, args in calls:
+            decision = pretool.decide(ctx.root, ctx.session_id, tool, args, ctx.data)
+            if decision:
+                return _ToolDecision(decision)
+        return None
+
+    return hookio.run_hook("pre-tool", guard, stdin=io.StringIO(json.dumps(data)),
+                           root=root, budget_ms=hookio.hook_budget("pre_tool"),
+                           json_output=True, watchdog=True, start=start)
+
+
+def run_question_answer(data: dict[str, Any], selected: dict[str, str], *,
+                        root: str | None, start: float) -> int:
+    from iaso.hosts.claude_code import question_answer
+
+    wire = {**data, "tool_name": "AskUserQuestion", "tool_response": {"answers": selected}}
+    return question_answer.main(stdin=io.StringIO(json.dumps(wire)), root=root,
+                                watchdog=True, start=start)

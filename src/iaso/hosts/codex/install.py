@@ -3,9 +3,8 @@
 Writes, idempotently and preserving every foreign entry:
 
 - the ``AGENTS.md`` block (the CLI-only fallback, sp4 3.2);
-- iaso's ``SessionStart``, ``UserPromptSubmit`` and ``Stop`` hooks in ``.codex/hooks.json``
-  (Codex 0.160 hooks share Claude Code's wire), each ``iaso hook <event> --host codex
-  --format claude``;
+- iaso's lifecycle, write-guard and synchronous question hooks in ``.codex/hooks.json``,
+  each ``iaso hook <event> --host codex --format claude``;
 - a marked block at the top of ``.codex/config.toml`` with the session marker
   ``shell_environment_policy.set.IASO_AGENT_SESSION = "codex"`` (skipped,
   and reported by ``status``, when the configuration already has its own
@@ -47,7 +46,9 @@ from iaso.hosts.common import (
 
 HOST = "codex"
 EVENTS = (("SessionStart", "session-start"), ("UserPromptSubmit", "prompt"),
+          ("PreToolUse", "pre-tool"), ("PostToolUse", "question-answer"),
           ("Stop", "stop"))
+MATCHERS = {"PreToolUse": "^(Bash|apply_patch)$", "PostToolUse": "^request_user_input$"}
 TOML_BEGIN = "# >>> iaso (iaso hosts install codex) >>>"
 TOML_END = "# <<< iaso <<<"
 # SR-310: above the watchdog's hard limit (90 s) plus the stop grace, as the Claude plugin's hooks;
@@ -108,8 +109,11 @@ def _hooks_data(path: Path, argv: Sequence[str] | None) -> dict[str, Any]:
     for event, name in EVENTS:
         groups = _without_iaso(hooks.get(event, []))
         if argv is not None:
-            groups.append({"hooks": [{"type": "command", "command": hook_command(argv, name),
-                                      "timeout": HOOK_TIMEOUT_S}]})
+            group = {"hooks": [{"type": "command", "command": hook_command(argv, name),
+                                "timeout": HOOK_TIMEOUT_S}]}
+            if event in MATCHERS:
+                group["matcher"] = MATCHERS[event]
+            groups.append(group)
         if groups:
             hooks[event] = groups
         else:
@@ -238,5 +242,8 @@ def status(root: Path) -> list[str]:
                                       else "missing") + " (AGENTS.md, iaso turn start/end)"]
     lines += marker_lines(state["marker"], "through shell_environment_policy in "
                           ".codex/config.toml")
+    if "PostToolUse" in events:
+        lines.append("proof answers: synchronous request_user_input where Codex offers it; "
+                     "async question replies leave the proof open")
     lines += prompt_lines(root, "UserPromptSubmit" in events, "UserPromptSubmit")
     return lines
