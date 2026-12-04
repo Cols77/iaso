@@ -86,8 +86,12 @@ def run(command: str, argv: list[str]) -> int:
         prog=f"iaso {command}",
         description="Benchmark: a cheap model works through a task with iaso; prints the score.")
     parser.add_argument("task", choices=tasks.NAMES)
-    parser.add_argument("--model", default="haiku")
-    parser.add_argument("--owner-model", default="haiku")
+    parser.add_argument("--model", default=None,
+                        help="the working agent's model (default: haiku; with --host hermes "
+                             "the free OpenRouter default)")
+    parser.add_argument("--owner-model", default=None,
+                        help="the stand-in owner's model (default: haiku; with --host hermes "
+                             "the --model)")
     parser.add_argument("--host", choices=("claude-code", "hermes"), default="claude-code",
                         help="the agent that does the work (hermes: Hermes on OpenRouter, "
                              "no Claude at all; --model is then an OpenRouter model id)")
@@ -124,6 +128,16 @@ def run(command: str, argv: list[str]) -> int:
         if why:
             print(f"iaso: evaluate: {why}")
             return 1
+        from iaso.hosts.hermes.models import DEFAULT_MODEL
+
+        # with Hermes every model is an OpenRouter id: the free default, never Claude's haiku
+        args.model = args.model or DEFAULT_MODEL
+        args.owner_model = args.owner_model or args.model
+        named = [m for m in (args.model, args.owner_model) if "/" not in m]
+        if named:
+            print(f"iaso: evaluate: --host hermes takes OpenRouter model ids (provider/name), "
+                  f"not {', '.join(named)}")
+            return 2
         log = hermes_host.ModelLog()
         binary = shutil.which("hermes")
         stand_in = owner.ScriptedOwner(
@@ -137,6 +151,8 @@ def run(command: str, argv: list[str]) -> int:
         if binary is None:
             print(f"iaso: evaluate: {claude_missing()}")
             return 1
+        args.model = args.model or "haiku"
+        args.owner_model = args.owner_model or "haiku"
         stand_in, extra = owner.ScriptedOwner(args.owner_model), {}
     root = resolve_root(args.root)
     kw = {"model": args.model, "binary": binary, "owner": stand_in, **extra,

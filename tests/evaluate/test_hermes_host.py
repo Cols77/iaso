@@ -154,3 +154,31 @@ def test_ex1_live_iaso_evaluate_with_hermes_and_no_claude_credentials(
     assert all(p.get("via") == "hook" for p in from_hermes), from_hermes
     # the only other entries are the run's own record of the task it hands over
     assert all(p.get("via") == "turn" for p in prompts if p.get("host") != "hermes"), prompts
+
+
+@pytest.mark.sr("SR-477")
+def test_ex1_hermes_defaults_every_role_to_the_free_model_never_haiku(
+        repo: Path, tmp_path: Path, monkeypatch, capsys) -> None:
+    fake = install_fake_hermes(tmp_path / "fake", json_answer=OWNER_SAYS_NOTHING,
+                               reply="I wrote nothing yet.")
+    _without_claude(monkeypatch, fake)
+    runs = tmp_path / "runs"
+    code = cli.main(["evaluate", "simple", "--host", "hermes", "--rounds", "0", "--no-limits",
+                     "--runs-dir", str(runs), "--root", str(repo)])
+    assert code == 0, capsys.readouterr().out
+    models = [c["model"] for c in fake.calls() if c["argv"][:1] != ["profile"]]
+    assert models and all(m == FREE for m in models), models
+    (used,) = runs.glob("*/models.json")
+    assert "haiku" not in used.read_text("utf-8")
+
+
+@pytest.mark.sr("SR-477")
+def test_hermes_refuses_a_model_that_is_not_an_openrouter_id(
+        repo: Path, tmp_path: Path, monkeypatch, capsys) -> None:
+    fake = install_fake_hermes(tmp_path / "fake")
+    _without_claude(monkeypatch, fake)
+    code = cli.main(["evaluate", "simple", "--host", "hermes", "--owner-model", "haiku",
+                     "--rounds", "0", "--no-limits", "--root", str(repo)])
+    assert code == 2
+    assert "haiku" in capsys.readouterr().out
+    assert fake.calls() == []
