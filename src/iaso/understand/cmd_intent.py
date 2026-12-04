@@ -243,18 +243,35 @@ def findings_from(path: str) -> list[dict[str, str]]:
 # --------------------------------------------------------------------------- verbs
 
 
-def cmd_open(core: Any, args: argparse.Namespace) -> int:
+def codex_thread() -> str | None:
+    """DEC-667: the Codex thread an agent's command runs in, else None. Claude Code started
+    from a Codex shell inherits CODEX_THREAD_ID, so a Claude session id lifts the guard (a Codex
+    agent setting one itself: accepted); --session and IASO_SESSION_ID do not."""
     from iaso.stale import _safe_session
+
+    thread = os.environ.get("CODEX_THREAD_ID", "").strip()
+    claude = any(os.environ.get(n) for n in ("CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID"))
+    return _safe_session(thread) if thread and not claude else None
+
+
+def own_session() -> str | None:
+    """The session of the agent running this command as its host names it (Codex's thread,
+    else Claude Code's id), whatever IASO_SESSION_ID says; None outside both."""
+    from iaso.stale import _safe_session
+
+    for name in ("CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID"):
+        if named := os.environ.get(name, "").strip():
+            return _safe_session(named)
+    return codex_thread()
+
+
+def cmd_open(core: Any, args: argparse.Namespace) -> int:
     from iaso.understand import clarify, cmd_clarify
 
     root = Path(core.root)
     session = _session(args, root)
-    thread = os.environ.get("CODEX_THREAD_ID", "").strip()
-    # Claude Code started from a Codex shell inherits CODEX_THREAD_ID; nothing else lifts the
-    # guard, so no --session or IASO_SESSION_ID points a Codex agent at another request
-    claude = any(os.environ.get(n) for n in ("CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID"))
-    if thread and not claude:   # DEC-667: only what Codex's own hook recorded for this thread
-        session = _safe_session(thread)
+    if thread := codex_thread():   # only what Codex's own hook recorded for this thread
+        session = thread
         held = cmd_clarify.latest_prompt(core, session)
         if held is None or held.get("via") != "hook":
             if args.as_json:

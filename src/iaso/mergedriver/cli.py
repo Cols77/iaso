@@ -163,6 +163,10 @@ def _conflict(argv: list[str]) -> int:
     parser.add_argument("--why", default="",
                         help="propose --take: the one-line reason for the suggested side")
     parser.add_argument("--prompt", default=None, help="digest of the owner's logged prompt")
+    parser.add_argument("--question", default=None, help="ask: the question in plain words")
+    parser.add_argument("--header", default=None, help="ask: its short header")
+    parser.add_argument("--options", default=None,
+                        help="ask: JSON [{label, description}] keeping the conflict's labels")
     parser.add_argument("--quote", default=None, help="the owner's exact words")
     add_common(parser)
     args = parser.parse_args(argv)
@@ -176,7 +180,8 @@ def _conflict(argv: list[str]) -> int:
         from iaso.stale import current_session
 
         try:
-            emit(mod.ask(core, ref, current_session(core.root)), True)
+            emit(mod.ask(core, ref, current_session(core.root), question=args.question,
+                         header=args.header, options=args.options), True)
         except mod.ConflictError as exc:
             print(str(exc), file=sys.stderr)
             return 1
