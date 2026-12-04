@@ -274,11 +274,14 @@ def hosts_main(argv: list[str]) -> int:
     parser.add_argument("--launcher", default="auto", choices=("auto", "path", "venv", "uv"))
     parser.add_argument("--root", default=None)
     parser.add_argument("--model-setup", action="store_true", help=(
-        "hermes only: set the OpenRouter free models and the paid fallback in the Hermes "
-        "profile (the key stays in OPENROUTER_API_KEY)"))
+        "hermes only: also set the OpenRouter free models, the paid fallback and the key "
+        "(from OPENROUTER_API_KEY) in the Hermes profile, then install as usual"))
     args = parser.parse_args(argv)
     if args.model_setup:
-        return _model_setup(args)
+        # the model and key first (a missing key changes nothing), then the usual install
+        code = _model_setup(args)
+        if code != 0:
+            return code
     from iaso.hosts.claude_code.hookio import find_hook_root
 
     root = find_hook_root({"cwd": os.getcwd()}, args.root)

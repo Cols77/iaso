@@ -220,6 +220,15 @@ def test_ex1_live_hermes_answers_from_a_free_model_and_no_file_holds_the_key(
                 assert _REAL_ENV[KEY_NAME].encode() not in path.read_bytes(), path
 
 
+@pytest.mark.sr("SR-476")
+def test_model_setup_also_installs_iaso_for_hermes(project: Path, hermes_home: Path,
+                                                   monkeypatch, capsys) -> None:
+    monkeypatch.setenv(KEY_NAME, KEY)
+    code, out = _setup(project, capsys)
+    assert code == 0, out
+    assert (project / ".hermes" / "plugins" / "iaso" / "plugin.py").exists(), out
+
+
 @pytest.mark.sr("SR-474")
 def test_ex4_an_evaluation_profile_holds_the_key_and_is_deleted_after(
         tmp_path: Path, monkeypatch) -> None:
