@@ -87,6 +87,9 @@ def run(command: str, argv: list[str]) -> int:
     parser.add_argument("task", choices=tasks.NAMES)
     parser.add_argument("--model", default="haiku")
     parser.add_argument("--owner-model", default="haiku")
+    parser.add_argument("--host", choices=("claude-code", "hermes"), default="claude-code",
+                        help="the agent that does the work (hermes: Hermes on OpenRouter, "
+                             "no Claude at all; --model is then an OpenRouter model id)")
     parser.add_argument("--rounds", type=int, default=1, metavar="N",
                         help="fix rounds after a run: the issues become debug cases, the debug "
                              "workflow fixes them, the fixes merge, the task runs again "
@@ -110,15 +113,32 @@ def run(command: str, argv: list[str]) -> int:
               "question tool, then pass --max-exchanges N --max-turns N --max-minutes N "
               "(any of them) or --no-limits")
         return 2
-    from iaso.hosts.claude_code import claude_binary, claude_missing
+    if args.host == "hermes":
+        import functools
+        import shutil
 
-    binary = claude_binary()
-    if binary is None:
-        print(f"iaso: evaluate: {claude_missing()}")
-        return 1
+        from iaso.evaluate import hermes_host
+
+        why = hermes_host.missing()
+        if why:
+            print(f"iaso: evaluate: {why}")
+            return 1
+        log = hermes_host.ModelLog()
+        binary = shutil.which("hermes")
+        stand_in = owner.ScriptedOwner(
+            args.owner_model, dispatcher=hermes_host.owner_dispatcher(args.owner_model, log))
+        extra = {"claude": functools.partial(hermes_host.hermes_turn, log=log),
+                 "host": "hermes", "models": log}
+    else:
+        from iaso.hosts.claude_code import claude_binary, claude_missing
+
+        binary = claude_binary()
+        if binary is None:
+            print(f"iaso: evaluate: {claude_missing()}")
+            return 1
+        stand_in, extra = owner.ScriptedOwner(args.owner_model), {}
     root = resolve_root(args.root)
-    kw = {"model": args.model, "binary": binary,
-          "owner": owner.ScriptedOwner(args.owner_model),
+    kw = {"model": args.model, "binary": binary, "owner": stand_in, **extra,
           "runs_dir": Path(args.runs_dir) if args.runs_dir else None, "limits": named}
     task = tasks.load(args.task)
     if args.rounds > 0:   # DEC-309: the loop runs by itself; each fix round ends in a rerun
