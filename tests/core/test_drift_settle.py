@@ -194,6 +194,7 @@ def test_only_links_this_turn_made_stale_are_the_sessions_own(project: Path) -> 
     _edited(project)
     assert stale.own_links(open_core(project), "s1") == set()   # no baseline: nothing is own
     (project / "src" / "calc.py").write_text(CODE, "utf-8")
+    (project / ".iaso" / "session" / "s1" / "touched.txt").unlink()   # as a new turn starts
     _turn(project)
     (project / "src" / "calc.py").write_text(REFACTORED, "utf-8")
     assert stale.own_links(open_core(project), "s1") == set()   # no edit recorded
