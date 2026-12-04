@@ -36,9 +36,10 @@ def hermes_home() -> Path:
     return Path(os.environ.get("HERMES_HOME") or Path.home() / ".hermes")
 
 
-def setup(home: Path | None = None) -> list[str]:
+def setup(home: Path | None = None, *, dry_run: bool = False) -> list[str]:
     """Write the OpenRouter provider, the default model and the fallback chain into the
-    profile's ``config.yaml``, keeping every other entry. Returns the lines to print."""
+    profile's ``config.yaml``, keeping every other entry. Returns the lines to print.
+    ``dry_run`` reads the file and reports what would change, writing nothing."""
     import yaml
 
     path = (home or hermes_home()) / "config.yaml"
@@ -53,7 +54,12 @@ def setup(home: Path | None = None) -> list[str]:
     config["fallback_providers"] = [{"provider": "openrouter", "model": m}
                                     for m in chain()[1:]]
     text = yaml.safe_dump(config, sort_keys=False, allow_unicode=True)
-    if not path.exists() or path.read_text("utf-8") != text:
+    changed = not path.exists() or path.read_text("utf-8") != text
+    if dry_run:
+        state = "would change" if changed else "already set"
+        return [f"Hermes model: {DEFAULT_MODEL} on OpenRouter ({path}: {state}, nothing written)",
+                "fallbacks: " + ", ".join(chain()[1:])]
+    if changed:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, "utf-8")
     return [f"Hermes model: {DEFAULT_MODEL} on OpenRouter ({path})",

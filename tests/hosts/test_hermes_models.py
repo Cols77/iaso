@@ -89,6 +89,18 @@ def test_ex1_model_setup_twice_changes_nothing(project: Path, hermes_home: Path,
 
 
 @pytest.mark.sr("SR-474")
+def test_model_setup_dry_run_writes_nothing(project: Path, hermes_home: Path,
+                                            monkeypatch, capsys) -> None:
+    monkeypatch.setenv(KEY_NAME, KEY)
+    code = cli.main(["hosts", "install", "hermes", "--model-setup", "--dry-run",
+                     "--root", str(project)])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "nothing written" in out
+    assert not (hermes_home / "config.yaml").exists()
+
+
+@pytest.mark.sr("SR-474")
 def test_ex3_model_setup_without_the_key_names_the_variable_and_changes_nothing(
         project: Path, hermes_home: Path, tmp_path: Path, monkeypatch, capsys) -> None:
     fake = install_fake_hermes(tmp_path / "fake")
@@ -169,20 +181,21 @@ def test_ex1_live_hermes_answers_from_a_free_model_and_no_file_holds_the_key(
     and no file under the profile or the project holds the key."""
     import json
 
-    home = tmp_path / "live-home"
-    home.mkdir()
-    env = {**_REAL_ENV, "HERMES_HOME": str(home)}
-    monkeypatch.setenv("HERMES_HOME", str(home))
-    monkeypatch.setenv(KEY_NAME, _REAL_ENV[KEY_NAME])
-    code, out = _setup(project, capsys)
-    assert code == 0, out
-    usage = tmp_path / "usage.json"
-    done = subprocess.run(
-        [shutil.which("hermes", path=env["PATH"]), "-z", "Reply with the single word PONG.",
-         "--usage-file", str(usage)],
-        capture_output=True, text=True, env=env, timeout=240, cwd=tmp_path)
-    assert done.returncode == 0, done.stderr[-400:]
-    assert "PONG" in done.stdout.upper()
-    assert json.loads(usage.read_text("utf-8"))["model"].endswith(":free")
-    for path in _everywhere(home, project):
-        assert _REAL_ENV[KEY_NAME].encode() not in path.read_bytes(), path
+    from hosts.hermes_live_profile import GUARD_BYPASS, live_profile
+
+    hermes_bin = shutil.which("hermes", path=_REAL_ENV["PATH"])
+    with live_profile(hermes_bin, _REAL_ENV) as home:
+        env = {**_REAL_ENV, **GUARD_BYPASS, "HERMES_HOME": str(home)}
+        monkeypatch.setenv("HERMES_HOME", str(home))
+        monkeypatch.setenv(KEY_NAME, _REAL_ENV[KEY_NAME])
+        code, out = _setup(project, capsys)
+        assert code == 0, out
+        usage = tmp_path / "usage.json"
+        done = subprocess.run(
+            [hermes_bin, "-z", "Reply with the single word PONG.", "--usage-file", str(usage)],
+            capture_output=True, text=True, env=env, timeout=240, cwd=tmp_path)
+        assert done.returncode == 0, done.stderr[-400:]
+        assert "PONG" in done.stdout.upper()
+        assert json.loads(usage.read_text("utf-8"))["model"].endswith(":free")
+        for path in _everywhere(home, project):
+            assert _REAL_ENV[KEY_NAME].encode() not in path.read_bytes(), path

@@ -100,28 +100,29 @@ def test_ex1_live_a_scripted_intent_loop_in_hermes_reaches_done_without_a_debug_
                  ("config", "user.name", "T"), ("commit", "-q", "--allow-empty", "-m", "initial")):
         git(scratch, *args)
     init_repo(scratch)
-    home = tmp_path / "hermes-home"
-    home.mkdir()
-    env = {**_REAL_ENV, "HERMES_HOME": str(home), "HERMES_ENABLE_PROJECT_PLUGINS": "1",
-           "PATH": str(Path(sys.executable).parent) + os.pathsep + _REAL_ENV["PATH"]}
-    done = subprocess.run(
-        [sys.executable, "-m", "iaso", "hosts", "install", "hermes", "--model-setup",
-         "--root", str(scratch)], capture_output=True, text=True, env=env, cwd=scratch)
-    assert done.returncode == 0, done.stdout + done.stderr
-    hermes_bin = shutil.which("hermes", path=env["PATH"])
-    subprocess.run([hermes_bin, "plugins", "enable", "iaso"], env=env, cwd=scratch,
-                   capture_output=True, text=True, timeout=120)
+    from hosts.hermes_live_profile import GUARD_BYPASS, live_profile
+
+    hermes_bin = shutil.which("hermes", path=_REAL_ENV["PATH"])
 
     def finished() -> bool:
         return any(e.kind == "intent-done" for e in open_core(scratch).events())
 
-    message, resume = REQUEST, []
-    for _turn in range(MAX_TURNS):
-        done = subprocess.run([hermes_bin, "-z", message, "--yolo", *resume], env=env,
-                              cwd=scratch, capture_output=True, text=True, timeout=1500)
-        assert done.returncode == 0, done.stderr[-400:]
-        if finished():
-            break
-        message, resume = OWNER, ["--continue"]
+    with live_profile(hermes_bin, _REAL_ENV) as home:
+        env = {**_REAL_ENV, **GUARD_BYPASS, "HERMES_HOME": str(home), "HERMES_ENABLE_PROJECT_PLUGINS": "1",
+               "PATH": str(Path(sys.executable).parent) + os.pathsep + _REAL_ENV["PATH"]}
+        done = subprocess.run(
+            [sys.executable, "-m", "iaso", "hosts", "install", "hermes", "--model-setup",
+             "--root", str(scratch)], capture_output=True, text=True, env=env, cwd=scratch)
+        assert done.returncode == 0, done.stdout + done.stderr
+        subprocess.run([hermes_bin, "plugins", "enable", "iaso"], env=env, cwd=scratch,
+                       capture_output=True, text=True, timeout=120)
+        message, resume = REQUEST, []
+        for _turn in range(MAX_TURNS):
+            done = subprocess.run([hermes_bin, "-z", message, "--yolo", *resume], env=env,
+                                  cwd=scratch, capture_output=True, text=True, timeout=1500)
+            assert done.returncode == 0, done.stderr[-400:]
+            if finished():
+                break
+            message, resume = OWNER, ["--continue"]
     assert finished(), "the loop did not reach intent done"
     assert debug.open_cases(scratch) == []

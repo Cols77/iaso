@@ -248,11 +248,12 @@ def _model_setup(args: Any) -> int:
         print(f"iaso: {models.missing_key_message()}; nothing was changed", file=sys.stderr)
         return 1
     try:
-        lines = models.setup()
+        lines = models.setup(dry_run=bool(getattr(args, "dry_run", False)))
     except (OSError, ValueError) as exc:
         print(f"iaso: {exc}", file=sys.stderr)
         return 1
-    print("iaso hosts install hermes --model-setup: done")
+    print("iaso hosts install hermes --model-setup"
+          + (" --dry-run: nothing written" if getattr(args, "dry_run", False) else ": done"))
     for line in lines:
         print(f"  {line}")
     return 0
