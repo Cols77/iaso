@@ -351,8 +351,9 @@ def lines(rows: list[dict[str, Any]]) -> list[str]:
     for r in rows:
         i, why = r["id"], r["summary"]
         if r["verdict"] == "verified":
-            out.append(f"iaso: {i} verified: {why} (evidence: {r['report']}); tell the owner "
-                       "this verdict and where the evidence is; ask nothing")
+            out.append(f"iaso: {i} verified: {why} (evidence: {r['report']}); the proof is "
+                       "confirmed: tell the owner this verdict, that it is confirmed (not "
+                       "pending their acceptance) and where the evidence is; ask nothing")
         elif r["verdict"] == "not verified" and r["retry_left"]:
             out.append(f"iaso: {i} not verified: {why}; fix it and run iaso evaluate proof "
                        f"{i} again; the owner is not asked")

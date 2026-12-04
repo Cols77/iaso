@@ -4,6 +4,8 @@ requirement should change fundamentally; tests and models are stubbed."""
 
 from __future__ import annotations
 
+import io
+import json
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,6 +16,7 @@ from core.stale_asked import asked
 from iaso import links, stale
 from iaso.api import open_core
 from iaso.contracts import Target
+from iaso.hosts.claude_code import post_edit
 from iaso.understand import repin
 
 pytestmark = pytest.mark.sr("SR-198")
@@ -64,6 +67,19 @@ def _models(monkeypatch, unchanged: bool, diagnosis=None) -> None:
 def _settle(repo: Path) -> None:
     core = open_core(repo)
     stale.settle_drift(core, "s1", stale.stale_rows(core))
+
+
+def _turn(repo: Path) -> None:
+    """Turn ``t1`` of session ``s1`` starts here, as the prompt hook records it."""
+    stale.write_baseline(open_core(repo), "s1", "t1")
+    (repo / ".iaso" / "session" / "s1" / "turn.json").write_text('{"turn_id": "t1"}', "utf-8")
+
+
+def _edited(repo: Path, session: str = "s1") -> None:
+    """The edit hook records ``session`` editing src/calc.py."""
+    call = {"session_id": session, "cwd": str(repo),
+            "tool_input": {"file_path": str(repo / "src" / "calc.py")}}
+    post_edit.main(stdin=io.StringIO(json.dumps(call)), stdout=io.StringIO(), root=repo)
 
 
 def _state(repo: Path) -> str:
@@ -136,6 +152,90 @@ def _contradiction(monkeypatch, other: str) -> None:
         outcome="contradicts", explanation="adding now swaps the operands", topic="Adds numbers",
         options=("Adding wins", "Never reordering wins"), consequences=("a", "b"), why="x",
         other=other))
+
+
+@pytest.mark.sr("SR-198")
+def test_the_turns_own_change_is_diagnosed_as_its_own(project: Path, monkeypatch) -> None:
+    """DEC-680: the end-of-turn check tells the diagnosis the change is this session's, so a
+    requirement it outdated is reworded rather than asked about."""
+    _turn(project)
+    (project / "src" / "calc.py").write_text(REFACTORED, "utf-8")
+    _edited(project)
+    _models(monkeypatch, False)
+    seen: list[dict] = []
+    monkeypatch.setattr(repin, "open_diagnoser", lambda core: SimpleNamespace(
+        diagnose=lambda **kw: (seen.append(kw), (None, "no diagnosis"))[1]))
+    _settle(project)
+    assert [kw["own_change"] for kw in seen] == [True]
+
+
+@pytest.mark.sr("SR-198")
+def test_the_hook_hands_a_confirmed_rewording_to_the_session(project: Path, monkeypatch) -> None:
+    """DEC-680: the turn the diagnosis read is a guess, so the end-of-turn check rewrites no
+    confirmed requirement: the session is told the wording and rewords it from its work."""
+    _turn(project)
+    (project / "src" / "calc.py").write_text(REFACTORED, "utf-8")
+    _edited(project)
+    _models(monkeypatch, False, dict(outcome="reword", explanation="the turn asked for it",
+                                     topic="Adds numbers",
+                                     proposed_wording="add returns the total."))
+    monkeypatch.setattr(type(open_core(project)), "status", lambda self, ids: {
+        i: SimpleNamespace(confirmation="confirmed") for i in ids})
+    core = open_core(project)
+    said = stale.settle_drift(core, "s1", stale.stale_rows(core))
+    assert open_core(project).index()["SR-001"].fields["statement"] == "add returns the sum."
+    assert _state(project) == "stale" and asked(project, "s1") == []
+    (line,) = said
+    assert LINK in line and "add returns the total." in line
+
+
+@pytest.mark.sr("SR-198")
+def test_only_links_this_turn_made_stale_are_the_sessions_own(project: Path) -> None:
+    _edited(project)
+    assert stale.own_links(open_core(project), "s1") == set()   # no baseline: nothing is own
+    (project / "src" / "calc.py").write_text(CODE, "utf-8")
+    (project / ".iaso" / "session" / "s1" / "touched.txt").unlink()   # as a new turn starts
+    _turn(project)
+    (project / "src" / "calc.py").write_text(REFACTORED, "utf-8")
+    assert stale.own_links(open_core(project), "s1") == set()   # no edit recorded
+    _edited(project)
+    assert stale.own_links(open_core(project), "s1") == {LINK}
+    stale.write_baseline(open_core(project), "s1", "t1")   # stale before the turn began
+    assert stale.own_links(open_core(project), "s1") == set()
+
+
+@pytest.mark.sr("SR-198")
+def test_another_sessions_edit_is_not_the_sessions_own(project: Path) -> None:
+    """DEC-682: two sessions in one worktree: the other one's edit stays the other one's."""
+    _turn(project)
+    (project / "src" / "calc.py").write_text(REFACTORED, "utf-8")
+    _edited(project, session="s2")
+    assert stale.own_links(open_core(project), "s1") == set()
+
+
+@pytest.mark.sr("SR-198")
+@pytest.mark.parametrize("how", ["merge", "stale main fast-forward", "rebase"])
+def test_a_link_git_moved_is_not_the_sessions_own(project: Path, how: str) -> None:
+    """DEC-682: a landing's repin after bringing in another line's change settles that
+    line's change, not this session's."""
+    _git(project, "branch", "-M", "main")
+    _git(project, "checkout", "-q", "-b", "other")
+    (project / "src" / "calc.py").write_text(REFACTORED, "utf-8")
+    _git(project, "commit", "-q", "-am", "another line moves calc")
+    _git(project, "checkout", "-q", "main")
+    if how != "stale main fast-forward":
+        _git(project, "checkout", "-q", "-b", "work")
+        (project / "notes.txt").write_text("mine\n", "utf-8")
+        _git(project, "add", "notes.txt")
+        _git(project, "commit", "-q", "-m", "this branch's own")
+    _turn(project)
+    if how == "rebase":
+        _git(project, "rebase", "-q", "other")
+    else:
+        _git(project, "merge", "-q", "--no-edit", "other")
+    core = open_core(project)
+    assert [r.link for r in stale.stale_rows(core)] == [LINK]
+    assert stale.own_links(core, "s1") == set()
 
 
 def test_ex3_two_confirmed_records_that_contradict_raise_one_card_which_wins(

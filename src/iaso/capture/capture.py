@@ -342,13 +342,19 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
     """Write the read-back ``doc`` as proposed records; see the module docstring."""
     plan = _Plan(core, doc)
     index = core.index()
-    if any((item["fields"].get("proof") or {}).get("evaluator") for item in plan.requirements) \
-            or any((changes.get("proof") or {}).get("evaluator") and not (
-                index[rid].fields.get("proof") or {}).get("evaluator")
-                for rid, changes in plan.updates):
-        from iaso.capture.proof import require_pick
+    new = any((item["fields"].get("proof") or {}).get("evaluator") for item in plan.requirements)
+    updated = [rid for rid, changes in plan.updates
+               if (changes.get("proof") or {}).get("evaluator")
+               and not (index[rid].fields.get("proof") or {}).get("evaluator")]
+    if new or updated:
+        from iaso.capture.proof import intents_of, require_pick
 
-        require_pick(core)   # SR-396 EX-3: the pick is the owner's, in this loop
+        targets = [t for rid in updated for t in intents_of(core, rid) or [(None, "")]]
+        if new:   # of the intent captured here, from this request, or of the one it names
+            held = index.get(plan.intent_ref or "")
+            targets.append((plan.intent_ref, str(held.fields.get("prompt") or "") if held
+                            else str(prompt_digest or "")))
+        require_pick(core, targets)   # SR-396 EX-3: the pick is the owner's, in this loop
     unchecked = _check_quotes(core, plan, prompt_digest)
     if prompt_digest:
         from iaso.approvals import find_prompt

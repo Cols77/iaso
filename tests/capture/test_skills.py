@@ -213,6 +213,8 @@ def test_sr396_ex1_the_proof_question_offers_the_evaluator_first(installed: Path
     for words in ("iaso evaluate proof", "ask nothing", "iaso proof SR-### --overrule",
                   "Never record a verdict by hand"):
         assert words in stage_c, words
+    # report-fe984f8c: a verified verdict is told as confirmed, not as awaiting acceptance
+    assert "never that their acceptance is pending" in " ".join(stage_c.split())
 
 
 @pytest.mark.sr("SR-396")
