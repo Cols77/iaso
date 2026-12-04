@@ -1040,3 +1040,37 @@ def test_docs_hosts_lists_every_hermes_hook_of_the_plugin() -> None:
     section = text[text.index("## Hermes"):]
     for needle in ("0.23.6", "pre_tool_call", "subagent_stop", "on_session_end", "clarify"):
         assert needle in section, needle
+
+
+@pytest.mark.sr("SR-475")
+def test_the_generated_plugin_imports_and_registers_without_iaso_importable(
+        project: Path, tmp_path: Path) -> None:
+    """Hermes loads the plugin in its own interpreter, where iaso is not importable: the
+    plugin may use the standard library only (it calls the iaso command for everything)."""
+    hermes.install(project, launcher="path")
+    plugin_dir = project / hermes.PLUGIN_DIR
+    manifest = (plugin_dir / "plugin.yaml").read_text("utf-8")
+    probe = tmp_path / "probe.py"
+    probe.write_text(
+        "import importlib.util, sys\n"
+        "assert importlib.util.find_spec('iaso') is None, 'iaso is importable here'\n"
+        f"spec = importlib.util.spec_from_file_location('iaso_hermes_plugin', {str(plugin_dir / '__init__.py')!r},\n"
+        f"    submodule_search_locations=[{str(plugin_dir)!r}])\n"
+        "module = importlib.util.module_from_spec(spec)\n"
+        "sys.modules[spec.name] = module\n"
+        "spec.loader.exec_module(module)\n"
+        "hooks = []\n"
+        "class Ctx:\n"
+        "    def register_hook(self, name, callback): hooks.append(name)\n"
+        "    def register_command(self, *a, **k): pass\n"
+        "    def register_skill(self, *a, **k): pass\n"
+        "module.register(Ctx())\n"
+        "print(' '.join(hooks))\n", "utf-8")
+    base = Path(sys.base_prefix) / ("python.exe" if os.name == "nt" else "bin/python3")
+    done = subprocess.run([str(base), "-I", str(probe)], capture_output=True, text=True,
+                          cwd=tmp_path, env={"PATH": os.environ.get("PATH", "")})
+    assert done.returncode == 0, done.stderr[-800:]
+    registered = done.stdout.split()
+    assert {"pre_tool_call", "post_tool_call", "subagent_stop", "on_session_end"} <= set(registered)
+    for name in registered:          # the manifest names every hook the plugin registers
+        assert f"  - {name}\n" in manifest, name

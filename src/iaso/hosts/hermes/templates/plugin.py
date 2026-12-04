@@ -24,7 +24,6 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from iaso.paths import state_dir
 
 IASO: list[str] = ["iaso"]  # iaso:argv (set by iaso hosts install hermes)
 SKILL_DIGESTS: dict[str, str] = {}  # iaso:skill-digests (set by installer)
@@ -36,7 +35,7 @@ def _project_root() -> Path | None:
         plugin = Path(__file__).resolve()
         root = plugin.parents[3]
         expected = root / ".hermes" / "plugins" / "iaso" / "plugin.py"
-        return root if plugin == expected and (state_dir(root)).is_dir() else None
+        return root if plugin == expected and (root / ".iaso").is_dir() else None
     except (OSError, IndexError, RuntimeError):
         return None
 
@@ -59,7 +58,7 @@ def _adopted_root() -> Path | None:
     if root is None:
         return None
     try:
-        return root if (state_dir(root)).is_dir() else None
+        return root if (root / ".iaso").is_dir() else None
     except OSError:
         return None
 
