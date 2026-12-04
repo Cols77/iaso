@@ -27,7 +27,7 @@ needs_hermes = pytest.mark.skipif(
 
 @pytest.fixture
 def project(repo: Path, write_record, monkeypatch) -> Path:
-    monkeypatch.delenv(hermes.ENABLE_ENV, raising=False)
+    monkeypatch.setenv("HERMES_HOME", str(repo.parent / "hermes-home"))
     make_project(repo, write_record)
     (repo / "AGENTS.md").write_text("# Owner's notes\n", "utf-8")
     other = repo / ".hermes" / "plugins" / "other" / "plugin.yaml"
@@ -46,7 +46,9 @@ def restore_marker(monkeypatch) -> None:
 class FakeCtx:
     """A Hermes plugin context: records registrations and injected messages."""
 
-    def __init__(self, hooks: bool = True) -> None:
+    def __init__(self, hooks: bool = True, session_cwd: Path | None = None) -> None:
+        if session_cwd is not None:     # a Hermes whose ctx knows the calling session's cwd
+            self.session_cwd = lambda: str(session_cwd)
         self.hooks: dict[str, object] = {}
         self.commands: dict[str, object] = {}
         self.skills: dict[str, tuple[Path, str, dict]] = {}
@@ -75,9 +77,12 @@ def _load_plugin(directory: Path, name: str):
 def test_install_idempotent_preserves_foreign(project: Path) -> None:
     hermes.install(project)
     first = snapshot(project)
+    profile = snapshot(hermes.hermes_home())
     assert hermes.install(project).changed == []
     assert snapshot(project) == first
-    assert ".hermes/plugins/iaso/plugin.py" in first
+    assert snapshot(hermes.hermes_home()) == profile
+    assert (hermes.plugin_dir() / "plugin.py").is_file()
+    assert not (project / ".hermes" / "plugins" / "iaso").exists()
     assert first["AGENTS.md"].decode().startswith("# Owner's notes")
     assert b"name: other" in first[".hermes/plugins/other/plugin.yaml"]
 
@@ -85,7 +90,7 @@ def test_install_idempotent_preserves_foreign(project: Path) -> None:
 def test_install_generates_canonical_namespaced_skills(project: Path) -> None:
     report = hermes.install(project, launcher="path")
     assert any("skills/iaso-records/SKILL.md" in item for item in report.changed)
-    skill_dir = project / hermes.PLUGIN_DIR / "skills"
+    skill_dir = hermes.plugin_dir() / "skills"
     assert (skill_dir / "iaso-records" / "SKILL.md").read_text("utf-8") == (
         hermes.hermes_text((hermes.CANONICAL_SKILLS / "iaso-records" / "SKILL.md")
                            .read_text("utf-8")).replace("{iaso}", "iaso")
@@ -99,7 +104,7 @@ def test_install_generates_canonical_namespaced_skills(project: Path) -> None:
 
 def test_skill_update_is_idempotent_and_preserves_foreign(project: Path) -> None:
     hermes.install(project, launcher="path")
-    skill = project / hermes.PLUGIN_DIR / "skills" / "iaso-records" / "SKILL.md"
+    skill = hermes.plugin_dir() / "skills" / "iaso-records" / "SKILL.md"
     original = skill.read_text("utf-8")
     assert hermes.install(project, launcher="path").changed == []
     assert skill.read_text("utf-8") == original
@@ -113,7 +118,7 @@ def test_skill_update_is_idempotent_and_preserves_foreign(project: Path) -> None
 def test_owned_skill_launcher_update_matches_canonical_uv_bytes(project: Path) -> None:
     hermes.install(project, launcher="path")
     report = hermes.install(project, launcher="uv")
-    skill = project / hermes.PLUGIN_DIR / "skills" / "iaso-records" / "SKILL.md"
+    skill = hermes.plugin_dir() / "skills" / "iaso-records" / "SKILL.md"
     expected = hermes.hermes_text((hermes.CANONICAL_SKILLS / "iaso-records" / "SKILL.md")
                                   .read_text("utf-8")).replace(
         "{iaso}", command_line(launcher_argv(project, "uv")))
@@ -124,15 +129,15 @@ def test_owned_skill_launcher_update_matches_canonical_uv_bytes(project: Path) -
 
 def test_missing_owned_skill_is_not_registered(project: Path) -> None:
     hermes.install(project, launcher="path")
-    (project / hermes.PLUGIN_DIR / "skills" / "iaso-records" / "SKILL.md").unlink()
-    plugin = _load_plugin(project / hermes.PLUGIN_DIR, "iaso_missing_skill")
+    (hermes.plugin_dir() / "skills" / "iaso-records" / "SKILL.md").unlink()
+    plugin = _load_plugin(hermes.plugin_dir(), "iaso_missing_skill")
     ctx = FakeCtx()
     plugin.register(ctx)
     assert set(ctx.skills) == set(hermes.SKILLS) - {"iaso-records"}
 
 
 def test_foreign_plugin_metadata_cannot_authorize_skill_overwrite(project: Path) -> None:
-    plugin_dir = project / hermes.PLUGIN_DIR
+    plugin_dir = hermes.plugin_dir()
     plugin_dir.mkdir(parents=True, exist_ok=True)
     foreign = b"FOREIGN OWNER CONTENT"
     (plugin_dir / "plugin.py").write_bytes(
@@ -150,7 +155,7 @@ def test_foreign_plugin_metadata_cannot_authorize_skill_overwrite(project: Path)
 
 
 def test_foreign_plugin_metadata_cannot_authorize_skill_deletion(project: Path) -> None:
-    plugin_dir = project / hermes.PLUGIN_DIR
+    plugin_dir = hermes.plugin_dir()
     plugin_dir.mkdir(parents=True, exist_ok=True)
     foreign = b"FOREIGN OWNER CONTENT"
     (plugin_dir / "plugin.py").write_bytes(
@@ -166,7 +171,7 @@ def test_foreign_plugin_metadata_cannot_authorize_skill_deletion(project: Path) 
 
 
 def test_malformed_skill_digest_mapping_is_ignored(project: Path) -> None:
-    plugin_dir = project / hermes.PLUGIN_DIR
+    plugin_dir = hermes.plugin_dir()
     plugin_dir.mkdir(parents=True, exist_ok=True)
     (plugin_dir / "plugin.py").write_text(
         "Generated by `iaso hosts install hermes`\n"
@@ -183,24 +188,24 @@ def test_malformed_skill_digest_mapping_is_ignored(project: Path) -> None:
 
 def test_dry_run_and_uninstall_cover_owned_skills_only(project: Path) -> None:
     hermes.install(project, launcher="path")
-    foreign = project / hermes.PLUGIN_DIR / "skills" / "foreign" / "SKILL.md"
+    foreign = hermes.plugin_dir() / "skills" / "foreign" / "SKILL.md"
     foreign.parent.mkdir(parents=True)
     foreign.write_text("foreign\n", "utf-8")
     before = snapshot(project)
     assert hermes.install(project, launcher="uv", dry_run=True).changed
     assert snapshot(project) == before
     hermes.uninstall(project)
-    assert not (project / hermes.PLUGIN_DIR / "skills" / "iaso-records").exists()
+    assert not (hermes.plugin_dir() / "skills" / "iaso-records").exists()
     assert foreign.exists()
 
 
 def test_plugin_registers_bare_skills_only_when_files_match(project: Path) -> None:
     hermes.install(project, launcher="path")
-    plugin = _load_plugin(project / hermes.PLUGIN_DIR, "iaso_skill_guard")
+    plugin = _load_plugin(hermes.plugin_dir(), "iaso_skill_guard")
     ctx = FakeCtx()
     plugin.register(ctx)
     assert set(ctx.skills) == set(hermes.SKILLS)
-    skill = project / hermes.PLUGIN_DIR / "skills" / "iaso-records" / "SKILL.md"
+    skill = hermes.plugin_dir() / "skills" / "iaso-records" / "SKILL.md"
     skill.write_text("foreign\n", "utf-8")
     ctx = FakeCtx()
     plugin.register(ctx)
@@ -216,7 +221,7 @@ def test_pinned_hermes_skill_view_resolves_only_qualified_names(project: Path,
     env["PYTHONPATH"] = os.pathsep.join([str(Path(__file__).resolve().parents[2] / "src"),
                                          str(SOURCE_ROOT)])
     probe = Path(__file__).parent / "hermes_probe" / "skill_resolution.py"
-    result = subprocess.run([sys.executable, str(probe), str(project / hermes.PLUGIN_DIR)],
+    result = subprocess.run([sys.executable, str(probe), str(hermes.plugin_dir())],
                             capture_output=True, text=True, env=env)
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
@@ -261,11 +266,11 @@ def test_hook_contract_rejects_swapped_project_plugins(monkeypatch) -> None:
     def swapped(root: Path, name: str):
         plugin = original(root, name)
         sibling = root.parent / ("B" if root.name == "A" else "A")
-        plugin.PROJECT_ROOT = sibling
+        plugin.ROOT = str(sibling)
         return plugin
 
     monkeypatch.setattr(hook_contract, "_load_plugin", swapped)
-    with pytest.raises(AssertionError, match="session-a dispatched"):
+    with pytest.raises(AssertionError, match="bound to the wrong root"):
         hook_contract._replay_callbacks(data)
 
 
@@ -354,7 +359,7 @@ def test_uninstall_keeps_claude_shared_block(project: Path) -> None:
     report = hermes.uninstall(project)
     assert path.read_bytes() == before
     assert any("ownership is shared or unknown" in line for line in report.lines)
-    assert not (project / hermes.PLUGIN_DIR / "plugin.py").exists()
+    assert not (hermes.plugin_dir() / "plugin.py").exists()
 
 
 def test_uninstall_keeps_agents_override_block(project: Path) -> None:
@@ -406,7 +411,7 @@ def test_dry_run_writes_nothing(project: Path, monkeypatch) -> None:
 
 def test_owner_only_refused_in_agent_shell(project: Path, monkeypatch) -> None:
     hermes.install(project)
-    plugin = _load_plugin(project / hermes.PLUGIN_DIR, "iaso_hermes_guard")
+    plugin = _load_plugin(hermes.plugin_dir(), "iaso_hermes_guard")
     plugin.register(FakeCtx())
     env = {"IASO_AGENT_SESSION": os.environ["IASO_AGENT_SESSION"]}
     assert env == {"IASO_AGENT_SESSION": "hermes"}  # what the agent's terminal inherits
@@ -415,14 +420,19 @@ def test_owner_only_refused_in_agent_shell(project: Path, monkeypatch) -> None:
     assert approvals_written(project) == []
 
 
-@pytest.mark.parametrize("discovery", ["0", "1"])
+@pytest.mark.sr("SR-476")
+@pytest.mark.parametrize("enabled", [False, True])
 def test_status_does_not_infer_activation(project: Path, monkeypatch, capsys,
-                                          discovery: str) -> None:
+                                          enabled: bool) -> None:
     hermes.install(project)
+    if enabled:
+        (hermes.hermes_home() / "config.yaml").write_text(
+            "plugins:\n  enabled:\n    - iaso\n", "utf-8")
     monkeypatch.chdir(project)
-    monkeypatch.setenv(hermes.ENABLE_ENV, discovery)
     assert main(["hosts", "status", "hermes"]) == 0
     out = capsys.readouterr().out
+    assert str(hermes.plugin_dir()) in out
+    assert ("iaso is listed" in out) == enabled
     assert "runtime activation: unverified" in out
     assert "hermes plugins enable iaso" in out
     assert "restart" in out.lower()
@@ -448,7 +458,7 @@ def test_status_qualifies_unknown_marker_and_preserves_trust(project: Path) -> N
 @pytest.mark.parametrize("kind", ["missing", "foreign", "partial"])
 def test_status_unknown_marker_for_missing_foreign_partial_install(project: Path,
                                                                     kind: str) -> None:
-    target = project / hermes.PLUGIN_DIR
+    target = hermes.plugin_dir()
     if kind == "foreign":
         target.mkdir(parents=True)
         (target / "plugin.yaml").write_text("name: foreign\n", "utf-8")
@@ -500,10 +510,10 @@ def _fake_plugin(project: Path, tmp_path: Path, monkeypatch, name: str):
     fake = tmp_path / "fake_iaso.py"
     fake.write_text(FAKE_IASO, "utf-8")
     log = tmp_path / "calls.jsonl"
-    plugin_dir = project / hermes.PLUGIN_DIR
+    plugin_dir = hermes.plugin_dir()
     plugin_dir.mkdir(parents=True, exist_ok=True)
     (plugin_dir / "plugin.py").write_text(
-        hermes.render("plugin.py", [sys.executable, str(fake), str(log)]), "utf-8")
+        hermes.render("plugin.py", [sys.executable, str(fake), str(log)], project), "utf-8")
     plugin = _load_plugin(plugin_dir, name)
     ctx = FakeCtx()
     plugin.register(ctx)
@@ -522,6 +532,7 @@ def test_hook_root_is_not_process_cwd(project: Path, tmp_path: Path, monkeypatch
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     monkeypatch.chdir(elsewhere)
+    ctx.session_cwd = lambda: str(project / "src")   # the session works inside the project
     ctx.hooks["pre_llm_call"](session_id="root-bound", user_message="hello")
     logged = calls()
     assert logged
@@ -562,7 +573,8 @@ def test_invalid_plugin_layout_is_inert(tmp_path: Path, relative: str, monkeypat
 
 def test_resolve_failure_imports_and_dispatches_inertly(tmp_path: Path, monkeypatch) -> None:
     path = tmp_path / "plugin.py"
-    path.write_text(hermes.render("plugin.py", ["iaso"]), "utf-8")
+    path.write_text(hermes.render("plugin.py", ["iaso"], tmp_path), "utf-8")
+    (tmp_path / ".iaso").mkdir()
     monkeypatch.setattr(Path, "resolve", lambda _self: (_ for _ in ()).throw(OSError("no resolve")))
     plugin = _load_plugin(path.parent, "iaso_resolve_failure")
     calls = []
@@ -577,7 +589,8 @@ def test_resolve_failure_imports_and_dispatches_inertly(tmp_path: Path, monkeypa
 
 def test_dispatch_rechecks_sentinel_after_valid_import(project: Path, monkeypatch) -> None:
     hermes.install(project)
-    plugin = _load_plugin(project / hermes.PLUGIN_DIR, "iaso_dead_project")
+    plugin = _load_plugin(hermes.plugin_dir(), "iaso_dead_project")
+    monkeypatch.chdir(project)
     calls = []
     monkeypatch.setattr(plugin.subprocess, "run", lambda *a, **kw: calls.append("run"))
     monkeypatch.setattr(plugin.subprocess, "Popen", lambda *a, **kw: calls.append("popen"))
@@ -722,10 +735,10 @@ def test_register_without_optional_skill_api_is_safe(tmp_path: Path) -> None:
 def test_real_iaso_through_the_plugin(project: Path, monkeypatch) -> None:
     """The rendered plugin with a real iaso: the owner's prompt is logged via hook and the
     delta comes back as the turn's context."""
-    plugin_dir = project / hermes.PLUGIN_DIR
+    plugin_dir = hermes.plugin_dir()
     hermes.install(project)
     (plugin_dir / "plugin.py").write_text(
-        hermes.render("plugin.py", [sys.executable, "-m", "iaso"]), "utf-8")
+        hermes.render("plugin.py", [sys.executable, "-m", "iaso"], project), "utf-8")
     plugin = _load_plugin(plugin_dir, "iaso_hermes_real")
     monkeypatch.chdir(project)
     result = plugin.pre_llm_call(session_id="r1", user_message="what does SR-001 do?")
@@ -744,7 +757,7 @@ def test_records_skill_ships_its_reference_files_and_retires_the_old_name(
         project: Path) -> None:
     """DEC-036: the records skill is iaso-records; the files it links travel with it, and the
     skill an earlier install wrote as ``iaso`` goes when it is still iaso's."""
-    plugin_dir = project / hermes.PLUGIN_DIR
+    plugin_dir = hermes.plugin_dir()
     old = plugin_dir / "skills" / "iaso" / "SKILL.md"
     old.parent.mkdir(parents=True)
     old.write_text("---\nname: iaso\n---\nold body\n", "utf-8")
@@ -764,7 +777,7 @@ def test_records_skill_ships_its_reference_files_and_retires_the_old_name(
 
 
 def test_a_foreign_skill_under_the_retired_name_is_kept(project: Path) -> None:
-    old = project / hermes.PLUGIN_DIR / "skills" / "iaso" / "SKILL.md"
+    old = hermes.plugin_dir() / "skills" / "iaso" / "SKILL.md"
     old.parent.mkdir(parents=True)
     old.write_text("the owner's own skill\n", "utf-8")
     hermes.install(project, launcher="path")
@@ -797,10 +810,10 @@ def _hook_plugin(project: Path, tmp_path: Path, monkeypatch, name: str):
     fake = tmp_path / "fake_iaso_hooks.py"
     fake.write_text(FAKE_IASO_HOOKS, "utf-8")
     log = tmp_path / "hook-calls.jsonl"
-    plugin_dir = project / hermes.PLUGIN_DIR
+    plugin_dir = hermes.plugin_dir()
     plugin_dir.mkdir(parents=True, exist_ok=True)
     (plugin_dir / "plugin.py").write_text(
-        hermes.render("plugin.py", [sys.executable, str(fake), str(log)]), "utf-8")
+        hermes.render("plugin.py", [sys.executable, str(fake), str(log)], project), "utf-8")
     plugin = _load_plugin(plugin_dir, name)
     ctx = FakeCtx()
     plugin.register(ctx)
@@ -937,10 +950,10 @@ def test_ex1_a_subagent_stop_and_a_session_end_reach_iaso(project: Path, tmp_pat
 def real_plugin(project: Path, monkeypatch):
     git_args = ["checkout", "-q", "-b", "feature"]    # main's checkout is guarded on its own
     subprocess.run(["git", *git_args], cwd=project, check=True, capture_output=True)
-    plugin_dir = project / hermes.PLUGIN_DIR
+    plugin_dir = hermes.plugin_dir()
     hermes.install(project)
     (plugin_dir / "plugin.py").write_text(
-        hermes.render("plugin.py", [sys.executable, "-m", "iaso"]), "utf-8")
+        hermes.render("plugin.py", [sys.executable, "-m", "iaso"], project), "utf-8")
     plugin = _load_plugin(plugin_dir, "iaso_hermes_real_guard")
     monkeypatch.chdir(project)
     return plugin
@@ -1048,7 +1061,7 @@ def test_the_generated_plugin_imports_and_registers_without_iaso_importable(
     """Hermes loads the plugin in its own interpreter, where iaso is not importable: the
     plugin may use the standard library only (it calls the iaso command for everything)."""
     hermes.install(project, launcher="path")
-    plugin_dir = project / hermes.PLUGIN_DIR
+    plugin_dir = hermes.plugin_dir()
     manifest = (plugin_dir / "plugin.yaml").read_text("utf-8")
     probe = tmp_path / "probe.py"
     probe.write_text(
@@ -1074,3 +1087,68 @@ def test_the_generated_plugin_imports_and_registers_without_iaso_importable(
     assert {"pre_tool_call", "post_tool_call", "subagent_stop", "on_session_end"} <= set(registered)
     for name in registered:          # the manifest names every hook the plugin registers
         assert f"  - {name}\n" in manifest, name
+
+
+def _second_project(tmp_path: Path, write_record, name: str) -> Path:
+    other = tmp_path / name
+    other.mkdir()
+    (other / ".iaso").mkdir()
+    return other
+
+
+@pytest.mark.sr("SR-475")
+def test_the_plugin_bound_to_repo_a_ignores_a_session_in_repo_b(
+        project: Path, tmp_path: Path, write_record, monkeypatch) -> None:
+    repo_b = _second_project(tmp_path, write_record, "repo-b")
+    (repo_b / "sub").mkdir()
+    ctx, calls = _fake_plugin(project, tmp_path, monkeypatch, "iaso_bound_a")
+    in_b, in_a = FakeCtx(session_cwd=repo_b / "sub"), FakeCtx(session_cwd=project)
+    plugin = _load_plugin(hermes.plugin_dir(), "iaso_bound_a2")
+    plugin.register(in_b)                      # the ctx of a session working in repo B
+    assert in_b.hooks["pre_llm_call"](session_id="b", user_message="hi") is None
+    assert in_b.hooks["pre_verify"](session_id="b", attempt=0) is None
+    assert in_b.hooks["transform_llm_output"](session_id="b", response_text="r") is None
+    in_b.hooks["post_tool_call"](session_id="b", tool_name="write_file", args={"path": "a"})
+    assert in_b.hooks["pre_tool_call"](session_id="b", tool_name="terminal",
+                                       args={"command": "ls"}) is None
+    assert calls() == []                       # no subprocess for repo B
+    plugin.register(in_a)                      # now the ctx of a session working in repo A
+    assert in_a.hooks["pre_llm_call"](session_id="a", user_message="hi") == {
+        "context": "ctx session-start\nctx prompt"}
+    assert all(Path(c["cwd"]).resolve() == project.resolve() for c in calls())
+    assert [c["event"] for c in calls()] == ["session-start", "prompt"]
+
+
+@pytest.mark.sr("SR-475")
+def test_a_second_project_cannot_install_into_the_same_profile(
+        project: Path, tmp_path: Path, write_record) -> None:
+    from iaso.hosts.common import InstallError
+
+    other = _second_project(tmp_path, write_record, "repo-two")
+    hermes.install(project)
+    before = snapshot(hermes.hermes_home())
+    with pytest.raises(InstallError) as caught:
+        hermes.install(other)
+    assert str(project.resolve()) in str(caught.value) and "uninstall" in str(caught.value)
+    assert snapshot(hermes.hermes_home()) == before
+    hermes.install(project)                     # the bound one may reinstall
+    hermes.uninstall(other)                     # the other one's uninstall leaves it alone
+    assert (hermes.plugin_dir() / "plugin.py").exists()
+    hermes.uninstall(project)
+    assert not (hermes.plugin_dir() / "plugin.py").exists()
+    hermes.install(other)                       # free again
+
+
+@pytest.mark.sr("SR-476")
+def test_install_removes_the_old_project_copy_and_keeps_a_foreign_file(
+        project: Path) -> None:
+    old = project / hermes.LEGACY_DIR
+    old.mkdir(parents=True)
+    for name in hermes.FILES:
+        (old / name).write_text(hermes.render(name, ["iaso"], project), "utf-8")
+    (old / "notes.txt").write_text("mine\n", "utf-8")
+    hermes.install(project)
+    assert not any((old / name).exists() for name in hermes.FILES)
+    assert (old / "notes.txt").read_text("utf-8") == "mine\n"
+    assert (project / ".hermes" / "plugins" / "other" / "plugin.yaml").exists()
+    assert (hermes.plugin_dir() / "plugin.py").exists()

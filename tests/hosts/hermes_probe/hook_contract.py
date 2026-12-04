@@ -84,8 +84,13 @@ def _known_absent_fields(event: str, entry: dict) -> set[str]:
     return known - set(entry["kwargs"])
 
 
+def _home(root: Path) -> Path:
+    """The Hermes profile of this project (one iaso project per profile, DEC-713)."""
+    return root.parent / f"home-{root.name}"
+
+
 def _load_plugin(root: Path, name: str):
-    path = root / ".hermes" / "plugins" / "iaso" / "plugin.py"
+    path = _home(root) / "plugins" / "iaso" / "plugin.py"
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
@@ -94,8 +99,12 @@ def _load_plugin(root: Path, name: str):
 
 
 class _Context:
-    def __init__(self) -> None:
+    def __init__(self, cwd: Path) -> None:
         self.hooks: dict[str, object] = {}
+        self.cwd = cwd
+
+    def session_cwd(self) -> str:    # the calling session's own cwd, as Hermes's ctx gives it
+        return str(self.cwd)
 
     def register_hook(self, event: str, callback) -> None:
         self.hooks[event] = callback
@@ -140,10 +149,18 @@ def _replay_callbacks(data: dict) -> dict:
         root_a, root_b = (Path(temporary) / "A", Path(temporary) / "B")
         for root in (root_a, root_b):
             (root / ".iaso").mkdir(parents=True)
-            hermes_install.install(root, launcher="path")
+            saved = os.environ.get("HERMES_HOME")
+            os.environ["HERMES_HOME"] = str(_home(root))
+            try:
+                hermes_install.install(root, launcher="path")
+            finally:
+                if saved is None:
+                    os.environ.pop("HERMES_HOME", None)
+                else:
+                    os.environ["HERMES_HOME"] = saved
         plugin_a = _load_plugin(root_a, "iaso_plugin_a")
         plugin_b = _load_plugin(root_b, "iaso_plugin_b")
-        ctx_a, ctx_b = _Context(), _Context()
+        ctx_a, ctx_b = _Context(root_a), _Context(root_b)
         plugin_a.register(ctx_a)
         plugin_b.register(ctx_b)
         capture = _DispatchCapture()
@@ -208,7 +225,7 @@ def _replay_callbacks(data: dict) -> dict:
                    if call["payload"].get("session_id") == "session-a"]
         b_calls = [call for call in capture.calls
                    if call["payload"].get("session_id") == "session-b"]
-        assert a_calls and b_calls
+        assert a_calls and b_calls, "a plugin bound to the wrong root dispatched nothing"
         assert all(call["cwd"] == str(root_a) and call["payload"]["cwd"] == str(root_a)
                    for call in a_calls), "session-a dispatched outside project A"
         assert all(call["cwd"] == str(root_b) and call["payload"]["cwd"] == str(root_b)

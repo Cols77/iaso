@@ -228,7 +228,8 @@ def test_model_setup_also_installs_iaso_for_hermes(project: Path, hermes_home: P
     monkeypatch.setenv(KEY_NAME, KEY)
     code, out = _setup(project, capsys)
     assert code == 0, out
-    assert (project / ".hermes" / "plugins" / "iaso" / "plugin.py").exists(), out
+    assert (hermes_home / "plugins" / "iaso" / "plugin.py").exists(), out
+    assert not (project / ".hermes" / "plugins" / "iaso").exists()
 
 
 @pytest.mark.sr("SR-474")

@@ -26,7 +26,7 @@ CLAUDE_ONLY = re.compile(
 
 
 def _skill(project: Path, name: str) -> str:
-    path = project / hermes.PLUGIN_DIR / "skills" / name / "SKILL.md"
+    path = hermes.plugin_dir() / "skills" / name / "SKILL.md"
     assert path.is_file(), f"{name} is not installed for Hermes"
     return path.read_text("utf-8")
 
@@ -62,7 +62,7 @@ def test_the_skills_say_which_hermes_tools_do_what_claude_codes_do(repo: Path) -
 @pytest.mark.sr("SR-476")
 def test_the_plugin_registers_the_loop_skills_and_the_session_marker(repo: Path) -> None:
     hermes.install(repo, launcher="path")
-    plugin = _load_plugin(repo / hermes.PLUGIN_DIR, "iaso_loop_skills")
+    plugin = _load_plugin(hermes.plugin_dir(), "iaso_loop_skills")
     ctx = FakeCtx()
     plugin.register(ctx)
     assert set(LOOP_SKILLS) <= set(ctx.skills)
@@ -108,14 +108,12 @@ def test_ex1_live_a_scripted_intent_loop_in_hermes_reaches_done_without_a_debug_
         return any(e.kind == "intent-done" for e in open_core(scratch).events())
 
     with live_profile(hermes_bin, _REAL_ENV) as home:
-        env = {**_REAL_ENV, **GUARD_BYPASS, "HERMES_HOME": str(home), "HERMES_ENABLE_PROJECT_PLUGINS": "1",
+        env = {**_REAL_ENV, **GUARD_BYPASS, "HERMES_HOME": str(home),
                "PATH": str(Path(sys.executable).parent) + os.pathsep + _REAL_ENV["PATH"]}
         done = subprocess.run(
             [sys.executable, "-m", "iaso", "hosts", "install", "hermes", "--model-setup",
              "--root", str(scratch)], capture_output=True, text=True, env=env, cwd=scratch)
         assert done.returncode == 0, done.stdout + done.stderr
-        subprocess.run([hermes_bin, "plugins", "enable", "iaso"], env=env, cwd=scratch,
-                       capture_output=True, text=True, timeout=120)
         message, resume = REQUEST, []
         for _turn in range(MAX_TURNS):
             done = subprocess.run([hermes_bin, "-z", message, "--yolo", *resume], env=env,

@@ -131,7 +131,10 @@ def is_iaso_command(command: Any) -> bool:
 
 
 def rel(root: Path, path: Path) -> str:
-    return path.relative_to(root).as_posix()
+    try:
+        return path.relative_to(root).as_posix()
+    except ValueError:      # a file outside the project (Hermes's profile): its full path
+        return path.as_posix()
 
 
 def read_text(path: Path) -> str | None:
@@ -160,7 +163,8 @@ def write_file(root: Path, path: Path, content: str, report: InstallReport,
     path.write_text(content, encoding="utf-8", newline="\r\n" if crlf else "\n")
 
 
-def remove_file(root: Path, path: Path, report: InstallReport, dry_run: bool) -> None:
+def remove_file(root: Path, path: Path, report: InstallReport, dry_run: bool,
+                stop: Path | None = None) -> None:
     if not path.exists():
         return
     report.changed.append(rel(root, path))
@@ -168,7 +172,7 @@ def remove_file(root: Path, path: Path, report: InstallReport, dry_run: bool) ->
         return
     path.unlink()
     parent = path.parent
-    while parent != root and parent.is_dir() and not any(parent.iterdir()):
+    while parent not in (root, stop) and parent.is_dir() and not any(parent.iterdir()):
         parent.rmdir()
         parent = parent.parent
 
@@ -327,6 +331,10 @@ ADAPTER_FILES = {
 
 def adapter_installed(root: Path, host: str) -> bool:
     """Whether ``host``'s adapter files carry iaso's entries."""
+    if host == "hermes":
+        from iaso.hosts.hermes import install as hermes_install
+        if hermes_install.bound_root(hermes_install.plugin_dir()) == root.resolve():
+            return True
     for name in ADAPTER_FILES.get(host, ()):
         path = root / name
         text = read_text(path) if path.exists() else None

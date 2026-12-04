@@ -110,7 +110,6 @@ def hermes_turn(binary: str, scratch: Path, message: str, *, model: str, session
     log = log if log is not None else ModelLog()
     environment = clean_env(env)
     environment["PATH"] = str(Path(sys.executable).parent) + os.pathsep + environment.get("PATH", "")
-    environment["HERMES_ENABLE_PROJECT_PLUGINS"] = "1"
     prompt = message if session_id else f"{system}\n\n{message}"
     out: dict[str, Any] = {"text": "", "session_id": session_id, "capped": False, "error": ""}
     last = ""

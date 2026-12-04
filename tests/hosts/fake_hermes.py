@@ -47,11 +47,10 @@ def text(path):
 with open(log, "a", encoding="utf-8") as out:
     out.write(json.dumps({
         "argv": argv, "cwd": cwd, "model": model, "prompt": prompt,
-        "has_plugin": os.path.exists(os.path.join(cwd, ".hermes", "plugins", "iaso", "plugin.py")),
+        "has_plugin": os.path.exists(os.path.join(os.environ.get("HERMES_HOME") or "", "plugins", "iaso", "plugin.py")),
         "has_iaso": os.path.isdir(os.path.join(cwd, ".iaso")),
         "iaso_config": text(os.path.join(cwd, ".iaso", "config.yaml")),
-        "env": {"HERMES_ENABLE_PROJECT_PLUGINS": os.environ.get("HERMES_ENABLE_PROJECT_PLUGINS"),
-                "HERMES_HOME": os.environ.get("HERMES_HOME"),
+        "env": {"HERMES_HOME": os.environ.get("HERMES_HOME"),
                 "has_key": bool(os.environ.get("OPENROUTER_API_KEY")),
                 "has_claude_token": bool(os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"))},
     }) + "\n")

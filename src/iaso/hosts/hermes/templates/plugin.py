@@ -30,17 +30,8 @@ SKILL_DIGESTS: dict[str, str] = {}  # iaso:skill-digests (set by installer)
 MARKER = "IASO_AGENT_SESSION"
 TIMEOUT_S = 5.0
 EDIT_TOOLS = {"write_file", "patch"}
-def _project_root() -> Path | None:
-    try:
-        plugin = Path(__file__).resolve()
-        root = plugin.parents[3]
-        expected = root / ".hermes" / "plugins" / "iaso" / "plugin.py"
-        return root if plugin == expected and (root / ".iaso").is_dir() else None
-    except (OSError, IndexError, RuntimeError):
-        return None
-
-
-PROJECT_ROOT = _project_root()
+ROOT: str = ""  # iaso:root (set by iaso hosts install hermes)
+_ctx: Any = None   # the ctx register(ctx) received: it knows the calling session's cwd
 EMPTY: dict[str, Any] = {"agent_context": [], "owner_lines": [], "block": None,
                          "status_line": ""}
 
@@ -52,14 +43,32 @@ _children: set[str] = set()     # sessions of in-process child agents (delegatio
 _summaries: dict[str, str] = {}  # session -> the summary appended to its reply, not yet seen
 
 
+def _session_cwd() -> str:
+    """The calling session's own cwd (Hermes's gateway runs every turn, so the process cwd is
+    the gateway's); an older Hermes without ``session_cwd`` gets the process cwd."""
+    getter = getattr(_ctx, "session_cwd", None)
+    if callable(getter):
+        try:
+            found = getter()
+            if found:
+                return str(found)
+        except Exception:  # noqa: BLE001 - outside a hook context: fall back
+            pass
+    return os.getcwd()
+
+
 def _adopted_root() -> Path | None:
-    """Re-check current project adoption before every synchronous or background dispatch."""
-    root = PROJECT_ROOT
-    if root is None:
+    """The project this plugin was generated for, when it is still an iaso project and the
+    calling session works inside it; else None (no subprocess, empty output)."""
+    if not ROOT:
         return None
     try:
-        return root if (root / ".iaso").is_dir() else None
-    except OSError:
+        root = Path(ROOT).resolve()
+        if not (root / ".iaso").is_dir():
+            return None
+        Path(_session_cwd()).resolve().relative_to(root)
+        return Path(ROOT)
+    except (OSError, ValueError, RuntimeError):
         return None
 
 
@@ -115,6 +124,8 @@ def _owner_session(kwargs: dict[str, Any]) -> str | None:
     Hermes callback metadata is conditional: callbacks carrying ``parent_session_id`` are
     excluded after that metadata is supplied. Background, cron and other synthetic callbacks
     without it are not thereby certified as owner-originated, so every hook asks here first."""
+    if _adopted_root() is None:  # another project's session (or none of ours): not ours
+        return None
     session = _session(kwargs)
     if kwargs.get("parent_session_id"):
         _children.add(session)
@@ -317,6 +328,8 @@ HOOKS = (("on_session_start", on_session_start), ("pre_llm_call", pre_llm_call),
 
 
 def register(ctx: Any) -> None:
+    global _ctx
+    _ctx = ctx
     os.environ[MARKER] = "hermes"
     register_hook = getattr(ctx, "register_hook", None)
     if callable(register_hook):
@@ -347,11 +360,14 @@ def register(ctx: Any) -> None:
         # exactly the owner's words: the message is logged as the owner's prompt, so iaso
         # adds nothing to it (no word of iaso's could then be relayed as the owner's ok)
         words = (raw_args or "").strip() or "status"
-        if words == "status" and PROJECT_ROOT is not None:  # the card, shown as text
+        root = _adopted_root()
+        if root is None:
+            return "iaso: this session is not in the project iaso is installed for"
+        if words == "status":  # the card, shown as text
             try:
                 card = subprocess.run([*IASO, "status"], capture_output=True, text=True,
                                       encoding="utf-8", errors="replace", timeout=30,
-                                      cwd=str(PROJECT_ROOT)).stdout.strip()
+                                      cwd=str(root)).stdout.strip()
             except (OSError, subprocess.SubprocessError):
                 card = ""
             if card:

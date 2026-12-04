@@ -63,7 +63,6 @@ def test_ex1_hermes_works_judges_and_plays_the_owner_with_no_claude(
     assert len(homes) == 1 and None not in homes, homes
     assert not Path(homes.pop()).exists()
     assert all(c["has_plugin"] for c in work)             # with iaso installed for Hermes
-    assert all(c["env"]["HERMES_ENABLE_PROJECT_PLUGINS"] == "1" for c in work)
     assert all(c["model"] == FREE for c in work)
     # the scratch repository names Hermes as the judge's route
     config = yaml.safe_load(work[0]["iaso_config"]) or {}

@@ -108,8 +108,7 @@ def setup(home: Path | None = None, *, dry_run: bool = False) -> list[str]:
     config["model"] = model
     config["fallback_providers"] = [{"provider": "openrouter", "model": m}
                                     for m in chain()[1:]]
-    # Hermes loads a project plugin only when the profile's plugins.enabled lists it, and
-    # `hermes plugins enable` sees bundled and user plugins only: list iaso here
+    # Hermes loads a plugin only when the profile's plugins.enabled lists it: list iaso here
     plugins = config.get("plugins") if isinstance(config.get("plugins"), dict) else {}
     enabled = plugins.get("enabled") if isinstance(plugins.get("enabled"), list) else []
     if PLUGIN_NAME not in enabled:
@@ -132,7 +131,7 @@ def setup(home: Path | None = None, *, dry_run: bool = False) -> list[str]:
         path.write_text(text, "utf-8")
     return [f"Hermes model: {DEFAULT_MODEL} on OpenRouter ({path})",
             "fallbacks: " + ", ".join(chain()[1:]),
-            f"the {PLUGIN_NAME} project plugin is in this profile's plugins.enabled",
+            f"the {PLUGIN_NAME} plugin is in this profile's plugins.enabled",
             f"{KEY_ENV} from the environment is in Hermes's own secrets file {home / '.env'} "
             f"(owner-only, {key_state}); no iaso or repository file holds it",
             f"a run that falls back to the paid model {PAID_MODEL} says so"]
