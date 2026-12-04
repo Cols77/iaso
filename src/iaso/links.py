@@ -669,6 +669,8 @@ def default_runner(core: Core,
                                      else bool(deferred)):
             # the hook's time ran out before the tests did: the check waits, nothing failed
             return False, OUT_OF_TIME
+        if report.run_id is None and getattr(report, "reused", None):
+            return True, "passed earlier on this code"   # SR-255 EX-6: nothing to run again
         if report.run_id is None:
             # SR-166: an untested end is judged on meaning alone; the judge below still gates
             return True, "no test covers " + ", ".join(paths) + ": judged on meaning only"

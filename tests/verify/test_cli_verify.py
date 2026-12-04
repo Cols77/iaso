@@ -48,9 +48,10 @@ def test_tests_map_select_run_commands(project: Path, capsys: pytest.CaptureFixt
     assert "iaso: ran 1 test" in out and "1 passed" in out
     assert cli.main(["tests", "run", "--paths", "src/pkg/mod.py", "--json", *root]) == 0
     run = _json(capsys)
+    # test_helper.py passed just above on this very code: reused, not run again (SR-255 EX-6)
     assert set(run["outcomes"]) == {"tests/test_mod.py::test_add",
-                                    "tests/test_mod.py::test_add_zero",
-                                    "tests/test_helper.py::test_twice"}
+                                    "tests/test_mod.py::test_add_zero"}
+    assert run["reused"] == ["tests/test_helper.py"]
 
 
 @pytest.mark.sr("SR-254")

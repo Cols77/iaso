@@ -125,8 +125,11 @@ def report_lines(report: Any, core: Any = None) -> list[str]:
     from iaso.verify.policy import regression_instruction
 
     sel = report.selection
+    reused = getattr(report, "reused", [])
     if report.run_id is None:
         lines = (_selection_lines(sel) if sel is not None and sel.doc_only
+                 else [f"iaso: {_plural(len(reused), 'covering test')} already passed on this "
+                       "code: reused, none run"] if reused
                  else ["iaso: no covering tests to run"])
         if report.full_pending is not None and report.full_pending.pending:
             lines.append("iaso: full verification pending ("
@@ -149,6 +152,8 @@ def report_lines(report: Any, core: Any = None) -> list[str]:
     skipped = counts.get("skipped", 0) + counts.get("xfailed", 0)
     if skipped:
         parts.append(f"{skipped} skipped")
+    if reused:
+        parts.append(f"{len(reused)} reused (already passed on this code)")
     head = (f"iaso: ran {_plural(len(report.outcomes), 'test')} in {report.elapsed_s:g} s "
             f"(run {report.run_id}{', full' if report.full else ''}): " + ", ".join(parts))
     if sel is not None and sel.deferred:

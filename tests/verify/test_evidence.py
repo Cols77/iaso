@@ -63,6 +63,20 @@ def test_fresh_pass_requires_matching_closure_test_and_env_key(project: Path) ->
 
 
 @pytest.mark.sr("SR-255")
+def test_ex6_a_fresh_pass_is_reused_not_run(project: Path) -> None:
+    runs = lambda: [e for e in _entries(project) if e["kind"] == "test-run"]  # noqa: E731
+    first = open_verify(open_core(project)).run(nodes=["tests/test_helper.py"])
+    assert first.run_id and first.ok
+    again = open_verify(open_core(project)).run(nodes=["tests/test_helper.py"])
+    assert again.run_id is None and again.reused == ["tests/test_helper.py"]
+    assert len(runs()) == 1
+    write(project, "src/pkg/mod.py", "def add(a, b):\n    return b + a\n")
+    changed = open_verify(open_core(project)).run(nodes=["tests/test_helper.py"])
+    assert changed.run_id and changed.reused == []   # EX-7: its closure changed, so it runs
+    assert len(runs()) == 2
+
+
+@pytest.mark.sr("SR-255")
 def test_reuse_miss_names_differing_part() -> None:
     index = {"nodes": {}, "full": None}
     apply_entry(index, {"run_id": "r1", "env": {"env_key": "E"},
