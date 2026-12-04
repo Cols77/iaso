@@ -154,7 +154,8 @@ def test_ex6_an_answer_is_kept_with_its_question_and_the_record_stays_proposed(
 def test_free_text_closes_the_question_and_is_logged_verbatim(
         world: Path, hook_input) -> None:
     """SR-212 EX-13, report-307d2564: a reply that is none of the options shown, even one that also
-    asks something (SR-468: one that only asks back is no answer), is logged verbatim and closes the question; the judge rereads the record with it."""
+    asks something (SR-468: one that only asks back is no answer), is logged verbatim and closes
+    the question; the judge rereads the record with it."""
     judge_asks(world, (ASK, ["SR-001"]))
     text = "The public ones, but your question is unclear."
     answer(world, hook_input, ASK, text)
