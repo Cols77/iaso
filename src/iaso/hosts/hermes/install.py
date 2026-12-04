@@ -39,7 +39,7 @@ PLUGIN_DIR = Path(".hermes") / "plugins" / "iaso"
 FILES = ("plugin.yaml", "__init__.py", "plugin.py")
 TEMPLATES = Path(__file__).parent / "templates"
 CANONICAL_SKILLS = TEMPLATES.parent.parent / "claude_code" / "templates" / "skills"
-SKILLS = ("iaso-records", "iaso-clarify")
+SKILLS = ("iaso-records", "iaso-clarify", "iaso-intent", "iaso-debug")
 # a skill an earlier install wrote under a name since retired (DEC-036: ``iaso`` is now
 # ``iaso-records``); removed when the file is still the one iaso wrote
 RETIRED_SKILLS = ("iaso",)
@@ -62,9 +62,40 @@ def render(name: str, argv: list[str]) -> str:
     return text
 
 
+CLARIFY = "Hermes's `clarify` tool"
+_INTENT_WORKFLOW = re.compile(r"Once stage A has passed and the owner opts in to a workflow,"
+                              r".*?you write no workflow script\.", re.DOTALL)
+_DEBUG_WORKFLOW = re.compile(r"0\. Cases given as text.*?You write no workflow script\.",
+                             re.DOTALL)
+_INTENT_PHASES = (
+    "Once stage A has passed, stages B and C run as phases in this order, each by a Hermes\n"
+    "`delegate_task` sub-agent given the intent id, the plan and the worktree: Plan (write the\n"
+    "acceptance tests, then pass `{iaso} intent gate plan`), Build (one `delegate_task` per plan\n"
+    "item), Prove (`{iaso} intent done`), then land the branch (`{iaso} merge-check`; never merge\n"
+    "into main). A phase starts only when the one before exited 0 on its gate command.")
+_DEBUG_PHASES = (
+    "0. Cases given as text (a \"iaso:\" line listing open debug cases) are fixed one at a time,\n"
+    "   each by a Hermes `delegate_task` sub-agent: fix, then check with `iaso debug`; a case\n"
+    "   still open goes to a second sub-agent once. Its result lists resolved, open and\n"
+    "   questions.")
+
+
+def hermes_text(text: str) -> str:
+    """The canonical skill text with what only Claude Code has replaced by Hermes's own:
+    its question tool is ``clarify``, and a workflow's phases are ``delegate_task`` sub-agents
+    run in order, each ending on its gate command."""
+    text = _INTENT_WORKFLOW.sub(lambda _m: _INTENT_PHASES, text)
+    text = _DEBUG_WORKFLOW.sub(lambda _m: _DEBUG_PHASES, text)
+    text = re.sub(r"Claude Code's question tool( \(AskUserQuestion\))?", lambda _m: CLARIFY,
+                  text)
+    text = re.sub(r"\b[Tt]he question tool\b", lambda _m: CLARIFY, text)
+    text = re.sub(r"\bquestion tool\b", "`clarify` tool", text)
+    return text.replace("AskUserQuestion", "clarify")
+
+
 def _skill_text(name: str, argv: list[str], path: str = "SKILL.md") -> str:
-    return ((CANONICAL_SKILLS / name / path).read_text(encoding="utf-8")
-            .replace("{iaso}", command_line(argv)))
+    text = hermes_text((CANONICAL_SKILLS / name / path).read_text(encoding="utf-8"))
+    return text.replace("{iaso}", command_line(argv))
 
 
 def _reference_files(name: str) -> list[str]:

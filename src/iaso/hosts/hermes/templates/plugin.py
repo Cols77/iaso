@@ -236,6 +236,8 @@ def register(ctx: Any) -> None:
         for name, description in {
             "iaso-records": "Ground work in this repository's iaso records.",
             "iaso-clarify": "Clarify the owner's intent before building.",
+            "iaso-intent": "Run the intent loop: clarify, plan, build, prove, done.",
+            "iaso-debug": "Work iaso's open debug cases.",
         }.items():
             path = Path(__file__).parent / "skills" / name / "SKILL.md"
             try:

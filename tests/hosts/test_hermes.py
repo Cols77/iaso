@@ -87,12 +87,12 @@ def test_install_generates_canonical_namespaced_skills(project: Path) -> None:
     assert any("skills/iaso-records/SKILL.md" in item for item in report.changed)
     skill_dir = project / hermes.PLUGIN_DIR / "skills"
     assert (skill_dir / "iaso-records" / "SKILL.md").read_text("utf-8") == (
-        (hermes.CANONICAL_SKILLS / "iaso-records" / "SKILL.md")
-        .read_text("utf-8").replace("{iaso}", "iaso")
+        hermes.hermes_text((hermes.CANONICAL_SKILLS / "iaso-records" / "SKILL.md")
+                           .read_text("utf-8")).replace("{iaso}", "iaso")
     )
     assert (skill_dir / "iaso-clarify" / "SKILL.md").read_text("utf-8") == (
-        (hermes.CANONICAL_SKILLS / "iaso-clarify" / "SKILL.md")
-        .read_text("utf-8").replace("{iaso}", "iaso")
+        hermes.hermes_text((hermes.CANONICAL_SKILLS / "iaso-clarify" / "SKILL.md")
+                           .read_text("utf-8")).replace("{iaso}", "iaso")
     )
     assert not (project / ".hermes" / "skills").exists()
 
@@ -114,9 +114,9 @@ def test_owned_skill_launcher_update_matches_canonical_uv_bytes(project: Path) -
     hermes.install(project, launcher="path")
     report = hermes.install(project, launcher="uv")
     skill = project / hermes.PLUGIN_DIR / "skills" / "iaso-records" / "SKILL.md"
-    expected = ((hermes.CANONICAL_SKILLS / "iaso-records" / "SKILL.md")
-                .read_text("utf-8").replace("{iaso}",
-                                             command_line(launcher_argv(project, "uv"))))
+    expected = hermes.hermes_text((hermes.CANONICAL_SKILLS / "iaso-records" / "SKILL.md")
+                                  .read_text("utf-8")).replace(
+        "{iaso}", command_line(launcher_argv(project, "uv")))
     assert skill.read_text("utf-8") == expected
     assert any("skills/iaso-records/SKILL.md" in item for item in report.changed)
     assert hermes.install(project, launcher="uv").changed == []
@@ -128,7 +128,7 @@ def test_missing_owned_skill_is_not_registered(project: Path) -> None:
     plugin = _load_plugin(project / hermes.PLUGIN_DIR, "iaso_missing_skill")
     ctx = FakeCtx()
     plugin.register(ctx)
-    assert set(ctx.skills) == {"iaso-clarify"}
+    assert set(ctx.skills) == set(hermes.SKILLS) - {"iaso-records"}
 
 
 def test_foreign_plugin_metadata_cannot_authorize_skill_overwrite(project: Path) -> None:
@@ -199,12 +199,12 @@ def test_plugin_registers_bare_skills_only_when_files_match(project: Path) -> No
     plugin = _load_plugin(project / hermes.PLUGIN_DIR, "iaso_skill_guard")
     ctx = FakeCtx()
     plugin.register(ctx)
-    assert set(ctx.skills) == {"iaso-records", "iaso-clarify"}
+    assert set(ctx.skills) == set(hermes.SKILLS)
     skill = project / hermes.PLUGIN_DIR / "skills" / "iaso-records" / "SKILL.md"
     skill.write_text("foreign\n", "utf-8")
     ctx = FakeCtx()
     plugin.register(ctx)
-    assert set(ctx.skills) == {"iaso-clarify"}
+    assert set(ctx.skills) == set(hermes.SKILLS) - {"iaso-records"}
 
 
 @needs_hermes
@@ -756,9 +756,9 @@ def test_records_skill_ships_its_reference_files_and_retires_the_old_name(
     assert not old.parent.exists()
     refs = plugin_dir / "skills" / "iaso-records" / "references"
     for name in ("merge.md", "conflicts.md", "capture-doc.md"):
-        assert (refs / name).read_text("utf-8") == (
-            hermes.CANONICAL_SKILLS / "iaso-records" / "references" / name
-        ).read_text("utf-8").replace("{iaso}", "iaso")
+        assert (refs / name).read_text("utf-8") == hermes.hermes_text(
+            (hermes.CANONICAL_SKILLS / "iaso-records" / "references" / name).read_text("utf-8")
+        ).replace("{iaso}", "iaso")
     hermes.uninstall(project)
     assert not (plugin_dir / "skills" / "iaso-records").exists()
 

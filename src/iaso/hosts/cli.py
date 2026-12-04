@@ -237,6 +237,27 @@ def turn_main(argv: list[str]) -> int:
 # --------------------------------------------------------------------------- hosts
 
 
+def _model_setup(args: Any) -> int:
+    from iaso.hosts.hermes import models
+
+    if args.host != "hermes" or args.action != "install":
+        print("iaso: --model-setup is `iaso hosts install hermes --model-setup`",
+              file=sys.stderr)
+        return 2
+    if not os.environ.get(models.KEY_ENV):
+        print(f"iaso: {models.missing_key_message()}; nothing was changed", file=sys.stderr)
+        return 1
+    try:
+        lines = models.setup()
+    except (OSError, ValueError) as exc:
+        print(f"iaso: {exc}", file=sys.stderr)
+        return 1
+    print("iaso hosts install hermes --model-setup: done")
+    for line in lines:
+        print(f"  {line}")
+    return 0
+
+
 def hosts_main(argv: list[str]) -> int:
     import argparse
     import importlib
@@ -251,7 +272,12 @@ def hosts_main(argv: list[str]) -> int:
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--launcher", default="auto", choices=("auto", "path", "venv", "uv"))
     parser.add_argument("--root", default=None)
+    parser.add_argument("--model-setup", action="store_true", help=(
+        "hermes only: set the OpenRouter free models and the paid fallback in the Hermes "
+        "profile (the key stays in OPENROUTER_API_KEY)"))
     args = parser.parse_args(argv)
+    if args.model_setup:
+        return _model_setup(args)
     from iaso.hosts.claude_code.hookio import find_hook_root
 
     root = find_hook_root({"cwd": os.getcwd()}, args.root)
