@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -166,6 +167,36 @@ def _initialize(session: str) -> None:
     _briefs[session] = list(out["agent_context"])  # rides on the first pre_llm_call
 
 
+_SKILL_NAME = re.compile(r'^\[IMPORTANT: The user has invoked the "([^"]*)"')
+_INSTRUCTION_MARK = ("The user has provided the following instruction alongside the skill "
+                     "invocation:")
+_RUNTIME_NOTE = "\n\n[Runtime note:"
+_SKILL_WORDS = {"iaso": "/iaso", "iaso-intent": "/iaso intent", "iaso-clarify": "/iaso clarify"}
+
+
+def _skill_instruction(text: str) -> str:
+    """The owner's words in Hermes's single-skill scaffold (its own helper when importable)."""
+    try:
+        from session_rules.turns import extract_user_instruction_from_skill_message
+        return (extract_user_instruction_from_skill_message(text) or "").strip()
+    except ImportError:
+        pass
+    _, mark, rest = text.rpartition(_INSTRUCTION_MARK)
+    if not mark:
+        return ""
+    return rest.split(_RUNTIME_NOTE, 1)[0].strip()
+
+
+def owner_text(message: str) -> str:
+    """What the owner typed: ``/iaso <words>`` is a Hermes skill invocation, expanded into the
+    skill's scaffold before the hook sees it; iaso's typed-command rules need the typed form."""
+    found = _SKILL_NAME.match(message)
+    prefix = _SKILL_WORDS.get(found.group(1)) if found else None
+    if prefix is None:
+        return message
+    return f"{prefix} {_skill_instruction(message)}".strip()
+
+
 def pre_llm_call(**kwargs: Any) -> dict[str, str] | None:
     session = _owner_session(kwargs)
     if session is None:  # a child agent's goal is not the owner's prompt
@@ -174,7 +205,8 @@ def pre_llm_call(**kwargs: Any) -> dict[str, str] | None:
         _initialize(session)
     _settle(session, None)  # the last reply ended without showing its summary
     _stopped.discard(session)  # a new owner message starts a new turn
-    out = _run("prompt", {"session_id": session, "text": str(kwargs.get("user_message") or "")})
+    text = owner_text(str(kwargs.get("user_message") or ""))
+    out = _run("prompt", {"session_id": session, "text": text})
     lines = [*_briefs.pop(session, []), *out["agent_context"]]
     return {"context": "\n".join(lines)} if lines else None
 
@@ -354,32 +386,3 @@ def register(ctx: Any) -> None:
                 register_skill(name, path, description)
             except (OSError, ValueError):
                 pass
-
-    def command(raw_args: str = "") -> str:
-        # exactly the owner's words: the message is logged as the owner's prompt, so iaso
-        # adds nothing to it (no word of iaso's could then be relayed as the owner's ok)
-        words = (raw_args or "").strip() or "status"
-        root = _adopted_root()
-        if root is None:
-            return "iaso: this session is not in the project iaso is installed for"
-        if words == "status":  # the card, shown as text
-            try:
-                card = subprocess.run([*IASO, "status"], capture_output=True, text=True,
-                                      encoding="utf-8", errors="replace", timeout=30,
-                                      cwd=str(root)).stdout.strip()
-            except (OSError, subprocess.SubprocessError):
-                card = ""
-            if card:
-                return card
-        message = f"/iaso {words}"
-        inject = getattr(ctx, "inject_message", None)
-        if callable(inject):
-            try:
-                if inject(message):
-                    return f"iaso: passed to the agent: {words}"
-            except Exception:  # noqa: BLE001
-                pass
-        return f"iaso: ask the agent: {message}"
-
-    ctx.register_command("iaso", command,
-                         description="iaso: explain, status, review or confirm, in your words")

@@ -6,8 +6,9 @@ plugin), with the project root written into it: each callback acts only for a se
 inside that root, so one profile serves one iaso project. An old project copy
 ``.hermes/plugins/iaso`` that iaso generated is removed on install.
 (``register(ctx)`` registers ``on_session_start``, ``pre_llm_call``, ``post_tool_call``,
-``pre_verify``, ``transform_llm_output``, ``post_llm_call`` and the ``/iaso`` command, and
-sets the session marker) and the instruction block of the CLI-only fallback in the context
+``pre_verify``, ``transform_llm_output`` and ``post_llm_call``, and sets the session marker),
+the profile skill ``<HERMES_HOME>/skills/iaso/SKILL.md`` that is ``/iaso`` in Hermes (DEC-714),
+and the instruction block of the CLI-only fallback in the context
 file Hermes loads (``.hermes.md`` or ``HERMES.md`` when the project has one, else
 the first nonempty root-local recognized context file). Hermes loads the plugin only
 when the profile's ``plugins.enabled`` lists ``iaso``; installation cannot prove runtime
@@ -18,6 +19,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import json
 import re
 from pathlib import Path
 
@@ -108,6 +110,35 @@ def hermes_text(text: str) -> str:
     text = re.sub(r"\b[Tt]he question tool\b", lambda _m: CLARIFY, text)
     text = re.sub(r"\bquestion tool\b", "`clarify` tool", text)
     return text.replace("AskUserQuestion", "clarify")
+
+
+IASO_COMMAND = CANONICAL_SKILLS.parent / "iaso-command.md"   # the text /iaso is in Claude Code
+_ASKED = "The owner asked: `/iaso $ARGUMENTS`."
+_ASKED_HERMES = ("The owner invoked this skill as `/iaso`. The instruction given with the "
+                 "invocation (below, after the skill content) is the owner's words: treat it "
+                 "exactly as the arguments of `/iaso <words>`. With no instruction, treat it as "
+                 "`/iaso` alone.")
+
+
+def iaso_skill_dir() -> Path:
+    """The profile skill that is ``/iaso`` in Hermes (a plugin cannot register a command that
+    reaches the agent in a one-shot or gateway turn, DEC-714)."""
+    return hermes_home() / "skills" / "iaso"
+
+
+def iaso_skill_text(argv: list[str]) -> str:
+    """The /iaso command text as a Hermes skill: its description, its body with the
+    arguments line reworded for a skill invocation and Claude-only words adapted."""
+    text = IASO_COMMAND.read_text(encoding="utf-8")
+    _, front, body = text.split("---\n", 2)
+    match = re.search(r"^description: (.*)$", front, re.MULTILINE)
+    description = match.group(1).strip() if match else "iaso in plain words"
+    body = hermes_text(body).replace(_ASKED, _ASKED_HERMES)
+    body = body.replace("${CLAUDE_PLUGIN_ROOT}/skills/", f"{plugin_dir() / 'skills'}/")
+    body = body.replace("Claude Code asks them before it runs", "Hermes asks them before it runs")
+    body = body.replace("{iaso}", command_line(argv))
+    return (f"---\nname: iaso\ndescription: {json.dumps(description)}\n---\n"
+            f"<!-- {GENERATED}; regenerate it rather than editing it. -->\n{body}")
 
 
 def _skill_text(name: str, argv: list[str], path: str = "SKILL.md") -> str:
@@ -201,11 +232,28 @@ def _write_plugin(root: Path, base: Path, argv: list[str], report: InstallReport
         for ref in _reference_files(name):          # the skill is iaso's: so are its links
             write_file(root, target.parent / ref, _skill_text(name, argv, ref), report,
                        dry_run)
+    _write_iaso_skill(root, argv, report, dry_run)
     for name in RETIRED_SKILLS:
         target = base / "skills" / name / "SKILL.md"
         previous = previous_skills.get(name)
         if previous and target.exists() and _skill_owned(target, previous, None):
             remove_file(root, target, report, dry_run, stop=base.parent)
+
+
+def _write_iaso_skill(root: Path, argv: list[str], report: InstallReport,
+                      dry_run: bool) -> None:
+    target = iaso_skill_dir() / "SKILL.md"
+    if target.exists() and not _ours(target):
+        raise InstallError(
+            f"{target} exists and is not iaso's: /iaso is the Hermes skill of that name. "
+            "Move or rename it, then install again")
+    write_file(root, target, iaso_skill_text(argv), report, dry_run)
+
+
+def _remove_iaso_skill(root: Path, report: InstallReport, dry_run: bool) -> None:
+    target = iaso_skill_dir() / "SKILL.md"
+    if target.exists() and _ours(target):
+        remove_file(root, target, report, dry_run, stop=hermes_home())
 
 
 def _remove_plugin(root: Path, base: Path, report: InstallReport, dry_run: bool) -> None:
@@ -260,6 +308,7 @@ def uninstall(root: Path, *, dry_run: bool = False) -> InstallReport:
     bound = bound_root(base)
     if bound is not None and bound.resolve() == root.resolve():
         _remove_plugin(root, base, report, dry_run)
+        _remove_iaso_skill(root, report, dry_run)
     elif bound is not None:
         report.lines.append(f"{base} kept: it is bound to {bound}, not to this project")
     _remove_plugin(root, root / LEGACY_DIR, report, dry_run)

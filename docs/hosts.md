@@ -55,8 +55,7 @@ lists them; the gateway that runs every turn (including `hermes -z`) loads no pr
 `pre_llm_call` (returns `{"context": ...}`, appended to the turn's user message),
 `pre_tool_call` (returns `{"action": "block", "message": ...}` to refuse a tool call), `post_tool_call`, `subagent_stop` (`parent_session_id`, `child_session_id`), `on_session_end`, `pre_verify` (accepts `{"decision": "block", "reason": ...}` to keep the
 agent going, fires when the turn edited code), `transform_llm_output` (a returned string
-replaces the reply), `post_llm_call` (`assistant_response`); commands with
-`ctx.register_command`, messages with `ctx.inject_message`. Hermes runs its own
+replaces the reply), `post_llm_call` (`assistant_response`). Hermes runs its own
 interpreter, so the plugin calls the iaso CLI (`--format json`) rather than importing iaso.
 
 | iaso event | Hermes mechanism | Installed | Fallback |
@@ -71,7 +70,7 @@ interpreter, so the plugin calls the iaso CLI (`--format json`) rather than impo
 | stop | `pre_verify` (edited turns): the stop event, `block` returned once (`attempt == 0`); `transform_llm_output` (other turns): the stop event, never a block | yes | `iaso turn end` |
 | stop (owner summary) | `transform_llm_output` appends `owner_lines` to the reply the owner reads; `post_llm_call` checks the reply carries them, else (interrupted turn, empty reply, another plugin's transform won, an older Hermes) reruns the stop event `--unseen`, so no stated record stays marked shown | yes | `iaso status` |
 | child agents | sessions with `parent_session_id` are skipped (including startup deferred until after filtering); this does not certify provenance for parentless synthetic or scheduled turns | yes | n/a |
-| owner commands | `/iaso status` (`ctx.register_command`) prints the status card as text; other words are passed to the agent with `ctx.inject_message` | yes | CLI |
+| owner commands | `/iaso` is a Hermes profile skill (`<HERMES_HOME>/skills/iaso/SKILL.md`, written from the same command text Claude Code uses; the plugin registers no command, because a plugin command cannot reach the agent in a one-shot or gateway turn, DEC-714). Hermes expands `/iaso <words>` into an ordinary turn, and `pre_llm_call` hands iaso `/iaso <words>` recovered from that scaffold (`/iaso intent <words>` for the `iaso-intent` skill, likewise `iaso-clarify`) | yes | CLI |
 | install location | the plugin is written to `<HERMES_HOME>/plugins/iaso/` with the project root inside it; each callback acts only when `ctx.session_cwd()` (else the process cwd) is inside that root, so one profile serves one iaso project and a second project's install is refused naming the first; an old `.hermes/plugins/iaso` copy iaso generated is removed on install | yes | n/a |
 | guard | owner-terminal guard (always); `register(ctx)` sets `IASO_AGENT_SESSION=hermes` in Hermes' environment, which its local terminal tool inherits (not remote terminal backends) | yes | `iaso hosts status hermes` labels the CLI fallback and marker status as runtime-unverified |
 
@@ -90,8 +89,7 @@ Runtime activation remains unverified until the owner enables the plugin and obs
 delivered hook prompt. File presence and `iaso` in `plugins.enabled` are prerequisites, not
 callback evidence. Delegated children are excluded when Hermes
 supplies `parent_session_id`; that metadata is conditional, so desktop, background and cron
-provenance are not certified. `/iaso`
-injection outside the CLI requires supported routing and grants, and there is no native status
+provenance are not certified. There is no native status
 bar or streaming transport receipt. Native `iaso`/`iaso-clarify` skills are installed by this follow-up as
 plugin-owned files under `<HERMES_HOME>/plugins/iaso/skills/`. The plugin registers
 the bare names `iaso` and `iaso-clarify`; Hermes resolves them explicitly as
