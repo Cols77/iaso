@@ -397,11 +397,8 @@ def write_baseline(core: Core, session: str, turn_id: str, *,
     the hashes they had then. Written by the prompt hook; the stop hook compares against it."""
     links = {r.link: {"pin": list(r.pin), "now": list(r.now)}
              for r in stale_rows(core, check=check)}
-    from iaso.links import _git_text
-
-    head = (_git_text(core.root, ["rev-parse", "--verify", "-q", "HEAD"]) or "").strip()
     _write_atomic(session_path(core.root, session) / "stale_baseline.json",
-                  json.dumps({"turn": turn_id, "links": links, "head": head}))
+                  json.dumps({"turn": turn_id, "links": links}))
 
 
 class TurnState(NamedTuple):
@@ -652,41 +649,20 @@ def turn_number(root: Path | str, session: str) -> int:
 
 def own_links(core: Core, session: str) -> set[str]:
     """DEC-668: the links this session's own change made stale: new in its current turn, to a
-    file the turn changed itself. None without the turn's baseline (a pre-turn stale link, or
-    a session the hooks do not follow); a link only a merge moved is not the session's."""
+    file the edit hook recorded the session editing this turn (``touched.txt``). Nothing is
+    inferred from git: what a merge, a rebase, a checkout or another session changed is not
+    its own, nor is anything without the turn's baseline."""
     turn = _read_json(session_path(core.root, session) / "turn.json")
     turn_id = str(turn.get("turn_id") or "") if isinstance(turn, dict) else ""
     new = turn_state(core, session, turn_id or None).new
     if not new:
         return set()
-    data = _read_json(session_path(core.root, session) / "stale_baseline.json")
-    changed = _own_paths(Path(core.root), str(data.get("head") or ""))
-    return {r.link for r in new if r.what in changed}
-
-
-def _own_paths(root: Path, head: str) -> set[str]:
-    """The files changed here since ``head``: by commits that are no merge and, on a work
-    branch, not in the default branch; and uncommitted ones, unless a merge or the like is in
-    progress (its files are the other line's)."""
-    from iaso.boundary.premerge import default_branch_of
-    from iaso.links import _git_text
-    from iaso.mergedriver.driver import git_operation
-
-    def names(*args: str) -> set[str]:
-        return {n for n in (_git_text(root, list(args)) or "").split("\0") if n.strip("\n")}
-
-    found: set[str] = set()
-    if git_operation(root) is None:
-        found |= names("diff", "--name-only", "-z", "HEAD")
-        found |= names("ls-files", "--others", "--exclude-standard", "-z")
-    if head:
-        default = default_branch_of(root)
-        branch = (_git_text(root, ["rev-parse", "--abbrev-ref", "HEAD"]) or "").strip()
-        known = _git_text(root, ["rev-parse", "--verify", "-q", default])
-        outside = ["--not", default] if known and branch != default else []
-        found |= {n.strip("\n") for n in names(
-            "log", "--no-merges", "--name-only", "-z", "--format=", f"{head}..HEAD", *outside)}
-    return found
+    try:
+        record = session_path(core.root, session) / "touched.txt"
+        edited = set(record.read_text(encoding="utf-8").splitlines())
+    except OSError:
+        return set()
+    return {r.link for r in new if r.what in edited}
 
 
 def settle_drift(core: Core, session: str, rows: Sequence[Row],
