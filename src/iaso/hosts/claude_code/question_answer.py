@@ -29,6 +29,7 @@ question), the band's study line names that study and the question waits until i
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -264,8 +265,8 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     live = [e for e in entries if not e.get("non_answer")]
     matched = _step(ctx, skipped, "match", lambda: _match(core, ctx, live), [])
     _step(ctx, skipped, "conflicts",
-          lambda: _apply_conflicts(core, ctx.session_id, live, key_of))
-    _step(ctx, skipped, "named conflicts", lambda: _apply_named_conflicts(core, live))
+          lambda: _apply_conflicts(core, ctx.session_id, live, key_of, lines,
+                                   (ctx.data.get("tool_input") or {}).get("questions") or []))
     elsewhere = _step(ctx, skipped, "proofs",
                       lambda: _tag_proofs(core, ctx.session_id, live, key_of), [])
     _step(ctx, skipped, "waivers", lambda: _tag_waivers(core, ctx.session_id, live, key_of))
@@ -432,35 +433,6 @@ def _carried(core: Any, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return list(out.values())
 
 
-def _apply_named_conflicts(core, entries: list[dict]) -> None:
-    """A merge conflict the agent put to the owner with the question tool (the card tells it
-    to): a question naming the conflict (its IC handle or its title) whose answer is one side
-    (ours, theirs, combined) is applied as the owner's own choice, like the terminal's."""
-    from iaso.mergedriver import conflicts
-
-    try:
-        open_ = conflicts.open_conflicts(core)
-    except Exception:  # noqa: BLE001 - logging the owner's answers comes first
-        return
-    for entry in entries:
-        if entry.get("asked") or entry.get("proof") or _free_text(entry):
-            continue
-        question = str(entry["question"]).casefold()
-        named = [c for c in open_ if c.ic.casefold() in question
-                 or (c.title and c.title.casefold() in question)]
-        if len(named) != 1:
-            continue
-        conflict = named[0]
-        try:
-            take = conflicts.normalize_take(conflict, str(entry["answer"]).removesuffix(
-                " version").removeprefix("Keep "))
-            conflicts.apply_choice(core, conflict, take, by="owner",
-                                   quote=str(entry["answer"]))
-        except conflicts.ConflictError:
-            continue
-        open_ = [c for c in open_ if c is not conflict]
-
-
 def _free_text(entry: dict[str, Any]) -> bool:
     """Options were shown and the answer is none of their labels (a multi-select answer joins
     labels): the owner's own words. They close the question and its copies open now
@@ -573,35 +545,108 @@ def _tag_waivers(core, session: str, entries: list[dict], key_of) -> None:
         files.write_json_atomic(path, asked)
 
 
-def _apply_conflicts(core, session: str, entries: list[dict], key_of) -> None:
-    """report-cee7804c: an answer to a pending conflict question (``iaso conflict ask``, filed
-    in the checkout that holds the conflict) is applied in that checkout, and the question
-    leaves its file; the entry carries ``conflict: {ic, record, take}`` when it applied."""
+NOT_APPLIED = ("iaso: your answer on {ic} was not applied ({why}): the conflict stays open; "
+               "its question is closed, ask it again with iaso conflict ask {ic}")
+NOT_FILED = ("iaso: no answer was applied to {ic}: that question was not filed with iaso; the "
+             "conflict stays open, file its question with iaso conflict ask {ic} and ask it")
+
+
+def _apply_conflicts(core, session: str, entries: list[dict], key_of,
+                     lines: list[str], raw: list) -> None:
+    """report-cee7804c, report-d719918c, DEC-685: the owner's answer to a conflict question
+    filed with ``iaso conflict ask`` is applied in the checkout that filed it, and only when
+    what was shown (question, labels, descriptions) is what was filed there and the conflict
+    still reads as it did then. Anything else applies nothing, and is said: contradicting
+    answers, the same question on file in two checkouts, any checkout holding it that cannot
+    be read, a conflict named in a question that was not filed. An answer to a filed question
+    closes it, applied or not (SR-212); a mere mention closes nothing. An applied entry
+    carries ``conflict: {ic, record, take}``."""
     from iaso.api import open_core
+    from iaso.capture import proof
     from iaso.mergedriver import conflicts
     from iaso.understand import files
 
-    for root, path in _pending_files(core, session, conflicts.QUESTIONS_FILE):
-        asked = conflicts.pending(root, path.parent.name)
-        hits = [(e, q) for e in entries for q in asked if q.get("key") == key_of(e["question"])]
+    pending = [(root, path, q)
+               for root, path in _pending_files(core, session, conflicts.QUESTIONS_FILE)
+               for q in conflicts.pending(root, path.parent.name)]
+    try:
+        named = {c.ic: c.title for c in conflicts.open_conflicts(core)}
+    except Exception:  # noqa: BLE001 - logging the owner's answers comes first
+        named = {}
+    named.update({str(q.get("ic")): named.get(str(q.get("ic"))) or q.get("title")
+                  for _r, _p, q in pending})
+    # a proof question may name a requirement a conflict is on: it is not a conflict question
+    proofs = {q.get("key") for root, path in _proof_files(core, session)
+              for q in proof.pending(root, path.parent.name)}
+    frames = {str(i.get("question")): i for i in raw if isinstance(i, dict)}
+    closing: set[tuple[Path, str]] = set()
+    refused: dict[tuple[Any, str], str] = {}
+    chosen: dict[tuple[Path, str], list[tuple[dict, Any, Any]]] = {}
+
+    def refuse(root: Path, ic: str, why: str) -> None:
+        refused.setdefault((root, ic), NOT_APPLIED.format(ic=ic, why=why))
+
+    for entry in entries:
+        asked = str(entry["question"])
+        hits = [p for p in pending if p[2].get("key") == key_of(asked)]
         if not hits:
-            continue
-        try:
-            where = core if root == Path(core.root) else open_core(root)
-        except Exception:  # noqa: BLE001 - a broken checkout never loses the owner's answer
-            continue
-        for entry, found in hits:
-            if found not in asked:
+            if entry.get("asked") or entry.get("proof") or key_of(asked) in proofs:
                 continue
-            asked.remove(found)
+            for ic, title in named.items():
+                if re.search(rf"\b{re.escape(ic)}\b", asked, re.IGNORECASE) \
+                        or title and title.casefold() in asked.casefold():
+                    refused.setdefault((None, ic), NOT_FILED.format(ic=ic))
+            continue
+        shown = conflicts.shown_as(frames.get(asked) or entry)
+        good: dict[tuple[Path, str], tuple[Any, Any]] = {}
+        unread = False
+        for root, path, q in hits:
+            ic = str(q.get("ic"))
+            closing.add((path, ic))
             try:
-                done = conflicts.answer_asked(where, found.get("ic"), entry["question"],
-                                              entry["answer"])
-            except Exception:  # noqa: BLE001 - the answer is still logged; the conflict stays
-                done = None
-            if done is not None:
-                entry["conflict"] = {k: done.get(k) for k in ("ic", "record", "take")}
-        files.write_json_atomic(path, asked)
+                where = core if root == Path(core.root) else open_core(root)
+                conflict = conflicts.find(where, ic)
+                labels = [o["label"] for o in conflicts.question_of(conflict)["options"]]
+                if q.get("shown") == shown and [o[0] for o in shown[3]] == labels \
+                        and q.get("version") == conflicts.version_of(conflict):
+                    good[(root, ic)] = (where, q.get("version"))
+                else:
+                    refuse(root, ic, "what was shown or the conflict differs from what was "
+                           "filed")
+            except Exception as exc:  # noqa: BLE001 - another checkout loses no answer
+                unread = True
+                refuse(root, ic, "it cannot be read: " + " ".join(str(exc).split()))
+        if unread or len(good) > 1:
+            for root, ic in good:
+                refuse(root, ic, "a checkout holding it cannot be read" if unread
+                       else "the question is on file in more than one checkout")
+            continue
+        for target, (where, version) in good.items():
+            chosen.setdefault(target, []).append((entry, where, version))
+    for (root, ic), said in chosen.items():
+        if len({entry["answer"] for entry, _w, _v in said}) > 1:
+            refuse(root, ic, "the answers contradict each other")
+            continue
+        entry, where, version = said[0]
+        try:
+            done = conflicts.answer_asked(where, ic, entry["answer"], version)
+        except Exception as exc:  # noqa: BLE001 - the answer is still logged; it stays open
+            refuse(root, ic, " ".join(str(exc).split()))
+            continue
+        if done is None:
+            refuse(root, ic, "it is not one of the choices")
+        else:
+            entry["conflict"] = {k: done.get(k) for k in ("ic", "record", "take")}
+            refused.pop((None, ic), None)    # applied: a mention of it needs no line
+    lines.extend(refused.values())
+    for path in {path for path, _ic in closing}:
+        gone = {ic for p, ic in closing if p == path}
+        root = next(r for r, p, _q in pending if p == path)
+        try:
+            files.write_json_atomic(path, [q for q in conflicts.pending(root, path.parent.name)
+                                           if str(q.get("ic")) not in gone])
+        except OSError as exc:
+            lines.append(f"iaso: a conflict question could not be closed in {root}: {exc}")
 
 
 def _tag_proofs(core, session: str, entries: list[dict], key_of) -> list[tuple[Any, dict]]:
