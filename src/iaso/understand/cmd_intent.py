@@ -245,8 +245,8 @@ def findings_from(path: str) -> list[dict[str, str]]:
 
 def codex_thread() -> str | None:
     """DEC-667: the Codex thread an agent's command runs in, else None. Claude Code started
-    from a Codex shell inherits CODEX_THREAD_ID; nothing else lifts it, so no --session or
-    IASO_SESSION_ID points a Codex agent at another request."""
+    from a Codex shell inherits CODEX_THREAD_ID, so a Claude session id lifts the guard (a Codex
+    agent setting one itself: accepted); --session and IASO_SESSION_ID do not."""
     from iaso.stale import _safe_session
 
     thread = os.environ.get("CODEX_THREAD_ID", "").strip()
