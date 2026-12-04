@@ -47,6 +47,11 @@ Stage A, clarify and integrate, until `{iaso} intent gate clarify` passes:
   change" and "contradicts" lines. A contradiction or an extension is a question to the
   owner, naming the requirement and its example, asked before the candidate is written;
   never a silent choice.
+- When the owner's opening request itself states how they will see it working, that is the
+  proof: do not ask for it again. When its last line is exactly `Evaluator: yes`, add
+  `--evaluator` without asking; when it is exactly `Evaluator: no`, add nothing and do not
+  offer it. Any other wording about the evaluator, or none, is no choice: offer it.
+  `--evaluator` refused: ask the question below, once.
 - Ask the owner how they will see this working ("how will you see this working?"); that is
   the proof, recorded on each requirement with `{iaso} proof SR-### --plan ... --kind
   live-session|hook|command|other`. A proof that can only be shown once the branch is in main
@@ -97,7 +102,8 @@ the meaning changed.
 Proofs the owner picked the evaluator for are not shown by you: run `{iaso} evaluate proof
 INT-###` once the build is done (one evaluator exercises the intent through all its
 proofs and gives one verdict) and do what its line says.
-Verified: tell the owner the verdict and where the evidence is in your
+Verified: the proof is confirmed; tell the owner the verdict, that it is
+confirmed (never that their acceptance is pending) and where the evidence is in your
 final message, ask nothing. Not verified: fix what it names and run it again, asking
 nothing; still not verified after that retry: tell the owner in one plain line what was not
 shown, and leave the loop open. Could not check, and every proof checked by hand (no
