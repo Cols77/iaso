@@ -75,6 +75,18 @@ def test_ex1_the_landing_tidies_compacts_and_names_both(repo: Path) -> None:
     assert "A\t.iaso/log/judgment/archive.jsonl" in changed
     line = landing.lines(repo)[0][1]
     assert "docs/a.md" in line and "docs/b.md" in line and "compacted 1" in line
+    # report-32da0a3d: an adopting project holds no SR-296, so its tidy commit names none
+    assert "SR:" not in run_git(repo, "log", "-1", "--format=%B").stdout
+
+
+@pytest.mark.sr("SR-296")
+def test_the_tidy_commit_names_sr296_where_the_record_exists(repo: Path) -> None:
+    write_record(repo, record("SR-296", "landing job", statement="s", examples=[ex(1)]))
+    docs(repo, "docs/a.md")
+    commit_all(repo, "before")
+    sha, before = land_branch(repo, decision("docs/a.md"))
+    landing.land(repo, sha, before)
+    assert run_git(repo, "log", "-1", "--format=%B").stdout.rstrip().endswith("SR: SR-296")
 
 
 @pytest.mark.sr("SR-296")
@@ -86,7 +98,9 @@ def test_a_tracked_local_kind_entry_compacts_into_a_committed_deletion(repo: Pat
     result = landing.land(repo, sha, before)
     assert result["archived"] == 1 and not debug_cases(repo, sha)
     assert run_git(repo, "ls-files", "--deleted", "--", ".iaso/log").stdout == ""
-    assert run_git(repo, "log", "-1", "--format=%B").stdout.rstrip().endswith("SR: SR-296")
+    # report-32da0a3d: a tidy commit of iaso's own folder names no requirement of iaso's own
+    message = run_git(repo, "log", "-1", "--format=%B").stdout
+    assert message.startswith("iaso: tidy after the landing") and "SR:" not in message
 
 
 @pytest.mark.sr("SR-287")

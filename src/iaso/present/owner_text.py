@@ -170,7 +170,7 @@ PREMERGE_UNSTAGED = "  {path} is left out; say \"{finish}\" to include it"
 PREMERGE_OUTSIDE_HEADER = "uncommitted record files in main's checkout, no part of this merge:"
 PREMERGE_OUTSIDE = ("  {path} holds the merge: abort it, have the work that wrote it commit it "
                     "(git add -- {path} && git commit -m \"iaso: records written\" "
-                    "-m \"SR: SR-329\" -- {path}), then merge again")
+                    "-- {path}), then merge again")
 PREMERGE_UNREADABLE_HEADER = "records iaso cannot read, so it cannot check them:"
 STEP_HELD = ("iaso: this {operation} step is not recorded yet; once this is settled, say "
              "\"continue the {operation}\"")
@@ -197,6 +197,8 @@ FF_HOLD_REMOVED = "iaso: merges into {branch} may fast-forward again"
 # -- the plugin (SP7 4, SR-082 to SR-084)
 INIT_DONE = ("iaso now follows this repository. It will show what you asked for, keep the work "
              "tied to it and check merges and pushes.")
+INIT_NO_GIT = ("iaso: this folder is not a git repository, so iaso cannot check merges, pushes "
+               "or commits here; run git init, then /iaso init again")
 INIT_RESTART = ("iaso: restart the session once so the new hooks take effect; /iaso intent "
                 "works after that")
 INIT_JEV_UNSET = ("iaso: the judge (JEV) is not configured yet; say \"set up JEV\" to choose the "

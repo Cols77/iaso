@@ -107,6 +107,21 @@ def init_repo(root: Path) -> list[str]:
     return changed
 
 
+SCAFFOLD_FILES = (".iaso/.gitignore", ".iaso/.gitattributes", ".iaso/config.yaml",
+                  ".iaso/claims.yaml")
+
+
+def _scaffold_edited(root: Path) -> set[str] | None:
+    """The tracked scaffold files holding an uncommitted change of someone's own, which init
+    leaves uncommitted; None when git cannot tell."""
+    from iaso import log
+
+    try:
+        return {p for p, untracked in log._status(root, SCAFFOLD_FILES).items() if not untracked}
+    except Exception:  # noqa: BLE001 - init itself goes on
+        return None
+
+
 # --------------------------------------------------------------------------- commands
 
 
@@ -120,7 +135,17 @@ def cmd_init(command: str, argv: list[str]) -> int:
     parser = _parser(command, "Adopt this repository: create .iaso/ (idempotent).")
     args = parser.parse_args(argv)
     root = resolve_root(args.root)
+    is_git = (root / ".git").exists()
+    edited = _scaffold_edited(root) if is_git else None
     changed = init_repo(root)
+    if edited is not None:
+        # the ignore file and the rest of the scaffold ride this command's records commit, so
+        # branches and worktrees ignore the local state too
+        from iaso import log
+
+        for rel in SCAFFOLD_FILES:
+            if rel not in edited and (root / rel).is_file():
+                log.note_write(root, root / rel, new=True)
     # sp6 7.1, 10 (R15, R17): adopting a repository also sets up the record merge driver
     # and the quick merge check (no test run) in git, when it is a git repository
     from iaso import launcher
@@ -128,7 +153,7 @@ def cmd_init(command: str, argv: list[str]) -> int:
 
     git_lines: list[str] = []
     plugin = launcher.plugin_root() is not None
-    if (root / ".git").exists():
+    if is_git:
         if plugin:
             # SP7 4.5 (SR-083): under the plugin init also writes the commit check, each hook
             # calling the user-level launcher; nothing under .claude/ is written
@@ -141,7 +166,7 @@ def cmd_init(command: str, argv: list[str]) -> int:
         from iaso.present import owner_text
 
         kept = [line for line in git_lines if "was kept" in line or "not installed" in line]
-        summary = [owner_text.INIT_DONE] + kept
+        summary = [owner_text.INIT_DONE if is_git else owner_text.INIT_NO_GIT] + kept
         if changed or git_lines:
             summary.append(owner_text.INIT_RESTART)
         from iaso.config import load_config
@@ -156,8 +181,11 @@ def cmd_init(command: str, argv: list[str]) -> int:
         return 0
     if args.as_json:
         emit({"root": str(root), "changed": changed, "git": git_lines}, True)
-    elif changed or git_lines:
-        emit([f"iaso: created {c}" for c in changed] + git_lines, False)
+    elif changed or git_lines or not is_git:
+        from iaso.present import owner_text
+
+        emit([f"iaso: created {c}" for c in changed] + git_lines
+             + ([] if is_git else [owner_text.INIT_NO_GIT]), False)
     else:
         print("iaso: already initialized")
     return 0
