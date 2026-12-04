@@ -149,5 +149,8 @@ def test_ex1_live_iaso_evaluate_with_hermes_and_no_claude_credentials(
     # agent's turns as coming from Hermes through the hook, not by hand
     prompts = [json.loads(line) for path in runs.rglob("prompts.jsonl")
                for line in path.read_text("utf-8").splitlines() if line.strip()]
-    assert prompts, "no iaso prompt hook fired inside Hermes"
-    assert all(p.get("via") == "hook" and p.get("host") == "hermes" for p in prompts), prompts
+    from_hermes = [p for p in prompts if p.get("host") == "hermes"]
+    assert from_hermes, f"no iaso prompt hook fired inside Hermes: {prompts}"
+    assert all(p.get("via") == "hook" for p in from_hermes), from_hermes
+    # the only other entries are the run's own record of the task it hands over
+    assert all(p.get("via") == "turn" for p in prompts if p.get("host") != "hermes"), prompts
