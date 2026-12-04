@@ -28,6 +28,16 @@ KEY = "sk-or-v1-0123456789abcdef0123456789abcdef-NOT-A-REAL-KEY"
 SCHEMA = {"type": "object", "properties": {"n": {"type": "integer"}}, "required": ["n"]}
 JOB = Job(id="read-0123456789abcdef", kind="read", session="s1", schema="read.v1")
 
+@pytest.fixture(autouse=True)
+def _profiles_in_tmp(request, tmp_path: Path, monkeypatch) -> None:
+    """Offline, throwaway Hermes profiles go under tmp_path, never the account's ~/.hermes;
+    the live tests use the real profiles folder, where Hermes finds its own packages."""
+    if request.node.get_closest_marker("hermes_live") is None:
+        from iaso.hosts.hermes import models
+
+        monkeypatch.setattr(models, "profiles_root", lambda: tmp_path / "profiles")
+
+
 
 @pytest.fixture
 def project(repo: Path, write_record) -> Path:
@@ -239,12 +249,12 @@ def test_ex4_an_evaluation_profile_holds_the_key_and_is_deleted_after(
 
     fake = install_fake_hermes(tmp_path / "fake")
     put_on_path(monkeypatch, fake)
-    monkeypatch.setenv("FAKE_HERMES_PROFILES", str(tmp_path / "profiles"))
     monkeypatch.setenv(KEY_NAME, KEY)
     with models.throwaway_profile(shutil.which("hermes")) as home:
         assert home.parent == tmp_path / "profiles"
         secrets_file = home / ".env"
         assert f"{KEY_NAME}={KEY}" in secrets_file.read_text("utf-8").splitlines()
         assert stat.S_IMODE(secrets_file.stat().st_mode) == 0o600
-        assert yaml.safe_load((home / "config.yaml").read_text("utf-8"))["model"]["default"] == DEFAULT
+        config = yaml.safe_load((home / "config.yaml").read_text("utf-8"))
+        assert config["model"]["default"] == DEFAULT
     assert not home.exists()

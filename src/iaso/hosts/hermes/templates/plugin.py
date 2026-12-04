@@ -24,7 +24,6 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-
 IASO: list[str] = ["iaso"]  # iaso:argv (set by iaso hosts install hermes)
 SKILL_DIGESTS: dict[str, str] = {}  # iaso:skill-digests (set by installer)
 MARKER = "IASO_AGENT_SESSION"

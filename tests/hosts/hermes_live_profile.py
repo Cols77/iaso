@@ -12,8 +12,8 @@ the live tests add GUARD_BYPASS to the child's environment."""
 
 from __future__ import annotations
 
-import re
 import secrets
+import shutil
 import subprocess
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
@@ -24,17 +24,19 @@ GUARD_BYPASS = {"HERMES_STATE_DB_GUARD_BYPASS": "1"}
 
 @contextmanager
 def live_profile(hermes_bin: str, env: Mapping[str, str]) -> Iterator[Path]:
-    """Create a fresh Hermes profile and yield its home folder; delete it on the way out."""
+    """A fresh Hermes profile folder, yielded as its home and deleted on the way out. It is
+    made directly, not with ``hermes profile create``: Hermes's shared gateway reads a
+    profile's plugins once, when it first sees the profile, so the test installs iaso in it
+    before the first Hermes call shows it to the gateway."""
+    from iaso.hosts.hermes.models import profiles_root
+
     name = "iaso-live-" + secrets.token_hex(4)
     clean = {**{k: v for k, v in env.items() if k != "HERMES_HOME"}, **GUARD_BYPASS}
-    subprocess.run([hermes_bin, "profile", "create", name], env=clean, check=True,
-                   capture_output=True, text=True, timeout=120)
+    home = profiles_root() / name
+    home.mkdir(parents=True)
     try:
-        shown = subprocess.run([hermes_bin, "profile", "show", name], env=clean, check=True,
-                               capture_output=True, text=True, timeout=60).stdout
-        found = re.search(r"^Path:\s*(\S.*)$", shown, re.MULTILINE)
-        assert found, shown
-        yield Path(found.group(1).strip())
+        yield home
     finally:
         subprocess.run([hermes_bin, "profile", "delete", "-y", name], env=clean,
                        capture_output=True, text=True, timeout=120)
+        shutil.rmtree(home, ignore_errors=True)

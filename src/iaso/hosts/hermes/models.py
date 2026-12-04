@@ -10,7 +10,6 @@ or repository file holds it."""
 from __future__ import annotations
 
 import os
-import re
 import secrets
 import stat
 import subprocess
@@ -137,24 +136,35 @@ def setup(home: Path | None = None, *, dry_run: bool = False) -> list[str]:
             f"a run that falls back to the paid model {PAID_MODEL} says so"]
 
 
+def profiles_root() -> Path:
+    """Where Hermes keeps named profiles: ``profiles/`` under the account's Hermes home (the
+    password database's home, as Hermes resolves it, not ``$HOME``)."""
+    try:
+        import pwd
+
+        account = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    except (ImportError, KeyError, AttributeError):
+        account = Path.home()
+    return account / ".hermes" / "profiles"
+
+
 @contextmanager
 def throwaway_profile(binary: str, env: Mapping[str, str] | None = None,
                       prefix: str = "iaso-eval-") -> Iterator[Path]:
     """A fresh Hermes profile, set up for OpenRouter with the key in its own secrets file
     (DEC-712), yielded as its home folder and deleted, secrets file included, on the way out.
+
     A profile and not an empty ``HERMES_HOME``: Hermes keeps its own packages under the
-    account's Hermes home, and the default gateway serves a profile from its own ``.env``."""
+    account's Hermes home, and the default gateway serves a profile from its own ``.env``.
+    The folder is made here, not with ``hermes profile create``: Hermes's shared gateway reads
+    a profile's plugins once, the first time it sees the profile, so nothing may show the
+    profile to Hermes before iaso's plugin is installed in it (the caller installs it, then
+    makes the first Hermes call)."""
     base = {k: v for k, v in (os.environ if env is None else env).items() if k != "HERMES_HOME"}
     name = prefix + secrets.token_hex(4)
-    subprocess.run([binary, "profile", "create", name], env=base, check=True,
-                   capture_output=True, text=True, timeout=120)
+    home = profiles_root() / name
+    home.mkdir(parents=True)
     try:
-        shown = subprocess.run([binary, "profile", "show", name], env=base, check=True,
-                               capture_output=True, text=True, timeout=60).stdout
-        found = re.search(r"^Path:\s*(\S.*)$", shown, re.MULTILINE)
-        if not found:
-            raise RuntimeError(f"hermes profile show {name} named no path")
-        home = Path(found.group(1).strip())
         saved = os.environ.get(KEY_ENV)
         try:
             if base.get(KEY_ENV):
@@ -169,3 +179,7 @@ def throwaway_profile(binary: str, env: Mapping[str, str] | None = None,
     finally:
         subprocess.run([binary, "profile", "delete", "-y", name], env=base,
                        capture_output=True, text=True, timeout=120)
+        if home.exists():
+            import shutil
+
+            shutil.rmtree(home, ignore_errors=True)

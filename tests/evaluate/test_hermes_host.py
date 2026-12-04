@@ -20,6 +20,16 @@ PAID = "deepseek/deepseek-v4.1-flash-1017"
 KEY = "sk-or-v1-0123456789abcdef0123456789abcdef-NOT-A-REAL-KEY"
 OWNER_SAYS_NOTHING = '{"asks": false, "answer": ""}'
 
+@pytest.fixture(autouse=True)
+def _profiles_in_tmp(request, tmp_path: Path, monkeypatch) -> None:
+    """Offline, throwaway Hermes profiles go under tmp_path, never the account's ~/.hermes;
+    the live tests use the real profiles folder, where Hermes finds its own packages."""
+    if request.node.get_closest_marker("hermes_live") is None:
+        from iaso.hosts.hermes import models
+
+        monkeypatch.setattr(models, "profiles_root", lambda: tmp_path / "profiles")
+
+
 
 def _evaluate(root: Path, runs: Path, *extra: str) -> int:
     return cli.main(["evaluate", "simple", "--host", "hermes", "--model", FREE,
@@ -135,3 +145,9 @@ def test_ex1_live_iaso_evaluate_with_hermes_and_no_claude_credentials(
     (score,) = runs.glob("*/score.json")
     assert "checks_total" in json.loads(score.read_text("utf-8"))
     assert ":free" in _everything_written(runs, out)
+    # iaso's hooks ran inside Hermes: the scratch repository's prompt hook logged the
+    # agent's turns as coming from Hermes through the hook, not by hand
+    prompts = [json.loads(line) for path in runs.rglob("prompts.jsonl")
+               for line in path.read_text("utf-8").splitlines() if line.strip()]
+    assert prompts, "no iaso prompt hook fired inside Hermes"
+    assert all(p.get("via") == "hook" and p.get("host") == "hermes" for p in prompts), prompts
