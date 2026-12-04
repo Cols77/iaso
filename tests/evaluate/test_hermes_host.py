@@ -55,8 +55,13 @@ def test_ex1_hermes_works_judges_and_plays_the_owner_with_no_claude(
     assert _evaluate(repo, runs) == 0
     out = capsys.readouterr().out
     calls = fake.calls()
-    work = [c for c in calls if c["has_iaso"]]           # started in the scratch repository
+    turns = [c for c in calls if c["argv"][:1] != ["profile"]]
+    work = [c for c in turns if c["has_iaso"]]           # started in the scratch repository
     assert work, "Hermes did not work in the scratch repository"
+    # DEC-712: every turn ran in one throwaway Hermes profile, deleted when the run ended
+    homes = {c["env"]["HERMES_HOME"] for c in turns}
+    assert len(homes) == 1 and None not in homes, homes
+    assert not Path(homes.pop()).exists()
     assert all(c["has_plugin"] for c in work)             # with iaso installed for Hermes
     assert all(c["env"]["HERMES_ENABLE_PROJECT_PLUGINS"] == "1" for c in work)
     assert all(c["model"] == FREE for c in work)

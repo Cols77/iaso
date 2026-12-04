@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
 import subprocess
 from pathlib import Path
 
@@ -54,7 +55,7 @@ def _everywhere(*roots: Path) -> list[Path]:
 
 
 @pytest.mark.sr("SR-474")
-def test_ex1_model_setup_writes_the_free_chain_and_never_the_key(
+def test_ex1_model_setup_writes_the_free_chain_and_the_key_only_in_hermes_secrets(
         project: Path, hermes_home: Path, monkeypatch, capsys) -> None:
     (hermes_home / "config.yaml").write_text(
         "agent:\n  max_turns: 7\ndisplay:\n  skin: plain\nmodel:\n  default: some/old:free\n",
@@ -72,10 +73,25 @@ def test_ex1_model_setup_writes_the_free_chain_and_never_the_key(
     assert [e["model"] for e in chain if e["model"] != DEFAULT] == [*ALTERNATES, PAID]
     # what the owner had stays
     assert config["agent"] == {"max_turns": 7} and config["display"] == {"skin": "plain"}
-    # no file under the Hermes home or the project, and nothing printed, holds the key
+    # DEC-712: the key is in Hermes's own secrets file, owner-only, and nowhere else; not printed
     assert KEY not in out
+    secrets_file = hermes_home / ".env"
+    assert f"{KEY_NAME}={KEY}" in secrets_file.read_text("utf-8").splitlines()
+    assert stat.S_IMODE(secrets_file.stat().st_mode) == 0o600
     for path in _everywhere(hermes_home, project):
-        assert KEY.encode() not in path.read_bytes(), path
+        if path != secrets_file:
+            assert KEY.encode() not in path.read_bytes(), path
+
+
+@pytest.mark.sr("SR-474")
+def test_ex1_model_setup_keeps_the_other_secrets_and_replaces_an_old_key(
+        project: Path, hermes_home: Path, monkeypatch, capsys) -> None:
+    (hermes_home / ".env").write_text(
+        f"TELEGRAM_TOKEN=abc\nexport {KEY_NAME}=old-key\nOTHER=1", "utf-8")
+    monkeypatch.setenv(KEY_NAME, KEY)
+    assert _setup(project, capsys)[0] == 0
+    lines = (hermes_home / ".env").read_text("utf-8").splitlines()
+    assert lines == ["TELEGRAM_TOKEN=abc", "OTHER=1", f"{KEY_NAME}={KEY}"]
 
 
 @pytest.mark.sr("SR-474")
@@ -197,5 +213,26 @@ def test_ex1_live_hermes_answers_from_a_free_model_and_no_file_holds_the_key(
         assert done.returncode == 0, done.stderr[-400:]
         assert "PONG" in done.stdout.upper()
         assert json.loads(usage.read_text("utf-8"))["model"].endswith(":free")
+        secrets_file = home / ".env"
+        assert stat.S_IMODE(secrets_file.stat().st_mode) == 0o600
         for path in _everywhere(home, project):
-            assert _REAL_ENV[KEY_NAME].encode() not in path.read_bytes(), path
+            if path != secrets_file:
+                assert _REAL_ENV[KEY_NAME].encode() not in path.read_bytes(), path
+
+
+@pytest.mark.sr("SR-474")
+def test_ex4_an_evaluation_profile_holds_the_key_and_is_deleted_after(
+        tmp_path: Path, monkeypatch) -> None:
+    from iaso.hosts.hermes import models
+
+    fake = install_fake_hermes(tmp_path / "fake")
+    put_on_path(monkeypatch, fake)
+    monkeypatch.setenv("FAKE_HERMES_PROFILES", str(tmp_path / "profiles"))
+    monkeypatch.setenv(KEY_NAME, KEY)
+    with models.throwaway_profile(shutil.which("hermes")) as home:
+        assert home.parent == tmp_path / "profiles"
+        secrets_file = home / ".env"
+        assert f"{KEY_NAME}={KEY}" in secrets_file.read_text("utf-8").splitlines()
+        assert stat.S_IMODE(secrets_file.stat().st_mode) == 0o600
+        assert yaml.safe_load((home / "config.yaml").read_text("utf-8"))["model"]["default"] == DEFAULT
+    assert not home.exists()

@@ -1,12 +1,22 @@
 """Hermes on OpenRouter free models (SR-474, DEC-698, DEC-691).
 
 The model order, the profile setup (``iaso hosts install hermes --model-setup``) and the
-key rule: the key is read only from ``OPENROUTER_API_KEY`` in the environment and is never
-written to any file."""
+key rule (DEC-712, the owner's choice): iaso reads the key from ``OPENROUTER_API_KEY`` in the
+environment and puts it into the Hermes profile's own secrets file (``.env``, owner-only
+permissions), because Hermes v0.23.6 gives its background gateway the key only from that file,
+never from the environment of the shell that started it. The key is never printed, and no iaso
+or repository file holds it."""
 
 from __future__ import annotations
 
 import os
+import re
+import secrets
+import stat
+import subprocess
+import tempfile
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 
 KEY_ENV = "OPENROUTER_API_KEY"
@@ -36,13 +46,57 @@ def hermes_home() -> Path:
     return Path(os.environ.get("HERMES_HOME") or Path.home() / ".hermes")
 
 
+def _defines_key(line: str) -> bool:
+    body = line.strip()
+    if body.startswith("export "):
+        body = body[len("export "):].lstrip()
+    return body.split("=", 1)[0].strip() == KEY_ENV and "=" in body
+
+
+def _quoted(value: str) -> str:
+    """A ``.env`` value: bare when it is plain, else double-quoted with \\ and \" escaped."""
+    if value and all(c.isalnum() or c in "-_.:/+@" for c in value):
+        return value
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def write_key(home: Path, value: str, *, dry_run: bool = False) -> str:
+    """Put ``OPENROUTER_API_KEY`` into ``home/.env``, keeping every other line, with owner-only
+    permissions (0600). Returns ``changed``, ``already set`` or ``would change``; never the key."""
+    path = home / ".env"
+    lines = path.read_text("utf-8").splitlines(keepends=True) if path.exists() else []
+    entry = f"{KEY_ENV}={_quoted(value)}\n"
+    kept = [line for line in lines if not _defines_key(line)]
+    if kept and not kept[-1].endswith("\n"):
+        kept[-1] += "\n"
+    new = "".join(kept) + entry
+    old = "".join(lines)
+    private = path.exists() and stat.S_IMODE(path.stat().st_mode) & 0o077 == 0
+    if new == old and private:
+        return "already set"
+    if dry_run:
+        return "would change"
+    home.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".env.", dir=home)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(new)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+    return "changed"
+
+
 def setup(home: Path | None = None, *, dry_run: bool = False) -> list[str]:
     """Write the OpenRouter provider, the default model and the fallback chain into the
     profile's ``config.yaml``, keeping every other entry. Returns the lines to print.
     ``dry_run`` reads the file and reports what would change, writing nothing."""
     import yaml
 
-    path = (home or hermes_home()) / "config.yaml"
+    home = home or hermes_home()
+    path = home / "config.yaml"
     try:
         loaded = yaml.safe_load(path.read_text("utf-8")) if path.exists() else None
     except (OSError, yaml.YAMLError) as exc:
@@ -55,14 +109,54 @@ def setup(home: Path | None = None, *, dry_run: bool = False) -> list[str]:
                                     for m in chain()[1:]]
     text = yaml.safe_dump(config, sort_keys=False, allow_unicode=True)
     changed = not path.exists() or path.read_text("utf-8") != text
+    key = os.environ.get(KEY_ENV, "")
+    if not key:
+        raise ValueError(missing_key_message())
+    key_state = write_key(home, key, dry_run=dry_run)
     if dry_run:
         state = "would change" if changed else "already set"
         return [f"Hermes model: {DEFAULT_MODEL} on OpenRouter ({path}: {state}, nothing written)",
-                "fallbacks: " + ", ".join(chain()[1:])]
+                "fallbacks: " + ", ".join(chain()[1:]),
+                f"{KEY_ENV} in {home / '.env'}: {key_state}, nothing written"]
     if changed:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, "utf-8")
     return [f"Hermes model: {DEFAULT_MODEL} on OpenRouter ({path})",
             "fallbacks: " + ", ".join(chain()[1:]),
-            f"the key is read from {KEY_ENV} in the environment; no file holds it",
+            f"{KEY_ENV} from the environment is in Hermes's own secrets file {home / '.env'} "
+            f"(owner-only, {key_state}); no iaso or repository file holds it",
             f"a run that falls back to the paid model {PAID_MODEL} says so"]
+
+
+@contextmanager
+def throwaway_profile(binary: str, env: Mapping[str, str] | None = None,
+                      prefix: str = "iaso-eval-") -> Iterator[Path]:
+    """A fresh Hermes profile, set up for OpenRouter with the key in its own secrets file
+    (DEC-712), yielded as its home folder and deleted, secrets file included, on the way out.
+    A profile and not an empty ``HERMES_HOME``: Hermes keeps its own packages under the
+    account's Hermes home, and the default gateway serves a profile from its own ``.env``."""
+    base = {k: v for k, v in (os.environ if env is None else env).items() if k != "HERMES_HOME"}
+    name = prefix + secrets.token_hex(4)
+    subprocess.run([binary, "profile", "create", name], env=base, check=True,
+                   capture_output=True, text=True, timeout=120)
+    try:
+        shown = subprocess.run([binary, "profile", "show", name], env=base, check=True,
+                               capture_output=True, text=True, timeout=60).stdout
+        found = re.search(r"^Path:\s*(\S.*)$", shown, re.MULTILINE)
+        if not found:
+            raise RuntimeError(f"hermes profile show {name} named no path")
+        home = Path(found.group(1).strip())
+        saved = os.environ.get(KEY_ENV)
+        try:
+            if base.get(KEY_ENV):
+                os.environ[KEY_ENV] = base[KEY_ENV]
+            setup(home)
+        finally:
+            if saved is None:
+                os.environ.pop(KEY_ENV, None)
+            else:
+                os.environ[KEY_ENV] = saved
+        yield home
+    finally:
+        subprocess.run([binary, "profile", "delete", "-y", name], env=base,
+                       capture_output=True, text=True, timeout=120)

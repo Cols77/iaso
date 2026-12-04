@@ -7,7 +7,9 @@ given) and answers like the real one-shot mode:
 
 - a model id ending in ``:free`` fails with a rate limit message when ``fail_free`` is set;
 - ``--usage-file PATH`` gets a JSON report naming the model that answered;
-- a prompt that asks for a JSON object is answered with ``json_answer``, any other with ``reply``.
+- a prompt that asks for a JSON object is answered with ``json_answer``, any other with ``reply``;
+- ``profile create|show|delete NAME`` makes, names (``Path: ...``) and removes a profile folder
+  under ``FAKE_HERMES_PROFILES`` (default: the log's folder).
 """
 
 from __future__ import annotations
@@ -54,6 +56,17 @@ with open(log, "a", encoding="utf-8") as out:
                 "has_claude_token": bool(os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"))},
     }) + "\n")
 
+if argv[:1] == ["profile"]:      # profile create|show|delete NAME, under FAKE_HERMES_PROFILES
+    import shutil
+    action, name = argv[1], argv[-1]
+    home = os.path.join(os.environ.get("FAKE_HERMES_PROFILES") or os.path.dirname(log), name)
+    if action == "create":
+        os.makedirs(home)
+    elif action == "show":
+        print("Path:    " + home)
+    elif action == "delete":
+        shutil.rmtree(home, ignore_errors=True)
+    sys.exit(0)
 if os.environ.get("FAKE_HERMES_FAIL_FREE") and model.endswith(":free"):
     sys.stderr.write("Error: 429 Too Many Requests: " + model + " is rate limited\n")
     sys.exit(1)

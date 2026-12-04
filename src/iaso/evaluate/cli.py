@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+from typing import Any
 
 
 def _proof(command: str, argv: list[str]) -> int:
@@ -73,8 +75,7 @@ def run(command: str, argv: list[str]) -> int:
     import argparse
 
     from iaso.cliutil import resolve_root
-    from iaso.evaluate import loop, owner, proofcheck, tasks
-    from iaso.evaluate import run as runmod
+    from iaso.evaluate import owner, tasks
 
     if argv[:1] == ["proof"]:
         return _proof(command, argv[1:])
@@ -141,6 +142,28 @@ def run(command: str, argv: list[str]) -> int:
     kw = {"model": args.model, "binary": binary, "owner": stand_in, **extra,
           "runs_dir": Path(args.runs_dir) if args.runs_dir else None, "limits": named}
     task = tasks.load(args.task)
+    if args.host == "hermes":
+        # DEC-712: the run uses a throwaway Hermes profile holding the key in its own
+        # secrets file; it is deleted when the run ends
+        from iaso.hosts.hermes import models as hermes_models
+
+        saved = os.environ.get("HERMES_HOME")
+        with hermes_models.throwaway_profile(binary) as home:
+            os.environ["HERMES_HOME"] = str(home)
+            try:
+                return _run(root, task, args, kw)
+            finally:
+                if saved is None:
+                    os.environ.pop("HERMES_HOME", None)
+                else:
+                    os.environ["HERMES_HOME"] = saved
+    return _run(root, task, args, kw)
+
+
+def _run(root: Path, task: Any, args: Any, kw: dict[str, Any]) -> int:
+    from iaso.evaluate import loop, proofcheck
+    from iaso.evaluate import run as runmod
+
     if args.rounds > 0:   # DEC-309: the loop runs by itself; each fix round ends in a rerun
         check = proofcheck.check_fix if args.proof_evaluator else None
         return loop.run_loop(root, task, rounds=args.rounds + 1, check=check, **kw)

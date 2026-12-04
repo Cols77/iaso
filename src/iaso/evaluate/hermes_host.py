@@ -1,6 +1,7 @@
 """SR-477: ``iaso evaluate --host hermes``: Hermes does the work, plays the owner and judges, on
-an OpenRouter model, so a run needs no Claude credential. The key is read only from the
-environment (``OPENROUTER_API_KEY``) and is never written anywhere."""
+an OpenRouter model, so a run needs no Claude credential. The key comes from the
+environment (``OPENROUTER_API_KEY``); the run uses a throwaway Hermes profile holding it in its
+own secrets file, deleted when the run ends (DEC-712)."""
 
 from __future__ import annotations
 
@@ -73,6 +74,12 @@ class FallbackDelegate(HermesCliDelegate):
 
     def delegate(self, prompt: str, *, tools: Sequence[str], model: str, timeout_s: float,
                  job_id: str) -> str:
+        # the run's Hermes profile (DEC-712) is chosen after this delegate is made: follow it
+        home = os.environ.get("HERMES_HOME")
+        if home:
+            self._env["HERMES_HOME"] = home
+        else:
+            self._env.pop("HERMES_HOME", None)
         try:
             text = super().delegate(prompt, tools=tools, model=model, timeout_s=timeout_s,
                                     job_id=job_id)
