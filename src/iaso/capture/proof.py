@@ -181,7 +181,7 @@ def kind_hint(record: Record) -> str | None:
             "--kind live-session)")
 
 
-def proof_lines(record: Record) -> list[str]:
+def proof_lines(record: Record, *, guided_seen: bool = False) -> list[str]:
     """``iaso show``'s proof lines of a requirement (none for other kinds)."""
     if record.kind != "requirement":
         return []
@@ -196,7 +196,7 @@ def proof_lines(record: Record) -> list[str]:
     if evidence is None:
         lines.append(f"{rid} evidence: {NOT_SHOWN}")
     else:
-        verdict = "shown working" if evidence.get("passed") is True else \
+        verdict = "shown working" if evidence.get("passed") is True or guided_seen else \
             "guided check for the owner" if evidence.get("guided") else "did NOT show it working"
         lines.append(f"{rid} evidence ({verdict}, {_flat(evidence.get('at'))}): "
                      f"{_flat(evidence.get('summary'))}")
@@ -868,10 +868,11 @@ def run(command: str, argv: list[str]) -> int:
     except CaptureError as exc:
         print(f"iaso: {exc}", file=sys.stderr)
         return EXIT_USAGE
-    lines += proof_lines(record)
+    guided_seen = seen_by_owner(core, record)
+    lines += proof_lines(record, guided_seen=guided_seen)
     if args.as_json:
         emit({"id": record.id, "proof": proof_of(record), "evidence": evidence_of(record),
-              "shown_working": shown_working(record), "lines": lines}, True)
+              "shown_working": shown_working(record) or guided_seen, "lines": lines}, True)
     else:
         emit(lines, False)
     return 0

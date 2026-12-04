@@ -81,7 +81,7 @@ def record_lines(record: Any) -> list[str]:
 
 def show_lines(core: Any, ids: Iterable[str]) -> tuple[list[str], list[str]]:
     """``iaso show``: the header, read-back and body of each record; and the unknown ids."""
-    from iaso.capture.proof import proof_lines
+    from iaso.capture.proof import proof_lines, seen_by_owner
     from iaso.present.cards import confirmed_label
 
     index = core.index()
@@ -105,7 +105,8 @@ def show_lines(core: Any, ids: Iterable[str]) -> tuple[list[str], list[str]]:
         lines.extend("  " + line for line in record_lines(record))
         # SR-127: how the owner sees it working, and the evidence (not part of the read-back
         # the owner confirms)
-        lines.extend("  " + line for line in proof_lines(record))
+        lines.extend("  " + line for line in proof_lines(
+            record, guided_seen=seen_by_owner(core, record)))
         body = record.body.strip()
         if body:
             lines.extend("  | " + line for line in body.splitlines())
