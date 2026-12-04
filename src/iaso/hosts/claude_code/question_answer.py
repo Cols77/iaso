@@ -17,10 +17,10 @@ of a proof (DEC-257, ``proof.owner_confirmed``). The proof is tagged only when t
 shown is the one that record's current passing evidence asks, with YES among its options
 (``proof.confirmation``): ``.iaso/session`` is not guarded, so the pending entry only points.
 A call of any other tool, the stand-in outside the evaluator's stand-in session
-(``ask_gate.STAND_IN_ENV`` not ``1``) included, is ignored: an agent's own server under that name must not speak for the owner (SR-210).
-The hook approves nothing. During a merge, rebase, cherry-pick or revert the entries are staged
-(``conflicts.stage_choice``) so the commit that finishes it carries them (SR-260 EX-28). A
-dismissed or unanswered question logs nothing. The answer
+(``ask_gate.STAND_IN_ENV`` not ``1``) included, is ignored: an agent's own server under that name
+must not speak for the owner (SR-210). The hook approves nothing. During a merge, rebase,
+cherry-pick or revert the entries are staged (``conflicts.stage_choice``) so the commit that
+finishes it carries them (SR-260 EX-28). A dismissed or unanswered question logs nothing. The answer
 "Study it first" judges nothing either: its entry carries ``study`` (the study serving the
 question), the band's study line names that study and the question waits until it is read
 (``study.study_first``, SR-336).

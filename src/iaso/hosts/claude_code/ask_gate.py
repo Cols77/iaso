@@ -49,8 +49,9 @@ def _asked_in_transcript(data: dict[str, Any], store: Path) -> bool:
     with open(path, "rb") as f:
         f.seek(max(0, os.fstat(f.fileno()).st_size - TRANSCRIPT_TAIL))
         lines = f.read().splitlines()
+    tools = [f'"{t}"'.encode() for t in question_tools()]
     for line in reversed(lines):
-        if b'"tool_use"' not in line or not any(f'"{t}"'.encode() in line for t in question_tools()):
+        if b'"tool_use"' not in line or not any(t in line for t in tools):
             continue
         try:
             at = str(json.loads(line).get("timestamp") or "")
