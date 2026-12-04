@@ -632,7 +632,9 @@ def test_repeated_and_delayed_observers_do_not_duplicate_start(project: Path, tm
 def test_hermes_register_drives_callbacks(project: Path, tmp_path: Path, monkeypatch) -> None:
     ctx, calls = _fake_plugin(project, tmp_path, monkeypatch, "iaso_hermes_fake")
     assert set(ctx.hooks) == {"on_session_start", "pre_llm_call", "post_tool_call",
-                              "pre_verify", "transform_llm_output", "post_llm_call"}
+                              "pre_verify", "transform_llm_output", "post_llm_call",
+                              # SR-475: every iaso event Claude Code has
+                              "pre_tool_call", "subagent_stop", "on_session_end"}
     ctx.hooks["on_session_start"](session_id="h1", model="m", platform="cli")
     context = ctx.hooks["pre_llm_call"](session_id="h1", user_message="hello",
                                         is_first_turn=True)
@@ -767,3 +769,274 @@ def test_a_foreign_skill_under_the_retired_name_is_kept(project: Path) -> None:
     old.write_text("the owner's own skill\n", "utf-8")
     hermes.install(project, launcher="path")
     assert old.read_text("utf-8") == "the owner's own skill\n"
+
+
+# ---------------------------------------------------------------------------- SR-475
+# Every iaso hook Claude Code has, in the Hermes plugin. Payload shapes are those of the
+# installed Hermes v0.23.6 (hermes_cli/plugins.py VALID_HOOKS, tools/clarify_tool.py,
+# agent/subagents/results.py, agent/turn_finalizer.py).
+
+FAKE_IASO_HOOKS = r'''
+import json, os, sys
+event = sys.argv[sys.argv.index("hook") + 1]
+data = json.loads(sys.stdin.read() or "{}")
+with open(sys.argv[1], "a", encoding="utf-8") as log:
+    log.write(json.dumps({"event": event, "argv": sys.argv[2:], **data}) + "\n")
+out = {"agent_context": [], "owner_lines": [], "block": None, "status_line": ""}
+if event == "pre-tool" and "block-me" in json.dumps(data.get("tool_input", {})):
+    reason = "iaso: edits are on hold until the owner has answered: Which database?"
+    out["block"] = reason
+    out["hookSpecificOutput"] = {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                 "permissionDecisionReason": reason}
+print(json.dumps(out))
+'''
+WAITING = "iaso: edits are on hold until the owner has answered: Which database?"
+
+
+def _hook_plugin(project: Path, tmp_path: Path, monkeypatch, name: str):
+    fake = tmp_path / "fake_iaso_hooks.py"
+    fake.write_text(FAKE_IASO_HOOKS, "utf-8")
+    log = tmp_path / "hook-calls.jsonl"
+    plugin_dir = project / hermes.PLUGIN_DIR
+    plugin_dir.mkdir(parents=True, exist_ok=True)
+    (plugin_dir / "plugin.py").write_text(
+        hermes.render("plugin.py", [sys.executable, str(fake), str(log)]), "utf-8")
+    plugin = _load_plugin(plugin_dir, name)
+    ctx = FakeCtx()
+    plugin.register(ctx)
+    monkeypatch.chdir(project)
+
+    def calls(*events: str, wait: int = 0) -> list[dict]:
+        """The logged calls of ``events``; background ones are awaited until ``wait`` arrive."""
+        import time
+
+        deadline = time.monotonic() + 8
+        while True:
+            found = ([json.loads(x) for x in log.read_text("utf-8").splitlines()]
+                     if log.exists() else [])
+            found = [c for c in found if not events or c["event"] in events]
+            if len(found) >= wait or time.monotonic() > deadline:
+                return found
+            time.sleep(0.05)
+
+    return ctx, calls
+
+
+@pytest.mark.sr("SR-475")
+@pytest.mark.parametrize("tool, args, claude_names", [
+    ("write_file", {"path": "src/a.py", "content": "block-me"}, ("Write",)),
+    ("patch", {"path": "src/a.py", "old_string": "a", "new_string": "block-me"},
+     ("Edit", "MultiEdit")),
+    ("terminal", {"command": "echo block-me > src/a.py"}, ("Bash",)),
+    ("delegate_task", {"goal": "block-me", "context": "x"}, ("Agent", "Task")),
+])
+def test_ex1_pre_tool_call_asks_iaso_with_the_claude_names_and_blocks_on_its_refusal(
+        project: Path, tmp_path: Path, monkeypatch, tool: str, args: dict,
+        claude_names: tuple[str, ...]) -> None:
+    ctx, calls = _hook_plugin(project, tmp_path, monkeypatch, "iaso_pre_tool_" + tool)
+    refused = ctx.hooks["pre_tool_call"](tool_name=tool, args=args, session_id="h1",
+                                         task_id="t1", tool_call_id="c1")
+    assert refused == {"action": "block", "message": WAITING}
+    (call,) = calls("pre-tool")
+    assert call["tool_name"] in claude_names and call["session_id"] == "h1"
+    assert "--host" in call["argv"] and call["argv"][call["argv"].index("--host") + 1] == "hermes"
+    shown = call["tool_input"]
+    if tool in ("write_file", "patch"):
+        assert shown["file_path"] == "src/a.py"
+    if tool == "terminal":
+        assert shown["command"] == args["command"]
+
+
+@pytest.mark.sr("SR-475")
+def test_ex1_a_call_iaso_allows_goes_through(project: Path, tmp_path: Path, monkeypatch) -> None:
+    ctx, calls = _hook_plugin(project, tmp_path, monkeypatch, "iaso_pre_tool_allow")
+    assert ctx.hooks["pre_tool_call"](tool_name="write_file", session_id="h1",
+                                      args={"path": "src/a.py", "content": "fine"}) is None
+    assert ctx.hooks["pre_tool_call"](tool_name="read_file", session_id="h1",
+                                      args={"path": "src/a.py"}) is None
+    assert ctx.hooks["pre_tool_call"](tool_name="unknown_tool", session_id="h1",
+                                      args={}) is None
+
+
+@pytest.mark.sr("SR-475")
+def test_ex2_the_clarify_tool_answer_reaches_iaso_as_the_owners_question_answer(
+        project: Path, tmp_path: Path, monkeypatch) -> None:
+    ctx, calls = _hook_plugin(project, tmp_path, monkeypatch, "iaso_clarify_answer")
+    result = {"responses": [{"question": "Which database?",
+                             "choices_offered": ["Postgres", "SQLite"],
+                             "status": "answered", "user_response": "SQLite"}],
+              "outcome": "submitted"}
+    ctx.hooks["post_tool_call"](
+        tool_name="clarify", session_id="h1", task_id="t1", tool_call_id="c1",
+        args={"questions": [{"question": "Which database?",
+                             "choices": ["Postgres (Recommended)", "SQLite"]}]},
+        result=json.dumps(result), duration_ms=5, status="ok")
+    (call,) = calls("question-answer", wait=1)
+    assert call["tool_name"] == "AskUserQuestion" and call["session_id"] == "h1"
+    (asked,) = call["tool_input"]["questions"]
+    assert asked["question"] == "Which database?"
+    assert [o["label"].removesuffix(" (Recommended)") for o in asked["options"]] == [
+        "Postgres", "SQLite"]
+    assert call["tool_response"]["answers"] == {"Which database?": "SQLite"}
+
+
+@pytest.mark.sr("SR-475")
+def test_ex2_a_cancelled_question_records_no_answer(project: Path, tmp_path: Path,
+                                                    monkeypatch) -> None:
+    ctx, calls = _hook_plugin(project, tmp_path, monkeypatch, "iaso_clarify_cancel")
+    result = {"responses": [{"question": "Which database?", "choices_offered": ["A", "B"],
+                             "status": "unanswered", "user_response": None}],
+              "outcome": "cancelled"}
+    ctx.hooks["post_tool_call"](
+        tool_name="clarify", session_id="h1", args={"questions": [
+            {"question": "Which database?", "choices": ["A", "B"]}]},
+        result=json.dumps(result))
+    ctx.hooks["post_tool_call"](tool_name="read_file", session_id="h1", args={"path": "a"})
+    for call in calls("question-answer"):
+        assert call["tool_response"].get("answers", {}) == {}
+
+
+@pytest.mark.sr("SR-475")
+def test_ex1_an_edit_through_write_file_or_patch_runs_post_edit_and_edit_check(
+        project: Path, tmp_path: Path, monkeypatch) -> None:
+    ctx, calls = _hook_plugin(project, tmp_path, monkeypatch, "iaso_edit_events")
+    for tool in ("write_file", "patch"):
+        ctx.hooks["post_tool_call"](tool_name=tool, session_id="h1",
+                                    args={"path": "src/b.py", "content": "x"}, result="{}")
+    got = calls("post-edit", "edit-check", wait=4)
+    assert sorted(c["event"] for c in got) == ["edit-check"] * 2 + ["post-edit"] * 2
+    for call in got:
+        if call["event"] == "edit-check":
+            assert call["tool_name"] in ("Write", "Edit") and call["session_id"] == "h1"
+            assert call["tool_input"]["file_path"] == "src/b.py"
+        else:
+            assert call["path"] == "src/b.py"
+
+
+@pytest.mark.sr("SR-475")
+def test_ex1_a_subagent_stop_and_a_session_end_reach_iaso(project: Path, tmp_path: Path,
+                                                         monkeypatch) -> None:
+    """subagent_stop carries the *parent's* session id: it is the owner's session's event, not
+    a child's turn to skip."""
+    ctx, calls = _hook_plugin(project, tmp_path, monkeypatch, "iaso_stop_end")
+    ctx.hooks["subagent_stop"](parent_session_id="h1", child_session_id="c1",
+                               child_role=None, child_summary="done", child_status="completed",
+                               tool_call_history=[], duration_ms=12, parent_turn_id="t1")
+    ctx.hooks["on_session_end"](session_id="h1", task_id="t1", turn_id="t1", completed=True,
+                                failed=False, interrupted=False,
+                                turn_exit_reason="text_response(stop)", model="m",
+                                platform="cli")
+    (stopped,) = calls("subagent-stop", wait=1)
+    (ended,) = calls("session-end", wait=1)
+    assert stopped["session_id"] == "h1" and ended["session_id"] == "h1"
+
+
+# the real iaso behind the rendered plugin
+
+@pytest.fixture
+def real_plugin(project: Path, monkeypatch):
+    git_args = ["checkout", "-q", "-b", "feature"]    # main's checkout is guarded on its own
+    subprocess.run(["git", *git_args], cwd=project, check=True, capture_output=True)
+    plugin_dir = project / hermes.PLUGIN_DIR
+    hermes.install(project)
+    (plugin_dir / "plugin.py").write_text(
+        hermes.render("plugin.py", [sys.executable, "-m", "iaso"]), "utf-8")
+    plugin = _load_plugin(plugin_dir, "iaso_hermes_real_guard")
+    monkeypatch.chdir(project)
+    return plugin
+
+
+def _hold(project: Path, session: str, reason: str) -> None:
+    gate = project / ".iaso" / "session" / session / "gate"
+    gate.parent.mkdir(parents=True, exist_ok=True)
+    gate.write_text(json.dumps({"state": "closed", "reason": reason,
+                                "message_digest": "d", "since": "2026-12-04T00:00:00Z"}),
+                    "utf-8")
+
+
+@pytest.mark.sr("SR-475")
+def test_ex1_real_iaso_refuses_a_write_while_a_question_waits_and_names_it(
+        project: Path, real_plugin) -> None:
+    _hold(project, "h-wait", "Which database should it use?")
+    target = project / "src" / "calc.py"
+    before = target.read_bytes()
+    for tool, args in (("write_file", {"path": "src/calc.py", "content": "x = 1\n"}),
+                       ("patch", {"path": "src/calc.py", "old_string": "a + b",
+                                  "new_string": "a - b"})):
+        refused = real_plugin.pre_tool_call(session_id="h-wait", tool_name=tool, args=args)
+        assert refused and refused["action"] == "block", tool
+        assert "Which database should it use?" in refused["message"]
+    assert target.read_bytes() == before
+    # once the owner has answered (the gate is open) the same call is let through
+    (project / ".iaso" / "session" / "h-wait" / "gate").write_text(
+        json.dumps({"state": "open"}), "utf-8")
+    assert real_plugin.pre_tool_call(session_id="h-wait", tool_name="write_file",
+                                     args={"path": "src/calc.py", "content": "x"}) is None
+
+
+@pytest.mark.sr("SR-475")
+def test_ex1_real_iaso_guard_refuses_what_only_the_owner_does_in_the_terminal_tool(
+        project: Path, real_plugin) -> None:
+    refused = real_plugin.pre_tool_call(session_id="h-g", tool_name="terminal",
+                                        args={"command": "iaso approve SR-001"})
+    assert refused and refused["action"] == "block" and "refused" in refused["message"]
+    assert real_plugin.pre_tool_call(session_id="h-g", tool_name="terminal",
+                                     args={"command": "ls"}) is None
+
+
+@pytest.mark.sr("SR-475")
+def test_ex2_real_iaso_records_a_clarify_answer_as_the_owners(project: Path,
+                                                              real_plugin) -> None:
+    """The same entry an AskUserQuestion answer logs: the question, the answer, via the
+    question tool."""
+    import time
+
+    from iaso.api import open_core
+
+    result = {"responses": [{"question": "Which database?", "choices_offered": ["A", "B"],
+                             "status": "answered", "user_response": "B"}],
+              "outcome": "submitted"}
+    real_plugin.post_tool_call(
+        tool_name="clarify", session_id="h-q", task_id="t", tool_call_id="c",
+        args={"questions": [{"question": "Which database?", "choices": ["A", "B"]}]},
+        result=json.dumps(result))
+    deadline = time.monotonic() + 15
+    entries: list = []
+    while not entries and time.monotonic() < deadline:
+        entries = [e for e in open_core(project).events() if e.kind == "question-answer"]
+        time.sleep(0.1)
+    assert [(e.payload["question"], e.payload["answer"]) for e in entries] == [
+        ("Which database?", "B")]
+    assert entries[0].payload["via"] == "question-tool"
+
+
+@pytest.mark.sr("SR-475")
+def test_ex3_the_iaso_command_shows_the_status_card_as_text(project: Path, real_plugin,
+                                                            monkeypatch) -> None:
+    ctx = FakeCtx()
+    real_plugin.register(ctx)
+    shown = ctx.commands["iaso"]("status")
+    expected = subprocess.run([sys.executable, "-m", "iaso", "status"], cwd=project,
+                              capture_output=True, text=True).stdout.strip()
+    assert expected
+    assert expected.splitlines()[0] in shown          # the card itself, not a hand-off
+    assert "passed to the agent" not in shown and ctx.injected == []
+
+
+@pytest.mark.sr("SR-475")
+def test_the_probe_fixtures_are_those_of_hermes_0_23_6() -> None:
+    data = json.loads((Path(__file__).parent / "hermes_probe" /
+                       "hook_payloads.json").read_text("utf-8"))
+    assert "0.23.6" in data["provenance"]["runtime_version"]
+    for event in ("pre_tool_call", "post_tool_call", "subagent_stop", "on_session_end"):
+        assert event in data["events"], event
+    assert {"tool_name", "args", "session_id"} <= set(data["events"]["pre_tool_call"]["kwargs"])
+    assert "parent_session_id" in data["events"]["subagent_stop"]["kwargs"]
+
+
+@pytest.mark.sr("SR-475")
+def test_docs_hosts_lists_every_hermes_hook_of_the_plugin() -> None:
+    text = (Path(__file__).resolve().parents[2] / "docs" / "hosts.md").read_text("utf-8")
+    section = text[text.index("## Hermes"):]
+    for needle in ("0.23.6", "pre_tool_call", "subagent_stop", "on_session_end", "clarify"):
+        assert needle in section, needle
