@@ -100,6 +100,16 @@ def test_ex1_live_a_scripted_intent_loop_in_hermes_reaches_done_without_a_debug_
                  ("config", "user.name", "T"), ("commit", "-q", "--allow-empty", "-m", "initial")):
         git(scratch, *args)
     init_repo(scratch)
+    # the judge as an evaluation names it (SR-477, DEC-690): approvals through this
+    # repository's JEV settings (OpenRouter, the judge's key), judge jobs through Hermes
+    from iaso.capture.configfile import update_section
+    from iaso.evaluate.run import _name_the_judge
+    from iaso.hosts.hermes.models import DEFAULT_MODEL
+
+    _name_the_judge(scratch, Path(__file__).resolve().parents[2])
+    update_section(scratch, "understand", {"dispatch": "hermes", "model": DEFAULT_MODEL})
+    git(scratch, "add", ".iaso")
+    git(scratch, "commit", "-q", "-m", "iaso adopted, judge named")
     from hosts.hermes_live_profile import GUARD_BYPASS, live_profile
 
     hermes_bin = shutil.which("hermes", path=_REAL_ENV["PATH"])
