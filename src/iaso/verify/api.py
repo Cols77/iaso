@@ -1047,9 +1047,10 @@ class Verify:
                 selection = replace(selection, nodes=tuple(args), reasons=reasons)
             report.selection = selection
             timeout = budget * float(vcfg.hard_limit_factor)
-        if not full and args and not extends:
+        if not full and args and not nodes and not extends:
             # SR-255 EX-6: a clean pass on this closure, test source and environment is not
-            # run again. A delta run (extends) still runs: the merge check reads its entry.
+            # run again. Named nodes always run (a deliberate recheck); a delta run (extends)
+            # too: the merge check reads its entry.
             evid = self.evidence(args)
             report.reused = [a for a in args if evid[a].state == "fresh-pass"]
             args = [a for a in args if a not in set(report.reused)]
