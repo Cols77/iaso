@@ -24,6 +24,7 @@ BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
 FREE_ALTERNATES = ("nvidia/nemotron-3.5-super-vl:free", "google/gemma-4-31b-it:free")
 PAID_MODEL = "deepseek/deepseek-v4.1-flash-1017"
+PLUGIN_NAME = "iaso"
 
 
 def chain(model: str = DEFAULT_MODEL) -> list[str]:
@@ -107,6 +108,14 @@ def setup(home: Path | None = None, *, dry_run: bool = False) -> list[str]:
     config["model"] = model
     config["fallback_providers"] = [{"provider": "openrouter", "model": m}
                                     for m in chain()[1:]]
+    # Hermes loads a project plugin only when the profile's plugins.enabled lists it, and
+    # `hermes plugins enable` sees bundled and user plugins only: list iaso here
+    plugins = config.get("plugins") if isinstance(config.get("plugins"), dict) else {}
+    enabled = plugins.get("enabled") if isinstance(plugins.get("enabled"), list) else []
+    if PLUGIN_NAME not in enabled:
+        enabled = [*enabled, PLUGIN_NAME]
+    plugins["enabled"] = enabled
+    config["plugins"] = plugins
     text = yaml.safe_dump(config, sort_keys=False, allow_unicode=True)
     changed = not path.exists() or path.read_text("utf-8") != text
     key = os.environ.get(KEY_ENV, "")
@@ -123,6 +132,7 @@ def setup(home: Path | None = None, *, dry_run: bool = False) -> list[str]:
         path.write_text(text, "utf-8")
     return [f"Hermes model: {DEFAULT_MODEL} on OpenRouter ({path})",
             "fallbacks: " + ", ".join(chain()[1:]),
+            f"the {PLUGIN_NAME} project plugin is in this profile's plugins.enabled",
             f"{KEY_ENV} from the environment is in Hermes's own secrets file {home / '.env'} "
             f"(owner-only, {key_state}); no iaso or repository file holds it",
             f"a run that falls back to the paid model {PAID_MODEL} says so"]

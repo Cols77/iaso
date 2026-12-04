@@ -73,6 +73,8 @@ def test_ex1_model_setup_writes_the_free_chain_and_the_key_only_in_hermes_secret
     assert [e["model"] for e in chain if e["model"] != DEFAULT] == [*ALTERNATES, PAID]
     # what the owner had stays
     assert config["agent"] == {"max_turns": 7} and config["display"] == {"skin": "plain"}
+    # Hermes loads iaso's project plugin only when the profile enables it
+    assert "iaso" in config["plugins"]["enabled"]
     # DEC-712: the key is in Hermes's own secrets file, owner-only, and nowhere else; not printed
     assert KEY not in out
     secrets_file = hermes_home / ".env"
