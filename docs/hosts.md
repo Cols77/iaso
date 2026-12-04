@@ -44,6 +44,7 @@ a trusted hash per hook, so the owner trusts iaso's hooks once in Codex before t
 | edit | none needed: the stop event's one `git status` catches every edit | n/a | same |
 | stop | `Stop` hook: `iaso hook stop --host codex --format claude` (block at most once, never while `stop_hook_active`) | yes | `iaso turn end` |
 | stop (owner summary) | `notify` in `.codex/config.toml`: `iaso hook stop --host codex --format text --notify`, Codex appends the turn's JSON; it refreshes the status, never blocks and never rewrites the stated set (`notify` output is not shown to the owner) | yes, unless the project or user configuration already sets `notify` (kept) | `iaso status` |
+| session env | `register(ctx)` calls `ctx.register_session_env` for `IASO_SESSION_ID` and the agent-session marker: each session's tool subprocesses get its own `IASO_SESSION_ID` (the id the hooks pass to iaso) and `hermes`, resolved at spawn, only for sessions a hook has seen inside the project root; a Hermes without it falls back to the process-wide marker below | yes | marker |
 | guard | owner-terminal guard (always); marker `IASO_AGENT_SESSION=codex` through `shell_environment_policy.set` in `.codex/config.toml` | yes, unless a foreign `shell_environment_policy` table exists (kept; status says the marker is missing) | `iaso hosts status codex` names the missing marker |
 
 ## Hermes (Hermes Agent 0.23.6) — `iaso hosts install hermes` (SR-056)

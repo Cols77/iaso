@@ -9,8 +9,9 @@ appended to the reply (`transform_llm_output`), the status in `iaso status`. A s
 reach the owner is recorded as unseen (`--unseen`). Child agents are
 skipped when Hermes supplies parent metadata; parentless synthetic turns are not certified as
 owner-originated.
-`register(ctx)` sets the session marker in Hermes' environment, which its local terminal
-tool inherits; the owner-terminal guard holds whether or not it is set. Sessions with
+`register(ctx)` gives each session's tool subprocesses IASO_SESSION_ID and the marker through
+`ctx.register_session_env` (an older Hermes: the process-wide marker, which its local terminal
+tool inherits); the owner-terminal guard holds whether or not it is set. Sessions with
 Callbacks carrying `parent_session_id` are excluded; metadata is conditional and this does not
 certify provenance for every synthetic or scheduled turn.
 """
@@ -40,6 +41,7 @@ _started: set[str] = set()
 _pending_start: set[str] = set()
 _stopped: set[str] = set()
 _children: set[str] = set()     # sessions of in-process child agents (delegation, review)
+_in_root: set[str] = set()      # sessions a hook has seen working inside ROOT (owner agents)
 _summaries: dict[str, str] = {}  # session -> the summary appended to its reply, not yet seen
 
 
@@ -114,8 +116,13 @@ def _run(event: str, payload: dict[str, Any], *flags: str,
     return _parse(result.stdout)
 
 
+def _session_name(session_id: Any, task_id: Any = None) -> str:
+    """The one name iaso knows a Hermes session by: hooks and the terminal env both use it."""
+    return str(session_id or task_id or "hermes")
+
+
 def _session(kwargs: dict[str, Any]) -> str:
-    return str(kwargs.get("session_id") or kwargs.get("task_id") or "hermes")
+    return _session_name(kwargs.get("session_id"), kwargs.get("task_id"))
 
 
 def _owner_session(kwargs: dict[str, Any]) -> str | None:
@@ -129,7 +136,30 @@ def _owner_session(kwargs: dict[str, Any]) -> str | None:
     session = _session(kwargs)
     if kwargs.get("parent_session_id"):
         _children.add(session)
+    if session not in _children:
+        _in_root.add(session)
     return None if session in _children else session
+
+
+def _session_env(session_id: str) -> dict[str, str]:
+    """Env for the tool subprocesses of one Hermes session (``ctx.register_session_env``).
+
+    Hermes calls this at spawn with the child's HERMES_SESSION_ID, which is the ``session_id``
+    the hooks receive (agent.session_id). The root check cannot use ``ctx.session_cwd()`` here
+    (the resolver runs outside a hook context, where it may be absent or the gateway's cwd), so
+    a session counts as inside ROOT when a hook already saw it there: ``pre_llm_call`` always
+    runs before the turn's first tool, and children are never recorded."""
+    session = _session_name(session_id)
+    if session not in _in_root or not _root_is_project():
+        return {}
+    return {"IASO_SESSION_ID": session, MARKER: "hermes"}
+
+
+def _root_is_project() -> bool:
+    try:
+        return bool(ROOT) and (Path(ROOT).resolve() / ".iaso").is_dir()
+    except OSError:
+        return False
 
 
 def _stop(session: str, *, active: bool) -> dict[str, Any]:
@@ -361,7 +391,16 @@ HOOKS = (("on_session_start", on_session_start), ("pre_llm_call", pre_llm_call),
 def register(ctx: Any) -> None:
     global _ctx
     _ctx = ctx
-    os.environ[MARKER] = "hermes"
+    register_env = getattr(ctx, "register_session_env", None)
+    registered = False
+    if callable(register_env):
+        try:
+            register_env(["IASO_SESSION_ID", MARKER], _session_env)
+            registered = True
+        except Exception:  # noqa: BLE001 - refused names or an older Hermes: use the marker
+            pass
+    if not registered:  # no per-session env: the process-wide marker is all there is
+        os.environ[MARKER] = "hermes"
     register_hook = getattr(ctx, "register_hook", None)
     if callable(register_hook):
         for name, callback in HOOKS:

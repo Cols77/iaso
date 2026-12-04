@@ -46,7 +46,12 @@ def restore_marker(monkeypatch) -> None:
 class FakeCtx:
     """A Hermes plugin context: records registrations and injected messages."""
 
-    def __init__(self, hooks: bool = True, session_cwd: Path | None = None) -> None:
+    def __init__(self, hooks: bool = True, session_cwd: Path | None = None,
+                 session_env: bool = False) -> None:
+        if session_env:                 # a Hermes with ctx.register_session_env
+            self.session_env: list[tuple[list[str], object]] = []
+            self.register_session_env = lambda names, resolver: self.session_env.append(
+                (list(names), resolver))
         if session_cwd is not None:     # a Hermes whose ctx knows the calling session's cwd
             self.session_cwd = lambda: str(session_cwd)
         self.hooks: dict[str, object] = {}
@@ -505,7 +510,7 @@ print(json.dumps(out))
 '''
 
 
-def _fake_plugin(project: Path, tmp_path: Path, monkeypatch, name: str):
+def _fake_plugin(project: Path, tmp_path: Path, monkeypatch, name: str, **ctx_kwargs):
     """The rendered plugin over a fake iaso that logs each call to ``calls.jsonl``."""
     fake = tmp_path / "fake_iaso.py"
     fake.write_text(FAKE_IASO, "utf-8")
@@ -515,7 +520,7 @@ def _fake_plugin(project: Path, tmp_path: Path, monkeypatch, name: str):
     (plugin_dir / "plugin.py").write_text(
         hermes.render("plugin.py", [sys.executable, str(fake), str(log)], project), "utf-8")
     plugin = _load_plugin(plugin_dir, name)
-    ctx = FakeCtx()
+    ctx = FakeCtx(**ctx_kwargs)
     plugin.register(ctx)
     monkeypatch.chdir(project)
 
@@ -538,6 +543,44 @@ def test_hook_root_is_not_process_cwd(project: Path, tmp_path: Path, monkeypatch
     assert logged
     assert all(Path(item["cwd"]).resolve() == project.resolve() for item in logged)
     assert all(Path(item["process_cwd"]).resolve() == project.resolve() for item in logged)
+
+
+@pytest.mark.sr("SR-475")
+def test_session_env_gives_terminal_the_hook_session(project: Path, tmp_path: Path,
+                                                      monkeypatch) -> None:
+    ctx, calls = _fake_plugin(project, tmp_path, monkeypatch, "iaso_session_env",
+                              session_env=True)
+    assert "IASO_AGENT_SESSION" not in os.environ   # no process-wide marker when per-session works
+    (names, resolver), = ctx.session_env
+    assert names == ["IASO_SESSION_ID", "IASO_AGENT_SESSION"]
+    assert resolver("s1") == {}                     # no hook has seen it yet
+    ctx.hooks["pre_llm_call"](session_id="s1", user_message="hello")
+    sent = {item["session_id"] for item in calls()}
+    assert sent == {"s1"}
+    assert resolver("s1") == {"IASO_SESSION_ID": sent.pop(), "IASO_AGENT_SESSION": "hermes"}
+    assert resolver("never-seen") == {}
+    ctx.hooks["pre_llm_call"](session_id="kid", parent_session_id="s1", user_message="go")
+    assert resolver("kid") == {}
+
+
+@pytest.mark.sr("SR-475")
+def test_session_env_is_empty_outside_the_root(project: Path, tmp_path: Path,
+                                               monkeypatch) -> None:
+    ctx, calls = _fake_plugin(project, tmp_path, monkeypatch, "iaso_session_env_out",
+                              session_env=True)
+    ctx.session_cwd = lambda: str(tmp_path)         # this session works elsewhere
+    ctx.hooks["pre_llm_call"](session_id="away", user_message="hello")
+    assert calls() == []
+    assert ctx.session_env[0][1]("away") == {}
+
+
+@pytest.mark.sr("SR-475")
+def test_register_without_session_env_keeps_marker_and_hooks(project: Path, tmp_path: Path,
+                                                             monkeypatch) -> None:
+    ctx, _ = _fake_plugin(project, tmp_path, monkeypatch, "iaso_no_session_env")
+    assert not hasattr(ctx, "register_session_env")
+    assert os.environ["IASO_AGENT_SESSION"] == "hermes"
+    assert "pre_llm_call" in ctx.hooks
 
 
 def test_uninstalled_template_does_not_spawn(tmp_path: Path, monkeypatch) -> None:
@@ -1063,7 +1106,8 @@ def test_the_generated_plugin_imports_and_registers_without_iaso_importable(
     probe.write_text(
         "import importlib.util, sys\n"
         "assert importlib.util.find_spec('iaso') is None, 'iaso is importable here'\n"
-        f"spec = importlib.util.spec_from_file_location('iaso_hermes_plugin', {str(plugin_dir / '__init__.py')!r},\n"
+        "spec = importlib.util.spec_from_file_location('iaso_hermes_plugin', "
+        f"{str(plugin_dir / '__init__.py')!r},\n"
         f"    submodule_search_locations=[{str(plugin_dir)!r}])\n"
         "module = importlib.util.module_from_spec(spec)\n"
         "sys.modules[spec.name] = module\n"
