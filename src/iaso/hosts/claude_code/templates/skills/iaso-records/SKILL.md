@@ -48,7 +48,7 @@ exists, and you never decide on your own that the owner approved.
    question, stop asking, tell the owner in one plain line that the work waits for their
    answer, and do not rerun `ask` in a loop.
 4. Any other question to the owner also goes through the question tool, with options and
-   their consequences.
+   their consequences. For the Codex proof question, see references/capture-doc.md.
    A reply that asks back or asks to change the question and picks nothing is no answer:
    answer it or make the change, then ask the same question again (a hook line says so). Name
    the thing by title, never id; show only the differing words of two versions, marked, side

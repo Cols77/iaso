@@ -48,6 +48,10 @@ a trusted hash per hook, so the owner trusts iaso's hooks once in Codex before t
 | guided proof answer (DEC-257, SR-472) | `PostToolUse` on synchronous `request_user_input` (verified on Codex 0.173.0) | yes, where the tool is offered | An async reply delivered as a prompt leaves the proof open. |
 | owner-only commands | owner-terminal guard; marker `IASO_AGENT_SESSION=codex` through `shell_environment_policy.set` in `.codex/config.toml` | yes, unless a foreign `shell_environment_policy` table exists (kept; status says the marker is missing) | `iaso hosts status codex` names the missing marker |
 
+The Claude status band uses Claude Code's module API (`atom`, `read`, `update`, and
+`Register`). Codex uses text and commands for IASO status. A Codex status band
+requires a supported UI extension surface and live proof before IASO claims parity.
+
 ## Hermes (Hermes Agent 0.21.0) — `iaso hosts install hermes` (SR-056)
 
 Hermes plugins are directories with `plugin.yaml` and an `__init__.py` exposing

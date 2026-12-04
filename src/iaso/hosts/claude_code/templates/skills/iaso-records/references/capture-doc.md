@@ -46,6 +46,12 @@ sha256 of the owner's message: `message_digest` in `{iaso} clarify --wait --json
 - An escalated request sets `"mode": "escalated"` in `intent`; then show
   `{iaso} spec show INT-###`.
 
+## Asking about proof in Codex
+
+Pass the JSON from `{iaso} proof SR-### --ask --host codex` to synchronous
+`request_user_input`. If Codex offers only the async question tool, leave the
+proof open and continue work that can proceed.
+
 ## `{iaso} clarify "<the request>" --questions q.json`
 
 The questions you drafted, ranked by whether their answer changes what gets built; those the

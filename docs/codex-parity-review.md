@@ -52,15 +52,17 @@ question emitted by `iaso proof SR-### --ask --host codex` and check the proof a
 answer. An automated client can check the wire and outcome in a fixture. A claim about
 an owner's live experience needs the owner to answer through the client under review.
 
-With Codex CLI 0.173.0 installed, run the acceptance check with
+The acceptance check passed with Codex CLI 0.173.0 and 0.174.0. Run it with
 `IASO_CODEX_LIVE_TEST=1 python -m pytest tests/hosts/test_codex_app_server.py`.
 It uses a local scripted model and a disposable Codex profile.
 
 Codex documents the covered tool paths and their limits in its [hook reference](https://learn.chatgpt.com/docs/hooks#tool-coverage).
-In 0.173.0, the [async tool](https://github.com/openai/codex/blob/rust-v0.173.0/codex-rs/core/src/tools/handlers/request_user_input_async.rs)
-acknowledges that it displayed a question. The [TUI reply path](https://github.com/openai/codex/blob/rust-v0.173.0/codex-rs/tui/src/async_question_reply.rs)
+In 0.174.0, the [async tool](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/core/src/tools/handlers/request_user_input_async.rs)
+acknowledges that it displayed a question. The [TUI reply path](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/tui/src/async_question_reply.rs)
 handles the later reply as text. Supporting that path for proof requires a host event
 that identifies an actual answer and ties it to the question, tool call and thread.
+The [Codex hook capture issue](https://github.com/openai/codex/issues/54444) tracks
+the host event question.
 
 ## Current host capabilities and mods
 
