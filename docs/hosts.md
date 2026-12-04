@@ -46,13 +46,13 @@ a trusted hash per hook, so the owner trusts iaso's hooks once in Codex before t
 | stop (owner summary) | `notify` in `.codex/config.toml`: `iaso hook stop --host codex --format text --notify`, Codex appends the turn's JSON; it refreshes the status, never blocks and never rewrites the stated set (`notify` output is not shown to the owner) | yes, unless the project or user configuration already sets `notify` (kept) | `iaso status` |
 | guard | owner-terminal guard (always); marker `IASO_AGENT_SESSION=codex` through `shell_environment_policy.set` in `.codex/config.toml` | yes, unless a foreign `shell_environment_policy` table exists (kept; status says the marker is missing) | `iaso hosts status codex` names the missing marker |
 
-## Hermes (Hermes Agent 0.21.0) — `iaso hosts install hermes` (SR-056)
+## Hermes (Hermes Agent 0.23.6) — `iaso hosts install hermes` (SR-056)
 
 Hermes plugins are directories with `plugin.yaml` and an `__init__.py` exposing
 `register(ctx)` (hermes_cli/plugins.py). Project plugins load from `.hermes/plugins/<name>/`
 only with `HERMES_ENABLE_PROJECT_PLUGINS=1`. Hooks: `on_session_start` (return ignored),
 `pre_llm_call` (returns `{"context": ...}`, appended to the turn's user message),
-`post_tool_call`, `pre_verify` (accepts `{"decision": "block", "reason": ...}` to keep the
+`pre_tool_call` (returns `{"action": "block", "message": ...}` to refuse a tool call), `post_tool_call`, `subagent_stop` (`parent_session_id`, `child_session_id`), `on_session_end`, `pre_verify` (accepts `{"decision": "block", "reason": ...}` to keep the
 agent going, fires when the turn edited code), `transform_llm_output` (a returned string
 replaces the reply), `post_llm_call` (`assistant_response`); commands with
 `ctx.register_command`, messages with `ctx.inject_message`. Hermes runs its own
@@ -62,11 +62,15 @@ interpreter, so the plugin calls the iaso CLI (`--format json`) rather than impo
 |---|---|---|---|
 | session-start | `on_session_start` only records a pending session; after ancestry filtering, the brief rides on the first `pre_llm_call` | yes | selected root-local context block |
 | prompt | `pre_llm_call` (`user_message`): `iaso hook prompt --host hermes --format json`, `agent_context` returned as context (logged `via: hook`) | yes | `iaso turn start` |
-| edit | `post_tool_call` for `write_file` and `patch`: `iaso hook post-edit` in the background | yes | stop's `git status` |
+| edit | `post_tool_call` for `write_file` and `patch`: `iaso hook post-edit` and `iaso hook edit-check` in the background | yes | stop's `git status` |
+| write guard | `pre_tool_call` for `write_file`, `patch`, `terminal` and `delegate_task`: `iaso hook pre-tool --host hermes`, with the Claude names the guard expects (`Write`, `Edit`, `Bash`, `Agent`); a refusal returns `{"action": "block", "message": ...}` before the tool runs, so a write waits while a question waits | yes | owner-terminal guard |
+| owner's answer | `post_tool_call` for `clarify`: its questions and `user_response` become an AskUserQuestion payload for `iaso hook question-answer`, logged as the owner's (`via: question-tool`); a cancelled or unanswered question records nothing | yes | `iaso confirm` |
+| subagent stop | `subagent_stop` (carries the parent's session id): `iaso hook subagent-stop` | yes | n/a |
+| session end | `on_session_end` (fires after each turn and at shutdown): `iaso hook session-end` | yes | n/a |
 | stop | `pre_verify` (edited turns): the stop event, `block` returned once (`attempt == 0`); `transform_llm_output` (other turns): the stop event, never a block | yes | `iaso turn end` |
 | stop (owner summary) | `transform_llm_output` appends `owner_lines` to the reply the owner reads; `post_llm_call` checks the reply carries them, else (interrupted turn, empty reply, another plugin's transform won, an older Hermes) reruns the stop event `--unseen`, so no stated record stays marked shown | yes | `iaso status` |
 | child agents | sessions with `parent_session_id` are skipped (including startup deferred until after filtering); this does not certify provenance for parentless synthetic or scheduled turns | yes | n/a |
-| owner commands | `/iaso <words>` (`ctx.register_command`): the words are passed to the agent with `ctx.inject_message` | yes | CLI |
+| owner commands | `/iaso status` (`ctx.register_command`) prints the status card as text; other words are passed to the agent with `ctx.inject_message` | yes | CLI |
 | guard | owner-terminal guard (always); `register(ctx)` sets `IASO_AGENT_SESSION=hermes` in Hermes' environment, which its local terminal tool inherits (not remote terminal backends) | yes | `iaso hosts status hermes` labels the CLI fallback and marker status as runtime-unverified |
 
 Release A support boundary

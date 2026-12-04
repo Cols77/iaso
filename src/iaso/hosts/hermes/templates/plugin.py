@@ -170,14 +170,108 @@ def pre_llm_call(**kwargs: Any) -> dict[str, str] | None:
     return {"context": "\n".join(lines)} if lines else None
 
 
+def _claude_call(tool: str, args: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
+    """Hermes tool name and arguments as the Claude tool call iaso's guard expects, or None
+    for a tool that guard has no word about."""
+    path = args.get("path") or args.get("file_path")
+    if tool == "write_file":
+        return "Write", {"file_path": path, "content": args.get("content", "")}
+    if tool == "patch":
+        return "Edit", {"file_path": path, "old_string": args.get("old_string", ""),
+                        "new_string": args.get("new_string", ""),
+                        **({"patch": args["patch"]} if "patch" in args else {})}
+    if tool == "terminal":
+        return "Bash", {"command": str(args.get("command") or "")}
+    if tool == "delegate_task":
+        goal = str(args.get("goal") or "")
+        extra = [str(t.get("goal") or "") for t in args.get("tasks") or [] if isinstance(t, dict)]
+        text = "\n".join([goal, str(args.get("context") or ""), *extra]).strip()
+        return "Agent", {"prompt": text, "description": goal}
+    return None
+
+
+def pre_tool_call(**kwargs: Any) -> dict[str, str] | None:
+    """The write guard: iaso's pre-tool answer before a write, a shell command or a delegation.
+    Every agent is checked (a child's write is refused like the owner's); iaso failing allows."""
+    tool, args = str(kwargs.get("tool_name") or ""), kwargs.get("args")
+    call = _claude_call(tool, args if isinstance(args, dict) else {})
+    if call is None:
+        return None
+    name, tool_input = call
+    out = _run("pre-tool", {"session_id": _session(kwargs), "tool_name": name,
+                            "tool_input": tool_input, "tool_use_id": kwargs.get("tool_call_id")})
+    shown = out.get("hookSpecificOutput")
+    shown = shown if isinstance(shown, dict) else {}
+    reason = out.get("block") or (shown.get("permissionDecisionReason")
+                                  if shown.get("permissionDecision") == "deny" else None)
+    return {"action": "block", "message": str(reason)} if reason else None
+
+
+def _answers(args: dict[str, Any], result: Any) -> tuple[list[dict[str, Any]], dict[str, str]]:
+    """The clarify call as an AskUserQuestion: its questions with options, and the answers
+    the owner gave (a cancelled, skipped or unanswered question has none)."""
+    if isinstance(result, str):
+        try:
+            result = json.loads(result)
+        except ValueError:
+            return [], {}
+    responses = result.get("responses") if isinstance(result, dict) else None
+    asked = [q for q in args.get("questions") or [] if isinstance(q, dict)]
+    questions: list[dict[str, Any]] = []
+    answers: dict[str, str] = {}
+    for index, response in enumerate(responses if isinstance(responses, list) else []):
+        if not isinstance(response, dict):
+            continue
+        own = asked[index] if index < len(asked) else {}
+        text = str(response.get("question") or own.get("question") or "")
+        offered = response.get("choices_offered") or own.get("choices") or []
+        questions.append({"question": text, "options": [
+            {"label": str(c), "description": ""} for c in offered]})
+        given = response.get("user_response")
+        if isinstance(given, list):
+            given = ", ".join(str(g) for g in given)
+        if response.get("status") == "answered" and isinstance(given, str) and given and text:
+            answers[text] = given
+    return questions, answers
+
+
 def post_tool_call(**kwargs: Any) -> None:
-    if kwargs.get("tool_name") not in EDIT_TOOLS:
-        return
+    tool = kwargs.get("tool_name")
     args = kwargs.get("args") if isinstance(kwargs.get("args"), dict) else {}
+    if tool == "clarify":  # the owner's own answer, whatever agent asked it
+        questions, answers = _answers(args, kwargs.get("result"))
+        if answers:
+            _run("question-answer", {"session_id": _session(kwargs),
+                                     "tool_name": "AskUserQuestion",
+                                     "tool_input": {"questions": questions},
+                                     "tool_response": {"questions": questions,
+                                                       "answers": answers}},
+                 background=True)
+        return
+    if tool not in EDIT_TOOLS:
+        return
     path = args.get("path") or args.get("file_path")
     session = _owner_session(kwargs)
     if isinstance(path, str) and session is not None:
         _run("post-edit", {"session_id": session, "path": path}, background=True)
+        _run("edit-check", {"session_id": session, "tool_name": "Write" if tool == "write_file"
+                            else "Edit", "tool_input": {"file_path": path}}, background=True)
+
+
+def subagent_stop(**kwargs: Any) -> None:
+    """A delegated child finished: the parent's session is the one iaso knows."""
+    parent = kwargs.get("parent_session_id")
+    if parent:
+        _run("subagent-stop", {"session_id": str(parent),
+                               "agent_id": str(kwargs.get("child_session_id") or ""),
+                               "stop_hook_active": True}, background=True)
+
+
+def on_session_end(**kwargs: Any) -> None:
+    session = _owner_session(kwargs)
+    if session is not None:
+        _run("session-end", {"session_id": session, "reason": str(
+            kwargs.get("turn_exit_reason") or "")}, background=True)
 
 
 def pre_verify(**kwargs: Any) -> dict[str, str] | None:
@@ -218,7 +312,9 @@ def post_llm_call(**kwargs: Any) -> None:
 
 HOOKS = (("on_session_start", on_session_start), ("pre_llm_call", pre_llm_call),
          ("post_tool_call", post_tool_call), ("pre_verify", pre_verify),
-         ("transform_llm_output", transform_llm_output), ("post_llm_call", post_llm_call))
+         ("transform_llm_output", transform_llm_output), ("post_llm_call", post_llm_call),
+         ("pre_tool_call", pre_tool_call), ("subagent_stop", subagent_stop),
+         ("on_session_end", on_session_end))
 
 
 def register(ctx: Any) -> None:
@@ -252,6 +348,15 @@ def register(ctx: Any) -> None:
         # exactly the owner's words: the message is logged as the owner's prompt, so iaso
         # adds nothing to it (no word of iaso's could then be relayed as the owner's ok)
         words = (raw_args or "").strip() or "status"
+        if words == "status" and PROJECT_ROOT is not None:  # the card, shown as text
+            try:
+                card = subprocess.run([*IASO, "status"], capture_output=True, text=True,
+                                      encoding="utf-8", errors="replace", timeout=30,
+                                      cwd=str(PROJECT_ROOT)).stdout.strip()
+            except (OSError, subprocess.SubprocessError):
+                card = ""
+            if card:
+                return card
         message = f"/iaso {words}"
         inject = getattr(ctx, "inject_message", None)
         if callable(inject):

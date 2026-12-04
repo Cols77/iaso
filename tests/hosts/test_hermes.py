@@ -233,7 +233,7 @@ def test_hook_contract_probe_consumes_source_fixture() -> None:
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
     assert data["boundary_cases"] == 4
-    assert data["events"] == 6
+    assert data["events"] == 9
     assert data["explicit_parent_child_excluded"]
     assert data["parentless_cron_dispatched"]
     assert data["parentless_cron_authenticated"] is False
