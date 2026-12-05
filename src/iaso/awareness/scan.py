@@ -43,8 +43,10 @@ from iaso.awareness.publish import (
     contains,
     default_branch,
     landed,
+    merged_tips,
     moved_since,
     read_changing,
+    remember,
     still_differs,
     tip,
 )
@@ -237,7 +239,8 @@ def refresh_branches(core: Any, *, deadline: Any = None, skip: Iterable[str] = (
     """Rescan the local branches whose tip moved (session start only), within
     ``awareness.branch_max`` and ``awareness.branch_scan_ms``; the rest keep their cached
     result for a later session start. ``full`` (``iaso status``, asked for by hand): every
-    moved branch, with no cap. Returns the cache."""
+    moved branch, with no cap, and no ``git diff`` for one the default branch holds. Returns
+    the cache."""
     root = Path(core.root)
     common = gitfiles.common_dir(root)
     cache = read_branch_cache(root)
@@ -256,13 +259,14 @@ def refresh_branches(core: Any, *, deadline: Any = None, skip: Iterable[str] = (
     if not cache["branches"]:  # cold: the cache fills over the next session starts
         cap_s = min(cap_s, COLD_SCAN_S)
     scanned = 0
+    held = (merged_tips(root, tip(root, default)) if full and moved else None) or set()
     for branch in moved:
         if not full and scanned >= int(config.branch_max):
             break
         if (not full and time.monotonic() - start >= cap_s) or _expired(deadline):
             skipped(root, "branch scan")
             break
-        paths = _diff(root, default, tips[branch])
+        paths = [] if tips[branch] in held else _diff(root, default, tips[branch])
         scanned += 1
         if paths is None:
             continue
@@ -283,15 +287,13 @@ def _record_of_file(path: str) -> str | None:
 
 
 def _from_branches(core: Any, cache: Mapping[str, Any], mine: set[str],
-                   skip: set[str], default_tip: str | None = None, *,
-                   allow_git: bool = False) -> list[Overlap]:
+                   skip: set[str], held: set[str] | None = None) -> list[Overlap]:
     index = core.index()
     out: list[Overlap] = []
     for branch, entry in sorted((cache.get("branches") or {}).items()):
         if branch in skip or not isinstance(entry, Mapping):
             continue
-        if allow_git and contains(Path(core.root), str(entry.get("tip") or ""), default_tip,
-                                  allow_git=True):
+        if held and str(entry.get("tip") or "") in held:
             # report-994b4d2d: the default branch holds this branch's tip (a merge moves the
             # default tip, never the branch's, so the cached list outlives it): not in flight
             continue
@@ -374,6 +376,7 @@ def status_scan(core: Any) -> dict[str, Any]:
     max_age_s = float(config.max_age_days) * 86400.0
     seen = {(o.record, o.branch) for o in found}
     with_worktree: set[str] = set()
+    held = merged_tips(root, tip(root, default)) or set()
     for wt in gitfiles.worktrees(root):
         if wt.branch:
             with_worktree.add(wt.branch)
@@ -383,6 +386,8 @@ def status_scan(core: Any) -> dict[str, Any]:
             continue    # its own list is read by ``overlaps``
         branch = wt.branch or (f"detached {wt.head[:7]}" if wt.head else wt.path.name)
         where = wt.path.as_posix()
+        if wt.head in held:
+            continue    # merged: nothing it committed is missing from the default branch
         paths = _diff(root, default, wt.head) if wt.head else None
         if paths is None:
             out["unread"].append({"branch": branch, "worktree": where})
@@ -422,9 +427,9 @@ def overlaps(core: Any, mine: Iterable[str], *, deadline: Any = None,
              scan_branches: bool = False, full: bool = False,
              allow_git: bool = False) -> tuple[Overlap, ...]:
     """Every other place changing a record of ``mine`` (see the module docstring). With
-    ``allow_git`` (``iaso status``, never a hook) git is asked whether the default
-    branch holds a branch's tip, one cached call per pair of commits: a branch merged since
-    the last session start is not in flight."""
+    ``allow_git`` (``iaso status``, never a hook) git is asked which branch tips the
+    default branch holds, one call for all of them: a branch merged since the last session
+    start is not in flight."""
     config = _config(core)
     mine_set = {str(i) for i in mine}
     if not config.enabled or not mine_set:
@@ -438,7 +443,13 @@ def overlaps(core: Any, mine: Iterable[str], *, deadline: Any = None,
     now = time.time()
     max_age_s = float(config.max_age_days) * 86400.0
     default_tip = tip(root, default_branch(core))
-    for wt in gitfiles.worktrees(root):
+    trees = list(gitfiles.worktrees(root))
+    held = merged_tips(root, default_tip) if allow_git else None
+    if held is not None and default_tip:
+        # answered here for every worktree on a branch, so ``contains`` asks git for none
+        remember(root, {wt.head: wt.head in held for wt in trees if wt.branch and wt.head},
+                 default_tip)
+    for wt in trees:
         if wt.branch:
             with_worktree.add(wt.branch)
         if gitfiles.same_path(wt.path, root):
@@ -453,7 +464,7 @@ def overlaps(core: Any, mine: Iterable[str], *, deadline: Any = None,
         cache = (refresh_branches(core, deadline=deadline, skip=skip, full=full)
                  if scan_branches else read_branch_cache(root))
         out.extend(_from_branches(core, cache, mine_set, skip | {default_branch(core)},
-                                  default_tip, allow_git=allow_git))
+                                  held))
     if not _expired(deadline):
         try:
             from iaso.awareness import inflight

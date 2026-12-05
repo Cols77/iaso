@@ -16,6 +16,7 @@ blocks, never asks the owner, never stops an edit.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -229,12 +230,20 @@ def card_text(snapshot: Mapping[str, Any], *, ascii: bool = False) -> list[str]:
 
 
 STATUS_PATHS = 4    # changed files named per branch in ``iaso status``, then "+N more"
+STATUS_ROWS = 30    # overlap rows ``iaso status`` prints (``TOLD_BRANCHES`` per record)
+STATUS_BRANCHES = 10  # branches it prints with unlinked files, unread, or intent in flight
+
+
+def _bounded(lines: list[str], cap: int, what: str) -> list[str]:
+    if len(lines) <= cap:
+        return lines
+    return [*lines[:cap], text.STATUS_MORE.format(n=len(lines) - cap, what=what)]
 
 
 def status_section(core: Any) -> list[str]:
     """``iaso status``: what every other worktree and branch is changing (the records this
     worktree also changes first), with worktree paths, and other branches' intent in
-    flight."""
+    flight. Bounded: what is left out is counted, and ``--json`` lists every row."""
     from iaso.awareness.scan import status_scan
 
     mine = changing_ids(core)
@@ -242,7 +251,7 @@ def status_section(core: Any) -> list[str]:
     # holds nothing; work linked to no record, and what could not be read, are named
     scan = status_scan(core)
     found = scan["overlaps"]
-    extra = [text.STATUS_UNLINKED.format(
+    unlinked = [text.STATUS_UNLINKED.format(
                  branch=item["branch"], n=len(item["paths"]),
                  where=(text.OVERLAP_WORKTREE.format(worktree=item["worktree"])
                         if item["worktree"] else ""),
@@ -250,47 +259,70 @@ def status_section(core: Any) -> list[str]:
                  + (f", +{len(item['paths']) - STATUS_PATHS} more"
                     if len(item["paths"]) > STATUS_PATHS else ""))
              for item in scan["unlinked"]]
-    extra += [text.STATUS_UNREAD.format(
+    unread = [text.STATUS_UNREAD.format(
                   branch=item["branch"],
                   where=(text.OVERLAP_WORKTREE.format(worktree=item["worktree"])
                          if item["worktree"] else ""))
               for item in scan["unread"]]
+    extra = [*_bounded(unlinked, STATUS_BRANCHES, "branches with files linked to no record"),
+             *_bounded(unread, STATUS_BRANCHES, "branches not read")]
     if not found and not extra:
         lines = [text.STATUS_NO_OVERLAPS]
     else:
         ordered = sorted(found, key=lambda o: (o.record not in mine, o.record, o.branch))
-        lines = [text.STATUS_OVERLAPS_HEADER,
-                 *("  " + overlap_line(item, worktree=True) for item in ordered), *extra]
+        shown: list[str] = []
+        per: Counter[str] = Counter()   # one much-branched record must not hide the rest
+        for item in ordered:
+            if len(shown) < STATUS_ROWS and per[item.record] < TOLD_BRANCHES:
+                per[item.record] += 1
+                shown.append("  " + overlap_line(item, worktree=True))
+        if len(shown) < len(ordered):
+            shown.append(text.STATUS_MORE.format(
+                n=len(ordered) - len(shown),
+                what=f"overlaps ({len({o.record for o in ordered})} records changed elsewhere "
+                     "in all)"))
+        lines = [text.STATUS_OVERLAPS_HEADER, *shown, *extra]
     try:
         lines += [line for _subject, _state, line in superseded_lines(core)]
     except Exception:  # noqa: BLE001 - advisory
         pass
-    _me, claims = inflight.others(core, allow_git=True)
-    # the default branch's landed changes are named above, one line per record
-    claims = [c for c in claims if not c.get("since_fork")]
+    claims = _claims(core)
     if claims:
         lines.append(text.INFLIGHT_HEADER)
+        told: list[str] = []
         for claim in claims:
             records = sorted((claim.get("records") or {}).items())
             names = ", ".join(f'{i} "{e.get("title", "")}"' for i, e in records[:4]
                               if isinstance(e, Mapping))
             if len(records) > 4:
                 names += f", +{len(records) - 4} more"
-            lines.append(text.INFLIGHT_LINE.format(branch=claim.get("branch"),
-                                                   summary=_clip(str(claim.get("summary")
-                                                                     or ""), 80),
-                                                   records=names))
+            told.append(text.INFLIGHT_LINE.format(branch=claim.get("branch"),
+                                                  summary=_clip(str(claim.get("summary")
+                                                                    or ""), 80),
+                                                  records=names))
+        lines += _bounded(told, STATUS_BRANCHES, "claims")
     return lines
 
 
+def _claims(core: Any) -> list[dict[str, Any]]:
+    """Other branches' intent in flight, as ``iaso status`` tells it."""
+    _me, claims = inflight.others(core, allow_git=True)
+    # the default branch's landed changes are named above, one line per record
+    return [c for c in claims if not c.get("since_fork")]
+
+
 def status_data(core: Any) -> dict[str, Any]:
-    """``iaso status --json``'s overlap rows."""
+    """``iaso status --json``'s overlap rows, every one, and the claims in flight."""
     from iaso.awareness.scan import status_scan
 
     scan = status_scan(core)   # the same reading as the text (report-6b5d0287)
-    return {"overlaps": [dict(record=o.record, title=o.title, branch=o.branch,
-                              worktree=o.worktree, how=o.how) for o in scan["overlaps"]],
-            "unlinked": list(scan["unlinked"]), "unread": list(scan["unread"])}
+    out = {"overlaps": [dict(record=o.record, title=o.title, branch=o.branch,
+                             worktree=o.worktree, how=o.how) for o in scan["overlaps"]],
+           "unlinked": list(scan["unlinked"]), "unread": list(scan["unread"])}
+    claims = _claims(core)
+    if claims:
+        out["inflight"] = claims
+    return out
 
 
 __all__: Sequence[str] = ("brief_entries", "brief_lines", "card_text", "changing_ids",

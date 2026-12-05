@@ -5,6 +5,7 @@ tests) used to be invisible."""
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ from awareness.gitrepo import commit_all, requirement, run_git
 from awareness.scenario import setup
 from iaso.api import open_core
 from iaso.awareness.lines import status_data, status_section
+from iaso.contracts import Overlap
 from iaso.present import owner_text
 
 
@@ -72,3 +74,49 @@ def test_a_branch_that_could_not_be_read_is_named_not_skipped(
     lines = status_section(open_core(main))
     assert owner_text.STATUS_NO_OVERLAPS not in lines
     assert any("feat-x" in line and "not read" in line for line in lines), lines
+
+
+def test_a_long_status_is_bounded_and_json_keeps_every_row(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A repository with hundreds of branches printed 1.4 MB: rows are capped per record and
+    in all, what is left out is counted, and ``--json`` still lists everything."""
+    main, _other = setup(tmp_path)
+    found = tuple(Overlap(record=f"SR-{r:03d}", title="t", branch=f"b{b:03d}", how="edited")
+                  for r in range(50) for b in range(20))
+    loose = [{"branch": f"u{n}", "worktree": "", "paths": ["x.py"]} for n in range(300)]
+    monkeypatch.setattr("iaso.awareness.scan.status_scan", lambda core: {
+        "overlaps": found, "unlinked": loose, "unread": [{"branch": f"r{n}", "worktree": ""}
+                                                         for n in range(300)]})
+    lines = status_section(open_core(main))
+    assert len(lines) < 60
+    assert sum("SR-000" in line for line in lines) == 3   # one record does not fill the list
+    assert any("+970 more overlaps (50 records" in line for line in lines), lines
+    assert sum("+290 more branches" in line and "--json" in line for line in lines) == 2
+    data = status_data(open_core(main))
+    assert (len(data["overlaps"]), len(data["unlinked"]), len(data["unread"])) == (1000, 300, 300)
+
+
+def test_the_merged_check_is_not_one_git_process_per_branch(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    main, other = setup(tmp_path)
+    _cli_tests(other)
+    commit_all(other, "cli tests")
+    for n in range(8):
+        run_git(main, "checkout", "-q", "-b", f"old-{n}", "main")
+        requirement(main, f"SR-10{n}", f"thing {n}")
+        commit_all(main, f"old-{n}")
+        run_git(main, "checkout", "-q", "main")
+        run_git(main, "merge", "-q", "--no-ff", "--no-verify", "--no-edit", f"old-{n}")
+    ran: list[str] = []
+    real = subprocess.run
+
+    def run(args, *a, **k):
+        if args[0] == "git":
+            ran.append(args[1])
+        return real(args, *a, **k)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    lines = status_section(open_core(main))
+    assert not any("old-" in line for line in lines), lines
+    assert "merge-base" not in ran, ran
+    assert ran.count("diff") == 1, ran      # feat-x alone: a merged branch needs none

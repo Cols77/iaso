@@ -267,6 +267,7 @@ STATUS_NO_OVERLAPS = "also being changed elsewhere: nothing"
 STATUS_UNLINKED = ("  branch {branch}{where}: {n} changed file(s) linked to no record, not "
                    "on the default branch ({names})")
 STATUS_UNREAD = "  branch {branch}{where}: not read (its changes could not be listed)"
+STATUS_MORE = "  +{n} more {what} not shown (/iaso status --json lists them)"
 
 # -- intent in flight (ruling R17, SR-080, SR-081): the early intent-conflict card
 EARLY_CARD_HEAD = "▸ Conflict on \"{title}\"   (awaits the owner's choice, before any work)"

@@ -542,7 +542,10 @@ def cmd_status(command: str, argv: list[str]) -> int:
         try:
             from iaso.awareness.lines import status_data as elsewhere
 
-            data["elsewhere"] = elsewhere(_core(args))["overlaps"]
+            rows = elsewhere(_core(args))
+            data.update(elsewhere=rows["overlaps"], elsewhere_unlinked=rows["unlinked"],
+                        elsewhere_unread=rows["unread"],
+                        elsewhere_inflight=rows.get("inflight", []))
         except Exception:  # noqa: BLE001 - awareness is advisory
             pass
         emit(data, True)
