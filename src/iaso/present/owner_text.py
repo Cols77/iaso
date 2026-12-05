@@ -197,10 +197,16 @@ FF_HOLD_REMOVED = "iaso: merges into {branch} may fast-forward again"
 # -- the plugin (SP7 4, SR-082 to SR-084)
 INIT_DONE = ("iaso now follows this repository. It will show what you asked for, keep the work "
              "tied to it and check merges and pushes.")
-INIT_RESTART = ("iaso: restart the session once so the new hooks take effect; /iaso intent "
+INIT_RESTART = ("iaso: restart the session once so the new hooks take effect; /iaso:iaso intent "
                 "works after that")
-INIT_JEV_UNSET = ("iaso: the judge (JEV) is not configured yet; say \"set up JEV\" to choose the "
-                  "backend and where its key lives")
+INIT_JEV_UNSET = ("iaso: the judge is off. The judge (JEV) is the outside model that reads what "
+                  "iaso writes down from your requests and confirms it or asks you; it needs "
+                  "an API key, and none is set. Until then your requests are not checked and "
+                  "what iaso writes down waits. Say \"set up the judge\" to turn it on")
+# clarify --wait, when the check of a request failed and no judge is set up: for the agent
+COULDNT_NO_JUDGE = ("The judge is also not set up in this project (no API key). Tell the owner "
+                    "once, in plain words, that their requests are not checked by the judge "
+                    "until they say \"set up the judge\".")
 COMMIT_MSG_INSTALLED =("iaso: each commit is checked for the requirement it says it serves")
 FOREIGN_COMMIT_MSG_HOOK = ("iaso: your own commit-msg hook was kept; say \"call iaso from my "
                            "commit-msg hook\" to add the check of the requirement each commit "
