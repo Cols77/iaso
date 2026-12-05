@@ -172,9 +172,13 @@ def cmd_init(command: str, argv: list[str]) -> int:
         from iaso.config import load_config
 
         try:
-            backend = str(load_config(root).judgment.backend).strip().lower()
+            config = load_config(root)
+            backend = str(config.judgment.backend).strip().lower()
+            guarded = bool(config.merge.guard_main)
         except Exception:  # an unreadable config is reported by the commands that need it
-            backend = ""
+            backend, guarded = "", False
+        if guarded:     # report-bc8932e2: the guard and the worktree flow are explained up front
+            summary.append(owner_text.INIT_GUARD)
         if backend != "jev":
             summary.append(owner_text.INIT_JEV_UNSET)
         emit(summary, False)
