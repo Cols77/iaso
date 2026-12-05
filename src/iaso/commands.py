@@ -453,10 +453,15 @@ def _failing_text(record_id: str, item: dict) -> str:
     return failing_line(record_id, item)
 
 
+NO_RECORDS = ("no records in this checkout: nothing was checked, so nothing here says the work "
+              "is aligned")
+
+
 def status_data(core) -> dict:
     from iaso.contracts import KIND_PREFIX
     from iaso.present.cards import awaiting_lines, judge_lines
     from iaso.query import retired_ids
+    from iaso.store import unreadable
 
     index = core.index()
     retired = retired_ids(index)   # SR-233: a retired record counts nowhere
@@ -483,6 +488,7 @@ def status_data(core) -> dict:
                          "covered": sum(s.covered for s in requirements),
                          "failing": len(failing)},
         "failing": failing,
+        "unreadable": unreadable(core),
         "confirmation": confirmation,
         "links": links,
         "stale": [s.link.id for st in statuses.values() for s in st.links if s.state == "stale"],
@@ -554,6 +560,11 @@ def cmd_status(command: str, argv: list[str]) -> int:
         f"{links['dangling']}, unpinned {links['unpinned']}",
         *data["awaits_you"],
     ]
+    # report-64e2cb0f: counts of nothing, or counts that leave a file out, are said as that
+    lines += [f"unreadable record file, counted nowhere above: {problem}"
+              for problem in data["unreadable"]]
+    if not any(data["records"].values()) and not data["unreadable"]:
+        lines.append(NO_RECORDS)
     if data["judge_approved"]:
         lines += ["judge-approved:", *data["judge_approved"]]
     for record_id, ends in data["changed_tests"].items():
@@ -659,8 +670,15 @@ def drift_data(core) -> dict:
                 fidelity.append({"requirement": record_id, "state": state})
     fidelity_signals = fidelity if isinstance(fidelity, list) else []
     failing = acceptance_failures(core)
-    clean = not (stale or dangling or unconfirmed or uncovered or fidelity_signals or failing)
+    from iaso.store import unreadable as unreadable_files
+
+    # report-64e2cb0f: a record file the index cannot read is drift (what it says is checked
+    # nowhere); ``records`` lets a reader tell "no drift" from "no record to check"
+    unreadable = unreadable_files(core)
+    clean = not (stale or dangling or unconfirmed or uncovered or fidelity_signals or failing
+                 or unreadable)
     return {"clean": clean, "stale": stale, "dangling": dangling, "failing": failing,
+            "unreadable": unreadable, "records": len(index),
             "unconfirmed_edits": unconfirmed, "changed_tests": changed_tests,
             "uncovered_examples": uncovered,
             "fidelity": fidelity, "never_judged": never_judged, "hints": drift_hint_lines(core)}
@@ -710,10 +728,9 @@ def cmd_drift(command: str, argv: list[str]) -> int:
         for item in data["fidelity"]:
             lines.append(f"{item['requirement']} fidelity {item['state']} "
                          f"(iaso fidelity {item['requirement']})")
+    lines += [f"unreadable record file: {problem}" for problem in data["unreadable"]]
     if not lines:
-        # report-6b5d0287: with no record there was nothing to check, which is not "none"
-        lines.append("drift: none" if _core(args).index()
-                     else "drift: nothing checked (this checkout holds no records)")
+        lines.append("drift: none" if data["records"] else f"drift: {NO_RECORDS}")
     lines.extend(data.get("hints") or [])
     if data["never_judged"]:
         lines.append(f"advisory: fidelity never judged for {len(data['never_judged'])} "

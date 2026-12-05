@@ -29,4 +29,4 @@ def test_drift_over_no_records_is_not_none(repo: Path,
     cli.main(["drift", "--root", str(repo)])
     out = capsys.readouterr().out
     assert "drift: none" not in out
-    assert "drift: nothing checked" in out
+    assert "nothing was checked" in out

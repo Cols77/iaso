@@ -78,6 +78,7 @@ def build_snapshot(core: CoreAPI, *, verify: VerifyAPI | None = None,
     tests, failing, regressions = (tests_summary if tests_summary is not None
                                    else tests_state(evidence))
     from iaso.present.cards import judge_label
+    from iaso.store import unreadable
 
     confirmed_by: dict[str, int] = {}
     for status in requirements:
@@ -107,6 +108,8 @@ def build_snapshot(core: CoreAPI, *, verify: VerifyAPI | None = None,
         auto_approve=auto_approve if auto_approve is not None else auto_approve_state(core),
         conflicts=open_conflict_count(core),
         awaiting=awaiting_count(core),
+        records=len(index),
+        unreadable=len(unreadable(core)),
         **overlap_fields(core, awareness),
     )
     from iaso.present.render import card_state
