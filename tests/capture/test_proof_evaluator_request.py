@@ -152,3 +152,25 @@ def test_iaso_proof_evaluator_takes_the_pick_of_its_own_codex_thread_only(
     assert (got == 0) is (code == 0)
     assert ("did not pick the evaluator" in "".join(capsys.readouterr())) is (code != 0)
     assert proof.evaluator_picked(open_core(repo).index()["SR-001"]) is (code == 0)
+
+
+@pytest.mark.parametrize("label", [
+    proof.EVALUATOR_OPTION, proof.EVALUATOR_OPTION + " (Recommended)",
+    proof.EVALUATOR_OPTION.lower() + ".",
+])
+def test_the_evaluator_option_registers_with_a_mark_after_its_label(repo: Path,
+                                                                    label: str) -> None:
+    """report-0ac085dc: the agent marked the option "(Recommended)"; the owner's pick of it
+    still counts."""
+    digest = _loop(repo, "/iaso intent add greet.py")
+    with pytest.raises(CaptureError):
+        _pick(repo, digest)
+    open_core(repo).log_append("events", "question-answer", {
+        "session": SESSION, "via": "question-tool", "answer": label,
+        "options": [{"label": label}, {"label": "No, I check it myself"}]})
+    _pick(repo, digest)
+
+
+def test_an_option_that_only_mentions_the_evaluator_is_not_the_pick() -> None:
+    assert not proof.is_evaluator_option("No evaluator: I check it myself")
+    assert not proof.is_evaluator_option(None)

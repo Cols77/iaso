@@ -42,11 +42,16 @@ Stage A, clarify and integrate, until `{iaso} intent gate clarify` passes:
   gaps are derived from it. A question with a recommendable answer is not asked: it is an
   assumption, recorded with
   `{iaso} decide --question Q --chosen <it> --alt B --recommend <it>`.
-- Check each candidate against the confirmed records: `{iaso} show <ID>` for the examples it
-  touches, `{iaso} inflight` for the same intent on another branch, and capture's "may
+- Check each candidate against every live record, confirmed or still proposed:
+  `{iaso} brief --all` lists them, `{iaso} show <ID>` gives the examples it
+  touches, `{iaso} inflight` the same intent on another branch, and capture prints "may
   change" and "contradicts" lines. A contradiction or an extension is a question to the
-  owner, naming the requirement and its example, asked before the candidate is written;
-  never a silent choice.
+  owner, naming the earlier intent or requirement and its example, asked before the
+  candidate is written; never a silent choice. On the answer that the new one replaces it,
+  capture with `"supersedes": ["INT-###"]` in the intent (and in each requirement that
+  replaces one); on the answer that both stand, capture a decision with `"decides"` naming
+  the earlier record. The clarify gate judges the records itself and refuses while a
+  contradicted intent or requirement is neither superseded nor decided.
 - When the owner's opening request itself states how they will see it working, that is the
   proof: do not ask for it again. When its last line is exactly `Evaluator: yes`, add
   `--evaluator` without asking; when it is exactly `Evaluator: no`, add nothing and do not

@@ -237,3 +237,23 @@ def test_each_intent_stage_picks_its_study_before_its_gate(installed: Path) -> N
         stage = text[start:end]
         assert "iaso study propose" in stage and "study candidates" in stage
         assert stage.rfind("study propose") < stage.rfind(gate), gate
+
+
+def test_stage_a_states_the_question_rules_the_hooks_and_the_gate_enforce(
+        installed: Path) -> None:
+    """report-0ac085dc: a vague answer picks nothing and silences no later question (SR-223
+    EX-17), and the Recommended-reason rule is stated up front, both in iaso-records only
+    (SR-379); candidates are checked against every live record, and the clarify gate holds
+    an unsettled contradiction."""
+    texts = _texts(installed)
+    records = " ".join(texts["iaso-records"].split())
+    assert "picks nothing: ask it again" in records
+    assert "it stops no later question, in this loop or a new one" in records
+    assert 'The "(Recommended)" option says why ("because ...")' in records
+    assert "vague answer" not in texts["iaso-intent"]
+    assert "(Recommended)" not in texts["iaso-intent"]
+    text = " ".join(texts["iaso-intent"].split())
+    stage_a = text[text.find("Stage A,"):text.find("Stage B,")]
+    assert "brief --all" in stage_a and "confirmed or still proposed" in stage_a
+    assert '"supersedes": ["INT-###"]' in stage_a
+    assert "refuses while a contradicted intent or requirement" in stage_a
