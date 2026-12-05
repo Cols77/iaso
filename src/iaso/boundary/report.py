@@ -598,7 +598,9 @@ def _awaiting_lines(report: MergeReport) -> list[str]:
 
 
 NOT_SHOWN_WHY = {"no proof": "no proof planned", "not run": "proof planned, not run",
-                 "failed": "its evidence did not show it working"}
+                 "failed": "its evidence did not show it working",
+                 "waiting for the owner's check":
+                     "its guided check waits for the owner's answer (nothing failed)"}
 
 
 def _not_shown_lines(report: MergeReport) -> list[str]:
