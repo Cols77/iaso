@@ -231,11 +231,12 @@ def _diff(root: Path, default: str, tip: str) -> list[str] | None:
     return sorted(p for p in result.stdout.split("\0") if p)
 
 
-def refresh_branches(core: Any, *, deadline: Any = None, skip: Iterable[str] = ()
-                  ) -> dict[str, Any]:
+def refresh_branches(core: Any, *, deadline: Any = None, skip: Iterable[str] = (),
+                     full: bool = False) -> dict[str, Any]:
     """Rescan the local branches whose tip moved (session start only), within
     ``awareness.branch_max`` and ``awareness.branch_scan_ms``; the rest keep their cached
-    result for a later session start. Returns the cache."""
+    result for a later session start. ``full`` (``iaso status``, asked for by hand): every
+    moved branch, with no cap. Returns the cache."""
     root = Path(core.root)
     common = gitfiles.common_dir(root)
     cache = read_branch_cache(root)
@@ -255,9 +256,9 @@ def refresh_branches(core: Any, *, deadline: Any = None, skip: Iterable[str] = (
         cap_s = min(cap_s, COLD_SCAN_S)
     scanned = 0
     for branch in moved:
-        if scanned >= int(config.branch_max):
+        if not full and scanned >= int(config.branch_max):
             break
-        if time.monotonic() - start >= cap_s or _expired(deadline):
+        if (not full and time.monotonic() - start >= cap_s) or _expired(deadline):
             skipped(root, "branch scan")
             break
         paths = _diff(root, default, tips[branch])
@@ -310,8 +311,107 @@ def _from_branches(core: Any, cache: Mapping[str, Any], mine: set[str],
 # ------------------------------------------------------------------ the one entry point
 
 
+def _fresh_list(wt: gitfiles.Worktree, max_age_s: float, now: float) -> bool:
+    """The worktree has a readable ``changing.json`` young enough to count
+    (``_from_worktree`` reads exactly those)."""
+    path = state_dir(wt.path) / "cache" / CHANGING
+    try:
+        mtime = path.stat().st_mtime
+    except OSError:
+        return False
+    return now - mtime <= max_age_s and read_changing(path) is not None
+
+
+def _linked(core: Any, index: Mapping[str, Any], paths: list[str]
+            ) -> tuple[dict[str, str], list[str]]:
+    """``paths`` split: the records of this index they belong to (``{id: how}``), and the
+    paths linked to no record (iaso's own bookkeeping files left out)."""
+    found: dict[str, str] = {}
+    linked: set[str] = set()
+    for rel in paths:
+        own = _record_of_file(rel)
+        if own is not None and own in index:
+            found[own] = "edited"
+            linked.add(rel)
+    for rel, ids in core.records_for_paths(paths).items():
+        for record_id in ids:
+            if record_id not in index:
+                continue
+            linked.add(rel)
+            found.setdefault(record_id, "edited" if index[record_id].path == rel else "ends")
+    loose = [p for p in paths if p not in linked
+             and (not p.startswith(".iaso/") or _record_of_file(p) is not None)]
+    return found, loose
+
+
+def status_scan(core: Any) -> dict[str, Any]:
+    """``iaso status`` (report-6b5d0287): asked for by hand, so it reads what the hooks'
+    budget leaves out and says what it could not read, never "nothing" over work it did not
+    look at. ``overlaps``: ``overlaps`` with every moved branch rescanned, plus the records
+    changed on a worktree's branch that published no list (no session ran there, or none
+    for ``awareness.max_age_days``: its commits are compared with the default branch, one
+    ``git diff`` here, nothing run or written there). ``unlinked``: per branch, the changed
+    files linked to no record (new tests, new code). ``unread``: the branches whose changes
+    could not be listed."""
+    index = core.index()
+    found = list(overlaps(core, list(index), scan_branches=True, full=True))
+    out: dict[str, Any] = {"overlaps": tuple(found), "unlinked": [], "unread": []}
+    config = _config(core)
+    root = Path(core.root)
+    me = gitfiles.current(root)
+    if not config.enabled or me is None:
+        return out
+    default = default_branch(core)
+    now = time.time()
+    max_age_s = float(config.max_age_days) * 86400.0
+    seen = {(o.record, o.branch) for o in found}
+    with_worktree: set[str] = set()
+    for wt in gitfiles.worktrees(root):
+        if wt.branch:
+            with_worktree.add(wt.branch)
+        if gitfiles.same_path(wt.path, root) or wt.branch == default:
+            continue
+        if _fresh_list(wt, max_age_s, now):
+            continue    # its own list is read by ``overlaps``
+        branch = wt.branch or (f"detached {wt.head[:7]}" if wt.head else wt.path.name)
+        where = wt.path.as_posix()
+        paths = _diff(root, default, wt.head) if wt.head else None
+        if paths is None:
+            out["unread"].append({"branch": branch, "worktree": where})
+            continue
+        records, loose = _linked(core, index, paths)
+        for record_id, how in sorted(records.items()):
+            if (record_id, branch) not in seen:
+                seen.add((record_id, branch))
+                found.append(Overlap(record=record_id, title=index[record_id].title,
+                                     branch=branch, worktree=where, how=how,
+                                     other_hash=wt.head or ""))
+        if loose:
+            out["unlinked"].append({"branch": branch, "worktree": where, "paths": loose})
+    if config.branches:
+        skip = with_worktree | {me.branch or "", default}
+        # again here: ``overlaps`` rescans nothing when this checkout holds no record
+        cached = refresh_branches(core, skip=with_worktree | {me.branch or ""},
+                                  full=True)["branches"]
+        for branch, entry in sorted(cached.items()):
+            if branch in skip or not isinstance(entry, Mapping):
+                continue
+            _records, loose = _linked(core, index, [str(p) for p in entry.get("paths") or []])
+            if loose:
+                out["unlinked"].append({"branch": branch, "worktree": "", "paths": loose})
+        common = gitfiles.common_dir(root)
+        tips = gitfiles.branch_tips(common) if common is not None else {}
+        for branch in sorted(tips):
+            entry = cached.get(branch)
+            if branch not in skip and (not isinstance(entry, Mapping)
+                                       or entry.get("tip") != tips[branch]):
+                out["unread"].append({"branch": branch, "worktree": ""})
+    out["overlaps"] = tuple(sorted(found, key=lambda o: (o.record, o.branch, o.how)))
+    return out
+
+
 def overlaps(core: Any, mine: Iterable[str], *, deadline: Any = None,
-             scan_branches: bool = False) -> tuple[Overlap, ...]:
+             scan_branches: bool = False, full: bool = False) -> tuple[Overlap, ...]:
     """Every other place changing a record of ``mine`` (see the module docstring)."""
     config = _config(core)
     mine_set = {str(i) for i in mine}
@@ -337,7 +437,7 @@ def overlaps(core: Any, mine: Iterable[str], *, deadline: Any = None,
         out.extend(_from_worktree(core, wt, mine_set, max_age_s, now, default_tip))
     skip = with_worktree | {me.branch or ""}
     if config.branches and not _expired(deadline):
-        cache = (refresh_branches(core, deadline=deadline, skip=skip)
+        cache = (refresh_branches(core, deadline=deadline, skip=skip, full=full)
                  if scan_branches else read_branch_cache(root))
         out.extend(_from_branches(core, cache, mine_set, skip | {default_branch(core)}))
     if not _expired(deadline):

@@ -16,6 +16,7 @@ STATES = ("regression", "failing", "awaits you", "drift", "aligned")
 GLYPHS = {"aligned": "✓", "awaits you": "●", "drift": "▲", "failing": "✗",
           "regression": "✗"}
 SUMMARY_WIDTH = 40
+NOTHING_CHECKED = "nothing checked (no requirements)"
 
 
 def _data(snapshot: Any) -> Mapping[str, Any]:
@@ -70,7 +71,10 @@ def status_card(snapshot: Any, *, ascii: bool = False) -> str:
     if summary:
         parts.append(f'"{summary}"')
     notes = ([f"{judged} judge-approved"] if judged else [])   # SR-251
-    parts.append(f"SR {confirmed}/{total} ok" + (f" ({', '.join(notes)})" if notes else ""))
+    if total:
+        parts.append(f"SR {confirmed}/{total} ok" + (f" ({', '.join(notes)})" if notes else ""))
+    else:   # report-6b5d0287: 0 of 0 is no check at all, never read as "all agreed"
+        parts.append(NOTHING_CHECKED)
     proposed = _int(data, "proposed")
     if proposed:
         parts.append(f"{proposed} waiting on a judge")
