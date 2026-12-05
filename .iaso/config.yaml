@@ -55,3 +55,6 @@ freeze:   # SR-380: asleep (Codex and Hermes are not frozen: owner, 2026-11-03)
   - .iaso/eval
 merge:   # SR-377, DEC-548: only main builds the plugin, once per landing; branches commit no build
   after_landing: ["{python}", scripts/build_plugin.py]
+understand:   # owner, 2026-12-05
+  levels: {haiku: haiku, sonnet: sonnet, opus: sonnet, fable: sonnet}  # judges and fixers top out at Sonnet
+  repin_jev_threshold: 0.9   # JEV repins alone at or above this; not measured, the owner's number
