@@ -234,7 +234,7 @@ def status_section(core: Any) -> list[str]:
     flight."""
     index = core.index()
     mine = changing_ids(core)
-    found = overlaps(core, list(index))
+    found = overlaps(core, list(index), allow_git=True)   # status reads git: merged is done
     if not found:
         lines = [text.STATUS_NO_OVERLAPS]
     else:
@@ -265,7 +265,7 @@ def status_section(core: Any) -> list[str]:
 
 def status_data(core: Any) -> dict[str, Any]:
     """``iaso status --json``'s overlap rows."""
-    found = overlaps(core, list(core.index()))
+    found = overlaps(core, list(core.index()), allow_git=True)
     return {"overlaps": [dict(record=o.record, title=o.title, branch=o.branch,
                               worktree=o.worktree, how=o.how) for o in found]}
 

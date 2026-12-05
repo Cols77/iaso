@@ -25,6 +25,21 @@ def _in_scope(record_id: str, scope: set[str] | None) -> bool:
     return scope is None or record_id in scope
 
 
+def _answered(core: Any, record: Any) -> str:
+    """report-994b4d2d: "you answered X; a judge has yet to read it" for a decision the owner
+    answered through the question tool, matched to the decision's own question
+    (``premise.decided_by``, not the session's other answers); "" when not answered."""
+    try:
+        from iaso.understand import premise
+
+        answers = premise.decided_by(core, record)
+    except Exception:  # noqa: BLE001 - an unreadable log: the record's own state stands
+        return ""
+    payload = answers[-1].payload if answers else {}
+    said = " ".join(str(payload.get("answer") or payload.get("text") or "").split())
+    return f"you answered {said}; a judge has yet to read it" if said else ""
+
+
 def _awaiting(core: Any, scope: set[str] | None) -> list[str]:
     lines = ["1. awaits you:"]
     index = core.index()
@@ -50,8 +65,9 @@ def _awaiting(core: Any, scope: set[str] | None) -> list[str]:
         if record.kind == "decision" and record.fields.get("matters") is True \
                 and statuses[record_id].confirmation != "confirmed" \
                 and _in_scope(record_id, scope):
-            lines.append(f"  question \"{record.title}\": assumed "
-                         f"{record.fields.get('chosen') or '?'}")
+            lines.append(f"  question \"{record.title}\": "
+                         + (_answered(core, record)
+                            or f"assumed {record.fields.get('chosen') or '?'}"))
     if len(lines) == 1:
         lines.append("  nothing")
     return lines
