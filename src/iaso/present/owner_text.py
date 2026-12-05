@@ -199,6 +199,9 @@ INIT_DONE = ("iaso now follows this repository. It will show what you asked for,
              "tied to it and check merges and pushes.")
 INIT_RESTART = ("iaso: restart the session once so the new hooks take effect; /iaso intent "
                 "works after that")
+INIT_GUARD = ("iaso: the agent does not edit the main branch's folder directly; each request is "
+              "worked on its own branch in a separate folder (a git worktree). The agent says "
+              "where the work is and offers to merge it into main when it is done")
 INIT_JEV_UNSET = ("iaso: the judge (JEV) is not configured yet; say \"set up JEV\" to choose the "
                   "backend and where its key lives")
 COMMIT_MSG_INSTALLED =("iaso: each commit is checked for the requirement it says it serves")
