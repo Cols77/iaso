@@ -270,6 +270,33 @@ def test_the_background_job_runs_the_fix(iaso_repo: Path, monkeypatch) -> None:
     assert got == {"guard": None}     # SR-388: the worker's guard, none outside the worker
 
 
+def test_a_fix_stopped_by_the_usage_limit_is_a_failure_that_runs_again_after_the_wait(
+        iaso_repo: Path, monkeypatch) -> None:
+    """report-5777d805: a "waiting" outcome (usage limit) was saved as a finished ok result,
+    so ``queue.retry_failed`` never ran the job again although the case stayed open."""
+    import calendar
+    import time
+
+    from iaso.understand import files, queue, worker
+
+    why = ("You've hit your session limit; not counted as a round, the case stays open and "
+           "runs again when it is gone")
+    monkeypatch.setattr(selfdebug, "fix", lambda core, case, **kw:
+                        selfdebug.Outcome("waiting", BRANCH, why))
+    core = open_core(iaso_repo)
+    job = kind.build(core, "s", case=CASE)
+    files.write_json_atomic(jobs.job_path(iaso_repo, "s", job.id), files.job_to_json(job))
+    worker.run_once(core, "s", job.id)
+    result = jobs.result(iaso_repo, "s", job.id)
+    assert result.status == "error" and "session limit" in result.error.message
+    assert [r.job for r in queue.failures(core, "s")] == [job.id]      # retry_failed sees it
+    failed = calendar.timegm(time.strptime(result.finished, "%Y-%m-%dT%H:%M:%SZ"))
+    assert not queue.due(result, 1, now=failed + 1)                    # the host wait holds
+    assert queue.due(result, 1, now=failed + queue.HOST_WAIT_S[0])     # then it runs again
+    # the environment's failure is no failure of the job's
+    assert not (files.read_json(files.failures_path(iaso_repo, "s")) or {}).get("consecutive")
+
+
 def _commit_file(root: Path, name: str) -> None:
     (root / name).write_text(name, "utf-8")
     _git(root, "add", name)
