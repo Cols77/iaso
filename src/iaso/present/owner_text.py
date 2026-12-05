@@ -136,6 +136,13 @@ PREMERGE_VERIFY_UNAVAILABLE = ("  the test evidence could not be read ({error});
 PREMERGE_FULL_PENDING = ("  the full test suite is pending ({reasons}); it holds the merge until "
                          "a full run passes or you waive it for this change (the agent asks "
                          "you once with the question tool; your answer is the waiver)")
+# report-bfc940e8: the same hold read at a terminal has no agent to ask; it says why no run
+# counted and names the two commands that end it, spelled so they run from there
+PREMERGE_FULL_WHY = "    no full run was counted: {why}"
+PREMERGE_FULL_COMMANDS = ("    at a terminal: {cli} tests run --full in the folder of {merging}, "
+                          "with everything committed, records the run; or here {cli} tests "
+                          "waive --merge {merging} --reason \"<why>\" waives it for this "
+                          "change; then merge again")
 PREMERGE_REGRESSION = "  {test} passed before and now fails (it holds the merge)"
 PREMERGE_CLAIMS_UNREADABLE_HEADER = ("the claims check could not read everything (listed; this "
                                      "does not hold the merge):")

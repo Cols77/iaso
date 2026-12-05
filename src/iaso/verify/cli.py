@@ -189,9 +189,11 @@ def report_lines(report: Any, core: Any = None) -> list[str]:
     if sel is not None:
         lines += [line for line in _selection_lines(sel)[1:]]
     if report.full_pending is not None and report.full_pending.pending and not report.full:
+        from iaso.launcher import runnable
+
         lines.append("iaso: full verification pending ("
                      + "; ".join(report.full_pending.reasons)
-                     + "); satisfied by iaso tests run --full at the merge boundary")
+                     + runnable("); satisfied by iaso tests run --full at the merge boundary"))
     return lines
 
 
@@ -261,6 +263,7 @@ def cmd_waive(prog: str, argv: list[str]) -> int:
 
     core = open_core(resolve_root(args.root))
     digest = args.diff_digest
+    also: list[str] = []
     if digest is not None and not re.match(DIGEST_RE, digest):
         print("iaso: --diff-digest must be sha256:<64 lowercase hex>", file=sys.stderr)
         return EXIT_USAGE
@@ -286,9 +289,12 @@ def cmd_waive(prog: str, argv: list[str]) -> int:
                           file=sys.stderr)
                     return EXIT_USAGE
                 digest = range_digest(core.root, fork.stdout.strip())
+                from iaso.verify.policy import merged_digests
+
+                also = merged_digests(core.root, args.merge)
             else:
                 digest = current_diff_digest(core.root)
-        entry = waive(core, digest, args.reason)
+        entry = waive(core, digest, args.reason, also)
     except WaiverRefused as exc:
         print(f"iaso: refused: {exc}", file=sys.stderr)
         return 3
