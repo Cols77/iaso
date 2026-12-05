@@ -28,7 +28,7 @@ rendered by one function, `iaso.hosts.common.shell_command`: POSIX `sh` quoting,
 Windows a line that cmd and PowerShell both run (backslashed program path, no quoting; a
 launcher that would need quoting is refused).
 
-## Codex (codex-cli 0.160.0) — `iaso hosts install codex` (SR-054)
+## Codex — `iaso hosts install codex` (SR-054)
 
 Codex 0.160 has lifecycle hooks (`codex features list`: `hooks stable true`) with the
 Claude Code wire: the input carries `session_id`, `cwd`, `hook_event_name`, `prompt`,
@@ -43,8 +43,14 @@ a trusted hash per hook, so the owner trusts iaso's hooks once in Codex before t
 | prompt | `UserPromptSubmit` hook: `iaso hook prompt --host codex --format claude` (logged `via: hook`) | yes | `iaso turn start` (logged `via: turn`, self-recorded) |
 | edit | none needed: the stop event's one `git status` catches every edit | n/a | same |
 | stop | `Stop` hook: `iaso hook stop --host codex --format claude` (block at most once, never while `stop_hook_active`) | yes | `iaso turn end` |
-| stop (owner summary) | `notify` in `.codex/config.toml`: `iaso hook stop --host codex --format text --notify`, Codex appends the turn's JSON; it refreshes the status, never blocks and never rewrites the stated set (`notify` output is not shown to the owner) | yes, unless the project or user configuration already sets `notify` (kept) | `iaso status` |
-| guard | owner-terminal guard (always); marker `IASO_AGENT_SESSION=codex` through `shell_environment_policy.set` in `.codex/config.toml` | yes, unless a foreign `shell_environment_policy` table exists (kept; status says the marker is missing) | `iaso hosts status codex` names the missing marker |
+| stop (owner summary) | `Stop` hook sends the summary | yes, with the trusted hook | `iaso status` |
+| main-checkout write guard (SR-384) | `PreToolUse` on Bash and `apply_patch` (verified on Codex 0.173.0) | yes, with trusted hooks | Work in a linked worktree. The existing merge check still covers stray edits. |
+| guided proof answer (DEC-257, SR-472) | `PostToolUse` on synchronous `request_user_input` (verified on Codex 0.173.0) | yes, where the tool is offered | An async reply delivered as a prompt leaves the proof open. |
+| owner-only commands | owner-terminal guard; marker `IASO_AGENT_SESSION=codex` through `shell_environment_policy.set` in `.codex/config.toml` | yes, unless a foreign `shell_environment_policy` table exists (kept; status says the marker is missing) | `iaso hosts status codex` names the missing marker |
+
+The Claude status band uses Claude Code's module API (`atom`, `read`, `update`, and
+`Register`). Codex uses text and commands for IASO status. A Codex status band
+requires a supported UI extension surface and live proof before IASO claims parity.
 
 ## Hermes (Hermes Agent 0.21.0) — `iaso hosts install hermes` (SR-056)
 
