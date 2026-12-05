@@ -269,11 +269,14 @@ def status_section(core: Any) -> list[str]:
     if not found and not extra:
         lines = [text.STATUS_NO_OVERLAPS]
     else:
-        ordered = sorted(found, key=lambda o: (o.record not in mine, o.record, o.branch))
+        ordered = sorted(found, key=lambda o: (o.how != "since-fork", o.record not in mine,
+                                               o.record, o.branch))
         shown: list[str] = []
         per: Counter[str] = Counter()   # one much-branched record must not hide the rest
         for item in ordered:
-            if len(shown) < STATUS_ROWS and per[item.record] < TOLD_BRANCHES:
+            # since-fork rows are named nowhere else (``_claims`` leaves them out): never cut
+            if item.how == "since-fork" or (len(shown) < STATUS_ROWS
+                                            and per[item.record] < TOLD_BRANCHES):
                 per[item.record] += 1
                 shown.append("  " + overlap_line(item, worktree=True))
         if len(shown) < len(ordered):
