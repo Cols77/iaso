@@ -89,7 +89,8 @@ def _raw_hash(path: Path) -> str | None:
 
 
 def _from_worktree(core: Any, wt: gitfiles.Worktree, mine: set[str], max_age_s: float,
-                   now: float, default_tip: str | None = None) -> list[Overlap]:
+                   now: float, default_tip: str | None = None, *,
+                   allow_git: bool = False) -> list[Overlap]:
     path = state_dir(wt.path) / "cache" / CHANGING
     try:
         mtime = path.stat().st_mtime
@@ -128,7 +129,7 @@ def _from_worktree(core: Any, wt: gitfiles.Worktree, mine: set[str], max_age_s: 
             gone -= {i for ids in core.records_for_paths(sorted(kept)).values() for i in ids}
         paths = [p for p in paths if p in kept]
         records = {k: v for k, v in records.items() if k not in gone}
-    elif landed(Path(core.root), data, default_tip):
+    elif landed(Path(core.root), data, default_tip, allow_git=allow_git):
         # the default branch took this branch whole since it published: only its edits
         # since its last commit are still in flight (R17), never what it committed
         paths = [str(p) for p in data.get("pending") or [] if isinstance(p, str)]
@@ -282,11 +283,17 @@ def _record_of_file(path: str) -> str | None:
 
 
 def _from_branches(core: Any, cache: Mapping[str, Any], mine: set[str],
-                   skip: set[str]) -> list[Overlap]:
+                   skip: set[str], default_tip: str | None = None, *,
+                   allow_git: bool = False) -> list[Overlap]:
     index = core.index()
     out: list[Overlap] = []
     for branch, entry in sorted((cache.get("branches") or {}).items()):
         if branch in skip or not isinstance(entry, Mapping):
+            continue
+        if allow_git and contains(Path(core.root), str(entry.get("tip") or ""), default_tip,
+                                  allow_git=True):
+            # report-994b4d2d: the default branch holds this branch's tip (a merge moves the
+            # default tip, never the branch's, so the cached list outlives it): not in flight
             continue
         paths = [str(p) for p in entry.get("paths") or []]
         found: dict[str, str] = {}
@@ -354,7 +361,8 @@ def status_scan(core: Any) -> dict[str, Any]:
     files linked to no record (new tests, new code). ``unread``: the branches whose changes
     could not be listed."""
     index = core.index()
-    found = list(overlaps(core, list(index), scan_branches=True, full=True))
+    found = list(overlaps(core, list(index), scan_branches=True, full=True,
+                          allow_git=True))
     out: dict[str, Any] = {"overlaps": tuple(found), "unlinked": [], "unread": []}
     config = _config(core)
     root = Path(core.root)
@@ -411,8 +419,12 @@ def status_scan(core: Any) -> dict[str, Any]:
 
 
 def overlaps(core: Any, mine: Iterable[str], *, deadline: Any = None,
-             scan_branches: bool = False, full: bool = False) -> tuple[Overlap, ...]:
-    """Every other place changing a record of ``mine`` (see the module docstring)."""
+             scan_branches: bool = False, full: bool = False,
+             allow_git: bool = False) -> tuple[Overlap, ...]:
+    """Every other place changing a record of ``mine`` (see the module docstring). With
+    ``allow_git`` (``iaso status``, never a hook) git is asked whether the default
+    branch holds a branch's tip, one cached call per pair of commits: a branch merged since
+    the last session start is not in flight."""
     config = _config(core)
     mine_set = {str(i) for i in mine}
     if not config.enabled or not mine_set:
@@ -434,12 +446,14 @@ def overlaps(core: Any, mine: Iterable[str], *, deadline: Any = None,
         if _expired(deadline):
             skipped(root, "worktrees")
             break
-        out.extend(_from_worktree(core, wt, mine_set, max_age_s, now, default_tip))
+        out.extend(_from_worktree(core, wt, mine_set, max_age_s, now, default_tip,
+                                  allow_git=allow_git))
     skip = with_worktree | {me.branch or ""}
     if config.branches and not _expired(deadline):
         cache = (refresh_branches(core, deadline=deadline, skip=skip, full=full)
                  if scan_branches else read_branch_cache(root))
-        out.extend(_from_branches(core, cache, mine_set, skip | {default_branch(core)}))
+        out.extend(_from_branches(core, cache, mine_set, skip | {default_branch(core)},
+                                  default_tip, allow_git=allow_git))
     if not _expired(deadline):
         try:
             from iaso.awareness import inflight
