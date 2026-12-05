@@ -711,7 +711,9 @@ def cmd_drift(command: str, argv: list[str]) -> int:
             lines.append(f"{item['requirement']} fidelity {item['state']} "
                          f"(iaso fidelity {item['requirement']})")
     if not lines:
-        lines.append("drift: none")
+        # report-6b5d0287: with no record there was nothing to check, which is not "none"
+        lines.append("drift: none" if _core(args).index()
+                     else "drift: nothing checked (this checkout holds no records)")
     lines.extend(data.get("hints") or [])
     if data["never_judged"]:
         lines.append(f"advisory: fidelity never judged for {len(data['never_judged'])} "

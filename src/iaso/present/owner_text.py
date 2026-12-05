@@ -88,6 +88,21 @@ CARD_SAY_COMBINED = ("  Ask the owner with the question tool ({ours}'s, {theirs}
                      "says how) and ask exactly what is filed; never in prose")
 CONFLICTS_HEADER = "intent conflicts wait for your choice (/iaso conflicts):"
 NO_CONFLICTS = "iaso: no intent conflict waits for you"
+# report-6b5d0287: never an all-clear over a pair no judge looked at (early.open_unjudged)
+NO_JUDGE_NO_CLEAR = ("iaso: no intent conflict is recorded, but no judge can be opened "
+                     "({cause}), so new intent is not being judged against other branches; "
+                     "this is not an all-clear")
+UNJUDGED_BRANCH = ('iaso: {id} "{title}" (branch {on}) was never judged against intent in '
+                   'flight on branch {branch} ({who}): {branch} says "{theirs}"; {id} says '
+                   '"{ours}". Whether they conflict is not known: if they differ, show the '
+                   "owner both and ask which holds, or both")
+UNJUDGED_LIVE = ('iaso: {id} "{title}" was never judged against {other} ({who}): {other} '
+                 'says "{theirs}"; {id} says "{ours}". Whether they conflict is not known: if '
+                 "they differ, supersede or reword one, or bring it to the owner")
+UNJUDGED_CONTRADICTS = ('iaso: {id} "{title}" and {where} contradict each other ({why}); the '
+                        'judge could not answer when it was captured: {where} says '
+                        '"{theirs}"; {id} says "{ours}". Show the owner both and ask which '
+                        "holds, or both")
 CONFLICTS_BRIEF = "iaso: {n} intent conflict(s) await your choice (/iaso conflicts)"
 CONFLICTS_CARD = "{n} conflict awaits you"
 CONFLICTS_CARD_MANY = "{n} conflicts await you"
@@ -245,6 +260,10 @@ SINCE_FORK_SUMMARY = "changed there after this branch started"
 CONFLICTS_CARD_PLURAL = CONFLICTS_CARD_MANY
 STATUS_OVERLAPS_HEADER = "also being changed elsewhere (ask \"is anyone else changing X?\"):"
 STATUS_NO_OVERLAPS = "also being changed elsewhere: nothing"
+# report-6b5d0287: work no record is linked to, and what status could not read
+STATUS_UNLINKED = ("  branch {branch}{where}: {n} changed file(s) linked to no record, not "
+                   "on the default branch ({names})")
+STATUS_UNREAD = "  branch {branch}{where}: not read (its changes could not be listed)"
 
 # -- intent in flight (ruling R17, SR-080, SR-081): the early intent-conflict card
 EARLY_CARD_HEAD = "▸ Conflict on \"{title}\"   (awaits the owner's choice, before any work)"

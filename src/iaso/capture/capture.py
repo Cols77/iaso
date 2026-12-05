@@ -456,7 +456,7 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
     lines += check_live(core, [i for i in written + updated if i in core.index()
                                and core.index()[i].kind == "requirement"],
                         exclude=[o for item in plan.requirements for o in item["supersedes"]],
-                        backend=backend)
+                        backend=backend, note=True)
     if plan.intent_ref is not None and written:
         from iaso.capture.spec import set_of
 

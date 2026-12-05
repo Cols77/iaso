@@ -228,19 +228,39 @@ def card_text(snapshot: Mapping[str, Any], *, ascii: bool = False) -> list[str]:
     return parts
 
 
+STATUS_PATHS = 4    # changed files named per branch in ``iaso status``, then "+N more"
+
+
 def status_section(core: Any) -> list[str]:
     """``iaso status``: what every other worktree and branch is changing (the records this
     worktree also changes first), with worktree paths, and other branches' intent in
     flight."""
-    index = core.index()
+    from iaso.awareness.scan import status_scan
+
     mine = changing_ids(core)
-    found = overlaps(core, list(index))
-    if not found:
+    # report-6b5d0287: "nothing" only when every other worktree and branch was read and
+    # holds nothing; work linked to no record, and what could not be read, are named
+    scan = status_scan(core)
+    found = scan["overlaps"]
+    extra = [text.STATUS_UNLINKED.format(
+                 branch=item["branch"], n=len(item["paths"]),
+                 where=(text.OVERLAP_WORKTREE.format(worktree=item["worktree"])
+                        if item["worktree"] else ""),
+                 names=", ".join(item["paths"][:STATUS_PATHS])
+                 + (f", +{len(item['paths']) - STATUS_PATHS} more"
+                    if len(item["paths"]) > STATUS_PATHS else ""))
+             for item in scan["unlinked"]]
+    extra += [text.STATUS_UNREAD.format(
+                  branch=item["branch"],
+                  where=(text.OVERLAP_WORKTREE.format(worktree=item["worktree"])
+                         if item["worktree"] else ""))
+              for item in scan["unread"]]
+    if not found and not extra:
         lines = [text.STATUS_NO_OVERLAPS]
     else:
         ordered = sorted(found, key=lambda o: (o.record not in mine, o.record, o.branch))
         lines = [text.STATUS_OVERLAPS_HEADER,
-                 *("  " + overlap_line(item, worktree=True) for item in ordered)]
+                 *("  " + overlap_line(item, worktree=True) for item in ordered), *extra]
     try:
         lines += [line for _subject, _state, line in superseded_lines(core)]
     except Exception:  # noqa: BLE001 - advisory
@@ -265,9 +285,12 @@ def status_section(core: Any) -> list[str]:
 
 def status_data(core: Any) -> dict[str, Any]:
     """``iaso status --json``'s overlap rows."""
-    found = overlaps(core, list(core.index()))
+    from iaso.awareness.scan import status_scan
+
+    scan = status_scan(core)   # the same reading as the text (report-6b5d0287)
     return {"overlaps": [dict(record=o.record, title=o.title, branch=o.branch,
-                              worktree=o.worktree, how=o.how) for o in found]}
+                              worktree=o.worktree, how=o.how) for o in scan["overlaps"]],
+            "unlinked": list(scan["unlinked"]), "unread": list(scan["unread"])}
 
 
 __all__: Sequence[str] = ("brief_entries", "brief_lines", "card_text", "changing_ids",

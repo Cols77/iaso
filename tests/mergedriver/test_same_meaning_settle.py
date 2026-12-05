@@ -118,7 +118,11 @@ def test_the_conflicts_command_settles_a_same_meaning_clash_and_asks_nothing(
     _judge(monkeypatch, FakeDispatcher(script=_same))
     _statement_conflict(repo)
     assert _conflicts(["--root", str(repo)]) == 0
-    assert owner_text.NO_CONFLICTS in capsys.readouterr().out
+    out = capsys.readouterr().out
+    # nothing is asked; with no conflict judge configured in this repository the line says
+    # that too and is not the all-clear (report-6b5d0287)
+    assert "Conflict on" not in out
+    assert owner_text.NO_CONFLICTS in out or owner_text.NO_JUDGE_NO_CLEAR.split("(")[0] in out
     assert parse((repo / SR).read_text(encoding="utf-8"))[0]["statement"] == MAIN_WORDS
 
 
