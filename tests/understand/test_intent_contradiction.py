@@ -34,11 +34,11 @@ NO_RECUR = {"intent": {"quote": "recurring tasks should be removed",
 class _Opposed:
     """A judge that finds every pair it is given contradicting."""
 
-    name = "jev"
+    name = "judge"
 
     def contradiction(self, prompt: str, record: Any) -> Judgment:
         return Judgment(action="contradiction", subject=record.id, verdict="contradicts",
-                        confidence=0.9, tier="act", backend="jev", fingerprint="f")
+                        confidence=0.9, tier="act", backend="judge", fingerprint="f")
 
 
 def _run(repo: Path, *argv: str) -> int:
