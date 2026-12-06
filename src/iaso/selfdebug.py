@@ -343,7 +343,8 @@ def _runner(wt_core: Any) -> Runner:
             done = subprocess.run(
                 [sys.executable, "-m", "pytest", *paths, "-q", "-p", "no:cacheprovider"], cwd=wt,
                 capture_output=True, text=True, encoding="utf-8", timeout=RERUN_TIMEOUT_S,
-                env={**child_env(), "PYTHONPATH": str(wt / "src")})
+                env={**child_env(), "PYTHONPATH": str(wt / "src"),
+                     "PYTHONDONTWRITEBYTECODE": "1"})  # a stale .pyc hid a failure
         except subprocess.TimeoutExpired:
             return False, Said(TIME_LIMIT, late=True)
         # exit 0 passed, 1 tests failed; anything else (id not found, nothing collected) is
