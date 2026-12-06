@@ -14,9 +14,15 @@ from types import SimpleNamespace
 from typing import Any
 
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
-REASON = ("iaso: edits in main's checkout are refused; create a branch in a worktree with "
-          "git worktree add, and land it by merge. A loop opened here is taken over in the "
-          "worktree with iaso intent adopt.")
+# report-bc8932e2: the refusal is the one place the agent learns the flow, so it carries the
+# duties too: say where the work went, one branch per request, commit, offer the merge.
+REASON = ("iaso: edits in main's checkout are refused; do this work on a branch in a worktree "
+          "(git worktree add) and land it by merge. Use one branch per request: go on in the "
+          "worktree you already made for this request, and make a new one only for a different "
+          "request. Commit the work there. In your reply, tell the user that the change is not "
+          "in main yet and name the worktree's folder and branch, and when the work is done "
+          "offer to merge it into main. A loop opened here is taken over in the worktree with "
+          "iaso intent adopt.")
 IASO_WRITES = frozenset({"capture", "decide", "link", "unlink", "relink", "repin", "proof"})
 GIT_WRITES = frozenset({"add", "apply", "rm", "mv", "stash", "cherry-pick", "revert", "rebase"})
 PATH_COMMANDS = frozenset({"rm", "mv", "cp", "touch", "mkdir", "chmod", "ln"})

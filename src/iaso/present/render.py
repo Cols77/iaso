@@ -16,6 +16,7 @@ STATES = ("regression", "failing", "awaits you", "drift", "aligned")
 GLYPHS = {"aligned": "✓", "awaits you": "●", "drift": "▲", "failing": "✗",
           "regression": "✗"}
 SUMMARY_WIDTH = 40
+NOTHING_CHECKED = "nothing checked (no requirements)"
 
 
 def _data(snapshot: Any) -> Mapping[str, Any]:
@@ -32,7 +33,9 @@ def _int(data: Mapping[str, Any], key: str) -> int:
 
 
 def card_state(snapshot: Any) -> str:
-    """regression > failing > awaits you > drift > aligned (sp5 4.1)."""
+    """regression > failing > awaits you > drift > aligned (sp5 4.1, SR-263's five states).
+    A record file the index cannot read is drift, never "aligned" (report-64e2cb0f); the card
+    names it."""
     data = _data(snapshot)
     tests = data.get("tests")
     if tests == "regression" or data.get("regressions"):
@@ -41,7 +44,7 @@ def card_state(snapshot: Any) -> str:
         return "failing"
     if _int(data, "ask") > 0:   # SR-263 EX-6: records the judge is checking are not the owner's
         return "awaits you"
-    if _int(data, "stale_links") or _int(data, "dangling_links"):
+    if _int(data, "stale_links") or _int(data, "dangling_links") or _int(data, "unreadable"):
         return "drift"
     return "aligned"
 
@@ -70,7 +73,14 @@ def status_card(snapshot: Any, *, ascii: bool = False) -> str:
     if summary:
         parts.append(f'"{summary}"')
     notes = ([f"{judged} judge-approved"] if judged else [])   # SR-251
-    parts.append(f"SR {confirmed}/{total} ok" + (f" ({', '.join(notes)})" if notes else ""))
+    if total:
+        parts.append(f"SR {confirmed}/{total} ok" + (f" ({', '.join(notes)})" if notes else ""))
+    else:   # report-6b5d0287: 0 of 0 is no check at all, never read as "all agreed"
+        parts.append(NOTHING_CHECKED)
+    unreadable = _int(data, "unreadable")
+    if unreadable:
+        parts.append(f"{unreadable} record file" + ("s" if unreadable > 1 else "")
+                     + " unreadable")
     proposed = _int(data, "proposed")
     if proposed:
         parts.append(f"{proposed} waiting on a judge")

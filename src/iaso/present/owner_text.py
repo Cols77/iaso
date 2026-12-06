@@ -88,6 +88,21 @@ CARD_SAY_COMBINED = ("  Ask the owner with the question tool ({ours}'s, {theirs}
                      "says how) and ask exactly what is filed; never in prose")
 CONFLICTS_HEADER = "intent conflicts wait for your choice (/iaso conflicts):"
 NO_CONFLICTS = "iaso: no intent conflict waits for you"
+# report-6b5d0287: never an all-clear over a pair no judge looked at (early.open_unjudged)
+NO_JUDGE_NO_CLEAR = ("iaso: no intent conflict is recorded, but no judge can be opened "
+                     "({cause}), so new intent is not being judged against other branches; "
+                     "this is not an all-clear")
+UNJUDGED_BRANCH = ('iaso: {id} "{title}" (branch {on}) was never judged against intent in '
+                   'flight on branch {branch} ({who}): {branch} says "{theirs}"; {id} says '
+                   '"{ours}". Whether they conflict is not known: if they differ, show the '
+                   "owner both and ask which holds, or both")
+UNJUDGED_LIVE = ('iaso: {id} "{title}" was never judged against {other} ({who}): {other} '
+                 'says "{theirs}"; {id} says "{ours}". Whether they conflict is not known: if '
+                 "they differ, supersede or reword one, or bring it to the owner")
+UNJUDGED_CONTRADICTS = ('iaso: {id} "{title}" and {where} contradict each other ({why}); the '
+                        'judge could not answer when it was captured: {where} says '
+                        '"{theirs}"; {id} says "{ours}". Show the owner both and ask which '
+                        "holds, or both")
 CONFLICTS_BRIEF = "iaso: {n} intent conflict(s) await your choice (/iaso conflicts)"
 CONFLICTS_CARD = "{n} conflict awaits you"
 CONFLICTS_CARD_MANY = "{n} conflicts await you"
@@ -170,7 +185,7 @@ PREMERGE_UNSTAGED = "  {path} is left out; say \"{finish}\" to include it"
 PREMERGE_OUTSIDE_HEADER = "uncommitted record files in main's checkout, no part of this merge:"
 PREMERGE_OUTSIDE = ("  {path} holds the merge: abort it, have the work that wrote it commit it "
                     "(git add -- {path} && git commit -m \"iaso: records written\" "
-                    "-m \"SR: SR-329\" -- {path}), then merge again")
+                    "-- {path}), then merge again")
 PREMERGE_UNREADABLE_HEADER = "records iaso cannot read, so it cannot check them:"
 STEP_HELD = ("iaso: this {operation} step is not recorded yet; once this is settled, say "
              "\"continue the {operation}\"")
@@ -197,8 +212,13 @@ FF_HOLD_REMOVED = "iaso: merges into {branch} may fast-forward again"
 # -- the plugin (SP7 4, SR-082 to SR-084)
 INIT_DONE = ("iaso now follows this repository. It will show what you asked for, keep the work "
              "tied to it and check merges and pushes.")
+INIT_NO_GIT = ("iaso: this folder is not a git repository, so iaso cannot check merges, pushes "
+               "or commits here; run git init, then /iaso init again")
 INIT_RESTART = ("iaso: restart the session once so the new hooks take effect; /iaso intent "
                 "works after that")
+INIT_GUARD = ("iaso: the agent does not edit the main branch's folder directly; each request is "
+              "worked on its own branch in a separate folder (a git worktree). The agent says "
+              "where the work is and offers to merge it into main when it is done")
 INIT_JEV_UNSET = ("iaso: the judge (JEV) is not configured yet; say \"set up JEV\" to choose the "
                   "backend and where its key lives")
 COMMIT_MSG_INSTALLED =("iaso: each commit is checked for the requirement it says it serves")
@@ -243,6 +263,11 @@ SINCE_FORK_SUMMARY = "changed there after this branch started"
 CONFLICTS_CARD_PLURAL = CONFLICTS_CARD_MANY
 STATUS_OVERLAPS_HEADER = "also being changed elsewhere (ask \"is anyone else changing X?\"):"
 STATUS_NO_OVERLAPS = "also being changed elsewhere: nothing"
+# report-6b5d0287: work no record is linked to, and what status could not read
+STATUS_UNLINKED = ("  branch {branch}{where}: {n} changed file(s) linked to no record, not "
+                   "on the default branch ({names})")
+STATUS_UNREAD = "  branch {branch}{where}: not read (its changes could not be listed)"
+STATUS_MORE = "  +{n} more {what} not shown (/iaso status --json lists them)"
 
 # -- intent in flight (ruling R17, SR-080, SR-081): the early intent-conflict card
 EARLY_CARD_HEAD = "▸ Conflict on \"{title}\"   (awaits the owner's choice, before any work)"

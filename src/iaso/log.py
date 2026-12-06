@@ -1249,8 +1249,16 @@ def _status(root: Path, paths: Sequence[str]) -> dict[str, bool]:
     def names(*args: str) -> list[str]:
         return [p for p in _run_git(root, *args, "-z", paths=paths).split("\0") if p]
 
-    changed = dict.fromkeys(names("diff", "--name-only", "--no-renames", "--relative", "HEAD"),
-                            False)
+    try:
+        tracked = names("diff", "--name-only", "--no-renames", "--relative", "HEAD")
+    except RuntimeError:
+        try:
+            _run_git(root, "rev-parse", "--verify", "-q", "HEAD")
+        except RuntimeError:
+            tracked = names("ls-files", "-c")   # no commit yet: every staged file differs
+        else:
+            raise
+    changed = dict.fromkeys(tracked, False)
     return changed | dict.fromkeys(names("ls-files", "-o", "--exclude-standard"), True)
 
 
@@ -1421,7 +1429,8 @@ def _commit_in(root: Path) -> str:
     try:
         if new:
             _run_git(root, "add", paths=new)
-        _run_git(root, "commit", "-q", "--no-verify", "-m", f"{RECORDS_SUBJECT}\n\nSR: SR-329",
+        # no SR trailer: a number of iaso's own records names nothing in an adopting repository
+        _run_git(root, "commit", "-q", "--no-verify", "-m", RECORDS_SUBJECT,
                  paths=sorted(changed))
     except Exception:
         still: Iterable[str] = changed
@@ -1441,8 +1450,9 @@ def _commit_in(root: Path) -> str:
     try:
         branch = (root / ".git" / "HEAD").read_text(encoding="utf-8").strip().split("heads/", 1)[1]
         # the commit's own parent: another session may have committed since this one began
-        new, old = _run_git(root, "rev-parse", "HEAD", "HEAD^").split()
-        inflight.follow(root, branch, old, new, changed)
+        new, *parents = _run_git(root, "rev-list", "--parents", "-n", "1", "HEAD").split()
+        if parents:     # a repository's first commit moved no claim
+            inflight.follow(root, branch, parents[0], new, changed)
     except Exception as exc:  # noqa: BLE001 - the commit is made: only the claims stayed
         return f"{kept} iaso: records committed, but main's claims did not move: {exc}".strip()
     return kept

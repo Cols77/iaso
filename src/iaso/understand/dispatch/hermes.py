@@ -23,7 +23,7 @@ import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Protocol
 
-from iaso import timebox
+from iaso import timebox, usage
 from iaso.contracts import DispatchError, Job, timed_out
 from iaso.understand import schema as schema_check
 
@@ -103,6 +103,7 @@ def _json_object(text: str) -> Mapping[str, Any] | None:
 
 class HermesDispatcher:
     name = "hermes"
+    root: Any = None
 
     def __init__(self, *, delegate: HermesDelegate | None = None, model: str = "",
                  timeout_s: float = 120) -> None:
@@ -122,17 +123,18 @@ class HermesDispatcher:
         prompt = (f"{system}\n\nAnswer with one JSON object that follows this JSON schema, "
                   f"and nothing else:\n{json.dumps(dict(schema), sort_keys=True)}\n\n"
                   f"Inputs:\n{user}")
-        try:
-            text = self.delegate.delegate(prompt, tools=(), model=self.model,
-                                          timeout_s=self.timeout_s, job_id=job.id)
-        except DispatchError:
-            raise
-        except Exception as exc:  # noqa: BLE001 - whatever the seam raises is a run error
-            raise DispatchError("run", f"the delegated session failed: {exc}") from exc
-        answer = _json_object(text)
-        if answer is None:
-            raise DispatchError("answer", "the delegated session gave no JSON object")
-        found = schema_check.problems(answer, schema)
-        if found:
-            raise DispatchError("schema", "; ".join(found[:3]))
-        return dict(answer)
+        with usage.call(self.root, self.name, job.kind, self.model):   # Hermes says no use
+            try:
+                text = self.delegate.delegate(prompt, tools=(), model=self.model,
+                                              timeout_s=self.timeout_s, job_id=job.id)
+            except DispatchError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - whatever the seam raises is a run error
+                raise DispatchError("run", f"the delegated session failed: {exc}") from exc
+            answer = _json_object(text)
+            if answer is None:
+                raise DispatchError("answer", "the delegated session gave no JSON object")
+            found = schema_check.problems(answer, schema)
+            if found:
+                raise DispatchError("schema", "; ".join(found[:3]))
+            return dict(answer)

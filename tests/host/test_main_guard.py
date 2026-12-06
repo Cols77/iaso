@@ -64,6 +64,21 @@ def test_ex1_an_edit_tool_in_mains_checkout_is_refused_naming_a_worktree(main: P
     assert refused(pretool.decide(main, "s1", "Write", rel, {"cwd": str(main)}))
 
 
+def test_the_refusal_tells_the_agent_to_announce_commit_and_offer_the_merge(main: Path) -> None:
+    """report-bc8932e2: the refusal is all the agent hears, so it names the duties: tell the
+    user where the work is, one branch per request, commit there, offer the merge."""
+    answer = pretool.decide(main, "s1", "Write", {"file_path": "notes/a.md", "content": "y\n"},
+                            {"cwd": str(main)})
+    assert refused(answer)
+    assert set(answer) == {"hookSpecificOutput"}    # no line of its own for the owner (SR-373)
+    reason = answer["hookSpecificOutput"]["permissionDecisionReason"]
+    assert "tell the user" in reason and "not in main yet" in reason
+    assert "folder and branch" in reason
+    assert "one branch per request" in reason and "already made for this request" in reason
+    assert "Commit the work there" in reason
+    assert "offer to merge it into main" in reason
+
+
 def test_ex2_a_command_that_changes_into_a_worktree_goes_ahead(main: Path,
                                                                worktree: Path) -> None:
     command = f"cd {worktree} && echo y > src/app.py && git add -A && git commit -qm x"

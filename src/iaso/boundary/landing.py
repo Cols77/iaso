@@ -517,8 +517,11 @@ def _commit(root: Path, removed: list[str], archived: list[str], head: str) -> N
 
     spec = state_dir(root) / "cache" / f"landing-{head[:12]}.paths"
     spec.parent.mkdir(parents=True, exist_ok=True)
-    message = tidy_subject(head) + chr(10) * 2 + "SR: SR-296"
     paths = log.committable(root, [*removed, *archived])  # the log code picks its own paths
+    # report-32da0a3d: the trailer names SR-296 only where that record exists (iaso's own
+    # repository); in an adopting project it would name a requirement it does not hold
+    own = (state_dir(root) / "requirements" / "SR-296.md").is_file()
+    message = tidy_subject(head) + (chr(10) * 2 + "SR: SR-296" if own else "")
     try:
         for attempt in range(5):  # a git process just after the merge may still hold index.lock
             try:
