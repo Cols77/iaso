@@ -172,8 +172,13 @@ def awaiting_lines(core: Any, statuses: Mapping[str, Any]) -> list[str]:
             n=len(asked), s="s" if len(asked) > 1 else "", said=said))
     from iaso.query import retired_ids
 
-    retired = retired_ids(core.index())      # SR-380: a frozen record is not waiting on a judge
-    waiting = sum(s.confirmation != "confirmed" for i, s in statuses.items() if i not in retired)
+    from iaso.understand.backlog import judged_ids
+
+    index = core.index()
+    retired = retired_ids(index)      # SR-380: a frozen record is not waiting on a judge
+    judged = judged_ids(core, [index[i] for i in statuses if i in index])   # judged: not waiting
+    waiting = sum(s.confirmation != "confirmed" for i, s in statuses.items()
+                  if i not in retired and i not in judged)
     if waiting:
         lines.append(owner_text.AWAITS_JUDGE.format(n=waiting, s="s" if waiting > 1 else ""))
     return lines or [owner_text.AWAITS_NOTHING]
