@@ -38,8 +38,8 @@ CLAUDE_EVENT = {"session-start": "SessionStart", "prompt": "UserPromptSubmit",
 ADAPTERS = {"codex": "iaso.hosts.codex.install",
             "hermes": "iaso.hosts.hermes.install"}
 
-_HOOK_USAGE = ("usage: iaso hook {session-start|prompt|post-edit|stop} --host HOST "
-               "[--format claude|json|text] [--notify] [--unseen] [--root PATH]\n")
+_HOOK_USAGE = ("usage: iaso hook {session-start|prompt|post-edit|stop|pre-tool|question-answer} "
+               "--host HOST [--format claude|json|text] [--notify] [--unseen] [--root PATH]\n")
 _TURN_USAGE = ("usage: iaso turn {start|end} [--session ID] [--prompt-file F] "
                "[--format text|json] [--root PATH]\n"
                "The CLI-only fallback: `turn start` (the owner's message on stdin or in "
@@ -138,7 +138,9 @@ def hook_main(argv: list[str], start: float | None = None) -> int:
     kind = EVENTS.get(rest[0])
     host = str(opts.get("--host") or "claude-code")
     fmt = str(opts.get("--format") or "claude")
-    if kind is None or fmt not in FORMATS:
+    codex_tool = (host == "codex" and fmt == "claude" and not opts.get("--notify")
+                  and rest[0] in ("pre-tool", "question-answer"))
+    if (kind is None and not codex_tool) or fmt not in FORMATS:
         sys.stderr.write(f"iaso: unknown hook event or format\n{_HOOK_USAGE}")
         return 2
     data: dict[str, Any] = {}
@@ -157,6 +159,10 @@ def hook_main(argv: list[str], start: float | None = None) -> int:
 
         use_utf8_stdio()
         data = read_input(sys.stdin)
+    if codex_tool:
+        from iaso.hosts.codex import tools
+
+        return tools.run(rest[0], data, root=opts.get("--root"), start=start)
     display = ("status" if opts.get("--notify") else
                "unseen" if opts.get("--unseen") else "owner")
     return run_event(kind, data, host=host, fmt=fmt, root=opts.get("--root"), start=start,

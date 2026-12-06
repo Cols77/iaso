@@ -68,6 +68,21 @@ def test_only_a_yes_releases_done_and_the_merge(root: Path) -> None:
     assert _owed(root) == ([], [])
 
 
+def test_a_yes_shows_as_working_in_proof_and_readback(root: Path, capsys) -> None:
+    _answer(root, _offer(root), proof.YES)
+
+    assert proof.run("proof", ["SR-001", "--root", str(root), "--json"]) == 0
+    shown = json.loads(capsys.readouterr().out)
+    assert shown["shown_working"] is True
+    assert "evidence (shown working," in "\n".join(shown["lines"])
+
+    from iaso.readback import show_lines
+
+    lines, missing = show_lines(open_core(root), ["SR-001"])
+    assert not missing
+    assert any("evidence (shown working," in line for line in lines)
+
+
 @pytest.mark.parametrize("change", ["script", "words"])
 def test_the_yes_ends_when_the_script_or_the_words_change(root: Path, change: str) -> None:
     _answer(root, _offer(root), proof.YES)
@@ -209,3 +224,28 @@ def test_iaso_never_runs_the_script_itself(root: Path, tmp_path: Path) -> None:
     ran = tmp_path / "ran"
     _evaluated(root, f"#!/bin/bash\ntouch '{ran.as_posix()}'\n")
     assert not ran.exists() and list((root / ".iaso" / "proofs").glob("*-check.sh"))
+
+
+@pytest.mark.sr("SR-472")
+def test_a_script_running_python_or_pytest_gets_the_projects_interpreter() -> None:
+    """A check that runs `python3 -m pytest` runs the project's interpreter, which has pytest,
+    not the system python3 (SR-440's live check)."""
+    import shutil
+    import subprocess
+
+    script = '#!/bin/bash\npython3 -m pytest -q tests/x.py\n'
+    text = proof.with_prelude(script)
+    assert text.startswith("#!/bin/bash\n" + proof.PYTHON_PRELUDE)
+    assert "iaso --version" not in proof.PYTHON_PRELUDE      # no stop for an iaso it never runs
+    for alone in ('#!/bin/bash\necho hello\n', '#!/bin/bash\n# python is needed\necho hi\n'):
+        assert proof.with_prelude(alone) == alone
+    assert proof.guided_faults(text) == ""
+    bash = shutil.which("bash")
+    if bash is None or not (Path(__file__).resolve().parents[2] / "src" / "iaso").is_dir():
+        pytest.skip("needs bash and the source tree")
+    probe = proof.PYTHON_PRELUDE + 'command -v python3; command -v pytest\n'
+    found = subprocess.run([bash, "-c", probe], cwd=Path(__file__).resolve().parents[2],
+                           capture_output=True, text=True, timeout=60)
+    assert found.returncode == 0, found.stderr
+    py3, tool = found.stdout.split()
+    assert Path(py3).parent == Path(tool).parent and Path(py3).parent.name.startswith("tmp")

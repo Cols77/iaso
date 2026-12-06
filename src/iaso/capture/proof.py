@@ -264,7 +264,7 @@ def kind_hint(record: Record) -> str | None:
             "--kind live-session)")
 
 
-def proof_lines(record: Record) -> list[str]:
+def proof_lines(record: Record, *, guided_seen: bool = False) -> list[str]:
     """``iaso show``'s proof lines of a requirement (none for other kinds)."""
     if record.kind != "requirement":
         return []
@@ -279,7 +279,7 @@ def proof_lines(record: Record) -> list[str]:
     if evidence is None:
         lines.append(f"{rid} evidence: {NOT_SHOWN}")
     else:
-        verdict = "shown working" if evidence.get("passed") is True else \
+        verdict = "shown working" if evidence.get("passed") is True or guided_seen else \
             "guided check for the owner" if evidence.get("guided") else "did NOT show it working"
         lines.append(f"{rid} evidence ({verdict}, {_flat(evidence.get('at'))}): "
                      f"{_flat(evidence.get('summary'))}")
@@ -336,33 +336,51 @@ if [ -d "$IASO_CHECK_REPO/src/iaso" ]; then
     "no python here can run iaso from $IASO_CHECK_REPO/src (tried .venv, python3, python)"
   IASO_CHECK_BIN=$(mktemp -d)
   printf '#!/bin/sh\nexec "%s" -m iaso "$@"\n' "$IASO_CHECK_PY" > "$IASO_CHECK_BIN/iaso"
-  chmod +x "$IASO_CHECK_BIN/iaso"
+  for p in python python3; do   # the project's interpreter, which has pytest
+    printf '#!/bin/sh\nexec "%s" "$@"\n' "$IASO_CHECK_PY" > "$IASO_CHECK_BIN/$p"
+  done
+  printf '#!/bin/sh\nexec "%s" -m pytest "$@"\n' "$IASO_CHECK_PY" > "$IASO_CHECK_BIN/pytest"
+  chmod +x "$IASO_CHECK_BIN/iaso" "$IASO_CHECK_BIN/python" "$IASO_CHECK_BIN/python3" \
+    "$IASO_CHECK_BIN/pytest"
   export PATH="$IASO_CHECK_BIN:$PATH"
 fi
 iaso --version >/dev/null 2>&1 || iaso_check_stop "the iaso command does not run here"
 # iaso guided check: end of iaso's own lines
 """
+_IASO_STOP = ('iaso --version >/dev/null 2>&1 || iaso_check_stop '
+              '"the iaso command does not run here"\n')
+# a script that runs python or pytest but no iaso gets the project's interpreter (system
+# python3 may lack pytest), without the stop for an iaso command it never calls
+PYTHON_PRELUDE = GUIDED_PRELUDE.replace(_IASO_STOP, "")
 _RUNS_IASO = re.compile(r"(?m)(?:^|[\s;&|(`])iaso\s+[a-z-]")
+_RUNS_PYTHON = re.compile(r"(?m)(?:^|[\s;&|(`])(?:python3?|pytest)\s")
 _OWN_WRAPPER = re.compile(r"-m\s+iaso\b|\bbin/iaso\b")   # any python, any installed copy
 _HOOKS_INSTALL = re.compile(r"\bhooks\s+install\b")
 _LANDING_HOOK_GONE = re.compile(r"\brm\s+(-f\s+)?\S*hooks/post-commit")
 
 
 def with_prelude(text: str) -> str:
-    """``text`` with ``GUIDED_PRELUDE`` after its ``#!`` line when it runs iaso and does not
-    hold it yet; unchanged otherwise."""
-    if GUIDED_PRELUDE in text or not _RUNS_IASO.search(text):
+    """``text`` with ``GUIDED_PRELUDE`` after its ``#!`` line when it runs iaso, else
+    ``PYTHON_PRELUDE`` when a line that is no comment runs python or pytest; unchanged when it
+    holds either already or runs none of them."""
+    if GUIDED_PRELUDE in text or PYTHON_PRELUDE in text:
+        return text
+    if _RUNS_IASO.search(text):
+        prelude = GUIDED_PRELUDE
+    elif _RUNS_PYTHON.search(re.sub(r"(?m)^\s*#.*$", "", text)):
+        prelude = PYTHON_PRELUDE
+    else:
         return text
     first, sep, rest = text.partition("\n")
     if first.startswith("#!"):
-        return first + sep + GUIDED_PRELUDE + rest
-    return GUIDED_PRELUDE + text
+        return first + sep + prelude + rest
+    return prelude + text
 
 
 def guided_faults(text: str) -> str:
     """Why the script ``text`` is no guided check to offer, read without running it; ``""``
     when nothing is found (report-16fc558a)."""
-    own = text.replace(GUIDED_PRELUDE, "")
+    own = text.replace(GUIDED_PRELUDE, "").replace(PYTHON_PRELUDE, "")
     body = re.sub(r"(?m)^\s*#.*$", "", own)   # a comment satisfies and breaks no check below
     # comments and here-documents included: a "#" line there may still be written out and run
     if found := HARMFUL.search(own):
@@ -902,6 +920,8 @@ def run(command: str, argv: list[str]) -> int:
     parser.add_argument("--ask", action="store_true",
                         help="print the question-tool JSON asking the owner whether they saw "
                              "it working (refused unless the evidence passed)")
+    parser.add_argument("--host", choices=("claude-code", "codex"), default="claude-code",
+                        help="question format for --ask; Codex uses request_user_input")
     add_common(parser)
     try:
         args = parser.parse_args(argv)
@@ -955,15 +975,21 @@ def run(command: str, argv: list[str]) -> int:
         if args.ask:
             from iaso.stale import current_session
 
-            emit(ask(core, args.sr, current_session(core.root)), True)
+            request = ask(core, args.sr, current_session(core.root))
+            if args.host == "codex":
+                question, = request["questions"]
+                question["id"] = record.id
+                del question["multiSelect"]
+            emit(request, True)
             return 0
     except CaptureError as exc:
         print(f"iaso: {exc}", file=sys.stderr)
         return EXIT_USAGE
-    lines += proof_lines(record)
+    guided_seen = seen_by_owner(core, record)
+    lines += proof_lines(record, guided_seen=guided_seen)
     if args.as_json:
         emit({"id": record.id, "proof": proof_of(record), "evidence": evidence_of(record),
-              "shown_working": shown_working(record), "lines": lines}, True)
+              "shown_working": shown_working(record) or guided_seen, "lines": lines}, True)
     else:
         emit(lines, False)
     return 0

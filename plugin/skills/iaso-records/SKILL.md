@@ -48,11 +48,11 @@ exists, and you never decide on your own that the owner approved.
    question, stop asking, tell the owner in one plain line that the work waits for their
    answer, and do not rerun `ask` in a loop.
 4. Any other question to the owner also goes through the question tool, with options and their
-   consequences. A reply that asks back or asks to change the question and picks nothing is no
-   answer: answer it or make the change, then ask the same question again (a hook line says
-   so). Name the thing by title, never id; show only the differing words of two versions,
-   marked, side by side, the rest once (changes 1-2 words apart join); each option: what it
-   does, gives up. The "(Recommended)" option says why ("because ...").
+   consequences. In Codex: references/capture-doc.md. A reply that asks back or asks to change
+   the question and picks nothing is no answer: answer it or make the change, then ask it again
+   (a hook line says so). Name the thing by title, never id; show only the differing words of
+   two versions, marked, side by side, the rest once (changes 1-2 words apart join); each
+   option: what it does, gives up. The "(Recommended)" option says why ("because ...").
 5. What the stop hook hands you is for you, not the owner. One tagged "only the owner can
    settle this" (an open conflict, a regression on a confirmed requirement, a drift whose
    meaning changed): ask it at once with the question tool, plain words, options, no ids (or

@@ -117,19 +117,25 @@ def decider_verdict(core: Any, entry: Mapping[str, Any], backend: Any,
                  for part in parts]
     if not judgments or any(not j.backend.startswith("judge:") for j in judgments):
         return None
-    version = judgments[0].backend.split(":", 1)[1]
-    model = normalize_version(version)
-    calibration = (calibrations or {}).get(model) if model else None
-    threshold = (_kind_threshold(calibration, kind)
-                 if calibration is not None and not form_gap(core, calibration) else None)
-    floor = max(DECIDER_FLOOR, threshold or 0.0)   # DEC-143: the floor needs no calibration
     weakest = min(judgments, key=lambda j: j.probability or 0.0)
+    version = weakest.backend.split(":", 1)[1]
+    # parts may come from several models: each counts its own model's calibration, and the
+    # floor is the highest of them
+    calibration, threshold = None, None
+    for j in judgments:
+        model = normalize_version(j.backend.split(":", 1)[1])
+        found = (calibrations or {}).get(model) if model else None
+        own = (_kind_threshold(found, kind)
+               if found is not None and not form_gap(core, found) else None)
+        if own is not None and (threshold is None or own > threshold):
+            calibration, threshold = found, own
+    floor = max(DECIDER_FLOOR, threshold or 0.0)   # DEC-143: the floor needs no calibration
     labels = {j.verdict for j in judgments}
     worst = next((v for v in ("contradicts", "extends") if v in labels), "benign")
     return {"score": round(weakest.probability or 0.0, 6), "verdict": worst,
             "clears": all(j.verdict == "benign" and (j.probability or 0.0) > floor
                           for j in judgments),
-            "judge": judgments[0].backend, "model_version": version,
+            "judge": weakest.backend, "model_version": version,
             "confidence": weakest.confidence, "confidence_label": weakest.confidence_label,
             "fingerprints": [j.fingerprint for j in judgments], "parts": len(judgments),
             "calibration": calibration.digest if threshold is not None else None,
