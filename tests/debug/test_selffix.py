@@ -202,8 +202,9 @@ def test_ex3_a_changed_meaning_is_one_owner_question_and_no_commit(
 
 def test_ex4_three_failed_rounds_end_as_a_defect_report_and_ask_nothing(
         iaso_repo: Path) -> None:
+    # SR-483: only a benchmark run climbs by itself; an ordinary run waits for the owner's pick
     fixer = Fixer(fixes_nothing)
-    out, _, _ = _fix(iaso_repo, fixer, Meaning(True, "same"))
+    out, _, _ = _fix(iaso_repo, fixer, Meaning(True, "same"), benchmark={})
     assert out.state == "reported" and len(out.rounds) == 3
     assert fixer.models == ["sonnet", "opus", "fable"] and len(fixer.previous) == 2
     (row,) = [c for c in debug.open_cases(iaso_repo) if c["id"] == CASE]
