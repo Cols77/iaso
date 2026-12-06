@@ -1,8 +1,8 @@
 # iaso on other hosts: capability tables
 
 Sub-project 4 (`docs/specs/sp4-hosts-mcp.md`, SR-053 to SR-057; SR-380: the Pi adapter and the MCP
-server are removed, and the Codex and Hermes adapters are frozen while Claude Code is the agent
-working on iaso: `freeze:` in `.iaso/config.yaml`, awake when the host's session marker is set). Each table records the event
+server are removed; the Codex and Hermes adapters are kept and not frozen: their links and tests
+count like any other part). Each table records the event
 surface of the host version installed on this machine on 2026-10-06, read without running
 the host's agent: its documentation or `--help`, and, for Codex, the JSON schemas embedded
 in its binary. A row whose host has no mechanism uses the CLI-only fallback: the
@@ -91,11 +91,12 @@ delivered hook prompt. File presence and `iaso` in `plugins.enabled` are prerequ
 callback evidence. Delegated children are excluded when Hermes
 supplies `parent_session_id`; that metadata is conditional, so desktop, background and cron
 provenance are not certified. There is no native status
-bar or streaming transport receipt. Native `iaso`/`iaso-clarify` skills are installed by this follow-up as
-plugin-owned files under `<HERMES_HOME>/plugins/iaso/skills/`. The plugin registers
-the bare names `iaso` and `iaso-clarify`; Hermes resolves them explicitly as
-`iaso:iaso` and `iaso:iaso-clarify`. They are not copied to `.hermes/skills`
-and are not entries in the flat available-skills index.
+bar or streaming transport receipt. iaso's skills (`iaso-records`, `iaso-clarify`,
+`iaso-intent`, `iaso-debug`) are plugin-owned files under `<HERMES_HOME>/plugins/iaso/skills/`;
+the plugin registers them by their bare names and Hermes resolves them only as
+`iaso:iaso-records`, `iaso:iaso-clarify` and so on, never in the flat available-skills index.
+`/iaso` itself is the profile skill `<HERMES_HOME>/skills/iaso/SKILL.md` (DEC-714);
+uninstall removes both.
 
 Owner-run installation
 
