@@ -25,10 +25,12 @@ __all__ = ["conflict_card", "install", "merge_texts", "open_conflicts", "stated_
 
 
 def merge_texts(base: str, ours: str, theirs: str, *, labels: tuple[str, str],
-                reserve_ic: Callable[[], str], main: str | None = None) -> DriverResult:
+                reserve_ic: Callable[[], str], main: str | None = None,
+                pin_side: Callable[[Any], str | None] | None = None) -> DriverResult:
     from iaso.mergedriver.merge import merge_texts as _merge
 
-    return _merge(base, ours, theirs, labels=labels, reserve_ic=reserve_ic, main=main)
+    return _merge(base, ours, theirs, labels=labels, reserve_ic=reserve_ic, main=main,
+                  pin_side=pin_side)
 
 
 def open_conflicts(core: Any) -> tuple[IntentConflict, ...]:
