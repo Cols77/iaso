@@ -58,7 +58,7 @@ def save(part: str, choice: str, root: Any) -> str | None:
         return f"{part!r} is not a part ({', '.join(catalogue.PARTS)})"
     offered = catalogue.eligible(part, agent=providers.process_agent())["offered"]
     if not any(e["provider"] == provider and e["model"] == model for e in offered):
-        return f"{choice!r} is not eligible for {part} here; run `iaso models menu` to see which are"
+        return f"{choice!r} is not eligible for {part} here (see `iaso models menu`)"
     path = iaso_home() / "config.yaml"
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}

@@ -96,8 +96,8 @@ def _menu(root: Path, action: list[str], as_json: bool) -> int:
 
     if action == ["menu"]:
         rows = modelmenu.menu(root)
-        emit(rows if as_json else [f"{r['part']}: {r['current']['provider']}:{r['current']['model']}"
-                                   for r in rows], as_json)
+        emit(rows if as_json else [f"{r['part']}: {r['current']['provider']}:"
+                                   f"{r['current']['model']}" for r in rows], as_json)
         return 0
     if action[0] == "set" and len(action) == 3:
         refused = modelmenu.save(action[1], action[2], root)
