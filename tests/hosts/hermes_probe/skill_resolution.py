@@ -15,7 +15,7 @@ def main() -> int:
 
     manager = PluginManager()
     plugins._plugin_manager = manager
-    manifest = PluginManifest(name="iaso", source="project", path=str(plugin_dir))
+    manifest = PluginManifest(name="iaso", source="user", path=str(plugin_dir))
     context = PluginContext(manifest, manager)
     spec = importlib.util.spec_from_file_location("probe_iaso_plugin", plugin_dir / "plugin.py")
     module = importlib.util.module_from_spec(spec)

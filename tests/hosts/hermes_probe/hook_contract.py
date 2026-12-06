@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
-PINNED = "b20cc5f787ea816ea8645603b7b2ac8234dcb8b4"
+PINNED = "a6d60eda2aa6d0bf59189a79647ca8e35600a141"  # Hermes Agent v0.23.6
 def _source_root() -> Path:
     """The Hermes source checkout at PINNED: $HERMES_AGENT_SRC, else where Hermes installs on
     this OS (the account's real home: the test suite points HOME at a scratch folder)."""
@@ -25,12 +25,15 @@ def _source_root() -> Path:
 
 SOURCE_ROOT = _source_root()
 PRODUCERS = {
-    "on_session_start": ("agent/conversation_loop.py", "1107-1117"),
-    "pre_llm_call": ("agent/turn_context.py", "1389-1405"),
-    "post_tool_call": ("model_tools.py", "1184-1235"),
-    "pre_verify": ("hermes_cli/plugins.py", "6871-6917"),
-    "transform_llm_output": ("agent/turn_finalizer.py", "607-628"),
-    "post_llm_call": ("agent/turn_finalizer.py", "630-649"),
+    "on_session_start": ("agent/conversation_loop.py", "962-967"),
+    "pre_llm_call": ("agent/turn_context.py", "924-936"),
+    "post_tool_call": ("tools/calls.py", "92-97"),
+    "pre_verify": ("hermes_cli/plugins.py", "1406-1409"),
+    "transform_llm_output": ("agent/turn_finalizer.py", "549-557"),
+    "post_llm_call": ("agent/turn_finalizer.py", "507-520"),
+    "pre_tool_call": ("hermes_cli/plugins.py", "1292-1296"),
+    "subagent_stop": ("agent/subagents/results.py", "381-389"),
+    "on_session_end": ("agent/turn_finalizer.py", "916-929"),
 }
 
 
@@ -42,7 +45,7 @@ def _names_in_range(path: Path, line_range: str, event: str) -> set[str]:
         if not isinstance(node, ast.Call) or not (start <= node.lineno <= end):
             continue
         if not (isinstance(node.func, ast.Name)
-                and node.func.id in {"invoke_hook", "_invoke_hook"}):
+                and node.func.id in {"invoke_hook", "_invoke_hook", "_invoke_hook_safely"}):
             continue
         if (not node.args or not isinstance(node.args[0], ast.Constant)
                 or node.args[0].value != event):
@@ -62,8 +65,10 @@ def _assert_fixture(data: dict) -> None:
             f"{event}: absent_fields overlap kwargs")
         assert set(entry["absent_fields"]) <= _known_absent_fields(event, entry), (
             f"{event}: absent_fields contains an unverified field")
+        # v0.23.6 passes some fields through a payload dict or **CallIds: the keywords
+        # written at the call site are a subset of what the callback receives
         assert (_names_in_range(SOURCE_ROOT / relative, line_range, event)
-                == set(entry["kwargs"]))
+                <= set(entry["kwargs"]))
 
 
 def _source_checkout() -> str:
@@ -79,8 +84,13 @@ def _known_absent_fields(event: str, entry: dict) -> set[str]:
     return known - set(entry["kwargs"])
 
 
+def _home(root: Path) -> Path:
+    """The Hermes profile of this project (one iaso project per profile, DEC-713)."""
+    return root.parent / f"home-{root.name}"
+
+
 def _load_plugin(root: Path, name: str):
-    path = root / ".hermes" / "plugins" / "iaso" / "plugin.py"
+    path = _home(root) / "plugins" / "iaso" / "plugin.py"
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
@@ -89,8 +99,12 @@ def _load_plugin(root: Path, name: str):
 
 
 class _Context:
-    def __init__(self) -> None:
+    def __init__(self, cwd: Path) -> None:
         self.hooks: dict[str, object] = {}
+        self.cwd = cwd
+
+    def session_cwd(self) -> str:    # the calling session's own cwd, as Hermes's ctx gives it
+        return str(self.cwd)
 
     def register_hook(self, event: str, callback) -> None:
         self.hooks[event] = callback
@@ -135,10 +149,18 @@ def _replay_callbacks(data: dict) -> dict:
         root_a, root_b = (Path(temporary) / "A", Path(temporary) / "B")
         for root in (root_a, root_b):
             (root / ".iaso").mkdir(parents=True)
-            hermes_install.install(root, launcher="path")
+            saved = os.environ.get("HERMES_HOME")
+            os.environ["HERMES_HOME"] = str(_home(root))
+            try:
+                hermes_install.install(root, launcher="path")
+            finally:
+                if saved is None:
+                    os.environ.pop("HERMES_HOME", None)
+                else:
+                    os.environ["HERMES_HOME"] = saved
         plugin_a = _load_plugin(root_a, "iaso_plugin_a")
         plugin_b = _load_plugin(root_b, "iaso_plugin_b")
-        ctx_a, ctx_b = _Context(), _Context()
+        ctx_a, ctx_b = _Context(root_a), _Context(root_b)
         plugin_a.register(ctx_a)
         plugin_b.register(ctx_b)
         capture = _DispatchCapture()
@@ -157,7 +179,7 @@ def _replay_callbacks(data: dict) -> dict:
                 "session-b": (plugin_b, ctx_b, root_b),
             }
             events = ("on_session_start", "pre_llm_call", "post_tool_call",
-                      "pre_verify", "transform_llm_output", "post_llm_call")
+                      "pre_verify", "transform_llm_output", "post_llm_call")  # the SR-056 six
             # Alternate callback turns while both plugins have pending state. This is
             # deliberately not a pair of complete per-project replays: a swapped plugin
             # root must be observable from the captured session/cwd association.
@@ -203,14 +225,14 @@ def _replay_callbacks(data: dict) -> dict:
                    if call["payload"].get("session_id") == "session-a"]
         b_calls = [call for call in capture.calls
                    if call["payload"].get("session_id") == "session-b"]
-        assert a_calls and b_calls
+        assert a_calls and b_calls, "a plugin bound to the wrong root dispatched nothing"
         assert all(call["cwd"] == str(root_a) and call["payload"]["cwd"] == str(root_a)
                    for call in a_calls), "session-a dispatched outside project A"
         assert all(call["cwd"] == str(root_b) and call["payload"]["cwd"] == str(root_b)
                    for call in b_calls), "session-b dispatched outside project B"
         assert [call["payload"]["session_id"] for call in capture.calls[:8]] == [
             "session-a", "session-a", "session-b", "session-b",
-            "session-a", "session-b", "session-a", "session-b"]
+            "session-a", "session-a", "session-b", "session-b"]  # post-edit and edit-check
         return {"dispatches": len(capture.calls),
                 "explicit_parent_child_excluded": explicit_parent_child_excluded,
                 "parentless_cron_dispatched": any(

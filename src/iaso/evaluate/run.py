@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -69,12 +70,11 @@ def _name_the_judge(scratch: Path, host: Path | None) -> None:
                                          "jev": dict(judgment.jev)})
 
 
-def scratch_repo(parent: Path, host: Path | None = None) -> Path:
+def scratch_repo(parent: Path, host: Path | None = None, *, agent: str = "claude-code",
+                 judge_model: str = "") -> Path:
     """A git repository with a first commit (so hooks work), adopted by iaso with the Claude
     Code hooks installed (the owner's choice, DEC-306) and a judge named from ``host``."""
     from iaso.commands import init_repo
-    from iaso.hosts.claude_code import install
-
     root = Path(parent) / "scratch"
     root.mkdir(parents=True)
     _git(root, "init", "-q", "-b", "main")
@@ -84,6 +84,15 @@ def scratch_repo(parent: Path, host: Path | None = None) -> Path:
     init_repo(root)
     _name_the_judge(root, host)
     _test_with_the_hosts_python(root, host)
+    if agent == "hermes":   # SR-477: iaso installed for Hermes; the judge answers through it too
+        from iaso.capture.configfile import update_section
+        from iaso.hosts.hermes import install as hermes_install
+
+        update_section(root, "understand", {"dispatch": "hermes", "model": judge_model})
+        hermes_install.install(root)
+        return root
+    from iaso.hosts.claude_code import install
+
     install.install(root)
     _hear_stand_in(root)
     return root
@@ -233,7 +242,8 @@ def _new_run_dir(parent: Path, name: str) -> Path:
 
 def run_task(root: Path, task: Any, *, model: str, owner: Any, runs_dir: Path | None = None,
              claude=claude_turn, now=time.monotonic, binary: str | None = None,
-             limits: dict[str, int | None] | None = None) -> RunResult:
+             limits: dict[str, int | None] | None = None, host: str = "claude-code",
+             models: Any = None) -> RunResult:
     from iaso.hosts.claude_code import claude_binary, claude_missing
 
     binary = binary or claude_binary()
@@ -244,7 +254,8 @@ def run_task(root: Path, task: Any, *, model: str, owner: Any, runs_dir: Path | 
     home = Path(tempfile.mkdtemp(prefix="iaso-eval-"))
     try:   # the run folder keeps what is needed; the scratch repository never outlives the run
         return _run_task(root, task, home, model=model, owner=owner, runs_dir=runs_dir,
-                         claude=claude, now=now, binary=binary, limits=limits)
+                         claude=claude, now=now, binary=binary, limits=limits, host=host,
+                         models=models)
     finally:
         from iaso.understand.recover import forget_sessions_under
 
@@ -254,13 +265,15 @@ def run_task(root: Path, task: Any, *, model: str, owner: Any, runs_dir: Path | 
 
 def _run_task(root: Path, task: Any, home: Path, *, model: str, owner: Any,
               runs_dir: Path | None, claude, now, binary: str,
-              limits: dict[str, int | None] | None) -> RunResult:
+              limits: dict[str, int | None] | None, host: str = "claude-code",
+              models: Any = None) -> RunResult:
     limits = {**NO_LIMITS, **(limits or {})}
     run_cap_s = limits["minutes"] * 60 if limits["minutes"] else None
     root = Path(root)
     run_dir = _new_run_dir(runs_dir or state_dir(root) / "eval" / "runs",
-                           f"{time.strftime('%Y%m%dT%H%M%S')}-{task.name}-{model}")
-    scratch = scratch_repo(home, host=root)
+                           f"{time.strftime('%Y%m%dT%H%M%S')}-{task.name}-"
+                           + re.sub(r"[^\w.-]", "-", model))
+    scratch = scratch_repo(home, host=root, agent=host, judge_model=model)
     transcript: list[Turn] = []
     state: dict[str, Any] = {"session": None, "start": now(), "out_of_time": False}
 
@@ -308,4 +321,8 @@ def _run_task(root: Path, task: Any, home: Path, *, model: str, owner: Any,
                                                               unanswered)
     (run_dir / "score.json").write_text(json.dumps(score, indent=1), encoding="utf-8")
     print(score_mod.line(task.name, model, score))
+    if models is not None:
+        models.note("judge", model)
+        models.write(run_dir)
+        print(models.line())
     return RunResult(run_dir, scratch, score, issues, unanswered)

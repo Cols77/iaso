@@ -1,0 +1,260 @@
+"""SR-474: Hermes on OpenRouter free models, a cheap paid fallback that is named, and no key
+written to any file (DEC-698 orders the models; DEC-691 allows the paid one)."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import stat
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+from hosts.fake_hermes import install_fake_hermes, put_on_path
+from hosts_helpers import git, make_project
+
+from iaso import cli
+from iaso.contracts import DispatchError, Job
+from iaso.understand.dispatch import hermes as dispatch_hermes
+
+_REAL_ENV = dict(os.environ)    # before the isolation fixtures strip HOME and the credentials
+
+DEFAULT = "nvidia/nemotron-3-ultra-550b-a55b:free"
+ALTERNATES = ["nvidia/nemotron-3.5-super-vl:free", "google/gemma-4-31b-it:free"]
+PAID = "deepseek/deepseek-v4.1-flash-1017"
+KEY_NAME = "OPENROUTER_API_KEY"
+KEY = "sk-or-v1-0123456789abcdef0123456789abcdef-NOT-A-REAL-KEY"
+SCHEMA = {"type": "object", "properties": {"n": {"type": "integer"}}, "required": ["n"]}
+JOB = Job(id="read-0123456789abcdef", kind="read", session="s1", schema="read.v1")
+
+@pytest.fixture(autouse=True)
+def _profiles_in_tmp(request, tmp_path: Path, monkeypatch) -> None:
+    """Offline, throwaway Hermes profiles go under tmp_path, never the account's ~/.hermes;
+    the live tests use the real profiles folder, where Hermes finds its own packages."""
+    if request.node.get_closest_marker("hermes_live") is None:
+        from iaso.hosts.hermes import models
+
+        monkeypatch.setattr(models, "profiles_root", lambda: tmp_path / "profiles")
+
+
+
+@pytest.fixture
+def project(repo: Path, write_record) -> Path:
+    make_project(repo, write_record)
+    git(repo, "checkout", "-q", "-b", "feature")
+    return repo
+
+
+@pytest.fixture
+def hermes_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    home = tmp_path / "hermes-home"
+    home.mkdir()
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    return home
+
+
+def _setup(project: Path, capsys) -> tuple[int, str]:
+    code = cli.main(["hosts", "install", "hermes", "--model-setup", "--root", str(project)])
+    captured = capsys.readouterr()
+    return code, captured.out + captured.err
+
+
+def _everywhere(*roots: Path) -> list[Path]:
+    return [p for root in roots for p in root.rglob("*") if p.is_file() and ".git" not in p.parts]
+
+
+@pytest.mark.sr("SR-474")
+def test_ex1_model_setup_writes_the_free_chain_and_the_key_only_in_hermes_secrets(
+        project: Path, hermes_home: Path, monkeypatch, capsys) -> None:
+    (hermes_home / "config.yaml").write_text(
+        "agent:\n  max_turns: 7\ndisplay:\n  skin: plain\nmodel:\n  default: some/old:free\n",
+        "utf-8")
+    monkeypatch.setenv(KEY_NAME, KEY)
+    code, out = _setup(project, capsys)
+    assert code == 0, out
+    config = yaml.safe_load((hermes_home / "config.yaml").read_text("utf-8"))
+    assert config["model"]["provider"] == "openrouter"
+    assert config["model"]["base_url"] == "https://openrouter.ai/api/v1"
+    assert config["model"]["default"] == DEFAULT and config["model"]["default"].endswith(":free")
+    chain = config["fallback_providers"]
+    assert all(entry["provider"] == "openrouter" for entry in chain)
+    # DEC-698: the free alternates in order, the paid model only last
+    assert [e["model"] for e in chain if e["model"] != DEFAULT] == [*ALTERNATES, PAID]
+    # what the owner had stays
+    assert config["agent"] == {"max_turns": 7} and config["display"] == {"skin": "plain"}
+    # Hermes loads iaso's project plugin only when the profile enables it
+    assert "iaso" in config["plugins"]["enabled"]
+    # DEC-712: the key is in Hermes's own secrets file, owner-only, and nowhere else; not printed
+    assert KEY not in out
+    secrets_file = hermes_home / ".env"
+    assert f"{KEY_NAME}={KEY}" in secrets_file.read_text("utf-8").splitlines()
+    assert stat.S_IMODE(secrets_file.stat().st_mode) == 0o600
+    for path in _everywhere(hermes_home, project):
+        if path != secrets_file:
+            assert KEY.encode() not in path.read_bytes(), path
+
+
+@pytest.mark.sr("SR-474")
+def test_ex1_model_setup_keeps_the_other_secrets_and_replaces_an_old_key(
+        project: Path, hermes_home: Path, monkeypatch, capsys) -> None:
+    (hermes_home / ".env").write_text(
+        f"TELEGRAM_TOKEN=abc\nexport {KEY_NAME}=old-key\nOTHER=1", "utf-8")
+    monkeypatch.setenv(KEY_NAME, KEY)
+    assert _setup(project, capsys)[0] == 0
+    lines = (hermes_home / ".env").read_text("utf-8").splitlines()
+    assert lines == ["TELEGRAM_TOKEN=abc", "OTHER=1", f"{KEY_NAME}={KEY}"]
+
+
+@pytest.mark.sr("SR-474")
+def test_ex1_model_setup_twice_changes_nothing(project: Path, hermes_home: Path,
+                                               monkeypatch, capsys) -> None:
+    monkeypatch.setenv(KEY_NAME, KEY)
+    assert _setup(project, capsys)[0] == 0
+    first = (hermes_home / "config.yaml").read_bytes()
+    assert _setup(project, capsys)[0] == 0
+    assert (hermes_home / "config.yaml").read_bytes() == first
+
+
+@pytest.mark.sr("SR-474")
+def test_model_setup_dry_run_writes_nothing(project: Path, hermes_home: Path,
+                                            monkeypatch, capsys) -> None:
+    monkeypatch.setenv(KEY_NAME, KEY)
+    code = cli.main(["hosts", "install", "hermes", "--model-setup", "--dry-run",
+                     "--root", str(project)])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "nothing written" in out
+    assert not (hermes_home / "config.yaml").exists()
+
+
+@pytest.mark.sr("SR-474")
+def test_ex3_model_setup_without_the_key_names_the_variable_and_changes_nothing(
+        project: Path, hermes_home: Path, tmp_path: Path, monkeypatch, capsys) -> None:
+    fake = install_fake_hermes(tmp_path / "fake")
+    put_on_path(monkeypatch, fake)
+    monkeypatch.delenv(KEY_NAME, raising=False)
+    _code, out = _setup(project, capsys)
+    assert KEY_NAME in out
+    assert not (hermes_home / "config.yaml").exists()
+    assert fake.calls() == []
+
+
+def _dispatch(fake_model: str, steps: list[str]):
+    delegate = dispatch_hermes.HermesCliDelegate()
+    return dispatch_hermes.HermesDispatcher(delegate=delegate, model=fake_model, timeout_s=30).run(
+        JOB, system="Answer.", user="{}", schema=SCHEMA, on_step=steps.append)
+
+
+@pytest.mark.sr("SR-474")
+def test_ex3_a_job_without_the_key_runs_nothing_and_names_the_variable(
+        hermes_home: Path, tmp_path: Path, monkeypatch) -> None:
+    (hermes_home / "config.yaml").write_text(
+        "model:\n  provider: openrouter\n  default: " + DEFAULT + "\n", "utf-8")
+    fake = install_fake_hermes(tmp_path / "fake", json_answer='{"n": 1}')
+    put_on_path(monkeypatch, fake)
+    monkeypatch.delenv(KEY_NAME, raising=False)
+    with pytest.raises(DispatchError) as caught:
+        _dispatch(DEFAULT, [])
+    assert KEY_NAME in str(caught.value) or KEY_NAME in getattr(caught.value, "message", "")
+    assert fake.calls() == []
+
+
+@pytest.mark.sr("SR-474")
+def test_ex2_every_free_model_rate_limited_retries_once_on_the_paid_one_and_says_so(
+        hermes_home: Path, tmp_path: Path, monkeypatch) -> None:
+    (hermes_home / "config.yaml").write_text(
+        "model:\n  provider: openrouter\n  default: " + DEFAULT + "\n", "utf-8")
+    fake = install_fake_hermes(tmp_path / "fake", fail_free=True, json_answer='{"n": 1}')
+    put_on_path(monkeypatch, fake)
+    monkeypatch.setenv(KEY_NAME, KEY)
+    steps: list[str] = []
+    assert _dispatch(DEFAULT, steps) == {"n": 1}
+    models = fake.models()
+    assert models[0] == DEFAULT
+    assert models[-1] == PAID and models.count(PAID) == 1      # retried once, last
+    assert all(m.endswith(":free") for m in models[:-1])
+    assert any(PAID in step for step in steps), steps          # the run names the paid model
+
+
+@pytest.mark.sr("SR-474")
+def test_ex2_a_free_answer_is_never_reported_as_paid(
+        hermes_home: Path, tmp_path: Path, monkeypatch) -> None:
+    (hermes_home / "config.yaml").write_text(
+        "model:\n  provider: openrouter\n  default: " + DEFAULT + "\n", "utf-8")
+    fake = install_fake_hermes(tmp_path / "fake", json_answer='{"n": 2}')
+    put_on_path(monkeypatch, fake)
+    monkeypatch.setenv(KEY_NAME, KEY)
+    steps: list[str] = []
+    assert _dispatch(DEFAULT, steps) == {"n": 2}
+    assert fake.models() == [DEFAULT]
+    assert not any(PAID in step or "paid" in step.lower() for step in steps), steps
+
+
+# ---------------------------------------------------------------------------- live
+
+LIVE = pytest.mark.skipif(
+    not (_REAL_ENV.get("IASO_LIVE_HERMES") == "1" and _REAL_ENV.get(KEY_NAME)
+         and shutil.which("hermes", path=_REAL_ENV.get("PATH", ""))),
+    reason="live: set IASO_LIVE_HERMES=1 with OPENROUTER_API_KEY in the environment and "
+           "hermes installed")
+
+
+@pytest.mark.hermes_live
+@pytest.mark.sr("SR-474")
+@LIVE
+def test_ex1_live_hermes_answers_from_a_free_model_and_no_file_holds_the_key(
+        project: Path, tmp_path: Path, monkeypatch, capsys) -> None:
+    """The real Hermes in a fresh profile set up by iaso: the usage report names a :free model
+    and no file under the profile or the project holds the key."""
+    import json
+
+    from hosts.hermes_live_profile import GUARD_BYPASS, live_profile
+
+    hermes_bin = shutil.which("hermes", path=_REAL_ENV["PATH"])
+    with live_profile(hermes_bin, _REAL_ENV) as home:
+        env = {**_REAL_ENV, **GUARD_BYPASS, "HERMES_HOME": str(home)}
+        monkeypatch.setenv("HERMES_HOME", str(home))
+        monkeypatch.setenv(KEY_NAME, _REAL_ENV[KEY_NAME])
+        code, out = _setup(project, capsys)
+        assert code == 0, out
+        usage = tmp_path / "usage.json"
+        done = subprocess.run(
+            [hermes_bin, "-z", "Reply with the single word PONG.", "--usage-file", str(usage)],
+            capture_output=True, text=True, env=env, timeout=240, cwd=tmp_path)
+        assert done.returncode == 0, done.stderr[-400:]
+        assert "PONG" in done.stdout.upper()
+        assert json.loads(usage.read_text("utf-8"))["model"].endswith(":free")
+        secrets_file = home / ".env"
+        assert stat.S_IMODE(secrets_file.stat().st_mode) == 0o600
+        for path in _everywhere(home, project):
+            if path != secrets_file:
+                assert _REAL_ENV[KEY_NAME].encode() not in path.read_bytes(), path
+
+
+@pytest.mark.sr("SR-476")
+def test_model_setup_also_installs_iaso_for_hermes(project: Path, hermes_home: Path,
+                                                   monkeypatch, capsys) -> None:
+    monkeypatch.setenv(KEY_NAME, KEY)
+    code, out = _setup(project, capsys)
+    assert code == 0, out
+    assert (hermes_home / "plugins" / "iaso" / "plugin.py").exists(), out
+    assert not (project / ".hermes" / "plugins" / "iaso").exists()
+
+
+@pytest.mark.sr("SR-474")
+def test_ex4_an_evaluation_profile_holds_the_key_and_is_deleted_after(
+        tmp_path: Path, monkeypatch) -> None:
+    from iaso.hosts.hermes import models
+
+    fake = install_fake_hermes(tmp_path / "fake")
+    put_on_path(monkeypatch, fake)
+    monkeypatch.setenv(KEY_NAME, KEY)
+    with models.throwaway_profile(shutil.which("hermes")) as home:
+        assert home.parent == tmp_path / "profiles"
+        secrets_file = home / ".env"
+        assert f"{KEY_NAME}={KEY}" in secrets_file.read_text("utf-8").splitlines()
+        assert stat.S_IMODE(secrets_file.stat().st_mode) == 0o600
+        config = yaml.safe_load((home / "config.yaml").read_text("utf-8"))
+        assert config["model"]["default"] == DEFAULT
+    assert not home.exists()

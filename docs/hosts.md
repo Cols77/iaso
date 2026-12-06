@@ -44,51 +44,55 @@ a trusted hash per hook, so the owner trusts iaso's hooks once in Codex before t
 | edit | none needed: the stop event's one `git status` catches every edit | n/a | same |
 | stop | `Stop` hook: `iaso hook stop --host codex --format claude` (block at most once, never while `stop_hook_active`) | yes | `iaso turn end` |
 | stop (owner summary) | `notify` in `.codex/config.toml`: `iaso hook stop --host codex --format text --notify`, Codex appends the turn's JSON; it refreshes the status, never blocks and never rewrites the stated set (`notify` output is not shown to the owner) | yes, unless the project or user configuration already sets `notify` (kept) | `iaso status` |
+| session env | `register(ctx)` calls `ctx.register_session_env` for `IASO_SESSION_ID` and the agent-session marker: each session's tool subprocesses get its own `IASO_SESSION_ID` (the id the hooks pass to iaso) and `hermes`, resolved at spawn, only for sessions a hook has seen inside the project root; a Hermes without it falls back to the process-wide marker below | yes | marker |
 | guard | owner-terminal guard (always); marker `IASO_AGENT_SESSION=codex` through `shell_environment_policy.set` in `.codex/config.toml` | yes, unless a foreign `shell_environment_policy` table exists (kept; status says the marker is missing) | `iaso hosts status codex` names the missing marker |
 
-## Hermes (Hermes Agent 0.21.0) — `iaso hosts install hermes` (SR-056)
+## Hermes (Hermes Agent 0.23.6) — `iaso hosts install hermes` (SR-056)
 
 Hermes plugins are directories with `plugin.yaml` and an `__init__.py` exposing
-`register(ctx)` (hermes_cli/plugins.py). Project plugins load from `.hermes/plugins/<name>/`
-only with `HERMES_ENABLE_PROJECT_PLUGINS=1`. Hooks: `on_session_start` (return ignored),
+`register(ctx)` (hermes_cli/plugins.py). User plugins load from `<HERMES_HOME>/plugins/<name>/` when the profile's `plugins.enabled`
+lists them; the gateway that runs every turn (including `hermes -z`) loads no project
+`.hermes/plugins` (DEC-713). Hooks: `on_session_start` (return ignored),
 `pre_llm_call` (returns `{"context": ...}`, appended to the turn's user message),
-`post_tool_call`, `pre_verify` (accepts `{"decision": "block", "reason": ...}` to keep the
+`pre_tool_call` (returns `{"action": "block", "message": ...}` to refuse a tool call), `post_tool_call`, `subagent_stop` (`parent_session_id`, `child_session_id`), `on_session_end`, `pre_verify` (accepts `{"decision": "block", "reason": ...}` to keep the
 agent going, fires when the turn edited code), `transform_llm_output` (a returned string
-replaces the reply), `post_llm_call` (`assistant_response`); commands with
-`ctx.register_command`, messages with `ctx.inject_message`. Hermes runs its own
+replaces the reply), `post_llm_call` (`assistant_response`). Hermes runs its own
 interpreter, so the plugin calls the iaso CLI (`--format json`) rather than importing iaso.
 
 | iaso event | Hermes mechanism | Installed | Fallback |
 |---|---|---|---|
 | session-start | `on_session_start` only records a pending session; after ancestry filtering, the brief rides on the first `pre_llm_call` | yes | selected root-local context block |
 | prompt | `pre_llm_call` (`user_message`): `iaso hook prompt --host hermes --format json`, `agent_context` returned as context (logged `via: hook`) | yes | `iaso turn start` |
-| edit | `post_tool_call` for `write_file` and `patch`: `iaso hook post-edit` in the background | yes | stop's `git status` |
+| edit | `post_tool_call` for `write_file` and `patch`: `iaso hook post-edit` and `iaso hook edit-check` in the background | yes | stop's `git status` |
+| write guard | `pre_tool_call` for `write_file`, `patch`, `terminal` and `delegate_task`: `iaso hook pre-tool --host hermes`, with the Claude names the guard expects (`Write`, `Edit`, `Bash`, `Agent`); a refusal returns `{"action": "block", "message": ...}` before the tool runs, so a write waits while a question waits | yes | owner-terminal guard |
+| owner's answer | `post_tool_call` for `clarify`: its questions and `user_response` become an AskUserQuestion payload for `iaso hook question-answer`, logged as the owner's (`via: question-tool`); a cancelled or unanswered question records nothing | yes | `iaso confirm` |
+| subagent stop | `subagent_stop` (carries the parent's session id): `iaso hook subagent-stop` | yes | n/a |
+| session end | `on_session_end` (fires after each turn and at shutdown): `iaso hook session-end` | yes | n/a |
 | stop | `pre_verify` (edited turns): the stop event, `block` returned once (`attempt == 0`); `transform_llm_output` (other turns): the stop event, never a block | yes | `iaso turn end` |
 | stop (owner summary) | `transform_llm_output` appends `owner_lines` to the reply the owner reads; `post_llm_call` checks the reply carries them, else (interrupted turn, empty reply, another plugin's transform won, an older Hermes) reruns the stop event `--unseen`, so no stated record stays marked shown | yes | `iaso status` |
 | child agents | sessions with `parent_session_id` are skipped (including startup deferred until after filtering); this does not certify provenance for parentless synthetic or scheduled turns | yes | n/a |
-| owner commands | `/iaso <words>` (`ctx.register_command`): the words are passed to the agent with `ctx.inject_message` | yes | CLI |
+| owner commands | `/iaso` is a Hermes profile skill (`<HERMES_HOME>/skills/iaso/SKILL.md`, written from the same command text Claude Code uses; the plugin registers no command, because a plugin command cannot reach the agent in a one-shot or gateway turn, DEC-714). Hermes expands `/iaso <words>` into an ordinary turn, and `pre_llm_call` hands iaso `/iaso <words>` recovered from that scaffold (`/iaso intent <words>` for the `iaso-intent` skill, likewise `iaso-clarify`) | yes | CLI |
+| install location | the plugin is written to `<HERMES_HOME>/plugins/iaso/` with the project root inside it; each callback acts only when `ctx.session_cwd()` (else the process cwd) is inside that root, so one profile serves one iaso project and a second project's install is refused naming the first; an old `.hermes/plugins/iaso` copy iaso generated is removed on install | yes | n/a |
 | guard | owner-terminal guard (always); `register(ctx)` sets `IASO_AGENT_SESSION=hermes` in Hermes' environment, which its local terminal tool inherits (not remote terminal backends) | yes | `iaso hosts status hermes` labels the CLI fallback and marker status as runtime-unverified |
 
 Release A support boundary
 
 The tested surface is a project-bound event bridge. The generated plugin binds subprocesses
-to the exact installed project root and refuses to run outside a valid `.hermes/plugins/iaso/plugin.py`
-layout with a root-local `.iaso` directory; this does not provide multi-project routing for a
-globally loaded plugin. Context selection is root-only and follows Hermes' selected current
+to the project root written into it and does nothing for a session outside that root or when
+the root has no `.iaso` directory; it does not route several projects through one profile. Context selection is root-only and follows Hermes' selected current
 target; ancestor/nested files, Cursor rules and other context sources are not universally
 preserved, and uninstall does not chase historical block locations. Installation is idempotent,
 preserves foreign plugin files and recognized existing context, and conservatively keeps
 Claude-named and `AGENTS.override.md` instruction blocks on uninstall because ownership is
 shared or unknown.
 
-Runtime activation remains unverified until the owner enables the trusted project plugin and
-observes a delivered hook prompt. File presence and `HERMES_ENABLE_PROJECT_PLUGINS=1` are
-discovery prerequisites, not callback evidence. Delegated children are excluded when Hermes
+Runtime activation remains unverified until the owner enables the plugin and observes a
+delivered hook prompt. File presence and `iaso` in `plugins.enabled` are prerequisites, not
+callback evidence. Delegated children are excluded when Hermes
 supplies `parent_session_id`; that metadata is conditional, so desktop, background and cron
-provenance are not certified. `/iaso`
-injection outside the CLI requires supported routing and grants, and there is no native status
+provenance are not certified. There is no native status
 bar or streaming transport receipt. Native `iaso`/`iaso-clarify` skills are installed by this follow-up as
-plugin-owned files under `.hermes/plugins/iaso/skills/`. The plugin registers
+plugin-owned files under `<HERMES_HOME>/plugins/iaso/skills/`. The plugin registers
 the bare names `iaso` and `iaso-clarify`; Hermes resolves them explicitly as
 `iaso:iaso` and `iaso:iaso-clarify`. They are not copied to `.hermes/skills`
 and are not entries in the flat available-skills index.
@@ -96,19 +100,17 @@ and are not entries in the flat available-skills index.
 Owner-run installation
 
 ```bash
-iaso hosts install hermes
-# For an owner-run profile allowlist, independently of project discovery:
-export HERMES_ENABLE_PROJECT_PLUGINS=1
-hermes plugins enable iaso
+iaso hosts install hermes --model-setup   # plugin into the profile, iaso in plugins.enabled
+# or: iaso hosts install hermes && hermes plugins enable iaso
 # Restart the intended Hermes process after enabling.
 iaso hosts status hermes
 ```
 
-These commands are Git Bash syntax on Windows; use the equivalent environment assignment in
-other shells. `hermes plugins enable iaso` changes the owner's selected Hermes profile
-allowlist; it does not discover projects or prove that a project plugin is active. Project
-discovery is the separate `HERMES_ENABLE_PROJECT_PLUGINS=1` prerequisite. The status command
-intentionally reports runtime activation as unverified.
+These commands are Git Bash syntax on Windows. `HERMES_HOME` selects the profile (default
+`~/.hermes`). `hermes plugins enable iaso` and `--model-setup` both add `iaso` to the profile's
+`plugins.enabled`; neither proves that the plugin is active. `status` reports the plugin path,
+the project it is bound to, and whether `iaso` is in `plugins.enabled`, and intentionally
+reports runtime activation as unverified.
 The CLI fallback remains in the selected context file and covers `turn start`/`turn end`,
 owner words, proposed intent, and unseen-summary limitations.
 
