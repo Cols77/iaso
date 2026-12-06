@@ -85,21 +85,66 @@ def test_union_merged_fork_accepted(paths: IasoPaths, tmp_path: Path) -> None:
 
 
 def test_concurrent_appends_do_not_interleave(paths: IasoPaths) -> None:
+    failed: list[BaseException] = []
+
     def worker(n: int) -> None:
-        for i in range(10):
-            log.append(paths, "events", "repin", {"worker": n, "i": i, "pad": "x" * 200})
+        try:
+            for i in range(10):
+                log.append(paths, "events", "repin", {"worker": n, "i": i, "pad": "x" * 200})
+        except BaseException as exc:  # a writer that gives up reads as its error, not a count
+            failed.append(exc)
 
     threads = [threading.Thread(target=worker, args=(n,)) for n in range(4)]
     for t in threads:
         t.start()
     for t in threads:
         t.join()
+    assert failed == []
     entries = log_entries(paths.root, "events")
     assert len(entries) == 40 and len(entry_files(paths.root)) == 40
     assert log.verify_chain(paths, "events") == []
     digests = [e["digest"] for e in entries]
     assert [e["prev"] for e in entries[1:]] == digests[:-1]
     assert not paths.lock.exists()
+
+
+def _held_lock(paths: IasoPaths) -> None:
+    """The lock as a live writer of this process holds it: not stale, holder alive."""
+    import os
+
+    paths.cache.mkdir(parents=True, exist_ok=True)
+    paths.lock.write_text(str(os.getpid()), encoding="utf-8")
+
+
+def test_append_waits_for_a_holder_past_two_seconds(paths: IasoPaths) -> None:
+    """report-616b17c3: on a busy machine a writer holds the lock past 2 s; the next append
+    waits for it and keeps its entry."""
+    import time
+
+    _held_lock(paths)
+    release = threading.Timer(2.5, paths.lock.unlink)
+    began = time.monotonic()
+    release.start()
+    try:
+        log.append(paths, "events", "repin", {"i": 0})
+    finally:
+        release.cancel()
+    assert time.monotonic() - began >= 2.4
+    assert [e["payload"]["i"] for e in log_entries(paths.root, "events")] == [0]
+    assert not paths.lock.exists()
+
+
+def test_under_a_hook_time_limit_the_wait_ends_with_the_time_left(paths: IasoPaths) -> None:
+    import time
+
+    from iaso import timebox
+
+    _held_lock(paths)
+    began = time.monotonic()
+    with timebox.until(0.2), pytest.raises(log.LogLockTimeout):
+        log.append(paths, "events", "repin", {})
+    assert time.monotonic() - began < 2.0
+    assert log_entries(paths.root, "events") == []
 
 
 def test_read_kinds_streams_and_legacy_offset(paths: IasoPaths) -> None:

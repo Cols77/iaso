@@ -39,8 +39,11 @@ from iaso.normalize import canonical_json, sha256_bytes
 from iaso.paths import IasoPaths, state_dir
 
 SCHEMA = 1
-LOCK_WAIT_S = 2.0
 LOCK_STALE_S = 10.0
+# report-616b17c3: a waiter outlasts any holder whose lock still counts as live, so a busy
+# machine delays an append and never loses it; under a hook's time limit (timebox.until)
+# it waits only the time left
+LOCK_WAIT_S = LOCK_STALE_S + 2.0
 APPEND_BATCH_SIZE = 32  # bound each lock hold; every entry remains its own immutable file
 PACK_VERSION = 1
 # A cold read takes the entry files the pack cache misses from git's object store in one
@@ -310,8 +313,10 @@ class _Lock:
         self.path = paths.lock
 
     def __enter__(self) -> _Lock:
+        from iaso import timebox
+
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        deadline = time.monotonic() + LOCK_WAIT_S
+        deadline = time.monotonic() + (timebox.cap(LOCK_WAIT_S) or LOCK_WAIT_S)
         while True:
             try:
                 fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
