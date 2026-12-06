@@ -14,10 +14,11 @@ from pathlib import Path
 from typing import Any
 
 from iaso.contracts import DispatchError
+from iaso.hosts.hermes import models as openrouter
 from iaso.understand.dispatch.hermes import HermesCliDelegate
 
 KEY_ENV = "OPENROUTER_API_KEY"
-PAID_FALLBACK = "deepseek/deepseek-v4.1-flash-1017"     # DEC-698: the cheap paid last resort
+PAID_FALLBACK = openrouter.PAID_MODEL     # DEC-698: the cheap paid last resort
 _DROP = ("IASO_JOB", "IASO_WORKER", "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_OAUTH_TOKEN",
          "ANTHROPIC_API_KEY")
 
@@ -84,8 +85,8 @@ class FallbackDelegate(HermesCliDelegate):
             text = super().delegate(prompt, tools=tools, model=model, timeout_s=timeout_s,
                                     job_id=job_id)
         except DispatchError as exc:
-            # an OpenRouter model ("/") already went down its chain to the paid one
-            if model == PAID_FALLBACK or exc.step == "start" or "/" in model:
+            # a free model's chain already ended on the paid one: never twice
+            if exc.step == "start" or openrouter.chain(model)[-1] == PAID_FALLBACK:
                 raise
             self.log.note(self.role, model)
             text = super().delegate(prompt, tools=tools, model=PAID_FALLBACK,

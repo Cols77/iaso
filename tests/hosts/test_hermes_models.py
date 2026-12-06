@@ -313,3 +313,33 @@ def test_the_model_chain_shares_the_one_time_limit(hangs: bool, tmp_path: Path,
                                                      timeout_s=60, job_id="j")
     chain = len(models.chain(DEFAULT))
     assert given == ([60] if hangs else [60, 50, 40, 30][:chain])   # never past 60 s in all
+
+
+@pytest.mark.sr("SR-474")
+@pytest.mark.parametrize("model, calls", [
+    (DEFAULT, [DEFAULT]),                                   # its chain already ended on PAID
+    ("anthropic/claude-x", ["anthropic/claude-x", PAID]),   # no chain: one paid retry
+    ("haiku", ["haiku", PAID]),
+])
+def test_the_evaluation_calls_the_paid_model_at_most_once(model: str, calls: list[str],
+                                                          monkeypatch) -> None:
+    from iaso.evaluate import hermes_host
+
+    seen: list[str] = []
+
+    def base(self, prompt, *, tools, model, timeout_s, job_id):
+        seen.append(model)
+        if model != PAID:
+            raise DispatchError("run", "the model failed")
+        self.used_model = model
+        return "ok"
+
+    monkeypatch.setattr(dispatch_hermes.HermesCliDelegate, "delegate", base)
+    log = hermes_host.ModelLog()
+    delegate = hermes_host.FallbackDelegate("judge", log, env={})
+    try:
+        delegate.delegate("p", tools=(), model=model, timeout_s=5, job_id="j")
+    except DispatchError:
+        pass
+    assert seen == calls
+    assert log.paid == (["judge"] if PAID in calls else [])
