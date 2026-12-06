@@ -4,6 +4,7 @@ default (said once)."""
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 
 import pytest
@@ -117,7 +118,7 @@ def test_a_model_chosen_for_claude_is_the_one_every_claude_run_starts_with(
     monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin")
     write_yaml(repo / ".iaso" / "config.yaml",
                {"understand": {"models": {"claude-code": {"sonnet": "haiku", "haiku": "m-own"}}}})
-    with pytest.raises(Exception):   # the fake claude gives no answer; its argv is what counts
+    with contextlib.suppress(Exception):   # the fake claude gives no answer; its argv counts
         FixerDispatcher(root=repo)(round=1, worktree=repo, model="sonnet")
     argv = started(bin_dir, "claude")[0]
     assert argv[argv.index("--model") + 1] == "haiku"

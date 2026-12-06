@@ -112,15 +112,21 @@ def test_dry_run_writes_and_reserves_nothing(tmp_path: Path) -> None:
 def test_second_run_is_a_no_op(tmp_path: Path) -> None:
     s = scenario.build(tmp_path)
     ids.merge_fix(open_core(s.origin))
-    files = {p: p.read_bytes() for p in s.origin.rglob("*") if p.is_file()
-             and ".git" not in p.parts}
+    # the index cache saves a stamp only once a file is older than store._RACY_S, so a slow
+    # second run rewrites it: not part of what must stay the same
+    cache = s.origin / ".iaso" / "cache"
+
+    def snapshot() -> dict[Path, bytes]:
+        return {p: p.read_bytes() for p in s.origin.rglob("*") if p.is_file()
+                and ".git" not in p.parts and not p.is_relative_to(cache)}
+
+    files = snapshot()
     ref = run_git(s.origin, "rev-parse", ids.REF).strip()
     again = ids.merge_fix(open_core(s.origin))
     assert again.renumbered == () and again.remaining == ()
     assert "nothing to fix" in again.lines[0]
     assert run_git(s.origin, "rev-parse", ids.REF).strip() == ref
-    assert {p: p.read_bytes() for p in s.origin.rglob("*") if p.is_file()
-            and ".git" not in p.parts} == files
+    assert snapshot() == files
 
 
 def test_pure_renumber_pins_repinned_other_stale_kept(tmp_path: Path) -> None:

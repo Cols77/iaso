@@ -18,9 +18,16 @@ A phase's gate agent ends by reporting its gate to the owner's band:
 the phase's place among the script's n phases); the band draws only that, the workflow view
 keeps the agents.
 
+What you tell the owner is in plain words: never an iaso command, flag or file name
+(`capture --prompt`), never your own steps or retries; a word of iaso's (judge, record,
+loop, repin) is explained in a few words the first time you use it.
+
 Open: `iaso intent open --wait` on the owner's words. It drafts the candidates (what will
 be done, what won't, assumptions labelled) and says which check it ran; act on that answer
 as iaso-clarify does (ready, ask, a choice question, couldn't check, waiting).
+In Codex the loop opens only from this thread's request as Codex's own hook recorded it. When
+`intent open` says none is recorded, tell the owner what it printed and stop: never record the
+message yourself (`iaso turn start`) to open the loop.
 
 The owner's band shows the loop's step and the current task: as you go, run
 `iaso intent progress --task <words> --done N --total M` in the owner's words
@@ -39,11 +46,21 @@ Stage A, clarify and integrate, until `iaso intent gate clarify` passes:
   gaps are derived from it. A question with a recommendable answer is not asked: it is an
   assumption, recorded with
   `iaso decide --question Q --chosen <it> --alt B --recommend <it>`.
-- Check each candidate against the confirmed records: `iaso show <ID>` for the examples it
-  touches, `iaso inflight` for the same intent on another branch, and capture's "may
+- Check each candidate against every live record, confirmed or still proposed:
+  `iaso brief --all` lists them, `iaso show <ID>` gives the examples it
+  touches, `iaso inflight` the same intent on another branch, and capture prints "may
   change" and "contradicts" lines. A contradiction or an extension is a question to the
-  owner, naming the requirement and its example, asked before the candidate is written;
-  never a silent choice.
+  owner, naming the earlier intent or requirement and its example, asked before the
+  candidate is written; never a silent choice. On the answer that the new one replaces it,
+  capture with `"supersedes": ["INT-###"]` in the intent (and in each requirement that
+  replaces one); on the answer that both stand, capture a decision with `"decides"` naming
+  the earlier record. The clarify gate judges the records itself and refuses while a
+  contradicted intent or requirement is neither superseded nor decided.
+- When the owner's opening request itself states how they will see it working, that is the
+  proof: do not ask for it again. When its last line is exactly `Evaluator: yes`, add
+  `--evaluator` without asking; when it is exactly `Evaluator: no`, add nothing and do not
+  offer it. Any other wording about the evaluator, or none, is no choice: offer it.
+  `--evaluator` refused: ask the question below, once.
 - Ask the owner how they will see this working ("how will you see this working?"); that is
   the proof, recorded on each requirement with `iaso proof SR-### --plan ... --kind
   live-session|hook|command|other`. A proof that can only be shown once the branch is in main
@@ -94,13 +111,18 @@ the meaning changed.
 Proofs the owner picked the evaluator for are not shown by you: run `iaso evaluate proof
 INT-###` once the build is done (one evaluator exercises the intent through all its
 proofs and gives one verdict) and do what its line says.
-Verified: tell the owner the verdict and where the evidence is in your
+Verified: the proof is confirmed; tell the owner the verdict, that it is
+confirmed (never that their acceptance is pending) and where the evidence is in your
 final message, ask nothing. Not verified: fix what it names and run it again, asking
 nothing; still not verified after that retry: tell the owner in one plain line what was not
-shown, and leave the loop open. Could not check: show that proof yourself and ask with
-`iaso proof SR-### --ask`. The owner says they do not accept a verdict: `iaso proof
-SR-### --overrule`. Never record a verdict by hand. A post-merge proof with the evaluator
-picked is checked the same way the turn after the landing.
+shown, and leave the loop open. Could not check, and every proof checked by hand (no
+evaluator picked): give the owner a guided check, one script in the repository that makes
+what it needs and runs with one command in another terminal (the evaluator's when it left
+one, else you write it), record it with `iaso proof SR-### --guided SCRIPT --expect TEXT
+--failure TEXT`, then ask with `iaso proof SR-### --ask`: only their yes releases it.
+Never for a proof the evaluator said not verified. The owner says they do not accept a
+verdict: `iaso proof SR-### --overrule`. Never record a verdict by hand. A post-merge
+proof with the evaluator picked is checked the same way the turn after the landing.
 
 Studies: write none before the owner accepts its idea. When iaso tells you an idea was
 accepted or a rewrite asked (the prompt's line, or `accepted` in the candidates), first run

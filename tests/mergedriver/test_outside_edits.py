@@ -10,6 +10,7 @@ import pytest
 
 from iaso.api import open_core
 from iaso.boundary.premerge import check
+from iaso.boundary.report import merge_report, render
 from mergedriver.mdhelpers import commit_all, ex, make_repo, record, run_git, write_record
 
 
@@ -41,6 +42,7 @@ def test_edits_outside_the_merge_hold_main_only(tmp_path: Path, into: str, code:
     assert path in report.outside and len(report.outside) == 5 and not report.unstaged
     holds = [line for line in report.lines if "holds the merge" in line]
     assert [path in line for line in holds] == ([True] if code else []), report.lines
-    assert any(path in line for line in report.lines), report.lines
-    listed = [line for line in report.lines if "proofs/a.md" in line]
-    assert bool(listed) == (into != "main"), report.lines
+    assert any(path in line for line in report.lines) == bool(code), report.lines  # SR-374 EX-6
+    assert not any("proofs/a.md" in line for line in report.lines), report.lines
+    full = render(merge_report(open_core(root), into, run_full=False))
+    assert any(path in line for line in full), full

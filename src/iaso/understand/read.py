@@ -370,6 +370,8 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
         raw_id = str(raw.get("id") or "")
         name = normalize_id(raw_id, work.index)
         said = str(raw.get("answer")) if raw.get("answer") in ANSWERS else "open"
+        if raw.get("asks_back") and not raw.get("option"):
+            said = "open"           # SR-468: a question back, or a change asked, answers nothing
         confidence = _confidence(raw.get("confidence"))
         evidence = str(raw.get("evidence") or "")
         claimed_hash = str(raw.get("hash") or "")
@@ -377,6 +379,12 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
             "job": job.id, "id": name, "hash": claimed_hash, "answer": said,
             "confidence": confidence, "evidence": evidence, "message_digest": digest}})
         if said == "open":
+            asked_item = by_id.get(raw_id) or by_id.get(name) or by_record.get(name)
+            if asked_item is not None and raw.get("asks_back") \
+                    and asked_item.get("kind") in ("judge", "conflict"):
+                work.notes.append(owner_text.NOT_AN_ANSWER.format(
+                    question=asked_item.get("text") or asked_item.get("question"),
+                    said=evidence or work.message))
             continue
         if not evidence_in(evidence, work.message):
             work.notes.append(f"the words quoted for {name} are not in the message; "

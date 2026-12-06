@@ -517,8 +517,11 @@ def _commit(root: Path, removed: list[str], archived: list[str], head: str) -> N
 
     spec = state_dir(root) / "cache" / f"landing-{head[:12]}.paths"
     spec.parent.mkdir(parents=True, exist_ok=True)
-    message = tidy_subject(head) + chr(10) * 2 + "SR: SR-296"
     paths = log.committable(root, [*removed, *archived])  # the log code picks its own paths
+    # report-32da0a3d: the trailer names SR-296 only where that record exists (iaso's own
+    # repository); in an adopting project it would name a requirement it does not hold
+    own = (state_dir(root) / "requirements" / "SR-296.md").is_file()
+    message = tidy_subject(head) + (chr(10) * 2 + "SR: SR-296" if own else "")
     try:
         for attempt in range(5):  # a git process just after the merge may still hold index.lock
             try:
@@ -569,6 +572,23 @@ def carry_local_entries(root: Path, tree: Path) -> list[str]:
     main = Path(_git(root, "worktree", "list", "--porcelain"
                      ).splitlines()[0][len("worktree "):])
     return log.carry_local_entries(main, tree)
+
+
+def carry_failed(exc: OSError) -> str:
+    """SR-320: why a worktree's log entries could not be copied into main, and the way out."""
+    import errno
+
+    from iaso import log
+
+    after = "; a later landing removes the worktree"
+    if isinstance(exc, log.LogEntryDiffers):
+        return f"{exc}: compare the two copies and move main's aside{after}"
+    if exc.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)):
+        return f"copying its log entries into main failed, the disk is full: free some space{after}"
+    if isinstance(exc, PermissionError):
+        return (f"copying its log entries into main failed, no permission for "
+                f"{exc.filename or 'a log file'}: correct the permission{after}")
+    return f"copying its log entries into main failed ({exc}): resolve the cause{after}"
 
 
 # report (iaso-ple, 2026-11-27): a status listing leaves out ignored files, so a worktree whose
@@ -625,7 +645,11 @@ def finished_worktrees(root: Path, before: str, head: str) -> tuple[list[str], l
                       f"ignored files that may be work ({', '.join(work[:3])})" if work else
                       _loop_reason(root, tree, branch))
             if not reason:
-                carry_local_entries(root, tree)   # DEC-116: the owner's words stay on the machine
+                try:
+                    carry_local_entries(root, tree)   # DEC-116: the owner's words stay here
+                except OSError as exc:
+                    kept.append(f"worktree {tree.name} finished but kept: {carry_failed(exc)}")
+                    continue
                 _git(root, "worktree", "remove", "--force", str(tree))   # the branch stays
                 removed.append(tree.name)
                 continue

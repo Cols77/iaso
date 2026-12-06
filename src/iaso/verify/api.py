@@ -97,6 +97,7 @@ class RunReport:
     full_pending: FullPending | None = None
     notes: list[str] = field(default_factory=list)  # lines the run says (SR-110)
     workers: int = 0                                 # xdist workers the run used (0: serial)
+    reused: list[str] = field(default_factory=list)  # fresh passes not run again (SR-255 EX-6)
 
     @property
     def failed(self) -> list[str]:
@@ -117,7 +118,7 @@ class RunReport:
             "collection_errors": self.collection_errors, "discarded": self.discarded,
             "aborted": self.aborted, "timed_out": self.timed_out, "exit_status": self.exit_status,
             "elapsed_s": self.elapsed_s, "notes": self.notes, "workers": self.workers,
-            "selection": None if sel is None else {
+            "reused": self.reused, "selection": None if sel is None else {
                 "nodes": list(sel.nodes), "deferred": list(sel.deferred),
                 "sampled": list(sel.sampled), "unknown_coverage": list(sel.unknown_coverage),
                 "infra_changed": list(sel.infra_changed), "doc_only": sel.doc_only,
@@ -135,6 +136,8 @@ class Verify:
         self.core = core
         self.root = Path(core.root)
         self.hook = hook
+        self.base = ""  # a boundary check's base: a test deleted before it hides nothing
+        self._sources: dict[tuple[str, str], str | None] = {}
         self.map_missing: str | None = None  # hook mode: why the map was not built inline
         self._map: Any = None
         self._index: dict[str, Any] | None = None
@@ -717,7 +720,8 @@ class Verify:
         needed (``_judge_test_change``: a change made just to pass, or no verdict yet,
         keeps it; each item carries the ``judge`` answer). Rerunning the original test, or
         the owner confirming the requirement with the changed test (``iaso approve``), also
-        resolves it. ``files`` limits it to those test files."""
+        resolves it. ``files`` limits it to those test files. With ``base`` set, a node
+        deleted before it is not counted (``_gone_before``)."""
         from iaso.confirm import approved_test_pins, confirm_events, verified_end
         from iaso.verify.markers import strip_param
 
@@ -778,6 +782,8 @@ class Verify:
             deleted = info is None or strip_param(node_id) not in info.get("nodes", {})
             if not regression.get("masked_by") and not deleted:
                 continue  # still failing: an ordinary regression (unresolved_regressions)
+            if deleted and self._gone_before(node_id, regression.get("head")):
+                continue  # report-0a51576a: gone before this change, nothing it hid
             item = {"node": node_id, "passed_in": regression.get("passed_in"),
                     "failed_in": regression.get("failed_in"),
                     "masked_by": regression.get("masked_by"),
@@ -794,6 +800,51 @@ class Verify:
             if not item["judge"].get("real"):
                 out.append(item)
         return out
+
+    def _gone_before(self, node_id: str, head: str | None) -> bool:
+        """Whether the deleted test ``node_id`` was deleted before ``self.base``: ``head``,
+        the commit its last passing run started from, is in base's history and named it, and
+        base's file no longer does. A test the checked change added has no such ``head``.
+        Anything git cannot tell, or a name still written anywhere in the file (conditional,
+        assigned or inherited tests), is False. A branch forked before the deletion keeps
+        the flag until it merges the default branch in."""
+        import re
+
+        from iaso.verify.markers import strip_param
+
+        if not self.base or not head:
+            return False
+        path, *names = strip_param(node_id).split("::")
+        if self._git("merge-base", "--is-ancestor", head, self.base) is None:
+            return False
+        then, now = self._source(head, path), self._source(self.base, path)
+        if then is None or now is None:
+            return False
+
+        def named(source: str, name: str) -> bool:
+            return re.search(rf"\b{re.escape(name)}\b", source) is not None
+
+        return all(named(then, n) for n in names) and not named(now, names[0])
+
+    def _source(self, rev: str, path: str) -> str | None:
+        """``path`` as commit ``rev`` holds it, "" when it surely does not, None when git
+        cannot tell. Read once per instance."""
+        if (rev, path) not in self._sources:
+            listed = self._git("ls-tree", "--name-only", rev, "--", path)
+            self._sources[rev, path] = (None if listed is None else "" if not listed.strip()
+                                        else self._git("show", f"{rev}:{path}"))
+        return self._sources[rev, path]
+
+    def _git(self, *args: str) -> str | None:
+        """git's output, or None when it fails."""
+        import subprocess
+
+        try:
+            done = subprocess.run(["git", *args], cwd=self.root, capture_output=True,
+                                  text=True, encoding="utf-8", errors="replace", timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return done.stdout if done.returncode == 0 else None
 
     def _judge_test_change(self, item: Mapping[str, Any], head: str | None, deleted: bool,
                            verdicts: Mapping[tuple[str, ...], dict[str, Any]]) -> dict[str, Any]:
@@ -996,6 +1047,13 @@ class Verify:
                 selection = replace(selection, nodes=tuple(args), reasons=reasons)
             report.selection = selection
             timeout = budget * float(vcfg.hard_limit_factor)
+        if not full and args and not nodes and not extends:
+            # SR-255 EX-6: a clean pass on this closure, test source and environment is not
+            # run again. Named nodes always run (a deliberate recheck); a delta run (extends)
+            # too: the merge check reads its entry.
+            evid = self.evidence(args)
+            report.reused = [a for a in args if evid[a].state == "fresh-pass"]
+            args = [a for a in args if a not in set(report.reused)]
         report.timeout_s = timeout
         if not full and not args:
             report.full_pending = self.full_pending()

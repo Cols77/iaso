@@ -1,0 +1,10 @@
+{
+  "id": "samemeaning.v1",
+  "title": "Do the two wordings say the same thing?",
+  "type": "object",
+  "required": ["same_meaning"],
+  "properties": {
+    "same_meaning": {"type": "boolean"},
+    "reason": {"type": "string"}
+  }
+}

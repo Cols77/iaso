@@ -56,11 +56,33 @@ def test_a_dismissed_question_logs_nothing(repo: Path, hook_input,
     assert _answers(repo) == []
 
 
-def test_a_stand_in_call_is_logged_like_an_askuserquestion_call(repo: Path, hook_input) -> None:
-    """DEC-407: the stand-in's MCP result (structuredContent, or JSON in a text block) is read
-    as AskUserQuestion's response."""
+@pytest.mark.sr("SR-210")
+def test_a_stand_in_call_outside_the_stand_in_session_logs_nothing(
+        repo: Path, hook_input, monkeypatch: pytest.MonkeyPatch) -> None:
+    """report-d39d9c87: in a real session (no stand-in marker) a tool under the stand-in's name
+    is not iaso's: an agent's own server could answer for the owner, so nothing is logged."""
     from iaso.hosts.claude_code import ask_gate
 
+    monkeypatch.delenv(ask_gate.STAND_IN_ENV, raising=False)
+    data = {"questions": ASKED["questions"],
+            "answers": {"Run the slow tests now or later?": "now"}}
+    out = io.StringIO()
+    for response in ({"structuredContent": data, "content": []},
+                     [{"type": "text", "text": json.dumps(data)}], data):
+        payload = hook_input("PostToolUse", tool_name=ask_gate.STAND_IN_TOOL, tool_input=ASKED,
+                             tool_response=response)
+        assert question_answer.main(stdin=io.StringIO(payload), stdout=out, root=repo) == 0
+    assert out.getvalue() == ""
+    assert list(open_core(repo).log_read("events")) == []
+
+
+def test_a_stand_in_call_is_logged_like_an_askuserquestion_call(
+        repo: Path, hook_input, monkeypatch: pytest.MonkeyPatch) -> None:
+    """DEC-407: the stand-in's MCP result (structuredContent, or JSON in a text block) is read
+    as AskUserQuestion's response, in the evaluator's stand-in session."""
+    from iaso.hosts.claude_code import ask_gate
+
+    monkeypatch.setenv(ask_gate.STAND_IN_ENV, "1")
     data = {"questions": ASKED["questions"],
             "answers": {"Run the slow tests now or later?": "now"}}
     for response in ({"structuredContent": data, "content": []},
@@ -100,3 +122,26 @@ def test_an_answer_in_main_reaches_a_worktrees_judge_question(repo: Path, hook_i
     (entry,) = _answers(repo)
     assert entry.payload["asked"]["key"] == judge.question_key(raised)
     assert judge.unanswered(open_core(wt), "test-session") == []
+
+
+@pytest.mark.sr("SR-210")
+def test_the_stand_in_is_a_question_tool_only_in_the_stand_in_session(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    from iaso.hosts.claude_code import ask_gate
+
+    monkeypatch.delenv(ask_gate.STAND_IN_ENV, raising=False)
+    assert ask_gate.question_tools() == ("AskUserQuestion",)
+    monkeypatch.setenv(ask_gate.STAND_IN_ENV, "1")
+    assert ask_gate.STAND_IN_TOOL in ask_gate.question_tools()
+
+
+@pytest.mark.sr("SR-210")
+def test_a_call_of_any_other_tool_logs_nothing(repo: Path, hook_input) -> None:
+    """report-d39d9c87: a hook matcher pointing another tool here never speaks for the owner."""
+    data = {"questions": ASKED["questions"],
+            "answers": {"Run the slow tests now or later?": "now"}}
+    payload = hook_input("PostToolUse", tool_name="mcp__x__ask", tool_input=ASKED,
+                         tool_response=data)
+    assert question_answer.main(stdin=io.StringIO(payload), stdout=io.StringIO(),
+                                root=repo) == 0
+    assert list(open_core(repo).log_read("events")) == []

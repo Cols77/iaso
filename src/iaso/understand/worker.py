@@ -454,7 +454,7 @@ class _Pass:
         finally:
             from iaso.cli import commit_records
 
-            commit_records()
+            commit_records(self.core.root)
 
     # -- one job
     def _limit_s(self) -> float:

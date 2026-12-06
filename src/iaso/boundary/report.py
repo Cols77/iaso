@@ -67,6 +67,7 @@ class MergeReport:
     # SR-127, DEC-037: touched requirements whose proof was not shown working ({id, title,
     # why}: no proof, not run, failed); information for the owner, never a hold
     not_shown: tuple[Mapping[str, Any], ...] = ()
+    uncommitted: tuple[str, ...] = ()  # .iaso/ edits git will not record: listed, never a hold
     # SR-165, SR-166: the sections the pre-merge hook prints (``premerge.drift_problems``):
     # new stale links and links to untested files hold (exit 1), contradictions wait (exit 4)
     stale_links: tuple[str, ...] = ()
@@ -263,18 +264,19 @@ def _not_shown(core: Any, touched: Sequence[str]) -> list[dict[str, Any]]:
         return []
 
 
-def _merge_state(core: Any, hook: bool) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+def _merge_state(core: Any, hook: bool, settle: bool = False
+                 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """``(unmerged, intent_conflicts)`` of the working tree (sp6 10); inside a git hook the
     cards use logged judgments only (``conflict_rows``)."""
     from iaso.mergedriver.conflicts import conflict_rows
     from iaso.mergedriver.unmerged import unmerged_rows
 
-    return unmerged_rows(core), conflict_rows(core, hook=hook)
+    return unmerged_rows(core), conflict_rows(core, hook=hook, settle=settle)
 
 
 def merge_report(core: Any, base: str, *, run_full: bool = True,
                  runner: Runner | None = None, hook: bool = False,
-                 coverage: Coverage | None = None) -> MergeReport:
+                 coverage: Coverage | None = None, settle: bool = False) -> MergeReport:
     """Every section of the merge boundary against ``base``; runs the full suite at most once
     (only with ``run_full``) and records the merge evidence on green (only with
     ``run_full``). ``hook`` (the pre-push hook): intent-conflict cards use logged judgments
@@ -290,8 +292,10 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     from iaso.boundary.premerge import (
         default_branch_of,
         delivered_proofs,
+        held_work,
         merged_messages,
         open_questions_on,
+        unstaged_iaso,
     )
     from iaso.merge import (
         GitError,
@@ -378,8 +382,17 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     if into_default or preview:
         delivered = merged_messages(core.root, base, own_too=preview,
                                     only=None if coverage is None else coverage.judged)
-        proofs = delivered_proofs(core, delivered, base=fork, paths=paths)
-    questions = open_questions_on(core, required)
+        # report-f610d3e3: a range already in the default branch owes only what its landings
+        # brought (DEC-256)
+        proofs = delivered_proofs(core, delivered, base=fork, paths=paths,
+                                  brought_only=into_default)
+    # DEC-519: on the default branch the report also carries the questions of the merge the
+    # quick check holds, whose commits are not in base..HEAD, so the landing session asks them
+    asked_on = list(required)
+    if into_default:
+        held = touched_requirements(core, *held_work(Path(core.root)))
+        asked_on += required_records(core, held)
+    questions = open_questions_on(core, asked_on)
     # report-4901add3: a hidden-regression flag is never a question to the owner; it holds
     # as a failing test, naming the work the judge cascade left (``merge.failing_line``)
 
@@ -399,8 +412,9 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
         questions=tuple(questions), proofs=tuple(proofs),
         into_default=into_default,
         landed=() if coverage is None else tuple(coverage.covered))
-    unmerged, conflicts = _merge_state(core, hook)
-    report = _replace(report, unmerged=tuple(unmerged), intent_conflicts=tuple(conflicts))
+    unmerged, conflicts = _merge_state(core, hook, settle)
+    report = _replace(report, unmerged=tuple(unmerged), intent_conflicts=tuple(conflicts),
+                      uncommitted=tuple(unstaged_iaso(Path(core.root))))
     if not hook:   # the pre-push hook makes no live judge call; the pre-merge hook did these
         from iaso.boundary.premerge import drift_problems
 
@@ -471,7 +485,14 @@ def _full_run_line(run: Mapping[str, Any], verification: Mapping[str, Any]) -> s
 
 def render(report: MergeReport) -> list[str]:
     """The one-screen report: at most about 12 lines outside the lists, each list capped at
-    10 rows with the rest in ``--json``."""
+    10 rows with the rest in ``--json``. Each ``iaso <command>`` it names is spelled so it
+    runs from a terminal (report-bfc940e8: under the plugin ``iaso`` is not on PATH)."""
+    from iaso.launcher import runnable
+
+    return [runnable(line) for line in _render(report)]
+
+
+def _render(report: MergeReport) -> list[str]:
     from iaso.boundary.gates import claims_lines, link_line
     from iaso.boundary.glance import glance_line
     from iaso.merge import failing_line
@@ -528,6 +549,9 @@ def render(report: MergeReport) -> list[str]:
     from iaso.boundary.premerge import drift_lines
 
     out.extend(drift_lines(report))
+    if report.uncommitted:
+        out.append("uncommitted record files in the checkout (listed, not held):")
+        out.extend(_capped([f"  {path}" for path in report.uncommitted]))
     if report.unmerged:
         from iaso.mergedriver.unmerged import unmerged_lines
 
@@ -581,7 +605,9 @@ def _awaiting_lines(report: MergeReport) -> list[str]:
 
 
 NOT_SHOWN_WHY = {"no proof": "no proof planned", "not run": "proof planned, not run",
-                 "failed": "its evidence did not show it working"}
+                 "failed": "its evidence did not show it working",
+                 "waiting for the owner's check":
+                     "its guided check waits for the owner's answer (nothing failed)"}
 
 
 def _not_shown_lines(report: MergeReport) -> list[str]:
@@ -630,6 +656,9 @@ def _verification_lines(report: MergeReport, failing_line: Any) -> list[str]:
                        "owner waives it for this change: ask them once with the question "
                        f"tool (iaso tests ask-waiver --merge {report.base} prints it); their "
                        "waive answer is the waiver")
+            if verification.get("full_run_not_counted"):   # same line: the report stays short
+                out[-1] += (". No recorded full run was counted: "
+                            + str(verification["full_run_not_counted"]))
     else:
         out.append("verification: no full verification pending")
     if verification.get("confirmed_not_covered"):

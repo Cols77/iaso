@@ -57,6 +57,9 @@ def test_ex3_clarify_and_read_jobs_keep_the_understand_model(
     core = configure(world, SETTINGS)
     monkeypatch.delenv("IASO_FAKE_DISPATCH", raising=False)
     from iaso.understand import dispatch
+    from iaso.understand.dispatch import providers
+
+    monkeypatch.setattr(providers, "_installed", lambda: ["claude-code"])   # SR-462: only one
 
     # what the worker asks for a clarify or read job
     assert dispatch.configured(core).model == "haiku"

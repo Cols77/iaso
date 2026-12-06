@@ -16,9 +16,11 @@ evidence_at}`` and the pending question is removed: the owner's yes is the only 
 of a proof (DEC-257, ``proof.owner_confirmed``). The proof is tagged only when the question
 shown is the one that record's current passing evidence asks, with YES among its options
 (``proof.confirmation``): ``.iaso/session`` is not guarded, so the pending entry only points.
-The hook approves nothing. During a merge, rebase, cherry-pick or revert the entries are staged
-(``conflicts.stage_choice``) so the commit that finishes it carries them (SR-260 EX-28). A
-dismissed or unanswered question logs nothing. The answer
+A call of any other tool, the stand-in outside the evaluator's stand-in session
+(``ask_gate.STAND_IN_ENV`` not ``1``) included, is ignored: an agent's own server under that name
+must not speak for the owner (SR-210). The hook approves nothing. During a merge, rebase,
+cherry-pick or revert the entries are staged (``conflicts.stage_choice``) so the commit that
+finishes it carries them (SR-260 EX-28). A dismissed or unanswered question logs nothing. The answer
 "Study it first" judges nothing either: its entry carries ``study`` (the study serving the
 question), the band's study line names that study and the question waits until it is read
 (``study.study_first``, SR-336).
@@ -27,6 +29,7 @@ question), the band's study line names that study and the question waits until i
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -41,6 +44,7 @@ from iaso.hosts.claude_code.hookio import (
     run_hook,
 )
 from iaso.paths import state_dir
+from iaso.present import owner_text
 
 
 def _answered(response: object) -> dict | None:
@@ -69,6 +73,13 @@ def _answered(response: object) -> dict | None:
 
 
 def handle(ctx: HookContext) -> HookOutput | None:
+    from iaso.hosts.claude_code import ask_gate
+
+    # only a question tool speaks for the owner (SR-210): any other tool a hook matcher
+    # points here, the stand-in outside the evaluator's session included, is one the agent
+    # could have registered itself
+    if ctx.data.get("tool_name") not in ask_gate.question_tools():
+        return None
     asked = ctx.data.get("tool_input")
     response = _answered(ctx.data.get("tool_response"))
     if not isinstance(asked, dict) or response is None:
@@ -94,12 +105,14 @@ def handle(ctx: HookContext) -> HookOutput | None:
     # under it outlasts it (``timebox.cap``)
     with timebox.until(time_left_s(ctx)):
         skipped: list[str] = []
-        matched = _log_answers(ctx, entries, skipped) if entries else []
+        lines: list[str] = []
+        matched = _log_answers(ctx, entries, skipped, lines) if entries else []
         _step(ctx, skipped, "note-asked", lambda: _note_asked(ctx, matched))
         if skipped:
+            lines.append(owner_text.STEPS_SKIPPED.format(steps=", ".join(skipped)))
             log_error(ctx.root, ctx.name, "no time left under the hard limit; steps not "
                                           "started: " + ", ".join(skipped))
-    return None
+    return HookOutput(additional_context="\n".join(lines)) if lines else None
 
 
 HARD_RESERVE_S = 10.0  # kept under the watchdog's hard limit: the log write and the judge job
@@ -133,7 +146,100 @@ def _step(ctx: HookContext, skipped: list[str], name: str, run: Callable[[], Any
         ctx.mark(name)
 
 
-def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str]) -> list[str]:
+UNREAD_LIMIT = 2   # DEC-661: unread replies to one question before the agent says so plainly
+
+
+def _unread(ctx: HookContext, entry: dict, lines: list[str], *, read: bool) -> None:
+    """A reply the reader did not read: no answer, the question stays open. The count of such
+    replies to one question is kept in the session folder (DEC-661); a read reply resets it."""
+    import hashlib
+
+    from iaso.understand import files
+
+    path = files.session_dir(ctx.root, ctx.session_id) / "unread_replies.json"
+    counts = files.read_json(path)
+    counts = counts if isinstance(counts, dict) else {}
+    key = hashlib.sha256(entry["question"].encode("utf-8")).hexdigest()[:16]
+    n = 0 if read else int(counts.get(key) or 0) + 1
+    if n:
+        counts[key] = n
+    else:
+        counts.pop(key, None)
+    try:
+        files.write_json_atomic(path, counts)
+    except OSError:
+        pass
+    if read:
+        return
+    entry["non_answer"] = True
+    text = owner_text.REPLY_NOT_READ_AGAIN if n >= UNREAD_LIMIT else owner_text.REPLY_NOT_READ
+    lines.append(text.format(question=entry["question"], said=entry["answer"]))
+
+
+def _read_replies(core: Any, ctx: HookContext, entries: list[dict], lines: list[str],
+                  done: set[int]) -> None:
+    """SR-468 (DEC-644): each reply in the owner's own words to a question that offered options
+    is read by the independent reader, by meaning. One that asks back, asks for a change to the
+    question, or picks nothing is no answer (``entry['non_answer']``); one the reader cannot
+    be reached for stays open too, nothing taken by word rules (SR-214 EX-14). An answer must
+    pass the checks ``read.apply`` makes: the reader's confidence at the threshold and its
+    evidence in the reply. It runs in the hook, the one model call a hook makes (DEC-660, an
+    exception to SR-378). Appends the hook lines telling the agent to answer, then ask the same
+    question again (DEC-645) to ``lines``; ``done`` holds the ``id`` of each entry handled, so
+    the caller can flag the rest as unread when this is cut short."""
+    from iaso import timebox
+    from iaso.contracts import Choice
+    from iaso.understand import agents, dispatch, files, read
+    from iaso.understand.threshold import reader_threshold
+
+    for entry in entries:
+        if not _free_text(entry):
+            continue
+        if not timebox.left():      # no time for one more reader call: the rest are unread
+            break
+        labels = [str(o.get("label")) for o in entry["options"] if o.get("label")]
+        item = {"id": "reply", "question": entry["question"], "kind": "judge",
+                "text": entry["question"], "resolutions": labels, "record": "", "hash": "",
+                "choices": [files.choice_to_json(Choice(label, "change", label))
+                            for label in labels]}
+        job = files.make_job("read", ctx.session_id, read.SCHEMA_ID, {
+            "message": {"digest": "", "text": entry["answer"]}, "shown": [],
+            "questions": [item]}, created=read._utc_now())
+        try:
+            dispatcher = dispatch.configured(core)
+            missing = dispatcher.available()   # None when the reader is ready, else why not
+            if missing is not None:
+                raise RuntimeError(missing)
+            said = dispatcher.run(job, system=agents.load("read"), schema=read.schema,
+                                  user=json.dumps(job.inputs, ensure_ascii=False, indent=1),
+                                  on_step=lambda text: None)
+            read_ok = True
+        except Exception:  # noqa: BLE001 - a reader that cannot be reached leaves the question open
+            said, read_ok = {}, False
+        mine = [e for e in said.get("entries") or () if isinstance(e, dict)
+                and e.get("id") == "reply"]
+        threshold = reader_threshold(core)
+        # an answer only when the reader found one: not open, not a question back with no
+        # pick, sure enough, and its evidence occurs in the reply (as ``read.apply`` checks)
+        answered = read_ok and any(
+            e.get("answer") not in (None, "open")
+            and not (e.get("asks_back") and not e.get("option"))
+            and read._confidence(e.get("confidence")) >= threshold
+            and read.evidence_in(str(e.get("evidence") or ""), entry["answer"]) for e in mine)
+        if not read_ok:
+            _unread(ctx, entry, lines, read=False)
+        elif answered:
+            _unread(ctx, entry, lines, read=True)
+        else:
+            entry["non_answer"] = True
+            lines.append(owner_text.NOT_AN_ANSWER.format(question=entry["question"],
+                                                         said=entry["answer"]))
+            _unread(ctx, entry, lines, read=True)    # it was read: the count starts again
+        done.add(id(entry))
+
+
+def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
+                 lines: list[str]) -> list[str]:
     """Case hook-question-answer-e98405d1: the owner's answers are logged whatever time is
     left. Before the log write, the matching and the three steps that rewrite pending question
     files each start only with time left (an answer logged unmatched leaves its question open,
@@ -149,24 +255,36 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str]) -> l
     core = open_core(ctx.root)
     key_of = judge.question_key
     ctx.mark("open")
-    matched = _step(ctx, skipped, "match", lambda: _match(core, ctx, entries), [])
+    done: set[int] = set()
+    _step(ctx, skipped, "read", lambda: _read_replies(core, ctx, entries, lines, done))
+    for entry in entries:       # the read was skipped or cut short: unread is no answer
+        if _free_text(entry) and id(entry) not in done:
+            _unread(ctx, entry, lines, read=False)
+    # a reply that is no answer is logged as the owner's words, flagged ``non_answer``, and
+    # closes nothing: every reader of question-answer entries skips the flag (SR-468)
+    live = [e for e in entries if not e.get("non_answer")]
+    matched = _step(ctx, skipped, "match", lambda: _match(core, ctx, live), [])
     _step(ctx, skipped, "conflicts",
-          lambda: _apply_conflicts(core, ctx.session_id, entries, key_of))
-    _step(ctx, skipped, "named conflicts", lambda: _apply_named_conflicts(core, entries))
+          lambda: _apply_conflicts(core, ctx.session_id, live, key_of, lines,
+                                   (ctx.data.get("tool_input") or {}).get("questions") or []))
+    explained: list[dict] = []    # proof answers _tag_proofs already said were not counted
     elsewhere = _step(ctx, skipped, "proofs",
-                      lambda: _tag_proofs(core, ctx.session_id, entries, key_of), [])
-    _step(ctx, skipped, "waivers", lambda: _tag_waivers(core, ctx.session_id, entries, key_of))
+                      lambda: _tag_proofs(core, ctx.session_id, live, key_of, lines,
+                                          explained), [])
+    _step(ctx, skipped, "waivers", lambda: _tag_waivers(core, ctx.session_id, live, key_of))
+    _say_uncounted([e for e in live if not any(e is x for x in explained)], lines)
     logged = core.log_append_many("events", [("question-answer", e) for e in entries])
     from iaso.awareness import edit_conflict
 
-    edit_conflict.apply_answers(core, ctx.session_id, entries)
-    others = _share_proofs(core, entries, elsewhere)
-    judge.rejudge(core, ctx.session_id, logged)
+    edit_conflict.apply_answers(core, ctx.session_id, live)
+    others = _share_proofs(core, live, elsewhere)
+    judge.rejudge(core, ctx.session_id, [
+        entry for entry, e in zip(logged, entries, strict=False) if any(e is x for x in live)])
     ctx.mark("log")
 
     def open_gate() -> None:
         held = gate.state(Path(ctx.root), ctx.session_id)
-        if held.reason.startswith(gate.INTENT_CHANGE) and not any(
+        if live and held.reason.startswith(gate.INTENT_CHANGE) and not any(
                 e.get("asked") for e in entries):
             # SR-225 EX-5, SR-378 EX-3: the owner answered the change put to them (not a judge
             # question): the hold on the confirmed record opens, no check is rerun
@@ -318,35 +436,6 @@ def _carried(core: Any, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return list(out.values())
 
 
-def _apply_named_conflicts(core, entries: list[dict]) -> None:
-    """A merge conflict the agent put to the owner with the question tool (the card tells it
-    to): a question naming the conflict (its IC handle or its title) whose answer is one side
-    (ours, theirs, combined) is applied as the owner's own choice, like the terminal's."""
-    from iaso.mergedriver import conflicts
-
-    try:
-        open_ = conflicts.open_conflicts(core)
-    except Exception:  # noqa: BLE001 - logging the owner's answers comes first
-        return
-    for entry in entries:
-        if entry.get("asked") or entry.get("proof") or _free_text(entry):
-            continue
-        question = str(entry["question"]).casefold()
-        named = [c for c in open_ if c.ic.casefold() in question
-                 or (c.title and c.title.casefold() in question)]
-        if len(named) != 1:
-            continue
-        conflict = named[0]
-        try:
-            take = conflicts.normalize_take(conflict, str(entry["answer"]).removesuffix(
-                " version").removeprefix("Keep "))
-            conflicts.apply_choice(core, conflict, take, by="owner",
-                                   quote=str(entry["answer"]))
-        except conflicts.ConflictError:
-            continue
-        open_ = [c for c in open_ if c is not conflict]
-
-
 def _free_text(entry: dict[str, Any]) -> bool:
     """Options were shown and the answer is none of their labels (a multi-select answer joins
     labels): the owner's own words. They close the question and its copies open now
@@ -452,45 +541,154 @@ def _tag_waivers(core, session: str, entries: list[dict], key_of) -> None:
                 asked.remove(found)
             if entry["answer"] == WAIVE and WAIVE in [o["label"] for o in entry["options"]]:
                 entry["waiver"] = found.get("diff_digest")
+                also = [d for d in found.get("also") or () if isinstance(d, str)]
                 where.log_append("events", "waiver", {
                     "diff_digest": found.get("diff_digest"), "by": "owner",
+                    **({"also": also} if also else {}),
                     "via": "question-tool", "reason": "the owner waived it through the "
                     "question tool"})
         files.write_json_atomic(path, asked)
 
 
-def _apply_conflicts(core, session: str, entries: list[dict], key_of) -> None:
-    """report-cee7804c: an answer to a pending conflict question (``iaso conflict ask``, filed
-    in the checkout that holds the conflict) is applied in that checkout, and the question
-    leaves its file; the entry carries ``conflict: {ic, record, take}`` when it applied."""
+YES_NOT_COUNTED = ("iaso: the owner's \"{yes}\" to \"{question}\" is not counted as a proof "
+                   "answer: that is not a proof question iaso filed for evidence that stands "
+                   "now. Tell the owner it was not counted, then ask iaso's own question: run "
+                   "iaso proof SR-### --ask for the requirement and put its JSON to the "
+                   "question tool, wording unchanged")
+WAIVE_NOT_COUNTED = ("iaso: the owner's \"{waive}\" to \"{question}\" is not counted as a "
+                     "waiver: that is not the run-or-waive question iaso filed. Tell the owner "
+                     "it was not counted, then ask iaso's own question: run iaso tests "
+                     "ask-waiver and put its JSON to the question tool, wording unchanged")
+
+
+def _say_uncounted(entries: list[dict], lines: list[str]) -> None:
+    """report-ab5528c0: a yes to a proof or a waiver pick that was bound to nothing iaso filed
+    is said in the hook's output, so the agent does not take it as counted."""
+    from iaso.capture import proof
+    from iaso.verify.policy import WAIVE
+
+    for entry in entries:
+        labels = [o.get("label") for o in entry.get("options") or () if isinstance(o, dict)]
+        short = " ".join(str(entry["question"]).split())[:120]
+        if entry["answer"] == proof.YES and proof.YES in labels and "proof" not in entry:
+            lines.append(YES_NOT_COUNTED.format(yes=proof.YES, question=short))
+        if entry["answer"] == WAIVE and WAIVE in labels and "waiver" not in entry:
+            lines.append(WAIVE_NOT_COUNTED.format(waive=WAIVE, question=short))
+
+
+NOT_APPLIED = ("iaso: your answer on {ic} was not applied ({why}): the conflict stays open; "
+               "its question is closed, ask it again with iaso conflict ask {ic}")
+NOT_FILED = ("iaso: no answer was applied to {ic}: that question was not filed with iaso; the "
+             "conflict stays open, file its question with iaso conflict ask {ic} and ask it")
+
+
+def _apply_conflicts(core, session: str, entries: list[dict], key_of,
+                     lines: list[str], raw: list) -> None:
+    """report-cee7804c, report-d719918c, DEC-685: the owner's answer to a conflict question
+    filed with ``iaso conflict ask`` is applied in the checkout that filed it, and only when
+    what was shown (question, labels, descriptions) is what was filed there and the conflict
+    still reads as it did then. Anything else applies nothing, and is said: contradicting
+    answers, the same question on file in two checkouts, any checkout holding it that cannot
+    be read, a conflict named in a question that was not filed. An answer to a filed question
+    closes it, applied or not (SR-212); a mere mention closes nothing. An applied entry
+    carries ``conflict: {ic, record, take}``."""
     from iaso.api import open_core
+    from iaso.capture import proof
     from iaso.mergedriver import conflicts
     from iaso.understand import files
 
-    for root, path in _pending_files(core, session, conflicts.QUESTIONS_FILE):
-        asked = conflicts.pending(root, path.parent.name)
-        hits = [(e, q) for e in entries for q in asked if q.get("key") == key_of(e["question"])]
+    pending = [(root, path, q)
+               for root, path in _pending_files(core, session, conflicts.QUESTIONS_FILE)
+               for q in conflicts.pending(root, path.parent.name)]
+    try:
+        named = {c.ic: c.title for c in conflicts.open_conflicts(core)}
+    except Exception:  # noqa: BLE001 - logging the owner's answers comes first
+        named = {}
+    named.update({str(q.get("ic")): named.get(str(q.get("ic"))) or q.get("title")
+                  for _r, _p, q in pending})
+    # a proof question may name a requirement a conflict is on: it is not a conflict question
+    proofs = {q.get("key") for root, path in _proof_files(core, session)
+              for q in proof.pending(root, path.parent.name)}
+    frames = {str(i.get("question")): i for i in raw if isinstance(i, dict)}
+    closing: set[tuple[Path, str]] = set()
+    refused: dict[tuple[Any, str], str] = {}
+    chosen: dict[tuple[Path, str], list[tuple[dict, Any, Any]]] = {}
+
+    def refuse(root: Path, ic: str, why: str) -> None:
+        refused.setdefault((root, ic), NOT_APPLIED.format(ic=ic, why=why))
+
+    for entry in entries:
+        asked = str(entry["question"])
+        hits = [p for p in pending if p[2].get("key") == key_of(asked)]
         if not hits:
-            continue
-        try:
-            where = core if root == Path(core.root) else open_core(root)
-        except Exception:  # noqa: BLE001 - a broken checkout never loses the owner's answer
-            continue
-        for entry, found in hits:
-            if found not in asked:
+            if entry.get("asked") or entry.get("proof") or key_of(asked) in proofs:
                 continue
-            asked.remove(found)
+            for ic, title in named.items():
+                if re.search(rf"\b{re.escape(ic)}\b", asked, re.IGNORECASE) \
+                        or title and title.casefold() in asked.casefold():
+                    refused.setdefault((None, ic), NOT_FILED.format(ic=ic))
+            continue
+        shown = conflicts.shown_as(frames.get(asked) or entry)
+        good: dict[tuple[Path, str], tuple[Any, Any]] = {}
+        unread = False
+        for root, path, q in hits:
+            ic = str(q.get("ic"))
+            closing.add((path, ic))
             try:
-                done = conflicts.answer_asked(where, found.get("ic"), entry["question"],
-                                              entry["answer"])
-            except Exception:  # noqa: BLE001 - the answer is still logged; the conflict stays
-                done = None
-            if done is not None:
-                entry["conflict"] = {k: done.get(k) for k in ("ic", "record", "take")}
-        files.write_json_atomic(path, asked)
+                where = core if root == Path(core.root) else open_core(root)
+                conflict = conflicts.find(where, ic)
+                labels = [o["label"] for o in conflicts.question_of(conflict)["options"]]
+                if q.get("shown") == shown and [o[0] for o in shown[3]] == labels \
+                        and q.get("version") == conflicts.version_of(conflict):
+                    good[(root, ic)] = (where, q.get("version"))
+                else:
+                    refuse(root, ic, "what was shown or the conflict differs from what was "
+                           "filed")
+            except Exception as exc:  # noqa: BLE001 - another checkout loses no answer
+                unread = True
+                refuse(root, ic, "it cannot be read: " + " ".join(str(exc).split()))
+        if unread or len(good) > 1:
+            for root, ic in good:
+                refuse(root, ic, "a checkout holding it cannot be read" if unread
+                       else "the question is on file in more than one checkout")
+            continue
+        for target, (where, version) in good.items():
+            chosen.setdefault(target, []).append((entry, where, version))
+    for (root, ic), said in chosen.items():
+        if len({entry["answer"] for entry, _w, _v in said}) > 1:
+            refuse(root, ic, "the answers contradict each other")
+            continue
+        entry, where, version = said[0]
+        try:
+            done = conflicts.answer_asked(where, ic, entry["answer"], version)
+        except Exception as exc:  # noqa: BLE001 - the answer is still logged; it stays open
+            refuse(root, ic, " ".join(str(exc).split()))
+            continue
+        if done is None:
+            refuse(root, ic, "it is not one of the choices")
+        else:
+            entry["conflict"] = {k: done.get(k) for k in ("ic", "record", "take")}
+            refused.pop((None, ic), None)    # applied: a mention of it needs no line
+    lines.extend(refused.values())
+    for path in {path for path, _ic in closing}:
+        gone = {ic for p, ic in closing if p == path}
+        root = next(r for r, p, _q in pending if p == path)
+        try:
+            files.write_json_atomic(path, [q for q in conflicts.pending(root, path.parent.name)
+                                           if str(q.get("ic")) not in gone])
+        except OSError as exc:
+            lines.append(f"iaso: a conflict question could not be closed in {root}: {exc}")
 
 
-def _tag_proofs(core, session: str, entries: list[dict], key_of) -> list[tuple[Any, dict]]:
+PROOF_NOT_COUNTED = ("iaso: the answer to the proof question of {record} confirmed nothing: the "
+                     "question was not the one iaso words for its current evidence, or \"{yes}\" "
+                     "was not among its options. It is still pending: ask it once more exactly "
+                     "as `iaso proof {record} --ask` prints it; do not file it again.")
+
+
+def _tag_proofs(core, session: str, entries: list[dict], key_of,
+                lines: list[str] | None = None,
+                explained: list[dict] | None = None) -> list[tuple[Any, dict]]:
     """DEC-257: each entry answering a pending proof question gets ``proof`` (when
     ``proof.confirmation`` rebuilds that very question from the record, in the checkout that
     filed it) and that question leaves its ``proof_questions.json``. Returns ``(core, entry)``
@@ -517,7 +715,9 @@ def _tag_proofs(core, session: str, entries: list[dict], key_of) -> list[tuple[A
                 if q.get("key") != key_of(shown):
                     # the agent kept iaso's wording and added context after it: the same
                     # question, asked as the record's current evidence words it
-                    wording = proof.question_of(where.index().get(str(q.get("record"))))
+                    # (report-ab5528c0: a record this checkout does not hold words nothing)
+                    wording = proof.question_of(where.index().get(str(q.get("record"))),
+                                                where.root)
                     if not wording or not shown.startswith(wording):
                         continue
                     shown = wording
@@ -525,9 +725,18 @@ def _tag_proofs(core, session: str, entries: list[dict], key_of) -> list[tuple[A
         for entry, found, shown in hits:
             if "proof" in entry or found not in asked:
                 continue
-            asked.remove(found)
             tag = proof.confirmation(where, found.get("record"), shown,
                                      [o["label"] for o in entry["options"]])
+            if tag is None and str(found.get("record")) in where.index():
+                # report-0ac085dc: an answer that confirms nothing leaves the question pending
+                # and says why, so it is asked once more as iaso words it, not filed again
+                if lines is not None:
+                    lines.append(PROOF_NOT_COUNTED.format(record=found.get("record"),
+                                                          yes=proof.YES))
+                if explained is not None:
+                    explained.append(entry)
+                continue
+            asked.remove(found)
             if tag is not None:
                 entry["proof"] = tag
                 if where is not core:

@@ -21,11 +21,12 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from iaso import __version__
+from iaso import __version__, usage
 from iaso.contracts import FidelityPacket, Judgment, LinkState, Record
 from iaso.judgment.model import (
     DEFAULT_MODEL_ALIAS,
@@ -340,7 +341,11 @@ class DeciderBackend:
                                limits=context_limits(self.validated_against))
         request = JudgmentRequest(state=state.text, questions=tuple(questions),
                                   model=self.model, truncation=state.truncation)
+        started = time.monotonic()
         record = self.client.judge(request)
+        usage.record(self.root, host="judge", kind="judge", model=request.model,
+                     seconds=time.monotonic() - started, raw={"usage": record.usage},
+                     result=record.outcome)
         heygen_out_of_credits = False
         if record.outcome != "ok" and self.fallback_model:
             # HeyGen out of credits (402) or unreachable: the same question to the fallback;
@@ -348,7 +353,11 @@ class DeciderBackend:
             heygen_out_of_credits = (self.model == DEFAULT_MODEL_ALIAS
                                      and self.client.last_error == "HTTP 402")
             request = dataclasses.replace(request, model=self.fallback_model)
+            started = time.monotonic()
             record = self.client.judge(request)
+            usage.record(self.root, host="judge", kind="judge", model=request.model,
+                         seconds=time.monotonic() - started, raw={"usage": record.usage},
+                         result=record.outcome)
         if record.outcome != "ok":
             # no retries: the rest of this process raises the same error
             self._down = str(self.client.last_error or record.outcome)

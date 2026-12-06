@@ -64,8 +64,10 @@ iaso.mergeHold=false commit`` (or ``... rebase --continue``) bypasses that one.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
+import time
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -90,6 +92,9 @@ HOLD_KEY = "iaso.mergeHold"
 NL = "\n"
 NO_FF = "--no-ff"
 NO_FF_KEY = "iaso.noFastForward"   # set when iaso added --no-ff (so uninstall removes it)
+JUDGE_S = 60  # the longest all rewording judgments of one check may take
+HELD_MOVE = "iaso held"   # the reflog name of the reset that undoes a held fast-forward
+SURE = 0.9    # below this the judge's "unchanged" does not drop a proof
 CAP = 10
 
 
@@ -398,6 +403,34 @@ def incoming_heads(root: Path) -> list[tuple[str, str]]:
     return [(sha, theirs if i == 0 else sha[:12]) for i, sha in enumerate(shas)]
 
 
+def held_work(root: Path) -> tuple[list[str], list[tuple[str, str]]]:
+    """``(paths, (commit, message))`` of the work the quick check holds on this branch: the
+    merge in progress, else the fast-forward ``run_post_merge`` just undid (git's last move
+    of HEAD, records commits aside, carries ``HELD_MOVE``; the owner's own reset does not).
+    Empty when nothing is held (DEC-519)."""
+    shas = [sha for sha, _ in incoming_heads(root)]
+    if not shas:
+        undone = (_git(root, "rev-parse", "-q", "--verify", "ORIG_HEAD") or "").strip()
+        # DEC-634: iaso commits its records on top of any command, the undo included
+        from iaso.log import RECORDS_SUBJECT
+
+        moves = (_git(root, "log", "-g", "-20", "--format=%H %gs", "HEAD") or "").splitlines()
+        at, _sep, moved = next((m for m in moves if not m.endswith(f"commit: {RECORDS_SUBJECT}")),
+                               "").partition(" ")
+        if undone and moved.startswith(f"{HELD_MOVE}:") \
+                and _git(root, "merge-base", "--is-ancestor", at, undone) is not None:
+            shas = [undone]
+    paths: list[str] = []
+    messages: list[tuple[str, str]] = []
+    for sha in shas:
+        paths += (_git(root, "diff", "--name-only", "-z", f"HEAD...{sha}") or "").split("\0")
+        for entry in (_git(root, "log", "--format=%H%x1f%B%x00", f"HEAD..{sha}") or "").split("\0"):
+            commit, _sep, message = entry.strip("\n").partition("\x1f")
+            if message.strip():
+                messages.append((commit, message))
+    return sorted({p for p in paths if p}), messages
+
+
 def unstaged_iaso(root: Path) -> list[str]:
     """The ``.iaso/`` paths whose work-tree content is not what git will record: changed
     or untracked against the index (inside a commit hook, ``GIT_INDEX_FILE`` names the index
@@ -511,9 +544,10 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     else:
         changed = _git(root, "diff", "--cached", "--name-only", "-z", base) or ""
     paths = sorted({p for p in changed.split("\0") if p})
-    # edits in the checkout that are no part of the merge: a work branch lists them; in the
-    # default branch a record file among them holds: each writer commits its own since DEC-634's first
-    # step (3e3b2a928). Log entries, proofs, studies and config never hold (SR-260)
+    # edits in the checkout that are no part of the merge: in the default branch a record file
+    # among them holds, each writer committing its own since DEC-634's first step (3e3b2a928).
+    # Log entries, proofs, studies and config never hold (SR-260). What holds nothing is listed
+    # in the full report only (SR-374 EX-6)
     outside = tuple(p for p in unstaged if p not in paths)
     unstaged = tuple(p for p in unstaged if p in paths)
     # (commit, message) pairs: an incoming commit's trailers are read through any renumber
@@ -567,7 +601,8 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     from iaso.merge import _verification
 
     # the report's own reading of the evidence, so both forms hold alike (EX-10); no test run
-    verification = _verification(core, touched, paths, base)
+    # what git records at this hook is the index, whatever else the checkout holds
+    verification = _verification(core, touched, paths, base, index_is_change=True)
     failing_tests = failing_tests_of(core, verification)
     main = ours == default_branch_of(root)   # DEC-271: tests, questions, proofs hold main only
     proofs = delivered_proofs(core, messages, base=base, paths=paths) if main else []
@@ -576,14 +611,15 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     # a settled conflict holds once: git wrote this commit's tree before its hook ran, so
     # the commit that finishes it ("finish the merge") records the settled version
     held = bool(collisions or unstaged or unreadable or settled
-                or stale_links or untested_links or validate_errors or (main and any(map(_record_file, outside))))
+                or stale_links or untested_links or validate_errors
+                or (main and any(map(_record_file, outside))))
     code = 1 if held else 5 if main and (verification_holds(verification) or proofs) else \
         4 if (conflicts or contradictions or (main and questions)) else 0
     report = PremergeReport(merging=theirs, into=ours, touched=tuple(touched),
                             unconfirmed=tuple(unconfirmed), undeclared=tuple(undeclared),
                             claims_errors=tuple(claims_errors), questions=tuple(questions),
                             failing_tests=tuple(failing_tests), proofs=tuple(proofs),
-                            verify_lines=tuple(verification_lines(verification)),
+                            verify_lines=tuple(verification_lines(verification, theirs)),
                             intent_conflicts=tuple(conflicts), collisions=tuple(collisions),
                             unstaged=unstaged, outside=outside, unreadable=unreadable,
                             settled=settled, stale_links=tuple(stale_links),
@@ -661,9 +697,12 @@ def failing_tests_of(core: Any, verification: Mapping[str, Any]) -> list[dict[st
     return rows
 
 
-def verification_lines(verification: Mapping[str, Any]) -> list[str]:
+def verification_lines(verification: Mapping[str, Any], merging: str = "") -> list[str]:
     """The rest of what ``report.verification_holds`` holds on, in the owner's words: a
-    verification that could not be read, a full run pending, a regression."""
+    verification that could not be read, a full run pending (with why no recorded run counted
+    and the commands that end the hold from a terminal: report-bfc940e8), a regression."""
+    from iaso.launcher import cli
+
     if not verification.get("available"):
         return [owner_text.PREMERGE_VERIFY_UNAVAILABLE.format(
             error=verification.get("error") or "no verification lane")]
@@ -671,13 +710,50 @@ def verification_lines(verification: Mapping[str, Any]) -> list[str]:
     if verification.get("full_pending") and not verification.get("full_waived"):
         out.append(owner_text.PREMERGE_FULL_PENDING.format(
             reasons=", ".join(verification.get("full_pending_reasons") or ())))
+        if verification.get("full_run_not_counted"):
+            out.append(owner_text.PREMERGE_FULL_WHY.format(
+                why=verification["full_run_not_counted"]))
+        out.append(owner_text.PREMERGE_FULL_COMMANDS.format(
+            cli=cli(), merging=merging or "<branch>"))
     out += [owner_text.PREMERGE_REGRESSION.format(test=t)
             for t in verification.get("regressions") or ()]
     return out
 
 
+def delivered_paths(root: Path, base: str) -> set[str] | None:
+    """report-f610d3e3, DEC-256: the paths the commits on HEAD's first-parent line since
+    ``base`` changed (a merge against its first parent, its resolution too; a fast-forwarded
+    commit like any other), and what a merge in progress brings. iaso's own records commit
+    (``landed._records_only``: a loop's records written in the default branch before their
+    code) and what only the working tree holds are none of them. None when git could not say
+    (the caller then counts every path)."""
+    from iaso.boundary.landed import _records_only
+
+    root = Path(root)
+    listed = _git(root, "log", "--first-parent", "--format=%H%x09%P%x09%s", f"{base}..HEAD")
+    if listed is None:
+        return None
+    ranges: list[tuple[str, str]] = []
+    for line in listed.splitlines():
+        sha, parents, subject = line.split("\t", 2)
+        before = parents.split()
+        # the subject alone is not enough: a hand-made commit of that name may carry code
+        if before and not (len(before) == 1 and _records_only(root, sha, subject)):
+            ranges.append((before[0], sha))
+    ranges += [(f"HEAD...{sha}", "") for sha, _ in incoming_heads(root)]
+    paths: set[str] = set()
+    for first, sha in ranges:
+        out = _git(root, "diff", "--relative", "--name-only", "--no-renames", "-z",
+                   *filter(None, (first, sha)))
+        if out is None:
+            return None
+        paths.update(p for p in out.split("\0") if p)
+    return paths
+
+
 def delivered_proofs(core: Any, messages: Sequence[tuple[str, str]], *, base: str = "",
-                     paths: Sequence[str] = ()) -> list[dict[str, Any]]:
+                     paths: Sequence[str] = (),
+                     brought_only: bool = False) -> list[dict[str, Any]]:
     """SR-260 (d), DEC-256, EX-28: the requirements a merge into the default branch delivers
     whose proof is not shown working or not confirmed by the owner
     (``proof.unconfirmed_proofs``). With ``base`` and ``paths`` (what the merge changes
@@ -685,8 +761,13 @@ def delivered_proofs(core: Any, messages: Sequence[tuple[str, str]], *, base: st
     is a changed intent, which the proof exercises. A requirement whose linked code or tests
     changed while its words stand owes none: its tests verify it and the judges keep it
     coherent with them (owner 2026-11-24, report-251bc353; before that, linked code or a
-    commit naming it also counted, owner 2026-11-08). Without ``base`` (no way to compare),
-    the requirements the incoming commits' SR trailers name."""
+    commit naming it also counted, owner 2026-11-08). DEC-628: a reworded one the judge reads
+    as no change of behaviour owes none either. Without ``base`` (no way to compare),
+    the requirements the incoming commits' SR trailers name. ``brought_only`` (a range
+    already in the branch, report-f610d3e3): of ``paths``, only what the delivered commits
+    changed (``delivered_paths``); a requirement committed straight on the default branch
+    is listed only once a delivered commit names it or changes its record file, and its
+    words differ from ``base``."""
     from iaso.capture.proof import unconfirmed_proofs
     from iaso.claims import claimed_ids, trailer_aliases
 
@@ -696,7 +777,52 @@ def delivered_proofs(core: Any, messages: Sequence[tuple[str, str]], *, base: st
         aliases = trailer_aliases(core)
         return unconfirmed_proofs(core, [i for sha, message in messages
                                          for i in claimed_ids(aliases, sha, message)])
-    return unconfirmed_proofs(core, _reworded(core, base, paths, core.index()))
+    index = core.index()
+    if brought_only:
+        brought = delivered_paths(Path(core.root), base)
+        if brought is not None:
+            # a landing that leaves a record file alone still delivers what its commits name
+            aliases = trailer_aliases(core)
+            named = {Path(index[i].path).as_posix() for sha, message in messages
+                     for i in claimed_ids(aliases, sha, message) if i in index}
+            paths = [p for p in paths if p in brought or p in named]
+    rows = unconfirmed_proofs(core, _reworded(core, base, paths, index))
+    # one time budget for every reword: this runs inside a git hook
+    deadline = time.monotonic() + JUDGE_S
+    return [r for r in rows if _behaviour_changed(core, base, r["id"], index, deadline)]
+
+
+def _behaviour_changed(core: Any, base: str, rid: str, index: Mapping[str, Any],
+                       deadline: float) -> bool:
+    """DEC-628: whether the reworded requirement ``rid`` owes an evaluator run. Only one the
+    judge surely reads as no change of behaviour (said in other words, or just aligned with
+    the decisions that ``decides`` it, if any) owes none. A new one and any failure to
+    judge it owe one."""
+    from iaso.understand.repin import open_judge
+
+    record = index[rid]
+    decided = [f"{d.id}: {d.fields.get('question') or ''} Chosen: {d.fields.get('chosen') or ''}"
+               for d in index.values()
+               if d.kind == "decision" and any(
+                   link.kind == "decides" and link.target.record == rid for link in d.links)]
+    left = deadline - time.monotonic()
+    if left <= 0:
+        return True
+    try:
+        before = _git(Path(core.root), "show", f"{base}:{record.path}")
+        judge = None if before is None else open_judge(core)
+        if judge is None:
+            return True
+        judge.time_limit(left)
+        after = (Path(core.root) / record.path).read_text(encoding="utf-8", errors="replace")
+        verdict = judge.same_behaviour(record=rid, decisions=decided, path=record.path,
+                                       before=before.split("\nlinks:")[0],
+                                       after=after.split("\nlinks:")[0])
+    except Exception as exc:  # noqa: BLE001 - toward the proof, never a crashed merge
+        print(f"iaso: {rid} owes its proof: its rewording could not be judged ({exc})",
+              file=sys.stderr)
+        return True
+    return not (verdict.unchanged is True and verdict.confidence >= SURE)
 
 
 def merged_messages(root: Path, base: str, *, own_too: bool = False,
@@ -970,14 +1096,12 @@ def render(report: PremergeReport) -> list[str]:
         out.append(owner_text.PREMERGE_UNSTAGED_HEADER)
         out.extend(_capped([owner_text.PREMERGE_UNSTAGED.format(path=path, finish=finish)
                             for path in report.unstaged]))
-    # the default branch prints only what holds (SR-260); a work branch lists the rest
+    # only what holds is printed (SR-374 EX-6): a record file outside the merge holds the
+    # default branch only (SR-260)
     holding = [p for p in report.outside if report.into_default and _record_file(p)]
     if holding:
         out.append(owner_text.PREMERGE_OUTSIDE_HEADER)
         out.extend(_capped([owner_text.PREMERGE_OUTSIDE.format(path=path) for path in holding]))
-    elif report.outside and not report.into_default:
-        out.append("edits in the checkout that are not part of this merge (listed, not held):")
-        out.extend(_capped([f"  {path}" for path in report.outside]))
     if report.exit and report.operation == "fast-forward":
         out.append(owner_text.FF_UNDONE.format(merging=report.merging, into=report.into))
     elif report.exit:
@@ -1104,12 +1228,19 @@ def run_post_merge(root: Path) -> int:
         print(line)
     if not report.exit:
         return _start_landing(root)
+    action = os.environ.get("GIT_REFLOG_ACTION")     # git merge set it to its own name
+    os.environ["GIT_REFLOG_ACTION"] = HELD_MOVE      # so ``held_work`` knows this reset
     try:
         _git(root, "reset", "-q", "--keep", before, check=True)
     except subprocess.CalledProcessError as exc:
         why = (exc.stderr or exc.stdout or "").strip().splitlines()
         print(owner_text.FF_NOT_UNDONE.format(into=report.into, merging=name,
                                               why=why[-1] if why else "git refused"))
+    finally:
+        if action is None:
+            del os.environ["GIT_REFLOG_ACTION"]
+        else:
+            os.environ["GIT_REFLOG_ACTION"] = action
     return report.exit
 
 

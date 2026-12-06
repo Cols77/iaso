@@ -110,6 +110,21 @@ def test_ex5_the_log_holds_the_question_both_options_and_the_answer(
     assert judge_jobs(world) == []              # no judge question asked: nothing to re-judge
 
 
+@pytest.fixture(autouse=True)
+def reader_takes_reply_as_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """SR-468: a free-text reply is read by the independent reader; here it finds an answer (not
+    a question back) in every reply, unless a test sets its own."""
+    def script(job):
+        said = str(((job.inputs or {}).get("message") or {}).get("text") or "")
+        return {"entries": [{"id": q["id"], "hash": "", "answer": "change", "option": None,
+                             "change": None, "asks_back": False, "evidence": said,
+                             "confidence": 0.95}
+                            for q in (job.inputs or {}).get("questions") or ()
+                            if isinstance(q, dict)]}
+    monkeypatch.setattr("iaso.understand.dispatch.configured",
+                        lambda *a, **k: FakeDispatcher(script=script))
+
+
 @pytest.mark.sr("SR-212")
 def test_ex6_an_answer_is_kept_with_its_question_and_the_record_stays_proposed(
         world: Path, hook_input) -> None:
@@ -138,10 +153,11 @@ def test_ex6_an_answer_is_kept_with_its_question_and_the_record_stays_proposed(
 @pytest.mark.sr("SR-212")
 def test_free_text_closes_the_question_and_is_logged_verbatim(
         world: Path, hook_input) -> None:
-    """SR-212 EX-13, report-307d2564: a reply that is none of the options shown, even one asking
-    back, is logged verbatim and closes the question; the judge rereads the record with it."""
+    """SR-212 EX-13, report-307d2564: a reply that is none of the options shown, even one that also
+    asks something (SR-468: one that only asks back is no answer), is logged verbatim and closes
+    the question; the judge rereads the record with it."""
     judge_asks(world, (ASK, ["SR-001"]))
-    text = "I need more explanations, your question is unclear."
+    text = "The public ones, but your question is unclear."
     answer(world, hook_input, ASK, text)
     (entry,) = logged(world)
     assert entry["answer"] == text and entry["free_text"] is True

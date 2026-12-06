@@ -49,16 +49,47 @@ def _shown(item: Mapping[str, Any]) -> str:
 
 
 def answer_questions(questions: list[Any], config: Mapping[str, Any], owner: Any) -> dict[str, str]:
-    """``{question: answer}``, each answered by ``owner.answer(brief, request, shown)``; an owner
-    with nothing to say gives ``NO_ANSWER``, so the agent is never left waiting."""
+    """``{question: answer}``, each answered by ``owner.answer(brief, request, shown, options)``;
+    an owner with nothing to say gives ``NO_ANSWER``, so the agent is never left waiting. The
+    answer is the label of the option the owner picked, word for word, as the question tool
+    returns it (report-94743b6f: iaso's hooks read a proof's yes only from its label); the
+    owner's own words stand only when no option fits."""
     answers = {}
     for item in questions:
         if not isinstance(item, Mapping) or not item.get("question"):
             continue
+        # several picks stay the owner's own words: one label would drop the others
+        labels = [] if item.get("multiSelect") else _labels(item)
         got = owner.answer(str(config.get("brief") or ""), str(config.get("request") or ""),
-                           _shown(item))
-        answers[str(item["question"])] = got["answer"].strip() or NO_ANSWER
+                           _shown(item), options=labels)
+        said = str(got.get("answer") or "").strip()
+        if got.get("conditional"):
+            # never a label, not even word for word: a conditional yes is no yes
+            picked = None
+            if _picked(labels, "", said):
+                said = f"Only on a condition: {said}"
+        else:
+            picked = _picked(labels, str(got.get("pick") or ""), said)
+        answers[str(item["question"])] = picked or said or NO_ANSWER
     return answers
+
+
+def _labels(item: Mapping[str, Any]) -> list[str]:
+    return [str(option["label"]) for option in item.get("options") or ()
+            if isinstance(option, Mapping) and option.get("label")]
+
+
+def _picked(labels: list[str], pick: str, said: str) -> str | None:
+    """The shown label the owner chose: its pick when that is one of them, else its words when
+    they are a label but for case, outer spaces and closing punctuation."""
+    def plain(text: str) -> str:
+        return text.strip().rstrip(".!").strip().casefold()
+
+    for mine in (pick, said):
+        for label in labels:
+            if mine.strip() and plain(mine) == plain(label):
+                return label
+    return None
 
 
 class AskServer:

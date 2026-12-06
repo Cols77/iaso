@@ -24,6 +24,7 @@ confirms them.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import os
 import sys
@@ -41,6 +42,16 @@ STAGES = ("clarify", "plan", "build")
 LEVELS = ("high", "medium", "low")
 BLOCKING = ("high", "medium")
 GATE_OPEN_REASON = "the intent loop reached a clear intent"
+# what a ready check says once the loop is open: its gates are still open, so the next action is
+# capture and the judge, never building (report-26082d0f)
+READY_LOOP = ("Nothing in your request needs asking. Build nothing yet: the intent loop's gates "
+              "are open. Next, capture the intent and its requirements as proposed records and "
+              "submit them for judgment (iaso intent gate clarify --intent INT-### --findings "
+              "FILE); build only after the clarify and plan gates pass.")
+READY_PLAN = ("Nothing in your request needs asking. Build nothing yet: next, write the plan and "
+              "pass the plan gate (iaso intent gate plan --intent INT-### --findings FILE).")
+NO_THREAD_REQUEST = ("iaso: Codex recorded no request of yours for this thread, so no intent loop "
+                     "opens. Trust iaso's hooks in Codex, then send $iaso-intent again.")
 PROOFS_TASK = "proofs shown"     # the build step's task as the loop's real state draws it
 
 
@@ -133,6 +144,22 @@ def _passed(data: Mapping[str, Any], stage: str) -> bool:
     return data["stages"].get(stage, {}).get("state") == "passed"
 
 
+def ready_in_loop(root: Path, session: str, outcome: Any) -> Any:
+    """report-26082d0f: while the checked message's unbuilt loop has not passed its clarify
+    and plan gates, a ready check names the next gate, never "start building". Any other
+    message is untouched (SR-193 EX-4)."""
+    from iaso.understand import cmd_clarify
+
+    live = [d for _, d in loops(root, session)
+            if d.get("digest") == outcome.digest
+            and not d.get("handed_to") and not _passed(d, "build")]
+    if outcome.state != "ready" or not live or _passed(live[-1], "plan"):
+        return outcome
+    told = READY_PLAN if _passed(live[-1], "clarify") else READY_LOOP
+    return dataclasses.replace(outcome, lines=[
+        told if line == cmd_clarify.READY else line for line in outcome.lines])
+
+
 def _session(args: argparse.Namespace, root: Path) -> str | None:
     from iaso.stale import SESSION_ENV, current_session
 
@@ -216,11 +243,42 @@ def findings_from(path: str) -> list[dict[str, str]]:
 # --------------------------------------------------------------------------- verbs
 
 
+def codex_thread() -> str | None:
+    """DEC-667: the Codex thread an agent's command runs in, else None. Claude Code started
+    from a Codex shell inherits CODEX_THREAD_ID, so a Claude session id lifts the guard (a Codex
+    agent setting one itself: accepted); --session and IASO_SESSION_ID do not."""
+    from iaso.stale import _safe_session
+
+    thread = os.environ.get("CODEX_THREAD_ID", "").strip()
+    claude = any(os.environ.get(n) for n in ("CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID"))
+    return _safe_session(thread) if thread and not claude else None
+
+
+def own_session() -> str | None:
+    """The session of the agent running this command as its host names it (Codex's thread,
+    else Claude Code's id), whatever IASO_SESSION_ID says; None outside both."""
+    from iaso.stale import _safe_session
+
+    for name in ("CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID"):
+        if named := os.environ.get(name, "").strip():
+            return _safe_session(named)
+    return codex_thread()
+
+
 def cmd_open(core: Any, args: argparse.Namespace) -> int:
     from iaso.understand import clarify, cmd_clarify
 
     root = Path(core.root)
     session = _session(args, root)
+    if thread := codex_thread():   # only what Codex's own hook recorded for this thread
+        session = thread
+        held = cmd_clarify.latest_prompt(core, session)
+        if held is None or held.get("via") != "hook":
+            if args.as_json:
+                emit({"loop": None, "lines": [NO_THREAD_REQUEST]}, True)
+            else:
+                print(NO_THREAD_REQUEST, file=sys.stderr)
+            return EXIT_FINDINGS
     outcome = cmd_clarify.wait(core, session, timeout=args.timeout, stream=sys.stderr)
     logged = cmd_clarify.latest_prompt(core, session)
     opened = None
@@ -229,6 +287,8 @@ def cmd_open(core: Any, args: argparse.Namespace) -> int:
             and clarify.commanded_words(str(logged.get("text") or "")) is not None:
         opened = open_loop(root, str(logged.get("session") or session or "default"),
                            outcome.digest, str(logged.get("at") or ""))
+    if opened:
+        outcome = ready_in_loop(root, str(logged.get("session") or session or "default"), outcome)
     lines = [*outcome.lines, *(["iaso: intent loop open: " + opened.as_posix()] if opened else [])]
     emit({**outcome.as_json(), "loop": opened.as_posix() if opened else None, "lines": lines}
          if args.as_json else lines, args.as_json)
@@ -254,6 +314,9 @@ def cmd_gate(core: Any, args: argparse.Namespace) -> int:
         for finding in blocking:
             print(f"  {finding['level']}: {finding['what']}", file=sys.stderr)
         return EXIT_FINDINGS
+    if args.stage == "clarify" and _contradictions(core, args.intent):
+        _stop(path, data, "the clarify gate: a contradicted record to settle")
+        return EXIT_FINDINGS
     # SR-305: the pane names the low findings left
     data["stages"][args.stage] = {"state": "passed", "at": _now(), "findings": len(findings),
                                   "left": [f["what"] for f in findings]}
@@ -270,6 +333,37 @@ def cmd_gate(core: Any, args: argparse.Namespace) -> int:
           f"({len(findings)} low finding(s) left)")
     _study_hint(root, path, data)
     return 0
+
+
+def _contradictions(core: Any, intent: str) -> bool:
+    """report-0ac085dc: whether ``intent`` or one of its requirements contradicts a live intent
+    or requirement, confirmed or not, that nothing settles; each one is printed with the way
+    out. The agent's findings file does not decide this: the records are judged here. A judge
+    that cannot run is said and holds nothing (INT-029: nothing stands in for it)."""
+    from iaso.awareness import early
+
+    try:
+        found, notes = early.intent_conflicts(core, intent)
+    except Exception as exc:  # noqa: BLE001 - a broken check is said, never a crash of the gate
+        print(f"iaso: {intent} was not checked against the live records ({exc})",
+              file=sys.stderr)
+        return False
+    for note in notes:
+        print(note, file=sys.stderr)
+    if not found:
+        return False
+    index = core.index()
+    print(f"iaso: the clarify gate does not pass: {intent} contradicts {len(found)} live "
+          "record(s) and nothing settles it. Ask the owner which one stands, with the "
+          "question tool, naming the earlier record; then record the answer and judge again:",
+          file=sys.stderr)
+    for item in found:
+        old = index[item["old"]]
+        print(f"  {item['new']} contradicts {old.id} ({old.title}; {item['why']}): when the "
+              f'new one replaces it, capture "supersedes": ["{old.id}"] on the new {old.kind} '
+              f"(or iaso link <new {old.kind}> supersedes {old.id}); when both stand, a "
+              f'decision of {intent} with "decides": ["{old.id}"]', file=sys.stderr)
+    return True
 
 
 def _study_hint(root: Path, path: Path, data: Mapping[str, Any]) -> None:

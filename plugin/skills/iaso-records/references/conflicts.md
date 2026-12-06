@@ -15,8 +15,12 @@ the answer at once.
 
 ## After a merge: two versions left in a record
 
-`iaso conflicts` lists them; put each to the owner with the question tool, and their
-pick chooses (or their own typed choose). They may answer in chat instead: iaso reads
+`iaso conflicts` lists them. For each, write the question in plain words and file it
+before asking: `iaso conflict ask <IC> --question "..." --options '<JSON of {label,
+description}>'` (the labels stay the conflict's own, no record id; without these two it
+files iaso's own wording). Put exactly what it prints to the owner with the question tool;
+their pick chooses (or their own typed choose). A question that differs from what was filed
+applies nothing. They may answer in chat instead: iaso reads
 their reply against the question and applies it when they clearly pick one version with no
 change asked; otherwise the conflict stays open. Carry nothing yourself: passing on their
 words is refused. If they describe a combination, write it with

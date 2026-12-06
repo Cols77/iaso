@@ -250,9 +250,8 @@ def _core_with(dispatch_name: str):
 
 
 def test_configured_returns_exactly_one_dispatcher(monkeypatch: pytest.MonkeyPatch) -> None:
-    from iaso.understand.dispatch.claude_code import ClaudeCodeDispatcher
-
     from iaso.launcher import iaso_home
+    from iaso.understand.dispatch.claude_code import ClaudeCodeDispatcher
 
     monkeypatch.setenv("PATH", "")                           # nothing installed
     with pytest.raises(NoModel, match="no model configured"):

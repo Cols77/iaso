@@ -9,7 +9,10 @@ from pathlib import Path
 
 import pytest
 from fakes import FakeBackend, FakeVerify
-from host.test_answer_rejudge import answer
+from host.test_answer_rejudge import (
+    answer,
+    reader_takes_reply_as_answer,  # noqa: F401
+)
 from host.test_intent_change_gate import SESSION, records  # noqa: F401
 
 from iaso.api import open_core

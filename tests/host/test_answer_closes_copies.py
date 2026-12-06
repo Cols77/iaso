@@ -14,7 +14,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from host.test_answer_rejudge import answer, logged  # noqa: F401
+from host.test_answer_rejudge import (  # noqa: F401
+    answer,
+    logged,
+    reader_takes_reply_as_answer,  # noqa: F401
+)
 from understand.fakes import as_worker
 from understand.test_judge_job import SESSION, decision_text, log_prompt
 

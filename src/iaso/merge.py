@@ -441,7 +441,7 @@ def live_verification(core: Core, found: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _verification(core: Core, touched: Sequence[str], paths: Sequence[str],
-                  fork: str) -> dict[str, Any]:
+                  fork: str, *, index_is_change: bool = False) -> dict[str, Any]:
     """The verification part of the boundary. Its guarantee: the merge is never green unless
     every acceptance test the change can affect has passing evidence on the current identity
     and the full run R5 deferred to this boundary was done (or the owner waived it).
@@ -464,6 +464,7 @@ def _verification(core: Core, touched: Sequence[str], paths: Sequence[str],
         return out
     try:
         verify = open_verify(core)
+        verify.base = fork
         pending = verify.full_pending()
         affected = [i for i in verify.affected_requirements(paths) if i not in touched]
         scope = sorted({*touched, *affected})
@@ -477,8 +478,18 @@ def _verification(core: Core, touched: Sequence[str], paths: Sequence[str],
             is_pending, reasons = False, []
             out["full_run_counted"] = counted.get("run_id")
         if is_pending:
+            from iaso.boundary.fullrun import _differs_from_index, why_not_counted
+            from iaso.verify.policy import index_digest
+
+            out["full_run_not_counted"] = why_not_counted(core)
             digest = range_digest(core.root, fork)
-            waiver = digest if waived(core, digest) else None
+            # the merged tree's own digest (report-bfc940e8): what a waiver given in another
+            # checkout, or before main moved, pins. The index is the change at git's merge
+            # hooks; elsewhere only when no working file differs from it (any later edit
+            # brings the question back)
+            merged = index_digest(core.root) if index_is_change or not _differs_from_index(
+                core.root) else None
+            waiver = digest if waived(core, digest, merged) else None
         out.update({"available": True, "full_pending": is_pending,
                     "full_pending_reasons": reasons,
                     "full_waived": waiver,

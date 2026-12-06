@@ -16,6 +16,7 @@ from host.test_answer_rejudge import (  # noqa: F401
     judge_asks,
     judge_jobs,
     logged,
+    reader_takes_reply_as_answer,  # noqa: F401
     world,
 )
 from understand.fakes import engine_standins  # noqa: F401 - the fixture

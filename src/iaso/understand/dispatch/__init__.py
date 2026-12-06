@@ -209,6 +209,8 @@ def configured(core: Any, *, model: str | None = None, session: str | None = Non
     config = core.config if core is not None else Config()
     choices = providers.provider_of(core, session, role)
     hosts = [_host(core, config, choice, level, timeout_s) for choice in choices]
+    for host in hosts:
+        host.root = getattr(core, "root", None)     # its calls' token use is recorded there
     out = hosts[0] if len(hosts) == 1 else FallbackDispatcher(hosts)
     if core is not None:
         out = Logged(out, core.root, config, level)

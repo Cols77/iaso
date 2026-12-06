@@ -581,6 +581,51 @@ def test_end_texts_finds_a_pin_made_at_the_rename_commit_itself(setup: Path, mon
     assert links.end_texts(setup, pinned) == ("x = 2\n", "x = 3\n")
 
 
+@pytest.mark.parametrize("prefix, head, mark", [
+    ("", "", ""),
+    ("TestMod::", "class TestMod:\n", ""),                    # a method, matched nested
+    ("", "", "@pytest.mark.slow\n"),                         # the text starts at the decorator
+], ids=["function", "method", "decorated"])
+def test_end_texts_reads_the_pinned_text_of_a_test_renamed_with_its_link(
+        setup: Path, prefix: str, head: str, mark: str) -> None:
+    """report-660de2f1: a test is renamed and changed after its pin and the link's name is
+    moved with it, pin kept (SR-461#8, #10 at eb07103e8). The pinned text is in git under the
+    old name only; the change is judged from that text, not refused as not found."""
+    from dataclasses import replace
+    from textwrap import indent
+
+    from tests.conftest import git
+
+    arg = "self" if head else ""
+    old = f"{mark}def test_waits({arg}):\n    assert 1 + 1 == 2"
+    new = f"{mark}def test_runs_at_once({arg}):\n    assert 2 + 2 == 4"
+
+    def module(body: str) -> str:
+        held = head + indent(body, "    ") if head else body
+        return f"import pytest\n\n\n{held}\n\n\ndef test_other():\n    pass\n"
+
+    (setup / "tests").mkdir()
+    test_file = setup / "tests" / "test_mod.py"
+    test_file.write_text(module(old), encoding="utf-8")
+    git(setup, "add", "-A")
+    git(setup, "commit", "-q", "-m", "test")
+    open_core(setup).add_link("SR-001", "verified_by",
+                              Target(test=f"tests/test_mod.py::{prefix}test_waits"), "EX-1")
+    git(setup, "add", "-A")
+    git(setup, "commit", "-q", "-m", "link")
+    test_file.write_text(module(new), encoding="utf-8")
+    git(setup, "add", "-A")
+    git(setup, "commit", "-q", "-m", "renamed")
+    pinned = open_core(setup).index()["SR-001"].links[0]
+    moved = replace(pinned, target=Target(test=f"tests/test_mod.py::{prefix}test_runs_at_once"))
+    # as on the cloud runner's clone: no version kept beside git on this machine
+    assert not list((setup / ".git" / "iaso").glob("pin_blobs.json"))
+    assert links.end_texts(setup, moved) == (old, new)
+    # a pin no version holds under any name is still not found
+    lost = replace(moved, pin=Pin(source=pinned.pin.source, target="sha256:" + "0" * 64))
+    assert links.end_texts(setup, lost) is None
+
+
 def test_pin_on_a_committed_file_stores_no_blob(setup: Path) -> None:
     from tests.conftest import git
 

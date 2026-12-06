@@ -10,6 +10,7 @@ import os
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from iaso import usage
 from iaso.contracts import DispatchError, Job
 from iaso.understand import schema as schema_check
 
@@ -21,6 +22,7 @@ DEFAULT_MODEL = "anthropic/claude-haiku-4.5"
 
 class OpenRouterDispatcher:
     name = "openrouter"
+    root: Any = None
 
     def __init__(self, *, key: str | None = None, base_url: str | None = None,
                  model: str | None = None, timeout_s: float = 120) -> None:
@@ -67,20 +69,22 @@ class OpenRouterDispatcher:
             self.base_url + CHAT_PATH, data=body, method="POST", headers={
                 "Authorization": f"Bearer {self.key}", "Content-Type": "application/json",
                 "Accept": "application/json", "User-Agent": f"iaso/{__version__}"})
-        try:
-            with urllib.request.urlopen(request, timeout=self.timeout_s) as response:  # noqa: S310
-                raw = response.read()
-        except urllib.error.HTTPError as exc:
-            raise DispatchError("run", f"OpenRouter answered HTTP {exc.code}") from exc
-        except TimeoutError as exc:
-            raise DispatchError("timeout", f"no answer within {self.timeout_s:g} seconds"
-                                ) from exc
-        except (urllib.error.URLError, OSError) as exc:
-            if "timed out" in str(exc):
+        with usage.call(self.root, self.name, job.kind, self.model) as seen:
+            try:
+                with urllib.request.urlopen(request, timeout=self.timeout_s) as response:  # noqa: S310
+                    raw = response.read()
+            except urllib.error.HTTPError as exc:
+                raise DispatchError("run", f"OpenRouter answered HTTP {exc.code}") from exc
+            except TimeoutError as exc:
                 raise DispatchError("timeout", f"no answer within {self.timeout_s:g} seconds"
                                     ) from exc
-            raise DispatchError("run", f"OpenRouter could not be reached ({exc})") from exc
-        return self.answer_of(raw, schema)
+            except (urllib.error.URLError, OSError) as exc:
+                if "timed out" in str(exc):
+                    raise DispatchError("timeout", f"no answer within {self.timeout_s:g} seconds"
+                                        ) from exc
+                raise DispatchError("run", f"OpenRouter could not be reached ({exc})") from exc
+            seen["raw"] = raw
+            return self.answer_of(raw, schema)
 
     @staticmethod
     def answer_of(raw: bytes, schema: Mapping[str, Any]) -> Mapping[str, Any]:

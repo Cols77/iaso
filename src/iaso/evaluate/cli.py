@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+from typing import Any
 
 
 def _proof(command: str, argv: list[str]) -> int:
@@ -73,7 +75,7 @@ def run(command: str, argv: list[str]) -> int:
     import argparse
 
     from iaso.cliutil import resolve_root
-    from iaso.evaluate import loop, owner, proofcheck, tasks
+    from iaso.evaluate import owner, tasks
     from iaso.evaluate import run as runmod
 
     if argv[:1] == ["proof"]:
@@ -85,8 +87,15 @@ def run(command: str, argv: list[str]) -> int:
         prog=f"iaso {command}",
         description="Benchmark: a cheap model works through a task with iaso; prints the score.")
     parser.add_argument("task", choices=tasks.NAMES)
-    parser.add_argument("--model", default="haiku")
-    parser.add_argument("--owner-model", default="haiku")
+    parser.add_argument("--model", default=None,
+                        help="the working agent's model (default: haiku; with --host hermes "
+                             "the free OpenRouter default)")
+    parser.add_argument("--owner-model", default=None,
+                        help="the stand-in owner's model (default: haiku; with --host hermes "
+                             "the --model)")
+    parser.add_argument("--host", choices=("claude-code", "hermes"), default="claude-code",
+                        help="the agent that does the work (hermes: Hermes on OpenRouter, "
+                             "no Claude at all; --model is then an OpenRouter model id)")
     parser.add_argument("--rounds", type=int, default=1, metavar="N",
                         help="fix rounds after a run: the issues become debug cases, the debug "
                              "workflow fixes them, the fixes merge, the task runs again "
@@ -111,27 +120,79 @@ def run(command: str, argv: list[str]) -> int:
               "(any of them) or --no-limits")
         return 2
     root = resolve_root(args.root)
-    kw = {"model": args.model,
-          "owner": owner.ScriptedOwner(args.owner_model, root=root),
-          "runs_dir": Path(args.runs_dir) if args.runs_dir else None, "limits": named}
-    try:
-        provider = runmod.provider_of_session(root)
-    except RuntimeError as exc:
-        print(f"iaso: evaluate: {exc}")
-        return 1
-    if provider == "codex":   # SR-466: run_task finds codex itself
-        if runmod.codex_binary() is None:
-            print(f"iaso: evaluate: {runmod.CODEX_MISSING}")
-            return 1
-    else:
-        from iaso.hosts.claude_code import claude_binary, claude_missing
+    if args.host == "hermes":
+        import functools
+        import shutil
 
-        binary = claude_binary()
-        if binary is None:
-            print(f"iaso: evaluate: {claude_missing()}")
+        from iaso.evaluate import hermes_host
+
+        why = hermes_host.missing()
+        if why:
+            print(f"iaso: evaluate: {why}")
             return 1
-        kw["binary"] = binary
+        from iaso.hosts.hermes.models import DEFAULT_MODEL
+
+        # with Hermes every model is an OpenRouter id: the free default, never Claude's haiku
+        args.model = args.model or DEFAULT_MODEL
+        args.owner_model = args.owner_model or args.model
+        named = [m for m in (args.model, args.owner_model) if "/" not in m]
+        if named:
+            print(f"iaso: evaluate: --host hermes takes OpenRouter model ids (provider/name), "
+                  f"not {', '.join(named)}")
+            return 2
+        log = hermes_host.ModelLog()
+        binary = shutil.which("hermes")
+        stand_in = owner.ScriptedOwner(
+            args.owner_model, root=root,
+            dispatcher=hermes_host.owner_dispatcher(args.owner_model, log))
+        extra = {"claude": functools.partial(hermes_host.hermes_turn, log=log),
+                 "host": "hermes", "models": log}
+    else:
+        try:
+            provider = runmod.provider_of_session(root)
+        except RuntimeError as exc:
+            print(f"iaso: evaluate: {exc}")
+            return 1
+        binary = None   # SR-466: under Codex run_task finds codex itself
+        if provider == "codex":
+            if runmod.codex_binary() is None:
+                print(f"iaso: evaluate: {runmod.CODEX_MISSING}")
+                return 1
+        else:
+            from iaso.hosts.claude_code import claude_binary, claude_missing
+
+            binary = claude_binary()
+            if binary is None:
+                print(f"iaso: evaluate: {claude_missing()}")
+                return 1
+        args.model = args.model or "haiku"
+        args.owner_model = args.owner_model or "haiku"
+        stand_in, extra = owner.ScriptedOwner(args.owner_model, root=root), {}
+    kw = {"model": args.model, "binary": binary, "owner": stand_in, **extra,
+          "runs_dir": Path(args.runs_dir) if args.runs_dir else None, "limits": named}
     task = tasks.load(args.task)
+    if args.host == "hermes":
+        # DEC-712: the run uses a throwaway Hermes profile holding the key in its own
+        # secrets file; it is deleted when the run ends
+        from iaso.hosts.hermes import models as hermes_models
+
+        saved = os.environ.get("HERMES_HOME")
+        with hermes_models.throwaway_profile(binary) as home:
+            os.environ["HERMES_HOME"] = str(home)
+            try:
+                return _run(root, task, args, kw)
+            finally:
+                if saved is None:
+                    os.environ.pop("HERMES_HOME", None)
+                else:
+                    os.environ["HERMES_HOME"] = saved
+    return _run(root, task, args, kw)
+
+
+def _run(root: Path, task: Any, args: Any, kw: dict[str, Any]) -> int:
+    from iaso.evaluate import loop, proofcheck
+    from iaso.evaluate import run as runmod
+
     if args.rounds > 0:   # DEC-309: the loop runs by itself; each fix round ends in a rerun
         check = proofcheck.check_fix if args.proof_evaluator else None
         return loop.run_loop(root, task, rounds=args.rounds + 1, check=check, **kw)

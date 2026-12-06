@@ -30,8 +30,13 @@ def _ask(repo: Path, hook_input, question: str, answer: str) -> None:
 def test_a_conflict_answered_through_the_question_tool_is_applied(repo: Path,
                                                                   hook_input) -> None:
     ic = conflicted(repo)
-    title = conflicts.open_conflicts(open_core(repo))[0].title
-    _ask(repo, hook_input, f"Which version of \"{title}\" holds ({ic})?", "feat-x's")
+    asked = {"questions": conflicts.ask(open_core(repo), ic, "s")["questions"]}
+    question = asked["questions"][0]["question"]
+    payload = hook_input("PostToolUse", tool_name="AskUserQuestion", tool_input=asked,
+                         tool_response={**asked,
+                                        "answers": {question: "Keep feat-x's version"}})
+    assert question_answer.main(stdin=io.StringIO(payload), stdout=io.StringIO(),
+                                root=repo) == 0
     assert not conflicts.open_conflicts(open_core(repo))
     assert parse((repo / SR).read_text(encoding="utf-8"))[0]["statement"] == THEIRS_STATEMENT
     (entry,) = events(repo, "conflict-resolution")

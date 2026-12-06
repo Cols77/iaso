@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from iaso import debug
+from iaso import debug, usage
 from iaso.contracts import is_infra
 from iaso.heavy import heavy
 from iaso.paths import state_dir
@@ -38,6 +38,10 @@ REVIEW_SCHEMA = {"type": "object", "required": ["ok", "findings"], "additionalPr
                  "properties": {"ok": {"type": "boolean"},
                                 "findings": {"type": "array", "items": {"type": "string"}}}}
 READ_ONLY = "Read,Grep,Glob"       # SR-388: the diagnosis and the review get no editing tool
+TIME_LIMIT = "stopped at the time limit"
+RERUN_TIMEOUT_S = 600.0                      # a direct pytest run of named tests
+TIME_LIMIT_TRIES = 3
+LATE = f"the covering tests {TIME_LIMIT} {TIME_LIMIT_TRIES} times"
 
 
 @dataclass
@@ -229,11 +233,12 @@ class FixerDispatcher:
 
         root = Path(self.root or worktree)
         job = f"self-fix-{self.agent}-round{round}"      # SR-467: every stage is logged
+        case = str((given.get("case") or {}).get("id") or "")
         for i, host in enumerate(hosts):
             shown = model_of(self.config, model, host)
             try:
-                got = (self.run_codex(user, worktree, model) if host == "codex"
-                       else self.run_claude(user, worktree, model))
+                got = (self.run_codex(user, worktree, model, case) if host == "codex"
+                       else self.run_claude(user, worktree, model, case))
                 modelruns.record(root, job, "self-fix", host, shown)
                 return got
             except Exception as exc:  # noqa: BLE001 - only a host that cannot serve moves on
@@ -242,7 +247,7 @@ class FixerDispatcher:
                     raise
         raise RuntimeError("no host is configured")   # unreachable: hosts is not empty
 
-    def run_claude(self, user: str, worktree: Path, model: str) -> dict[str, Any]:
+    def run_claude(self, user: str, worktree: Path, model: str, case: str = "") -> dict[str, Any]:
         from iaso.config import model_of
         from iaso.hosts.claude_code import claude_binary, claude_missing
         from iaso.understand.dispatch.claude_code import ClaudeCodeDispatcher
@@ -251,13 +256,15 @@ class FixerDispatcher:
         if binary is None:
             raise RuntimeError(claude_missing())
         chosen = model_of(self.config, model, "claude-code")   # SR-464: the level's model
-        done = subprocess.run(self.command(binary, chosen), input=user, capture_output=True,
-                              text=True, encoding="utf-8", cwd=worktree,
-                              timeout=self.timeout_s)
-        return dict(ClaudeCodeDispatcher.answer_of(done.stdout, done.returncode, done.stderr,
-                                                   self.schema))
+        with usage.call(worktree, "claude-code", f"selfdebug {self.agent}", chosen, case) as seen:
+            done = subprocess.run(self.command(binary, chosen), input=user, capture_output=True,
+                                  text=True, encoding="utf-8", cwd=worktree,
+                                  timeout=self.timeout_s)
+            seen["raw"] = done.stdout
+            return dict(ClaudeCodeDispatcher.answer_of(done.stdout, done.returncode,
+                                                       done.stderr, self.schema))
 
-    def run_codex(self, user: str, worktree: Path, model: str) -> dict[str, Any]:
+    def run_codex(self, user: str, worktree: Path, model: str, case: str = "") -> dict[str, Any]:
         """The same stage through ``codex exec`` (report-6fb712c4): the work copy is the working
         directory; the run may write in it unless the stage is read-only (``tools`` set); a
         bare level names the level's Codex model (SR-464)."""
@@ -273,25 +280,28 @@ class FixerDispatcher:
         if binary is None:
             raise RuntimeError("the codex command was not found on this machine")
         codex_model = model_of(self.config, model, "codex")      # SR-464: the level's model
-        scratch = Path(tempfile.mkdtemp(prefix="iaso-codex-"))     # outside the work copy
-        try:
-            (scratch / "schema.json").write_text(
-                json.dumps(strict(cli_schema(self.schema)), ensure_ascii=False), encoding="utf-8")
-            command = [binary, "exec", "--ephemeral", "--skip-git-repo-check", "--color", "never",
-                       "-s", "read-only" if self.tools else "workspace-write", "-C", str(worktree),
-                       "--output-schema", str(scratch / "schema.json"),
-                       "-o", str(scratch / "answer.json"),
-                       *(["-m", codex_model] if codex_model else []), "-"]
-            done = subprocess.run(command, input=f"{agents.load(self.agent)}\n\n{user}",
-                                  capture_output=True, text=True, encoding="utf-8",
-                                  cwd=worktree, timeout=self.timeout_s)
+        with usage.call(worktree, "codex", f"selfdebug {self.agent}", codex_model, case):
+            scratch = Path(tempfile.mkdtemp(prefix="iaso-codex-"))     # outside the work copy
             try:
-                text = (scratch / "answer.json").read_text(encoding="utf-8")
-            except OSError:
-                text = ""
-        finally:
-            shutil.rmtree(scratch, ignore_errors=True)
-        return dict(CodexDispatcher.answer_of(text, done.returncode, done.stderr, self.schema))
+                (scratch / "schema.json").write_text(
+                    json.dumps(strict(cli_schema(self.schema)), ensure_ascii=False),
+                    encoding="utf-8")
+                command = [binary, "exec", "--ephemeral", "--skip-git-repo-check",
+                           "--color", "never", "-C", str(worktree),
+                           "-s", "read-only" if self.tools else "workspace-write",
+                           "--output-schema", str(scratch / "schema.json"),
+                           "-o", str(scratch / "answer.json"),
+                           *(["-m", codex_model] if codex_model else []), "-"]
+                done = subprocess.run(command, input=f"{agents.load(self.agent)}\n\n{user}",
+                                      capture_output=True, text=True, encoding="utf-8",
+                                      cwd=worktree, timeout=self.timeout_s)
+                try:
+                    text = (scratch / "answer.json").read_text(encoding="utf-8")
+                except OSError:
+                    text = ""
+            finally:
+                shutil.rmtree(scratch, ignore_errors=True)
+            return dict(CodexDispatcher.answer_of(text, done.returncode, done.stderr, self.schema))
 
 
 @contextlib.contextmanager
@@ -336,7 +346,7 @@ def _job_env() -> Iterator[None]:
 def _runner(wt_core: Any) -> Runner:
     """Test ids run through pytest on the worktree's source; source paths through the verify
     lane's covering tests. Every run takes the heavy lock (a no-op under its holder)."""
-    from iaso.links import default_runner
+    from iaso.links import Said, default_runner
 
     covering, wt = default_runner(wt_core), Path(wt_core.root)
 
@@ -350,11 +360,18 @@ def _runner(wt_core: Any) -> Runner:
         # no hook GIT_DIR for the fixtures' git init
         from iaso.background import child_env
 
-        done = subprocess.run(
-            [sys.executable, "-m", "pytest", *paths, "-q", "-p", "no:cacheprovider"], cwd=wt,
-            capture_output=True, text=True, encoding="utf-8",
-            env={**child_env(), "PYTHONPATH": str(wt / "src")})
-        return done.returncode == 0, (done.stdout or done.stderr).strip()[-300:]
+        try:
+            done = subprocess.run(
+                [sys.executable, "-m", "pytest", *paths, "-q", "-p", "no:cacheprovider"], cwd=wt,
+                capture_output=True, text=True, encoding="utf-8", timeout=RERUN_TIMEOUT_S,
+                env={**child_env(), "PYTHONPATH": str(wt / "src"),
+                     "PYTHONDONTWRITEBYTECODE": "1"})  # a stale .pyc hid a failure
+        except subprocess.TimeoutExpired:
+            return False, Said(TIME_LIMIT, late=True)
+        # exit 0 passed, 1 tests failed; anything else (id not found, nothing collected) is
+        # no ordinary failure
+        return done.returncode == 0, Said((done.stdout or done.stderr).strip()[-300:],
+                                          other=done.returncode not in (0, 1))
 
     return run
 
@@ -372,14 +389,15 @@ def _carried(root: Path, wt: Path) -> bool:
 
 
 def _changed(wt: Path) -> list[str]:
-    _git(wt, "add", "-A")
+    # --sparse: the work copy leaves the log out (SR-400), yet its test runs write entries there
+    _git(wt, "add", "-A", "--sparse")
     return _git(wt, "diff", "--cached", "--name-only", "HEAD").split()
 
 
 def _staged(wt: Path) -> str:
-    """The change in the worktree against HEAD, staged."""
+    """The change in the worktree against HEAD, staged; without the log entries."""
     _changed(wt)
-    return _git(wt, "diff", "--cached", "HEAD")
+    return _git(wt, "diff", "--cached", "HEAD", "--", ".", f":(exclude){state_dir(wt).name}/log")
 
 
 def _undo(wt: Path) -> None:
@@ -396,41 +414,97 @@ def _touched(wt_core: Any, wt: Path) -> dict[str, str]:
             if any((link.target.path or "") in changed for link in getattr(r, "links", ()))}
 
 
-def _fails_without_fix(wt: Path, test: str, runner: Runner) -> bool:
-    """The named test must fail with the source change taken out, and the change back after."""
+def _without(wt: Path, test: str, runner: Runner, *spec: str) -> tuple[bool, str] | None:
+    """``test`` run with the change to ``spec`` taken out, and the change back after; None when
+    there is no such change."""
     with tempfile.TemporaryDirectory() as tmp:
         patch = Path(tmp) / "fix.patch"
         _changed(wt)
         patch.write_bytes(subprocess.run(
-            ["git", "diff", "--cached", "--binary", "HEAD", "--", "src"], cwd=wt,
+            ["git", "diff", "--cached", "--binary", "HEAD", "--", *spec], cwd=wt,
             capture_output=True, check=True).stdout)
         if not patch.stat().st_size:
-            return False
+            return None
         _git(wt, "apply", "-R", str(patch))
         try:
-            return not runner([test])[0]
+            return runner([test])
         finally:
             _git(wt, "apply", str(patch))
+
+
+def _late(said: str) -> bool:
+    return bool(getattr(said, "late", False))
+
+
+def _covering(wt: Path, paths: list[str], runner: Runner) -> tuple[bool, str]:
+    """``runner`` on ``paths``, counting only the failures the change causes (SR-389: only a
+    real failure fails a round). A failed test runs again on its own; failing still, it runs
+    with the whole change taken out (the log aside), and failing there too it is not the
+    change's (unless the change edits its file). A run stopped at a time limit runs again, no
+    model asked (earlier passes are reused); ``TIME_LIMIT_TRIES`` of those end as ``LATE``."""
+    whole = (".", f":(exclude){state_dir(wt).name}/log")
+    for _ in range(TIME_LIMIT_TRIES):
+        ok, said = runner(paths)
+        if ok:
+            return ok, said
+        failed, late = getattr(said, "failed", ()), _late(said)
+        changed = set(_changed(wt))
+        for test in failed:
+            ok, alone = runner([test])
+            if ok:
+                continue
+            if not (_late(alone) or getattr(alone, "other", False)
+                    or test.split("::")[0] in changed):
+                base = _without(wt, test, runner, *whole)
+                if base and not base[0] and not getattr(base[1], "other", False):
+                    if not _late(base[1]):
+                        continue        # fails without the change too
+                    alone = base[1]
+            if _late(alone):
+                late = True
+                break
+            return False, said
+        if late:
+            continue
+        if failed and not getattr(said, "other", False):
+            return True, "no failure is the change's"
+        return False, said
+    return False, LATE
 
 
 def _verify(core: Any, wt_core: Any, wt: Path, test: str, runner: Runner, judge: Any,
             baseline: set[str], session: str, case: dict[str, Any]) -> tuple[str, str]:
     """``("", "")`` when the round holds, else ``(state, why)``: ``fail`` (try again),
-    ``owner`` (a question was filed) or ``held`` (no judge)."""
+    ``owner`` (a question was filed), ``held`` (no judge) or ``late`` (the tests never ended)."""
     from iaso.links import NO_MODEL
     from iaso.understand import judge as judges
 
-    if not runner([test])[0]:
+    too_long = f"the test {test} {TIME_LIMIT}"
+    ok, said = runner([test])
+    if _late(said):
+        return "late", too_long
+    if not ok:
         return "fail", f"the test {test} does not pass with the change"
-    if not _fails_without_fix(wt, test, runner):
+    without = _without(wt, test, runner, "src")
+    if without and _late(without[1]):
+        return "late", too_long
+    if not without or without[0]:
         return "fail", f"the test {test} does not fail without the source change"
+    late: list[str] = []
+
+    def covering(paths: list[str]) -> tuple[bool, str]:
+        ok, said = _covering(wt, paths, runner)
+        if said == LATE:
+            late.append(said)
+        return ok, said
+
     src = [p for p in _changed(wt) if p.startswith("src/")]
-    if src and not (ok := runner(src))[0]:
-        return "fail", f"the covering tests do not pass ({ok[1]})"
+    if src and not (ran := covering(src))[0]:
+        return ("late", LATE) if late else ("fail", f"the covering tests do not pass ({ran[1]})")
     states = [s for s in wt_core.link_states() if s.state in ("stale", "dangling")]
     now = {s.link.id for s in states}
     wanted = sorted(now - baseline | ({case["target"]} & now))
-    found = debug.cases(wt_core, wanted, session=session, judge=judge, runner=runner) \
+    found = debug.cases(wt_core, wanted, session=session, judge=judge, runner=covering) \
         if wanted else []
     core.log_append("events", "selfdebug-review", {"case": case["id"], "links": wanted,
                                                    "cases": found})
@@ -440,6 +514,8 @@ def _verify(core: Any, wt_core: Any, wt: Path, test: str, runner: Runner, judge:
         judges.add_question(core, session, question)
     if asked:
         return "owner", "the judge reads a requirement's meaning as changed: one question asked"
+    if late:
+        return "late", LATE
     if any(NO_MODEL in c["what"] for c in left):
         return "held", NO_MODEL
     if left:
@@ -596,12 +672,15 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                     debug.resolve(root, [case["id"]])
                     drop_copy(root, wt, branch)   # report-251bc353: the branch keeps it
                     return Outcome("fixed", branch, f"fixed on {branch}", rounds=tried)
+                if state == "late":     # the environment's: no failed round, no level up
+                    break
                 tried.append(f"round {n}: {why}")
                 if n < rounds:      # the next round starts from HEAD; the last try stays
                     _undo(wt)
         finally:
             debug._update(root, [case["id"]], stage=end, round=0, pid=0)
-    text = "; ".join(tried) + f". Missing: {why}. Nothing was committed (branch {branch})."
+    said = [*tried, f"not counted as a round: {why}"] if state == "late" else tried
+    text = "; ".join(said) + f". Missing: {why}. Nothing was committed (branch {branch})."
     debug.report(root, case["id"], text)
     return Outcome("reported", branch, text, rounds=tried)
 

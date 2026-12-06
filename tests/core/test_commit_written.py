@@ -83,6 +83,74 @@ def test_a_merge_in_progress_skips_with_one_line(repo):
     assert dirty(repo) == [".iaso/decisions/DEC-001.md"]
 
 
+@pytest.mark.parametrize("blocker", ["MERGE_HEAD", "index.lock"])
+def test_a_skipped_commit_is_made_by_the_next_unit_of_work(repo, monkeypatch, blocker):
+    (repo / ".git" / blocker).write_text(git(repo, "rev-parse", "HEAD"))
+    write(repo, ".iaso/decisions/DEC-001.md", "mine\n")
+    assert len(log.commit_written()) == 1
+    monkeypatch.setattr(log, "_RECORDS", {})    # the next process knows nothing of it
+    assert log.commit_written(repo) == []       # still blocked: kept, no second note
+    assert len(log._pending(repo.resolve())[0]) == 1
+    (repo / ".git" / blocker).unlink()
+
+    assert main(["study", "list", "--root", str(repo)]) == 0
+
+    assert dirty(repo) == []
+    assert log.commit_written(repo) == [] and not log._pending(repo.resolve())[0]
+
+
+def test_a_write_during_a_rebase_of_main_waits_for_its_end(repo):
+    git(repo, "commit", "-q", "--allow-empty", "-m", "next")
+    subprocess.run(["git", "rebase", "-q", "--exec", "false", "HEAD~1", "--force-rebase"],
+                   cwd=repo, capture_output=True)
+    write(repo, ".iaso/decisions/DEC-001.md", "mine\n")
+    assert "rebase" in log.commit_written()[0]
+    git(repo, "rebase", "--abort")
+
+    assert log.commit_written(repo) == []
+    assert dirty(repo) == []
+
+
+def test_a_skipped_file_written_again_is_committed(repo, monkeypatch):
+    (repo / ".git" / "MERGE_HEAD").write_text(git(repo, "rev-parse", "HEAD"))
+    write(repo, ".iaso/decisions/DEC-001.md", "mine\n")
+    log.commit_written()
+    monkeypatch.setattr(log, "_RECORDS", {})
+    (repo / ".git" / "MERGE_HEAD").unlink()
+    write(repo, ".iaso/decisions/DEC-001.md", "mine, then more\n")
+
+    assert log.commit_written() == []
+    assert dirty(repo) == []
+
+
+def test_a_skipped_file_someone_else_changed_is_left(repo, monkeypatch):
+    (repo / ".git" / "MERGE_HEAD").write_text(git(repo, "rev-parse", "HEAD"))
+    write(repo, ".iaso/decisions/DEC-001.md", "mine\n")
+    log.commit_written()
+    monkeypatch.setattr(log, "_RECORDS", {})
+    (repo / ".git" / "MERGE_HEAD").unlink()
+    write(repo, ".iaso/decisions/DEC-001.md", "edited by hand\n", note=False)
+
+    assert log.commit_written(repo) == []
+    assert dirty(repo) == [".iaso/decisions/DEC-001.md"]
+
+
+def test_a_commit_another_process_made_first_is_no_failure(repo, monkeypatch):
+    run_git = log._run_git
+
+    def raced(root, *args, **kwargs):
+        done = run_git(root, *args, **kwargs)
+        if args[0] == "commit":
+            raise RuntimeError("git commit: nothing to commit")
+        return done
+
+    monkeypatch.setattr(log, "_run_git", raced)
+    write(repo, ".iaso/decisions/DEC-001.md", "mine\n")
+
+    assert log.commit_written() == []
+    assert dirty(repo) == [] and not log._pending(repo.resolve())[0]
+
+
 def test_a_failing_commit_never_raises_and_unstages(repo):
     hook = repo / ".git" / "hooks" / "prepare-commit-msg"   # --no-verify does not skip it
     hook.write_text("#!/bin/sh\nexit 1\n")
@@ -220,6 +288,6 @@ def test_a_claim_of_main_drops_what_the_commit_holds_and_keeps_its_answers(repo)
                                   ["hooks", "status"]])
 def test_a_command_git_runs_never_commits(monkeypatch, argv):
     ran = []
-    monkeypatch.setattr("iaso.cli.commit_records", lambda: ran.append(1))
+    monkeypatch.setattr("iaso.cli.commit_records", lambda *_: ran.append(1))
     main(argv)   # refused for its arguments or not: nothing is committed either way
     assert ran == []

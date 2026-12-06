@@ -91,6 +91,7 @@ def answered_for(core: Any, session: str, digest: str) -> list[dict[str, str]]:
              "text": str(e.payload.get("question") or ""),
              "answer": str(e.payload.get("answer") or "")}
             for e in core.events() if e.kind == "question-answer"
+            and not e.payload.get("non_answer")
             and e.payload.get("session") == session and e.payload.get("message_digest") == digest]
 
 
@@ -513,7 +514,7 @@ def gap_questions(core: Any, session: str) -> list[dict[str, Any]]:
     raw = files.read_json(files.session_dir(Path(core.root), session) / GAP_FILE)
     said = {" ".join(str(e.payload.get("question") or "").lower().replace(
         "(recommended)", "").split()) for e in core.events() if e.kind == "question-answer"
-        and e.payload.get("session") == session}
+        and e.payload.get("session") == session and not e.payload.get("non_answer")}
     return [dict(r) for r in raw if isinstance(r, Mapping) and r.get("key") not in said] \
         if isinstance(raw, list) else []
 

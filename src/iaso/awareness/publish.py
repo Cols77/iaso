@@ -23,7 +23,7 @@ from iaso.paths import state_dir
 VERSION = 1
 CHANGING = "changing.json"
 LANDED = "awareness-landed.json"
-LANDED_MAX = 256
+LANDED_MAX = 512
 GIT_TIMEOUT_S = 2.0
 
 
@@ -204,13 +204,43 @@ def contains(root: Path, head: str | None, default_tip: str | None, *,
             return False
         if code not in (0, 1):
             return False
-        known = dict(list(known.items())[-(LANDED_MAX - 1):])
         known[key] = code == 0
-        try:
-            _write(cache, known)
-        except OSError:
-            pass
+        _keep(cache, known, default_tip)
     return bool(known.get(key))
+
+
+def _keep(cache: Path, known: Mapping[str, Any], default_tip: str) -> None:
+    """Write the landed cache, at most ``LANDED_MAX`` entries: those of older default tips
+    go first (the file is sorted by key, so its order says nothing about age)."""
+    kept = sorted(known.items(), key=lambda item: default_tip in item[0])[-LANDED_MAX:]
+    try:
+        _write(cache, dict(kept))
+    except OSError:
+        pass
+
+
+def merged_tips(root: Path, default_tip: str | None) -> set[str] | None:
+    """The local branch tips the default branch (at ``default_tip``) holds, one git call
+    however many branches there are (``iaso status``, never a hook). None when unknown."""
+    if not default_tip:
+        return None
+    out = _git(root, "for-each-ref", f"--merged={default_tip}", "--format=%(objectname)",
+               "refs/heads")
+    return None if out is None else set(out.split())
+
+
+def remember(root: Path, answers: Mapping[str, bool], default_tip: str) -> None:
+    """Put ``{head: held by the default branch}`` into the cache ``contains`` reads."""
+    cache = state_dir(Path(root)) / "cache" / LANDED
+    try:
+        known = json.loads(cache.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        known = {}
+    known = known if isinstance(known, dict) else {}
+    new = {f"{head}:{default_tip}": held for head, held in answers.items()
+           if head != default_tip and f"{head}:{default_tip}" not in known}
+    if new:
+        _keep(cache, {**known, **new}, default_tip)
 
 
 def still_differs(root: Path, wt: Path, head: str | None, default_tip: str | None,
@@ -241,12 +271,8 @@ def still_differs(root: Path, wt: Path, head: str | None, default_tip: str | Non
         for entry in filter(None, out.split("\0")):
             meta, _, name = entry.partition("\t")
             blobs[name] = meta.split()[2]
-        known = dict(list(known.items())[-(LANDED_MAX - 1):])
         known[key] = blobs
-        try:
-            _write(cache, known)
-        except OSError:
-            pass
+        _keep(cache, known, default_tip)
 
     def blob(rel: str) -> str | None:
         # shortcut: raw bytes, sha1 only; under autocrlf or a sha256 repository every file

@@ -18,7 +18,8 @@ def fake_commands(bin_dir: Path, *, codex: bool = True, claude: bool = True,
                   codex_fail: str = "", codex_reject_model: str = "") -> Path:
     """``bin_dir`` with the commands asked for. Each start adds a line to ``<name>.log`` (its
     argv). The codex answers ``{"n": 1}``; with ``codex_fail`` it exits 1 saying that;
-    ``codex_reject_model`` makes it fail, as an account without that model does, when asked for it."""
+    ``codex_reject_model`` makes it fail, as an account without that model does, when asked
+    for it."""
     bin_dir.mkdir(parents=True, exist_ok=True)
     for name, wanted in (("codex", codex), ("claude", claude)):
         if not wanted:

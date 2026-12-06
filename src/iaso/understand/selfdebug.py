@@ -40,7 +40,10 @@ def describe(job: Job) -> str:
 def cascade(core: Any, job: Job, guard: Any = None, **context: Any) -> Cascaded:
     case = next(c for c in debug.open_cases(core.root) if c["id"] == job.inputs["case"])
     out = selfdebug.fix(core, case, guard=guard)
-    if out.state == "held":
+    # report-5777d805: "waiting" (a usage limit, no claude) is no finished job either. Saved as
+    # an ok result it never ran again; as a wait it is an uncounted failure that
+    # ``queue.retry_failed`` runs again after the host wait (``queue.due``)
+    if out.state in ("held", "waiting"):
         raise Waiting(out.detail, out.line)
     return Cascaded({"state": out.state, "branch": out.branch, "detail": out.detail[:500]},
                     "selfdebug")

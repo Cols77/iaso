@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from iaso import cli
-from iaso.boundary.premerge import NO_FF
+from iaso.boundary.premerge import NO_FF, held_work
 from mergedriver.mdhelpers import commit_all, ex, make_repo, record, run_git, write_record
 
 
@@ -116,6 +116,12 @@ def test_ff_only_is_put_back(tmp_path: Path, command: list[str]) -> None:
     assert 'say "merge feat-x"' in output
     status = run_git(root, "status", "--porcelain").stdout
     assert status.strip() == "?? local.txt"
+    assert "src/relay.py" in held_work(root)[0]      # DEC-519: its questions can still be asked
+    run_git(root, "commit", "-q", "--allow-empty", "-m", "iaso: records written")
+    assert "src/relay.py" in held_work(root)[0]      # a records commit on top forgets nothing
+    commit_all(root, "local")
+    run_git(root, "reset", "-q", "--hard", "HEAD~1")     # the owner's own reset holds nothing
+    assert held_work(root) == ([], [])
 
 
 @pytest.mark.sr("SR-260")

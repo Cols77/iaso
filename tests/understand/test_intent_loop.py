@@ -78,6 +78,75 @@ def test_ex1_the_typed_command_is_checked_and_opens_the_loop(repo: Path, engine_
     assert not list((repo / ".iaso" / "intents").glob("*.md"))   # no record until it is clear
 
 
+def test_a_ready_check_of_an_open_loop_hands_over_to_capture_not_building(
+        repo: Path, engine_standins: Any, capsys: pytest.CaptureFixture) -> None:
+    """report-26082d0f: the loop's gates are still open, so the next action is capture and the
+    judge; the ordinary check keeps its own wording."""
+    from iaso.understand import cmd_clarify
+
+    engine_standins.dispatcher.script = {"clarify": NO_GAP}
+    _say(repo, "/iaso intent " + WORDS)
+    core = open_core(repo)
+    worker.run_once(core, SESSION)
+    assert cmd_clarify.wait(core, SESSION, timeout=5).lines[0] == cmd_clarify.READY
+    assert _run(repo, "open", "--wait", "--timeout", "5") == 0
+    out = capsys.readouterr().out
+    assert "intent loop open" in out
+    assert "start building" not in out
+    assert "capture the intent and its requirements" in out
+    assert "iaso intent gate clarify" in out and "Build nothing yet" in out
+
+
+def test_a_later_ready_check_names_the_next_gate_until_both_pass(
+        repo: Path, engine_standins: Any, capsys: pytest.CaptureFixture) -> None:
+    """report-26082d0f: the rerun after answers (clarify --wait) hands over too; then the
+    plan gate is named, and only once it passed may building start."""
+    from iaso.understand import cmd_clarify
+
+    engine_standins.dispatcher.script = {"clarify": NO_GAP}
+    _say(repo, "/iaso intent " + WORDS)
+    worker.run_once(open_core(repo), SESSION)
+    assert _run(repo, "open", "--wait", "--timeout", "5") == 0
+    capsys.readouterr()
+
+    def again() -> list[str]:
+        args = ["--wait", "--json", "--root", str(repo), "--session", SESSION, "--timeout", "5"]
+        assert cmd_clarify.run("clarify", args) == 0
+        clarified = capsys.readouterr().out
+        assert _run(repo, "open", "--wait", "--timeout", "5") == 0
+        return [clarified, capsys.readouterr().out]
+
+    for out in again():
+        assert "Build nothing yet" in out and "start building" not in out
+    (path, data), = cmd_intent.loops(repo, SESSION)
+    data["stages"]["clarify"]["state"] = "passed"
+    cmd_intent.save(path, data)
+    for out in again():
+        assert "iaso intent gate plan" in out and "start building" not in out
+        assert "gate clarify" not in out
+    data["stages"]["plan"]["state"] = "passed"
+    cmd_intent.save(path, data)
+    for out in again():
+        assert "start building" in out and "Build nothing yet" not in out
+
+
+def test_an_ordinary_message_beside_an_open_loop_keeps_the_plain_ready_line(
+        repo: Path, engine_standins: Any, capsys: pytest.CaptureFixture) -> None:
+    """report-26082d0f, SR-193 EX-4: only the loop's own message is handed over."""
+    from iaso.understand import cmd_clarify
+
+    engine_standins.dispatcher.script = {"clarify": NO_GAP}
+    _say(repo, "/iaso intent " + WORDS)
+    worker.run_once(open_core(repo), SESSION)
+    assert _run(repo, "open", "--wait", "--timeout", "5") == 0
+    _say(repo, "also fix the typo in the README")
+    capsys.readouterr()
+    assert cmd_clarify.run(
+        "clarify", ["--wait", "--root", str(repo), "--session", SESSION, "--timeout", "5"]) == 0
+    out = capsys.readouterr().out
+    assert "start building" in out and "Build nothing yet" not in out
+
+
 def test_the_same_words_retyped_get_a_new_check_and_a_fresh_loop(
         repo: Path, engine_standins: Any) -> None:
     """A retyped /iaso intent is a new request: its check runs under its own job id, so the

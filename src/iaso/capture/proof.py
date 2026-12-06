@@ -33,6 +33,10 @@ and the next turn tells the agent to show it and ask the owner.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
+import re
+import shlex
 import sys
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
@@ -47,13 +51,18 @@ if TYPE_CHECKING:
 
 KINDS = ("live-session", "hook", "command", "other")
 NOT_SHOWN = "not shown working yet"
+WAITING = "waiting for the owner's check"   # a guided check not answered yet (``not_shown``)
 QUESTIONS_FILE = "proof_questions.json"
 VERIFIED = "proof-verified"
 NOT_VERIFIED = "proof-not-verified"
 OVERRULED = "proof-overruled"
+UNCHECKED = "proof-unchecked"   # SR-472: the evaluator ended on could not check
 YES = "Yes, I saw it working"
 NO = "No, not yet"
+COULDNT_RUN = "I couldn't run it"   # SR-472: the guided check's third answer
 EVALUATOR_OPTION = "An independent evaluator checks it for me"   # the loop's proof question
+# report-fe984f8c: the last line of an opening request that picks the evaluator
+REQUEST_PICK = "Evaluator: yes"
 
 
 def _flat(value: Any) -> str:
@@ -91,10 +100,81 @@ def evaluator_picked(record: Record, core: Core | None = None) -> bool:
     return proof is not None and evaluatorpref.always(core)
 
 
-def require_pick(core: Core) -> None:
+def request_picks_evaluator(text: str) -> bool:
+    """Whether the last line of ``text`` is exactly ``Evaluator: yes`` (the owner's choice of
+    one exact line): no other wording is read, so anything else gets the owner asked."""
+    return text.rstrip().split("\n")[-1] == REQUEST_PICK
+
+
+def _picked_in_request(core: Core, session: str, digest: str) -> bool:
+    """report-fe984f8c: the loop's opening request, as the host's prompt hook recorded the
+    owner typing it, picks the evaluator, and no later message of theirs names it without
+    picking it. A turn the agent recorded never counts (SR-210)."""
+    from iaso.approvals import is_owner_entry
+    from iaso.understand import clarify
+
+    said: list[Mapping[str, Any]] = []
+    for line in core.paths.prompt_lines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, Mapping) and entry.get("session") == session \
+                and entry.get("via") == "hook" and is_owner_entry(entry):
+            said.append(entry)
+    opening = [e for e in said if e.get("digest") == digest
+               and "sha256:" + hashlib.sha256(str(e.get("text")).encode("utf-8")).hexdigest()
+               == digest and clarify.commanded_words(str(e.get("text"))) is not None
+               and request_picks_evaluator(str(e.get("text")))]
+    if not opening:
+        return False
+    since = min(str(e.get("at") or "") for e in opening)
+    return all(request_picks_evaluator(str(e.get("text"))) for e in said
+               if e.get("digest") != digest and str(e.get("at") or "") >= since
+               and "evaluat" in str(e.get("text")).lower())
+
+
+def intents_of(core: Core, sr_id: str) -> list[tuple[str | None, str]]:
+    """``(intent, the digest prefix of the request it was captured from)`` for each intent
+    the requirement derives from."""
+    index = core.index()
+    out: list[tuple[str | None, str]] = []
+    for link in index[sr_id].links if sr_id in index else ():
+        target = index.get(link.target.record or "")
+        if link.kind == "derives_from" and target is not None and target.kind == "intent":
+            out.append((str(target.id), str(target.fields.get("prompt") or "")))
+    return out
+
+
+def _bound_pick(core: Core, session: str, held: Sequence[Mapping[str, Any]],
+                intent: str | None, prompt: str, declined: Sequence[str]) -> bool:
+    """Whether the request that opened this intent's own loop picked the evaluator: the loop
+    claimed by ``intent``, else an unclaimed one opened by the request it was captured from."""
+    prefix = prompt.removeprefix("sha256:")
+    own = [d for d in held
+           if (intent is not None and d.get("intent") == intent)
+           or (d.get("intent") is None and prefix
+               and str(d.get("digest")).removeprefix("sha256:").startswith(prefix))]
+    if not own:
+        return False
+    loop = own[-1]
+    return not any(at >= str(loop.get("opened_at") or "") for at in declined) \
+        and _picked_in_request(core, session, str(loop.get("digest")))
+
+
+def is_evaluator_option(label: Any) -> bool:
+    """report-0ac085dc: whether a question's option is the evaluator's: iaso's label, whatever
+    its case or end punctuation and whatever mark the agent put after it ("(Recommended)"), so
+    the owner's pick registers."""
+    bare = re.sub(r"\s*\([^()]*\)\s*$", "", " ".join(str(label or "").split()))
+    return bare.rstrip(" .!").casefold() == EVALUATOR_OPTION.casefold()
+
+
+def require_pick(core: Core, targets: Sequence[tuple[str | None, str]] = ()) -> None:
     """SR-396 EX-3: a new evaluator pick is refused unless the owner, in this session and since
-    its open loop opened, answered a question offering the evaluator. A loop opened in main
-    keeps its answers in main's log, so that log is read too."""
+    its open loop opened, answered a question offering the evaluator, or, for every one of
+    ``targets`` (``intents_of``), the request that opened that intent's loop picked it. A loop
+    opened in main keeps its answers in main's log, so that log is read too."""
     from iaso.api import open_core
     from iaso.capture import evaluatorpref
     from iaso.stale import current_session
@@ -103,22 +183,31 @@ def require_pick(core: Core) -> None:
     if evaluatorpref.always(core):     # SR-434: the owner's standing choice is the pick
         return
     root = Path(core.root)
-    session = current_session(root)
+    # DEC-667: an agent reads its own session only; no setting points it at another's pick
+    session = cmd_intent.own_session() or current_session(root)
     held = [d for _, d in cmd_intent.loops(root, session)
             if not d.get("handed_to") and not cmd_intent._passed(d, "build")]
     since = str(held[-1].get("opened_at") or "") if held else ""
+    declined: list[str] = []
     for n, checkout in enumerate(cmd_intent._checkouts(root)):
         for e in (core if n == 0 else open_core(checkout)).events():
             if e.kind != "question-answer" or e.payload.get("session") != session \
-                    or e.payload.get("via") != "question-tool" or e.at < since:
+                    or e.payload.get("non_answer") \
+                    or e.payload.get("via") != "question-tool":
                 continue
             labels = [o.get("label") for o in e.payload.get("options") or []
                       if isinstance(o, Mapping)]
             # shortcut: a free-text answer counts as a pick unless it is another option's
             # label; judge the answer if a free-text "no" is ever taken as a pick
-            if EVALUATOR_OPTION in labels and e.payload.get("answer") not in (
-                    set(labels) - {EVALUATOR_OPTION}):
-                return
+            offered = {label for label in labels if is_evaluator_option(label)}
+            if offered:
+                if e.payload.get("answer") in set(labels) - offered:
+                    declined.append(e.at)
+                elif e.at >= since:
+                    return
+    if targets and all(_bound_pick(core, session, held, intent, prompt, declined)
+                       for intent, prompt in targets):
+        return
     raise CaptureError("the owner did not pick the evaluator in this loop: offer it at the "
                        f'proof question (first option "{EVALUATOR_OPTION}") and set it only '
                        "on their answer; a pick of an earlier loop does not carry over")
@@ -190,11 +279,190 @@ def proof_lines(record: Record) -> list[str]:
     if evidence is None:
         lines.append(f"{rid} evidence: {NOT_SHOWN}")
     else:
-        verdict = "shown working" if evidence.get("passed") is True else "did NOT show it working"
+        verdict = "shown working" if evidence.get("passed") is True else \
+            "guided check for the owner" if evidence.get("guided") else "did NOT show it working"
         lines.append(f"{rid} evidence ({verdict}, {_flat(evidence.get('at'))}): "
                      f"{_flat(evidence.get('summary'))}")
         lines.append(f"{rid} evidence at: {_flat(evidence.get('where'))}")
     return lines
+
+
+# --------------------------------------------------------------------------- the guided check
+
+
+def _digest(root: Any, where: str) -> str | None:
+    try:
+        data = (Path(root) / where).read_bytes()
+    except OSError:
+        return None
+    return hashlib.sha256(data).hexdigest()
+
+
+CHECK_LINES = 150   # the script lines the question shows
+# shortcut: a deny list of the obvious ways a script harms the owner's machine, not a sandbox;
+# the owner reads the script in the question before running it
+HARMFUL = re.compile(
+    r"\bsudo\b|\bmkfs|\bdd\s+if=|>\s*/dev/sd|\bshutdown\b|\breboot\b|\bgit\s+push\b"
+    r"|\b(curl|wget|scp|ssh|nc)\b|\bprintenv\b|\.ssh\b|secrets"
+    r"|\brm\s+(-[a-zA-Z]+\s+)*-[a-zA-Z]*[rR][a-zA-Z]*\s+(-\S+\s+)*[\"']?(/|~|\.|\$HOME|\$\{HOME|\$REPO)")
+
+
+# report-16fc558a: iaso's own first lines of a guided check that runs iaso. They make `iaso`
+# the checkout's own tool under a python that can load it (the git hooks it installs use the
+# same one), stop the script loudly when it cannot run (a hook dying on "No module named iaso"
+# reads as the refusal the owner was told to expect), and cut the script off from the real
+# repository's plugin, home and git settings.
+GUIDED_PRELUDE = r"""# iaso guided check: iaso's own lines, keep them as they are
+unset IASO_PLUGIN_ROOT CLAUDE_PLUGIN_DATA IASO_HOME GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+unset GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE
+unset GIT_PREFIX GIT_CEILING_DIRECTORIES
+export GIT_CONFIG_GLOBAL=/dev/null
+iaso_check_stop() {
+  echo "CHECK COULD NOT RUN: $1. This is not the result of the check." >&2
+  exit 97
+}
+IASO_CHECK_REPO=$(git rev-parse --show-toplevel 2>/dev/null) \
+  || iaso_check_stop "run it from inside the repository"
+if [ -d "$IASO_CHECK_REPO/src/iaso" ]; then
+  IASO_CHECK_MAIN=$(cd "$IASO_CHECK_REPO" 2>/dev/null \
+    && cd "$(git rev-parse --git-common-dir 2>/dev/null)/.." 2>/dev/null && pwd)
+  export PYTHONPATH="$IASO_CHECK_REPO/src${PYTHONPATH:+:$PYTHONPATH}"
+  IASO_CHECK_PY=
+  for p in "$IASO_CHECK_REPO/.venv/bin/python" "$IASO_CHECK_MAIN/.venv/bin/python" \
+      "$(command -v python3)" "$(command -v python)"; do
+    if [ -x "$p" ] && "$p" -c "import iaso.cli" 2>/dev/null; then IASO_CHECK_PY=$p; break; fi
+  done
+  [ -n "$IASO_CHECK_PY" ] || iaso_check_stop \
+    "no python here can run iaso from $IASO_CHECK_REPO/src (tried .venv, python3, python)"
+  IASO_CHECK_BIN=$(mktemp -d)
+  printf '#!/bin/sh\nexec "%s" -m iaso "$@"\n' "$IASO_CHECK_PY" > "$IASO_CHECK_BIN/iaso"
+  chmod +x "$IASO_CHECK_BIN/iaso"
+  export PATH="$IASO_CHECK_BIN:$PATH"
+fi
+iaso --version >/dev/null 2>&1 || iaso_check_stop "the iaso command does not run here"
+# iaso guided check: end of iaso's own lines
+"""
+_RUNS_IASO = re.compile(r"(?m)(?:^|[\s;&|(`])iaso\s+[a-z-]")
+_OWN_WRAPPER = re.compile(r"-m\s+iaso\b|\bbin/iaso\b")   # any python, any installed copy
+_HOOKS_INSTALL = re.compile(r"\bhooks\s+install\b")
+_LANDING_HOOK_GONE = re.compile(r"\brm\s+(-f\s+)?\S*hooks/post-commit")
+
+
+def with_prelude(text: str) -> str:
+    """``text`` with ``GUIDED_PRELUDE`` after its ``#!`` line when it runs iaso and does not
+    hold it yet; unchanged otherwise."""
+    if GUIDED_PRELUDE in text or not _RUNS_IASO.search(text):
+        return text
+    first, sep, rest = text.partition("\n")
+    if first.startswith("#!"):
+        return first + sep + GUIDED_PRELUDE + rest
+    return GUIDED_PRELUDE + text
+
+
+def guided_faults(text: str) -> str:
+    """Why the script ``text`` is no guided check to offer, read without running it; ``""``
+    when nothing is found (report-16fc558a)."""
+    own = text.replace(GUIDED_PRELUDE, "")
+    body = re.sub(r"(?m)^\s*#.*$", "", own)   # a comment satisfies and breaks no check below
+    # comments and here-documents included: a "#" line there may still be written out and run
+    if found := HARMFUL.search(own):
+        return f"it holds '{found.group(0)}', which a check may not run"
+    if _OWN_WRAPPER.search(body):
+        return ("it calls python -m iaso itself: on the owner's shell that python may not "
+                "have iaso and the failure reads as a result; call plain iaso under iaso's "
+                "own first lines")
+    if _RUNS_IASO.search(body) and GUIDED_PRELUDE not in text:
+        return ("it runs iaso without iaso's own first lines, which make iaso the checkout's "
+                "tool and stop loudly when it cannot run; put these right after the #! "
+                "line:\n" + GUIDED_PRELUDE)
+    if _HOOKS_INSTALL.search(body) and not _LANDING_HOOK_GONE.search(body):
+        return ("it runs iaso hooks install and keeps the post-commit hook, so a merge in "
+                "its throwaway repository starts the landing job; remove that repository's "
+                ".git/hooks/post-commit right after the install (rm -f)")
+    return ""
+
+
+def _open_to_guided(core: Core, record: Any) -> None:
+    """SR-472: a guided check is for a proof checked by hand, or one whose picked evaluator
+    last ended on could not check (or whose verdict the owner overruled), nothing else."""
+    if evaluator_said_no(core, record):
+        raise CaptureError(f"{record.id}: the evaluator said not verified; no guided check is "
+                           "offered for it. Fix it and run the evaluator again")
+    if not evaluator_picked(record, core):
+        return
+    last = None
+    for entry in core.events():
+        p = entry.payload
+        if entry.kind in (VERIFIED, NOT_VERIFIED, OVERRULED, UNCHECKED) \
+                and p.get("record") == record.id and p.get("hash") == record.hash:
+            last = entry.kind
+    if last not in (UNCHECKED, OVERRULED):
+        raise CaptureError(f"{record.id}: the evaluator is picked and has not ended on could "
+                           f"not check for these words: run iaso evaluate proof {record.id}")
+
+
+def set_guided(core: Core, sr_id: str, script: str, expect: str, failure: str) -> Record:
+    """SR-472: record the guided check of a proof the owner runs by hand: a script in the
+    repository, what working and failure look like. It shows nothing yet (``passed`` false);
+    only the owner's yes to ``question_of`` it does (``seen_by_owner``)."""
+    from iaso.capture.records import record_fields
+
+    record = _requirement(core, sr_id)
+    _open_to_guided(core, record)
+    where = _where(core, script)
+    digest = _digest(core.root, where)
+    if digest is None:
+        raise CaptureError(f"--guided {script}: a script file in the repository")
+    found = HARMFUL.search((Path(core.root) / where).read_text(encoding="utf-8",
+                                                               errors="replace"))
+    if found:
+        raise CaptureError(f"--guided {script}: the owner is not asked to run a script holding "
+                           f"'{found.group(0)}'; a check only reads and works in its own "
+                           "temporary folder")
+    expect, failure = _flat(expect), _flat(failure)
+    if not expect or not failure:
+        raise CaptureError("--guided needs --expect (what working looks like) and --failure "
+                           "(what would mean it failed)")
+    fault = guided_faults((Path(core.root) / where).read_text(encoding="utf-8",
+                                                              errors="replace"))
+    if fault:
+        raise CaptureError(f"--guided {script}: {fault}")
+    fields = record_fields(record)
+    fields["evidence"] = {
+        "at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), "where": where,
+        # report-ab5528c0: a check nobody ran yet reads as waiting, not as a failure
+        "summary": f"Guided check, not run yet. Working looks like: {expect} "
+                   f"It failed if: {failure}", "passed": False,
+        "guided": {"expect": expect, "failure": failure, "digest": digest}}
+    core.write_record("requirement", fields, record.body, record_id=record.id)
+    return core.index()[record.id]
+
+
+def guided_question(record: Any, root: Any) -> str | None:
+    """The question of ``record``'s guided check; None when it has none or its script is no
+    longer the one recorded (SR-472 EX-7)."""
+    evidence = evidence_of(record)
+    guided = (evidence or {}).get("guided")
+    if not isinstance(guided, Mapping):
+        return None
+    where = str(evidence.get("where") or "")
+    if _digest(root, where) != guided.get("digest"):
+        return None
+    lines = (Path(root) / where).read_text(encoding="utf-8", errors="replace").splitlines()
+    more = "" if len(lines) <= CHECK_LINES else (
+        f"\n    ... {len(lines) - CHECK_LINES} more lines: read them all first with "
+        f"cat {shlex.quote(where)}")
+    shown = "\n".join("    " + line for line in lines[:CHECK_LINES]) + more
+    return (f"Check {record.title} yourself. In another terminal, from the repository, run:\n\n"
+            f"    bash {shlex.quote(where)}\n\nWorking looks like: {guided.get('expect')}\n"
+            f"It failed if: {guided.get('failure')}\n\nThe script it runs:\n\n{shown}\n\n"
+            "What did you see?")
+
+
+def seen_by_owner(core: Core, record: Any) -> bool:
+    """SR-472: the owner said yes to the guided check as its script and the words stand."""
+    return not evaluator_said_no(core, record) \
+        and guided_question(record, core.root) is not None and owner_confirmed(core, record.id)
 
 
 def not_shown(core: Core, ids: Sequence[str]) -> list[dict[str, Any]]:
@@ -204,9 +472,14 @@ def not_shown(core: Core, ids: Sequence[str]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for record_id in ids:
         record = index.get(record_id)
-        if record is None or record.kind != "requirement" or shown_working(record):
+        if record is None or record.kind != "requirement" or shown_working(record) \
+                or seen_by_owner(core, record):
             continue
-        why = ("failed" if evidence_of(record) is not None
+        evidence = evidence_of(record)
+        # report-ab5528c0: a guided check the owner has not answered yet failed nothing
+        why = (WAITING if evidence is not None and evidence.get("guided")
+               and not evaluator_said_no(core, record)
+               else "failed" if evidence is not None
                else "not run" if proof_of(record) is not None else "no proof")
         rows.append({"id": record_id, "title": record.title, "why": why})
     return rows
@@ -244,7 +517,8 @@ def ask(core: Core, sr_id: str, session: str) -> dict[str, Any]:
     if evaluator_said_no(core, record):
         raise CaptureError(f"{sr_id}: the evaluator said not verified; the owner is not asked "
                            "to turn that into a yes. Fix it and run the evaluator again")
-    if not shown_working(record):
+    guided = guided_question(record, core.root)
+    if guided is None and not shown_working(record):
         raise CaptureError(f"{sr_id} is not shown working: record passing evidence first "
                            f"(iaso proof {sr_id} --evidence ... --summary ... --passed)")
     question = question_of(record, core.root)
@@ -253,15 +527,18 @@ def ask(core: Core, sr_id: str, session: str) -> dict[str, Any]:
                            "the run's captured output (a file in the repository) or a link "
                            "where it is watched, not the requirement's own code or text")
     entry = {"key": question_key(question), "record": record.id, "hash": record.hash,
-             "evidence_at": _flat(evidence_of(record).get("at"))}
+             "evidence_at": _stamp(evidence_of(record))}
     kept = [q for q in pending(core.root, session) if q.get("record") != record.id]
     files.write_json_atomic(questions_path(core.root, session), [*kept, entry])
-    return {"questions": [{
-        "question": question, "header": "Proof", "multiSelect": False,
-        "options": [{"label": YES, "description": "you watched the proof show it working; a "
-                     "merge into the default branch that delivers it no longer waits on it"},
-                    {"label": NO, "description": "a merge into the default branch that "
-                     "delivers it keeps waiting until you have seen it working"}]}]}
+    options = [{"label": YES, "description": "you watched the proof show it working; a "
+                "merge into the default branch that delivers it no longer waits on it"},
+               {"label": NO, "description": "a merge into the default branch that delivers "
+                "it keeps waiting until you have seen it working"}]
+    if guided is not None:
+        options.append({"label": COULDNT_RUN, "description": "the check did not run for "
+                        "you; the merge keeps waiting"})
+    return {"questions": [{"question": question, "header": "Proof", "multiSelect": False,
+                           "options": options}]}
 
 
 SHOWN_LINES = 30   # the end of a captured output the proof question shows
@@ -309,13 +586,27 @@ def question_of(record: Any, root: Any = None) -> str | None:
     """The owner's question for ``record``'s current passing evidence: its title, what the
     evidence showed, and the proof itself (``shown_proof``: where to watch it or what it
     printed); None unless it is shown working and there is a proof to show."""
+    if record is None:     # report-ab5528c0: a record this checkout does not hold
+        return None
+    root = root if root is not None else "."
+    guided = guided_question(record, root)
+    if guided is not None:
+        return guided
     evidence = evidence_of(record)
     if evidence is None or not shown_working(record):
         return None
-    shown = shown_proof(root if root is not None else ".", record)
+    shown = shown_proof(root, record)
     if shown is None:
         return None
     return f"Did you see {record.title} working?\n\n{_flat(evidence.get('summary'))}\n\n{shown}"
+
+
+def _stamp(evidence: Mapping[str, Any]) -> str:
+    """What an owner's yes names of ``evidence``: its time, and for a guided check the
+    script's digest too, so a script recorded again in the same second ends the yes."""
+    guided = evidence.get("guided")
+    at = _flat(evidence.get("at"))
+    return f"{at} {guided.get('digest')}" if isinstance(guided, Mapping) else at
 
 
 def confirmation(core: Core, record_id: Any, question: str,
@@ -329,7 +620,7 @@ def confirmation(core: Core, record_id: Any, question: str,
             or question_of(record, core.root) != question:
         return None
     return {"record": record.id, "hash": record.hash,
-            "evidence_at": _flat(evidence_of(record).get("at"))}
+            "evidence_at": _stamp(evidence_of(record))}
 
 
 def owner_confirmed(core: Core, record_id: str) -> bool:
@@ -344,7 +635,7 @@ def owner_confirmed(core: Core, record_id: str) -> bool:
     evidence = evidence_of(record) if record is not None else None
     if record is None or evidence is None:
         return False
-    at = _flat(evidence.get("at"))
+    at = _stamp(evidence)
     seen = {(record_id, record.hash)}
     carried = approval_aliases(core).get((record_id, record.hash))
     if carried:
@@ -410,8 +701,10 @@ def record_verdict(core: Core, sr_id: str, verdict: str, summary: str,
     """SR-397, SR-398: the only writer of an evaluator's verdict (the evaluator run calls it).
     ``verified`` records passing evidence and logs ``proof-verified``; ``not verified`` records
     failing evidence and logs ``proof-not-verified`` (``retry_left`` only on the first);
-    ``could not check`` writes nothing."""
+    ``could not check`` leaves the record as it is and logs ``proof-unchecked``."""
     if verdict == "could not check":
+        record = _requirement(core, sr_id)
+        core.log_append("events", UNCHECKED, {"record": record.id, "hash": record.hash})
         return {"verdict": verdict}
     if verdict not in ("verified", "not verified"):
         raise CaptureError(f"unknown verdict {verdict!r}")
@@ -462,6 +755,8 @@ def unconfirmed_proofs(core: Core, ids: Sequence[str]) -> list[dict[str, Any]]:
         record = index.get(record_id)
         if record is None or record.kind != "requirement" or post_merge(record) \
                 or record_id in retired:
+            continue
+        if seen_by_owner(core, record):
             continue
         if evaluator_said_no(core, record) or not shown_working(record):
             # report-251bc353: an evaluator's no is not shown working, whatever was recorded
@@ -533,6 +828,14 @@ def set_evidence(core: Core, sr_id: str, where: str, summary: str, passed: bool,
         raise CaptureError("--summary says what the evidence shows")
     fields = record_fields(record)
     where = _where(core, where)
+    if passed and not by_evaluator and where.endswith("(not kept)"):
+        # report-ab5528c0: refused here, not later at --ask: a file outside the repository
+        # shows the owner nothing, so it never counts as shown working
+        raise CaptureError(f"--evidence {where.removesuffix(' (not kept)')}: a file outside "
+                           "the repository shows the owner nothing to look at, so it is not "
+                           "recorded as shown working; keep the run's captured output in a "
+                           "file in the repository (or give a link where it is watched) and "
+                           "record that")
     if at is None:
         # report-c7619a26: the same evidence recorded again (same place, summary and outcome)
         # keeps its time, so the owner's yes or a verdict given on it still stands
@@ -591,6 +894,11 @@ def run(command: str, argv: list[str]) -> int:
     outcome = parser.add_mutually_exclusive_group()
     outcome.add_argument("--passed", action="store_true", default=None)
     outcome.add_argument("--failed", action="store_false", dest="passed", default=None)
+    parser.add_argument("--guided", default=None, metavar="SCRIPT",
+                        help="a guided check the owner runs by hand: a script in the "
+                             "repository (with --expect and --failure), then --ask")
+    parser.add_argument("--expect", default=None, help="what the owner sees when it works")
+    parser.add_argument("--failure", default=None, help="what would mean it failed")
     parser.add_argument("--ask", action="store_true",
                         help="print the question-tool JSON asking the owner whether they saw "
                              "it working (refused unless the evidence passed)")
@@ -612,7 +920,7 @@ def run(command: str, argv: list[str]) -> int:
                                f"stays; the owner's yes still confirms it (iaso proof "
                                f"{args.sr} --ask)")
         if args.evaluator and not evaluator_picked(record, core):
-            require_pick(core)
+            require_pick(core, intents_of(core, args.sr) or [(None, "")])
         if args.plan is not None or args.kind is not None or args.post_merge is not None \
                 or args.evaluator is not None:
             record, dropped = set_plan(core, args.sr, args.plan, args.kind, args.post_merge,
@@ -636,6 +944,11 @@ def run(command: str, argv: list[str]) -> int:
                              "--plan ... --kind ...")
         elif args.summary is not None or args.passed is not None:
             raise CaptureError("--summary, --passed and --failed go with --evidence")
+        if args.guided is not None:
+            record = set_guided(core, args.sr, args.guided, args.expect or "",
+                                args.failure or "")
+            lines.append(f"iaso: {record.id} guided check recorded: ask the owner with "
+                         f"iaso proof {record.id} --ask")
         if args.overrule:
             overrule(core, args.sr)
             lines.append(f"iaso: {args.sr} verdict overruled: the proof is open again")

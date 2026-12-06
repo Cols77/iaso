@@ -129,6 +129,26 @@ def test_the_same_words_sent_again_get_their_own_check(repo: Path, engine_standi
     assert len(list(files.jobs_dir(repo, SESSION).glob("clarify-*.json"))) == 2
 
 
+def test_a_failed_check_with_no_judge_set_up_says_so_and_how_to_change_it(
+        repo: Path, engine_standins: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """report-d6c86341: with no judge key (the default) the failed check no longer stops at
+    "the model could not be reached": the owner is told the judge is not set up and how to
+    turn it on."""
+    from iaso.present import owner_text
+
+    for name in ("OPENROUTER_API_KEY", "TYPESAFE_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    engine_standins.dispatcher.failing("run", "the model could not be reached")
+    core, _ = _say(repo)
+    worker.run_once(core, SESSION)
+    outcome = cmd_clarify.wait(open_core(repo), SESSION, timeout=5)
+    assert outcome.state == "couldnt_check"
+    assert outcome.lines == [
+        cmd_clarify.SHOW_COULDNT.format(why="the model could not be reached"),
+        owner_text.COULDNT_NO_JUDGE]
+    assert '"set up the judge"' in owner_text.COULDNT_NO_JUDGE
+
+
 def test_a_result_with_no_ledger_entry_counts_for_nothing(repo: Path,
                                                           engine_standins: Any) -> None:
     core, digest = _say(repo)

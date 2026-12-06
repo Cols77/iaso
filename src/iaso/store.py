@@ -209,6 +209,17 @@ class Store:
         return self.index()[record_id]
 
 
+def unreadable(core: Any) -> list[str]:
+    """The record files the index could not read or place, one ``path: why`` line each (not a
+    duplicate id: both of its files were read). Status, drift and review name them, since a
+    file nobody could read is counted nowhere else (report-64e2cb0f). Never raises."""
+    try:
+        problems = core.store.problems()
+    except Exception:  # noqa: BLE001 - a core without a store has nothing to name
+        return []
+    return [str(p) for p in problems if not str(p).startswith("duplicate id ")]
+
+
 def _note_write(root: Path, path: Path) -> None:
     from iaso import log
 

@@ -17,7 +17,7 @@ import tempfile
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from iaso import timebox
+from iaso import timebox, usage
 from iaso.contracts import DispatchError, Job, timed_out
 from iaso.understand import agents
 from iaso.understand import schema as schema_check
@@ -31,6 +31,7 @@ def cli_schema(schema: Mapping[str, Any]) -> dict[str, Any]:
 
 class ClaudeCodeDispatcher:
     name = "claude-code"
+    root: Any = None      # where the call's token use is recorded (``iaso.usage``)
 
     def __init__(self, *, model: str = "haiku", timeout_s: float = 120,
                  env: Mapping[str, str] | None = None) -> None:
@@ -70,21 +71,26 @@ class ClaudeCodeDispatcher:
         binary = self._binary()
         if binary is None:
             raise DispatchError("start", self.available() or "claude is not available")
+        from iaso.hosts.claude_code import login_args
+
         on_step("asking the model")
         workdir = tempfile.mkdtemp(prefix="iaso-job-")
         timeout = timebox.cap(self.timeout_s)    # never past the job's own limit
-        try:
-            done = subprocess.run(
-                self.command(binary, job, system, schema), input=user, capture_output=True,
-                text=True, encoding="utf-8", cwd=workdir, env=self.child_env(job),
-                timeout=timeout)
-        except subprocess.TimeoutExpired as exc:
-            raise timed_out(timeout, f"{exc.stdout or ''}\n{exc.stderr or ''}") from exc
-        except OSError as exc:
-            raise DispatchError("start", f"claude could not be started: {exc}") from exc
-        finally:
-            shutil.rmtree(workdir, ignore_errors=True)
-        return self.answer_of(done.stdout, done.returncode, done.stderr, schema)
+        with usage.call(self.root, self.name, job.kind, self.model) as seen:
+            try:
+                done = subprocess.run(
+                    self.command(binary, job, system, schema) + login_args(self.child_env(job)),
+                    input=user, capture_output=True,
+                    text=True, encoding="utf-8", cwd=workdir, env=self.child_env(job),
+                    timeout=timeout)
+            except subprocess.TimeoutExpired as exc:
+                raise timed_out(timeout, f"{exc.stdout or ''}\n{exc.stderr or ''}") from exc
+            except OSError as exc:
+                raise DispatchError("start", f"claude could not be started: {exc}") from exc
+            finally:
+                shutil.rmtree(workdir, ignore_errors=True)
+            seen["raw"] = done.stdout
+            return self.answer_of(done.stdout, done.returncode, done.stderr, schema)
 
     @staticmethod
     def answer_of(stdout: str, code: int, stderr: str, schema: Mapping[str, Any]

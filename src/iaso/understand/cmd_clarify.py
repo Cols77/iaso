@@ -229,7 +229,7 @@ def _ask(core: Any, session: str, digest: str, questions: list[Mapping[str, Any]
     # it registered (``iaso question reword``) is matched
     worded = {w.get("key") for w in judge.reworded(root, session)}
     missed = bool(answers) and answers[-1].get("via") == "question-tool" \
-        and not any(answers[-1].get(k) for k in ("asked", "study")) \
+        and not any(answers[-1].get(k) for k in ("asked", "study", "non_answer")) \
         and judge.question_key(str(answers[-1].get("question") or "")) not in worded
     line = UNMATCHED if missed else ASK_QUESTIONS.format(n=len(questions))
     iasoish = sum(1 for q in questions if q.get("reword"))
@@ -279,7 +279,16 @@ def _couldnt(core: Any, session: str, digest: str, why: str) -> Outcome:
     if why == clarify.COULDNT_TIMEOUT:   # the check still runs: its result may yet hold
         return Outcome("couldnt_check", digest, [SHOW_STILL_CHECKING])
     clarify.write_couldnt_check(core, session, digest)   # SR-225 EX-9: a failure holds nothing
-    return Outcome("couldnt_check", digest, [SHOW_COULDNT.format(why=why)])
+    lines = [SHOW_COULDNT.format(why=why)]
+    from iaso.capture.judgecmd import judge_unset
+
+    try:
+        unset = judge_unset(core)
+    except Exception:  # noqa: BLE001 - an unreadable setting never hides the failure itself
+        unset = False
+    if unset:   # report-d6c86341: the owner is told the judge is off and how to change that
+        lines.append(owner_text.COULDNT_NO_JUDGE)
+    return Outcome("couldnt_check", digest, lines)
 
 
 def wait(core: Any, session: str | None = None, *, timeout: float | None = None,
@@ -387,5 +396,13 @@ def run(command: str, argv: list[str]) -> int:
     core = open_core(resolve_root(args.root))
     stream = sys.stderr
     outcome = wait(core, args.session, timeout=args.timeout, stream=stream)
+    from iaso.stale import SESSION_ENV, current_session
+    from iaso.understand import cmd_intent
+
+    session = args.session or (current_session(core.root)
+                               if any(os.environ.get(n) for n in SESSION_ENV) else None)
+    logged = latest_prompt(core, session) or {}
+    outcome = cmd_intent.ready_in_loop(
+        Path(core.root), str(logged.get("session") or session or "default"), outcome)
     emit(outcome.as_json() if args.as_json else outcome.lines, args.as_json)
     return 0

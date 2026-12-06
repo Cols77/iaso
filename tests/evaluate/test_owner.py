@@ -45,3 +45,29 @@ def test_dispatch_error_answers_silence_and_is_noted():
     owner = ScriptedOwner(dispatcher=Double(error=DispatchError("run", "boom")))
     assert owner.answer(BRIEF, "r", "q?") == {"asks": False, "answer": ""}
     assert "boom" in owner.notes[0]
+
+
+@pytest.mark.sr("SR-345")
+def test_shown_options_are_picked_by_label():
+    """report-94743b6f: with a question's options the owner is asked to pick one label, the
+    schema allows only those labels (or none), and the pick comes back beside the words."""
+    double = Double({"asks": True, "answer": "Yes, it ran fine.", "pick": "Yes, I saw it working"})
+    got = ScriptedOwner(dispatcher=double).answer(
+        BRIEF, "Build it", "Did you see it working?",
+        options=["Yes, I saw it working", "No, not yet"])
+    assert got == {"asks": True, "answer": "Yes, it ran fine.", "pick": "Yes, I saw it working"}
+    _, system, _, schema = double.calls[0]
+    assert schema["properties"]["pick"]["enum"] == ["Yes, I saw it working", "No, not yet", ""]
+    assert "pick" in schema["required"] and "`pick`" in system
+    assert schema != OWNER_SCHEMA and "pick" not in OWNER_SCHEMA["properties"]
+
+
+@pytest.mark.sr("SR-345")
+def test_a_conditional_answer_picks_nothing():
+    double = Double({"asks": True, "answer": "yes, but only on staging",
+                     "pick": "Yes, I saw it working", "conditional": True})
+    got = ScriptedOwner(dispatcher=double).answer(
+        BRIEF, "Build it", "Did you see it working?",
+        options=["Yes, I saw it working", "No, not yet"])
+    assert got["pick"] == ""
+    assert "conditional" in double.calls[0][3]["required"]

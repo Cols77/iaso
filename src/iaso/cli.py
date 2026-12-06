@@ -238,12 +238,13 @@ def utf8_output() -> None:
             pass
 
 
-def commit_records() -> None:
-    """The end of a unit of work: commit what it wrote in main's checkout (DEC-634)."""
+def commit_records(root: Path | str | None = None) -> None:
+    """The end of a unit of work: commit what it wrote in main's checkout (DEC-634), and what
+    an earlier one had to skip in ``root``."""
     log = sys.modules.get("iaso.log")   # nothing was written without it
     if log is None:
         return
-    for line in log.commit_written():
+    for line in log.commit_written(root):
         print(line, file=sys.stderr)
 
 
@@ -286,7 +287,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             # host's hook hands its commit to a background process itself (run_hook)
             if not (command in ("merge-driver", "hook", "hooks") or "--hook" in args
                     or "check-msg" in args[1:2]):
-                commit_records()
+                from iaso.paths import find_root
+
+                commit_records(find_root(Path(root)))
     except SystemExit as exc:  # a module's argparse --help or usage error
         code = exc.code
         return code if isinstance(code, int) else (0 if code is None else 2)
