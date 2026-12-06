@@ -161,6 +161,14 @@ def _bound_pick(core: Core, session: str, held: Sequence[Mapping[str, Any]],
         and _picked_in_request(core, session, str(loop.get("digest")))
 
 
+def is_evaluator_option(label: Any) -> bool:
+    """report-0ac085dc: whether a question's option is the evaluator's: iaso's label, whatever
+    its case or end punctuation and whatever mark the agent put after it ("(Recommended)"), so
+    the owner's pick registers."""
+    bare = re.sub(r"\s*\([^()]*\)\s*$", "", " ".join(str(label or "").split()))
+    return bare.rstrip(" .!").casefold() == EVALUATOR_OPTION.casefold()
+
+
 def require_pick(core: Core, targets: Sequence[tuple[str | None, str]] = ()) -> None:
     """SR-396 EX-3: a new evaluator pick is refused unless the owner, in this session and since
     its open loop opened, answered a question offering the evaluator, or, for every one of
@@ -190,8 +198,9 @@ def require_pick(core: Core, targets: Sequence[tuple[str | None, str]] = ()) -> 
                       if isinstance(o, Mapping)]
             # shortcut: a free-text answer counts as a pick unless it is another option's
             # label; judge the answer if a free-text "no" is ever taken as a pick
-            if EVALUATOR_OPTION in labels:
-                if e.payload.get("answer") in set(labels) - {EVALUATOR_OPTION}:
+            offered = {label for label in labels if is_evaluator_option(label)}
+            if offered:
+                if e.payload.get("answer") in set(labels) - offered:
                     declined.append(e.at)
                 elif e.at >= since:
                     return

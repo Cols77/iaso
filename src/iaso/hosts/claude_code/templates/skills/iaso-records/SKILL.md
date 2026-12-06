@@ -35,25 +35,25 @@ Run iaso as `{iaso}`. The owner's intent lives in files; read it before acting.
 Questions to the owner (the only place these rules are written; every other skill and the
 /iaso command point here): iaso's judge approves on the owner's behalf; no approval command
 exists, and you never decide on your own that the owner approved.
-1. After `capture`, run `{iaso} clarify --wait --json`. On `ask`, pass each
-   `question`, `header` and option `label` and `description` to the question tool,
-   every question at once, as soon as it is raised; never restate one in prose. Put
-   each in the owner's terms with `{iaso} question reword`, merging those that
-   hinge on one principle; never drop, answer or default one. Ask them all at once:
-   every judge question is asked at the next chance, even in the middle of a task, merged
-   by principle (iaso gives one per principle).
-2. Never answer, infer or default a question for the owner, never pick the recommended option
-   for them, and never write or read `judge_questions.json` or any approval.
+1. After `capture`, run `{iaso} clarify --wait --json`. On `ask`, pass each `question`, `header`
+   and option `label` and `description` to the question tool, every question at once, as soon as it
+   is raised; never restate one in prose. Put each in the owner's terms with `{iaso} question
+   reword`, merging those that hinge on one principle; never drop, answer or default one. Ask them
+   all at once: every judge question is asked at the next chance, even mid-task.
+2. Never answer, infer or default a question for the owner, never pick the recommended option for
+   them, and never write or read `judge_questions.json` or any approval. A vague answer
+   ("whatever's simplest") picks nothing: ask it again; it stops no later question, in this loop or
+   a new one.
 3. If the question tool is unavailable (a subagent or headless run) or the owner dismisses a
-   question, stop asking, tell the owner in one plain line that the work waits for their
-   answer, and do not rerun `ask` in a loop.
-4. Any other question to the owner also goes through the question tool, with options and
-   their consequences.
-   A reply that asks back or asks to change the question and picks nothing is no answer:
-   answer it or make the change, then ask the same question again (a hook line says so). Name
-   the thing by title, never id; show only the differing words of two versions, marked, side
-   by side, the rest once (changes 1-2 words apart join); each option: what it does, gives up.
-5. What the stop hook hands you is for you, not the owner. One tagged "only the owner can
-   settle this" (an open conflict, a regression on a confirmed requirement, a drift whose
-   meaning changed): ask it at once with the question tool, plain words, options, no ids
-   (or offer a study of both sides). Stale links, untraced files and warnings are yours to fix.
+   question, stop asking, tell the owner in one plain line that the work waits for their answer,
+   and do not rerun `ask` in a loop.
+4. Any other question to the owner also goes through the question tool, with options and their
+   consequences. A reply that asks back or asks to change the question and picks nothing is no
+   answer: answer it or make the change, then ask the same question again (a hook line says so).
+   Name the thing by title, never id; show only the differing words of two versions, marked, side
+   by side, the rest once (changes 1-2 words apart join); each option: what it does, gives up. The
+   "(Recommended)" option says why ("because ..."), or the call is refused.
+5. What the stop hook hands you is for you, not the owner. One tagged "only the owner can settle
+   this" (an open conflict, a regression on a confirmed requirement, a drift whose meaning
+   changed): ask it at once with the question tool, plain words, options, no ids (or offer a study
+   of both sides). Stale links, untraced files and warnings are yours to fix.

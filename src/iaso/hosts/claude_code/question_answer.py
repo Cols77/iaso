@@ -268,7 +268,7 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
           lambda: _apply_conflicts(core, ctx.session_id, live, key_of, lines,
                                    (ctx.data.get("tool_input") or {}).get("questions") or []))
     elsewhere = _step(ctx, skipped, "proofs",
-                      lambda: _tag_proofs(core, ctx.session_id, live, key_of), [])
+                      lambda: _tag_proofs(core, ctx.session_id, live, key_of, lines), [])
     _step(ctx, skipped, "waivers", lambda: _tag_waivers(core, ctx.session_id, live, key_of))
     logged = core.log_append_many("events", [("question-answer", e) for e in entries])
     from iaso.awareness import edit_conflict
@@ -651,7 +651,14 @@ def _apply_conflicts(core, session: str, entries: list[dict], key_of,
             lines.append(f"iaso: a conflict question could not be closed in {root}: {exc}")
 
 
-def _tag_proofs(core, session: str, entries: list[dict], key_of) -> list[tuple[Any, dict]]:
+PROOF_NOT_COUNTED = ("iaso: the answer to the proof question of {record} confirmed nothing: the "
+                     "question was not the one iaso words for its current evidence, or \"{yes}\" "
+                     "was not among its options. It is still pending: ask it once more exactly "
+                     "as `iaso proof {record} --ask` prints it; do not file it again.")
+
+
+def _tag_proofs(core, session: str, entries: list[dict], key_of,
+                lines: list[str] | None = None) -> list[tuple[Any, dict]]:
     """DEC-257: each entry answering a pending proof question gets ``proof`` (when
     ``proof.confirmation`` rebuilds that very question from the record, in the checkout that
     filed it) and that question leaves its ``proof_questions.json``. Returns ``(core, entry)``
@@ -686,9 +693,16 @@ def _tag_proofs(core, session: str, entries: list[dict], key_of) -> list[tuple[A
         for entry, found, shown in hits:
             if "proof" in entry or found not in asked:
                 continue
-            asked.remove(found)
             tag = proof.confirmation(where, found.get("record"), shown,
                                      [o["label"] for o in entry["options"]])
+            if tag is None and str(found.get("record")) in where.index():
+                # report-0ac085dc: an answer that confirms nothing leaves the question pending
+                # and says why, so it is asked once more as iaso words it, not filed again
+                if lines is not None:
+                    lines.append(PROOF_NOT_COUNTED.format(record=found.get("record"),
+                                                          yes=proof.YES))
+                continue
+            asked.remove(found)
             if tag is not None:
                 entry["proof"] = tag
                 if where is not core:
