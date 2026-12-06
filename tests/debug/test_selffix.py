@@ -149,6 +149,12 @@ def test_ex1_a_planted_defect_ends_as_a_branch_with_its_failing_then_passing_tes
     assert _git(iaso_repo, "show", f"{BRANCH}:tests/test_calc.py").count("def test_add") == 1
     assert "return a + b" in _git(iaso_repo, "show", f"{BRANCH}:src/iaso/calc.py")
     assert "SR: SR-001" in _git(iaso_repo, "log", "-1", "--format=%B", BRANCH)
+    # the trailer names the model that ran the round, not a fixed one
+    assert _git(iaso_repo, "log", "-1", "--format=%B", BRANCH).rstrip().endswith(
+        "Co-Authored-By: Claude Sonnet <noreply@anthropic.com>")
+    assert selfdebug._coauthor("claude-opus-5-5").startswith(
+        "\n\nCo-Authored-By: Claude Opus 5.5 <")
+    assert selfdebug._coauthor("gpt-5.3-codex") == "\n"
     # the test failed without the source change, then passed with it; the covering tests passed
     assert [c for c in runner.calls if c[0] == [TEST]] == [([TEST], True), ([TEST], False)]
     assert (["src/iaso/calc.py"], True) in runner.calls
