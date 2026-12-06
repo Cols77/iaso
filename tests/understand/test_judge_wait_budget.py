@@ -61,7 +61,7 @@ def test_a_waiting_judge_is_no_failure_and_a_failed_one_retries_with_more_budget
 
 def _cascade(core: Any, model: FakeDispatcher) -> Any:
     job = build_job(core, ["INT-001", "SR-001"])
-    return verdict.cascade(core, job, system="judge", schema={}, jev=None, dispatcher=model)
+    return verdict.cascade(core, job, system="judge", schema={}, decider=None, dispatcher=model)
 
 
 def test_waiting_says_whether_the_model_was_asked(world: Path) -> None:

@@ -271,7 +271,7 @@ def test_the_scratch_repository_has_a_judge_by_default(tmp_path):
     from iaso.config import load_config
 
     scratch = run.scratch_repo(tmp_path)
-    assert load_config(scratch).judgment.backend == "jev"
+    assert load_config(scratch).judgment.backend == "judge"
 
 
 @pytest.mark.sr("SR-344")
@@ -286,8 +286,8 @@ def test_the_run_judges_with_the_judge_of_the_repository_it_runs_from(tmp_path):
     kept = tmp_path / "kept"
     shutil.copytree(go(tmp_path, Claude()).run_dir / ".iaso", kept / ".iaso")
     judgment = load_config(kept).judgment
-    assert judgment.backend == "jev"
-    assert judgment.jev["credential_env"] == "OPENROUTER_API_KEY"
+    assert judgment.backend == "judge"
+    assert judgment.judge["credential_env"] == "OPENROUTER_API_KEY"
 
 
 @pytest.mark.sr("SR-344")

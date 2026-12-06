@@ -137,7 +137,7 @@ def test_every_route_names_a_module_path() -> None:
                 "claims", "fidelity", "judge", "judgment",
                 # sub-projects 2 to 5 (next-plan 3.2 item 4)
                 "capture", "intent", "example", "decide", "escalate", "spec",
-                "config", "jev", "clarify", "merge-check", "hosts", "turn", "resolve",
+                "config", "clarify", "merge-check", "hosts", "turn", "resolve",
                 "review", "align",
                 # sub-project 6 (sp6 plan 3.2 item 5)
                 "log", "merge-fix", "ids", "merge-driver", "conflict", "conflicts",

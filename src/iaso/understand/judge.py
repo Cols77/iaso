@@ -8,11 +8,11 @@ intent when the owner confirmed it, next to the owner's confirmed records it
 relates to. Labelled assumptions are shown and left out of what is judged.
 
 ``apply`` logs one ``verdict`` per record (the score is the model's confidence for
-``supported``, 0 otherwise), approves ``by: auto-jev`` what the fast track takes, and writes
+``supported``, 0 otherwise), approves ``by: auto-judge`` what the fast track takes, and writes
 the judge model's questions about the owner's intent to ``judge_questions.json`` for the
 question tool (SR-248, SR-267); a record no question covers waits with the waiting line
 (SR-245). After a question round (the premise holds the owner's answers at the record's
-version) a record is approved citing those answers: ``by: auto-jev`` when JEV clears it,
+version) a record is approved citing those answers: ``by: auto-judge`` when judge clears it,
 else ``by: auto-model`` when the judge model says the intent is clear (its confidence is
 logged, never compared, DEC-141); otherwise the next questions follow. An escalated spec set
 is one approval, written when every record of it is clear at its version (P6). No trial or
@@ -21,7 +21,7 @@ a question-tool answer) is kept once as a ``pre-intent`` with its question, opti
 reply it answered, and every approval names those sources in its ``trail`` (SR-208, SR-209).
 A record the owner's latest words contradict is sent back for the agent to reword (SR-209
 EX-2). When the judge says an answer corrects its reading, one ``capture-error`` rejection
-pins the record at the asked hash with the premise, the parts and JEV's score, a real 'no'
+pins the record at the asked hash with the premise, the parts and the judge's score, a real 'no'
 for calibration (SR-252 EX-4). It returns the log entries: the worker writes them.
 """
 
@@ -212,7 +212,7 @@ Waiting = verdict_cascade.Waiting
 
 
 def cascade(core: Any, job: Job, **context: Any) -> Any:
-    """SR-182: who answers this job. JEV first where its probability clears the calibrated
+    """SR-182: who answers this job. judge first where its probability clears the calibrated
     threshold, the judge model for the rest; ``Waiting`` when neither can be reached."""
     return verdict_cascade.cascade(core, job, **context)
 
@@ -231,13 +231,14 @@ def _strings(value: Any) -> list[str]:
 
 
 def _fast_tracked(core: Any, record: Any, raw: Mapping[str, Any],
-                  jev: Mapping[str, Any] | None) -> dict[str, Any] | None:
-    """The ``auto`` payload when JEV's verdict on ``record`` takes the fast track, else None."""
-    if record is None or jev is None or raw.get("by") != "jev" or not jev.get("clears"):
+                  decider: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """The ``auto`` payload when the judge's verdict on ``record`` takes the fast track, else
+    None."""
+    if record is None or decider is None or raw.get("by") != "judge" or not decider.get("clears"):
         return None
     from iaso.capture.autoapprove import fast_track
 
-    return fast_track(core, record, jev)
+    return fast_track(core, record, decider)
 
 
 def _approve(core: Any, job: Job, ids: Sequence[str], item: Mapping[str, Any], by: str,
@@ -336,10 +337,10 @@ def _new_pre_intents(core: Any, session: str, items: Sequence[Mapping[str, Any]]
 
 
 def _correction(job: Job, item: Mapping[str, Any], record: Any, index: Mapping[str, Any],
-                jev: Mapping[str, Any] | None, cited: Sequence[str]) -> Mapping[str, Any]:
+                decider: Mapping[str, Any] | None, cited: Sequence[str]) -> Mapping[str, Any]:
     """SR-252 EX-4: the owner's answer corrected the judge's reading of ``record``. One
-    ``capture-error`` rejection pinned at the asked hash, with the premise and the parts JEV
-    was asked about and JEV's score of this judgment, so calibration labels it 'no' with no
+    ``capture-error`` rejection pinned at the asked hash, with the premise and the parts judge
+    was asked about and the judge's score of this judgment, so calibration labels it 'no' with no
     new model call."""
     from iaso.capture.calibrate import _hypotheses
 
@@ -348,8 +349,8 @@ def _correction(job: Job, item: Mapping[str, Any], record: Any, index: Mapping[s
         "kind": verdict_cascade.CLAIM_KIND.get(record.kind),
         "premise": verdict_cascade._premise_text(item),
         "hypotheses": list(_hypotheses(index, record)[1])}
-    if jev is not None and jev.get("score") is not None:
-        pinned["jev_score"] = jev["score"]
+    if decider is not None and decider.get("score") is not None:
+        pinned["decider_score"] = decider["score"]
     return {"kind": "rejection", "payload": {
         "by": "owner-answer", "session": job.session, "job": job.id, "records": [pinned],
         "reason": "capture-error", "answers": list(cited)}}
@@ -368,25 +369,25 @@ def _sent_back(core: Any, session: str, sent: Mapping[str, str]) -> str:
 
 
 def _after_round(core: Any, record: Any, raw: Mapping[str, Any], payload: Mapping[str, Any],
-                 jev: Mapping[str, Any] | None, in_set: bool
+                 decider: Mapping[str, Any] | None, in_set: bool
                  ) -> tuple[str, dict[str, Any]] | None:
     """``(by, auto)`` when the record the owner answered about is clear after the round: a
-    ``supported`` verdict with nothing beyond or contradicting, given by JEV clearing it
+    ``supported`` verdict with nothing beyond or contradicting, given by judge clearing it
     (above max(0.9, its calibrated threshold); never alone for a record of an
     escalated set), else by the judge model saying the intent is clear (SR-248 EX-4, EX-5).
     None: the next questions follow."""
     from iaso.capture.autoapprove import after_round
-    from iaso.judgment.verdict import JEV
+    from iaso.judgment.verdict import DECIDER
 
     if payload["verdict"] != "supported" or payload["contradicts"] or payload["beyond"]:
         return None
     if payload.get("answer_corrects"):  # SR-252 EX-4: a corrected reading is never approved
         return None
-    if raw.get("by") == JEV and jev is not None and jev.get("clears") and not in_set:
-        auto = after_round(core, record, jev)
+    if raw.get("by") == DECIDER and decider is not None and decider.get("clears") and not in_set:
+        auto = after_round(core, record, decider)
         if auto is not None:
-            return "auto-jev", auto
-    if raw.get("clear") is True and raw.get("by") != JEV:
+            return "auto-judge", auto
+    if raw.get("clear") is True and raw.get("by") != DECIDER:
         return "auto-model", {"model": payload["model"],
                               "model_version": str(raw.get("judge") or payload["model"]),
                               "confidence": payload["score"], "clear": True}
@@ -1209,7 +1210,7 @@ def _say_waiting(core: Any, session: str, waits: Mapping[str, str]) -> str:
 
 
 def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
-    """Log the verdicts (with JEV's score when it gave one); approve ``by: auto-jev`` the
+    """Log the verdicts (with the judge's score when it gave one); approve ``by: auto-judge`` the
     records the fast track takes; write the judge's questions about the others for the
     question tool (``judge_questions.json``), and say once that a record no question covers
     waits. No card is raised. Returns the log entries in memory; the worker writes them."""
@@ -1262,12 +1263,14 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
 
             payload.update(premise="quote-only", premise_reason=premise_problem(
                 _Prompts(core), index, record) or "")
-        if raw.get("by") in BY:         # SR-182: who answered; a verdict with none is no JEV's
+        if raw.get("by") in BY:  # SR-182: who answered; a verdict with none is no the judge's
             payload.update(by=raw["by"], judge=str(raw.get("judge") or ""))
-        jev = raw.get("jev") if isinstance(raw.get("jev"), Mapping) else None
-        if jev is not None:             # JEV's score, logged even when it does not clear
-            payload.update(jev_score=jev.get("score"), jev_clears=bool(jev.get("clears")),
-                           jev_verdict=jev.get("verdict"), jev_version=jev.get("model_version"))
+        decider = raw.get("decider") if isinstance(raw.get("decider"), Mapping) else None
+        if decider is not None:             # the judge's score, logged even when it does not clear
+            payload.update(decider_score=decider.get("score"),
+                           decider_clears=bool(decider.get("clears")),
+                           decider_verdict=decider.get("verdict"),
+                           decider_version=decider.get("model_version"))
             if record is not None and not partial:
                 from iaso.understand.claim import _Prompts, premise_problem
 
@@ -1293,21 +1296,21 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
         if not cited and verdict == "supported":    # SR-372: only a contradiction or new
             quiet.add(record.id)                    # intent asks the owner
         if cited and payload.get("answer_corrects"):   # SR-252 EX-4: a real 'no' label
-            corrections.append(_correction(job, item, record, index, jev, cited))
+            corrections.append(_correction(job, item, record, index, decider, cited))
         if verdict == "waiting":            # SR-267 EX-9: the agent's own doubt asks nothing
             waits[record.id] = payload["reason"] or "the judge could not settle it"
         elif cited and verdict == "contradicts":    # SR-209 EX-2: the agent rewords it
             sent[record.id] = "; ".join(contradicts) or "the owner's answer says otherwise"
         elif cited:                         # SR-248 EX-4, EX-5: approved after the round
-            done = _after_round(core, record, raw, payload, jev, record.id in in_sets)
+            done = _after_round(core, record, raw, payload, decider, record.id in in_sets)
             if done is not None and record.id in in_sets:
                 rounds[record.id] = (*done, cited)  # a set is approved whole (P6)
             elif done is not None:
                 confirmed += _approve(core, job, [record.id], item, *done, prompts_known,
                                       cited)
-        elif (auto := _fast_tracked(core, record, raw, jev)) is not None:
-            confirmed += _approve(core, job, [record.id], item, "auto-jev", auto,
-                                  prompts_known)    # SR-248: on JEV's score, no question
+        elif (auto := _fast_tracked(core, record, raw, decider)) is not None:
+            confirmed += _approve(core, job, [record.id], item, "auto-judge", auto,
+                                  prompts_known)    # SR-248: on the judge's score, no question
     for item_id in asked:
         if not any(e["payload"]["id"] == item_id for e in entries):
             notes.append(f"the judge gave no verdict for {item_id}")

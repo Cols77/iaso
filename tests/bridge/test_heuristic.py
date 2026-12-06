@@ -67,11 +67,11 @@ def test_a_name_that_is_not_a_judge_raises_instead_of_falling_back(repo: Path,
 def test_jev_without_adapter_raises_naming_jev(repo: Path, monkeypatch) -> None:
     import sys
 
-    _set_backend(repo, "jev")
-    monkeypatch.setitem(sys.modules, "iaso.judgment.jev", None)
+    _set_backend(repo, "judge")
+    monkeypatch.setitem(sys.modules, "iaso.judgment.decider", None)
     with pytest.raises(JudgmentUnavailable) as caught:
         get_backend(open_core(repo), hook=True)
-    assert caught.value.judge == "JEV"
+    assert caught.value.judge == "decision"
 
 
 def test_disabled_backend_is_unsure(repo: Path, sr004) -> None:

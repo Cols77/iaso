@@ -31,7 +31,7 @@ from iaso.paths import state_dir
 
 _ID = re.compile(r"^(?:INT|SR|DEC|FEAT|NC)-\d+$")
 # kinds that state a setting or a gate: never compacted, whatever their age
-NEVER = frozenset({"config", "jev-setup", "calibration", "gate", "intent-gate"})
+NEVER = frozenset({"config", "judge-setup", "calibration", "gate", "intent-gate"})
 # shortcut: only these record-less kinds are compacted by age (no hook reads them by age);
 # widen once every hook reader of another kind is known not to need its old entries
 BY_AGE = frozenset({"merge-evidence", "prompt", "job-note", "mod-hello"})

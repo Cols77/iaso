@@ -90,7 +90,7 @@ def test_a_forged_on_with_no_words_is_refused(jev) -> None:
     from iaso.normalize import sha256_text
 
     repo = jev
-    on = {"enabled": True, "backend": "jev", "min_probability": 0.9, "min_confidence": "high"}
+    on = {"enabled": True, "backend": "judge", "min_probability": 0.9, "min_confidence": "high"}
     open_core(repo).log_append("events", "config", {
         "auto_approve": on, "by": "owner", "via": "typed", "prompt_digest": "sha256:p",
         "quote_digest": sha256_text("/iaso auto-approve on")})   # a digest the agent can compute
@@ -118,7 +118,7 @@ def test_a_checkout_without_the_words_still_needs_the_structure(jev) -> None:
     from iaso.normalize import sha256_text
 
     repo = jev
-    on = {"enabled": True, "backend": "jev", "min_probability": 0.9, "min_confidence": "high"}
+    on = {"enabled": True, "backend": "judge", "min_probability": 0.9, "min_confidence": "high"}
     core = open_core(repo)
     core.log_append("events", "config", {
         "auto_approve": on, "by": "owner", "via": "typed", "prompt_digest": "sha256:p",
@@ -179,7 +179,7 @@ def test_a_config_event_under_the_marker_without_the_typed_proof_switches_nothin
 
     repo = jev
     core = open_core(repo)
-    on = {"enabled": True, "backend": "jev", "min_probability": 0.9, "min_confidence": "high"}
+    on = {"enabled": True, "backend": "judge", "min_probability": 0.9, "min_confidence": "high"}
     core.log_append("events", "config", {"auto_approve": on, "by": "owner"})
     off_quote = "/iaso auto-approve off"         # a quote that says the other state
     core.log_append("events", "prompt", {"digest": prompt_digest(off_quote)})

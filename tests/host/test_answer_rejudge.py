@@ -77,7 +77,7 @@ def judge_jobs(repo: Path) -> list[Any]:
 class RecordingJev:
     """A JEV backend that records the premise each claim is judged against."""
 
-    name = "jev"
+    name = "judge"
     version = "jev-1"
 
     def __init__(self) -> None:
@@ -87,7 +87,7 @@ class RecordingJev:
                  claim_kind: str) -> Judgment:
         self.premises.append(premise)
         return Judgment(action="faithfulness", subject=subject, verdict="benign",
-                        confidence=0.9, tier="accept", backend="jev:jev-1", fingerprint="f",
+                        confidence=0.9, tier="accept", backend="judge:jev-1", fingerprint="f",
                         reasons=(), probability=0.9, confidence_label="high")
 
 
@@ -202,7 +202,7 @@ def test_ex8_jevs_claim_holds_the_question_and_the_answer_not_a_alone(
     core = open_core(repo)
     jev = RecordingJev()
     (entry,) = judge.entries_for(core, ["INT-001"])
-    assert verdict.jev_verdict(core, entry, jev, None) is not None
+    assert verdict.decider_verdict(core, entry, jev, None) is not None
     assert jev.premises == ["A\n\nQuestion: How should the checks run?\nOptions: A (Mostly in "
                             "the background); B (A checkpoint every turn)\nAnswer: A"]
 
@@ -213,7 +213,7 @@ def test_ex10_a_full_sentence_is_passed_unchanged(world: Path) -> None:
     core = open_core(world)
     jev = RecordingJev()
     (entry,) = judge.entries_for(core, ["INT-001"])
-    verdict.jev_verdict(core, entry, jev, None)
+    verdict.decider_verdict(core, entry, jev, None)
     assert jev.premises == [MESSAGE]
 
 

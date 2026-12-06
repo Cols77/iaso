@@ -73,23 +73,22 @@ def test_init_says_the_judge_is_off_and_how_to_turn_it_on(
         tmp_path: Path, plugin_home: Path, capsys: pytest.CaptureFixture[str]) -> None:
     root = git_repo(tmp_path / "repo")
     out = _run(["init", "--root", str(root)], capsys)
-    notice = owner_text.INIT_JEV_UNSET
+    notice = owner_text.INIT_JUDGE_UNSET
     assert notice in out
     assert "the judge is off" in notice
     assert "set up the judge" in notice
-    assert "(JEV) is the outside model" in notice    # the term is explained where it is used
+    assert "judge is the outside model" in notice    # the term is explained where it is used
 
 
-def test_jev_status_opens_in_plain_words_when_nothing_is_set_up(
+def test_judge_status_opens_in_plain_words_when_nothing_is_set_up(
         tmp_path: Path, plugin_home: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    from iaso.capture import jevcmd
-    from iaso.capture.autoapprove import SETUP_HINT
+    from iaso.capture import judgecmd
 
     root = git_repo(tmp_path / "repo")
     _run(["init", "--root", str(root)], capsys)
-    status = _run(["jev", "status", "--root", str(root)], capsys).splitlines()
-    assert status[:2] == [jevcmd.STATUS_WHAT, jevcmd.STATUS_UNSET]
-    assert "set up the judge" in jevcmd.STATUS_UNSET and "openrouter" in SETUP_HINT
+    status = _run(["judge", "status", "--root", str(root)], capsys).splitlines()
+    assert status[:2] == [judgecmd.STATUS_WHAT, judgecmd.STATUS_UNSET]
+    assert "set up the judge" in judgecmd.STATUS_UNSET
 
 
 # -- (3) the private copy not ready
@@ -187,8 +186,8 @@ def test_the_agent_is_told_to_keep_internals_out_and_explain_iasos_words() -> No
     command = _flat(TEMPLATES / "iaso-command.md")
     assert "Never name an iaso command, flag, file or folder to them" in command
     assert "never narrate your own steps or retries" in command
-    for term in ("the judge (JEV:", "requirement (SR:", "a defect (", "a loop (", "to waive (",
-                 "to repin or relink (", "never with a build number"):
+    for term in ("the judge (the outside model", "requirement (SR:", "a defect (", "a loop (",
+                 "to waive (", "to repin or relink (", "never with a build number"):
         assert term in command, term
     intent = _flat(TEMPLATES / "skills" / "iaso-intent" / "SKILL.md")
     assert "never an iaso command, flag or file name" in intent

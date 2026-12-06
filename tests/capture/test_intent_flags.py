@@ -98,14 +98,10 @@ def test_proposed_record_never_flagged(repo: Path, write_record) -> None:
 
 
 def _live_provider() -> str | None:
-    from iaso.judgment import jev
+    from iaso.judgment import decider as jev
 
-    for provider, name in (("openrouter", "OPENROUTER_API_KEY"),
-                           ("typesafe", "TYPESAFE_API_KEY")):
-        source = jev.key_source(Path.cwd(), name=name)
-        if source in ("env", "env-file") or (source and provider == "typesafe"):
-            return provider
-    return None
+    source = jev.key_source(Path.cwd(), name="OPENROUTER_API_KEY")
+    return "openrouter" if source in ("env", "env-file") else None
 
 
 @pytest.mark.jev_live

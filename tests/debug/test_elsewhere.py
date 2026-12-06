@@ -155,14 +155,18 @@ def test_ex4_issue_reporting_files_one_issue_with_the_case_and_log_and_never_the
     _config(case_repo, "debug:\n  report_issues: true\n")
     (case_repo / ".iaso" / "intents" / "INT-001.md").write_text(
         f"---\nid: INT-001\n---\n{SECRET}\n", "utf-8")
+    debug.resolve(case_repo, [CASE])
+    debug.hook_error(case_repo, "stop", f'Traceback:\n    print("{SECRET}")\nValueError: {SECRET}')
     assert _debug(case_repo) == 1
-    row = _case(case_repo)
+    row = next(c for c in debug.all_cases(case_repo) if c["id"] != CASE)
     assert row["issue"] == "https://github.com/Cols77/iaso/issues/1"
     sent = gh.read_text("utf-8")
     assert sent.count("issue create -R Cols77/iaso") == 1
-    for part in (CASE, "ValueError: boom", LOG, "Repro: iaso debug"):
+    for part in ("hook-error", f"Local case reference: {row['id']}.json", "Repro: iaso debug"):
         assert part in sent
     assert SECRET not in sent
+    assert "Traceback" not in sent
+    assert SECRET in row["report"]
     selfdebug.report_elsewhere(open_core(case_repo), row)
     assert gh.read_text("utf-8").count("issue create") == 1
 

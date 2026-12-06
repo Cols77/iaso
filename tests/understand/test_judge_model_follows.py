@@ -14,7 +14,7 @@ from iaso.api import open_core
 from iaso.contracts import DispatchError
 from understand.test_judge_cascade import calibrate_to, configure, world  # noqa: F401
 
-pytestmark = pytest.mark.sr("SR-242")
+pytestmark = pytest.mark.sr("SR-461")
 
 SETTINGS = "understand:\n  model: haiku\n  judge_model: sonnet\n  dispatch: claude-code\n"
 

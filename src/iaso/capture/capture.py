@@ -5,7 +5,7 @@ done, labelled assumptions, requirements with given/when/then examples, decision
 alternatives, and updates of existing records. Everything is checked before anything is
 written (a failure writes nothing); every record written is ``proposed``; IDs come only from
 ``Store.next_id`` and links only from ``CoreAPI.add_link`` (pinned at once). Capture only
-queues the judge job; JEV and the fast track run there (SR-242, SR-248).
+queues the judge job; judge and the fast track run there (SR-242, SR-248).
 """
 
 from __future__ import annotations
@@ -440,7 +440,7 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
         if before is not None and before.confirmation == "confirmed" and \
                 rewritten.hash != record.hash:
             again.append(record_id)
-    # one cascade (SR-242): the judge job queued below asks JEV and takes the fast track
+    # one cascade (SR-242): the judge job queued below asks judge and takes the fast track
     statuses = core.status(written + updated)
     lines = [f"{rid} {statuses[rid].confirmation}" for rid in written + updated]
     lines += [f"iaso: {m}" for m in plan.merged]

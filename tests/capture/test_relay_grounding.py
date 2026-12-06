@@ -85,7 +85,7 @@ def test_auto_approval_never_rests_on_a_self_recorded_prompt_under_a_prompt_hook
         [intent] = sorted(set(open_core(repo).index()) - before)
         assert open_core(repo).status([intent])[intent].confirmation == "proposed"
         assert not [e for e in open_core(repo).log_read("events", ["approval"])
-                    if e.payload.get("by") == "auto-jev"]
+                    if e.payload.get("by") == "auto-judge"]
     finally:
         stub.close()
 

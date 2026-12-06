@@ -71,35 +71,35 @@ def test_compare_logs_one_eval_run_per_judge_and_prints_a_table(repo: Path) -> N
     core = open_core(repo)
     text = evalcompare.run_compare(
         core, [], str(path), judges=[Fake("haiku", [0.9, 0.4, 0.2, 0.1]),
-                                     Fake("jev", [0.99, 0.9, 0.1, 0.3])])
-    assert "haiku" in text and "jev" in text and "false-accept" in text
+                                     Fake("judge", [0.99, 0.9, 0.1, 0.3])])
+    assert "haiku" in text and "judge" in text and "false-accept" in text
     runs = [dict(e.payload) for e in open_core(repo).events() if e.kind == "eval-run"]
-    assert [r["judge"] for r in runs] == ["haiku", "jev"]
+    assert [r["judge"] for r in runs] == ["haiku", "judge"]
     assert all(r["compare"] and len(r["cases"]) == 4 for r in runs)
     assert runs[1]["metrics"]["accuracy"] == 1.0 and runs[0]["metrics"]["accuracy"] == 0.75
 
 
 def test_unreachable_judge_is_an_error_naming_it_and_logs_nothing(repo: Path) -> None:
     class Down:
-        name, model = "jev", "m"
+        name, model = "judge", "m"
 
         def judge(self, item: Any, context: Any) -> Verdict:
-            raise CompareError("jev", "unreachable (timeout)")
+            raise CompareError("judge", "unreachable (timeout)")
 
     path = repo / "set.json"
     path.write_text(json.dumps({"v": 1, "items": ITEMS}))
     core = open_core(repo)
-    with pytest.raises(CompareError, match="jev"):
+    with pytest.raises(CompareError, match="judge"):
         evalcompare.run_compare(core, [], str(path), judges=[Fake("haiku", [0.9] * 4), Down()])
     assert not [e for e in open_core(repo).events() if e.kind == "eval-run"]
 
 
 def test_no_jev_key_is_an_error_not_the_heuristic(repo: Path,
                                                   monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
-    with pytest.raises(CompareError, match="jev"):
-        evalcompare.open_judges(open_core(repo), ["jev"])
-    assert evalrun.run("eval", ["--compare", "jev", "--root", str(repo)]) == 2
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    with pytest.raises(CompareError, match="judge"):
+        evalcompare.open_judges(open_core(repo), ["judge"])
+    assert evalrun.run("eval", ["--compare", "judge", "--root", str(repo)]) == 2
 
 
 def test_jev_judge_maps_no_to_not_supported() -> None:
@@ -112,7 +112,7 @@ def test_jev_judge_maps_no_to_not_supported() -> None:
             asked.append(ctx)
             return 0.2
 
-    verdict = evalcompare.JevJudge(Backend()).judge(
+    verdict = evalcompare.DeciderJudge(Backend()).judge(
         _item(1, "supported"), [{"id": "REQ-1", "status": "confirmed", "text": "t"}])
     assert verdict == Verdict("not-supported", 0.2)
     assert "REQ-1" in asked[0] and "words 1" in asked[0]
@@ -135,7 +135,7 @@ def test_jev_choice_judge_keeps_the_verdict_and_scores_supported() -> None:
             return Record(JudgmentAnswer.from_vendor(
                 "choice", "beyond", {"supported": 0.3, "beyond": 0.6, "contradicts": 0.1}, 0.6))
 
-    verdict = evalcompare.JevChoiceJudge(Backend()).judge(_item(1, "beyond"), [])
+    verdict = evalcompare.DeciderChoiceJudge(Backend()).judge(_item(1, "beyond"), [])
     assert verdict == Verdict("beyond", 0.3)
     (key, question), = asked[0][0]
     assert key == "verdict" and question.kind == "choice"
@@ -151,8 +151,8 @@ def test_jev_choice_judge_unreachable_is_an_error() -> None:
         def _ask(self, questions: Any, prefix: str) -> None:
             return None
 
-    with pytest.raises(CompareError, match="jev-choice"):
-        evalcompare.JevChoiceJudge(Backend()).judge(_item(1, "supported"), [])
+    with pytest.raises(CompareError, match="decider-choice"):
+        evalcompare.DeciderChoiceJudge(Backend()).judge(_item(1, "supported"), [])
 
 
 def test_haiku_judge_confidence_becomes_probability_of_supported() -> None:

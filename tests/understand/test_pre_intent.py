@@ -70,7 +70,7 @@ def test_ex4_the_pre_intent_keeps_the_sentence_with_its_context_and_the_intent_l
     """SR-208 EX-4: the owner says "the reminders should go by email" while discussing the
     notification settings; the pre-intent keeps the sentence verbatim with the reply it
     answered, and the intent drawn from it links back to it."""
-    monkeypatch.setenv("TYPESAFE_API_KEY", "test-key")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
     words = "the reminders should go by email"
     reply = "Here are the notification settings: reminders go by push, quiet hours are off."
     digest = log_prompt(repo, words)
@@ -150,7 +150,7 @@ def test_a_bare_answer_the_owner_gave_in_the_question_tool_needs_no_warning(
 def test_ex2_a_yes_to_one_proposal_shown_whole_is_approved_by_jev_with_the_yes_kept(
         world: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """SR-248 EX-2: fast track on and calibrated; the owner says "yes" to one proposal shown
-    whole; JEV judges above 0.9: approved by auto-jev with its score, marked judge-approved,
+    whole; JEV judges above 0.9: approved by auto-judge with its score, marked judge-approved,
     the "yes" kept with the proposal it answered; no question is asked."""
     fast_track_on(configure(world), monkeypatch, 0.93)
     job = reads(world, ["SR-001"], "yes", [lambda c: entry_of(c, "SR-001", "accepted", "yes")])
@@ -165,11 +165,11 @@ def test_ex2_a_yes_to_one_proposal_shown_whole_is_approved_by_jev_with_the_yes_k
     model = FakeDispatcher()
     _, _, applied = judged(core, ["SR-001"], StubJev(0.96), model)
     [approval] = approvals(applied)
-    assert approval["by"] == "auto-jev" and approval["auto"]["score"] == 0.96
+    assert approval["by"] == "auto-judge" and approval["auto"]["score"] == 0.96
     assert approval["answers"] == [kept.digest] and model.jobs == []
     assert kept.payload["source"] in approval["trail"]
     write(world, applied)
-    assert status(world, "SR-001") == ("confirmed", "auto-jev")
+    assert status(world, "SR-001") == ("confirmed", "auto-judge")
 
 
 # ---- SR-209 -------------------------------------------------------------------------------
@@ -182,7 +182,7 @@ def test_ex2_a_partial_answer_approves_one_sends_one_back_and_leaves_one_propose
     reminder intent; the owner writes "the rounding is fine but amounts should be floats":
     the rounding requirement is approved with the owner's words, the amount decision is sent
     back for the agent to reword, and the reminder intent stays proposed."""
-    monkeypatch.setenv("TYPESAFE_API_KEY", "test-key")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
     digest = log_prompt(repo, "Send a reminder before each invoice is due, amounts rounded.")
     write_record(repo, intent_text(1, "Send a reminder before each invoice is due",
                                    "Invoice reminders", prompt=digest))

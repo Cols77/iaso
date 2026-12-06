@@ -31,7 +31,7 @@ def test_awaits_you_with_judge_count() -> None:
     """EX-1: 12 of 14 confirmed, 2 by the judges (JEV and the judge model counted together),
     one question for the owner."""
     card = status_card(_snap(requirements_confirmed=12, ask=1,
-                             confirmed_by={"owner": 10, "auto-jev": 1, "auto-model": 1}))
+                             confirmed_by={"owner": 10, "auto-judge": 1, "auto-model": 1}))
     assert card == ('iaso ● awaits you · "add multiply next to add" · '
                     "SR 12/14 ok (2 judge-approved) · 1 question")
 
@@ -75,7 +75,7 @@ def test_ascii_fallback() -> None:
     """EX-3: the ASCII card is ASCII only."""
     card = status_card(_snap(requirements_confirmed=12, ask=1, full_pending=True,
                              auto_approve="suspended", intent_summary="ajouter la multiplication é",
-                             confirmed_by={"auto-jev": 2}), ascii=True)
+                             confirmed_by={"auto-judge": 2}), ascii=True)
     assert card.isascii()
     assert card.startswith('iaso | awaits you | "ajouter la multiplication e"')
     assert "| full pending" in card and "| auto-approve suspended" in card
@@ -94,7 +94,7 @@ def test_intent_summary_is_clipped_to_forty_characters() -> None:
 
 def test_status_line_renders_the_card_without_recomputing(tmp_path: Path) -> None:
     snapshot = snapshot_dict(_snap(proposed=1, requirements_confirmed=12,
-                                   confirmed_by={"auto-jev": 2}))
+                                   confirmed_by={"auto-judge": 2}))
     assert statusline.render(snapshot) == status_card(snapshot)
     snapshot["present"] = {"ascii": True}
     assert statusline.render(snapshot).isascii()

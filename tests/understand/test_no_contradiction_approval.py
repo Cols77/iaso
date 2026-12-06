@@ -1,6 +1,6 @@
 """SR-372: the judge approves what does not contradict the owner. JEV is asked whether a record
 contradicts the owner's words, adds intent they did not give, or neither (``benign``), never
-whether their words entail it; a benign record is approved ``by: auto-jev`` naming the verdict,
+whether their words entail it; a benign record is approved ``by: auto-judge`` naming the verdict,
 only a contradiction or new intent asks the owner one question, and the owner reverses an
 approved record by saying so. JEV (a local HTTP stub or a test double) and the model are stubs."""
 
@@ -20,7 +20,11 @@ from iaso.api import open_core  # noqa: E402
 from iaso.understand import judge, read, verdict  # noqa: E402
 from understand import test_judge_cascade  # noqa: E402
 from understand.fakes import FakeDispatcher, as_worker  # noqa: E402
-from understand.test_judge_cascade import StubJev, configure, fast_track_on  # noqa: E402
+from understand.test_judge_cascade import (  # noqa: E402
+    StubJev,
+    configure,
+    fast_track_on,
+)
 from understand.test_judge_job import SESSION, build_job, requirement_text  # noqa: E402
 from understand.test_judge_questions import answer, asking, written  # noqa: E402
 
@@ -43,12 +47,12 @@ class Labelled(StubJev):
 
 def switch_on(core: Any) -> None:
     core.log_append("events", "config", {"by": "owner", "auto_approve": {
-        "enabled": True, "backend": "jev", "min_probability": 0.9, "min_confidence": "high"}})
+        "enabled": True, "backend": "judge", "min_probability": 0.9, "min_confidence": "high"}})
 
 
 def judged(core: Any, ids: list[str], jev: Any, model: FakeDispatcher) -> Any:
     job = build_job(core, ids)
-    done = verdict.cascade(core, job, system="judge", schema={}, jev=jev, dispatcher=model)
+    done = verdict.cascade(core, job, system="judge", schema={}, decider=jev, dispatcher=model)
     return judge.apply(core, job, done.answer)
 
 
@@ -70,16 +74,16 @@ def test_ex1_a_restating_requirement_is_judge_approved_with_no_question(
     core = open_core(world)
     switch_on(core)
     model = FakeDispatcher()
-    applied = judged(core, ["SR-001"], verdict.open_jev(core), model)
+    applied = judged(core, ["SR-001"], verdict.open_decider(core), model)
     asked = [q for request in stub.requests for q in request["questions"].values()]
     assert asked and all(q["type"] == "choice" and list(q["criteria"]) == [
         "benign", "extends", "contradicts"] for q in asked)      # never the entailment form
     [approval] = approvals(applied)
-    assert approval["by"] == "auto-jev" and approval["auto"]["verdict"] == "benign"
+    assert approval["by"] == "auto-judge" and approval["auto"]["verdict"] == "benign"
     assert model.jobs == [] and written(world) == []             # no question asked
     write(world, applied)
     status = open_core(world).status(["SR-001"])["SR-001"]
-    assert (status.confirmation, status.approved_by) == ("confirmed", "auto-jev")
+    assert (status.confirmation, status.approved_by) == ("confirmed", "auto-judge")
     stub.close()
 
 
@@ -95,11 +99,11 @@ def test_ex2_a_benign_extension_is_judge_approved_and_marked_benign(
     model = FakeDispatcher()
     applied = judged(core, ["SR-001"], Labelled("benign", 0.96), model)
     [approval] = approvals(applied)
-    assert approval["by"] == "auto-jev" and approval["auto"]["verdict"] == "benign"
+    assert approval["by"] == "auto-judge" and approval["auto"]["verdict"] == "benign"
     logged = next(e["payload"] for e in applied.entries if e["kind"] == "verdict")
-    assert logged["jev_verdict"] == "benign" and model.jobs == []
+    assert logged["decider_verdict"] == "benign" and model.jobs == []
     write(world, applied)
-    assert open_core(world).status(["SR-001"])["SR-001"].approved_by == "auto-jev"
+    assert open_core(world).status(["SR-001"])["SR-001"].approved_by == "auto-judge"
 
 
 def test_ex3_a_reversal_of_confirmed_behaviour_asks_one_question(
@@ -125,7 +129,7 @@ def test_ex4_a_feature_the_owner_never_asked_for_asks_whether_it_is_theirs(
         **{"SR-001": {"beyond": ["a page-speed dashboard"]}})})
     applied = judged(core, ["SR-001"], Labelled("extends", 0.2), model)
     logged = next(e["payload"] for e in applied.entries if e["kind"] == "verdict")
-    assert logged["jev_verdict"] == "extends" and not logged["jev_clears"]
+    assert logged["decider_verdict"] == "extends" and not logged["decider_clears"]
     assert approvals(applied) == []
     assert len(written(world)) == 1
 
@@ -150,7 +154,7 @@ def test_ex6_the_owner_saying_an_approved_record_is_wrong_reverses_it(
     fast_track_on(core, monkeypatch)
     write(world, judged(core, ["SR-001"], Labelled("benign", 0.96), FakeDispatcher()))
     core = open_core(world)
-    assert core.status(["SR-001"])["SR-001"].approved_by == "auto-jev"
+    assert core.status(["SR-001"])["SR-001"].approved_by == "auto-judge"
     state(core, ["SR-001"])
     said = "No, the two-second rule is wrong, I never wanted a fixed limit."
     digest = log_prompt(core, said)

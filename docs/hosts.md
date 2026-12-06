@@ -131,7 +131,7 @@ it; when it fails the job fails and nothing is confirmed (there is no second rou
 |---|---|---|
 | Claude Code | `claude-code` (the default there) | `claude -p` with the kind's agent from `understand/agents/<kind>.md`, no tools, the kind's answer schema (without iaso's own `id` label, which the command refuses), no session kept, none of the owner's settings, from a neutral directory; `understand.model` defaults to `haiku` |
 | Hermes | `hermes` (the default there) | one delegated session behind `HermesDelegate`; a CLI one-shot fallback keeps Hermes' memory tool, as no toolless mode exists |
-| any | `openrouter` | a direct chat-completions call with the answer schema, through the credential that JEV reads; chosen only by configuration |
+| any | `openrouter` | a direct chat-completions call with the answer schema, using the OpenRouter credential; chosen only by configuration |
 
 The gate that refuses edits while a request's check is open is **Claude Code only**: it is a
 `PreToolUse` hook on the edit tools (Edit, Write, NotebookEdit), a shell script that reads one

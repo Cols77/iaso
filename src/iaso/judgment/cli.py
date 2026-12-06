@@ -72,7 +72,7 @@ def cmd_fidelity(argv: list[str]) -> int:
     try:
         backend = get_backend(core, hook=False)
         if backend.name != "disabled":
-            scored = backend.fidelity(packet)  # a JEV score logs its own judgment event
+            scored = backend.fidelity(packet)  # a judge score logs its own judgment event
     except JudgmentUnavailable as exc:  # INT-029: the packet is still built; no score
         unavailable = str(exc)
     if args.as_json:
@@ -99,6 +99,10 @@ def cmd_judge(argv: list[str]) -> int:
     from iaso.api import open_core
     from iaso.judgment.fidelity import VERDICTS, judge
 
+    if argv and argv[0] in ("status", "setup", "calibrate"):   # the judge's own commands
+        from iaso.capture.cli import cmd_decider
+
+        return cmd_decider("judge", argv)
     parser = _parser("iaso judge", "Record the host agent's advisory fidelity verdict.")
     parser.add_argument("sr")
     parser.add_argument("--verdict", required=True)
@@ -134,14 +138,14 @@ def judgment_status(core: Any) -> dict[str, Any]:
         out = {"configured": config.backend, "backend": "none",
                "notices": [f"judging unavailable: {exc}"]}
     try:
-        from iaso.judgment.jev import credential_env, key_source
+        from iaso.judgment.decider import credential_env, key_source
     except ImportError:
-        out["jev"] = "not available in this build"
+        out["judge"] = "not available in this build"
     else:
         source = key_source(core.root, name=credential_env(core.config))
-        out["jev_key"] = "present" if source else "absent"
+        out["decider_key"] = "present" if source else "absent"
         if source:
-            out["jev_key_source"] = source
+            out["decider_key_source"] = source
     try:
         from iaso.judgment import get_cascade
 

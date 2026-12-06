@@ -21,9 +21,16 @@ def _security() -> str:
 def test_security_names_what_leaves_the_machine() -> None:
     text = _security()
     assert "claude -p" in text
-    assert "JEV" in text and "key" in text.lower()
-    assert "api.typesafe.ai" in text            # whom JEV is sent to
+    assert "OPENROUTER_API_KEY" in text and "With no key configured, it sends no request" in text
+    assert "OpenRouter" in text
+    assert "HeyGen Decision Turbo" in text and "Perplexity Decider" in text
     assert "telemetry" in text.lower() and re.search(r"no telemetry|sends no telemetry", text, re.I)
+    assert "Background fixer through Codex" in text
+    assert "defect's id, kind, target and detail" in text
+    assert "referenced record text" in text and "isolated fix worktree" in text
+    for workflow in ("intent-build", "debug-cases", "land"):
+        assert f"plugin/workflows/{workflow}.js" in text
+    assert "plan summaries" in text and "notes provided by the main session" in text
 
 
 def test_every_outgoing_call_in_the_code_is_one_security_md_names() -> None:

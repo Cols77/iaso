@@ -1,4 +1,4 @@
-"""Advisory fidelity without JEV (spec 8.3, ruling R4).
+"""Advisory fidelity without judge (spec 8.3, ruling R4).
 
 ``build_packet`` gathers what a judge needs to say whether a requirement's code and tests
 still fit it: the statement, the examples, each ``implemented_by`` and ``verified_by`` end at

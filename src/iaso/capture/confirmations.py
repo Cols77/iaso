@@ -3,7 +3,7 @@
 - "confirmed by you": an owner approval (``iaso approve``, ``spec approve``, ``triage
   --approve``);
 - "confirmed by you (relayed)": the agent relayed the owner's own words (R2);
-- "confirmed by JEV": a ``by: auto-jev`` approval (R8 B), revocable with ``iaso revoke``;
+- "confirmed by judge": a ``by: auto-judge`` approval (R8 B), revocable with ``iaso revoke``;
 - "self-recorded message": the relayed words come from a message the agent recorded itself
   (a host without a prompt hook, R13 Q4), not from the prompt hook. The label follows the
   confirmation everywhere it is shown.
@@ -19,7 +19,7 @@ from iaso.confirm import SELF_RECORDED  # the one label (R13 Q4)
 if TYPE_CHECKING:
     from iaso.api import Core
 
-WORDS = {"owner": "you", "agent-relayed": "you (relayed)", "auto-jev": "JEV",
+WORDS = {"owner": "you", "agent-relayed": "you (relayed)", "auto-judge": "judge",
          "import": "import", "owner-words": "you"}
 
 
@@ -55,7 +55,7 @@ def labels_for(core: Core, ids: Iterable[str]) -> dict[str, str]:
 
 
 def confirmation_label(core: Core, record_id: str) -> str:
-    """"proposed", "confirmed by you", "confirmed by JEV", ..., with the Q4 label."""
+    """"proposed", "confirmed by you", "confirmed by judge", ..., with the Q4 label."""
     status = core.status([record_id]).get(record_id)
     if status is None:
         return "unknown"
@@ -68,10 +68,10 @@ def confirmation_label(core: Core, record_id: str) -> str:
 
 
 def confirmation_counts(core: Core) -> Mapping[str, int]:
-    """``{"owner", "agent-relayed", "auto-jev", "import", "proposed", "self-recorded"}``:
+    """``{"owner", "agent-relayed", "auto-judge", "import", "proposed", "self-recorded"}``:
     confirmed records by the source of their confirmation, and the records awaiting the
     owner (proposed or edited)."""
-    counts = {"owner": 0, "agent-relayed": 0, "auto-jev": 0, "import": 0, "proposed": 0,
+    counts = {"owner": 0, "agent-relayed": 0, "auto-judge": 0, "import": 0, "proposed": 0,
               "self-recorded": 0}
     statuses = core.status()
     latest = standing(core)

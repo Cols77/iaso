@@ -49,16 +49,16 @@ def test_claude_dir_untouched(tmp_path: Path, plugin_home: Path,
 
 def test_init_ends_with_one_summary_of_open_pieces(tmp_path: Path, plugin_home: Path,
                                                    capsys: pytest.CaptureFixture[str]) -> None:
-    """field-init-not-guided: init names what is still open (restart, JEV) in one summary,
+    """field-init-not-guided: init names what is still open (restart, judge) in one summary,
     so none of it is found by failing."""
     root = git_repo(tmp_path / "repo")
     out = _init(root, capsys)
     assert owner_text.INIT_RESTART in out
-    assert owner_text.INIT_JEV_UNSET in out
+    assert owner_text.INIT_JUDGE_UNSET in out
     assert out.splitlines()[0] == owner_text.INIT_DONE
     again = _init(root, capsys)
     assert owner_text.INIT_RESTART not in again  # nothing new was written
-    assert owner_text.INIT_JEV_UNSET in again
+    assert owner_text.INIT_JUDGE_UNSET in again
 
 
 def test_init_explains_the_main_guard_and_the_worktree_flow(

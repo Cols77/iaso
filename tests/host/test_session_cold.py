@@ -146,7 +146,7 @@ session_start.main(stdin=io.StringIO(sys.argv[2]), stdout=out, root=sys.argv[1],
 print(json.dumps(sorted(sys.modules)))
 """
 # iaso.judgment.tiers stays: the status of a record rechecks auto-approvals with it
-FORBIDDEN = ("iaso.judgment.jev", "iaso.judgment.model", "iaso.judgment.common",
+FORBIDDEN = ("iaso.judgment.decider", "iaso.judgment.model", "iaso.judgment.common",
              "iaso.judgment.textjudge", "iaso.judgment.fidelity", "iaso.capture.calibrate",
              "iaso.verify.runner", "iaso.verify.cov_plugin", "urllib.request", "yaml")
 

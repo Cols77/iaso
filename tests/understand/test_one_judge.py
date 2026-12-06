@@ -108,7 +108,7 @@ def test_ex3_auto_approve_on_and_calibrated_confirms_with_the_judges_verdict(
     core = open_core(repo)
     assert all(core.status([i])[i].confirmation == "confirmed" for i in judge_confirmed)
     approvals = [e.payload for e in core.log_read("events", ["approval"])
-                 if e.payload.get("by") == "auto-jev"]
+                 if e.payload.get("by") == "auto-judge"]
     assert len(approvals) == 2
     assert approvals[0]["auto"]["score"] >= 0.9 and approvals[0]["auto"]["model_version"]
 

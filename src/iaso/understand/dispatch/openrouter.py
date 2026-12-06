@@ -1,6 +1,6 @@
 """The ``openrouter`` dispatcher: a direct chat-completions call with the job's schema as the
 response format and no tools. It is used only when ``understand.dispatch`` is ``openrouter``
-(never as a silent fallback), with the credential ``judgment/jev.py`` already reads
+(never as a silent fallback), with the credential ``judgment/decider.py`` already reads
 (``OPENROUTER_API_KEY`` from the environment or the user's env file; never from the repository)."""
 
 from __future__ import annotations
@@ -35,13 +35,11 @@ class OpenRouterDispatcher:
     @classmethod
     def from_core(cls, core: Any) -> OpenRouterDispatcher:
         from iaso.config import UnderstandConfig
-        from iaso.judgment import jev
+        from iaso.judgment import decider
 
         settings = core.config.understand if core is not None else UnderstandConfig()
         root = getattr(core, "root", None)
-        key = None
-        if jev.key_source(root, name=API_KEY_ENV) != "user-store":    # that store is TypeSafe's
-            key = jev.resolve_key(root, name=API_KEY_ENV)
+        key = decider.resolve_key(root, name=API_KEY_ENV)
         return cls(key=key, model=settings.model, timeout_s=settings.timeout_s)
 
     def available(self) -> str | None:

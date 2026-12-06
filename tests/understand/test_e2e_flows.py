@@ -88,9 +88,9 @@ def owner_words_approvals(repo: Path) -> dict[str, dict[str, Any]]:
 
 
 def judge_approvals(repo: Path) -> dict[str, dict[str, Any]]:
-    """The judge's approvals (``auto-model``, ``auto-jev``) by record id."""
+    """The judge's approvals (``auto-model``, ``auto-judge``) by record id."""
     return {r["id"]: dict(e.payload) for e in events(repo, "approval")
-            if e.payload.get("by") in ("auto-model", "auto-jev") for r in e.payload["records"]}
+            if e.payload.get("by") in ("auto-model", "auto-judge") for r in e.payload["records"]}
 
 
 def judge_clear(*ids: str, **contradicted: list[str]) -> dict[str, Any]:

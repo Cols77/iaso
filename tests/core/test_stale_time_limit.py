@@ -49,7 +49,7 @@ def project(repo: Path, write_record, monkeypatch) -> Path:
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", "setup")
     (repo / "src" / "calc.py").write_text(REFACTORED, "utf-8")
-    monkeypatch.setattr(repin, "open_jev_tier", lambda core: None)
+    monkeypatch.setattr(repin, "open_decider_tier", lambda core: None)
     judge = SimpleNamespace(same_meaning=lambda **shown: repin.Meaning(True, "said so", 1.0))
     monkeypatch.setattr(repin, "open_judge", lambda core: judge)
     return repo
@@ -261,7 +261,7 @@ def test_time_limit_only_lowers_a_model_timeout() -> None:
     assert judge.dispatcher.timeout_s == 5.0
     judge.time_limit(0.0)
     assert judge.dispatcher.timeout_s > 0          # zero would mean "no timeout" to a socket
-    tier = repin.JevTier(SimpleNamespace(client=SimpleNamespace(timeout_s=10.0)), 0.9)
+    tier = repin.DeciderTier(SimpleNamespace(client=SimpleNamespace(timeout_s=10.0)), 0.9)
     tier.time_limit(3.0)
     assert tier.backend.client.timeout_s == 3.0
     repin.ModelDiagnoser(SimpleNamespace(timeout_s=120.0)).time_limit(2.0)

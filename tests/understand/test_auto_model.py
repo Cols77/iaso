@@ -27,7 +27,7 @@ pytestmark = pytest.mark.sr("SR-248")
 def owner_on(root: Path, probability: float = 0.7, confidence: str = "medium") -> None:
     """The owner's auto-approve switch, as ``iaso config auto-approve on`` logs it."""
     open_core(root).log_append("events", "config", {"by": "owner", "auto_approve": {
-        "enabled": True, "backend": "jev", "min_probability": probability,
+        "enabled": True, "backend": "judge", "min_probability": probability,
         "min_confidence": confidence}})
 
 

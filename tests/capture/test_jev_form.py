@@ -1,4 +1,4 @@
-"""SR-183: JEV's question form is a setting (judgment.jev.output: yes_no by default, choice
+"""SR-183: JEV's question form is a setting (judgment.judge.output: yes_no by default, choice
 allowed). The choice form asks one choice over supported, beyond and contradicts and reads the
 probability of supported; a calibration records the form it measured and is never served to
 auto-approval for the other form."""
@@ -13,7 +13,7 @@ from jev_fixtures import calibrated
 
 from iaso.api import open_core
 
-pytestmark = pytest.mark.sr("SR-244")
+pytestmark = pytest.mark.sr("SR-461")
 
 
 def set_form(repo: Path, stub: JevStub, form: str | None) -> None:
@@ -35,7 +35,7 @@ def ask(repo: Path):
 def test_ex1_unset_form_asks_yes_no_as_today(repo: Path, monkeypatch) -> None:
     stub = JevStub()
     use_jev(repo, stub, monkeypatch)
-    assert open_core(repo).config.judgment.jev.get("output", "yes_no") == "yes_no"
+    assert open_core(repo).config.judgment.judge.get("output", "yes_no") == "yes_no"
     _, judgment = ask(repo)
     assert [q["type"] for q in stub.requests[-1]["questions"].values()] == ["noul"]
     assert judgment.verdict == "entailed" and judgment.probability == 0.95
@@ -69,7 +69,7 @@ def test_ex3_a_calibration_of_another_question_form_does_not_serve_approval(
     """SR-372: calibration measures the approval question; one of the entailment forms is
     never served to auto-approval."""
     from iaso.capture.autoapprove import auto_approve_state
-    from iaso.capture.jevcmd import jev_status, status_lines
+    from iaso.capture.judgecmd import decider_status, status_lines
 
     stub = calibrated(repo, write_record, monkeypatch)
     assert run(repo, "config", "auto-approve", "on") == 0      # the owner's terminal (test)
@@ -77,8 +77,8 @@ def test_ex3_a_calibration_of_another_question_form_does_not_serve_approval(
     assert calibration.payload["form"] == "contradiction"
     old_form_calibration(repo)
     state = auto_approve_state(open_core(repo))
-    assert state.effective             # DEC-143: the floor alone; the calibration is unused
-    text = "\n".join(status_lines(jev_status(open_core(repo))))
+    assert state.effective             # SR-461: calibrated; the other form only means the floor
+    text = "\n".join(status_lines(decider_status(open_core(repo))))
     assert "calibration for the contradiction form is needed" in text
     stub.close()
 
@@ -96,7 +96,7 @@ def test_the_verdict_cascade_does_not_use_a_calibration_of_the_other_form(
     core = open_core(repo)
     entry = {"id": "INT-100", "kind": "intent", "premise": {"messages": [
         {"digest": "sha256:" + "1" * 64, "text": "please build feature alphaa"}]}}
-    scored, why = verdict._ask_jev(core, [entry], get_backend(core, hook=False))
+    scored, why = verdict._ask_decider(core, [entry], get_backend(core, hook=False))
     assert why == "" and scored["INT-100"]["score"] == 0.9
     assert not scored["INT-100"]["clears"]          # 0.9 is not strictly above the floor
     assert scored["INT-100"]["threshold"] == 0.9 and scored["INT-100"]["calibration"] is None

@@ -18,7 +18,7 @@ it as an error. So does an owner approval carrying a quote, which only a hand-wr
 does, and an entry saying the owner answered in the study room (SR-210 EX-3): the judge
 worker's entries and iaso's reading of the owner's own answers approve. An owner approval
 with no quote stays valid: ``approvals.approve`` writes it for history and fixtures. A judge
-approval (``auto-jev``, ``auto-model``) naming one record of an escalated spec set names every
+approval (``auto-judge``, ``auto-model``) naming one record of an escalated spec set names every
 record of the set: a set is approved whole (P6).
 """
 
@@ -53,8 +53,14 @@ def entry_problem(entry: LogEntry, prompt_digests: set[str],
                   affirmations: Sequence[str], core: Any = None) -> str | None:
     """Why an approval or revocation entry fails its re-check, or None (spec 5.6)."""
     payload: Mapping[str, Any] = entry.payload
+    stored = entry.stored_payload if entry.stored_payload is not None else payload
+    if entry.stored_payload is not None:
+        from iaso.legacy_settings import read_old_payload
+
+        if payload != read_old_payload(stored):
+            return f"{entry.kind} entry does not match its stored payload (modified)"
     if entry.digest != entry_digest({"v": 1, "kind": entry.kind, "at": entry.at,
-                                     "marker": entry.marker, "payload": dict(payload),
+                                     "marker": entry.marker, "payload": dict(stored),
                                      "prev": entry.prev}):
         return f"{entry.kind} entry does not match its digest (modified)"
     by = payload.get("by")
@@ -137,9 +143,9 @@ def entry_problem(entry: LogEntry, prompt_digests: set[str],
         if entry.kind == "approval" and affirmation_in(quote, affirmations) is None:
             return "agent-relayed approval quote contains no affirmation"
         return None
-    if by == "auto-jev":
+    if by == "auto-judge":
         if entry.kind != "approval":
-            return f"auto-jev {entry.kind}: only the owner revokes"
+            return f"auto-judge {entry.kind}: only the owner revokes"
         return None  # re-checked in log order by checked_entries (sp2 8.2)
     return f"{entry.kind} has an unknown source by={by!r}"
 
@@ -163,7 +169,7 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
                     ) -> list[tuple[LogEntry, str | None]]:
     """Approval and revocation entries in log order, each with its re-check problem.
     ``escalated``: the records of escalated spec sets (``escalated_of``: record id -> its
-    set), which no fast-track auto-jev approval confirms and a judge approval after a round
+    set), which no fast-track auto-judge approval confirms and a judge approval after a round
     confirms only whole; callers holding a Core use ``checked``/``remaining``."""
     from iaso.capture.autoapprove import recheck
     from iaso.understand.premise import ANSWER_VIA
@@ -220,24 +226,24 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
             problem = entry_problem(entry, prompts, affirmations, core)
             by = entry.payload.get("by")
             cited: Mapping[str, Mapping[str, Any]] = answers
-            if problem is None and by in ("auto-jev", "auto-model") \
+            if problem is None and by in ("auto-judge", "auto-model") \
                     and entry.kind == "approval":
                 # an answer with no 'asked' of its own counts as the judge's premise counts it
                 cited = resolved_answers(entry.payload, answers, bound, core,
                                          message_sessions=message_sessions)
-            if problem is None and by == "auto-jev":
+            if problem is None and by == "auto-judge":
                 problem = recheck(entry, config, calibrations, prompts, approved, escalated,
                                   cited)
             if problem is None and by == "auto-model" and entry.kind == "approval":
                 problem = cited_answers_problem(entry.payload, cited, "auto-model",
                                                 confirmed)
-            if problem is None and by in ("auto-jev", "auto-model"):
+            if problem is None and by in ("auto-judge", "auto-model"):
                 problem = _split_set(entry.payload, escalated)
             if problem is None and entry.kind == "approval":
                 confirmed.update((str(r.get("id")), str(r.get("hash")))
                                  for r in entry.payload.get("records") or []
                                  if isinstance(r, Mapping))
-            if problem is None and entry.kind == "approval" and by != "auto-jev":
+            if problem is None and entry.kind == "approval" and by != "auto-judge":
                 approved.update(str(r.get("id")) for r in entry.payload.get("records") or []
                                 if isinstance(r, Mapping))
             out.append((entry, problem))
@@ -260,7 +266,7 @@ def remaining_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
                       escalated: Collection[str] = (), core: Any = None
                       ) -> dict[str, list[tuple[str, str, LogEntry]]]:
     """Per record, the valid approvals ``(hash, by, entry)`` left after revocations, in
-    order (the entry carries the labels: ``self_recorded``, the auto-jev score, a set)."""
+    order (the entry carries the labels: ``self_recorded``, the auto-judge score, a set)."""
     remaining: dict[str, list[tuple[str, str, LogEntry]]] = {}
     for entry, problem in checked_entries(entries, affirmations, escalated, core):
         if problem is not None:
@@ -442,7 +448,7 @@ def confirmation_of(record: Record,
 def judge_auto(payload: Mapping[str, Any]) -> Mapping[str, Any] | None:
     """The ``auto`` payload of a judge approval (SR-251), for its label (an older entry
     carries its score at the top); None for any other approval."""
-    if payload.get("by") not in ("auto-jev", "auto-model"):
+    if payload.get("by") not in ("auto-judge", "auto-model"):
         return None
     auto = payload.get("auto")
     return auto if isinstance(auto, Mapping) else payload

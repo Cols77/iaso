@@ -53,7 +53,7 @@ def _git(root: Path, *args: str) -> str:
 
 @pytest.fixture(autouse=True)
 def no_real_models(monkeypatch) -> None:
-    monkeypatch.setattr(repin, "open_jev_tier", lambda core: None)
+    monkeypatch.setattr(repin, "open_decider_tier", lambda core: None)
     monkeypatch.setattr(repin, "open_diagnoser", lambda core: None)
 
 

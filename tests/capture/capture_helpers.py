@@ -85,10 +85,10 @@ KEY = "ts-test-key-abcdefghij"
 
 
 class JevStub:
-    """A local ``/v1/systemone`` stub (no network). ``noul(state) -> p`` answers each Noul
+    """A local decisions stub (no network). ``noul(state) -> p`` answers each Noul
     question; ``model`` is the resolved version it reports."""
 
-    def __init__(self, noul=None, model: str = "jev-1.13.0") -> None:
+    def __init__(self, noul=None, model: str = "heygen/heygen-decision-1-turbo") -> None:
         import threading
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -139,13 +139,13 @@ class JevStub:
 def use_jev(repo: Path, stub: JevStub, monkeypatch, *, extra: str = "") -> None:
     """Configure ``repo`` for JEV against ``stub``, with the credential in the environment
     and no user store."""
-    from iaso.judgment import jev as jev_mod
+    from iaso.judgment import decider as jev_mod
 
     (repo / ".iaso" / "config.yaml").write_text(
         "judgment:\n  backend: jev\n  hook_timeout_ms: 2000\n"
-        f"  jev: {{base_url: '{stub.url}'}}\n" + extra, encoding="utf-8")
-    monkeypatch.setenv("TYPESAFE_API_KEY", KEY)
-    monkeypatch.setattr(jev_mod, "user_store_path", lambda: repo.parent / "home" / "jev")
+        f"  judge: {{base_url: '{stub.url}', fallback_model: ''}}\n" + extra, encoding="utf-8")
+    monkeypatch.setenv("OPENROUTER_API_KEY", KEY)
+    monkeypatch.setattr(jev_mod, "user_store_path", lambda: repo.parent / "home" / "judge")
 
 
 class CoverageJudge:

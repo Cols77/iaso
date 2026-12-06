@@ -277,14 +277,16 @@ def test_slash_command_routes_plain_language_explain(repo: Path, no_claims) -> N
     _install(repo)
     text = (repo / ".claude" / "commands" / "iaso.md").read_text(encoding="utf-8")
     hint = next(line for line in text.splitlines() if line.startswith("argument-hint:"))
-    assert "explain <anything>" in hint
+    explain_hint = next(part.strip() for part in hint.split('"')[1].split("|")
+                        if part.strip().startswith("explain "))
+    assert explain_hint == "explain <anything>"
     assert "why <ID|path>" not in text
     assert "uv run --no-sync iaso explain <their words>" in text
     advertised = {part.split()[0] for part in hint.split('"')[1].split("|")}
     # sp5 6.1: the six owner verbs, plain words accepted (SR-064 EX-3), plus the JEV judge
     # (setup, status, calibrate: SR-039, R14); SR-122: every typed verb the command answers
     assert advertised == {"status", "intent", "clarify", "explain", "review", "impact",
-                          "jev", "debug",   # SR-328, DEC-254: the owner asks for debug
+                          "judge", "debug",   # SR-328, DEC-254: the owner asks for debug
                           "init", "go", "undo", "conflicts",   # approve: gone (SR-208)
                           "merge-check", "inflight",
                           "study", "loops"}   # SR-355: a study; SR-390, SR-394: the loops

@@ -9,7 +9,7 @@ SR-114's repin:
 1. a plain text comparison first: a message holding the record's quote verbatim (the same
    ``approvals.quote_in_prompt`` check triage uses, over normalized text) is the source, and
    no model is asked;
-2. otherwise JEV ranks the owner's messages for the record (cheap: one choice question per
+2. otherwise judge ranks the owner's messages for the record (cheap: one choice question per
    batch of messages), and the best few go to
 3. Sonnet (``understand.repin_model``), which picks the message and copies the exact span
    from it, and says whether the span supports the record. The span is checked to be in the
@@ -48,9 +48,9 @@ NOT_VERIFIED = "found in a transcript, not verified"
 NOT_FOUND = "your words were not found in any past session transcript"
 TOO_SHORT = "the words found in a transcript are too short to show"
 MIN_SPAN_WORDS = 4        # a model-picked span shorter than this (and not the whole message)
-JEV_BATCH = 20            # messages per JEV choice question
-JEV_MESSAGE_MAX = 1200    # characters of a message shown to JEV
-TOP_K = 3                 # messages JEV ranks best that Sonnet reads
+DECIDER_BATCH = 20            # messages per judge choice question
+DECIDER_MESSAGE_MAX = 1200    # characters of a message shown to judge
+TOP_K = 3                 # messages judge ranks best that Sonnet reads
 MESSAGE_MAX = 8000        # characters of a message shown to Sonnet and Opus
 PICK_KIND, PICK_SCHEMA_ID = "recover", "recover.v1"
 EXAMINE_KIND, EXAMINE_SCHEMA_ID = "recover_examine", "recover_examine.v1"
@@ -314,9 +314,9 @@ def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit - 3] + "..."
 
 
-class JevRanker:
-    """Ranks messages for a record with JEV: one choice question per batch of messages,
-    the probability JEV gives each message is its score. ``RecoveryError`` when JEV
+class DeciderRanker:
+    """Ranks messages for a record with judge: one choice question per batch of messages,
+    the probability judge gives each message is its score. ``RecoveryError`` when judge
     cannot answer (nothing is ranked by rules in its place)."""
 
     QUESTION = ("Which of the owner's messages is the one where the owner said what this "
@@ -330,18 +330,18 @@ class JevRanker:
         from iaso.judgment.model import JudgmentQuestion
 
         scored: list[tuple[float, int]] = []
-        for start in range(0, len(messages), JEV_BATCH):
-            batch = list(enumerate(messages[start:start + JEV_BATCH], start=start))
+        for start in range(0, len(messages), DECIDER_BATCH):
+            batch = list(enumerate(messages[start:start + DECIDER_BATCH], start=start))
             options: dict[str, str | None] = {f"m{i}": None for i, _ in batch}
             options["none"] = None
-            lines = [f"[m{i}] ({m.at[:10]}) {_clip(m.text, JEV_MESSAGE_MAX)}" for i, m in batch]
+            lines = [f"[m{i}] ({m.at[:10]}) {_clip(m.text, DECIDER_MESSAGE_MAX)}" for i, m in batch]
             prompt = (f"Record:\n{json.dumps(record, ensure_ascii=False)}\n\n"
                       "The owner's messages:\n" + "\n\n".join(lines) + "\n")
             question = JudgmentQuestion.choice(self.QUESTION, options)
             try:
                 answer = self.backend._ask([("source", question)], prompt).answers["source"]
-            except Exception as exc:  # noqa: BLE001 - JEV unreachable: nothing is ranked
-                raise RecoveryError(f"no answer from JEV ({exc})") from exc
+            except Exception as exc:  # noqa: BLE001 - judge unreachable: nothing is ranked
+                raise RecoveryError(f"no answer from judge ({exc})") from exc
             probabilities = dict(getattr(answer, "probabilities", None) or {})
             for i, _ in batch:
                 p = probabilities.get(f"m{i}")
@@ -426,26 +426,26 @@ class Cascade:
     """The three models, opened on first need from the configuration unless given."""
 
     core: Any
-    jev: Any = None
+    decider: Any = None
     picker: Any = None
     examiner: Any = None
     _opened: dict[str, Any] = field(default_factory=dict)
 
-    def ranker(self) -> JevRanker:
-        if self.jev is None:
-            from iaso.judgment.jev import JevBackend, open_jev
+    def ranker(self) -> DeciderRanker:
+        if self.decider is None:
+            from iaso.judgment.decider import DeciderBackend, open_decider
             from iaso.judgment.tiers import Thresholds
 
             config = self.core.config
             try:
-                backend = open_jev(self.core, config, hook=False,
-                                   thresholds=Thresholds.from_config(config.judgment.jev))
+                backend = open_decider(self.core, config, hook=False,
+                                   thresholds=Thresholds.from_config(config.judgment.judge))
             except Exception as exc:  # noqa: BLE001 - no key, not configured: say so
-                raise RecoveryError(f"JEV cannot be reached ({exc})") from exc
-            if not isinstance(backend, JevBackend):
-                raise RecoveryError("JEV is not the configured judgment backend")
-            self.jev = backend
-        return JevRanker(self.jev)
+                raise RecoveryError(f"The judge cannot be reached ({exc})") from exc
+            if not isinstance(backend, DeciderBackend):
+                raise RecoveryError("The judge is not the configured judgment backend")
+            self.decider = backend
+        return DeciderRanker(self.decider)
 
     def sonnet(self) -> Any:
         if self.picker is None:

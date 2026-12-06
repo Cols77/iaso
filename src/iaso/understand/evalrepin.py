@@ -1,4 +1,4 @@
-"""``iaso understand eval --repin --compare sonnet,haiku,sonnet-x3,jev [--set PATH]``: the
+"""``iaso understand eval --repin --compare sonnet,haiku,sonnet-x3,judge [--set PATH]``: the
 repin meaning judges side by side on the agreed labelled set ``evalset/repin_labelled.json``.
 
 Each item is one stale link (``SR-064#10``) and whether its change leaves everything the
@@ -10,8 +10,9 @@ skipped and named, never guessed.
 
 Judges: ``sonnet`` and ``haiku`` (the production ``ModelMeaningJudge`` through the configured
 dispatcher; the verdict alone counts), ``sonnet-x3`` (Sonnet asked three times; the score is
-the share of ``unchanged`` answers and it says unchanged only on 3/3) and ``jev`` (one
-requirement-aware yes/no through JEV; the score is the probability of yes). Scored per judge:
+the share of ``unchanged`` answers and it says unchanged only on 3/3) and ``judge`` (one
+requirement-aware yes/no through the decision judge; the score is the probability of yes). Scored
+per judge:
 accuracy, the FALSE REPIN rate (said unchanged when the label is changed: the error that
 repins a link whose requirement is no longer met), recall of unchanged, and for a scored judge
 the lowest threshold at which nothing changed is repinned, with the recall it keeps. A judge
@@ -32,10 +33,10 @@ from iaso.understand.evalcompare import CompareError, Verdict
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_SET = HERE / "evalset" / "repin_labelled.json"
-JUDGES = ("sonnet", "haiku", "sonnet-x3", "jev")
+JUDGES = ("sonnet", "haiku", "sonnet-x3", "judge")
 LABELS = ("unchanged", "changed")
 REPEATS = 3
-JEV_QUESTION = repin.JEV_QUESTION   # the question production's JEV tier asks (SR-114)
+DECIDER_QUESTION = repin.DECIDER_QUESTION   # the question production's judge tier asks (SR-114)
 
 
 @dataclass(frozen=True)
@@ -148,10 +149,10 @@ class MeaningJudge:
         return Verdict("unchanged" if yes == self.times else "changed", yes / self.times)
 
 
-class JevRepinJudge:
-    """One requirement-aware yes/no through JEV, the requirement and the diff in the prefix."""
+class DeciderRepinJudge:
+    """One requirement-aware yes/no through judge, the requirement and the diff in the prefix."""
 
-    name = "jev"
+    name = "judge"
     scored = True
 
     def __init__(self, backend: Any) -> None:
@@ -163,14 +164,14 @@ class JevRepinJudge:
 
     @staticmethod
     def prompt(case: Case) -> str:
-        return repin.jev_prompt(requirement=case.requirement, link_id=case.link_id,
+        return repin.decider_prompt(requirement=case.requirement, link_id=case.link_id,
                                 link_kind=case.link_kind, path=case.path, change=case.diff)
 
     def judge(self, case: Case) -> Verdict:
         from iaso.judgment import JudgmentUnavailable
 
         try:
-            p = repin.jev_probability(self.backend, self.prompt(case))
+            p = repin.decider_probability(self.backend, self.prompt(case))
         except JudgmentUnavailable as exc:
             raise CompareError(self.name, f"unreachable ({exc})") from exc
         return Verdict("unchanged" if p >= 0.5 else "changed", p)
@@ -198,19 +199,19 @@ def open_judges(core: Any, names: Sequence[str]) -> list[Any]:
             judges.append(_model_judge(core, name, name, 1))
         elif name == "sonnet-x3":
             judges.append(_model_judge(core, name, "sonnet", REPEATS))
-        elif name == "jev":
+        elif name == "judge":
             from iaso.judgment import JudgmentUnavailable
-            from iaso.judgment.jev import JevBackend, open_jev
+            from iaso.judgment.decider import DeciderBackend, open_decider
             from iaso.judgment.tiers import Thresholds
 
-            thresholds = Thresholds.from_config(core.config.judgment.jev)
+            thresholds = Thresholds.from_config(core.config.judgment.judge)
             try:
-                backend = open_jev(core, core.config, hook=False, thresholds=thresholds)
+                backend = open_decider(core, core.config, hook=False, thresholds=thresholds)
             except JudgmentUnavailable as exc:
                 raise CompareError(name, str(exc)) from exc
-            if not isinstance(backend, JevBackend):
+            if not isinstance(backend, DeciderBackend):
                 raise CompareError(name, "no decisions key")
-            judges.append(JevRepinJudge(backend))
+            judges.append(DeciderRepinJudge(backend))
         else:
             raise CompareError(name, f"unknown judge (use {', '.join(JUDGES)})")
     return judges

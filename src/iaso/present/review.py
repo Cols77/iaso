@@ -89,13 +89,13 @@ def _glance(core: Any, scope: set[str] | None) -> list[str]:
     index = core.index()
     for entry in entries[start:]:
         by = entry.payload.get("by")
-        if entry.kind != "approval" or by not in ("agent-relayed", "auto-jev", "auto-model"):
+        if entry.kind != "approval" or by not in ("agent-relayed", "auto-judge", "auto-model"):
             continue
         for item in entry.payload.get("records") or []:
             record_id = str(item.get("id"))
             if not _in_scope(record_id, scope) or record_id not in index:
                 continue
-            if by in ("auto-jev", "auto-model"):     # SR-251
+            if by in ("auto-judge", "auto-model"):     # SR-251
                 how = str(judge_label(SimpleNamespace(approved_by=by,
                                                       auto=judge_auto(entry.payload))))
             else:

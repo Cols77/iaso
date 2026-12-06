@@ -12,7 +12,7 @@ from typing import Any
 
 from iaso.paths import state_dir
 
-BY = {"owner": "you", "agent-relayed": "you (relayed)", "auto-jev": "JEV", "import": "import",
+BY = {"owner": "you", "agent-relayed": "you (relayed)", "auto-judge": "judge", "import": "import",
       "owner-words": "you", "auto-model": "the judge model"}
 INTENT_FILE = "intent.json"
 
@@ -105,15 +105,15 @@ def _label(core: Any, record_id: str) -> str:
 
 
 def judge_label(status: Any) -> str | None:
-    """SR-251: a judge approval with its judge, model and score, "judge-approved (auto-jev,
-    jev-1.13, 0.96)" or "judge-approved (auto-model, haiku, 0.8)"; None for any other."""
+    """SR-251: a judge approval with its judge, model and score, "judge-approved (auto-judge,
+    decider-1.13, 0.96)" or "judge-approved (auto-model, haiku, 0.8)"; None for any other."""
     by = str(getattr(status, "approved_by", "") or "")
-    if by not in ("auto-jev", "auto-model"):
+    if by not in ("auto-judge", "auto-model"):
         return None
     auto = getattr(status, "auto", None) or {}
-    jev = by == "auto-jev"
-    model = auto.get("model_version" if jev else "model")
-    score = auto.get("score" if jev else "confidence")
+    decider = by == "auto-judge"
+    model = auto.get("model_version" if decider else "model")
+    score = auto.get("score" if decider else "confidence")
     parts = [by] + ([str(model)] if model else []) + (
         [f"{round(float(score), 2):g}"] if isinstance(score, (int, float)) else [])
     return f"judge-approved ({', '.join(parts)})"

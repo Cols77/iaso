@@ -76,7 +76,7 @@ def runnable(text: str) -> str:
         return text
     import re
 
-    return re.sub(r"(?<![\w/.\"-])iaso (?=(?:merge-check|tests|jev|fidelity|show|spec|context)"
+    return re.sub(r"(?<![\w/.\"-])iaso (?=(?:merge-check|tests|judge|fidelity|show|spec|context)"
                   r"(?:[ )]|$))", lambda _m: name + " ", text)
 
 

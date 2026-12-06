@@ -3,10 +3,10 @@
 Extracted and simplified from pi-agent-factory's ``substrate/judgment/model.py``. A record
 carries a request fingerprint (state hash, question-set hash, resolved version) and a digest
 over every other field, so mutating any field fails ``verify_record``. iaso does not write
-record files: a JEV judgment becomes a ``judgment`` event in ``events.jsonl`` carrying the
+record files: a judge judgment becomes a ``judgment`` event in ``events.jsonl`` carrying the
 fingerprint.
 
-Vendor facts pinned by pi-agent-factory T-075 (``2026-09-28-jev-vendor-verification.md``): a
+Vendor facts pinned by pi-agent-factory T-075 (``2026-09-28-decider-vendor-verification.md``): a
 noul answer carries one probability and no confidence, so the adapter derives both and marks
 them ``derived`` (V5); a choice takes at most 255 options and a score 2 to 10 ordered levels
 (V6, V7).
@@ -26,7 +26,7 @@ QuestionKind = Literal["choice", "score", "noul"]
 Outcome = Literal["ok", "unavailable", "invalid"]
 ConfidenceSource = Literal["vendor", "derived"]
 
-DEFAULT_MODEL_ALIAS = "jev-latest"
+DEFAULT_MODEL_ALIAS = "heygen/heygen-decision-1-turbo"
 MAX_CHOICE_OPTIONS = 255
 MIN_SCORE_LEVELS = 2
 MAX_SCORE_LEVELS = 10

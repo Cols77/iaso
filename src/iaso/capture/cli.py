@@ -1,5 +1,5 @@
 """Commands of sub-project 2 (sp2 5 to 9): ``capture``, ``new``, ``intent``, ``example``,
-``decide``, ``escalate``, ``spec``, ``config``, ``jev`` and ``clarify``.
+``decide``, ``escalate``, ``spec``, ``config``, ``judge`` and ``clarify``.
 
 Owner-only writes (``config auto-approve``, the owner's ``escalate decline``) go through
 ``approvals.require_owner`` only: refused under the session marker and outside an interactive
@@ -354,41 +354,41 @@ def cmd_clarify(command: str, argv: list[str]) -> int:
     return _guarded(act)
 
 
-# --------------------------------------------------------------------------- jev, config
+# --------------------------------------------------------------------------- decider, config
 
 
-def cmd_jev(command: str, argv: list[str]) -> int:
-    from iaso.capture import jevcmd
+def cmd_decider(command: str, argv: list[str]) -> int:
+    from iaso.capture import judgecmd
     from iaso.capture.calibrate import CalibrationUnavailable, calibrate, result_lines
 
-    parser = _parser(command, "The optional JEV backend: status (never the secret), setup "
+    parser = _parser(command, "The judge backend: status (never the secret), setup "
                      "(records only the credential variable's NAME), calibrate (measures it "
                      "on your own decisions before any auto-approval).")
     parser.add_argument("action", choices=["status", "setup", "calibrate"])
     parser.add_argument("--probe", action="store_true", help="status: one call, 2 s limit")
-    parser.add_argument("--provider", default=None, choices=["typesafe", "openrouter"],
-                        help="setup: the provider preset (endpoint, model, variable name)")
+    parser.add_argument("--fallback", action="store_true",
+                        help="calibrate: measure the configured fallback model directly")
     parser.add_argument("--env-var", default=None,
-                        help="setup: the variable that holds the credential (default: the "
-                        "provider's, TYPESAFE_API_KEY or OPENROUTER_API_KEY)")
+                        help="setup: the variable that holds the credential (default: "
+                        "OPENROUTER_API_KEY)")
     parser.add_argument("--env-file", default=None,
                         help="setup: an env file OUTSIDE the repository the key is read from "
-                        "in place (recorded in ~/.config/iaso/jev.json, never copied)")
+                        "in place (recorded in ~/.config/iaso/judge.json, never copied)")
     parser.add_argument("--base-url", default=None)
     args = parser.parse_args(argv)
     core = _core(args)
 
     def act() -> int:
         if args.action == "status":
-            data = jevcmd.jev_status(core, probe=args.probe)
-            emit(data if args.as_json else jevcmd.status_lines(data), args.as_json)
+            data = judgecmd.decider_status(core, probe=args.probe)
+            emit(data if args.as_json else judgecmd.status_lines(data), args.as_json)
             return 0
         if args.action == "setup":
-            emit(jevcmd.jev_setup(core, env_var=args.env_var, base_url=args.base_url,
-                                  provider=args.provider, env_file=args.env_file), False)
+            emit(judgecmd.decider_setup(core, env_var=args.env_var, base_url=args.base_url,
+                                  env_file=args.env_file), False)
             return 0
         try:
-            entry, results = calibrate(core)
+            entry, results = calibrate(core, fallback=args.fallback)
         except CalibrationUnavailable as exc:
             emit({"calibrated": False, "reason": str(exc)} if args.as_json
                  else f"calibration: {exc}", args.as_json)
@@ -404,13 +404,13 @@ def cmd_jev(command: str, argv: list[str]) -> int:
 
 
 def cmd_config(command: str, argv: list[str]) -> int:
-    from iaso.capture import jevcmd
+    from iaso.capture import judgecmd
 
     parser = _parser(command, "Owner settings: auto-approve on|off and show run in your own "
                      "terminal only (logged in the event log); card is retired.")
     parser.add_argument("setting", choices=["auto-approve", "evaluator", "show", "card"])
     parser.add_argument("value", nargs="?", default=None)
-    parser.add_argument("--backend", default="jev")
+    parser.add_argument("--backend", default="judge")
     parser.add_argument("--min-probability", type=float, default=0.9)
     parser.add_argument("--min-confidence", default="high", choices=["low", "medium", "high"])
     args = parser.parse_args(argv)
@@ -418,7 +418,7 @@ def cmd_config(command: str, argv: list[str]) -> int:
 
     def act() -> int:
         if args.setting == "show":
-            emit(jevcmd.config_show(core), False)
+            emit(judgecmd.config_show(core), False)
             return 0
         if args.setting == "card":
             from iaso.config import CARD_RETIRED
@@ -436,10 +436,10 @@ def cmd_config(command: str, argv: list[str]) -> int:
         if args.value not in ("on", "off"):
             parser.error("auto-approve takes on or off")
         try:
-            jevcmd.auto_approve(core, args.value == "on", backend=args.backend,
+            judgecmd.auto_approve(core, args.value == "on", backend=args.backend,
                                 min_probability=args.min_probability,
                                 min_confidence=args.min_confidence)
-        except jevcmd.ConfigRefused as exc:
+        except judgecmd.ConfigRefused as exc:
             print(f"iaso: auto-approve stays off: {exc}", file=sys.stderr)
             return EXIT_FINDINGS
         print(f"iaso: auto-approve {args.value} (by: owner; logged)")
@@ -449,7 +449,7 @@ def cmd_config(command: str, argv: list[str]) -> int:
 
 
 HANDLERS: dict[str, Callable[[str, list[str]], int]] = {
-    "jev": cmd_jev,
+    "judge": cmd_decider,
     "config": cmd_config,
     "clarify": cmd_clarify,
     "escalate": cmd_escalate,

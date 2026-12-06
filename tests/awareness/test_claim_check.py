@@ -126,11 +126,11 @@ def test_iaso_new_then_stop_hook(tmp_path: Path, hook_input: Any,
     from iaso.contracts import Judgment
 
     class Contradicts:
-        name = "jev"
+        name = "judge"
 
         def contradiction(self, prompt: str, record: Any) -> Any:
             return Judgment(action="contradiction", subject=record.id, verdict="contradicts",
-                            confidence=0.9, tier="accept", backend="jev:test",
+                            confidence=0.9, tier="accept", backend="judge:test",
                             fingerprint="f")
 
     monkeypatch.setattr(judgment, "get_backend", lambda core, hook: Contradicts())

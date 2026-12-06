@@ -210,7 +210,7 @@ def validate(core: Core) -> list[Finding]:
             if named and not any(i in index for i in named):
                 continue        # DEC-145: every record it names left the tree; history only
             ids = ", ".join(named)
-            if entry.kind == "approval" and entry.payload.get("by") in ("auto-jev",
+            if entry.kind == "approval" and entry.payload.get("by") in ("auto-judge",
                                                                       "auto-model"):
                 add("warning", "inert-approval", ids or entry.digest[:19],  # SR-251
                     f"{problem} (entry {entry.digest[:19]}); it approves nothing")

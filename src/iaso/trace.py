@@ -163,7 +163,7 @@ def untraced_paths(core: Any, paths: Iterable[str], *, configs: Sequence[Any] | 
 
 
 # The ownership proposals the untraced instruction carries are bounded: at most the shown
-# paths, and no new judgment once this much time has gone (a JEV call is 70-500 ms).
+# paths, and no new judgment once this much time has gone (a judge call is 70-500 ms).
 PROPOSAL_BUDGET_S = 0.6
 
 

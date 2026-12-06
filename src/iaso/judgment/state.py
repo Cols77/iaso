@@ -38,7 +38,9 @@ class ContextLimits:
     state_and_longest_question_tokens: int
 
 
-VERSION_LIMITS: Mapping[str, ContextLimits] = {"jev-1.13.0": ContextLimits(64000, 32000)}
+VERSION_LIMITS: Mapping[str, ContextLimits] = {
+    "heygen/heygen-decision-1-turbo": ContextLimits(64000, 32000),
+    "perplexity/pplx-decider-v1.3:free": ContextLimits(64000, 32000)}
 
 
 @dataclass(frozen=True)

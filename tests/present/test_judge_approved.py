@@ -82,7 +82,7 @@ def test_ex1_the_brief_labels_a_judge_approved_intent(world: Path) -> None:  # n
 @pytest.mark.sr("SR-251")
 def test_ex2_an_auto_jev_entry_under_the_floor_is_inert_and_validate_warns(
         world: Path) -> None:  # noqa: F811
-    """SR-251 EX-2: a worker wrote a by: auto-jev approval at 0.6, under the cascade's 0.9
+    """SR-251 EX-2: a worker wrote a by: auto-judge approval at 0.6, under the cascade's 0.9
     floor: it is refused, SR-001 counts as proposed and iaso validate reports the inert entry
     as a warning, not an error."""
     from iaso.validate import validate
@@ -94,9 +94,9 @@ def test_ex2_an_auto_jev_entry_under_the_floor_is_inert_and_validate_warns(
     calibration = next(e for e in core.events() if e.kind == "calibration")
     with as_worker(world, SESSION):
         core.log_append("events", "approval", {
-            "records": approval_items(core, ["SR-001"]), "by": "auto-jev",
+            "records": approval_items(core, ["SR-001"]), "by": "auto-judge",
             "prompt_digest": digest, "answers": [digest], "session": SESSION, "job": "j",
-            "auto": {"score": 0.6, "confidence_label": "high", "judge": "jev",
+            "auto": {"score": 0.6, "confidence_label": "high", "judge": "judge",
                      "model_version": "jev-1", "calibration": calibration.digest,
                      "claim_kind": "example-restatement", "threshold": 0.43}})
     assert open_core(world).status(["SR-001"])["SR-001"].confirmation == "proposed"

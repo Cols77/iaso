@@ -88,7 +88,7 @@ def test_ex3_below_the_calibrated_threshold_the_judge_models_questions_are_writt
     model = FakeDispatcher({"judge": answer(("SR-001", "beyond"),
                                             questions=[asking("SR-001")])})
     job = build_job(core, ["SR-001"])
-    done = verdict.cascade(core, job, system="judge", schema={}, jev=StubJev(0.92),
+    done = verdict.cascade(core, job, system="judge", schema={}, decider=StubJev(0.92),
                            dispatcher=model)
     applied = judge.apply(core, job, done.answer)
     assert not [e for e in applied.entries if e["kind"] == "approval"]
@@ -136,7 +136,7 @@ def test_ex7_linked_tested_and_consistent_is_not_approved_and_says_nothing_settl
 # ---- SR-252, SR-209 ---------------------------------------------------------------------
 
 
-@pytest.mark.sr("SR-252")
+@pytest.mark.sr("SR-461")
 def test_ex6_supported_records_without_calibration_raise_no_trial_or_read_back_card(
         world: Path, write_record) -> None:  # noqa: F811
     """SR-252 EX-6: no passing calibration, three supported records: no trial or read-back card
@@ -254,7 +254,7 @@ def test_ex8_records_too_large_for_the_judge_model_wait_and_the_size_is_named(
     model = FakeDispatcher({"judge": answer(("INT-001", "supported"))})
     with pytest.raises(verdict.Waiting) as waited:
         verdict.cascade(core, build_job(core, ["INT-001"]), system="judge", schema={},
-                        jev=None, dispatcher=model)
+                        decider=None, dispatcher=model)
     assert model.jobs == []
     assert re.search(r"too large for the judge model \(\d{5,} characters\)", waited.value.line)
     assert "INT-001" in waited.value.cause
@@ -416,7 +416,7 @@ def test_ex3_a_question_with_one_option_is_asked_again_once(
     bad = asking("SR-001", options=[{"label": "Only", "consequence": "Nothing else."}])
     model = FakeDispatcher({"judge": answer(("SR-001", "beyond"), questions=[bad])})
     job = build_job(core, ["SR-001"])
-    done = verdict.cascade(core, job, system="judge", schema={}, jev=StubJev(0.1),
+    done = verdict.cascade(core, job, system="judge", schema={}, decider=StubJev(0.1),
                            dispatcher=model)
     assert len(model.ran("judge")) == 2                 # asked again once, no more
     applied = judge.apply(core, job, done.answer)
@@ -426,8 +426,28 @@ def test_ex3_a_question_with_one_option_is_asked_again_once(
     assert case["kind"] == "judge-question" and "SR-001" in case["target"]
     good = FakeDispatcher({"judge": answer(("SR-001", "beyond"),
                                            questions=[asking("SR-001")])})
-    verdict.cascade(core, job, system="judge", schema={}, jev=StubJev(0.1), dispatcher=good)
+    verdict.cascade(core, job, system="judge", schema={}, decider=StubJev(0.1), dispatcher=good)
     assert len(good.ran("judge")) == 1                   # a usable question is not retried
+
+
+@pytest.mark.sr("SR-299")
+def test_ex3_retry_keeps_unrelated_verdicts(world: Path) -> None:  # noqa: F811
+    core = configure(world)
+    bad = asking("SR-001", options=[{"label": "Only", "consequence": "Nothing else."}])
+    replies = iter([
+        answer(("INT-001", "supported"), ("SR-001", "beyond"), questions=[bad]),
+        answer(("SR-001", "beyond"), questions=[bad]),
+    ])
+    model = FakeDispatcher({"judge": lambda _: next(replies)})
+    job = build_job(core, ["INT-001", "SR-001"])
+
+    done = verdict.cascade(core, job, system="judge", schema={}, decider=StubJev(0.1),
+                           dispatcher=model)
+    applied = judge.apply(core, job, done.answer)
+
+    assert any(e["kind"] == "verdict" and e["payload"]["id"] == "INT-001"
+               for e in applied.entries)
+    assert notes(world) and summary.open_cases(world)[0]
 
 
 @pytest.mark.sr("SR-298")
@@ -441,11 +461,29 @@ def test_ex2_a_job_over_the_limit_is_split_not_failed(world: Path) -> None:  # n
     big = dataclasses.replace(job, inputs={**job.inputs, "records": entries})
     model = FakeDispatcher({"judge": lambda j: answer(*[(r["id"], "supported")
                                                         for r in j.inputs["records"]])})
-    done = verdict.cascade(core, big, system="judge", schema={}, jev=StubJev(0.1),
+    done = verdict.cascade(core, big, system="judge", schema={}, decider=StubJev(0.1),
                            dispatcher=model)
     assert len(model.ran("judge")) >= 2 and not done.left
     assert all(len(c["user"]) <= verdict.INPUT_MAX for c in model.calls)
     assert {v["id"] for v in done.answer["verdicts"]} == {e["id"] for e in entries}
+
+
+@pytest.mark.sr("SR-298")
+def test_ex5_a_record_too_big_alone_loses_whole_examples_not_its_statement(
+        world: Path) -> None:  # noqa: F811
+    """SR-298 EX-5: one record over the limit is sent with its statement and its first
+    examples whole, saying how many examples were left out."""
+    core = configure(world)
+    job = build_job(core, ["SR-001"])
+    examples = [f"EX-{n}: " + "x" * 20_000 for n in range(1, 6)]
+    entry = {**job.inputs["records"][0], "text": "\n".join(["The statement.", *examples])}
+    model = FakeDispatcher({"judge": lambda j: answer(("SR-001", "supported"))})
+    done = verdict.cascade(core, dataclasses.replace(job, inputs={"records": [entry]}),
+                           system="judge", schema={}, decider=StubJev(0.1), dispatcher=model)
+    (call,) = model.calls
+    assert not done.left and len(call["user"]) <= verdict.INPUT_MAX
+    assert "The statement." in call["user"] and examples[0] in call["user"]
+    assert examples[-1] not in call["user"] and "examples left out" in call["user"]
 
 
 # ---- SR-309 ---------------------------------------------------------------------------------

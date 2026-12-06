@@ -26,6 +26,8 @@ plugin/.claude-plugin/types/
 .iaso/log/intent-done/
 .iaso/log/intent-gate/
 .iaso/log/jev-setup/
+.iaso/log/judge-setup/
+.iaso/judge.json
 .iaso/log/job-note/
 .iaso/log/merge-evidence/
 .iaso/log/owner-words/

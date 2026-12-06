@@ -336,6 +336,8 @@ export async function readPresent(io: Io, link: IasoLink): Promise<IasoPresent |
     turn_id: String(data.turn_id ?? ''),
     written_at: String(data.written_at ?? ''),
     confirmations: Array.isArray(data.confirmations) ? data.confirmations.map(String) : [],
+    judge_model: String(data.judge_model ?? ''),
+    judge_notice: String(data.judge_notice ?? ''),
   }
 }
 
@@ -530,7 +532,7 @@ export async function readStatus(io: Io, link: IasoLink): Promise<IasoStatus> {
     writing: files.filter(s => s.status === 'accepted' || s.progress).map(({ title, progress }) => ({ title, ...(progress ?? {}) })).at(-1),
     // SR-360 EX-2: out of date, the owner not asked yet
     outdated: files.filter(s => s.changed && !s.refresh).map(({ title, slug, changed }) => ({ title, slug, changed })),
-    judged: Number(status?.judge_approved ?? Number(by['auto-jev'] ?? 0) + Number(by['auto-model'] ?? 0)),
+    judged: Number(status?.judge_approved ?? Number(by['auto-judge'] ?? 0) + Number(by['auto-model'] ?? 0)),
     red,
     buildLines,
     judgeLines,

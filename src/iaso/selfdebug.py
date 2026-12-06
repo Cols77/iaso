@@ -712,10 +712,15 @@ def report_elsewhere(core: Any, case: dict[str, Any]) -> Outcome:
                        "the defect is reported, nothing was changed") or ""
     gh = shutil.which("gh")
     if cfg.report_issues and gh and not case.get("issue"):
+        # The local detail and log can contain project source, paths and owner text.
+        case_file = debug._case_path(root, case["id"]).name
+        public_report = (f"IASO defect ({case['kind']}).\n"
+                         f"Local case reference: {case_file}\n"
+                         "Repro: iaso debug\n")
         done = subprocess.run(
             [gh, "issue", "create", "-R", cfg.issues_repo or ISSUES_REPO, "--title",
-             f"iaso defect: {case['kind']}: {str(case.get('detail', ''))[:80]}",
-             "--body-file", "-"], input=text, capture_output=True, text=True,
+             f"iaso defect: {case['kind']}", "--body-file", "-"],
+            input=public_report, capture_output=True, text=True,
             encoding="utf-8")
         if done.returncode == 0 and done.stdout.strip():
             debug._update(root, [case["id"]], issue=done.stdout.strip().splitlines()[-1])
