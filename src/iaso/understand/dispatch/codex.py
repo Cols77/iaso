@@ -17,7 +17,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from iaso import timebox
+from iaso import timebox, usage
 from iaso.contracts import DispatchError, Job, timed_out
 from iaso.understand import schema as schema_check
 from iaso.understand.dispatch.claude_code import cli_schema
@@ -63,6 +63,7 @@ def unnull(value: Any, schema: Mapping[str, Any]) -> Any:
 
 class CodexDispatcher:
     name = "codex"
+    root: Any = None
 
     def __init__(self, *, model: str = "", timeout_s: float = 120,
                  env: Mapping[str, str] | None = None) -> None:
@@ -89,28 +90,31 @@ class CodexDispatcher:
         if binary is None:
             raise DispatchError("start", self.available() or "codex is not available")
         on_step("asking the model")
-        workdir = Path(tempfile.mkdtemp(prefix="iaso-job-"))
-        try:
-            (workdir / "schema.json").write_text(
-                json.dumps(strict(cli_schema(schema)), ensure_ascii=False), encoding="utf-8")
-            env = {k: v for k, v in self._env.items() if k != "IASO_WORKER"}
-            env["IASO_JOB"] = job.id    # iaso's own hooks exit at once on it
-            timeout = timebox.cap(self.timeout_s)    # never past the job's own limit
+        # codex says no token use in its answer file: recorded with unknown use
+        with usage.call(self.root, self.name, job.kind, self.model):
+            workdir = Path(tempfile.mkdtemp(prefix="iaso-job-"))
             try:
-                done = subprocess.run(self.command(binary, workdir), input=f"{system}\n\n{user}",
-                                      capture_output=True, text=True, encoding="utf-8",
-                                      cwd=workdir, env=env, timeout=timeout)
-            except subprocess.TimeoutExpired as exc:
-                raise timed_out(timeout, f"{exc.stdout or ''}\n{exc.stderr or ''}") from exc
-            except OSError as exc:
-                raise DispatchError("start", f"codex could not be started: {exc}") from exc
-            try:
-                text = (workdir / "answer.json").read_text(encoding="utf-8")
-            except OSError:
-                text = ""
-        finally:
-            shutil.rmtree(workdir, ignore_errors=True)
-        return self.answer_of(text, done.returncode, done.stderr, schema)
+                (workdir / "schema.json").write_text(
+                    json.dumps(strict(cli_schema(schema)), ensure_ascii=False), encoding="utf-8")
+                env = {k: v for k, v in self._env.items() if k != "IASO_WORKER"}
+                env["IASO_JOB"] = job.id    # iaso's own hooks exit at once on it
+                timeout = timebox.cap(self.timeout_s)    # never past the job's own limit
+                try:
+                    done = subprocess.run(self.command(binary, workdir),
+                                          input=f"{system}\n\n{user}",
+                                          capture_output=True, text=True, encoding="utf-8",
+                                          cwd=workdir, env=env, timeout=timeout)
+                except subprocess.TimeoutExpired as exc:
+                    raise timed_out(timeout, f"{exc.stdout or ''}\n{exc.stderr or ''}") from exc
+                except OSError as exc:
+                    raise DispatchError("start", f"codex could not be started: {exc}") from exc
+                try:
+                    text = (workdir / "answer.json").read_text(encoding="utf-8")
+                except OSError:
+                    text = ""
+            finally:
+                shutil.rmtree(workdir, ignore_errors=True)
+            return self.answer_of(text, done.returncode, done.stderr, schema)
 
     @staticmethod
     def answer_of(text: str, code: int, stderr: str, schema: Mapping[str, Any]

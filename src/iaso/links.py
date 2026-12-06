@@ -678,13 +678,13 @@ def default_runner(core: Core,
             return False, "needed a retry to pass: " + ", ".join(report.flaky)
         if report.ok:
             return True, "passed"
-        if report.failed:
-            return False, "failed: " + ", ".join(report.failed)
         why = (["stopped at the time limit"] if report.timed_out else []) \
             + ([f"aborted: {report.aborted}"] if report.aborted else []) \
             + ([f"discarded: {report.discarded}"] if report.discarded else []) \
             + (["collection errors: " + ", ".join(report.collection_errors)]
                if report.collection_errors else [])
+        if report.failed:   # self-fix reads the ids, then why more tests may not have run
+            why.insert(0, "failed: " + ", ".join(report.failed))
         return False, "; ".join(why) or "the run did not finish"
 
     return run

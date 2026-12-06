@@ -20,11 +20,12 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from iaso import __version__
+from iaso import __version__, usage
 from iaso.contracts import FidelityPacket, Judgment, LinkState, Record
 from iaso.judgment.model import (
     DEFAULT_MODEL_ALIAS,
@@ -318,7 +319,11 @@ class JevBackend:
                                limits=context_limits(self.validated_against))
         request = JudgmentRequest(state=state.text, questions=tuple(questions),
                                   model=self.model, truncation=state.truncation)
+        started = time.monotonic()
         record = self.client.judge(request)
+        usage.record(self.root, host="jev", kind="jev", model=self.model,
+                     seconds=time.monotonic() - started, raw={"usage": record.usage},
+                     result=record.outcome)
         if record.outcome != "ok":
             # no retries: the rest of this process raises the same error
             self._down = str(self.client.last_error or record.outcome)

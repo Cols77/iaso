@@ -715,7 +715,8 @@ def host_unavailable(text: object) -> bool:
 # INFRA adds the failures no host fixes; report-63c3de43: such an error is no round, no failure,
 # no work copy.
 INFRA = re.compile(f"{OUT_OF_QUOTA.pattern}|{NOT_INSTALLED.pattern}|No response from API|"
-                   r"No space left on device|Errno 28", re.I)
+                   r"No space left on device|Errno 28|"
+                   r"Can't reach the API server", re.I)
 
 
 def is_infra(text: str) -> bool:

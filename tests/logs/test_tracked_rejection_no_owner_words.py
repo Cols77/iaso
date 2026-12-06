@@ -20,6 +20,8 @@ def test_no_tracked_rejection_entry_holds_the_owners_premise() -> None:
                              capture_output=True, text=True).stdout.split()
     holding = []
     for rel in tracked:
+        if not (ROOT / rel).exists():     # left out by a debug work copy's sparse checkout
+            continue
         for number, line in enumerate((ROOT / rel).read_bytes().splitlines(), 1):
             if not line.strip():
                 continue

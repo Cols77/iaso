@@ -619,7 +619,8 @@ def run(command: str, argv: list[str]) -> int:
         description="Run the debug cases once (stale links through tests and the meaning "
                     "cascade) and say what each did and what it still needs. Never confirms.",
         epilog="also: iaso debug fix [<case id>...] runs the self-debug workflow on open "
-               "cases; iaso debug prune removes the idle work copies; iaso debug done <case id>... "
+               "cases; iaso debug usage totals the tokens of the model calls; iaso debug prune "
+               "removes the idle work copies; iaso debug done <case id>... "
                "closes cases settled by hand; iaso debug "
                "report <words> opens a case from a description")
     add_common(parser)
@@ -638,6 +639,11 @@ def run(command: str, argv: list[str]) -> int:
         return _done(core.root, args.selector[1:])
     if args.selector[:1] == ["prune"]:
         return _prune(core.root, args.slim)
+    if args.selector[:1] == ["usage"]:
+        from iaso import usage
+
+        print("\n".join(usage.totals(core.root)) or "iaso: debug: no model call recorded yet")
+        return 0
     if args.selector[:1] == ["fix"]:
         return _fix(core, args.selector[1:], args.proof_evaluator)
     if args.selector[:1] == ["report"]:
