@@ -107,7 +107,7 @@ def switch_now(core: Any, parsed: Typed, digest: str, session: str = "") -> Type
     """Switch automatic confirmation as the owner's typed ``/iaso auto-approve on|off`` says
     (SR-115, DEC-016): the command must be a prompt the prompt hook logged, word for word;
     the owner's ``config`` event is written as the terminal writes it, ``via: typed``."""
-    from iaso.capture.jevcmd import auto_approve_typed
+    from iaso.capture.judgecmd import auto_approve_typed
     from iaso.understand.read import logged_prompt
 
     if parsed.command == "evaluator" and parsed.state in ("always", "ask"):
@@ -169,7 +169,7 @@ def take_back(core: Any, record_id: str, digest: str = "", logged: Mapping[str, 
     index = core.index()
     state = core.status([record_id]).get(record_id) if record_id in index else None
     if state is None or state.confirmation != "confirmed" or state.approved_by not in (
-            "auto-jev", "owner-words", "auto-model"):
+            "auto-judge", "owner-words", "auto-model"):
         return TypedResult(lines=(f"iaso: {record_id} was not confirmed by iaso reading your "
                                   "words; nothing changed.",))
     cited: dict[str, Any] = {}

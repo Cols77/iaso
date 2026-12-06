@@ -432,7 +432,7 @@ def records_for_paths(core: Core, paths: Iterable[str]) -> dict[str, tuple[str, 
 # --------------------------------------------------------------------------- repin after tests
 # SR-111 EX-4: a stale link whose tests pass and whose end a model judges unchanged in meaning
 # is repinned without the owner. The reading is the model's alone (INT-029): no rule-based
-# fallback, so a backend that is disabled or unreachable refuses. SR-114: JEV is asked first
+# fallback, so a backend that is disabled or unreachable refuses. SR-114: judge is asked first
 # and repins alone above its calibrated threshold; Sonnet judges the rest; a link Sonnet says
 # changed goes to Opus, which says whether the record is reworded, the change goes back to
 # development, or the owner gets a card (SR-113).
@@ -723,13 +723,13 @@ def _select_stale(core: Core, selector: str) -> list[LinkState]:
 
 def repin_after_tests(core: Core, selector: str, *,
                       runner: Callable[[list[str]], tuple[bool, str]] | None = None,
-                      judge: Any = None, jev: Any = None, diagnoser: Any = None,
+                      judge: Any = None, decider: Any = None, diagnoser: Any = None,
                       session: str | None = None, dry_run: bool = False,
                       auto: bool = False, budget_s: float | None = None,
                       own: Collection[str] = ()) -> AfterTests:
     """Repin the stale links of ``selector`` (a link id or a record id) whose linked tests
     pass and whose change a model judges not to alter what the requirement relies on; refuse
-    the others, with why. The judging is a cascade (SR-114): ``jev`` (the JEV tier, off
+    the others, with why. The judging is a cascade (SR-114): ``decider`` (the judge tier, off
     without a threshold) clears a link alone, else ``judge`` (Sonnet) gives the verdict, and
     a link it says changed goes to ``diagnoser`` (Opus), whose finding is in ``diagnoses``: a
     card for the owner (filed in ``session``), a rewording, or the change sent back to
@@ -772,9 +772,9 @@ def repin_after_tests(core: Core, selector: str, *,
 
     if judge is None:
         judge = meaning_check.open_judge(core)
-    if jev is None:
-        jev = meaning_check.open_jev_tier(core)
-    if judge is None and jev is None:   # issue #5: the case says why, not only that
+    if decider is None:
+        decider = meaning_check.open_decider_tier(core)
+    if judge is None and decider is None:   # issue #5: the case says why, not only that
         result.unreachable = meaning_check.judge_gap(core)
         result.refused += [(s.link.id, f"{NO_MODEL}: {result.unreachable}")
                            for s in candidates]
@@ -832,18 +832,18 @@ def repin_after_tests(core: Core, selector: str, *,
                 "supersedes the earlier one on the same point, so a change that applies it "
                 "keeps the meaning:\n"
                 + "\n".join(f"{d.id}: {record_text(d)}" for d in newer))
-        _time_limit(jev, left())   # SR-310: no model call outlives the hook's time
-        p = jev.clears(**shown) if jev is not None else None
-        if p is not None:   # EX-1: JEV alone, above its calibrated threshold
-            why = f"JEV gives {p:.2f}, at or above its threshold {jev.threshold:.2f}"
-            _repinned(core, result, link.id, "jev", why + untested, dry_run)
+        _time_limit(decider, left())   # SR-310: no model call outlives the hook's time
+        p = decider.clears(**shown) if decider is not None else None
+        if p is not None:   # EX-1: judge alone, above its calibrated threshold
+            why = f"The judge gives {p:.2f}, at or above its threshold {decider.threshold:.2f}"
+            _repinned(core, result, link.id, "judge", why + untested, dry_run)
             continue
         if judge is None:   # EX-6 leads to Sonnet; without it nothing is repinned on a guess
             gap = gap or meaning_check.judge_gap(core)
-            result.refused.append((link.id, f"{NO_MODEL}: JEV gave it less than its threshold "
+            result.refused.append((link.id, f"{NO_MODEL}: judge gave it less than its threshold "
                                    f"and the meaning judge cannot run ({gap})"))
             continue
-        if out_of_time(link.id):   # JEV used the time up: Sonnet does not start
+        if out_of_time(link.id):   # judge used the time up: Sonnet does not start
             continue
         _time_limit(judge, left())
         try:

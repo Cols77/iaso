@@ -2,7 +2,7 @@
 When a re-judge after a question round says the owner's answer corrected the judge's reading,
 one ``capture-error`` rejection pins the record at the asked hash with the premise, the parts
 and JEV's score logged at judgment time: calibration counts it as a real 'no' with no new model
-call. An approval citing the owner's answers with no correction counts as 'yes'. ``jev status``
+call. An approval citing the owner's answers with no correction counts as 'yes'. ``judge status``
 shows, per kind, the owner's answers, the real and generated 'no' examples and the threshold.
 JEV and the model are stubs."""
 
@@ -34,13 +34,13 @@ def corrected_by(record_id: str) -> FakeDispatcher:
          "answer_corrects": True}]}})
 
 
-@pytest.mark.sr("SR-252")
+@pytest.mark.sr("SR-461")
 def test_ex4_a_correction_in_the_question_tool_is_a_real_no_with_the_logged_score(
         world: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """SR-252 EX-4: given the owner corrects the judge model's interpretation in the question
     tool, when calibration next runs, then the correction counts as a real 'no' paired with
     JEV's score logged at judgment time, with no new model call."""
-    monkeypatch.setenv("TYPESAFE_API_KEY", "test-key")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
     configure(world)
     asked_hash = open_core(world).index()["SR-001"].hash
     answer = owner_answers(world, ["SR-001"], answer="Every page")
@@ -51,7 +51,7 @@ def test_ex4_a_correction_in_the_question_tool_is_a_real_no_with_the_logged_scor
     [pinned] = rejection["records"]
     assert (pinned["id"], pinned["hash"], pinned["kind"]) == (
         "SR-001", asked_hash, "example-restatement")
-    assert pinned["jev_score"] == 0.4
+    assert pinned["decider_score"] == 0.4
     assert ASK in pinned["premise"] and "Answer: Every page" in pinned["premise"]
     assert pinned["hypotheses"]
     write(world, applied)
@@ -68,12 +68,12 @@ def test_ex4_a_correction_in_the_question_tool_is_a_real_no_with_the_logged_scor
     assert result.threshold == pytest.approx(0.401)            # above the pinned 0.4
 
 
-@pytest.mark.sr("SR-252")
+@pytest.mark.sr("SR-461")
 def test_an_approval_on_the_owners_answers_with_no_correction_is_a_yes(
         world: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """An approval citing the owner's answers, with no correction, counts as 'yes' (source
     ``answer``), scored by JEV's score logged at that judgment."""
-    monkeypatch.setenv("TYPESAFE_API_KEY", "test-key")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
     configure(world)
     owner_answers(world, ["SR-001"])
     _, _, applied = judged(open_core(world), ["SR-001"], StubJev(0.85),
@@ -89,18 +89,18 @@ def test_an_approval_on_the_owners_answers_with_no_correction_is_a_yes(
     assert (result.positives, result.answers, result.recall) == (1, 1, 0.0)
 
 
-@pytest.mark.sr("SR-252")
+@pytest.mark.sr("SR-461")
 def test_too_few_real_no_examples_show_not_passing_with_the_four_counts(
         repo: Path, write_record, monkeypatch, capsys) -> None:
-    """A fixture with too few real 'no' examples: ``jev status`` shows the kind not passing,
+    """A fixture with too few real 'no' examples: ``judge status`` shows the kind not passing,
     with the owner's answers, the real 'no' examples, the generated ones and the threshold."""
     stub = JevStub(default_noul)
     try:
         use_jev(repo, stub, monkeypatch)
         owner_decisions(repo, write_record, intents=20, revoked=1)
-        assert run(repo, "jev", "calibrate") == 1
+        assert run(repo, "judge", "calibrate") == 1
         capsys.readouterr()
-        assert run(repo, "jev", "status") == 0
+        assert run(repo, "judge", "status") == 0
         out = capsys.readouterr().out
     finally:
         stub.close()
@@ -110,12 +110,12 @@ def test_too_few_real_no_examples_show_not_passing_with_the_four_counts(
                      r"threshold 0\.\d{3}$", line.strip()), line
 
 
-@pytest.mark.sr("SR-252")
+@pytest.mark.sr("SR-461")
 def test_a_clear_supported_verdict_whose_answer_corrects_is_not_approved_and_is_a_no(
         world: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """SR-252 EX-4: a verdict of supported and clear that says the owner's answer corrects the
     reading writes no approval, and the correction stays one real 'no'."""
-    monkeypatch.setenv("TYPESAFE_API_KEY", "test-key")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
     configure(world)
     owner_answers(world, ["SR-001"], answer="Every page")
     model = FakeDispatcher({"judge": {"verdicts": [

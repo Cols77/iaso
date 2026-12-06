@@ -24,7 +24,7 @@ from understand.test_judge_job import (
     verdict_answer,
 )
 
-pytestmark = pytest.mark.sr("SR-242")
+pytestmark = pytest.mark.sr("SR-461")
 
 THRESHOLD = 0.43
 
@@ -32,7 +32,7 @@ THRESHOLD = 0.43
 class StubJev:
     """A JEV backend that answers one probability for every claim."""
 
-    name = "jev"
+    name = "judge"
     version = "jev-1"
 
     def __init__(self, probability: float) -> None:
@@ -45,7 +45,7 @@ class StubJev:
         p = self.probability      # SR-372: the probability of benign
         return Judgment(action="faithfulness", subject=subject,
                         verdict="benign" if p >= 0.5 else "contradicts",
-                        confidence=p, tier="accept", backend="jev:jev-1", fingerprint="f",
+                        confidence=p, tier="accept", backend="judge:jev-1", fingerprint="f",
                         reasons=(), probability=p, confidence_label="high")
 
 
@@ -60,33 +60,34 @@ def world(repo: Path, write_record):
     return repo
 
 
-def calibrate_to(core: Any, threshold: float = THRESHOLD) -> None:
+def calibrate_to(core: Any, threshold: float = THRESHOLD, *, model: str = "jev-1") -> None:
     kind = {"threshold": threshold, "passing": True}
     core.log_append("events", "calibration", {
-        "backend": "jev", "model_version": "jev-1", "form": "contradiction",
+        "backend": "judge", "model_version": model, "form": "contradiction",
         "per_kind": {"intent-readback": dict(kind), "example-restatement": dict(kind)}})
 
 
 def fast_track_on(core: Any, monkeypatch: pytest.MonkeyPatch,
                   threshold: float = THRESHOLD) -> None:
     """JEV's key present, a passing calibration at ``threshold`` and the owner's switch on."""
-    monkeypatch.setenv("TYPESAFE_API_KEY", "test-key")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
     calibrate_to(core, threshold)
     core.log_append("events", "config", {"by": "owner", "auto_approve": {
-        "enabled": True, "backend": "jev", "min_probability": 0.9, "min_confidence": "high"}})
+        "enabled": True, "backend": "judge", "min_probability": 0.9, "min_confidence": "high"}})
 
 
 def configure(repo: Path, extra: str = "") -> Any:
     (repo / ".iaso" / "config.yaml").write_text(
-        "judgment:\n  backend: jev\n" + extra, encoding="utf-8")
+        "judgment:\n  backend: judge\n  judge: {model: jev-1, fallback_model: ''}\n"
+        + extra, encoding="utf-8")
     return open_core(repo)
 
 
-def run(core: Any, ids: list[str], *, jev: Any, model: FakeDispatcher):
+def run(core: Any, ids: list[str], *, decider: Any, model: FakeDispatcher):
     from iaso.understand import verdict
 
     job = build_job(core, ids)
-    return job, verdict.cascade(core, job, system="judge", schema={}, jev=jev,
+    return job, verdict.cascade(core, job, system="judge", schema={}, decider=decider,
                                 dispatcher=model)
 
 
@@ -99,10 +100,10 @@ def test_ex1_jev_above_the_threshold_gives_the_verdict_and_the_model_is_not_aske
     core = configure(world)
     fast_track_on(core, monkeypatch)
     jev, model = StubJev(0.95), FakeDispatcher()
-    job, cascaded = run(core, ["INT-001"], jev=jev, model=model)
+    job, cascaded = run(core, ["INT-001"], decider=jev, model=model)
     v = by_id(cascaded)["INT-001"]
-    assert (v["verdict"], v["by"], v["confidence"]) == ("supported", "jev", 0.95)
-    assert v["judge"].startswith("jev:")
+    assert (v["verdict"], v["by"], v["confidence"]) == ("supported", "judge", 0.95)
+    assert v["judge"].startswith("judge:")
     assert model.jobs == []                                  # the model was not called
     from iaso.judgment.verdict import refusal
 
@@ -111,27 +112,27 @@ def test_ex1_jev_above_the_threshold_gives_the_verdict_and_the_model_is_not_aske
 
     approvals = [e["payload"] for e in judge.apply(core, job, cascaded.answer).entries
                  if e["kind"] == "approval"]
-    assert [(a["by"], a["auto"]["score"]) for a in approvals] == [("auto-jev", 0.95)]
+    assert [(a["by"], a["auto"]["score"]) for a in approvals] == [("auto-judge", 0.95)]
 
 
 def test_ex2_jev_below_the_threshold_sends_the_record_to_the_model(world: Path) -> None:
     core = configure(world)
     calibrate_to(core)
     core.log_append("events", "config", {"by": "owner", "auto_approve": {   # the owner's switch
-        "enabled": True, "backend": "jev", "min_probability": 0.9, "min_confidence": "high"}})
+        "enabled": True, "backend": "judge", "min_probability": 0.9, "min_confidence": "high"}})
     model = FakeDispatcher({"judge": verdict_answer(("SR-001", "supported", 0.97))})
-    job, cascaded = run(core, ["SR-001"], jev=StubJev(0.3), model=model)
+    job, cascaded = run(core, ["SR-001"], decider=StubJev(0.3), model=model)
     v = by_id(cascaded)["SR-001"]
     assert (v["verdict"], v["by"]) == ("supported", "model")
     assert len(model.jobs) == 1
-    assert v["jev"]["score"] == 0.3 and not v["jev"]["clears"]
+    assert v["decider"]["score"] == 0.3 and not v["decider"]["clears"]
     # the verdict is logged with who gave it, and cards and the tidy job get it as before
     from iaso.understand import judge
 
     applied = judge.apply(core, job, cascaded.answer)
     logged = next(e["payload"] for e in applied.entries if e["kind"] == "verdict")
     assert logged["by"] == "model" and logged["verdict"] == "supported"
-    assert logged["jev_score"] == 0.3                       # JEV's score is logged
+    assert logged["decider_score"] == 0.3                       # JEV's score is logged
     assert [e for e in applied.entries if e["kind"] == "approval"] == []   # a question first
     # and auto-approval refuses it in code, however sure the model was
     from iaso.capture.autoapprove import verdict_refusal
@@ -143,20 +144,20 @@ def test_a_jev_verdict_in_the_log_is_not_refused_by_auto_approval(
         world: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     core = configure(world)
     fast_track_on(core, monkeypatch)
-    job, cascaded = run(core, ["INT-001"], jev=StubJev(0.95), model=FakeDispatcher())
+    job, cascaded = run(core, ["INT-001"], decider=StubJev(0.95), model=FakeDispatcher())
     from iaso.capture.autoapprove import verdict_refusal
     from iaso.understand import judge
 
     applied = judge.apply(core, job, cascaded.answer)
     logged = next(e["payload"] for e in applied.entries if e["kind"] == "verdict")
-    assert logged["by"] == "jev" and verdict_refusal(logged) is None
+    assert logged["by"] == "judge" and verdict_refusal(logged) is None
 
 
 def test_a_verdict_with_no_marker_is_not_taken_as_jevs() -> None:
     from iaso.capture.autoapprove import verdict_refusal
 
     assert verdict_refusal({"verdict": "supported"}) is not None
-    assert verdict_refusal({"verdict": "beyond", "by": "jev"}) is not None
+    assert verdict_refusal({"verdict": "beyond", "by": "judge"}) is not None
 
 
 def test_ex3_judge_model_setting_picks_the_model_that_judges(
@@ -175,7 +176,7 @@ def test_ex3_judge_model_setting_picks_the_model_that_judges(
     from iaso.understand import judge, verdict
 
     job = build_job(core, ["SR-001"])
-    cascaded = verdict.cascade(core, job, system="judge", schema={}, jev=StubJev(0.1))
+    cascaded = verdict.cascade(core, job, system="judge", schema={}, decider=StubJev(0.1))
     assert asked == ["sonnet"]
     v = by_id(cascaded)["SR-001"]
     assert v["model"] == "sonnet" and v["by"] == "model"
@@ -191,7 +192,7 @@ def test_judge_model_is_haiku_by_default(world: Path) -> None:
 def test_without_jev_the_model_judges(world: Path) -> None:
     core = configure(world)
     model = FakeDispatcher({"judge": verdict_answer(("INT-001", "beyond", 0.8))})
-    _, cascaded = run(core, ["INT-001"], jev=None, model=model)
+    _, cascaded = run(core, ["INT-001"], decider=None, model=model)
     assert by_id(cascaded)["INT-001"]["by"] == "model"
 
 
@@ -200,12 +201,12 @@ def test_a_jev_that_cannot_answer_sends_the_record_to_the_model(world: Path) -> 
 
     class Down(StubJev):
         def approval(self, *a: Any, **k: Any) -> Judgment:
-            raise JudgmentUnavailable("JEV", "timeout")
+            raise JudgmentUnavailable("judge", "timeout")
 
     core = configure(world)
     calibrate_to(core)
     model = FakeDispatcher({"judge": verdict_answer(("INT-001", "supported", 0.9))})
-    _, cascaded = run(core, ["INT-001"], jev=Down(0), model=model)
+    _, cascaded = run(core, ["INT-001"], decider=Down(0), model=model)
     assert by_id(cascaded)["INT-001"]["by"] == "model"
 
 
@@ -216,10 +217,11 @@ def test_without_a_calibration_jev_clears_on_the_floor_but_the_switch_is_off(
     core = configure(world)
     model = FakeDispatcher({"judge": verdict_answer(("INT-001", "supported", 0.9))})
     jev = StubJev(0.99)
-    _, cascaded = run(core, ["INT-001"], jev=jev, model=model)
+    _, cascaded = run(core, ["INT-001"], decider=jev, model=model)
     v = by_id(cascaded)["INT-001"]
     assert v["by"] == "model" and jev.calls == [("INT-001", "intent-readback")]
-    assert v["jev"]["score"] == 0.99 and v["jev"]["clears"] and v["jev"]["threshold"] == 0.9
+    scores = v["decider"]
+    assert scores["score"] == 0.99 and scores["clears"] and scores["threshold"] == 0.9
 
 
 def test_ex4_neither_reachable_the_verdict_waits_and_says_so_once(world: Path) -> None:
@@ -230,10 +232,10 @@ def test_ex4_neither_reachable_the_verdict_waits_and_says_so_once(world: Path) -
     model = FakeDispatcher(reason="no model answered")
     job = build_job(core, ["INT-001"])
     with pytest.raises(verdict.Waiting) as first:
-        verdict.cascade(core, job, system="judge", schema={}, jev=None, dispatcher=model)
+        verdict.cascade(core, job, system="judge", schema={}, decider=None, dispatcher=model)
     assert "is waiting" in first.value.line
     with pytest.raises(verdict.Waiting) as second:
-        verdict.cascade(core, job, system="judge", schema={}, jev=None, dispatcher=model)
+        verdict.cascade(core, job, system="judge", schema={}, decider=None, dispatcher=model)
     assert second.value.line == ""                      # said once
     assert model.jobs == []                             # nothing was decided by rule
     assert [e for e in core.events() if e.kind == "verdict"] == []
@@ -245,12 +247,12 @@ def test_the_worker_runs_the_cascade_and_logs_which_judge_answered(
 
     core = configure(world)
     fast_track_on(core, monkeypatch)
-    monkeypatch.setattr(verdict, "open_jev", lambda core: StubJev(0.95))
+    monkeypatch.setattr(verdict, "open_decider", lambda core: StubJev(0.95))
     engine_standins.dispatcher.script = {"judge": verdict_answer(("SR-001", "supported", 0.9))}
     queue.enqueue(core, build_job(core, ["INT-001", "SR-001"]))
     assert worker.run_once(open_core(world), SESSION)
     logged = {e.payload["id"]: e.payload for e in open_core(world).events()
               if e.kind == "verdict"}
-    assert logged["INT-001"]["by"] == "jev" and logged["SR-001"]["by"] == "jev"
+    assert logged["INT-001"]["by"] == "judge" and logged["SR-001"]["by"] == "judge"
     statuses = open_core(world).status(["INT-001", "SR-001"])     # the worker approved them
     assert {s.confirmation for s in statuses.values()} == {"confirmed"}

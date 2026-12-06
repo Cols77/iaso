@@ -57,17 +57,17 @@ def _git(cwd: Path, *args: str) -> None:
 def _name_the_judge(scratch: Path, host: Path | None) -> None:
     """eval-8ba65c4a: the agent may not change the scratch config, so the run names the judge:
     the host repository's when it has one (its provider decides which credential is read), else
-    jev. Without a key the agent still sees "judging unavailable", naming the key."""
+    decider. Without a key the agent still sees "judging unavailable", naming the key."""
     from iaso.capture.configfile import update_section
     from iaso.config import load_config
 
     judgment = load_config(host).judgment if host else None
     if judgment is None or not judgment.backend:
-        update_section(scratch, "judgment", {"backend": "jev"})
+        update_section(scratch, "judgment", {"backend": "judge"})
         return
     update_section(scratch, "judgment", {"backend": judgment.backend,
                                          "hook_timeout_ms": judgment.hook_timeout_ms,
-                                         "jev": dict(judgment.jev)})
+                                         "judge": dict(judgment.judge)})
 
 
 def scratch_repo(parent: Path, host: Path | None = None, *, agent: str = "claude-code",

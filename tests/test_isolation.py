@@ -28,7 +28,7 @@ def test_variables_set_outside_are_not_seen_inside_a_test() -> None:
     outer_home = str(Path(__file__).resolve().parent)
     env = dict(os.environ, **{
         _PROBE: "1", "CLAUDE_PROJECT_DIR": "x", "IASO_AGENT_SESSION": "s",
-        "IASO_SESSION_ID": "s", "TYPESAFE_API_KEY": "k", "OPENROUTER_API_KEY": "k",
+        "IASO_SESSION_ID": "s", "OPENROUTER_API_KEY": "k",
         "CODEX_HOME": "x", "ISOLATION_OUTER_HOME": outer_home,
         "HOME": outer_home, "USERPROFILE": outer_home})
     result = subprocess.run(

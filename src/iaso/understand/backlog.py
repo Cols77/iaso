@@ -150,7 +150,7 @@ def queue_waiting(core: Any, session: str, *, mark: bool = True) -> Started:
         return Started()
     model = str(core.config.understand.judge_model)
     gap = verdict.model_gap(core, model)
-    if gap and verdict.open_jev(core) is None:
+    if gap and verdict.open_decider(core) is None:
         from iaso.judgment import waiting_line
 
         return Started(line=waiting_line(core.root, "the backlog", f"{model}: {gap}") or "")
@@ -202,7 +202,7 @@ def resume(core: Any, session: str) -> Started:
 def after_job(core: Any, job: Any, *, verdicts: Sequence[Mapping[str, Any]]) -> After:
     """Called by ``judge.apply`` for a job of the pass: report the progress; when this job
     finishes the pass, write the end line. The verdicts are applied as any judge job's
-    (``judge.apply``, SR-372): a supported record is not put to the owner and waits for JEV,
+    (``judge.apply``, SR-372): a supported record is not put to the owner and waits for judge,
     only one beyond or contradicting the owner's words takes the question route; no trial
     card is drawn. ``verdicts`` are this job's, not in the log yet."""
     from iaso.progress import Reporter

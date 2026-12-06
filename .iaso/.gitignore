@@ -3,6 +3,7 @@ session/
 wt/
 test_map.txt
 view/
+judge.json
 eval/runs/
 log/judgment/*.json
 log/answer-bound/
@@ -17,6 +18,7 @@ log/gate/
 log/intent-done/
 log/intent-gate/
 log/jev-setup/
+log/judge-setup/
 log/job-note/
 log/merge-evidence/
 log/owner-words/

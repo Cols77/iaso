@@ -1,7 +1,7 @@
 """Advisory fidelity at the merge boundary (sp3 6, SR-050; R4).
 
 Touched requirements with no judgment for their current hashes, or judged ``drifts`` or
-``unsure``, are listed with their ``iaso fidelity`` command. With JEV configured, up to five
+``unsure``, are listed with their ``iaso fidelity`` command. With judge configured, up to five
 packets are scored first (cheapest first, within 5 s) and the score is shown beside each; it
 is never recorded, so it is never taken for the host agent's judgment. Nothing here changes
 the exit code.
@@ -13,8 +13,8 @@ import time
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-JEV_MAX_PACKETS = 5
-JEV_BUDGET_S = 5.0
+DECIDER_MAX_PACKETS = 5
+DECIDER_BUDGET_S = 5.0
 
 
 class _NoWriteCore:
@@ -94,13 +94,13 @@ def repinned_unjudged(core: Any, touched: Sequence[str], changed: Sequence[str])
     return out
 
 
-def jev_scores(core: Any, rows: list[dict[str, Any]]) -> None:
-    """Score up to five rows with JEV when it is the configured backend (in place)."""
+def decider_scores(core: Any, rows: list[dict[str, Any]]) -> None:
+    """Score up to five rows with judge when it is the configured backend (in place)."""
     try:
         backend_name = str(core.config.judgment.backend or "").strip().lower()
     except AttributeError:
         return
-    if backend_name != "jev" or not rows:
+    if backend_name != "judge" or not rows:
         return
     try:
         import iaso.judgment as judgment
@@ -116,14 +116,14 @@ def jev_scores(core: Any, rows: list[dict[str, Any]]) -> None:
     except Exception:
         return
     packets.sort(key=lambda item: len(repr(item[1])))  # cheapest first
-    deadline = time.monotonic() + JEV_BUDGET_S
-    for row, packet in packets[:JEV_MAX_PACKETS]:
+    deadline = time.monotonic() + DECIDER_BUDGET_S
+    for row, packet in packets[:DECIDER_MAX_PACKETS]:
         if time.monotonic() >= deadline:
             break
         try:
             result = backend.fidelity(packet)
         except Exception:
             break
-        if str(getattr(result, "backend", "")).startswith("jev"):
-            row["jev"] = {"verdict": result.verdict, "confidence": result.confidence,
+        if str(getattr(result, "backend", "")).startswith("judge"):
+            row["decider"] = {"verdict": result.verdict, "confidence": result.confidence,
                           "backend": result.backend}

@@ -17,16 +17,17 @@ TOKEN = "sk-ant-oat01-test-token"
 
 
 def _env_file(home: Path, monkeypatch: pytest.MonkeyPatch, text: str | None) -> None:
-    from iaso.judgment import jev
+    from iaso.judgment import decider
 
     monkeypatch.setenv("HOME", str(home))
     # the helper runs in a child process: it reads the real place under this HOME
-    monkeypatch.setattr(jev, "user_config_path", lambda: home / ".config" / "iaso" / "jev.json")
+    config = home / ".config" / "iaso" / "judge.json"
+    monkeypatch.setattr(decider, "user_config_path", lambda: config)
     if text is None:
         return
     (home / "secrets.env").write_text(text, encoding="utf-8")
     (home / ".config" / "iaso").mkdir(parents=True)
-    (home / ".config" / "iaso" / "jev.json").write_text(
+    (home / ".config" / "iaso" / "judge.json").write_text(
         json.dumps({"env_file": str(home / "secrets.env")}), encoding="utf-8")
 
 

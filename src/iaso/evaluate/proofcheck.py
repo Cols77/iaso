@@ -123,17 +123,17 @@ def live(root: Path, binary: str, env: dict[str, str]) -> str:
     here, the key is never copied, printed or written. Returns the brief's line saying what the
     sandbox can drive."""
     from iaso.config import load_config
-    from iaso.judgment.jev import credential_env, key_source
+    from iaso.judgment.decider import credential_env, key_source
 
     found = shutil.which(binary, path=env.get("PATH")) or shutil.which(binary) or binary
     env["PATH"] = os.pathsep.join(filter(None, [os.path.dirname(os.path.abspath(found)),
                                                 env.get("PATH", "")]))
     config = load_config(root)
-    backend = config.judgment.backend or "jev"   # a scratch repository names jev by default
+    backend = config.judgment.backend or "judge"   # a scratch repository names judge by default
     name = credential_env(config)
     source = {"env": "environment", "env-file": "user's env file",
               "user-store": "user's store"}.get(key_source(root, env=env, name=name) or "")
-    judge = (f"the judge is {backend} in this tree" if backend != "jev" else
+    judge = (f"the judge is {backend} in this tree" if backend != "judge" else
              f"the judge is set up: iaso reads its key {name} from the {source} itself; "
              "never read, print or copy it" if source else
              f"no judge key is set up on this machine ({name} is in neither the environment "

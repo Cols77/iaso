@@ -102,7 +102,7 @@ for (const surface of SURFACES) {
 
     test('SR-409 EX-4: a build misalignment and a judge that cannot settle: one red chip each, no red line', async ($, on) => {
       const { band } = await open($, on, surface, { build: { lines: ["iaso 5ca4e4c is behind local main's 92d6d27: reload plugins"], unchecked: false },
-        judges: { down: { JEV: { code: 'no-key', line: 'JEV judge, no key (OPENROUTER_API_KEY not found)' } } } })
+        judges: { down: { decision: { code: 'no-key', line: 'decision judge, no key (OPENROUTER_API_KEY not found)' } } } })
       expect((await band.find({ type: 'Text', text: /^build/ }))?.props.color).toBe(RED)
       expect((await band.find({ type: 'Text', text: /^judge/ }))?.props.color).toBe(RED)
       expect(await band.find({ type: 'Text', text: /reload plugins|OPENROUTER/ })).toBeUndefined()
@@ -322,11 +322,11 @@ for (const surface of SURFACES) {
       await band.unmount()
     })
 
-    test('SR-413 EX-4: no JEV key: one red judge chip; expanded, the judge, no key and the variable', async ($, on) => {
-      const { view, band } = await open($, on, surface, { judges: { down: { JEV: { code: 'no-key', line: 'JEV judge, no key (OPENROUTER_API_KEY not found)' } } } }, 'judge')
+    test('SR-413 EX-4: no decision judge key: one red judge chip; expanded, the judge, no key and the variable', async ($, on) => {
+      const { view, band } = await open($, on, surface, { judges: { down: { decision: { code: 'no-key', line: 'decision judge, no key (OPENROUTER_API_KEY not found)' } } } }, 'judge')
       expect((await band.find({ type: 'Text', text: /^judge/ }))?.props.color).toBe(RED)
-      await view.press({ key: 'row:judge:JEV' })
-      expect(await view.find({ type: 'Text', text: /JEV judge, no key/ }))
+      await view.press({ key: 'row:judge:decision' })
+      expect(await view.find({ type: 'Text', text: /decision judge, no key/ })).toBeDefined()
       expect(await view.find({ type: 'Text', text: /OPENROUTER_API_KEY/ })).toBeDefined()
       await view.unmount()
       await band.unmount()

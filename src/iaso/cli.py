@@ -46,7 +46,7 @@ ROUTES: dict[str, str] = {
     "intent": "iaso.understand.cli",   # open|gate|done|status: the loop; else the INT capture
     "example": "iaso.capture.cli", "decide": "iaso.capture.cli",
     "escalate": "iaso.capture.cli", "spec": "iaso.capture.cli",
-    "config": "iaso.capture.cli", "jev": "iaso.capture.cli",
+    "config": "iaso.capture.cli",
     "clarify": "iaso.understand.cli",
     "question": "iaso.understand.cli",   # SR-362: reword judge questions
     "proof": "iaso.capture.proof",  # SR-127: a requirement's proof plan and evidence
@@ -118,7 +118,8 @@ intent capture:
   escalate     escalation suggestions; decline (the owner said no)
   spec         an escalated spec: show (every member in full, the set hash), state
   config       auto-approve on|off, evaluator always|ask and show (owner's terminal only)
-  jev          status, setup (the credential variable's name only), calibrate
+  judge        status, setup (the credential variable's name only), calibrate; or \
+record a fidelity verdict
   study        propose | add | list | candidates | mark: at most one study idea per
                intent-loop step, written once the owner accepts it, read in the browser
                room; the understanding picture it corrects

@@ -375,6 +375,7 @@ function drawBand(ui: Ui, view: IasoView, band: IasoBand, known: number, loops: 
     <Box flexDirection="column" width={columns}>
       <Box flexDirection="row" gap={1}>
         <Text bold color={color}>{head}</Text>
+        {view.present?.judge_model ? <Text key="judge" dimColor>{view.present.judge_model}</Text> : null}
         {st?.summary ? <Text dimColor>{st.summary}</Text> : null}
         {chips.map(c => c ? (
           <Button key={`chip:${c.key}`} plain onPress={() => {}}>
@@ -383,6 +384,7 @@ function drawBand(ui: Ui, view: IasoView, band: IasoBand, known: number, loops: 
         ) : null)}
         <Button key="hide" label={T.hide} plain onPress={() => {}} />
       </Box>
+      {view.present?.judge_notice ? <Text key="judge-notice" color={brass}>{view.present.judge_notice}</Text> : null}
       {loop ? loopLines(ui, loop, loops.rows.find(r => r.kind === 'intent' && r.session === session)?.goal || T.loopTitle,
         band.loopFolded === true, color, brass) : null}
       {view.line ? <Text key="line" dimColor>{view.line}</Text> : null}

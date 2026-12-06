@@ -21,21 +21,21 @@ DROP = "Deleted notes are removed from the trash after 7 days."
 class Down:
     """A judge that is configured but cannot answer."""
 
-    name = "jev"
+    name = "judge"
 
     def contradiction(self, prompt: str, record: Any) -> Judgment:
-        raise JudgmentUnavailable("JEV", "no key")
+        raise JudgmentUnavailable("judge", "no key")
 
 
 class Up:
-    name = "jev"
+    name = "judge"
 
     def __init__(self, verdict: str) -> None:
         self.verdict = verdict
 
     def contradiction(self, prompt: str, record: Any) -> Judgment:
         return Judgment(action="contradiction", subject=record.id, verdict=self.verdict,
-                        confidence=0.95, tier="act", backend="jev", fingerprint="f")
+                        confidence=0.95, tier="act", backend="judge", fingerprint="f")
 
 
 def _conflicts(root: Path, capsys: pytest.CaptureFixture[str], *extra: str) -> str:

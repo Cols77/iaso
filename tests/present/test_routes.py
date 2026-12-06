@@ -74,21 +74,22 @@ def test_help_lists_only_importable_verbs(monkeypatch) -> None:
     assert cli.main(["ghost"]) == 2
 
 
-@pytest.mark.sr("SR-243")
+@pytest.mark.sr("SR-461")
 def test_iaso_command_routes_jev_setup_and_status() -> None:
     """R14: the owner reaches JEV setup and status through /iaso, never a shell."""
     text = TEMPLATE.read_text(encoding="utf-8")
-    assert "Bash({iaso} jev status:*)" in text and "Bash({iaso} jev setup:*)" in text
-    assert "`jev status`" in text and "`jev setup" in text
-    assert "{iaso} jev setup --provider openrouter" in text
-    assert "{iaso} jev status --probe" in text
+    assert "Bash({iaso} judge status:*)" in text and "Bash({iaso} judge setup:*)" in text
+    assert "`judge status`" in text and "`judge setup" in text
+    assert "{iaso} judge setup --env-var OPENROUTER_API_KEY" in text
+    assert "{iaso} judge status --probe" in text
 
 
-@pytest.mark.sr("SR-243")
+@pytest.mark.sr("SR-461")
 def test_iaso_command_routes_jev_calibrate() -> None:
-    """R14: the owner reaches calibration as /iaso jev calibrate; the agent runs the CLI."""
+    """R14: the owner reaches calibration as /iaso judge calibrate; the agent runs the CLI."""
     text = TEMPLATE.read_text(encoding="utf-8")
     hint = next(line for line in text.splitlines() if line.startswith("argument-hint:"))
-    assert "jev calibrate" in hint
-    assert "Bash({iaso} jev calibrate:*)" in text and "`jev calibrate`" in text
-    assert "run `{iaso} jev calibrate`" in text
+    assert "judge calibrate" in hint
+    assert "explain <anything>" in hint and "explain <ID" not in hint   # SR-203 EX-5
+    assert "Bash({iaso} judge calibrate:*)" in text and "`judge calibrate`" in text
+    assert "run `{iaso} judge calibrate`" in text

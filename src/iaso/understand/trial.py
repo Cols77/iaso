@@ -1,7 +1,7 @@
 """The trial (JUDGE, SR-106, SR-133, DEC-038).
 
 No trial card is drawn (SR-252 EX-6): a record the judge model finds supported is not put to
-the owner and waits for JEV (SR-372). What stays: the calibrated threshold and the owner's
+the owner and waits for judge (SR-372). What stays: the calibrated threshold and the owner's
 words a record came from. Recalibration reads the logged
 scores (``capture.calibrate``) and calls no model."""
 

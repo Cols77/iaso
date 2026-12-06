@@ -47,11 +47,11 @@ def state_of(repo: Path, record_id: str) -> str:
     return open_core(repo).status([record_id])[record_id].confirmation
 
 
-@pytest.mark.sr("SR-243")
+@pytest.mark.sr("SR-461")
 def test_an_equivalent_model_name_does_not_suspend(ready) -> None:
-    """OpenRouter names the calibrated jev-1.13.0 typesafe/jev-1.13-20260917: same version."""
+    """OpenRouter names the calibrated model with a snapshot date: same version."""
     repo, stub = ready
-    stub.model = "typesafe/jev-1.13-20260917"
+    stub.model = "heygen/heygen-decision-1-turbo-20261101"
     before = set(open_core(repo).index())
     digest = log_prompt(repo, PROMPT)
     assert capture(repo, {"intent": INTENT}, "--prompt", digest) == 0
@@ -66,7 +66,7 @@ def test_an_equivalent_model_name_does_not_suspend(ready) -> None:
     assert not [f for f in validate(open_core(repo)) if f.severity == "error"]
 
 
-@pytest.mark.sr("SR-242")
+@pytest.mark.sr("SR-461")
 def test_a_judge_model_change_after_a_logged_calibration_keeps_the_fast_track(ready) -> None:
     """SR-242 EX-10 under DEC-143: the fingerprint's judge model differs from
     understand.judge_model now; nothing is suspended, the fast track stays on."""
@@ -75,7 +75,7 @@ def test_a_judge_model_change_after_a_logged_calibration_keeps_the_fast_track(re
     repo, _ = ready
     core = open_core(repo)
     core.log_append("events", "calibration", {
-        "backend": "jev", "model_version": "jev-1.13.0", "source": "logged",
+        "backend": "judge", "model_version": "jev-1.13.0", "source": "logged",
         "per_kind": {"intent-readback": {"passing": True, "threshold": 0.5}},
         **fingerprint(core), "model": "sonnet"})          # made while judge_model was sonnet
     state = auto_approve_state(core)

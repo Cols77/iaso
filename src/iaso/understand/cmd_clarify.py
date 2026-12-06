@@ -142,7 +142,7 @@ def _approved(core: Any, at: str) -> list[str]:
     out: list[str] = []
     for entry in core.events():
         p = entry.payload
-        if entry.kind != "approval" or entry.at < at or p.get("by") not in ("auto-jev",
+        if entry.kind != "approval" or entry.at < at or p.get("by") not in ("auto-judge",
                                                                            "auto-model"):
             continue
         auto = p.get("auto") if isinstance(p.get("auto"), Mapping) else {}
@@ -280,7 +280,7 @@ def _couldnt(core: Any, session: str, digest: str, why: str) -> Outcome:
         return Outcome("couldnt_check", digest, [SHOW_STILL_CHECKING])
     clarify.write_couldnt_check(core, session, digest)   # SR-225 EX-9: a failure holds nothing
     lines = [SHOW_COULDNT.format(why=why)]
-    from iaso.capture.jevcmd import judge_unset
+    from iaso.capture.judgecmd import judge_unset
 
     try:
         unset = judge_unset(core)

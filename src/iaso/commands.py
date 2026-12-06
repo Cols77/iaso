@@ -36,7 +36,7 @@ CONFIG_TEMPLATE = """\
 #   affirmations: [ok, okay, yes, approve, approved, confirm, confirmed, agreed, lgtm,
 #                  go ahead, sounds good]
 # judgment:
-#   backend: jev               # jev | disabled; none set: judging raises an error
+#   backend: judge                 # judge | disabled; none set: judging raises an error
 #   hook_timeout_ms: 800
 # escalation: {max_requirements: 3, max_features: 1, diff_lines: 400, diff_files: 10}
 # trace:
@@ -59,7 +59,7 @@ def _gitignore_lines() -> tuple[str, ...]:
     """SR-376, SR-321: the local kinds (DEC-116's owner words among them), then telemetry."""
     from iaso.log import LOCAL_KINDS
 
-    return ("cache/", "session/", "wt/", "test_map.txt", "view/",
+    return ("cache/", "session/", "wt/", "test_map.txt", "view/", "judge.json",
             *(f"log/{kind}/" for kind in sorted(LOCAL_KINDS)), "log/judgment/*.json")
 
 
@@ -179,8 +179,8 @@ def cmd_init(command: str, argv: list[str]) -> int:
             backend, guarded = "", False
         if guarded:     # report-bc8932e2: the guard and the worktree flow are explained up front
             summary.append(owner_text.INIT_GUARD)
-        if backend != "jev":
-            summary.append(owner_text.INIT_JEV_UNSET)
+        if backend != "judge":
+            summary.append(owner_text.INIT_JUDGE_UNSET)
         emit(summary, False)
         return 0
     if args.as_json:
@@ -289,7 +289,7 @@ def cmd_repin(command: str, argv: list[str]) -> int:
                              "judges the meaning unchanged; refuses otherwise")
     parser.add_argument("--dry-run", action="store_true",
                         help="change nothing (no record file, no log entry) and list what it "
-                             "would repin; with --after-tests it asks the models only (JEV, "
+                             "would repin; with --after-tests it asks the models only (judge, "
                              "Sonnet and the Opus diagnosis; no tests, no question)")
     parser.add_argument("--note", default="")
     args = parser.parse_args(argv)

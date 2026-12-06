@@ -82,7 +82,7 @@ def _resolve(repo: Path, judge_: Judge, **kw):
     from iaso.links import repin_after_tests
 
     return repin_after_tests(open_core(repo), LINK, runner=_no_tests, judge=judge_,
-                             jev=None, diagnoser=None, session="s1", **kw)
+                             decider=None, diagnoser=None, session="s1", **kw)
 
 
 def test_ex2_a_reworded_record_under_a_decision_is_repinned_when_the_meaning_kept(
@@ -163,7 +163,7 @@ def test_the_turn_end_heal_covers_record_links(project: Path, write_record, monk
     """SR-175's heal runs the same step, so a kept meaning is repinned without the owner."""
     _reword(project, write_record, " of its two numbers")
     monkeypatch.setattr(repin, "open_judge", lambda core: Judge(True))
-    monkeypatch.setattr(repin, "open_jev_tier", lambda core: None)
+    monkeypatch.setattr(repin, "open_decider_tier", lambda core: None)
     core = open_core(project)
     said = stale.settle_drift(core, "s1", stale.stale_rows(core, ["DEC-001"]))
     assert said == [] and _state(project) == "current"
@@ -176,7 +176,7 @@ def test_iaso_debug_runs_the_cases_and_counts_them(project: Path, write_record, 
 
     _reword(project, write_record, " of its two numbers")
     monkeypatch.setattr(repin, "open_judge", lambda core: Judge(True))
-    monkeypatch.setattr(repin, "open_jev_tier", lambda core: None)
+    monkeypatch.setattr(repin, "open_decider_tier", lambda core: None)
     monkeypatch.chdir(project)
     assert main(["debug", "--dry-run"]) == 0            # it would resolve them all
     out = capsys.readouterr().out

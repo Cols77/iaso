@@ -183,33 +183,33 @@ def test_unreachable_judge_is_one_line_once_per_session_and_never_blocks(
     """SR-021 EX-1: a jev judge with no key. The hook says so in one line, once per session,
     judges nothing by rules, and still lets the prompt through (exit 0)."""
     _confirm(records, "SR-004")
-    (records / ".iaso" / "config.yaml").write_text("judgment:\n  backend: jev\n",
+    (records / ".iaso" / "config.yaml").write_text("judgment:\n  backend: judge\n",
                                                    encoding="utf-8")
     text = "approvals should now stay after an edit, SR-004"
     first = _run(records, hook_input, text, backend=prompt.LAZY)
     unavailable = [ln for ln in first.splitlines() if "judging unavailable" in ln]
     assert len(unavailable) == 1
-    assert "JEV" in unavailable[0] and "TYPESAFE_API_KEY" in unavailable[0]
+    assert "judge" in unavailable[0] and "OPENROUTER_API_KEY" in unavailable[0]
     assert "this may change" not in first  # no rule-based flag in its place
     assert "iaso: compare this request" in first  # the prompt still gets its records
     second = _run(records, hook_input, text, backend=prompt.LAZY)
     assert "judging unavailable" not in second  # once per session
 
 
-@pytest.mark.sr("SR-243")
+@pytest.mark.sr("SR-461")
 def test_jev_without_its_key_says_so_once_and_judges_nothing_by_rules(
         records: Path, hook_input) -> None:
     """SR-039 EX-1: judgment.backend jev and the key variable unset (conftest clears it).
     Two prompts in one session: the first names JEV and the variable in exactly one line,
     the second says nothing, and no rule-based judgment is made in either."""
     _confirm(records, "SR-004")
-    (records / ".iaso" / "config.yaml").write_text("judgment:\n  backend: jev\n",
+    (records / ".iaso" / "config.yaml").write_text("judgment:\n  backend: judge\n",
                                                    encoding="utf-8")
     text = "approvals should now stay after an edit, SR-004"
     first = _run(records, hook_input, text, backend=prompt.LAZY)
     second = _run(records, hook_input, text, backend=prompt.LAZY)
     [line] = [ln for ln in first.splitlines() if "judging unavailable" in ln]
-    assert "JEV" in line and "TYPESAFE_API_KEY" in line
+    assert "judge" in line and "OPENROUTER_API_KEY" in line
     assert "judging unavailable" not in second
     assert "this may change" not in first + second
     assert not (records / ".iaso" / "session" / "intent_flags.jsonl").exists()
@@ -237,7 +237,7 @@ def test_nothing_relevant_prints_nothing(records: Path, hook_input) -> None:
 # --- SHOULD items -----------------------------------------------------------------------
 
 
-@pytest.mark.sr("SR-242")
+@pytest.mark.sr("SR-461")
 def test_prints_queued_escalations(records: Path, hook_input) -> None:
     queue = records / ".iaso" / "session" / "escalations.jsonl"
     queue.parent.mkdir(parents=True, exist_ok=True)

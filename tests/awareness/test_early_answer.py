@@ -213,7 +213,7 @@ def _divisions(tmp_path: Path) -> tuple[Path, Path]:
 
 
 @pytest.mark.parametrize("judge", [_Verdict("heuristic", "benign", 0.6),
-                                   _Verdict("jev", "benign", 0.55)])
+                                   _Verdict("judge", "benign", 0.55)])
 def test_capture_overlap_without_a_confident_verdict_names_both(tmp_path: Path,
                                                                 judge: Any) -> None:
     from awareness.scenario import new_requirement
@@ -244,7 +244,7 @@ def test_confident_jev_still_says_compatible(tmp_path: Path) -> None:
 
     main, _other = _divisions(tmp_path)
     result = new_requirement(main, "status colours", "The card is green when aligned.",
-                             backend=_Verdict("jev", "benign", 0.9))
+                             backend=_Verdict("judge", "benign", 0.9))
     assert any("judged compatible, nothing to ask" in line for line in result.lines)
 
 

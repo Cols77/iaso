@@ -1,7 +1,7 @@
 """Optional, advisory judgment (spec 8.2): ``get_backend`` and ``get_cascade``.
 
 Parts of iaso that need no judgment work without any judgment service. ``judgment.backend``
-in ``config.yaml`` in the records folder picks the judge: ``jev`` (needs a key outside the
+in ``config.yaml`` in the records folder picks the judge: ``decider`` (needs a key outside the
 repository),
 ``disabled`` or ``fake`` (tests). There is no rule-based stand-in (INT-029): with no judge
 configured, or a judge that has no key, times out or fails, judging raises
@@ -22,19 +22,20 @@ from typing import Any
 from iaso.contracts import FidelityPacket, Judgment, LinkState, Record
 from iaso.paths import state_dir
 
-BACKENDS = ("jev", "disabled", "fake")
+BACKENDS = ("judge", "disabled", "fake")
 NOTICE_WINDOW_S = 12 * 3600
 # SR-359: a judge's red line not looked at this long is rechecked (report-b3f947ec)
 JUDGE_RECHECK_S = 15 * 60
 
 # Canned answers for the ``fake`` backend: {(action, subject): (verdict, confidence)}.
 FAKE_ANSWERS: dict[tuple[str, str], tuple[str, float]] = {}
+DECISION_JUDGE_LABEL = "decision judge"
 
 
 class JudgmentUnavailable(RuntimeError):
     """The configured judge cannot answer: not configured, no key, timed out or failed.
 
-    ``judge`` names the judge (``JEV``, or ``no judge`` when none is configured) and ``cause``
+    ``judge`` names the judge (``judge``, or ``no judge`` when none is configured) and ``cause``
     says why; the message is one line. ``code`` is the cause code when the raiser knows it and
     ``detail`` the band's short words for it (SR-359). No rule-based judge answers in its place
     (INT-029)."""
@@ -44,7 +45,8 @@ class JudgmentUnavailable(RuntimeError):
         self.cause = cause
         self.code = code
         self.detail = detail
-        super().__init__(f"{judge}: {cause}")
+        label = DECISION_JUDGE_LABEL if judge == "decision" else judge
+        super().__init__(f"{label}: {cause}")
 
 
 def _config(core: Any) -> Any:
@@ -270,13 +272,14 @@ def judge_down(root: Path, judge: str, cause: str, *, code: str = "", detail: st
     changed model replaces its line. ``checked`` is when the judge was last found down, for
     ``recheck_judges``; an unchanged line is rewritten only once a window."""
     code = code or cause_code(cause)
-    detail = detail or cause.removeprefix(f"{judge}: ")
+    label = DECISION_JUDGE_LABEL if judge == "decision" else f"{judge} judge"
+    detail = detail or cause.removeprefix(f"{label}: ").removeprefix(f"{judge}: ")
     plain = next(words for c, _, words in CAUSES if c == code)
     slot = slot or judge
     now = time.time() if now is None else now
     path, held = _judges(root)
     down = held.get("down") if isinstance(held.get("down"), dict) else {}
-    line = f"{judge} judge, {plain} ({detail})"
+    line = f"{label}, {plain} ({detail})"
     was = down.get(slot) if isinstance(down.get(slot), dict) else {}
     if was.get("line") != line or _stale(was, now):
         _keep(path, {**held, "down": {**down, slot: {"code": code, "cause": cause, "line": line,
@@ -301,7 +304,7 @@ def recheck_judges(core: Any, *, now: float | None = None, dispatcher: Any = Non
     """SR-359 EX-3 for a checkout where nothing calls the judge (report-b3f947ec): a red line
     was cleared only by the judge answering a judge job in this checkout, so a quota or a
     missing claude binary long over kept showing. Run by the status refresh: a line not
-    looked at for ``JUDGE_RECHECK_S`` is rechecked, JEV by one cheap probe (its line then
+    looked at for ``JUDGE_RECHECK_S`` is rechecked, judge by one cheap probe (its line then
     goes, or names the cause as it stands now), the model judge by looking its command up
     again when that was the cause (a timed-out or failing model keeps its line until a job
     answers). Never raises: the band is the only thing at stake."""
@@ -314,8 +317,8 @@ def recheck_judges(core: Any, *, now: float | None = None, dispatcher: Any = Non
                  if isinstance(entry, dict) and _stale(entry, now)]
         if not stale:
             return
-        if "JEV" in stale:
-            _probe_jev(core, now)
+        if "decision" in stale:
+            _probe_decider(core, now)
         if "model" in stale and down["model"].get("code") == "not-configured":
             _recheck_model(core, now, dispatcher)
     except Exception:  # noqa: BLE001 - a recheck never breaks the hook or the worker
@@ -325,27 +328,27 @@ def recheck_judges(core: Any, *, now: float | None = None, dispatcher: Any = Non
 PROBE_TIMEOUT_S = 2.0
 
 
-def _probe_jev(core: Any, now: float) -> None:
-    """One cheap JEV call with a 2 s limit (as ``iaso jev status --probe``): answered, JEV's
-    red line goes; not, the line names the cause as it stands now and is stamped checked."""
+def _probe_decider(core: Any, now: float) -> None:
+    """One cheap judge call with a 2 s limit (as ``iaso judge status --probe``): answered, the
+    judge's red line goes; not, the line names the cause as it stands now and is stamped checked."""
     root = Path(core.root)
     client = None
     try:
         backend = get_backend(core, hook=False)
-        if getattr(backend, "name", "") != "jev":
-            raise JudgmentUnavailable("JEV", "; ".join(getattr(backend, "notices", ()))
-                                      or "JEV is not set up", code="not-configured")
+        if getattr(backend, "name", "") != "judge":
+            raise JudgmentUnavailable("decision", "; ".join(getattr(backend, "notices", ()))
+                                      or "The judge is not set up", code="not-configured")
         client = getattr(backend, "client", None)
         if client is not None:
             client.timeout_s = PROBE_TIMEOUT_S
         judgment = backend.entailment("ok", "ok", subject="probe", claim_kind="probe")
     except JudgmentUnavailable as exc:
-        judge_down(root, "JEV", str(exc), code=exc.code, detail=exc.detail, now=now)
+        judge_down(root, "decision", str(exc), code=exc.code, detail=exc.detail, now=now)
         return
-    if str(getattr(judgment, "backend", "")).startswith("jev:"):
-        judge_up(root, "JEV")
+    if str(getattr(judgment, "backend", "")).startswith("judge:"):
+        judge_up(root, "decision")
     else:
-        judge_down(root, "JEV", str(getattr(client, "last_error", None) or "no answer"),
+        judge_down(root, "decision", str(getattr(client, "last_error", None) or "no answer"),
                    now=now)
 
 
@@ -392,22 +395,22 @@ def get_backend(core: Any, *, hook: bool) -> Any:
 
     config = _config(core)
     judgment = config.judgment
-    thresholds = Thresholds.from_config(judgment.jev)
+    thresholds = Thresholds.from_config(judgment.judge)
     name = str(judgment.backend or "").strip().lower()
     if name == "disabled":
         return DisabledBackend(thresholds)
     if name == "fake":
         return FakeBackend(thresholds=thresholds)
-    if name == "jev":
+    if name == "judge":
         try:
-            from iaso.judgment.jev import open_jev
+            from iaso.judgment.decider import open_decider
         except ImportError:
-            raise JudgmentUnavailable("JEV", "the jev backend is not available in this "
+            raise JudgmentUnavailable("decision", "the judge backend is not available in this "
                                       "build", code="not-configured") from None
-        return open_jev(core, config, hook=hook, thresholds=thresholds)
+        return open_decider(core, config, hook=hook, thresholds=thresholds)
     if not name:
         raise JudgmentUnavailable("no judge", "judgment.backend is not set in "
-                                  "the records folder's config.yaml; set it to jev",
+                                  "the records folder's config.yaml; set it to judge",
                                   code="not-configured")
     raise JudgmentUnavailable("no judge", f"judgment.backend is {name!r}, which is not a "
-                              "judge; set judgment.backend to jev", code="not-configured")
+                              "judge; set judgment.backend to judge", code="not-configured")

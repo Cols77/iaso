@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Any
 
 from iaso.contracts import LogEntry, LogStream, MigrationReport
+from iaso.legacy_settings import OLD_SETUP_KIND, read_old_payload
 from iaso.normalize import canonical_json, sha256_bytes
 from iaso.paths import IasoPaths, state_dir
 
@@ -106,12 +107,13 @@ OWNER_TEXT_RECORD_FIELDS: dict[str, tuple[str, ...]] = {
 TELEMETRY_KINDS = frozenset({"judgment"})
 LOCAL_KINDS = frozenset({
     "verdict", "trial", "card-press", "card-settled", "card-withdrawn", "gate", "read-entry",
-    "job-note", "triage", "merge-evidence", "repin", "relink", "unlink", "eval-run", "jev-setup",
+    "job-note", "triage", "merge-evidence", "repin", "relink", "unlink", "eval-run", "judge-setup",
     "intent-gate", "intent-done", "card-unsettled", "answer-unbound",
     "question-withdrawn", "answer-read",
     "study-choice",     # the owner's press on a study idea; the studies stay on the machine too
     # DEC-605, DEC-607: machine-local; a debug case's review, a mod's and the browser's hello
     "selfdebug-review", "mod-hello", "browser-hello",
+    OLD_SETUP_KIND,   # old setup entries still on disk stay ignored by git
 }) | OWNER_WORDS_KINDS
 
 _KIND_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
@@ -162,7 +164,7 @@ class LogError(RuntimeError):
 
 
 # approvals written from the owner's words or a judge's verdict come from the worker (SR-210)
-WORKER_ONLY_BY = frozenset({"owner-words", "auto-model", "auto-jev"})
+WORKER_ONLY_BY = frozenset({"owner-words", "auto-model", "auto-judge"})
 # entry kinds only the worker writes
 WORKER_ONLY_KINDS = frozenset({"pre-intent"})
 
@@ -860,9 +862,12 @@ def _to_entry(stream: LogStream, raw: Mapping[str, Any], offset: int, name: str)
     if get("kind") == "test-run" and "slim" in (get("payload") or ()):
         raw = {**raw, "payload": expand_test_run(raw["payload"])}
         get = raw.get
+    stored = get("payload") or {}
+    payload = read_old_payload(stored)
     entry = object.__new__(LogEntry)
     entry.__dict__.update(stream=stream, kind=str(get("kind", "")), at=str(get("at", "")),
-                          marker=str(get("marker", "none")), payload=get("payload") or {},
+                          marker=str(get("marker", "none")),
+                          payload=payload, stored_payload=stored if payload is not stored else None,
                           prev=get("prev"), digest=str(get("digest", "")), offset=offset,
                           name=name)
     return entry
@@ -1556,7 +1561,7 @@ def split_owner_words(kind: str, payload: Mapping[str, Any]
     """The payload without the owner's text (DEC-116) and the ``owner-words`` payloads that
     hold it, one per distinct text."""
     fields = OWNER_TEXT_FIELDS.get(kind)
-    if payload.get("by") in ("auto-jev", "auto-model"):   # the judge's own words stay
+    if payload.get("by") in ("auto-judge", "auto-model"):   # the judge's own words stay
         fields = None
     kept = dict(payload)
     held: dict[str, dict[str, Any]] = {}

@@ -1,5 +1,5 @@
 """Every surface that states a confirmed record says who confirmed it: you, you (relayed), a
-judge with its model and score ("judge-approved (auto-jev, jev-1.13, 0.96)", SR-251), with the
+judge with its model and score ("judge-approved (auto-judge, jev-1.13, 0.96)", SR-251), with the
 "self-recorded message" label (R8 B, R13 Q4). One label path
 (``iaso.present.cards.confirmed_label``); one test per surface."""
 
@@ -18,11 +18,11 @@ from iaso.contracts import Target
 SELF = "self-recorded message"
 CASES = [("owner", "", "confirmed by you"),
          ("agent-relayed", "", "confirmed by you (relayed)"),
-         ("auto-jev", "", "judge-approved (auto-jev, jev-1.13, 0.96)"),
+         ("auto-judge", "", "judge-approved (auto-judge, jev-1.13, 0.96)"),
          ("auto-model", "", "judge-approved (auto-model, haiku, 0.8)"),
          ("agent-relayed", SELF, f"confirmed by you (relayed), {SELF}")]
-IDS = ["owner", "agent-relayed", "auto-jev", "auto-model", "self-recorded"]
-AUTO = {"auto-jev": {"score": 0.96, "model_version": "jev-1.13"},
+IDS = ["owner", "agent-relayed", "auto-judge", "auto-model", "self-recorded"]
+AUTO = {"auto-judge": {"score": 0.96, "model_version": "jev-1.13"},
         "auto-model": {"model": "haiku", "confidence": 0.8}}
 
 
@@ -46,7 +46,7 @@ def _confirmed(monkeypatch, by: str, extra: str) -> None:
         return out
 
     monkeypatch.setattr(api.Core, "status", status)
-    words = {"owner": "you", "agent-relayed": "you (relayed)", "auto-jev": "JEV",
+    words = {"owner": "you", "agent-relayed": "you (relayed)", "auto-judge": "judge",
              "auto-model": "auto-model"}[by]
     fake_capture(monkeypatch, confirmation_label=lambda core, record_id: (
         f"confirmed by {words}" + (f", {extra}" if extra else "")))

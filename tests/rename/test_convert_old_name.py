@@ -276,15 +276,15 @@ def test_the_user_level_settings_are_carried_over_untouched(tmp_path: Path, monk
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     (tmp_path / OLD).mkdir()
-    key = tmp_path / OLD / "jev"
+    key = tmp_path / OLD / "judge"
     key.write_text("secret", encoding="utf-8")
     key.chmod(0o600)
     (tmp_path / "iaso").mkdir()
     (tmp_path / "iaso" / "kept").write_text("mine", encoding="utf-8")
     (tmp_path / OLD / "kept").write_text("old", encoding="utf-8")
     lines = _carry_user_config()
-    assert (tmp_path / "iaso" / "jev").read_text() == "secret"
-    assert (tmp_path / "iaso" / "jev").stat().st_mode & 0o777 == 0o600
+    assert (tmp_path / "iaso" / "judge").read_text() == "secret"
+    assert (tmp_path / "iaso" / "judge").stat().st_mode & 0o777 == 0o600
     assert (tmp_path / "iaso" / "kept").read_text() == "mine"   # one that exists is kept
     assert all("secret" not in line for line in lines) and lines
 

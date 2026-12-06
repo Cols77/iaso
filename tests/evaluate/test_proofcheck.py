@@ -155,7 +155,7 @@ def test_sr397_ex10_the_sandbox_finds_claude_and_reaches_the_judge(core, tmp_pat
     import sys
 
     from iaso.capture.configfile import update_section
-    from iaso.judgment import jev
+    from iaso.judgment import decider as jev
 
     installed = tmp_path / "npm" / "bin"
     installed.mkdir(parents=True)
@@ -165,16 +165,17 @@ def test_sr397_ex10_the_sandbox_finds_claude_and_reaches_the_judge(core, tmp_pat
     home = tmp_path / "home"
     (home / ".config" / "iaso").mkdir(parents=True)
     key = "sk-evaluator-live-test-key"
-    store = home / ".config" / "iaso" / "jev"   # the user's store, in and out of the sandbox
+    store = home / ".config" / "iaso" / "judge"   # the user's store, in and out of the sandbox
     store.write_text(key, encoding="utf-8")
     monkeypatch.setattr(jev, "user_store_path", lambda: store)
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
-    for name in ("TYPESAFE_API_KEY", "OPENROUTER_API_KEY"):
+    for name in ("OPENROUTER_API_KEY", "OPENROUTER_API_KEY"):
         monkeypatch.delenv(name, raising=False)
-    update_section(core.root, "judgment", {"backend": "jev"})
+    update_section(core.root, "judgment", {"backend": "judge"})
     src = str(Path(proofcheck.__file__).resolve().parents[2])
-    probe = ("import shutil; from pathlib import Path; from iaso.judgment.jev import key_source; "
+    probe = ("import shutil; from pathlib import Path; "
+             "from iaso.judgment.decider import key_source; "
              "print(shutil.which('claude')); print(key_source(Path.cwd()))")
     seen = {}
 

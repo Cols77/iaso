@@ -6,7 +6,7 @@ behaviour, which says nothing about this record. The model is ``understand.repin
 (Sonnet by default) through the one configured dispatcher. No rule-based answer: a model that
 cannot be reached, or an answer that fails the schema, is no verdict, so nothing is repinned.
 
-SR-114 makes it a cascade: JEV first, repinning alone above a calibrated threshold; then Sonnet;
+SR-114 makes it a cascade: judge first, repinning alone above a calibrated threshold; then Sonnet;
 and when Sonnet says the change matters, Opus (``understand.diagnose_model``) diagnoses which
 way it goes (SR-113): reword the record, send the change back to development, or ask the
 owner."""
@@ -120,7 +120,7 @@ class ModelMeaningJudge:
 
 
 def _cut_timeout(target: Any, seconds: float) -> None:
-    """Lower ``target.timeout_s`` (a dispatcher's, each host's of a fallback, or the JEV
+    """Lower ``target.timeout_s`` (a dispatcher's, each host's of a fallback, or the judge
     client's) to ``seconds``, never raise it; a stub without one is left alone. Floored at
     0.05 s: a zero timeout reads as "no timeout" to sockets and subprocesses alike."""
     for host in getattr(target, "hosts", None) or [target]:
@@ -154,18 +154,18 @@ def open_judge(core: Any) -> ModelMeaningJudge | None:
     return ModelMeaningJudge(dispatcher)
 
 
-# --------------------------------------------------------------------------- the JEV tier
-# SR-114 EX-1, EX-6: before Sonnet, JEV is asked the requirement-aware yes/no question the
-# repin eval scores (``evalrepin.JevRepinJudge`` asks this same one). Only a probability at or
-# above ``understand.repin_jev_threshold`` (set from the labelled set, where it repins nothing
-# changed) repins on JEV alone; below it, with JEV unreachable or with no threshold set,
-# Sonnet judges. A low answer is never a "changed" verdict: JEV just does not clear the link.
+# --------------------------------------------------------------------------- the judge tier
+# SR-114 EX-1, EX-6: before Sonnet, judge is asked the requirement-aware yes/no question the
+# repin eval scores (``evalrepin.DeciderRepinJudge`` asks this same one). Only a probability at or
+# above ``understand.repin_judge_threshold`` (set from the labelled set, where it repins nothing
+# changed) repins on judge alone; below it, with judge unreachable or with no threshold set,
+# Sonnet judges. A low answer is never a "changed" verdict: judge just does not clear the link.
 
-JEV_QUESTION = ("Does the linked end, as it is now, still do everything the requirement and "
+DECIDER_QUESTION = ("Does the linked end, as it is now, still do everything the requirement and "
                 "its examples say, with nothing they rely on removed, contradicted or broken?")
 
 
-def jev_prompt(*, requirement: str, link_id: str, link_kind: str, path: str,
+def decider_prompt(*, requirement: str, link_id: str, link_kind: str, path: str,
                change: str, requirement_before: str = "", end: str = "") -> str:
     text = f"Requirement:\n{requirement}\n\n"
     if requirement_before:
@@ -178,29 +178,30 @@ def jev_prompt(*, requirement: str, link_id: str, link_kind: str, path: str,
     return text
 
 
-def jev_probability(backend: Any, prompt: str) -> float:
-    """JEV's probability of yes; ``JudgmentUnavailable`` when it cannot answer."""
+def decider_probability(backend: Any, prompt: str) -> float:
+    """the judge's probability of yes; ``JudgmentUnavailable`` when it cannot answer."""
     from iaso.judgment import JudgmentUnavailable
     from iaso.judgment.model import JudgmentQuestion
 
-    question = JudgmentQuestion.noul(JEV_QUESTION, "unchanged", "changed")
+    question = JudgmentQuestion.noul(DECIDER_QUESTION, "unchanged", "changed")
     record = backend._ask([("yes_no", question)], prompt)
     if record is None:
-        raise JudgmentUnavailable("JEV", "no answer")
+        raise JudgmentUnavailable("decision", "no answer")
     return float(record.answers["yes_no"].value)
 
 
-class JevTier:
-    """``clears`` is JEV's probability when it is at or above the threshold, else None (go
-    on to Sonnet). It never raises: an unreachable JEV is skipped, nothing is guessed."""
+class DeciderTier:
+    """``clears`` is the judge's probability when it is at or above the threshold, else None (go
+    on to Sonnet). It never raises: an unreachable judge is skipped, nothing is guessed."""
 
-    name = "jev"
+    name = "judge"
 
     def __init__(self, backend: Any, threshold: float) -> None:
         self.backend, self.threshold = backend, float(threshold)
 
     def time_limit(self, seconds: float) -> None:
-        """SR-310: JEV's HTTP call answers within ``seconds`` or the tier passes (to Sonnet)."""
+        """SR-310: the judge's HTTP call answers within ``seconds`` or the tier passes (to
+        Sonnet)."""
         _cut_timeout(getattr(self.backend, "client", None), seconds)
 
     def clears(self, *, requirement: str, link_id: str, link_kind: str, path: str,
@@ -209,33 +210,33 @@ class JevTier:
         if (not change and not requirement_before) or len(change) > DIFF_MAX:
             return None
         try:
-            p = jev_probability(self.backend, jev_prompt(
+            p = decider_probability(self.backend, decider_prompt(
                 requirement=requirement, link_id=link_id, link_kind=link_kind, path=path,
                 change=change, requirement_before=requirement_before,
                 end="" if change else after[:DIFF_MAX]))
-        except Exception:  # noqa: BLE001 - JEV unreachable or failing: Sonnet judges
+        except Exception:  # noqa: BLE001 - judge unreachable or failing: Sonnet judges
             return None
         return p if p >= self.threshold else None
 
 
-def open_jev_tier(core: Any) -> JevTier | None:
-    """The JEV tier, or None when no threshold is set (EX-6) or JEV cannot be had."""
-    threshold = core.config.understand.repin_jev_threshold
+def open_decider_tier(core: Any) -> DeciderTier | None:
+    """The judge tier, or None when no threshold is set (EX-6) or judge cannot be had."""
+    threshold = core.config.understand.repin_judge_threshold
     if threshold is None:
         return None
     try:
         threshold = float(threshold)
     except (TypeError, ValueError):
         return None
-    from iaso.judgment.jev import JevBackend, open_jev
+    from iaso.judgment.decider import DeciderBackend, open_decider
     from iaso.judgment.tiers import Thresholds
 
     try:
-        backend = open_jev(core, core.config, hook=False,
-                           thresholds=Thresholds.from_config(core.config.judgment.jev))
-    except Exception:  # noqa: BLE001 - no key, or JEV not configured: the tier is off
+        backend = open_decider(core, core.config, hook=False,
+                           thresholds=Thresholds.from_config(core.config.judgment.judge))
+    except Exception:  # noqa: BLE001 - no key, or judge not configured: the tier is off
         return None
-    return JevTier(backend, threshold) if isinstance(backend, JevBackend) else None
+    return DeciderTier(backend, threshold) if isinstance(backend, DeciderBackend) else None
 
 
 # --------------------------------------------------------------------------- the Opus step

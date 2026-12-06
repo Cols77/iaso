@@ -67,7 +67,7 @@ def status_card(snapshot: Any, *, ascii: bool = False) -> str:
     total = _int(data, "requirements_total")
     confirmed = _int(data, "requirements_confirmed")
     by = data.get("confirmed_by") if isinstance(data.get("confirmed_by"), Mapping) else {}
-    judged = _int(by, "auto-jev") + _int(by, "auto-model")
+    judged = _int(by, "auto-judge") + _int(by, "auto-model")
     parts = [state]
     summary = clip(data.get("intent_summary") or "", SUMMARY_WIDTH)
     if summary:

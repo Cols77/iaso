@@ -1,10 +1,10 @@
-"""``iaso understand eval --compare haiku,jev [--set PATH]``: the judges side by side on the
+"""``iaso understand eval --compare haiku,decider [--set PATH]``: the judges side by side on the
 owner-labelled set ``evalset/judge_labelled.json``.
 
 Each item is one record version with the owner's words and the confirmed records it must
 agree with, and the verdict the owner's own answer implies. Every judge gives a verdict and a
 score, its probability that the record is ``supported`` (Haiku: its confidence when it says
-supported, one minus it otherwise; JEV: the probability of ``yes``). Scored per judge:
+supported, one minus it otherwise; judge: the probability of ``yes``). Scored per judge:
 accuracy on supported-versus-not, false-accept rate, recall of supported, Brier score of the
 score, and the lowest threshold at which no unsupported item is accepted, with the recall it
 keeps. A judge that cannot be reached is an error naming it (INT-029): no fallback, no
@@ -20,13 +20,13 @@ from pathlib import Path
 from typing import Any
 
 from iaso.contracts import DispatchError, Job, NoModel
-from iaso.judgment.jev import JEV_CHOICE_QUESTION, JEV_CHOICES  # SR-183: moved there
+from iaso.judgment.decider import DECIDER_CHOICE_QUESTION, DECIDER_CHOICES  # SR-183: moved there
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_SET = HERE / "evalset" / "judge_labelled.json"
-JUDGES = ("haiku", "jev", "jev-choice")
+JUDGES = ("haiku", "judge", "decider-choice")
 EXPECTED = ("supported", "beyond", "contradicts")
-JEV_QUESTION = ("Is this record faithful to the owner's words and consistent with the "
+DECIDER_QUESTION = ("Is this record faithful to the owner's words and consistent with the "
                 "confirmed records? yes means supported: it says what the owner said, with "
                 "nothing added, dropped or changed, and it does not conflict with the "
                 "confirmed records.")
@@ -125,12 +125,12 @@ class HaikuJudge:
         raise CompareError(self.name, f"no usable verdict for {item['id']}")
 
 
-class JevJudge:
-    """One typed yes/no question through the JEV backend; no heuristic fallback. A "no" is
+class DeciderJudge:
+    """One typed yes/no question through the judge backend; no heuristic fallback. A "no" is
     mapped to not-supported (no second contradiction question: the verdict kinds beyond and
     contradicts are not told apart by one yes/no)."""
 
-    name = "jev"
+    name = "judge"
 
     def __init__(self, backend: Any) -> None:
         self.backend = backend
@@ -154,23 +154,23 @@ class JevJudge:
         return CompareError(self.name, f"unreachable ({err or 'no answer'})")
 
     def judge(self, item: Mapping[str, Any], context: Sequence[Mapping[str, str]]) -> Verdict:
-        p = self.backend.yes_probability(JEV_QUESTION, self.prompt(item, context),
+        p = self.backend.yes_probability(DECIDER_QUESTION, self.prompt(item, context),
                                          true="supported", false="not supported")
         if p is None:
             raise self.unreachable()
         return Verdict("supported" if p >= 0.5 else "not-supported", p)
 
 
-class JevChoiceJudge(JevJudge):
-    """JEV asked one choice over the three verdicts: the label is JEV's choice and the score
-    its probability of ``supported``, so beyond and contradicts are told apart."""
+class DeciderChoiceJudge(DeciderJudge):
+    """The judge asked one choice over the three verdicts: the label is the judge's choice and the
+    score its probability of ``supported``, so beyond and contradicts are told apart."""
 
-    name = "jev-choice"
+    name = "decider-choice"
 
     def judge(self, item: Mapping[str, Any], context: Sequence[Mapping[str, str]]) -> Verdict:
         from iaso.judgment.model import JudgmentQuestion
 
-        question = JudgmentQuestion.choice(JEV_CHOICE_QUESTION, JEV_CHOICES)
+        question = JudgmentQuestion.choice(DECIDER_CHOICE_QUESTION, DECIDER_CHOICES)
         record = self.backend._ask([("verdict", question)], self.prompt(item, context))
         if record is None:
             raise self.unreachable()
@@ -195,27 +195,28 @@ def open_judges(core: Any, names: Sequence[str]) -> list[Any]:
             if reason:
                 raise CompareError("haiku", f"unavailable ({reason})")
             judges.append(HaikuJudge(dispatcher, core.config.understand.judge_model))
-        elif name in ("jev", "jev-choice") or name.startswith("decide:"):
+        elif name in ("judge", "decider-choice") or name.startswith("decide:"):
             from iaso.judgment import JudgmentUnavailable
-            from iaso.judgment.jev import JevBackend, open_jev
+            from iaso.judgment.decider import DeciderBackend, open_decider
             from iaso.judgment.tiers import Thresholds
 
-            thresholds = Thresholds.from_config(core.config.judgment.jev)
+            thresholds = Thresholds.from_config(core.config.judgment.judge)
             try:
-                backend = open_jev(core, core.config, hook=False, thresholds=thresholds)
+                backend = open_decider(core, core.config, hook=False, thresholds=thresholds)
             except JudgmentUnavailable as exc:
                 raise CompareError(name, str(exc)) from exc
-            if not isinstance(backend, JevBackend):
+            if not isinstance(backend, DeciderBackend):
                 raise CompareError(name, "no decisions key")
             if name.startswith("decide:"):
                 # Another decision model behind the same Decisions endpoint and key.
-                backend = JevBackend(core, backend.client, model=name.split(":", 1)[1],
+                backend = DeciderBackend(core, backend.client, model=name.split(":", 1)[1],
                                      validated_against=None, thresholds=thresholds)
-                judge = JevJudge(backend)
+                judge = DeciderJudge(backend)
                 judge.name = name
                 judges.append(judge)
             else:
-                judges.append(JevJudge(backend) if name == "jev" else JevChoiceJudge(backend))
+                judges.append(DeciderJudge(backend) if name == "judge"
+                              else DeciderChoiceJudge(backend))
         else:
             raise CompareError(name, f"unknown judge (use {', '.join(JUDGES)} or decide:<model>)")
     return judges

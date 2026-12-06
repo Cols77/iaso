@@ -62,7 +62,7 @@ class Judge:
 
 def _resolve(repo: Path, link: str, judge: Judge):
     return repin_after_tests(open_core(repo), link, runner=lambda paths: (True, "ran"),
-                             judge=judge, jev=None, diagnoser=None, session="s1")
+                             judge=judge, decider=None, diagnoser=None, session="s1")
 
 
 def _code_link(repo: Path, write_record, *, kept: bool) -> None:

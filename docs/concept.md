@@ -7,6 +7,11 @@ trial. A record is confirmed by the owner's answer on a card, by the owner's own
 alone never confirms. There is no settle on/off, triage offer, `iaso relay`, `/iaso confirm`
 or agent-run conflict relay; passages below that name them are history.
 
+Current judge (INT-142): iaso uses HeyGen Decision Turbo and falls back to Perplexity Decider
+V1.3 through OpenRouter. When the owner enables automatic confirmation, it uses a 0.9 base threshold without requiring calibration.
+Use `iaso judge setup`, `iaso judge status`, and `iaso judge calibrate` for the current judge.
+The sections that describe TypeSafe or the retired JEV configuration are historical.
+
 Status: reference document. Written 2026-10-05 from the owner intent brief of the same day.
 The owner does not review this document; independent verifier agents check it, and every
 iaso artifact, against the owner's words quoted below. When this document and the owner's
@@ -69,11 +74,11 @@ D18 is the owner's checkpoint answers R13 of the same day:
 | D11 | Owner does not review; agents verify: the owner reviews neither this spec nor any plan, and independent verifier agents check every artifact against the owner's words. Implementation available by tomorrow morning (9 hours): sub-project 1 has a time-boxed slice that must be dogfoodable by then (section 11). | "I wont review the concept spec or any plan. use agents that verify that my intent based on that conversation is respected. I want to have the implementation available by tomorrow morning (in 9 hours)." |
 | D12 | The repository and CLI are named iaso (a iaso line checks true alignment). | "coherence is a bit confusing because it's a usefull word to use." |
 | D13 | Presentation and context economy (ruling R9). Hooks inject a compact, deduplicated delta: one line per record (ID, title, state), only when it is newly relevant in the session or changed, within a per-turn token budget, nothing when nothing is new; details by `iaso show`; a session brief of a few lines and a pointer. The owner sees a one-line status card by default and the full intent card only when it matters, configurable `full`, `compact` or `off`. Owner commands take plain language and answer in the owner's terms (`/iaso explain <anything>` replaces `iaso why <file\|ID>`). `iaso view` writes a generated Obsidian vault of the records for deep review; editing it never approves. | "isnt there a smarter way to do this? Isnt the risk to bloat the context way too fast with redundant tokens?" / "a proper way to present the relevant information to the user, but only when it is important. Otherwise it should only be small card ... collapsible or configured to be disabled." / "the user don't necessarily know the code ... All the commands should be designed to handle this properly" / "use obsidian as the frontend perhaps?" |
-| D14 | JEV-assisted confirmation (ruling R8). A: triage, always available: the judgment backend rates each proposed record's faithfulness to the owner's words and groups the low-risk ones, which the owner confirms in one line with explicit words; it never approves by itself. B: a narrow auto-approval, opt-in and off by default, only for records derived directly from the owner's own words, only with JEV and a passing calibration (D17), recorded `by: auto-jev`, labelled everywhere, revocable and listed at the merge boundary; never for a decision that matters, an escalated spec set or an edit of an owner-confirmed record. Commands `iaso triage`, `iaso config auto-approve on\|off`, `iaso config show`, `iaso jev status`, `iaso jev setup` (sections 4.6 and 8). | "Ok for A+B" / "there should be a command for that" |
+| D14 | JEV-assisted confirmation (ruling R8). A: triage, always available: the judgment backend rates each proposed record's faithfulness to the owner's words and groups the low-risk ones, which the owner confirms in one line with explicit words; it never approves by itself. B: a narrow auto-approval, opt-in and off by default, only for records derived directly from the owner's own words, only with JEV and a passing calibration (D17), recorded `by: auto-jev`, labelled everywhere, revocable and listed at the merge boundary; never for a decision that matters, an escalated spec set or an edit of an owner-confirmed record. Commands `iaso triage`, `iaso config auto-approve on\|off`, `iaso config show`, the former judge status command, the former judge setup command (sections 4.6 and 8). | "Ok for A+B" / "there should be a command for that" |
 | D15 | Parallel work by awareness instead of locks: git is the coordinator and iaso holds no shared mutable runtime state; collision-free IDs, logs that never conflict, a frontmatter-aware merge driver, cross-worktree awareness, and `iaso check --merge` on the merge result (ruling R10; sub-project 6, section 11). | "yes" |
 | D16 | Brainstorming-grade intent clarification: a `iaso-clarify` skill, written for iaso, that scales its depth to the request (trivial, incremental, escalated), asks only the questions whose answer changes what gets built, one per message, multiple choice with a recommendation, each recorded as a `DEC` that matters (ruling R11; sections 5.2 and 9). | "during the intent clarification, claude code should use some kind of brainstorming skill to improve intent capture capability" |
 | D17 | Port the missing JEV pieces from pi-agent-factory: calibration on the owner's own confirmed and revoked records, a prerequisite for D14 B; edge alignment (`iaso align`); ownership proposals for untraced changes; a hidden-dependency scan as drift hints. All work in a degraded form with the heuristic, all are logged and advisory (ruling R12; section 8). | "Ok adopt the missing pieces you're mentionning" |
-| D18 | Checkpoint answers (ruling R13, given directly by the owner). Q1 calibration (DEC-018): mixed evidence, per record kind at least 20 of the owner's past decisions and at least 5 "no" examples, up to half of them generated variations, none wrongly accepted; the real/generated split shown in `iaso jev status` and the calibration entry. Q2 grouped ok (DEC-017): the offer line names up to about 5 records by title, then "+N more (see iaso triage)"; the owner's "ok" approves exactly the pinned list (hashes), which `iaso triage` shows in full. Q3 auto-approval: a requirement qualifies only when JEV judges that the owner's logged words support its wording and every one of its examples. Q4 hosts without a prompt hook: a chat "ok" may confirm, labelled "self-recorded message" in `iaso show`, the merge-boundary glance and the host status. Q5 scope: everything in R8, R11 and R12 is a must (sections 4.6, 8 and 9). | Q1 "MIXED EVIDENCE" / Q2 "TOP 5 + MORE" / Q3 "WORDING + EXAMPLES" / Q4 "YES, LABELLED" / Q5 "EVERYTHING" |
+| D18 | Checkpoint answers (ruling R13, given directly by the owner). Q1 calibration (DEC-018): mixed evidence, per record kind at least 20 of the owner's past decisions and at least 5 "no" examples, up to half of them generated variations, none wrongly accepted; the real/generated split shown in the former judge status command and the calibration entry. Q2 grouped ok (DEC-017): the offer line names up to about 5 records by title, then "+N more (see iaso triage)"; the owner's "ok" approves exactly the pinned list (hashes), which `iaso triage` shows in full. Q3 auto-approval: a requirement qualifies only when JEV judges that the owner's logged words support its wording and every one of its examples. Q4 hosts without a prompt hook: a chat "ok" may confirm, labelled "self-recorded message" in `iaso show`, the merge-boundary glance and the host status. Q5 scope: everything in R8, R11 and R12 is a must (sections 4.6, 8 and 9). | Q1 "MIXED EVIDENCE" / Q2 "TOP 5 + MORE" / Q3 "WORDING + EXAMPLES" / Q4 "YES, LABELLED" / Q5 "EVERYTHING" |
 
 ## 2. Problem
 
@@ -936,7 +941,10 @@ IDs, no unconfirmed edits of confirmed records, hash chain intact), the claims c
 log-integrity check against git, then promotes the resulting evidence into the committed log.
 This is the only place where heavy guarantees are paid for.
 
-## 8. Optional judgment backend (JEV) and the heuristic default
+## 8. Historical judgment backend design
+
+This section records the original design. INT-142 and its successor requirements describe
+the current OpenRouter judge and its primary and fallback models.
 
 Some loop decisions are classifications: does this prompt change that requirement, is this
 diff cosmetic or material, does this code still fit its requirement. iaso answers them with a
@@ -953,9 +961,8 @@ name, and explicit `judgment.jev` values win. The key is read from the environme
 named by `judgment.jev.credential_env` (default `TYPESAFE_API_KEY`, or `OPENROUTER_API_KEY`
 with the OpenRouter preset): first the process environment, then the env file that the
 user-level `~/.config/iaso/jev.json` names (read in place, never copied; refused inside the
-repository), then the older user store `~/.config/iaso/jev`. The owner sets it up by saying
-`/iaso jev setup openrouter` (the agent runs `iaso jev setup`, which records only the
-provider, model and variable NAME, never the secret) and checks it with `/iaso jev status`.
+repository), then the older user store `~/.config/iaso/jev`. Owners used the former setup command to record the provider, model and variable name,
+and the former status command to check it.
 The key never reaches a repository file, log entry, judgment record, notice or output. It is
 used for:
 
@@ -980,8 +987,7 @@ When the resolved model version differs from the version the thresholds were val
 against, automatic acceptance is suspended. Versions are compared through one normalizer (no
 vendor prefix, no leading `~`, no trailing `-YYYYMMDD` snapshot date, no zero patch), so
 `jev-1.13.0` and OpenRouter's `typesafe/jev-1.13-20260917` are one version; `jev-1.14` is a
-change. The same comparison serves tier routing, the logged `version_drift`, `iaso jev
-status` and the calibration checks of auto-approval. In the hook path, the call has a hard timeout of
+change. The same comparison serves tier routing, the logged `version_drift`, the former judge status command and the calibration checks of auto-approval. In the hook path, the call has a hard timeout of
 about 800 ms; a timeout, missing key or error falls back to the heuristic with one logged
 notice. State sent to the service is assembled only from tracked files, with secret-bearing
 paths excluded and deterministic truncation. Every judgment is an append-only log entry with
@@ -1003,26 +1009,26 @@ resolved model version raises its floor, none is needed (DEC-143).
 - `iaso config auto-approve on|off [--backend jev] [--min-probability 0.9]
   [--min-confidence high]` and `iaso config show` run in the owner's terminal only and are
   logged in the event log; `on` refuses when JEV is not configured (DEC-143: calibrated or not).
-- `iaso jev status` (configured? provider, endpoint, key source label, reachable?
-  normalized resolved version) and `iaso jev setup`, which records only the provider, model
+- the former judge status command (configured? provider, endpoint, key source label, reachable?
+  normalized resolved version) and the former judge setup command, which records only the provider, model
   and the NAME of the environment variable that holds the credential (with `--env-file`, the
   user-level `jev.json` that names where it is read) and never stores the secret. The owner
-  reaches them, and calibration, through `/iaso jev status`, `/iaso jev setup openrouter`
-  and `/iaso jev calibrate`. Setting a provider replaces the earlier provider's endpoint,
+  reaches them, and calibration, through the former status command, the former OpenRouter setup command
+  and the former calibration command. Setting a provider replaces the earlier provider's endpoint,
   path and validated version.
 
 **Ported from pi-agent-factory's FEAT-022 (D17, ruling R12).** All four work with the
 heuristic in a degraded form, or report "no judgments available"; with JEV they are cheaper
 and sharper; all judgments are logged and advisory.
 
-1. **Calibration.** `iaso jev calibrate` measures the backend's accuracy on the owner's own
+1. **Calibration.** the former calibration command measures the backend's accuracy on the owner's own
    confirmed and revoked records (a labelled set built from the log) and records thresholds
    per claim kind with the resolved model version. The evidence is mixed (D18, R13 Q1): per
    record kind, at least 20 of the owner's past decisions and at least 5 "no" examples, of
    which up to half may be generated variations (a will flipped to a won't, a flipped
    result, a changed number); JEV must wrongly accept none of them. The split between real
-   and generated examples is shown in `iaso jev status` and in the calibration log entry.
-   The owner reaches it as `/iaso jev calibrate`; the agent runs it.
+   and generated examples is shown in the former judge status command and in the calibration log entry.
+   The owner reaches it as the former calibration command; the agent runs it.
    A passing calibration for the current model version raises the fast track's floor to its
    threshold; none is needed, and a version change only means the floor again (DEC-143).
 2. **Edge alignment.** `iaso align [scope]` collects the scope deterministically (intent ->
@@ -1176,8 +1182,8 @@ lanes after a short contracts phase (`docs/plans/next-plan.md`); each has its sp
      default and the live JEV client only behind the protocol, its credential read from the
      environment;
    - the R8 commands (D14): `iaso triage`, `iaso config auto-approve on|off`,
-     `iaso config show`, `iaso jev status`, `iaso jev setup`; the narrow auto-approval,
-     gated by calibration (`iaso jev calibrate`, D17 item 1);
+     `iaso config show`, the former judge status command, the former judge setup command; the narrow auto-approval,
+     gated by calibration (the former calibration command, D17 item 1);
    - the `iaso-clarify` skill and `iaso clarify` (D16), with the `iaso` skill (now
      `iaso-records`, DEC-036) updated to drive the capture helpers;
    - ownership proposals and the hidden-dependency scan as drift hints (D17 items 3 and 4).

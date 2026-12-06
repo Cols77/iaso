@@ -77,7 +77,7 @@ MODIFY_DELETE = ("  {record} \"{title}\" was changed on {changed} and removed on
 CARD_HEAD = "▸ Conflict {ic} on \"{title}\"   (awaits the owner's choice)"
 CARD_FIELD = "  {name}:"
 CARD_MERGED = "  Merged on their own: {what}"
-CARD_JUDGED = "  Compatible? JEV: {verdict} ({probability:.2f}){reason}"
+CARD_JUDGED = "  Compatible? judge: {verdict} ({probability:.2f}){reason}"
 CARD_NO_JUDGMENT = "  Compatible? no judgment available"
 CARD_UNAVAILABLE = "  Compatible? judging unavailable: {cause}"
 CARD_SAY = ("  Ask the owner with the question tool ({ours}'s, {theirs}'s, or combined): "
@@ -227,10 +227,10 @@ INIT_RESTART = ("iaso: restart the session once so the new hooks take effect; /i
 INIT_GUARD = ("iaso: the agent does not edit the main branch's folder directly; each request is "
               "worked on its own branch in a separate folder (a git worktree). The agent says "
               "where the work is and offers to merge it into main when it is done")
-INIT_JEV_UNSET = ("iaso: the judge is off. The judge (JEV) is the outside model that reads what "
-                  "iaso writes down from your requests and confirms it or asks you; it needs "
-                  "an API key, and none is set. Until then your requests are not checked and "
-                  "what iaso writes down waits. Say \"set up the judge\" to turn it on")
+INIT_JUDGE_UNSET = ("iaso: the judge is off. The judge is the outside model that reads what "
+                    "iaso writes down from your requests and confirms it or asks you; it needs "
+                    "an API key, and none is set. Until then your requests are not checked and "
+                    "what iaso writes down waits. Say \"set up the judge\" to turn it on")
 # clarify --wait, when the check of a request failed and no judge is set up: for the agent
 COULDNT_NO_JUDGE = ("The judge is also not set up in this project (no API key). Tell the owner "
                     "once, in plain words, that their requests are not checked by the judge "
@@ -307,7 +307,7 @@ EARLY_SETTLED = ('iaso: {id} "{title}": the owner settled it on branch {branch}:
                  "build on that")
 EARLY_COMPATIBLE = ('iaso: {id} "{title}" shares its feature with intent in flight on branch '
                     '{branch} ("{summary}"); judged compatible, nothing to ask')
-# R12/R17: only a confident JEV verdict may say "compatible"; a word check or an unsure
+# R12/R17: only a confident judge verdict may say "compatible"; a word check or an unsure
 # verdict names both versions and leaves the call to the agent's reading
 EARLY_UNJUDGED = ('iaso: {id} "{title}" shares its feature with intent in flight on branch '
                   '{branch}; whether they agree could not be judged ({who}): {branch} says '

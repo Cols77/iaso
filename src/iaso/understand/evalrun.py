@@ -145,17 +145,17 @@ def run(command: str, argv: list[str]) -> int:
     parser.add_argument("--fake", action="store_true")
     parser.add_argument("--root", default=None)
     parser.add_argument("--compare", default=None,
-                        help="judges side by side on the labelled set, e.g. haiku,jev")
+                        help="judges side by side on the labelled set, e.g. haiku,decider")
     parser.add_argument("--repin", action="store_true",
                         help="with --compare: the repin meaning judges on the repin set, "
-                             "e.g. sonnet,haiku,sonnet-x3,jev")
+                             "e.g. sonnet,haiku,sonnet-x3,decider")
     parser.add_argument("--set", dest="set_path", default=None)
     args = parser.parse_args(argv)
     from iaso.api import open_core
     from iaso.paths import find_root
 
     if args.repin and not args.compare:
-        print("iaso: eval --repin needs --compare <judges>, e.g. sonnet,haiku,sonnet-x3,jev",
+        print("iaso: eval --repin needs --compare <judges>, e.g. sonnet,haiku,sonnet-x3,decider",
               file=sys.stderr)
         return 2
     core = open_core(find_root(Path(args.root or ".")))

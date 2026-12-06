@@ -99,7 +99,7 @@ def test_ex2_a_judged_meaning_change_goes_to_the_owner_not_to_a_debug_case(
             return meaning_check.Meaning(False, "the line now carries no count")
 
     monkeypatch.setattr(meaning_check, "open_judge", lambda core: Changed())
-    monkeypatch.setattr(meaning_check, "open_jev_tier", lambda core: None)
+    monkeypatch.setattr(meaning_check, "open_decider_tier", lambda core: None)
     core = open_core(stale_link)
     stale.settle_drift(core, "s1", [SimpleNamespace(record="DEC-001")])
     asked = json.loads(judge_mod.questions_path(stale_link, "s1").read_text(encoding="utf-8"))

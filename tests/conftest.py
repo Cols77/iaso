@@ -70,7 +70,7 @@ def owner_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
 
 # Variable families the machine running the tests may set; none may reach a test.
 _ISOLATED_PREFIXES = ("CLAUDE_", "IASO_", "CODEX_", "HERMES_", "GITHEAD_")
-_CREDENTIAL_PREFIXES = ("TYPESAFE_", "OPENROUTER_")
+_CREDENTIAL_PREFIXES = ("OPENROUTER_",)
 
 
 @pytest.fixture(autouse=True)
@@ -100,14 +100,14 @@ def isolated_environment(request: pytest.FixtureRequest, tmp_path_factory: pytes
 def jev_user_files(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory,
                    monkeypatch: pytest.MonkeyPatch) -> None:
     """Tests never read the real user-level JEV files (``~/.config/iaso/jev`` and
-    ``jev.json``); only ``jev_live`` tests do, so a configured machine runs them."""
+    ``judge.json``); only ``jev_live`` tests do, so a configured machine runs them."""
     if request.node.get_closest_marker("jev_live"):
         return
-    from iaso.judgment import jev
+    from iaso.judgment import decider as jev
 
     home = tmp_path_factory.mktemp("user-config")
-    monkeypatch.setattr(jev, "user_store_path", lambda: home / "jev")
-    monkeypatch.setattr(jev, "user_config_path", lambda: home / "jev.json")
+    monkeypatch.setattr(jev, "user_store_path", lambda: home / "judge")
+    monkeypatch.setattr(jev, "user_config_path", lambda: home / "judge.json")
 
 
 @pytest.fixture(autouse=True)

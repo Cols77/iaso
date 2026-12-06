@@ -67,7 +67,7 @@ def test_the_fast_track_never_approves_a_record_captured_against_an_escalated_in
     run_judge_job(repo, [sr])
     assert state_of(repo, sr) == "proposed"
     approvals = open_core(repo).log_read("events", ["approval"])
-    assert not [e for e in approvals if e.payload.get("by") == "auto-jev"]
+    assert not [e for e in approvals if e.payload.get("by") == "auto-judge"]
 
 
 def test_validate_rejects_auto_jev_of_a_record_of_an_escalated_set(ready) -> None:
@@ -78,7 +78,7 @@ def test_validate_rejects_auto_jev_of_a_record_of_an_escalated_set(ready) -> Non
                    "--prompt", digest) == 0
     intent, sr = new_ids(repo, before)
     run_judge_job(repo, [intent, sr])
-    assert state_of(repo, sr) == "confirmed"  # auto-jev while the intent was incremental
+    assert state_of(repo, sr) == "confirmed"  # auto-judge while the intent was incremental
     path = repo / ".iaso" / "intents" / f"{intent}.md"
     path.write_text(path.read_text(encoding="utf-8").replace("mode: incremental",
                                                              "mode: escalated"),

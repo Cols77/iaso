@@ -15,7 +15,7 @@ from iaso.present import owner_text
 from understand.fakes import FakeDispatcher, owner_level
 from understand.test_judge_job import SESSION, intent_text, log_prompt, requirement_text
 
-pytestmark = pytest.mark.sr("SR-252")
+pytestmark = pytest.mark.sr("SR-461")
 
 MESSAGE = "Build the whole checking story: what holds a merge, what it says, how it recovers."
 

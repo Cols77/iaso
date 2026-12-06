@@ -14,7 +14,7 @@ import pytest
 from iaso.api import open_core
 from iaso.contracts import Link, LinkState, Pin, Target
 from iaso.judgment import JudgmentUnavailable, get_backend
-from iaso.judgment import jev as jev_mod
+from iaso.judgment import decider as jev_mod
 from iaso.judgment.model import JudgmentQuestion, JudgmentRequest
 from iaso.judgment.state import assemble_state, is_secret_path
 
@@ -37,7 +37,7 @@ class Stub:
         self.requests: list[dict] = []
         self.delay = 0.0
         self.noul = 0.95
-        self.model = "jev-1.13.0"
+        self.model = "heygen/heygen-decision-1-turbo"
         self.status = 200
         self.usage: dict = {"input_tokens": 10, "output_tokens": 2}
 
@@ -98,10 +98,10 @@ def jev_repo(repo: Path, write_record, stub, monkeypatch, tmp_path: Path):
     (repo / "src").mkdir()
     (repo / "src" / "mod.py").write_text("def f():\n    return 1\n", encoding="utf-8")
     (repo / ".iaso" / "config.yaml").write_text(
-        "judgment:\n  backend: jev\n  hook_timeout_ms: 300\n"
-        f"  jev: {{base_url: '{url}'}}\n", encoding="utf-8")
-    monkeypatch.setenv("TYPESAFE_API_KEY", KEY)
-    monkeypatch.setattr(jev_mod, "user_store_path", lambda: tmp_path / "home" / "jev")
+        "judgment:\n  backend: judge\n  hook_timeout_ms: 300\n"
+        f"  judge: {{base_url: '{url}'}}\n", encoding="utf-8")
+    monkeypatch.setenv("OPENROUTER_API_KEY", KEY)
+    monkeypatch.setattr(jev_mod, "user_store_path", lambda: tmp_path / "home" / "judge")
     return repo, state
 
 
@@ -109,17 +109,17 @@ def test_request_shape_matches_pinned_wire_format(jev_repo) -> None:
     repo, state = jev_repo
     core = open_core(repo)
     backend = get_backend(core, hook=True)
-    assert backend.name == "jev"
+    assert backend.name == "judge"
     [j] = backend.intent_change("instead, SR-004 should change", [core.index()["SR-004"]])
     [request] = state.requests
-    assert request["path"] == "/v1/systemone"
+    assert request["path"] == "/api/alpha/decisions"
     headers = {k.lower(): v for k, v in request["headers"].items()}
     assert headers["authorization"] == f"Bearer {KEY}"
     assert headers["content-type"] == "application/json"
     assert headers["accept"] == "application/json"
     body = request["body"]
     assert set(body) == {"state", "model", "questions"}
-    assert body["model"] == "jev-latest"
+    assert body["model"] == "heygen/heygen-decision-1-turbo"
     assert isinstance(body["state"], str) and "SR-004" in body["state"]
     [question] = body["questions"].values()
     assert question["type"] == "noul"
@@ -129,14 +129,14 @@ def test_request_shape_matches_pinned_wire_format(jev_repo) -> None:
 
 def test_parses_noul_choice_score_answers(jev_repo) -> None:
     repo, state = jev_repo
-    client = jev_mod.JevClient(base_url=jev_repo_url(state, repo), key=KEY, timeout_s=5)
+    client = jev_mod.DeciderClient(base_url=jev_repo_url(state, repo), key=KEY, timeout_s=5)
     request = JudgmentRequest(state="s", questions=(
         ("n", JudgmentQuestion.noul("i", "t", "f")),
         ("c", JudgmentQuestion.choice("i", {"billing": None, "tech": None})),
         ("s", JudgmentQuestion.score("i", ["drifts", "unsure", "fits"]))))
     record = client.judge(request)
     assert record.outcome == "ok"
-    assert record.resolved_version == "jev-1.13.0"
+    assert record.resolved_version == "heygen/heygen-decision-1-turbo"
     assert record.answers["n"].confidence == pytest.approx(0.95)
     assert record.answers["n"].confidence_source == "derived"
     assert record.answers["c"].value == "billing"
@@ -158,9 +158,10 @@ def test_fidelity_score_with_version_drift(jev_repo) -> None:
     core = open_core(repo)
     backend = get_backend(core, hook=False)
     j = backend.fidelity(build_packet(core, None, "SR-004"))
-    assert (j.action, j.verdict, j.backend) == ("fidelity", "fits", "jev:jev-1.13.0")
+    assert (j.action, j.verdict, j.backend) == (
+        "fidelity", "fits", "judge:heygen/heygen-decision-1-turbo")
     assert j.tier == "accept"
-    state.model = "jev-1.14.0"
+    state.model = "heygen/heygen-decision-2-turbo"
     j = get_backend(open_core(repo), hook=False).fidelity(build_packet(core, None, "SR-004"))
     assert j.tier == "escalate-llm"  # accept suspended on version drift
     from iaso.judgment.fidelity import unjudged
@@ -183,7 +184,7 @@ def test_timeout_raises_an_error_naming_jev_and_the_timeout(jev_repo) -> None:
     with pytest.raises(JudgmentUnavailable) as caught:
         backend.intent_change("instead, SR-004 should change", [core.index()["SR-004"]])
     assert time.monotonic() - started < 1.2  # 300 ms hook timeout, no retry
-    assert caught.value.judge == "JEV" and "timeout" in caught.value.cause
+    assert caught.value.judge == "decision" and "timeout" in caught.value.cause
     with pytest.raises(JudgmentUnavailable):  # the rest of the process raises the same error
         backend.intent_change("instead, SR-004 should change", [core.index()["SR-004"]])
     assert len(state.requests) <= 2
@@ -193,31 +194,31 @@ def test_missing_key_raises_an_error_naming_jev_and_the_variable(jev_repo,
                                                                  monkeypatch) -> None:
     """SR-021 EX-1, SR-039 EX-1."""
     repo, state = jev_repo
-    monkeypatch.delenv("TYPESAFE_API_KEY")
+    monkeypatch.delenv("OPENROUTER_API_KEY")
     with pytest.raises(JudgmentUnavailable) as caught:
         get_backend(open_core(repo), hook=True)
-    assert caught.value.judge == "JEV" and "TYPESAFE_API_KEY" in caught.value.cause
+    assert caught.value.judge == "decision" and "OPENROUTER_API_KEY" in caught.value.cause
     assert state.requests == []
 
 
 def test_key_from_user_store(jev_repo, monkeypatch, tmp_path: Path) -> None:
     repo, _ = jev_repo
-    monkeypatch.delenv("TYPESAFE_API_KEY")
-    store = tmp_path / "home" / "jev"
+    monkeypatch.delenv("OPENROUTER_API_KEY")
+    store = tmp_path / "home" / "judge"
     store.parent.mkdir(parents=True)
     store.write_text(KEY + "\n", encoding="utf-8")
     assert jev_mod.resolve_key(repo) == KEY
     assert jev_mod.key_source(repo) == "user-store"
-    assert get_backend(open_core(repo), hook=True).name == "jev"
+    assert get_backend(open_core(repo), hook=True).name == "judge"
 
 
 def test_key_never_read_from_repository(jev_repo, monkeypatch) -> None:
     repo, _ = jev_repo
-    monkeypatch.delenv("TYPESAFE_API_KEY")
-    inside = repo / ".config" / "iaso" / "jev"
+    monkeypatch.delenv("OPENROUTER_API_KEY")
+    inside = repo / ".config" / "iaso" / "judge"
     inside.parent.mkdir(parents=True)
     inside.write_text(KEY, encoding="utf-8")
-    (repo / ".iaso" / "jev").write_text(KEY, encoding="utf-8")
+    (repo / ".iaso" / "judge").write_text(KEY, encoding="utf-8")
     monkeypatch.setattr(jev_mod, "user_store_path", lambda: inside)
     assert jev_mod.resolve_key(repo) is None
     with pytest.raises(JudgmentUnavailable):
@@ -260,7 +261,7 @@ def test_judgment_event_logged_with_fingerprint(jev_repo) -> None:
     payload = events[0].payload
     assert payload["subject"] == "SR-004"
     assert payload["action"] == "intent-change"
-    assert payload["backend"] == "jev:jev-1.13.0"
+    assert payload["backend"] == "judge:heygen/heygen-decision-1-turbo"
     assert payload["fingerprint"] == j.fingerprint and j.fingerprint.startswith("sha256:")
     assert payload["verdict"] == "change" and payload["tier"] == "accept"
 
@@ -279,7 +280,7 @@ def test_drift_triage_through_jev(jev_repo) -> None:
 # -- sp2 7.2 and 11.2: the protocol additions over the stub; the credential's NAME (SR-039)
 
 
-@pytest.mark.sr("SR-243")
+@pytest.mark.sr("SR-461")
 def test_entailment_through_jev_carries_probability_and_label(jev_repo) -> None:
     repo, state = jev_repo
     core = open_core(repo)
@@ -289,14 +290,14 @@ def test_entailment_through_jev_carries_probability_and_label(jev_repo) -> None:
     assert (j.action, j.verdict) == ("faithfulness", "entailed")
     assert j.probability == pytest.approx(0.95)
     assert j.confidence_label == "high"
-    assert backend.version == "jev-1.13.0"
+    assert backend.version == "heygen/heygen-decision-1-turbo"
     [request] = state.requests
     assert "add multiply next to add" in request["body"]["state"]
     state.noul = 0.2
     j = backend.entailment("a", "b", subject="INT-017", claim_kind="intent-readback")
     assert j.verdict == "not-entailed" and j.probability == pytest.approx(0.8)
     events = [e for e in core.log_read("events", ["judgment"])]
-    assert events and events[-1].payload["model_version"] == "jev-1.13.0"
+    assert events and events[-1].payload["model_version"] == "heygen/heygen-decision-1-turbo"
     c = backend.contradiction("make add subtract", core.index()["SR-004"])
     assert c.action == "contradiction" and c.verdict == "contradicts"
     k = backend.choose("Which owns it?", ["SR-004"], subject="src/mod.py")
@@ -305,23 +306,23 @@ def test_entailment_through_jev_carries_probability_and_label(jev_repo) -> None:
     assert a.verdict == "no"
 
 
-@pytest.mark.sr("SR-243")
+@pytest.mark.sr("SR-461")
 def test_credential_read_from_the_named_variable(jev_repo, monkeypatch) -> None:
     repo, state = jev_repo
-    monkeypatch.delenv("TYPESAFE_API_KEY")
+    monkeypatch.delenv("OPENROUTER_API_KEY")
     monkeypatch.setenv("MY_JEV_KEY", KEY)
     config = (repo / ".iaso" / "config.yaml").read_text(encoding="utf-8")
     (repo / ".iaso" / "config.yaml").write_text(
-        config.replace("jev: {", "jev: {credential_env: MY_JEV_KEY, "), encoding="utf-8")
+        config.replace("judge: {", "judge: {credential_env: MY_JEV_KEY, "), encoding="utf-8")
     backend = get_backend(open_core(repo), hook=True)
-    assert backend.name == "jev"
+    assert backend.name == "judge"
     monkeypatch.delenv("MY_JEV_KEY")
     with pytest.raises(JudgmentUnavailable) as caught:
         get_backend(open_core(repo), hook=True)
     assert "MY_JEV_KEY" in str(caught.value)
 
 
-@pytest.mark.sr("SR-243")
+@pytest.mark.sr("SR-461")
 def test_the_new_methods_raise_when_jev_times_out(jev_repo) -> None:
     repo, state = jev_repo
     state.delay = 1.5
@@ -330,7 +331,7 @@ def test_the_new_methods_raise_when_jev_times_out(jev_repo) -> None:
     with pytest.raises(JudgmentUnavailable) as caught:
         backend.entailment("add multiply", "add multiply", subject="INT-017",
                            claim_kind="intent-readback")
-    assert caught.value.judge == "JEV"
+    assert caught.value.judge == "decision"
     for call in (lambda: backend.contradiction("x", core.index()["SR-004"]),
                  lambda: backend.choose("Which?", ["SR-004"], subject="p"),
                  lambda: backend.ask("Q?", "c", subject="SR-004", action="ownership")):
@@ -346,8 +347,8 @@ OR_KEY = "sk-or-test-key-0123456789abcdef"
 
 def _or_config(repo: Path, url: str, extra: str = "") -> None:
     (repo / ".iaso" / "config.yaml").write_text(
-        "judgment:\n  backend: jev\n  hook_timeout_ms: 2000\n"
-        f"  jev: {{provider: openrouter, base_url: '{url}'{extra}}}\n", encoding="utf-8")
+        "judgment:\n  backend: judge\n  hook_timeout_ms: 2000\n"
+        f"  judge: {{base_url: '{url}'{extra}}}\n", encoding="utf-8")
 
 
 def _repo_bytes(repo: Path) -> bytes:
@@ -355,49 +356,45 @@ def _repo_bytes(repo: Path) -> bytes:
                     if p.is_file() and ".git" not in p.parts)
 
 
-@pytest.mark.sr("SR-243")
-def test_provider_preset_defaults_and_explicit_values_win() -> None:
+@pytest.mark.sr("SR-461")
+def test_judge_defaults_and_explicit_values_win() -> None:
     from iaso.config import config_from_mapping
 
-    default = config_from_mapping({}).judgment.jev
-    assert (default["provider"], default["base_url"], default["path"]) == (
-        "typesafe", "https://api.typesafe.ai", "/v1/systemone")
-    jev = config_from_mapping({"judgment": {"jev": {"provider": "openrouter"}}}).judgment.jev
-    assert jev["base_url"] == "https://openrouter.ai"
-    assert jev["path"] == "/api/alpha/decisions"
-    assert jev["model"] == "typesafe/jev-1.13"
-    assert jev["validated_against"] == "typesafe/jev-1.13"
-    assert jev["credential_env"] == "OPENROUTER_API_KEY"
-    assert jev["thresholds"] == {"accept": 0.9, "escalate_llm": 0.5}
-    jev = config_from_mapping({"judgment": {"jev": {
-        "provider": "openrouter", "model": "~typesafe/jev-latest", "credential_env": "MY_OR",
-        "path": "/api/beta/decisions"}}}).judgment.jev
-    assert (jev["model"], jev["credential_env"], jev["path"]) == (
-        "~typesafe/jev-latest", "MY_OR", "/api/beta/decisions")
-    assert jev["base_url"] == "https://openrouter.ai"
+    judge = config_from_mapping({}).judgment.judge
+    assert (judge["base_url"], judge["path"], judge["model"]) == (
+        "https://openrouter.ai", "/api/alpha/decisions", "heygen/heygen-decision-1-turbo")
+    assert judge["fallback_model"] == "perplexity/pplx-decider-v1.3:free"
+    assert judge["credential_env"] == "OPENROUTER_API_KEY"
+    assert judge["thresholds"] == {"accept": 0.9, "escalate_llm": 0.5}
+    judge = config_from_mapping({"judgment": {"judge": {
+        "model": "other/model", "credential_env": "MY_OR", "path": "/api/beta/decisions"}}}
+    ).judgment.judge
+    assert (judge["model"], judge["credential_env"], judge["path"]) == (
+        "other/model", "MY_OR", "/api/beta/decisions")
+    assert judge["base_url"] == "https://openrouter.ai"
 
 
-@pytest.mark.sr("SR-243")
+@pytest.mark.sr("SR-461")
 def test_openrouter_request_path_model_and_dated_version(repo: Path, stub, monkeypatch) -> None:
     state, url = stub
-    state.model = "typesafe/jev-1.13-20260917"
+    state.model = "heygen/heygen-decision-1-turbo-20260917"
     state.usage = {"input_tokens": 63, "output_tokens": 1, "cost": 2.1e-05}
     _or_config(repo, url)
     monkeypatch.setenv("OPENROUTER_API_KEY", OR_KEY)
     core = open_core(repo)
     backend = get_backend(core, hook=False)
-    assert backend.name == "jev"
+    assert backend.name == "judge"
     j = backend.entailment("ok", "ok", subject="probe", claim_kind="probe")
     [request] = state.requests
     assert request["path"] == "/api/alpha/decisions"
     headers = {k.lower(): v for k, v in request["headers"].items()}
     assert headers["authorization"] == f"Bearer {OR_KEY}"
-    assert request["body"]["model"] == "typesafe/jev-1.13"
+    assert request["body"]["model"] == "heygen/heygen-decision-1-turbo"
     assert j.tier == "accept"  # the dated snapshot is the validated version: no drift
     [event] = list(open_core(repo).log_read("events", ["judgment"]))
     assert event.payload["version_drift"] is False
-    assert event.payload["model_version"] == "typesafe/jev-1.13-20260917"
-    state.model = "typesafe/jev-1.14-20261001"
+    assert event.payload["model_version"] == "heygen/heygen-decision-1-turbo-20260917"
+    state.model = "heygen/heygen-decision-2-turbo-20261001"
     j = get_backend(open_core(repo), hook=False).entailment("ok", "ok", subject="probe",
                                                              claim_kind="probe")
     assert j.tier == "escalate-llm"
@@ -406,11 +403,11 @@ def test_openrouter_request_path_model_and_dated_version(repo: Path, stub, monke
     assert OR_KEY.encode() not in _repo_bytes(repo)
 
 
-@pytest.mark.sr("SR-243")
+@pytest.mark.sr("SR-461")
 def test_explicit_path_and_float_usage(repo: Path, stub) -> None:
     state, url = stub
     state.usage = {"input_tokens": 63, "output_tokens": 1, "cost": 2.1e-05}
-    client = jev_mod.JevClient(base_url=url + "/", path="/custom/decide", key=KEY, timeout_s=5)
+    client = jev_mod.DeciderClient(base_url=url + "/", path="/custom/decide", key=KEY, timeout_s=5)
     record = client.judge(JudgmentRequest(state="s", questions=(
         ("n", JudgmentQuestion.noul("i", "t", "f")),)))
     assert state.requests[0]["path"] == "/custom/decide"
@@ -423,23 +420,23 @@ def _user_files(tmp_path: Path, monkeypatch, env_file: Path,
                 name: str = "OPENROUTER_API_KEY") -> Path:
     home = tmp_path / "userhome"
     home.mkdir(exist_ok=True)
-    config = home / "jev.json"
+    config = home / "judge.json"
     config.write_text(json.dumps({"credential_env": name, "env_file": str(env_file)}),
                       encoding="utf-8")
     monkeypatch.setattr(jev_mod, "user_config_path", lambda: config)
-    monkeypatch.setattr(jev_mod, "user_store_path", lambda: home / "jev")
+    monkeypatch.setattr(jev_mod, "user_store_path", lambda: home / "judge")
     return home
 
 
 ENV_FILE = f"""# local secrets
 OTHER=1
-export TYPESAFE_API_KEY='{KEY}'
+export OTHER_API_KEY='{KEY}'
 OPENROUTER_API_KEY="{OR_KEY}"  # the gateway
 EMPTY=
 """
 
 
-@pytest.mark.sr("SR-243")
+@pytest.mark.sr("SR-461")
 def test_key_from_the_user_env_file(repo: Path, tmp_path: Path, monkeypatch) -> None:
     outside = tmp_path / "elsewhere" / ".env"
     outside.parent.mkdir()
@@ -447,7 +444,7 @@ def test_key_from_the_user_env_file(repo: Path, tmp_path: Path, monkeypatch) -> 
     home = _user_files(tmp_path, monkeypatch, outside)
     assert jev_mod.resolve_key(repo, env={}, name="OPENROUTER_API_KEY") == OR_KEY
     assert jev_mod.key_source(repo, env={}, name="OPENROUTER_API_KEY") == "env-file"
-    assert jev_mod.resolve_key(repo, env={}, name="TYPESAFE_API_KEY") == KEY
+    assert jev_mod.resolve_key(repo, env={}, name="OTHER_API_KEY") == KEY
     # the process environment wins over the file
     env = {"OPENROUTER_API_KEY": "sk-or-from-env-123456"}
     assert jev_mod.resolve_key(repo, env=env, name="OPENROUTER_API_KEY") == env[
@@ -455,13 +452,13 @@ def test_key_from_the_user_env_file(repo: Path, tmp_path: Path, monkeypatch) -> 
     assert jev_mod.key_source(repo, env=env, name="OPENROUTER_API_KEY") == "env"
     # a name the file lacks falls back to the legacy raw-key store
     assert jev_mod.resolve_key(repo, env={}, name="MISSING_KEY") is None
-    (home / "jev").write_text("legacy-raw-key-0123456789\n", encoding="utf-8")
+    (home / "judge").write_text("legacy-raw-key-0123456789\n", encoding="utf-8")
     assert jev_mod.resolve_key(repo, env={}, name="MISSING_KEY") == "legacy-raw-key-0123456789"
     assert jev_mod.key_source(repo, env={}, name="MISSING_KEY") == "user-store"
     assert jev_mod.key_source(repo, env={}, name="EMPTY") == "user-store"
 
 
-@pytest.mark.sr("SR-243")
+@pytest.mark.sr("SR-461")
 def test_env_file_inside_the_repository_is_refused(repo: Path, tmp_path: Path,
                                                     monkeypatch) -> None:
     inside = repo / ".env"
@@ -473,7 +470,7 @@ def test_env_file_inside_the_repository_is_refused(repo: Path, tmp_path: Path,
     assert jev_mod.resolve_key(repo, env={}, name="OPENROUTER_API_KEY") is None
 
 
-@pytest.mark.sr("SR-243")
+@pytest.mark.sr("SR-461")
 def test_backend_through_the_env_file_never_writes_the_key(repo: Path, stub, tmp_path: Path,
                                                            monkeypatch) -> None:
     state, url = stub
@@ -484,7 +481,7 @@ def test_backend_through_the_env_file_never_writes_the_key(repo: Path, stub, tmp
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     _or_config(repo, url)
     backend = get_backend(open_core(repo), hook=False)
-    assert backend.name == "jev"
+    assert backend.name == "judge"
     backend.entailment("add multiply", "add multiply", subject="INT-001",
                        claim_kind="intent-readback")
     headers = {k.lower(): v for k, v in state.requests[0]["headers"].items()}
@@ -495,18 +492,13 @@ def test_backend_through_the_env_file_never_writes_the_key(repo: Path, stub, tmp
 
 
 def _live_provider(repo: Path) -> str | None:
-    """The provider whose credential resolves (environment, env file or user store), in iaso's
-    order."""
-    for provider, name in (("openrouter", "OPENROUTER_API_KEY"),
-                           ("typesafe", "TYPESAFE_API_KEY")):
-        source = jev_mod.key_source(repo, name=name)
-        if source in ("env", "env-file", "user-store") or (source and provider == "typesafe"):
-            return provider
-    return None
+    """Whether the judge's credential resolves (environment, env file or user store)."""
+    source = jev_mod.key_source(repo, name="OPENROUTER_API_KEY")
+    return "openrouter" if source in ("env", "env-file", "user-store") else None
 
 
 @pytest.mark.jev_live
-@pytest.mark.sr("SR-243")
+@pytest.mark.sr("SR-461")
 def test_live_entailment(repo: Path, capsys) -> None:
     """One tiny synthetic request (no repository content) through whichever credential
     resolves, the env file included; skipped when none does."""
@@ -514,12 +506,12 @@ def test_live_entailment(repo: Path, capsys) -> None:
 
     provider = _live_provider(repo)
     if provider is None:
-        pytest.skip("jev_live: no JEV credential resolves (OPENROUTER_API_KEY, "
-                    "TYPESAFE_API_KEY, ~/.config/iaso/jev.json)")
+        pytest.skip("jev_live: no judge credential resolves (OPENROUTER_API_KEY, "
+                    "~/.config/iaso/judge.json)")
     (repo / ".iaso" / "config.yaml").write_text(
-        f"judgment:\n  backend: jev\n  jev: {{provider: {provider}}}\n", encoding="utf-8")
+        "judgment:\n  backend: judge\n", encoding="utf-8")
     backend = get_backend(open_core(repo), hook=False)
-    assert backend.name == "jev"
+    assert backend.name == "judge"
     request = JudgmentRequest(state="Owner: add a multiply function next to add.", questions=(
         ("entailment", JudgmentQuestion.noul(
             "Does the claim 'a multiply function is added next to add' follow from the "

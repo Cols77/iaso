@@ -72,22 +72,22 @@ def test_lists_agent_relayed_with_quote(base) -> None:
 
 @pytest.mark.sr("SR-260")
 def test_lists_auto_jev_with_score(base) -> None:
-    """SR-260 EX-9 (SR-251): an auto-jev approval is marked judge-approved with its model
+    """SR-260 EX-9 (SR-251): an auto-judge approval is marked judge-approved with its model
     version and score, and names no command."""
     root, sha = base
     core = open_core(root)
     record = core.index()["INT-001"]
-    with as_worker(root, "s1"):      # only the worker writes an auto-jev approval (SR-210)
+    with as_worker(root, "s1"):      # only the worker writes an auto-judge approval (SR-210)
         core.log_append("events", "approval", {
-            "records": [{"id": "INT-001", "hash": record.hash}], "by": "auto-jev",
+            "records": [{"id": "INT-001", "hash": record.hash}], "by": "auto-judge",
             "score": 0.96, "confidence": "high", "prompt_digest": "sha256:" + "a" * 64,
-            "backend": "jev", "model_version": "jev-2026-09", "claim_kind": "intent"})
+            "backend": "judge", "model_version": "jev-2026-09", "claim_kind": "intent"})
     report = merge_report(open_core(root), sha, run_full=False)
     row = report.glance[0]
-    assert row["by"] == "auto-jev" and row["score"] == 0.96
+    assert row["by"] == "auto-judge" and row["score"] == 0.96
     assert row["model_version"] == "jev-2026-09" and "revoke" not in row
     text = _glance_text(report)
-    assert "INT-001 judge-approved (auto-jev, jev-2026-09, 0.96) (high)" in text
+    assert "INT-001 judge-approved (auto-judge, jev-2026-09, 0.96) (high)" in text
     assert "iaso revoke" not in text
 
 
@@ -99,13 +99,13 @@ def test_lists_capture_written_auto_jev(base) -> None:
     root, sha = base
     core = open_core(root)
     record = core.index()["INT-001"]
-    with as_worker(root, "s1"):      # only the worker writes an auto-jev approval (SR-210)
+    with as_worker(root, "s1"):      # only the worker writes an auto-judge approval (SR-210)
         core.log_append("events", "approval", {
-            "records": [{"id": "INT-001", "hash": record.hash}], "by": "auto-jev",
+            "records": [{"id": "INT-001", "hash": record.hash}], "by": "auto-judge",
             "prompt_digest": "sha256:" + "b" * 64, "quote": None, "quote_digest": None,
             "session": "s1",
             "auto": {"score": 0.97, "confidence": 0.91, "confidence_label": "high",
-                     "backend": "jev:jev-1.13.0", "model_version": "jev-1.13.0",
+                     "backend": "judge:jev-1.13.0", "model_version": "jev-1.13.0",
                      "calibration": "sha256:" + "c" * 64, "claim_kind": "intent-readback",
                      "threshold": 0.9, "prompt_via": "hook", "min_probability": 0.9,
                      "min_confidence": "high", "parts": 1, "fingerprints": ["f"]}})
@@ -113,8 +113,8 @@ def test_lists_capture_written_auto_jev(base) -> None:
     row = report.glance[0]
     assert (row["score"], row["confidence"], row["model_version"]) == (0.97, "high",
                                                                        "jev-1.13.0")
-    assert row["backend"] == "jev:jev-1.13.0" and row["claim_kind"] == "intent-readback"
-    assert "INT-001 judge-approved (auto-jev, jev-1.13.0, 0.97) (high)" in _glance_text(report)
+    assert row["backend"] == "judge:jev-1.13.0" and row["claim_kind"] == "intent-readback"
+    assert "INT-001 judge-approved (auto-judge, jev-1.13.0, 0.97) (high)" in _glance_text(report)
 
 
 @pytest.mark.sr("SR-260")
@@ -177,7 +177,7 @@ def test_fidelity_never_changes_exit(base) -> None:
 
 
 class _FakeJev:
-    name = "jev"
+    name = "judge"
 
     def __init__(self) -> None:
         self.calls: list[str] = []
@@ -185,7 +185,7 @@ class _FakeJev:
     def fidelity(self, packet):
         self.calls.append(packet.requirement)
         return Judgment(action="fidelity", subject=packet.requirement, verdict="fits",
-                        confidence=0.93, tier="accept", backend="jev:test-1",
+                        confidence=0.93, tier="accept", backend="judge:test-1",
                         fingerprint=packet.fingerprint)
 
 
@@ -206,8 +206,8 @@ def test_jev_prescores_fidelity_without_recording(base, monkeypatch) -> None:
     before = len(open_core(root).events())
     report = merge_report(open_core(root), sha, run_full=False)
     assert fake.calls == ["SR-001"]
-    assert report.fidelity[0]["jev"] == {"verdict": "fits", "confidence": 0.93,
-                                         "backend": "jev:test-1"}
-    assert "jev: fits (0.93)" in "\n".join(render(report))
+    assert report.fidelity[0]["decider"] == {"verdict": "fits", "confidence": 0.93,
+                                         "backend": "judge:test-1"}
+    assert "decider: fits (0.93)" in "\n".join(render(report))
     assert len(open_core(root).events()) == before
     assert report.exit == 0

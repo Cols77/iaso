@@ -76,35 +76,28 @@ class ApproveConfig:
 class JudgmentConfig:
     backend: str = ""
     hook_timeout_ms: int = 5000
-    jev: Mapping[str, Any] = field(default_factory=lambda: jev_settings({}))
+    judge: Mapping[str, Any] = field(default_factory=lambda: judge_settings({}))
 
 
-# A provider preset supplies the JEV defaults; explicit judgment.jev values still win.
+# The judge's defaults (one preset: HeyGen Decision Turbo, then Perplexity Decider when HeyGen is
+# out of credits or unreachable, both through OpenRouter); explicit judgment.judge values still win.
 # credential_env is the NAME of the environment variable holding the credential (sp2 C7);
 # iaso never stores the secret.
-JEV_PROVIDERS: Mapping[str, Mapping[str, str]] = {
-    "typesafe": {"base_url": "https://api.typesafe.ai", "path": "/v1/systemone",
-                 "model": "jev-latest", "validated_against": "jev-1.13.0",
-                 "credential_env": "TYPESAFE_API_KEY"},
-    "openrouter": {"base_url": "https://openrouter.ai", "path": "/api/alpha/decisions",
-                   "model": "typesafe/jev-1.13", "validated_against": "typesafe/jev-1.13",
-                   "credential_env": "OPENROUTER_API_KEY"},
-}
-DEFAULT_JEV_PROVIDER = "typesafe"
-# the provider-specific ``judgment.jev`` keys a new provider choice replaces (jev setup)
-PROVIDER_KEYS = frozenset({"base_url", "path", "model", "validated_against", "credential_env"})
+JUDGE_PRESET: Mapping[str, str] = {
+    "base_url": "https://openrouter.ai", "path": "/api/alpha/decisions",
+    "model": "heygen/heygen-decision-1-turbo",
+    "fallback_model": "perplexity/pplx-decider-v1.3:free",
+    "validated_against": "heygen/heygen-decision-1-turbo",
+    "credential_env": "OPENROUTER_API_KEY"}
+# the provider-specific ``judgment.judge`` keys a new setup replaces
+PROVIDER_KEYS = frozenset({"base_url", "path", "model", "fallback_model", "validated_against",
+                           "credential_env"})
 
 
-def jev_settings(raw: Mapping[str, Any] | None) -> dict[str, Any]:
-    """``judgment.jev`` resolved: the provider preset's defaults (``typesafe`` unless
-    ``provider`` names another), then every value given explicitly."""
-    raw = dict(raw or {})
-    provider = str(raw.get("provider") or DEFAULT_JEV_PROVIDER).strip().lower()
-    preset = JEV_PROVIDERS.get(provider, JEV_PROVIDERS[DEFAULT_JEV_PROVIDER])
-    settings: dict[str, Any] = {"provider": provider, **preset,
-                                "thresholds": {"accept": 0.9, "escalate_llm": 0.5}}
-    settings.update({k: v for k, v in raw.items() if v is not None})
-    settings["provider"] = provider
+def judge_settings(raw: Mapping[str, Any] | None) -> dict[str, Any]:
+    """``judgment.judge`` resolved: the preset's defaults, then every value given explicitly."""
+    settings: dict[str, Any] = {**JUDGE_PRESET, "thresholds": {"accept": 0.9, "escalate_llm": 0.5}}
+    settings.update({k: v for k, v in dict(raw or {}).items() if v is not None})
     return settings
 
 
@@ -132,7 +125,7 @@ class AutoApproveConfig:
     event (sp2 C4)."""
 
     enabled: bool = False
-    backend: str = "jev"
+    backend: str = "judge"
     min_probability: float = 0.9
     min_confidence: str = "high"
 
@@ -202,12 +195,12 @@ class UnderstandConfig:
 
     dispatch: str = "auto"       # auto | claude-code | codex | hermes | openrouter
     model: str = "haiku"
-    # SR-182: gives the verdict below JEV's threshold (or without JEV)
+    # SR-182: gives the verdict below the judge's threshold (or without a judge)
     judge_model: str = "haiku"
     repin_model: str = "sonnet"      # SR-111 EX-4: judges whether a stale link's change matters
-    # SR-114: JEV repins alone at or above this probability, set from the labelled repin set
+    # SR-114: judge repins alone at or above this probability, set from the labelled repin set
     # (``eval --repin``: the lowest threshold with no false repin); None leaves the tier off
-    repin_jev_threshold: float | None = None
+    repin_judge_threshold: float | None = None
     diagnose_model: str = "opus"     # SR-114: diagnoses a change Sonnet says matters (SR-113)
     timeout_s: float = 120
     clarify_wait_s: float = 45
@@ -308,8 +301,8 @@ def _build(cls: type, data: Mapping[str, Any]) -> Any:
             value = tuple(value)
         elif isinstance(f.default, tuple) and isinstance(value, str):
             value = (value,)
-        elif cls is JudgmentConfig and f.name == "jev" and isinstance(value, Mapping):
-            value = jev_settings(value)
+        elif cls is JudgmentConfig and f.name == "judge" and isinstance(value, Mapping):
+            value = judge_settings(value)
         elif isinstance(value, Mapping) and f.default_factory is not dataclasses.MISSING:
             merged = dict(f.default_factory())  # type: ignore[misc]
             merged.update(value)
@@ -319,7 +312,9 @@ def _build(cls: type, data: Mapping[str, Any]) -> Any:
 
 
 def config_from_mapping(data: Mapping[str, Any] | None) -> Config:
-    data = {k: v for k, v in (data or {}).items() if k != "source_dirs_set"}
+    from iaso.legacy_settings import read_old_settings
+
+    data = read_old_settings({k: v for k, v in (data or {}).items() if k != "source_dirs_set"})
     return dataclasses.replace(_build(Config, data), source_dirs_set="source_dirs" in data)
 
 

@@ -170,7 +170,7 @@ def _confirmations(core: Any, turn: Any, told: Told | None = None) -> tuple[str,
     for entry in words.events_of(core, ("approval",)):
         payload = entry.payload
         if (entry.kind != "approval" or payload.get("by") not in ("owner-words", "auto-model",
-                                                                 "auto-jev")
+                                                                 "auto-judge")
                 or entry.digest in told.confirmed):
             continue
         told.confirmed.add(entry.digest)
@@ -189,7 +189,7 @@ def _confirmations(core: Any, turn: Any, told: Told | None = None) -> tuple[str,
             lines.append(f"{item.title}: {said}" if item is not None else said)
     if judged:
         statuses = core.status(sorted(judged))
-        n = sum(s.approved_by in ("auto-jev", "auto-model") for s in statuses.values())
+        n = sum(s.approved_by in ("auto-judge", "auto-model") for s in statuses.values())
         if n:
             lines.append(f"{n} {owner_text.JUDGE_APPROVED}")
     return tuple(lines)

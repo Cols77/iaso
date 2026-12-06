@@ -52,7 +52,7 @@ def project(repo: Path, write_record, monkeypatch) -> Path:
     _git(repo, "commit", "-q", "-m", "setup")
     monkeypatch.setattr(links, "default_runner",
                         lambda core, budget_s=None: lambda paths: (True, "passed"))
-    monkeypatch.setattr(repin, "open_jev_tier", lambda core: None)
+    monkeypatch.setattr(repin, "open_decider_tier", lambda core: None)
     return repo
 
 

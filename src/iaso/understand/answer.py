@@ -52,7 +52,7 @@ class Answering:
         state = self.statuses[record.id]
         if state.confirmation == "confirmed":
             if self.job is not None and state.approved_by in (
-                    "auto-jev", "auto-model", "owner-words"):   # SR-372 EX-6: said wrong
+                    "auto-judge", "auto-model", "owner-words"):   # SR-372 EX-6: said wrong
                 self.entries.append(_reversal(self.job, self.digest, self.message, record,
                                               evidence, confidence))
             return

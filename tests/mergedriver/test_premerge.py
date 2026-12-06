@@ -221,7 +221,7 @@ def test_adoption_keeps_a_foreign_pre_push_hook(repo: Path, argv: list[str],
 class _CountingJev:
     """A configured non-heuristic backend that counts its calls."""
 
-    name = "jev"
+    name = "judge"
     version = "jev-test-1"
 
     def __init__(self) -> None:
@@ -232,7 +232,7 @@ class _CountingJev:
 
         self.calls += 1
         return Judgment(action="intent_change", subject="SR-005", verdict="benign",
-                        confidence=0.8, tier="accept", backend="jev:test", fingerprint="f",
+                        confidence=0.8, tier="accept", backend="judge:test", fingerprint="f",
                         reasons=("both can hold",), probability=0.82)
 
 
@@ -351,11 +351,11 @@ def test_merge_check_asks_about_contradicting_requirements(
     from iaso.contracts import Judgment
 
     class Judge:
-        name = "jev"
+        name = "judge"
 
         def contradiction(self, prompt: str, rec: object) -> Judgment:
             return Judgment(action="contradiction", subject=rec.id, verdict="contradicts",
-                            confidence=0.9, tier="act", backend="jev", fingerprint="f")
+                            confidence=0.9, tier="act", backend="judge", fingerprint="f")
 
     import iaso.judgment as judgment
 
@@ -382,7 +382,7 @@ def test_merge_check_clean_merge_has_no_link_findings(tmp_path: Path) -> None:
 
 
 class _Counting:
-    name = "jev"
+    name = "judge"
 
     def __init__(self, confidence: float = 0.9) -> None:
         self.calls = 0
@@ -393,7 +393,7 @@ class _Counting:
 
         self.calls += 1
         return Judgment(action="contradiction", subject=rec.id, verdict="contradicts",
-                        confidence=self.confidence, tier="act", backend="jev", fingerprint="f")
+                        confidence=self.confidence, tier="act", backend="judge", fingerprint="f")
 
 
 @pytest.mark.sr("SR-198")

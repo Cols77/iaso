@@ -21,7 +21,7 @@
 #   affirmations: [ok, okay, yes, approve, approved, confirm, confirmed, agreed, lgtm,
 #                  go ahead, sounds good]
 # judgment:
-#   backend: heuristic         # heuristic | jev | disabled
+#   backend: heuristic         # heuristic | judge | disabled
 #   hook_timeout_ms: 5000
 # escalation: {max_requirements: 3, max_features: 1, diff_lines: 400, diff_files: 10}
 # trace:
@@ -39,14 +39,10 @@ verify:
     - tests/plugin/test_bundle_fresh.py
     - tests/rename/test_convert_old_name.py
 judgment:
-  backend: jev
-  jev:
-    provider: openrouter
-    model: typesafe/jev-1.13
-    credential_env: OPENROUTER_API_KEY
+  backend: judge
 auto_approve:
   enabled: true
-  backend: jev
+  backend: judge
   min_probability: 0.9
   min_confidence: high
 freeze:   # SR-380: asleep (Codex and Hermes are not frozen: owner, 2026-11-03)
@@ -57,4 +53,4 @@ merge:   # SR-377, DEC-548: only main builds the plugin, once per landing; branc
   after_landing: ["{python}", scripts/build_plugin.py]
 understand:   # owner, 2026-12-05
   levels: {haiku: haiku, sonnet: sonnet, opus: sonnet, fable: sonnet}  # judges and fixers top out at Sonnet
-  repin_jev_threshold: 0.9   # JEV repins alone at or above this; not measured, the owner's number
+  repin_judge_threshold: 0.9   # the judge repins alone at or above this; not measured, the owner's number

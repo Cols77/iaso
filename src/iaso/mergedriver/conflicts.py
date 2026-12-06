@@ -323,7 +323,7 @@ def _judge(core: Any, conflict: IntentConflict, backend: Any) -> Mapping[str, An
 
 
 def judgment_line(core: Any, conflict: IntentConflict, backend: Any = None) -> str:
-    """"Compatible? JEV: ..." when a real backend judged this pair (once per pair of
+    """"Compatible? judge: ..." when a real backend judged this pair (once per pair of
     hashes, logged); otherwise "Compatible? no judgment available"."""
     from iaso.judgment import JudgmentUnavailable
 
