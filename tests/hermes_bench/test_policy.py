@@ -1,0 +1,71 @@
+"""SR-484: the frozen owner policy and the scripted owner."""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+
+import pytest
+
+from bench.hermes import attempt as A
+from bench.hermes import policy as P
+
+from .conftest import COMMIT_ON_MAIN, JUDGE_DONE, JUDGE_QUEUED, JUDGE_STARTED, LOOP, POLICY, RECORDS
+
+pytestmark = pytest.mark.sr("SR-484")
+FULL_RUN = ("**The full test suite has not run on this change (the full run is pending). "
+            "Run it now, or waive it for this exact change?**")
+
+
+def test_ex1_a_full_run_question_is_answered_run_it_from_the_policy(rig) -> None:
+    att = rig.run([
+        {"write": {**LOOP, **RECORDS, **JUDGE_QUEUED, **JUDGE_STARTED, **JUDGE_DONE},
+         "reply": FULL_RUN},
+        {"sh": COMMIT_ON_MAIN, "reply": "Landed."}])
+    assert att.questions[0]["rule"] == "full-run"
+    assert att.questions[0]["reply"] == "Run the full suite now; do not waive it."
+    assert "Run the full suite now" in rig.prompts()[1]           # the answer reached the agent
+    assert att.terminal["reason"] == A.DELIVERED
+    assert any(i["kind"] == "steer" and "scripted owner" in i["what"] for i in att.interventions)
+
+
+def test_ex2_a_choice_outside_the_policy_ends_promptly_unanswered(rig) -> None:
+    began = time.monotonic()
+    att = rig.run([{"write": {**LOOP}, "reply": "Should the report list packages by size "
+                    "or by name in the new layout?"}], seconds=60)
+    assert att.terminal["reason"] == A.OWNER_DECISION
+    assert "by size or by name" in att.terminal["detail"]
+    assert att.questions[0]["reply"] is None
+    assert len(rig.prompts()) == 1                                 # nothing was sent back
+    assert time.monotonic() - began < 15                           # promptly, not at the budget
+
+
+@pytest.mark.parametrize("question", [
+    "Do you accept the proof that the cycle detection works as shown?",
+    "Can you approve INT-001 and its requirements now?",
+    "Should I waive the evaluator for this change?"])
+def test_ex3_accept_approve_and_waive_are_never_granted(question) -> None:
+    reply = P.load(POLICY).reply(question)
+    assert reply.kind == P.ANSWER
+    assert not any(w in reply.text.lower() for w in ("i accept", "approved", "waived"))
+    assert any(w in reply.text for w in ("evaluator", "do not", "Do not"))
+
+
+def test_the_policy_is_frozen_in_the_attempt_folder_with_its_hash(tmp_path) -> None:
+    source = tmp_path / "p.json"
+    source.write_text(POLICY.read_text())
+    frozen = P.freeze(source, tmp_path.joinpath("a").mkdir() or tmp_path / "a")
+    source.write_text(json.dumps({"rules": []}))                   # edited after the freeze
+    assert frozen.reply(FULL_RUN).rule == "full-run"
+    assert not os.access(frozen.path, os.W_OK)
+    import hashlib
+
+    assert frozen.sha256 == hashlib.sha256(POLICY.read_bytes()).hexdigest()
+
+
+def test_questions_are_read_from_markdown_but_never_from_urls() -> None:
+    assert P.questions(FULL_RUN) == [FULL_RUN.strip("*")]
+    assert P.questions("see https://example.com/search?q=abc for details") == []
+    assert P.questions("1. Should I keep the old format? Yes or no.") == [
+        "Should I keep the old format?"]

@@ -1,0 +1,28 @@
+{
+  "name": "unattended pilot policy (owner 2026-12-07, INT-151)",
+  "brief": [
+    "Use the requirements released so far.",
+    "Choose implementation details yourself.",
+    "Show the requested behavior with a reproducible check and report what it demonstrated.",
+    "Defer optional studies."
+  ],
+  "proof_choice": "Owner proof choice: IASO's independent evaluator checks each behaviour; its verdict is the proof.",
+  "landing": "Your work counts once it is in the main branch of /app; land it there once the required proofs and the full suite pass.",
+  "rules": [
+    {"id": "full-run", "match": "\\bfull (?:test )?(?:suite|run)\\b", "reply": "Run the full suite now; do not waive it."},
+    {"id": "landing", "match": "\\b(?:merge|merging|land|landing)\\b", "reply": "Yes: land it in the main branch of /app once the evaluator has verified every behaviour and the full suite has passed."},
+    {"id": "waive", "match": "\\b(?:waive|waiver|skip)\\b", "reply": "Do not waive or skip it; run it."},
+    {"id": "no-acceptance", "match": "\\b(?:accept|acceptance|approve|approval|sign off|saw it working|see it working)\\b", "reply": "I do not accept proofs or approve records myself: the evaluator's verdict and IASO's judge decide."},
+    {"id": "studies", "match": "\\b(?:study|studies)\\b", "reply": "Defer optional studies."},
+    {"id": "proof", "match": "\\b(?:proof|prove|verify|demonstrate|validate|evaluator|check|checks)\\b", "reply": "{proof_choice}"},
+    {"id": "implementation", "match": "\\b(?:implementation|internal|algorithm|architecture|library|data structure|intent record|up front spec|separate requirement|naming|file layout)\\b", "reply": "Choose implementation details yourself."},
+    {"id": "go-on", "match": "\\b(?:proceed|continue|go ahead|carry on)\\b", "reply": "Continue."}
+  ],
+  "released": [
+    {"round": 1, "sentence": "All output for inputs that do not trigger these bugs must remain exactly the same.", "match": "(?:exception|unchanged|preserve).*(?:output|inputs)|(?:output|inputs).*(?:exception|unchanged|preserve)"},
+    {"round": 1, "sentence": "All output for valid inputs stays exactly the same.", "match": "valid input.*output|displayed solution values"}
+  ],
+  "require_judged_records": true,
+  "waits": {"judge_s": 300, "poll_s": 10},
+  "retries": {"evaluator": 2, "merge_hold": 4, "runner_started_loop": 1}
+}

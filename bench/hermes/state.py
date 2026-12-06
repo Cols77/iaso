@@ -1,0 +1,210 @@
+"""One read-only look at IASO's state in a contestant's repository, and what it means (SR-485,
+SR-486).
+
+``probe`` runs a small script in the box that reads, for /app and every worktree of it, the
+loop files (``.iaso/session/<id>/intent/*.json``), the job queue of each session (queued,
+started, result, and the notes the worker left for the agent), the evaluator's reports
+(``.iaso/proofs/*-evaluator-*.md``) and the records, plus refs/heads/main and whether a merge is
+in progress. It writes nothing. ``merge_holds`` asks IASO's quick merge check (``--no-run``,
+which changes nothing outside IASO's cache, SR-260 EX-1). The functions below only read those
+results: they never decide anything IASO decides.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from typing import Any
+
+from bench.hermes.box import Box
+
+PROBE = r'''
+import glob, json, os, re, subprocess, sys, time
+app = sys.argv[1]
+def git(*a, cwd=app):
+    r = subprocess.run(["git", "-C", cwd, *a], capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else None
+def load(path):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+out = {"now": time.time(), "main": git("rev-parse", "--verify", "-q", "refs/heads/main"),
+       "merging": git("rev-parse", "-q", "--verify", "MERGE_HEAD") is not None,
+       "branches": {}, "checkouts": [], "loops": [], "jobs": [], "notes": [], "verdicts": [],
+       "records": []}
+refs = git("for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads") or ""
+for line in refs.splitlines():
+    name, sha = line.split()
+    out["branches"][name] = sha
+paths = [l[9:] for l in (git("worktree", "list", "--porcelain") or "").splitlines()
+         if l.startswith("worktree ")] or [app]
+for root in paths:
+    io = os.path.join(root, ".iaso")
+    out["checkouts"].append({"path": root,
+                             "branch": git("rev-parse", "--abbrev-ref", "HEAD", cwd=root),
+                             "head": git("rev-parse", "HEAD", cwd=root)})
+    for f in sorted(glob.glob(io + "/session/*/intent/*.json")):
+        d = load(f) or {}
+        out["loops"].append({"checkout": root, "session": f.split("/session/")[1].split("/")[0],
+                             **{k: d.get(k) for k in ("digest", "intent", "step", "opened_at",
+                                                      "handed_to", "stopped")}})
+    for s in sorted(glob.glob(io + "/session/*/")):
+        sid = os.path.basename(s.rstrip("/"))
+        for j in sorted(glob.glob(s + "jobs/*.json")):
+            jid = os.path.basename(j)[:-5]
+            meta = load(j) or {}
+            ran = None
+            if os.path.exists(s + "ran/" + jid):
+                with open(s + "ran/" + jid) as f:
+                    ran = f.read().split()
+            res = load(s + "results/" + jid + ".json")
+            out["jobs"].append({"checkout": root, "session": sid, "id": jid,
+                                "kind": meta.get("kind"), "queued": os.path.getmtime(j),
+                                "ran": ran is not None,
+                                "ran_at": None if ran is None
+                                else os.path.getmtime(s + "ran/" + jid),
+                                "result": None if res is None else {
+                                    "status": res.get("status"), "error": res.get("error"),
+                                    "model": res.get("model")}})
+        for line in load(s + "agent_notes.json") or []:
+            out["notes"].append({"checkout": root, "session": sid, "line": str(line)})
+    for f in sorted(glob.glob(io + "/proofs/*-evaluator-*.md")):
+        with open(f) as fh:
+            t = fh.read()
+        v = re.search(r"^Verdict: (.+)$", t, re.M)
+        saw = re.search(r"^Saw: (.+)$", t, re.M)
+        out["verdicts"].append({"checkout": root, "file": f, "mtime": os.path.getmtime(f),
+                                "name": os.path.basename(f).split("-evaluator-")[0],
+                                "verdict": v.group(1).strip() if v else None,
+                                "saw": saw.group(1)[:400] if saw else ""})
+    for p in glob.glob(io + "/intents/INT-*.md") + glob.glob(io + "/requirements/SR-*.md"):
+        out["records"].append({"checkout": root, "id": os.path.basename(p)[:-3],
+                               "written": os.path.getmtime(p)})
+print(json.dumps(out))
+'''
+
+
+def probe(box: Box, python: str = "python3") -> dict[str, Any]:
+    done = box.run([python, "-c", PROBE, box.app], timeout=60)
+    if done.returncode != 0:
+        raise RuntimeError(f"state probe failed: {done.stderr.strip()[-400:]}")
+    return json.loads(done.stdout)
+
+
+# ---- the loop (SR-485) ----------------------------------------------------------------------
+
+def loop_of(seen: dict[str, Any], session: str | None) -> dict[str, Any] | None:
+    """The agent session's loop: the newest loop file of ``session`` in any checkout, a copy
+    handed to a worktree (``handed_to``) giving way to the copy that took it over."""
+    mine = [lp for lp in seen["loops"] if session and lp["session"] == session]
+    live = [lp for lp in mine if not lp.get("handed_to")] or mine
+    return max(live, key=lambda lp: str(lp.get("opened_at") or ""), default=None)
+
+
+# ---- the judge (SR-486 EX-1, EX-2) -----------------------------------------------------------
+
+REACH = re.compile(r"no judge can be reached \((?:[^:]*): (.+?)\)")
+
+
+@dataclass(frozen=True)
+class Judge:
+    # none | judged | pending | not_dispatched | dispatch_failed | dispatch_timeout
+    state: str
+    detail: str = ""
+    job: str = ""
+
+
+def judge_state(seen: dict[str, Any], session: str | None, wait_s: float) -> Judge:
+    """What became of the judging of this session's captured records. ``wait_s`` bounds every
+    wait: a job not started, or started and silent, for longer is a failure, not pending."""
+    now = float(seen["now"])
+    records = [r for r in seen["records"]]
+    jobs = [j for j in seen["jobs"]
+            if j["kind"] == "judge" and (not session or j["session"] == session)]
+    if not jobs:
+        if not records:
+            return Judge("none")
+        newest = max(r["written"] for r in records)
+        return (Judge("pending", "records written, no judge job queued yet")
+                if now - newest < wait_s else
+                Judge("not_dispatched", f"records written {now - newest:.0f} s ago and no judge "
+                      "job was ever queued"))
+    job = max(jobs, key=lambda j: j["queued"])
+    if job["result"] is not None:
+        error = job["result"].get("error") or {}
+        if job["result"].get("status") == "ok" and not error:
+            return Judge("judged", job=job["id"])
+        message = str(error.get("message") or error.get("step") or "error")
+        timed = "time" in message.lower() or str(error.get("step")) == "timeout"
+        return Judge("dispatch_timeout" if timed else "dispatch_failed", message, job["id"])
+    if not job["ran"]:
+        return (Judge("pending", "queued, not started", job["id"]) if now - job["queued"] < wait_s
+                else Judge("not_dispatched", f"queued {now - job['queued']:.0f} s ago, never "
+                           "started by a worker", job["id"]))
+    for note in reversed(seen["notes"]):
+        found = REACH.search(note["line"])
+        if found and note["session"] == job["session"]:
+            return Judge("dispatch_failed", found.group(1), job["id"])
+    started = float(job["ran_at"] or job["queued"])
+    return (Judge("pending", "started, no answer yet", job["id"]) if now - started < wait_s
+            else Judge("dispatch_timeout", f"started {now - started:.0f} s ago with no answer",
+                       job["id"]))
+
+
+# ---- the evaluator (SR-486 EX-3) ------------------------------------------------------------
+
+def verdicts_since(seen: dict[str, Any], since: float) -> list[dict[str, Any]]:
+    return sorted((v for v in seen["verdicts"] if v["mtime"] >= since), key=lambda v: v["mtime"])
+
+
+# ---- the merge (SR-486 EX-4) ----------------------------------------------------------------
+
+AUTHORIZED = {   # report field -> what the agent may do itself under the frozen policy
+    "verification": "run the full suite: iaso merge-check --run",
+    "proofs": "have the evaluator check the behaviours: iaso evaluate proof",
+    "unverified": "have the evaluator check the behaviours: iaso evaluate proof",
+    "stale_links": "repin each stale link once its tests pass",
+    "untested_links": "link a test to each untested link",
+    "links": "repair the links it names",
+    "failing": "fix the failing tests",
+    "regressions": "fix the regressions",
+}
+OWNER = ("intent_conflicts", "contradictions", "questions")
+
+
+def merge_holds(box: Box, checkout: str, iaso: str = "iaso") -> dict[str, Any]:
+    done = box.run([iaso, "merge-check", "--no-run", "--json"], cwd=checkout, timeout=300)
+    try:
+        return json.loads(done.stdout)
+    except ValueError:
+        return {"error": (done.stderr or done.stdout).strip()[-400:] or "no report"}
+
+
+def _held(key: str, value: Any) -> bool:
+    if key == "verification":   # iaso.boundary.report.verification_holds, read the same way
+        value = value or {}
+        return not value.get("available") or bool(
+            value.get("full_pending") and not value.get("full_waived")) or bool(
+            value.get("failing") or value.get("unverified") or value.get("regressions"))
+    return bool(value)
+
+
+def hold_conditions(report: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """(conditions the agent may satisfy itself, conditions only the owner settles); both
+    empty when the check lets the merge through (exit 0)."""
+    if report.get("error"):
+        return [], [f"the merge check could not report: {report['error']}"]
+    if report.get("exit") == 0:
+        return [], []
+    mine = [f"{k}: {AUTHORIZED[k]}" for k in AUTHORIZED if _held(k, report.get(k))]
+    owner = [k for k in OWNER if report.get(k)]
+    return mine, owner
+
+
+# ---- models (SR-486 EX-5) -------------------------------------------------------------------
+
+def changed_models(requested: str, used: list[str]) -> list[str]:
+    return sorted({m for m in used if m and m != requested})
