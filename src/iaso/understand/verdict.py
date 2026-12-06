@@ -117,21 +117,24 @@ def jev_verdict(core: Any, entry: Mapping[str, Any], backend: Any, calibration: 
                  for part in parts]
     if not judgments or any(not j.backend.startswith("jev:") for j in judgments):
         return None
-    version = judgments[0].backend.split(":", 1)[1]
+    weakest = min(judgments, key=lambda j: j.probability or 0.0)
+    version = weakest.backend.split(":", 1)[1]
     threshold = None
     if calibration is not None and not form_gap(core, calibration):   # SR-183: same form
         threshold = _kind_threshold(calibration, kind)
-        if threshold is not None and not same_version(
-                version, calibration.payload.get("model_version")):
-            threshold = None            # another version's calibration raises nothing
+        # another version's calibration raises nothing; parts may come from several models,
+        # and the floor is the highest any of them was calibrated to
+        if threshold is not None and not any(same_version(
+                j.backend.split(":", 1)[1], calibration.payload.get("model_version"))
+                for j in judgments):
+            threshold = None
     floor = max(JEV_FLOOR, threshold or 0.0)   # DEC-143: the floor needs no calibration
-    weakest = min(judgments, key=lambda j: j.probability or 0.0)
     labels = {j.verdict for j in judgments}
     worst = next((v for v in ("contradicts", "extends") if v in labels), "benign")
     return {"score": round(weakest.probability or 0.0, 6), "verdict": worst,
             "clears": all(j.verdict == "benign" and (j.probability or 0.0) > floor
                           for j in judgments),
-            "judge": judgments[0].backend, "model_version": version,
+            "judge": weakest.backend, "model_version": version,
             "confidence": weakest.confidence, "confidence_label": weakest.confidence_label,
             "fingerprints": [j.fingerprint for j in judgments], "parts": len(judgments),
             "calibration": calibration.digest if threshold is not None else None,

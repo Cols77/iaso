@@ -6,6 +6,7 @@ verdict waits and the step says so once. JEV and the model are stubs."""
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 from typing import Any
 
@@ -254,3 +255,35 @@ def test_the_worker_runs_the_cascade_and_logs_which_judge_answered(
     assert logged["INT-001"]["by"] == "jev" and logged["SR-001"]["by"] == "jev"
     statuses = open_core(world).status(["INT-001", "SR-001"])     # the worker approved them
     assert {s.confirmation for s in statuses.values()} == {"confirmed"}
+
+
+class TwoModels(StubJev):
+    """JEV whose parts come from two model versions: ``answers`` per call, in order."""
+
+    def __init__(self, answers: list[tuple[str, float]]) -> None:
+        super().__init__(0.0)
+        self.answers = list(answers)
+
+    def approval(self, premise: str, hypothesis: str, *, subject: str,
+                 claim_kind: str) -> Judgment:
+        version, self.probability = self.answers.pop(0)
+        found = super().approval(premise, hypothesis, subject=subject, claim_kind=claim_kind)
+        return dataclasses.replace(found, backend=f"jev:{version}")
+
+
+@pytest.mark.parametrize("answers", [[("jev-2", 0.93), ("jev-1", 0.99)],
+                                     [("jev-1", 0.99), ("jev-2", 0.93)]])
+def test_parts_judged_by_two_models_take_the_highest_floor_and_name_the_weakest(
+        world: Path, answers: list[tuple[str, float]]) -> None:
+    """The first part no longer decides: jev-1's calibration (0.95) is the floor whichever
+    part it judged, and the verdict names the model of its weakest part."""
+    from iaso.capture.calibrate import latest_calibration
+    from iaso.understand import verdict
+
+    core = configure(world)
+    calibrate_to(core, 0.95)
+    entry = build_job(core, ["SR-001"]).inputs["records"][0]
+    found = verdict.jev_verdict(core, entry, TwoModels(answers), latest_calibration(core))
+    assert found is not None and found["parts"] == 2
+    assert (found["threshold"], found["clears"]) == (0.95, False)
+    assert (found["judge"], found["model_version"]) == ("jev:jev-2", "jev-2")
