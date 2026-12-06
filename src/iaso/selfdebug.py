@@ -196,7 +196,7 @@ class FixerDispatcher:
                  root: Path | None = None) -> None:
         self.timeout_s, self.agent, self.schema, self.mode, self.tools = (
             timeout_s, agent, schema, mode, tools)
-        self.session, self.root = session, root   # SR-462: the stage runs on the session's agent
+        self.session, self.root = session, root   # SR-462: the provider is the one iaso's settings name
 
     def command(self, binary: str, model: str) -> list[str]:
         from iaso.understand import agents

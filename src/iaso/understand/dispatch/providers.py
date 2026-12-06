@@ -71,7 +71,8 @@ def hook_agent() -> str:
 
 
 def names_of(text: object) -> list[str]:
-    return [c.strip().lower() for c in str(text or "").split(",") if c.strip()]
+    parts = text if isinstance(text, (list, tuple)) else str(text or "").split(",")
+    return [str(c).strip().lower() for c in parts if str(c).strip()]
 
 
 def owner_settings() -> dict[str, Any]:
@@ -115,12 +116,17 @@ def provider_of(core: Any, session: str | None = None, role: str | None = None) 
     Raises ``NoModel`` with the line to show when none can be named."""
     owner = owner_settings()
     roles = owner.get("roles")
-    if role and isinstance(roles, dict) and roles.get(role):
-        return _checked(names_of(roles[role]), f"understand.roles.{role}")
+    if role and isinstance(roles, dict) and (
+            named := [n for n in names_of(roles.get(role)) if n != "auto"]):
+        return _checked(named, f"understand.roles.{role}")
     named = [n for n in names_of(owner.get("dispatch")) if n != "auto"]
     if named:
         return _checked(named, "understand.dispatch")
     config = getattr(core, "config", None)
+    if config is None and isinstance(core, (str, Path)):   # a bare root: read its settings
+        from iaso.config import load_config
+
+        config = load_config(Path(core))
     named = [n for n in names_of(getattr(getattr(config, "understand", None), "dispatch", "auto"))
              if n != "auto"]
     if named:
