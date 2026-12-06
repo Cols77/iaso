@@ -153,6 +153,10 @@ class LogLockTimeout(RuntimeError):
     pass
 
 
+class LogEntryDiffers(OSError):
+    """A carried entry's name is held in the main checkout with other content."""
+
+
 class LogError(RuntimeError):
     """An entry the log refuses to write (the reason is a plain sentence)."""
 
@@ -1959,7 +1963,7 @@ def carry_local_entries(main: Path, tree: Path) -> list[str]:
                 _write_new(IasoPaths(main), target / kind, data, [name])   # SR-232: no replace
             except FileExistsError:
                 if (target / kind / name).read_bytes() != data:
-                    raise OSError(f"log entry {rel} differs in the main checkout") from None
+                    raise LogEntryDiffers(f"log entry {rel} differs in the main checkout") from None
                 continue
             carried.append(rel)
     return carried
