@@ -126,14 +126,14 @@ class Judge:
         return self.answer
 
 
-def _fix(repo: Path, fixer: Fixer, answer: Meaning, rounds: int = 3):
+def _fix(repo: Path, fixer: Fixer, answer: Meaning, rounds: int = 3, **extra):
     core = open_core(repo)
     case = next(c for c in debug.open_cases(repo) if c["id"] == CASE)
     runner, sonnet = Runner(fixer), Judge(answer)
     from debug.staged import ok_stages  # SR-388: the diagnosis and the review, scripted
 
     out = selfdebug.fix(core, case, rounds=rounds, fixer=fixer, runner=runner, judge=sonnet,
-                        **ok_stages())
+                        **ok_stages(), **extra)
     return out, runner, sonnet
 
 

@@ -142,10 +142,12 @@ def test_ex4_run_a_level_up_only_after_a_failed_round() -> None:
     answers = {"fix c1": [{"resolved": True, "finding": "repinned"}],
                "verify c1": [{"resolved": False, "finding": "still stale"},
                              {"resolved": True, "finding": "fresh"}]}
-    ran = run("debug-cases", {"cases": [case], "worktree": "/w"}, answers)
+    # SR-483: automatic only in a benchmark run; otherwise a question goes to the main session
+    ran = run("debug-cases", {"cases": [case], "worktree": "/w", "benchmark": True}, answers)
     assert ran["result"] == {"resolved": ["c1"], "open": [], "questions": []}
     assert [c["model"] for c in ran["calls"]] == ["sonnet", "sonnet", "opus", "sonnet"]
     given = run("debug-cases", {"cases": [case], "worktree": "/w",
+                                "benchmark": True,
                                 "models": {"sonnet": "m1", "opus": "m2"}}, answers)
     assert [c["model"] for c in given["calls"]] == ["m1", "m1", "m2", "m1"]
 

@@ -14,6 +14,7 @@ from iaso import debug
 from iaso.selfdebug import FixerDispatcher
 from iaso.understand import agents
 from iaso.understand.repin import Meaning
+from tests.debug.test_larger_model import BENCH, claude_only  # noqa: F401
 from tests.debug.test_selffix import (  # noqa: F401 - fixtures and helpers
     CASE,
     Fixer,
@@ -42,10 +43,11 @@ def test_ex1_every_stage_runs_from_iasos_own_definition_and_nothing_of_another_p
 
 
 def test_ex2_the_smallest_model_gathers_evidence_the_middle_one_fixes_the_largest_retries(
-        iaso_repo: Path,  # noqa: F811
+        iaso_repo: Path, claude_only,  # noqa: F811
 ) -> None:
+    # SR-483: the retry one size up is automatic only in a benchmark run
     fixer = Fixer(fixes_nothing, fixes_add)
-    out, _, _ = _fix(iaso_repo, fixer, Meaning(True, "wording only", 0.9))
+    out, _, _ = _fix(iaso_repo, fixer, Meaning(True, "wording only", 0.9), benchmark=BENCH)
     assert out.state == "fixed", out.detail
     assert fixer.models == ["sonnet", "opus"]
     row = next(c for c in debug.all_cases(iaso_repo) if c["id"] == CASE)
@@ -57,12 +59,12 @@ def test_ex2_the_smallest_model_gathers_evidence_the_middle_one_fixes_the_larges
 
 @pytest.mark.sr("SR-389")
 def test_ex3_the_sonnet_like_level_set_to_another_model_runs_the_first_round(
-        iaso_repo: Path,  # noqa: F811
+        iaso_repo: Path, claude_only,  # noqa: F811
 ) -> None:
     (iaso_repo / ".iaso" / "config.yaml").write_text(
         "understand:\n  levels:\n    sonnet: other-model\n", encoding="utf-8")
     fixer = Fixer(fixes_nothing, fixes_add)
-    out, _, _ = _fix(iaso_repo, fixer, Meaning(True, "wording only", 0.9))
+    out, _, _ = _fix(iaso_repo, fixer, Meaning(True, "wording only", 0.9), benchmark=BENCH)
     assert out.state == "fixed", out.detail
     assert fixer.models == ["other-model", "opus"]
     row = next(c for c in debug.all_cases(iaso_repo) if c["id"] == CASE)
@@ -71,12 +73,14 @@ def test_ex3_the_sonnet_like_level_set_to_another_model_runs_the_first_round(
 
 
 @pytest.mark.sr("SR-389")
-def test_a_failed_round_is_retried_one_level_up_never_past_fable(
-        iaso_repo: Path,  # noqa: F811
+def test_a_benchmark_run_retries_one_level_up_and_stops_at_fable(
+        iaso_repo: Path, claude_only,  # noqa: F811
 ) -> None:
     fixer = Fixer(fixes_nothing, fixes_nothing, fixes_nothing, fixes_nothing)
-    _fix(iaso_repo, fixer, Meaning(True, "wording only", 0.9), rounds=4)
-    assert fixer.models == ["sonnet", "opus", "fable", "fable"]
+    out, _, _ = _fix(iaso_repo, fixer, Meaning(True, "wording only", 0.9), rounds=4,
+                     benchmark=BENCH)
+    assert fixer.models == ["sonnet", "opus", "fable"] and out.state == "reported"
+    assert "no larger model is reachable" in out.detail
 
 
 @pytest.mark.sr("SR-389")
