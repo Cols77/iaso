@@ -495,6 +495,11 @@ def cmd_status(core: Any, args: argparse.Namespace) -> int:
         print(f"{data.get('intent') or data['digest'].removeprefix('sha256:')[:12]}: {states}")
     if not found:
         print("iaso: no intent loop is open")
+    from iaso.boundary.landing import _level_models
+
+    if found and (models := _level_models(root)):  # SR-389, DEC-687: the workflows' levels
+        print(f"iaso: workflow models {json.dumps(models)}: pass them as `models` to "
+              "iaso:intent-build and iaso:land")
     return 0
 
 

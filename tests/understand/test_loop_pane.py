@@ -58,3 +58,17 @@ def test_sr305_ex3_no_agent_or_token_in_what_the_pane_reads(
     """SR-305 EX-3: what the pane reads carries no agent names, counts or tokens."""
     text = json.dumps(_status(intent, capsys)).lower()
     assert "agent" not in text and "token" not in text
+
+
+@pytest.mark.sr("SR-389")
+def test_intent_status_names_the_projects_levels_for_the_workflows(
+        intent: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """DEC-687: opus and fable capped at Sonnet reach iaso:intent-build and iaso:land."""
+    capsys.readouterr()
+    assert _run(intent, "status") == 0
+    assert "workflow models" not in capsys.readouterr().out      # the levels are their own
+    config = intent / ".iaso" / "config.yaml"
+    config.write_text(config.read_text(encoding="utf-8") + "understand:\n  levels: {haiku: "
+                      "haiku, sonnet: sonnet, opus: sonnet, fable: sonnet}\n", encoding="utf-8")
+    assert _run(intent, "status") == 0
+    assert 'workflow models {"opus": "sonnet", "fable": "sonnet"}' in capsys.readouterr().out
