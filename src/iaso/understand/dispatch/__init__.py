@@ -208,6 +208,10 @@ def configured(core: Any, *, model: str | None = None, session: str | None = Non
     timeout_s = float(settings.timeout_s) * max(1, budget_scale.get())
     config = core.config if core is not None else Config()
     choices, notice = providers.resolve(core, session, role)
+    from iaso.understand import modelmenu
+
+    if (named := modelmenu.pick(role)):     # SR-481: the owner's model for this part
+        level = named[1]
     hosts = [_host(core, config, choice, level, timeout_s) for choice in choices]
     for host in hosts:
         host.root = getattr(core, "root", None)     # its calls' token use is recorded there

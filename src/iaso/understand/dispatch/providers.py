@@ -122,6 +122,10 @@ def resolve(core: Any, session: str | None = None,
             role: str | None = None) -> tuple[list[str], str | None]:
     """``provider_of`` and, when the fixed default chose, the line to say once about it."""
     owner = owner_settings()
+    from iaso.understand import modelmenu
+
+    if (named_pick := modelmenu.pick(role)):   # SR-481: a named model names its provider
+        return _checked([named_pick[0]], f"understand.parts.{role}"), None
     roles = owner.get("roles")
     if role and isinstance(roles, dict) and (
             named := [n for n in names_of(roles.get(role)) if n != "auto"]):
