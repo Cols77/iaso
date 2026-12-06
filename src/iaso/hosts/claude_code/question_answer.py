@@ -267,10 +267,12 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     _step(ctx, skipped, "conflicts",
           lambda: _apply_conflicts(core, ctx.session_id, live, key_of, lines,
                                    (ctx.data.get("tool_input") or {}).get("questions") or []))
+    explained: list[dict] = []    # proof answers _tag_proofs already said were not counted
     elsewhere = _step(ctx, skipped, "proofs",
-                      lambda: _tag_proofs(core, ctx.session_id, live, key_of, lines), [])
+                      lambda: _tag_proofs(core, ctx.session_id, live, key_of, lines,
+                                          explained), [])
     _step(ctx, skipped, "waivers", lambda: _tag_waivers(core, ctx.session_id, live, key_of))
-    _say_uncounted(live, lines)
+    _say_uncounted([e for e in live if not any(e is x for x in explained)], lines)
     logged = core.log_append_many("events", [("question-answer", e) for e in entries])
     from iaso.awareness import edit_conflict
 
@@ -685,7 +687,8 @@ PROOF_NOT_COUNTED = ("iaso: the answer to the proof question of {record} confirm
 
 
 def _tag_proofs(core, session: str, entries: list[dict], key_of,
-                lines: list[str] | None = None) -> list[tuple[Any, dict]]:
+                lines: list[str] | None = None,
+                explained: list[dict] | None = None) -> list[tuple[Any, dict]]:
     """DEC-257: each entry answering a pending proof question gets ``proof`` (when
     ``proof.confirmation`` rebuilds that very question from the record, in the checkout that
     filed it) and that question leaves its ``proof_questions.json``. Returns ``(core, entry)``
@@ -730,6 +733,8 @@ def _tag_proofs(core, session: str, entries: list[dict], key_of,
                 if lines is not None:
                     lines.append(PROOF_NOT_COUNTED.format(record=found.get("record"),
                                                           yes=proof.YES))
+                if explained is not None:
+                    explained.append(entry)
                 continue
             asked.remove(found)
             if tag is not None:
