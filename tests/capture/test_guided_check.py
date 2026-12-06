@@ -68,6 +68,21 @@ def test_only_a_yes_releases_done_and_the_merge(root: Path) -> None:
     assert _owed(root) == ([], [])
 
 
+def test_a_yes_shows_as_working_in_proof_and_readback(root: Path, capsys) -> None:
+    _answer(root, _offer(root), proof.YES)
+
+    assert proof.run("proof", ["SR-001", "--root", str(root), "--json"]) == 0
+    shown = json.loads(capsys.readouterr().out)
+    assert shown["shown_working"] is True
+    assert "evidence (shown working," in "\n".join(shown["lines"])
+
+    from iaso.readback import show_lines
+
+    lines, missing = show_lines(open_core(root), ["SR-001"])
+    assert not missing
+    assert any("evidence (shown working," in line for line in lines)
+
+
 @pytest.mark.parametrize("change", ["script", "words"])
 def test_the_yes_ends_when_the_script_or_the_words_change(root: Path, change: str) -> None:
     _answer(root, _offer(root), proof.YES)

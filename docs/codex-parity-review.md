@@ -4,7 +4,7 @@ Review date: 2026-11-09. Source baseline: 6381c04be. Local Codex: 0.166.0.
 Development branch: intent/codex-plugin-parity. This is a research and implementation
 scope draft; no runtime changes or successful live proof are claimed.
 
-## Capability inventory
+## Capability inventory at the original review
 
 | Claude Iaso capability | Current Codex integration | Required work / boundary |
 | --- | --- | --- |
@@ -30,6 +30,39 @@ plugin/workflows/*.js, plugin/skills/, src/iaso/hosts/codex/install.py,
 src/iaso/hosts/cli.py, src/iaso/hosts/neutral.py, src/iaso/stale.py,
 src/iaso/understand/clarify.py, src/iaso/understand/dispatch/__init__.py,
 src/iaso/evaluate/{run,owner,proofcheck}.py and docs/hosts.md.
+
+## Acceptance for write protection and guided proof
+
+The original review listed hook wiring as work to do. SR-439's thread-local intent proof
+covered a different behavior, and SR-440 had no planned proof. Installer and payload
+tests alone can pass when Codex never calls an installed hook or never delivers an
+answer. Check the outcome on the supported host surface before treating a row as covered.
+
+| Requirement and outcome | Claude Code | Codex CLI / app server | Unsupported or unverified path |
+| --- | --- | --- | --- |
+| SR-384 and SR-440. Refuse a write in the default checkout before it mutates a file. Allow the same write in an isolated worktree. | Pre-tool hook for Bash and edit tools. | Trusted project `PreToolUse` hook for Bash and `apply_patch`, using the shared write guard. | Shell parsing only covers the operations described in SR-384. Tool paths that do not emit a hook remain outside the guard. |
+| DEC-257, SR-440 and SR-472. Bind the owner's answer to the current guided question and proof. | `AskUserQuestion` result read by `PostToolUse`. | `request_user_input` result read by `PostToolUse` when the synchronous tool is available. | The async question reply in Codex Work arrives as prompt text. The proof stays open until there is a supported question-tool answer or trusted evaluator evidence. |
+| SR-440. Keep existing hooks and make the installed hooks run. | Plugin registration. | Project install and per-hook trust in Codex. | Existing projects must update the installation and trust the new hooks in Codex. |
+
+Run the adapter tests and the installed-host check on the Codex release being assessed.
+Use an adopted fixture repository with a default checkout and a linked worktree. On
+each, issue a shell redirect and an `apply_patch` write. Check the native hook decision
+and the files on disk. In a fresh thread with the synchronous tool, ask the complete
+question emitted by `iaso proof SR-### --ask --host codex` and check the proof after the
+answer. An automated client can check the wire and outcome in a fixture. A claim about
+an owner's live experience needs the owner to answer through the client under review.
+
+The acceptance check passed with Codex CLI 0.173.0 and 0.174.0. Run it with
+`IASO_CODEX_LIVE_TEST=1 python -m pytest tests/hosts/test_codex_app_server.py`.
+It uses a local scripted model and a disposable Codex profile.
+
+Codex documents the covered tool paths and their limits in its [hook reference](https://learn.chatgpt.com/docs/hooks#tool-coverage).
+In 0.174.0, the [async tool](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/core/src/tools/handlers/request_user_input_async.rs)
+acknowledges that it displayed a question. The [TUI reply path](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/tui/src/async_question_reply.rs)
+handles the later reply as text. Supporting that path for proof requires a host event
+that identifies an actual answer and ties it to the question, tool call and thread.
+The [Codex hook capture issue](https://github.com/openai/codex/issues/54444) tracks
+the host event question.
 
 ## Current host capabilities and mods
 
