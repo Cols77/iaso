@@ -401,13 +401,13 @@ cases = [
     ),
 ]
 owner = {i["id"]: i for i in evalcompare.load_set()}
-# judge.record_text of INT-029 at cd8bdd514:.plumb/intents/INT-029.md, the revision that
+# judge.record_text of INT-029 at cd8bdd514 (its intents file, before the rename), the revision
 # added the historical label. INT-029 was subsequently retired from the live index.
 historic_int_029 = {
     "id": "INT-029",
     "status": "confirmed",
     "text": (
-        "Wherever plumb has to understand what you mean (your intent, your answers, your "
+        "Wherever iaso has to understand what you mean (your intent, your answers, your "
         "corrections, the meaning of a record), it uses a language model, not fixed rules such "
         "as keyword lists, regular expressions or sentence splitting. Fixed rules stay only "
         "where they are provably complete for every case: hashes, file paths, record IDs, "
