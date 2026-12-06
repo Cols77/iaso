@@ -538,8 +538,10 @@ def _tag_waivers(core, session: str, entries: list[dict], key_of) -> None:
                 asked.remove(found)
             if entry["answer"] == WAIVE and WAIVE in [o["label"] for o in entry["options"]]:
                 entry["waiver"] = found.get("diff_digest")
+                also = [d for d in found.get("also") or () if isinstance(d, str)]
                 where.log_append("events", "waiver", {
                     "diff_digest": found.get("diff_digest"), "by": "owner",
+                    **({"also": also} if also else {}),
                     "via": "question-tool", "reason": "the owner waived it through the "
                     "question tool"})
         files.write_json_atomic(path, asked)

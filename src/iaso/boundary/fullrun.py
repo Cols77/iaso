@@ -123,21 +123,41 @@ def verdict_of(result: Any, core: Any | None = None) -> str:
     return "failed" if (live_failures(failed, core) if core is not None else failed) else "passed"
 
 
-def _differs_from_index(root: Any, *, include_records: bool = False) -> bool:
-    """Whether the working files the tests can see differ from the index."""
+def _off_index(root: Any, *, include_records: bool = False) -> list[str] | None:
+    """The working files the tests can see that differ from the index (None: git cannot tell)."""
     from iaso.verify.evidence import _CACHE_PARTS, _git
 
     tracked = _git(root, "diff", "--name-only", "-z")
     untracked = _git(root, "ls-files", "--others", "--exclude-standard", "-z")
     if tracked is None or untracked is None:
-        return True
+        return None
 
-    def paths(raw: str, records: bool) -> bool:
-        return any(path and (records or not path.startswith(".iaso/"))
-                   and not _CACHE_PARTS & set(path.split("/"))
-                   for path in raw.split("\0"))
+    def paths(raw: str, records: bool) -> list[str]:
+        return [path for path in raw.split("\0")
+                if path and (records or not path.startswith(".iaso/"))
+                and not _CACHE_PARTS & set(path.split("/"))]
 
-    return paths(tracked, include_records) or paths(untracked, False)
+    return sorted({*paths(tracked, include_records), *paths(untracked, False)})
+
+
+def _differs_from_index(root: Any, *, include_records: bool = False) -> bool:
+    """Whether the working files the tests can see differ from the index."""
+    return _off_index(root, include_records=include_records) != []
+
+
+# report-bfc940e8: why the merge check counted no full run, one plain sentence each
+NOT_COUNTED_OFF_INDEX = ("this checkout holds uncommitted files ({paths}), "
+                         "so a full run recorded elsewhere is not taken as a run of it: commit "
+                         "them, remove them or list them in .gitignore")
+NOT_COUNTED_NO_TREE = "git could not write the merged tree (a conflict is still open)"
+NOT_COUNTED_RED = "the latest full run of exactly this code failed (run {run})"
+NOT_COUNTED_DIRTY = ("no checkout of this repository has a passing full run of exactly this "
+                     "code; the latest full run was made while files were still uncommitted, "
+                     "and such a run never counts: if it was this branch's, run it again with "
+                     "everything committed")
+NOT_COUNTED_ENV = ("the full run of this code was made in another Python environment than "
+                   "this checkout uses")
+NOT_COUNTED_NONE = "no checkout of this repository has a passing full run of exactly this code"
 
 
 def _without_records(root: Any, tree: Any) -> str | None:
@@ -298,7 +318,24 @@ def _delta_of_merged_tree(core: Any, verify: Any, merged: str, clean: str,
     return None
 
 
+_WHY_NOT: dict[str, str] = {}   # per checkout: why the last look counted no full run
+
+
+def why_not_counted(core: Any) -> str:
+    """One plain sentence on why the last ``run_of_merged_tree`` of this checkout counted no
+    run; empty when it counted one or was never asked."""
+    return _WHY_NOT.get(str(core.root), "")
+
+
 def run_of_merged_tree(core: Any, verify: Any) -> Mapping[str, Any] | None:
+    """``_run_of_merged_tree``, keeping why it counted nothing for ``why_not_counted``."""
+    why: list[str] = []
+    found = _run_of_merged_tree(core, verify, why)
+    _WHY_NOT[str(core.root)] = "" if found is not None else "; ".join(why)
+    return found
+
+
+def _run_of_merged_tree(core: Any, verify: Any, why: list[str]) -> Mapping[str, Any] | None:
     """The green full run of the tree being merged that any checkout of this machine recorded,
     or None (SR-254, report-d188e19d). Each checkout logs its own runs, so main cannot otherwise
     see the one a branch's worktree recorded before it lands.
@@ -307,16 +344,26 @@ def run_of_merged_tree(core: Any, verify: Any) -> Mapping[str, Any] | None:
     fast-forward. Match all tracked paths when repository-wide tests are configured.
     Otherwise only paths outside ``.iaso/`` must match. Require a clean checkout and the
     same environment. The newest finished run of that tree decides: a later red one
-    withdraws an earlier green one."""
+    withdraws an earlier green one.
+
+    ``why`` (a list) receives one plain sentence saying why no run counted (report-bfc940e8:
+    a hold that says only "no full run recorded" leaves the owner no way on)."""
     from iaso.normalize import canonical_json, sha256_bytes
     from iaso.verify.evidence import _git
 
     root = core.root
-    if _differs_from_index(root, include_records=bool(core.config.verify.delta_tests)):
+    off = _off_index(root, include_records=bool(core.config.verify.delta_tests))
+    if off != []:
+        why.append(NOT_COUNTED_OFF_INDEX.format(
+            paths=", ".join((off or ["git could not list them"])[:3])
+            + (" ..." if off and len(off) > 3 else "")))
         return None
     merged = _evidence_tree(core, (_git(root, "write-tree") or "").strip())
     if merged is None:
+        why.append(NOT_COUNTED_NO_TREE)
         return None
+    dirty_run = other_env = False
+    first = True
     clean = sha256_bytes(canonical_json([]))  # tree_identity's ``dirty`` with nothing changed
     env_now = None
     from iaso.log import full_runs_of_every_checkout
@@ -324,20 +371,33 @@ def run_of_merged_tree(core: Any, verify: Any) -> Mapping[str, Any] | None:
     for entry in full_runs_of_every_checkout(core.paths):
         payload = entry.payload
         tree = payload.get("tree") or {}
-        if (not payload.get("full") or tree.get("dirty") != clean
-                or _evidence_tree(core, tree.get("head_tree")) != merged):
+        if not payload.get("full"):
+            continue
+        if tree.get("dirty") != clean:   # SR-254 EX-20: a run on a dirty tree never counts
+            # the newest full run anywhere: made before the commit, its tree is the parent's
+            dirty_run = dirty_run or first
+            first = False
+            continue
+        first = False
+        if _evidence_tree(core, tree.get("head_tree")) != merged:
             continue
         if env_now is None:
             env_now = {"env_key": verify.env_key(), "identity": verify.identity(compute=True)}
         env = payload.get("env") or {}
         if any(env.get(key) != value for key, value in env_now.items()):
+            other_env = True
             continue
         if clean_pass(payload, core):
             return payload
         if completed_red(payload, core):
+            why.append(NOT_COUNTED_RED.format(run=payload.get("run_id")))
             return None
     # SR-254, DEC-549: main moved since the branch's green full run; its covering run counts
-    return _delta_of_merged_tree(core, verify, merged, clean, env_now)
+    found = _delta_of_merged_tree(core, verify, merged, clean, env_now)
+    if found is None:
+        why.append(NOT_COUNTED_DIRTY if dirty_run else NOT_COUNTED_ENV if other_env
+                   else NOT_COUNTED_NONE)
+    return found
 
 
 def full_run(core: Any, verify: Any, *, pending: bool, reasons: list[str], unverified: bool,

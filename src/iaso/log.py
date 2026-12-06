@@ -666,6 +666,27 @@ def other_checkouts(paths: IasoPaths, kinds: Collection[str] | None = None) -> l
     return out
 
 
+def waivers_of_other_checkouts(paths: IasoPaths) -> list[LogEntry]:
+    """The ``waiver`` entries the repository's other checkouts logged, read-only
+    (report-bfc940e8): the owner waives a branch's full run in its worktree, and the merge is
+    checked in the main checkout, whose own log never holds that entry before the landing."""
+    out: list[LogEntry] = []
+    for other in sibling_roots(paths):   # every one, as the full runs: not capped
+        folder = IasoPaths(other).log_kind_dir("waiver")
+        try:
+            names = sorted(n for n in os.listdir(folder) if n.endswith(".json"))
+        except OSError:
+            continue
+        for name in names:
+            try:
+                raw = _parse_entry(_read_file(str(folder / name)))
+            except OSError:
+                continue
+            if raw is not None and raw.get("digest") == entry_digest(raw):
+                out.append(_to_entry("events", raw, -1, f"waiver/{name}"))
+    return out
+
+
 def _read_from_siblings(paths: IasoPaths, misses: list[tuple[str, str, int]],
                         pack_of: Callable[[IasoPaths, str], Path],
                         pack_key: str) -> dict[str, dict[str, Any]]:
