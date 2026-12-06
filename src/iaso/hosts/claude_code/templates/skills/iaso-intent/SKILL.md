@@ -10,8 +10,8 @@ Stage A runs in this session: a blocking question is asked here, with the questi
 never from a workflow agent. Once stage A has passed and the owner opts in to a workflow,
 stages B and C run as its phases: the workflow is iaso's shipped `iaso:intent-build`
 (Plan, Build, Prove; args {intent, plan, worktree, session, models}), and the branch lands
-through the shipped `iaso:land` (args {branch, worktree, models}); you write no workflow
-script. `models` is what `{iaso} intent status` prints as workflow models, when it does.
+through the shipped `iaso:land` (args {branch, worktree, models}), `models` being what
+`{iaso} intent status` prints as workflow models, when it does; you write no workflow script.
 Each phase ends on its gate command
 (`{iaso} intent gate plan`, `{iaso} intent done`) and the next starts only when it exits 0.
 A phase's gate agent ends by reporting its gate to the owner's band:
