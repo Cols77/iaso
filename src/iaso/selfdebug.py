@@ -38,10 +38,10 @@ REVIEW_SCHEMA = {"type": "object", "required": ["ok", "findings"], "additionalPr
                  "properties": {"ok": {"type": "boolean"},
                                 "findings": {"type": "array", "items": {"type": "string"}}}}
 READ_ONLY = "Read,Grep,Glob"       # SR-388: the diagnosis and the review get no editing tool
-TIME_LIMIT = "stopped at the time limit"     # as ``links.default_runner`` says it
+TIME_LIMIT = "stopped at the time limit"
+RERUN_TIMEOUT_S = 600.0                      # a direct pytest run of named tests
 TIME_LIMIT_TRIES = 3
 LATE = f"the covering tests {TIME_LIMIT} {TIME_LIMIT_TRIES} times"
-NAMED = re.compile(r"(?:failed|needed a retry to pass): (.+)", re.S)
 
 
 @dataclass
@@ -325,7 +325,7 @@ def _job_env() -> Iterator[None]:
 def _runner(wt_core: Any) -> Runner:
     """Test ids run through pytest on the worktree's source; source paths through the verify
     lane's covering tests. Every run takes the heavy lock (a no-op under its holder)."""
-    from iaso.links import default_runner
+    from iaso.links import Said, default_runner
 
     covering, wt = default_runner(wt_core), Path(wt_core.root)
 
@@ -339,11 +339,17 @@ def _runner(wt_core: Any) -> Runner:
         # no hook GIT_DIR for the fixtures' git init
         from iaso.background import child_env
 
-        done = subprocess.run(
-            [sys.executable, "-m", "pytest", *paths, "-q", "-p", "no:cacheprovider"], cwd=wt,
-            capture_output=True, text=True, encoding="utf-8",
-            env={**child_env(), "PYTHONPATH": str(wt / "src")})
-        return done.returncode == 0, (done.stdout or done.stderr).strip()[-300:]
+        try:
+            done = subprocess.run(
+                [sys.executable, "-m", "pytest", *paths, "-q", "-p", "no:cacheprovider"], cwd=wt,
+                capture_output=True, text=True, encoding="utf-8", timeout=RERUN_TIMEOUT_S,
+                env={**child_env(), "PYTHONPATH": str(wt / "src")})
+        except subprocess.TimeoutExpired:
+            return False, Said(TIME_LIMIT, late=True)
+        # exit 0 passed, 1 tests failed; anything else (id not found, nothing collected) is
+        # no ordinary failure
+        return done.returncode == 0, Said((done.stdout or done.stderr).strip()[-300:],
+                                          other=done.returncode not in (0, 1))
 
     return run
 
@@ -386,47 +392,61 @@ def _touched(wt_core: Any, wt: Path) -> dict[str, str]:
             if any((link.target.path or "") in changed for link in getattr(r, "links", ()))}
 
 
-def _fails_without_fix(wt: Path, test: str, runner: Runner) -> bool:
-    """The named test must fail with the source change taken out, and the change back after."""
+def _without(wt: Path, test: str, runner: Runner, *spec: str) -> tuple[bool, str] | None:
+    """``test`` run with the change to ``spec`` taken out, and the change back after; None when
+    there is no such change."""
     with tempfile.TemporaryDirectory() as tmp:
         patch = Path(tmp) / "fix.patch"
         _changed(wt)
         patch.write_bytes(subprocess.run(
-            ["git", "diff", "--cached", "--binary", "HEAD", "--", "src"], cwd=wt,
+            ["git", "diff", "--cached", "--binary", "HEAD", "--", *spec], cwd=wt,
             capture_output=True, check=True).stdout)
         if not patch.stat().st_size:
-            return False
+            return None
         _git(wt, "apply", "-R", str(patch))
         try:
-            return not runner([test])[0]
+            return runner([test])
         finally:
             _git(wt, "apply", str(patch))
+
+
+def _late(said: str) -> bool:
+    return bool(getattr(said, "late", False))
 
 
 def _covering(wt: Path, paths: list[str], runner: Runner) -> tuple[bool, str]:
     """``runner`` on ``paths``, counting only the failures the change causes (SR-389: only a
     real failure fails a round). A failed test runs again on its own; failing still, it runs
-    with the source change taken out, and failing there too it is not the change's (unless the
-    change edits its file). A run stopped at the time limit runs again, no model asked (earlier
-    passes are reused); ``TIME_LIMIT_TRIES`` of those end as ``LATE``."""
+    with the whole change taken out (the log aside), and failing there too it is not the
+    change's (unless the change edits its file). A run stopped at a time limit runs again, no
+    model asked (earlier passes are reused); ``TIME_LIMIT_TRIES`` of those end as ``LATE``."""
+    whole = (".", f":(exclude){state_dir(wt).name}/log")
     for _ in range(TIME_LIMIT_TRIES):
         ok, said = runner(paths)
         if ok:
             return ok, said
-        head, _sep, rest = said.partition("; ")
-        named = NAMED.fullmatch(head)
-        if named:
-            changed = set(_changed(wt))
-            for test in re.split(r", (?=[\w./-]+\.py\b)", named[1]):
-                if not runner([test])[0] and (test.split("::")[0] in changed
-                                              or not _fails_without_fix(wt, test, runner)):
-                    return False, said
-        else:
-            rest = said
-        if TIME_LIMIT not in rest:
-            if named and not rest:
-                return True, "no failure is the change's"
+        failed, late = getattr(said, "failed", ()), _late(said)
+        changed = set(_changed(wt))
+        for test in failed:
+            ok, alone = runner([test])
+            if ok:
+                continue
+            if not (_late(alone) or getattr(alone, "other", False)
+                    or test.split("::")[0] in changed):
+                base = _without(wt, test, runner, *whole)
+                if base and not base[0] and not getattr(base[1], "other", False):
+                    if not _late(base[1]):
+                        continue        # fails without the change too
+                    alone = base[1]
+            if _late(alone):
+                late = True
+                break
             return False, said
+        if late:
+            continue
+        if failed and not getattr(said, "other", False):
+            return True, "no failure is the change's"
+        return False, said
     return False, LATE
 
 
@@ -437,9 +457,16 @@ def _verify(core: Any, wt_core: Any, wt: Path, test: str, runner: Runner, judge:
     from iaso.links import NO_MODEL
     from iaso.understand import judge as judges
 
-    if not runner([test])[0]:
+    too_long = f"the test {test} {TIME_LIMIT}"
+    ok, said = runner([test])
+    if _late(said):
+        return "late", too_long
+    if not ok:
         return "fail", f"the test {test} does not pass with the change"
-    if not _fails_without_fix(wt, test, runner):
+    without = _without(wt, test, runner, "src")
+    if without and _late(without[1]):
+        return "late", too_long
+    if not without or without[0]:
         return "fail", f"the test {test} does not fail without the source change"
     late: list[str] = []
 
