@@ -177,9 +177,13 @@ def throwaway_profile(binary: str, env: Mapping[str, str] | None = None,
                 os.environ[KEY_ENV] = saved
         yield home
     finally:
-        subprocess.run([binary, "profile", "delete", "-y", name], env=base,
-                       capture_output=True, text=True, timeout=120)
-        if home.exists():
-            import shutil
+        import shutil
 
+        try:   # the key goes first: nothing that fails after it may leave the secrets file
+            (home / ".env").unlink(missing_ok=True)
+            subprocess.run([binary, "profile", "delete", "-y", name], env=base,
+                           capture_output=True, text=True, timeout=120)
+        except (OSError, subprocess.SubprocessError):
+            pass   # Hermes could not forget the profile; its folder still goes below
+        finally:
             shutil.rmtree(home, ignore_errors=True)

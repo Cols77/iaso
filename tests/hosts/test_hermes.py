@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from hosts.hermes_probe.hook_contract import SOURCE_ROOT
+from hosts.hermes_probe.hook_contract import PINNED, SOURCE_ROOT, at_pinned
 from hosts_helpers import approvals_written, approve_in_agent_shell, make_project, snapshot
 
 from iaso.cli import main
@@ -21,8 +21,8 @@ from iaso.hosts.hermes import install as hermes
 
 pytestmark = pytest.mark.sr("SR-283")
 needs_hermes = pytest.mark.skipif(
-    not (SOURCE_ROOT / "hermes_cli").is_dir(),
-    reason=f"no Hermes source checkout at {SOURCE_ROOT} (set HERMES_AGENT_SRC)")
+    not at_pinned(),
+    reason=f"no Hermes source checkout at {PINNED[:9]} in {SOURCE_ROOT} (set HERMES_AGENT_SRC)")
 
 
 @pytest.fixture

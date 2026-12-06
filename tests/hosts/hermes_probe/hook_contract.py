@@ -77,6 +77,16 @@ def _source_checkout() -> str:
     return result.stdout.strip()
 
 
+def at_pinned() -> bool:
+    """Whether the Hermes source checkout is there and at PINNED (another release: skip)."""
+    if not (SOURCE_ROOT / "hermes_cli").is_dir():
+        return False
+    try:
+        return _source_checkout() == PINNED
+    except (OSError, subprocess.CalledProcessError):
+        return False
+
+
 def _known_absent_fields(event: str, entry: dict) -> set[str]:
     """Return the fields absent from this producer's inspected call site."""
     known = {"parent_session_id", "sender_id", "session_key", "cwd", "workspace",

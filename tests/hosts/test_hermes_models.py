@@ -258,3 +258,58 @@ def test_ex4_an_evaluation_profile_holds_the_key_and_is_deleted_after(
         config = yaml.safe_load((home / "config.yaml").read_text("utf-8"))
         assert config["model"]["default"] == DEFAULT
     assert not home.exists()
+
+
+@pytest.mark.sr("SR-474")
+@pytest.mark.parametrize("delete", ["missing", "timeout"])
+def test_ex4_the_key_never_outlives_an_evaluation_profile_whose_delete_fails(
+        delete: str, tmp_path: Path, monkeypatch) -> None:
+    from iaso.hosts.hermes import models
+
+    monkeypatch.setenv(KEY_NAME, KEY)
+    binary = str(tmp_path / "no-hermes")         # missing: the delete cannot even start
+    if delete == "timeout":
+        put_on_path(monkeypatch, install_fake_hermes(tmp_path / "fake"))
+        binary = shutil.which("hermes")
+        real = subprocess.run
+
+        def hangs(args, *a, **k):
+            if "profile" in args:
+                raise subprocess.TimeoutExpired(args, 120)
+            return real(args, *a, **k)
+
+        monkeypatch.setattr(models.subprocess, "run", hangs)
+    with models.throwaway_profile(binary) as home:
+        assert (home / ".env").is_file()
+    assert not (home / ".env").exists() and not home.exists()
+
+
+@pytest.mark.sr("SR-474")
+@pytest.mark.parametrize("hangs", [True, False])
+def test_the_model_chain_shares_the_one_time_limit(hangs: bool, tmp_path: Path,
+                                                   monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from iaso.contracts import timed_out
+    from iaso.hosts.hermes import models
+
+    put_on_path(monkeypatch, install_fake_hermes(tmp_path / "fake"))
+    monkeypatch.setenv(KEY_NAME, KEY)
+    clock = [1000.0]
+    monkeypatch.setattr(dispatch_hermes, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    given: list[float] = []
+
+    def once(self, command, model, env, timeout_s):
+        given.append(timeout_s)
+        if hangs:                    # each model runs to its limit
+            clock[0] += timeout_s
+            raise timed_out(timeout_s)
+        clock[0] += 10               # each model fails fast
+        raise DispatchError("run", "rate limited")
+
+    monkeypatch.setattr(dispatch_hermes.HermesCliDelegate, "_once", once)
+    with pytest.raises(DispatchError):
+        dispatch_hermes.HermesCliDelegate().delegate("p", tools=(), model=DEFAULT,
+                                                     timeout_s=60, job_id="j")
+    chain = len(models.chain(DEFAULT))
+    assert given == ([60] if hangs else [60, 50, 40, 30][:chain])   # never past 60 s in all

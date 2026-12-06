@@ -20,6 +20,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Protocol
 
@@ -69,18 +70,22 @@ class HermesCliDelegate:
         if "/" in model and not env.get(openrouter.KEY_ENV):
             raise DispatchError("start", openrouter.missing_key_message())
         timeout_s = timebox.cap(timeout_s)    # never past the job's own limit
+        deadline = None if timeout_s is None else time.monotonic() + timeout_s
         failure: DispatchError | None = None
         # a free model that fails is followed by the other free ones, then the paid one (DEC-698)
         for tried in (openrouter.chain(model) if "/" in model else [model]):
+            left = (timeout_s if failure is None or deadline is None
+                    else deadline - time.monotonic())
+            if left is not None and left <= 0:
+                break   # the whole chain shares the one time limit
             try:
-                text = self._once(command, tried, env, timeout_s)
+                text = self._once(command, tried, env, timebox.cap(left))
             except DispatchError as exc:
                 failure = exc
                 continue
             self.used_model = tried
             return text
-        assert failure is not None
-        raise failure
+        raise failure or timed_out(timeout_s or 0)
 
     def _once(self, command: list[str], model: str, env: dict[str, str],
               timeout_s: float) -> str:

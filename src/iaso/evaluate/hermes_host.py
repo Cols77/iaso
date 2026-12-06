@@ -84,14 +84,15 @@ class FallbackDelegate(HermesCliDelegate):
             text = super().delegate(prompt, tools=tools, model=model, timeout_s=timeout_s,
                                     job_id=job_id)
         except DispatchError as exc:
-            if model == PAID_FALLBACK or exc.step == "start":
+            # an OpenRouter model ("/") already went down its chain to the paid one
+            if model == PAID_FALLBACK or exc.step == "start" or "/" in model:
                 raise
             self.log.note(self.role, model)
             text = super().delegate(prompt, tools=tools, model=PAID_FALLBACK,
                                     timeout_s=timeout_s, job_id=job_id)
             self.log.note(self.role, PAID_FALLBACK)
             return text
-        self.log.note(self.role, model)
+        self.log.note(self.role, self.used_model or model)   # the model that answered
         return text
 
 
