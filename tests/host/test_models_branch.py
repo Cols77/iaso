@@ -35,3 +35,12 @@ def test_the_existing_branches_stay() -> None:
     text = TEMPLATE.read_text("utf-8")
     for name in ("intent", "explain", "review", "debug", "impact", "study"):
         assert re.search(rf"^- `{name}\b", text, re.M), name
+
+
+def test_codex_reads_the_models_branch_in_its_instruction_block() -> None:
+    """Codex has no command file: its AGENTS.md block carries the menu's steps."""
+    from iaso.hosts.common import instruction_block
+
+    text = " ".join(instruction_block(["iaso"], "codex", hooks=True).split())
+    assert "`/iaso models`" in text and "iaso models menu --json" in text
+    assert "question tool" in text and "iaso models set <part> <provider>:<model>" in text
