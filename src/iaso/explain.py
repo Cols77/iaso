@@ -24,6 +24,29 @@ from iaso.text import quote_label
 
 MAX_MATCHES = 3
 
+
+def checkout_line(core: Any) -> str:
+    """Which checkout an answer was read from: its folder and branch. ``iaso explain`` and
+    ``iaso review`` both end on it, so two answers that differ because one was asked in the
+    main checkout and the other in a worktree say so themselves (report-64e2cb0f). Reads git's
+    own files; starts no process."""
+    from pathlib import Path
+
+    root = Path(core.root)
+    where = ""
+    try:
+        from iaso.awareness.gitfiles import git_dir
+
+        gitdir = git_dir(root)
+        head = (gitdir / "HEAD").read_text(encoding="utf-8").strip() if gitdir else ""
+    except Exception:  # noqa: BLE001 - the folder alone still says which checkout
+        head = ""
+    if head.startswith("ref: refs/heads/"):
+        where = f", branch {head.removeprefix('ref: refs/heads/')}"
+    elif head:
+        where = ", no branch checked out"
+    return f"read from the checkout at {root}{where}"
+
 _STATE = {"confirmed": "confirmed", "proposed": "proposed, waiting on a judge",
           "unconfirmed-edit": "changed since it was approved, waiting on a judge"}
 
@@ -181,15 +204,22 @@ def record_chain(core: Any, record_id: str, statuses: Mapping[str, Any]) -> list
 
 
 def explain_lines(core: Any, query: str) -> tuple[list[str], dict[str, Any]]:
-    """The answer lines and ``{query, how, path, records, candidates}``. When the words do
-    not clearly name one thing, the candidates are listed in the owner's terms with the
-    question (sp5 5), and nothing is explained."""
+    """The answer lines and ``{query, how, path, records, candidates, checkout}``. When the
+    words do not clearly name one thing, the candidates are listed in the owner's terms with
+    the question (sp5 5), and nothing is explained. The last line names the checkout the
+    answer was read from (``checkout_line``)."""
+    lines, data = _explain_lines(core, query)
+    return [*lines, data["checkout"]], data
+
+
+def _explain_lines(core: Any, query: str) -> tuple[list[str], dict[str, Any]]:
     resolution = resolve_words(core, query)
     ids, how, path = _from_resolution(core, resolution)
     statuses = core.status()
     data: dict[str, Any] = {"query": query, "how": how, "path": path, "records": ids,
                             "candidates": [i.ref for i in resolution.items]
-                            if resolution.ambiguous else []}
+                            if resolution.ambiguous else [],
+                            "checkout": checkout_line(core)}
     if how == "ambiguous":
         from iaso.present.resolve import candidate_lines
 

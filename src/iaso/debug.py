@@ -58,6 +58,23 @@ def _same(text: str) -> str:
     return hashlib.sha1(re.sub(r"\d+", "", text).encode()).hexdigest()[:8]
 
 
+def _symptom(kind: Any, target: Any, detail: Any) -> str:
+    """What makes two failures the same case. A failed job's target is that job's own id, new
+    for every job, so it is no part of the symptom: the same kind of job failing again is the
+    case already open, not one more (report-64e2cb0f)."""
+    if kind == "job-failed":
+        target = ""
+    return _same(f"{kind}:{target}:{detail}")
+
+
+def _symptom_of(row: dict[str, Any]) -> str:
+    """A stored case's symptom as ``_symptom`` gives it now; its own stored one when its
+    words are gone."""
+    if row.get("kind") and row.get("detail") is not None:
+        return _symptom(row.get("kind"), row.get("target") or "", row.get("detail"))
+    return str(row.get("symptom") or "")
+
+
 def open_case(root: Path | str, *, id: str, kind: str, target: str, detail: str,
               log: str = "", session: str | None = None) -> str | None:
     """SR-325: one case file per id, written the moment a failure happens (idempotent; a
@@ -71,12 +88,13 @@ def open_case(root: Path | str, *, id: str, kind: str, target: str, detail: str,
         from iaso import build, stale
 
         where = session or stale.current_session(root)
-        symptom = _same(f"{kind}:{target}:{detail}")
+        symptom = _symptom(kind, target, detail)
         issue = known_issue(root, detail)
         id = issue["id"] if issue else id
         rows = all_cases(root)
         old = next((r for r in rows if r["id"] == id), None) or next(
-            (r for r in rows if r.get("symptom") == symptom), None)
+            (r for r in rows if r.get("symptom") == symptom), None) or next(
+            (r for r in rows if kind == "job-failed" and _symptom_of(r) == symptom), None)
         fixed = bool(issue) and issue.get("state") == "fixed"
         row = old or {"id": id, "kind": kind, "target": target, "detail": detail,
                       "state": "open", "log": log, "session": where, "symptom": symptom,
@@ -252,7 +270,8 @@ def loop_rows(root: Path | str) -> list[dict[str, Any]]:
     from iaso.progress import _alive
 
     titles = {r["id"]: str(r.get("title") or "") for r in known_issues(root)}
-    out = []
+    out: list[dict[str, Any]] = []
+    plain: dict[str, dict[str, Any]] = {}     # symptom -> its one "fix not started" row
     for row in all_cases(root):
         stage, live = str(row.get("stage") or ""), False
         left = ["the fix", "tests", "landing", "the live check"]
@@ -279,12 +298,28 @@ def loop_rows(root: Path | str) -> list[dict[str, Any]]:
             mtime = 0
         last = datetime.datetime.fromtimestamp(mtime, datetime.UTC).strftime(
             "%Y-%m-%dT%H:%M:%SZ")
+        if words == "open, fix not started":
+            # one failure opened as several cases (before ``_symptom``) is one loop, not one
+            # more idle loop per session that met it (report-64e2cb0f)
+            same = _symptom_of(row)
+            if same in plain:
+                first = plain[same]
+                first["same"] += 1
+                first["progress"] = f"{words} ({first['same']} cases of the same failure)"
+                if last > first["last"]:
+                    first["last"], first["idle_since"] = last, last[:10]
+                continue
         out.append({
             "kind": "debug", "id": str(row["id"]), "intent": "", "goal": goal[:100],
             "goal_full": goal, "progress": words, "done": [], "left": left, "waits": waits,
             "live": live, "state": "running" if live else "idle", "last": last,
             "idle_since": "" if live else last[:10], "branch": str(row.get("branch") or ""),
             "root": str(root), "session": "", "reopen": False, "send": False, "message": None})
+        if words == "open, fix not started":
+            plain[same] = {**out[-1], "same": 1}
+            out[-1] = plain[same]
+    for row in out:
+        row.pop("same", None)
     return out
 
 
@@ -584,7 +619,8 @@ def run(command: str, argv: list[str]) -> int:
         description="Run the debug cases once (stale links through tests and the meaning "
                     "cascade) and say what each did and what it still needs. Never confirms.",
         epilog="also: iaso debug fix [<case id>...] runs the self-debug workflow on open "
-               "cases; iaso debug prune removes the idle work copies; iaso debug done <case id>... "
+               "cases; iaso debug usage totals the tokens of the model calls; iaso debug prune "
+               "removes the idle work copies; iaso debug done <case id>... "
                "closes cases settled by hand; iaso debug "
                "report <words> opens a case from a description")
     add_common(parser)
@@ -603,6 +639,11 @@ def run(command: str, argv: list[str]) -> int:
         return _done(core.root, args.selector[1:])
     if args.selector[:1] == ["prune"]:
         return _prune(core.root, args.slim)
+    if args.selector[:1] == ["usage"]:
+        from iaso import usage
+
+        print("\n".join(usage.totals(core.root)) or "iaso: debug: no model call recorded yet")
+        return 0
     if args.selector[:1] == ["fix"]:
         return _fix(core, args.selector[1:], args.proof_evaluator)
     if args.selector[:1] == ["report"]:

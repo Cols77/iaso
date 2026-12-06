@@ -485,7 +485,14 @@ def _full_run_line(run: Mapping[str, Any], verification: Mapping[str, Any]) -> s
 
 def render(report: MergeReport) -> list[str]:
     """The one-screen report: at most about 12 lines outside the lists, each list capped at
-    10 rows with the rest in ``--json``."""
+    10 rows with the rest in ``--json``. Each ``iaso <command>`` it names is spelled so it
+    runs from a terminal (report-bfc940e8: under the plugin ``iaso`` is not on PATH)."""
+    from iaso.launcher import runnable
+
+    return [runnable(line) for line in _render(report)]
+
+
+def _render(report: MergeReport) -> list[str]:
     from iaso.boundary.gates import claims_lines, link_line
     from iaso.boundary.glance import glance_line
     from iaso.merge import failing_line
@@ -598,7 +605,9 @@ def _awaiting_lines(report: MergeReport) -> list[str]:
 
 
 NOT_SHOWN_WHY = {"no proof": "no proof planned", "not run": "proof planned, not run",
-                 "failed": "its evidence did not show it working"}
+                 "failed": "its evidence did not show it working",
+                 "waiting for the owner's check":
+                     "its guided check waits for the owner's answer (nothing failed)"}
 
 
 def _not_shown_lines(report: MergeReport) -> list[str]:
@@ -647,6 +656,9 @@ def _verification_lines(report: MergeReport, failing_line: Any) -> list[str]:
                        "owner waives it for this change: ask them once with the question "
                        f"tool (iaso tests ask-waiver --merge {report.base} prints it); their "
                        "waive answer is the waiver")
+            if verification.get("full_run_not_counted"):   # same line: the report stays short
+                out[-1] += (". No recorded full run was counted: "
+                            + str(verification["full_run_not_counted"]))
     else:
         out.append("verification: no full verification pending")
     if verification.get("confirmed_not_covered"):

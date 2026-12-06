@@ -1,8 +1,8 @@
 {
   "provenance": {
-    "runtime_version": "Hermes Agent v0.21.0 (2026.8.31)",
-    "upstream_banner": "6005aa1f",
-    "source_checkout": "b20cc5f787ea816ea8645603b7b2ac8234dcb8b4",
+    "runtime_version": "Hermes Agent v0.23.6 (2026.9.24)",
+    "upstream_banner": "a6d60eda2aa6",
+    "source_checkout": "a6d60eda2aa6d0bf59189a79647ca8e35600a141",
     "credentials_removed": true,
     "fixture_class": "source_contract_not_runtime_capture"
   },
@@ -14,51 +14,186 @@
   },
   "events": {
     "on_session_start": {
-      "source": "agent/conversation_loop.py:1107-1117",
-      "kwargs": {"session_id": "synthetic-session", "model": "synthetic-model", "platform": "cli"},
-      "absent_fields": ["parent_session_id", "sender_id", "session_key", "cwd", "workspace"]
+      "source": "agent/conversation_loop.py:962-967",
+      "kwargs": {
+        "session_id": "synthetic-session",
+        "model": "synthetic-model",
+        "platform": "cli"
+      },
+      "absent_fields": [
+        "parent_session_id",
+        "sender_id",
+        "session_key",
+        "cwd",
+        "workspace"
+      ]
     },
     "pre_llm_call": {
-      "source": "agent/turn_context.py:1389-1405",
+      "source": "agent/turn_context.py:924-936",
       "kwargs": {
-        "session_id": "synthetic-session", "task_id": "synthetic-task", "turn_id": "synthetic-turn",
-        "user_message": "synthetic user text", "conversation_history": [], "is_first_turn": true,
-        "model": "synthetic-model", "platform": "cli", "parent_session_id": "", "sender_id": "synthetic-user"
+        "session_id": "synthetic-session",
+        "task_id": "synthetic-task",
+        "turn_id": "synthetic-turn",
+        "user_message": "synthetic user text",
+        "conversation_history": [],
+        "is_first_turn": true,
+        "model": "synthetic-model",
+        "platform": "cli",
+        "parent_session_id": "",
+        "sender_id": "synthetic-user"
       },
-      "absent_fields": ["cwd", "workspace", "session_key", "authenticated_origin"]
+      "absent_fields": [
+        "cwd",
+        "workspace",
+        "session_key",
+        "authenticated_origin"
+      ]
     },
     "post_tool_call": {
-      "source": "model_tools.py:1184-1235",
+      "source": "tools/calls.py:92-97",
       "kwargs": {
-        "tool_name": "write_file", "args": {"path": "relative/example.txt"}, "result": "synthetic result",
-        "task_id": "synthetic-task", "session_id": "synthetic-session", "tool_call_id": "synthetic-tool-call",
-        "turn_id": "synthetic-turn", "api_request_id": "synthetic-api-request", "duration_ms": 1,
-        "status": "ok", "error_type": null, "error_message": null, "middleware_trace": []
+        "tool_name": "write_file",
+        "args": {
+          "path": "relative/example.txt"
+        },
+        "result": "synthetic result",
+        "task_id": "synthetic-task",
+        "session_id": "synthetic-session",
+        "tool_call_id": "synthetic-tool-call",
+        "turn_id": "synthetic-turn",
+        "api_request_id": "synthetic-api-request",
+        "conversation_id": "synthetic-conversation",
+        "duration_ms": 1,
+        "status": "ok",
+        "error_type": null,
+        "error_message": null,
+        "middleware_trace": []
       },
-      "absent_fields": ["parent_session_id", "cwd", "workspace", "authenticated_origin"]
+      "absent_fields": [
+        "parent_session_id",
+        "cwd",
+        "workspace",
+        "authenticated_origin"
+      ]
     },
     "pre_verify": {
-      "source": "hermes_cli/plugins.py:6871-6917",
+      "source": "hermes_cli/plugins.py:1406-1409",
       "kwargs": {
-        "session_id": "synthetic-session", "platform": "cli", "model": "synthetic-model",
-        "coding": true, "attempt": 0, "final_response": "synthetic response",
-        "changed_paths": ["relative/example.txt"]
+        "session_id": "synthetic-session",
+        "platform": "cli",
+        "model": "synthetic-model",
+        "coding": true,
+        "attempt": 0,
+        "final_response": "synthetic response",
+        "changed_paths": [
+          "relative/example.txt"
+        ]
       },
-      "absent_fields": ["parent_session_id", "cwd", "workspace", "authenticated_origin"]
+      "absent_fields": [
+        "parent_session_id",
+        "cwd",
+        "workspace",
+        "authenticated_origin"
+      ]
     },
     "transform_llm_output": {
-      "source": "agent/turn_finalizer.py:607-628",
-      "kwargs": {"response_text": "synthetic response", "session_id": "synthetic-session", "model": "synthetic-model", "platform": "cli"},
-      "absent_fields": ["parent_session_id", "cwd", "workspace", "session_key", "delivery_receipt"]
+      "source": "agent/turn_finalizer.py:549-557",
+      "kwargs": {
+        "response_text": "synthetic response",
+        "session_id": "synthetic-session",
+        "model": "synthetic-model",
+        "platform": "cli",
+        "turn_id": "synthetic-turn"
+      },
+      "absent_fields": [
+        "parent_session_id",
+        "cwd",
+        "workspace",
+        "session_key",
+        "delivery_receipt"
+      ]
     },
     "post_llm_call": {
-      "source": "agent/turn_finalizer.py:630-649",
+      "source": "agent/turn_finalizer.py:507-520",
       "kwargs": {
-        "session_id": "synthetic-session", "task_id": "synthetic-task", "turn_id": "synthetic-turn",
-        "user_message": "synthetic user text", "assistant_response": "synthetic response",
-        "conversation_history": [], "model": "synthetic-model", "platform": "cli"
+        "session_id": "synthetic-session",
+        "task_id": "synthetic-task",
+        "turn_id": "synthetic-turn",
+        "user_message": "synthetic user text",
+        "assistant_response": "synthetic response",
+        "conversation_history": [],
+        "model": "synthetic-model",
+        "platform": "cli",
+        "side_question_token": null,
+        "review_signals": null
       },
-      "absent_fields": ["parent_session_id", "cwd", "workspace", "session_key", "delivery_receipt"]
+      "absent_fields": [
+        "parent_session_id",
+        "cwd",
+        "workspace",
+        "session_key",
+        "delivery_receipt"
+      ]
+    },
+    "pre_tool_call": {
+      "source": "hermes_cli/plugins.py:1292-1296",
+      "kwargs": {
+        "tool_name": "write_file",
+        "args": {
+          "path": "relative/example.txt",
+          "content": "synthetic"
+        },
+        "task_id": "synthetic-task",
+        "session_id": "synthetic-session",
+        "tool_call_id": "synthetic-tool-call",
+        "turn_id": "synthetic-turn",
+        "api_request_id": "synthetic-api-request",
+        "middleware_trace": [],
+        "conversation_id": "synthetic-conversation"
+      },
+      "absent_fields": [
+        "parent_session_id",
+        "cwd",
+        "workspace",
+        "authenticated_origin"
+      ]
+    },
+    "subagent_stop": {
+      "source": "agent/subagents/results.py:381-389",
+      "kwargs": {
+        "parent_session_id": "synthetic-session",
+        "parent_turn_id": "synthetic-turn",
+        "child_session_id": "synthetic-child",
+        "child_role": null,
+        "child_summary": "synthetic summary",
+        "child_status": "completed",
+        "tool_call_history": [],
+        "duration_ms": 1
+      },
+      "absent_fields": [
+        "session_id",
+        "cwd",
+        "workspace"
+      ]
+    },
+    "on_session_end": {
+      "source": "agent/turn_finalizer.py:916-929",
+      "kwargs": {
+        "session_id": "synthetic-session",
+        "task_id": "synthetic-task",
+        "turn_id": "synthetic-turn",
+        "completed": true,
+        "failed": false,
+        "interrupted": false,
+        "turn_exit_reason": "text_response(stop)",
+        "model": "synthetic-model",
+        "platform": "cli"
+      },
+      "absent_fields": [
+        "parent_session_id",
+        "cwd",
+        "workspace"
+      ]
     }
   }
 }

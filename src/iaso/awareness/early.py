@@ -123,13 +123,166 @@ def _all_claims(core: Any) -> tuple[str | None, list[dict[str, Any]], list[dict[
     return my_branch, others, every
 
 
+UNJUDGED_FILE = "unjudged.json"
+UNJUDGED_KEPT = 200
+
+
+def could_not_judge(why: str) -> bool:
+    """``_judge``'s text for a judge that did not answer (not an unsure verdict)."""
+    return why.startswith(("judging unavailable", "no judgment"))
+
+
+def _unjudged_path(root: Any) -> Any:
+    """Beside git's own files, which every worktree shares: a pair noted on one branch is
+    still known where the two branches meet (git merges two new record files cleanly, so
+    no record carries it)."""
+    from pathlib import Path
+
+    from iaso.awareness import gitfiles
+    from iaso.paths import state_dir
+
+    common = gitfiles.common_dir(Path(root))
+    if common is not None:
+        return common / "iaso" / UNJUDGED_FILE
+    return state_dir(Path(root)) / "cache" / UNJUDGED_FILE
+
+
+def unjudged(root: Any) -> list[dict[str, Any]]:
+    """The pairs noted as never judged (any branch of this repository). Never fails."""
+    import json
+
+    try:
+        data = json.loads(_unjudged_path(root).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    items = data.get("pairs") if isinstance(data, Mapping) else None
+    return [dict(i) for i in items or [] if isinstance(i, Mapping) and i.get("record")]
+
+
+def _write_unjudged(root: Any, items: Sequence[Mapping[str, Any]]) -> None:
+    import json
+    import os
+
+    path = _unjudged_path(root)
+    try:
+        if not items:
+            path.unlink(missing_ok=True)
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps({"pairs": list(items)[-UNJUDGED_KEPT:]}, sort_keys=True)
+                       + "\n", encoding="utf-8", newline="\n")
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def _pair_key(item: Mapping[str, Any]) -> tuple[str, str, str, str]:
+    return (str(item.get("record") or ""), str(item.get("on") or ""),
+            str(item.get("branch") or ""), str(item.get("other") or ""))
+
+
+def note_unjudged(core: Any, *, record: str, title: str, ours: str, theirs: str, why: str,
+                  branch: str = "", other: str = "") -> None:
+    """report-6b5d0287: the judge could not answer on this pair (``record`` against branch
+    ``branch``'s intent in flight, or against the live requirement ``other``). The advisory
+    line alone is gone with the turn; this keeps the pair until a judge has judged it
+    (``open_unjudged``), so ``iaso conflicts`` never says no conflict waits over it."""
+    try:
+        from iaso.awareness import gitfiles
+        from iaso.normalize import utc_now
+
+        me = gitfiles.current(core.root)
+        item = {"record": record, "title": title, "ours": _clip(ours, 240),
+                "theirs": _clip(theirs, 240), "why": why, "branch": branch, "other": other,
+                "on": (me.branch or "") if me is not None else "", "state": "unjudged",
+                "at": utc_now()}
+        kept = [i for i in unjudged(core.root) if _pair_key(i) != _pair_key(item)]
+        _write_unjudged(core.root, [*kept, item])
+    except Exception:  # noqa: BLE001 - noting never fails a capture
+        pass
+
+
+def open_unjudged(core: Any, *, backend: Any = None) -> list[dict[str, Any]]:
+    """The noted pairs still open, each judged now when a judge answers: a pair judged not
+    contradictory is dropped for good; one judged contradictory stays (``state``
+    ``contradicts``) until either record is retired or a later judgment clears it; one the
+    judge still cannot answer stays ``unjudged`` with today's cause. Each item carries its
+    ``line`` for the agent."""
+    items = unjudged(core.root)
+    if not items:
+        return []
+    from iaso import query
+    from iaso.awareness import gitfiles
+
+    index = core.index()
+    retired = query.retired_ids(index)
+    me = gitfiles.current(core.root)
+    my_branch = (me.branch or "") if me is not None else ""
+    judge = _backend(core, backend)
+    kept: list[dict[str, Any]] = []
+    for item in items:
+        record_id, other = str(item["record"]), str(item.get("other") or "")
+        ours, theirs = str(item.get("ours") or ""), str(item.get("theirs") or "")
+        record = index.get(record_id)
+        # the very record that was noted (another branch may hold another one under its ID)
+        same = record is not None and (
+            str(item.get("on") or "") == my_branch
+            or inflight.record_entry(record)["text"] == _clip(ours))
+        if same:
+            if record_id in retired or (other and other in retired):
+                continue
+            ours = inflight.record_entry(record)["text"]
+            if other and other in index:
+                theirs = inflight.record_entry(index[other])["text"]
+        subject = record if same else _synthetic(record_id, str(item.get("title") or ""), ours)
+        verdict, why, _sure = _judge(judge, theirs, subject)
+        if could_not_judge(why):
+            if item.get("state") != "contradicts":
+                item = {**item, "why": why}
+        elif verdict == "contradicts":
+            item = {**item, "state": "contradicts", "why": why}
+        else:
+            continue        # judged, and not contradictory: nothing is left to say
+        kept.append({**item, "ours": ours, "theirs": theirs})
+    if [_stored(i) for i in kept] != [_stored(i) for i in items]:
+        _write_unjudged(core.root, [_stored(i) for i in kept])
+    return [{**item, "line": unjudged_line(item)} for item in kept]
+
+
+def _stored(item: Mapping[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in item.items() if k != "line"}
+
+
+def unjudged_line(item: Mapping[str, Any]) -> str:
+    record_id, title = str(item.get("record") or ""), str(item.get("title") or "")
+    branch, other = str(item.get("branch") or ""), str(item.get("other") or "")
+    why = str(item.get("why") or "")
+    theirs = _clip(str(item.get("theirs") or ""), 120)
+    ours = _clip(str(item.get("ours") or ""), 120)
+    if item.get("state") == "contradicts":
+        where = f"branch {branch}" if branch else other
+        return text.UNJUDGED_CONTRADICTS.format(id=record_id, title=title, where=where,
+                                                why=why, theirs=theirs, ours=ours)
+    who = why or "no judgment available"
+    if branch:
+        return text.UNJUDGED_BRANCH.format(id=record_id, title=title, branch=branch, who=who,
+                                           on=str(item.get("on") or "") or "this one",
+                                           theirs=theirs, ours=ours)
+    return text.UNJUDGED_LIVE.format(id=record_id, title=title, other=other, who=who,
+                                     theirs=theirs, ours=ours)
+
+
 def check_records(core: Any, mine: Sequence[Any], *, ours: Mapping[str, str] | None = None,
                   new: Iterable[str] = (), planned: Iterable[str] = (),
-                  backend: Any = None, include_known: bool = False) -> EarlyCheck:
+                  backend: Any = None, include_known: bool = False,
+                  note: bool = False) -> EarlyCheck:
     """``mine``: this work's records (``Record``). ``ours``: each record's version in the
     owner's words (default: its statement); ``new``: the IDs this work created (only those
     are judged by feature: an existing record is matched by ID); ``planned``: the IDs whose
-    new version is only planned (a preview), so ``mine`` holds their old version."""
+    new version is only planned (a preview), so ``mine`` holds their old version. ``note``
+    (a real capture, never a preview): a pair the judge could not answer on is kept
+    (``note_unjudged``)."""
     result = EarlyCheck()
     my_branch, claims, every = _all_claims(core)
     if not claims:
@@ -175,6 +328,10 @@ def check_records(core: Any, mine: Sequence[Any], *, ours: Mapping[str, str] | N
                         claim=str(claim.get("id")), theirs=_clip(theirs, 240), ours=our_text,
                         judgment=why))
                 else:
+                    if note and could_not_judge(why):
+                        note_unjudged(core, record=record.id, title=record.title,
+                                      ours=our_text, theirs=theirs, why=why,
+                                      branch=str(claim["branch"]))
                     result.lines.append(overlap_line(
                         record.id, record.title, str(claim["branch"]),
                         str(claim.get("summary") or ""), theirs, our_text, why, sure))
@@ -264,17 +421,19 @@ LIVE_LIMIT = 8   # judged per new requirement: a related pair can rank 4th by wo
 
 
 def check_live(core: Any, ids: Sequence[str], *, exclude: Sequence[str] = (),
-               backend: Any = None, limit: int = LIVE_LIMIT) -> list[str]:
+               backend: Any = None, limit: int = LIVE_LIMIT, note: bool = False) -> list[str]:
     """SR-165: the live requirements whose meaning the new requirements ``ids`` may change
     or contradict, named so they are superseded or reworded in the same capture. Advisory:
     never raises."""
     return [line for line, _sure in check_live_rows(core, ids, exclude=exclude,
-                                                    backend=backend, limit=limit)]
+                                                    backend=backend, limit=limit, note=note)]
 
 
 def check_live_rows(core: Any, ids: Sequence[str], *, exclude: Sequence[str] = (),
-                    backend: Any = None, limit: int = LIVE_LIMIT) -> list[tuple[str, bool]]:
-    """``check_live`` with, per line, whether the verdict is confident (JEV above its bar)."""
+                    backend: Any = None, limit: int = LIVE_LIMIT,
+                    note: bool = False) -> list[tuple[str, bool]]:
+    """``check_live`` with, per line, whether the verdict is confident (JEV above its bar).
+    ``note`` (capture): a pair the judge could not answer on is kept (``note_unjudged``)."""
     try:
         from iaso import query
 
@@ -298,15 +457,72 @@ def check_live_rows(core: Any, ids: Sequence[str], *, exclude: Sequence[str] = (
                     out.append((f"{new_id} contradicts {old_id} ({why}): supersede {old_id} "
                                 f"(supersedes: [{old_id}]) or reword it (updates), or bring "
                                 "it to the owner", sure))
-                elif why.startswith(("judging unavailable", "no judgment")):
+                elif could_not_judge(why):
                     # the judge could not run: say so, never claim a change it did not find
                     out.append((f"iaso: {why}: {new_id} not checked against {old_id}", False))
+                    if note:
+                        note_unjudged(core, record=new_id, title=new.title,
+                                      ours=inflight.record_entry(new)["text"],
+                                      theirs=inflight.record_entry(index[old_id])["text"],
+                                      why=why, other=old_id)
                 elif rank == 0 and not (verdict == "benign" and sure):
                     out.append((f"{new_id} may change what {old_id} says ({why}): supersede, "
                                 "reword, or leave it", False))
         return out
     except Exception as exc:  # noqa: BLE001 - advisory
         return [(f"iaso: live requirements not checked ({exc})", False)]
+
+
+def intent_conflicts(core: Any, intent_id: str, *, backend: Any = None,
+                     limit: int = LIVE_LIMIT) -> tuple[list[dict[str, str]], list[str]]:
+    """report-0ac085dc: the live intents and requirements, confirmed or not, that ``intent_id``
+    or a requirement deriving from it contradicts and that nothing settles yet, as
+    ``{new, old, why}``, with the lines saying what could not be judged. Settled: the old
+    record is superseded, or a decision of this intent decides it (the owner was asked). The
+    clarify gate refuses while one is left, so a contradicting intent never passes on the
+    agent's own findings alone."""
+    from iaso import query
+
+    index = core.index()
+    if intent_id not in index:
+        return [], []
+
+    def to(record: Any, kind: str) -> set[str]:
+        return {link.target.record for link in record.links
+                if link.kind == kind and link.target.record}
+
+    own = {intent_id} | {r.id for r in index.values() if intent_id in to(r, "derives_from")}
+    news = [index[i] for i in sorted(own) if index[i].kind in ("intent", "requirement")]
+    settled = query.superseded_ids(index)
+    for record in index.values():
+        if record.kind == "decision" and record.id in own:
+            settled |= to(record, "decides")
+    skip = query.retired_ids(index) | own
+    olds = [r for r in index.values()
+            if r.kind in ("intent", "requirement") and r.id not in skip]
+    judge = None
+    found: list[dict[str, str]] = []
+    notes: list[str] = []
+    for new in news:
+        wanted = query.terms(query.record_text(new))
+        # an intent is the owner's whole request: any shared word makes a record a candidate
+        floor = 0.0 if new.kind == "intent" else LIVE_OVERLAP
+        scored = sorted(((query.overlap(wanted, query.terms(query.record_text(r))), r.id)
+                         for r in olds), reverse=True)
+        unjudged: dict[str, list[str]] = {}
+        for score, old_id in scored[:limit]:
+            if score <= floor or old_id in settled:
+                continue
+            judge = judge if judge is not None else _backend(core, backend)
+            verdict, why, _sure = _judge(judge, query.record_text(index[old_id]), new)
+            if verdict == "contradicts":
+                found.append({"new": new.id, "old": old_id, "why": why})
+            elif why.startswith(("judging unavailable", "no judgment")):
+                unjudged.setdefault(why, []).append(old_id)
+        # the judge could not run: say so in one line, never claim a check it did not make
+        notes += [f"iaso: {why}: {new.id} not checked against {', '.join(sorted(ids))}"
+                  for why, ids in unjudged.items()]
+    return found, notes
 
 
 def check_text(core: Any, request: str, *, backend: Any = None) -> EarlyCheck:
@@ -577,7 +793,7 @@ def claim(core: Any, ids: Sequence[str], *, summary: str, intent: str | None,
     index = core.index()
     ids = [i for i in ids if i in index]
     mine = [index[i] for i in ids if index[i].kind != "decision"]
-    result = check_records(core, mine, new=new, backend=backend)
+    result = check_records(core, mine, new=new, backend=backend, note=True)
     request_cards(core, result.conflicts)
     entries = raise_conflicts(core, result.conflicts, intent=intent)
     claimed = {i: inflight.record_entry(index[i]) for i in ids

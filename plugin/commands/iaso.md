@@ -12,6 +12,15 @@ candidates and asks "which one do you mean?", ask the owner that question in the
 Answer with titles, the owner's own words, examples and test states; mention code paths
 only when asked.
 
+Tell the owner what happened in plain words. Never name an iaso command, flag, file or
+folder to them (`capture --prompt`, a findings file), and never narrate your own steps or
+retries ("Retrying capture"): say what it means for them. Explain a word of iaso's the first
+time you use it, in a few words: the judge (JEV: the outside model that confirms what iaso
+wrote down, or asks them), a record or requirement (SR: one behaviour written down), a
+defect (a fault filed in iaso itself), a loop (one idea taken from questions to proof), to
+waive (let a failing test pass once), to repin or relink (tie a record to the changed code
+again). Say a version as the version alone, never with a build number.
+
 Pick the branch by the first word of the arguments, ignoring case (`Status` is `status`),
 except for the typed commands (`go`, `undo <ID>`, `auto-approve`): iaso acts on those only
 typed in lower case as the whole message.
@@ -105,6 +114,8 @@ checks nothing of the request and answers `ask` with iaso's judge's questions, o
   file outside the repository that holds the key; it is read there in place and never
   copied. Then run `iaso jev status --probe` and report it. Never ask them to type a
   command or paste the key; never print, echo or read out the key or the env file.
+  Asked only to "set up the judge", offer two choices with the question tool: OpenRouter
+  or TypeSafe.
 - `jev calibrate` (also "measure the JEV judge", "is JEV good enough to confirm for me?"):
   run `iaso jev calibrate` and say in their terms whether the JEV judge, tried on their
   own past yes and no answers, can be trusted to confirm records that only restate their

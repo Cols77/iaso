@@ -26,6 +26,7 @@ from typing import Any
 from iaso.contracts import IntentConflict
 from iaso.model import record_hash
 from iaso.normalize import canonical_json, sha256_bytes
+from iaso.paths import state_dir
 from iaso.present import owner_text
 
 JUDGE_TIMEOUT_S = 5.0
@@ -219,7 +220,7 @@ def conflict_card(core: Any, conflict: IntentConflict, *, backend: Any = None) -
         lines.append(owner_text.CONFLICT_SUGGESTED.format(said=side, why=sug.get("why", "")))
     lines.append(judgment_line(core, conflict, backend))
     say = owner_text.CARD_SAY_COMBINED if conflict.proposed else owner_text.CARD_SAY
-    lines.append(say.format(ours=ours, theirs=theirs))
+    lines.append(say.format(ours=ours, theirs=theirs, ic=conflict.ic))
     return lines
 
 
@@ -623,6 +624,15 @@ def question_of(conflict: IntentConflict) -> dict[str, Any]:
     return _asked(conflict)[0]
 
 
+def version_of(conflict: IntentConflict) -> str:
+    """report-d719918c: the conflict's question as it reads now, its options and the proposed
+    combined text included: a pending question filed on another version matches nothing."""
+    from iaso.understand.judge import question_key
+
+    return question_key(json.dumps([question_of(conflict), combined_hash(conflict)],
+                                   ensure_ascii=False, sort_keys=True))
+
+
 def pending(root: Any, session: str) -> list[dict[str, Any]]:
     from iaso.understand import files
 
@@ -630,32 +640,87 @@ def pending(root: Any, session: str) -> list[dict[str, Any]]:
     return [dict(q) for q in raw if isinstance(q, Mapping)] if isinstance(raw, list) else []
 
 
-def ask(core: Any, ref: str, session: str) -> dict[str, Any]:
-    """report-cee7804c: file the conflict's question as pending in THIS checkout (``{key,
-    ic}``) and return the question-tool JSON; the question-answer hook applies the owner's
-    pick here, whichever checkout the session runs in."""
+def shown_as(question: Mapping[str, Any]) -> list[Any]:
+    """Everything of a question-tool question the owner reads or that shapes the answer:
+    words, header, whether several may be picked, labels, descriptions, previews."""
+    return [str(question.get("question")), str(question.get("header") or ""),
+            bool(question.get("multiSelect")),
+            [[str(o.get("label")), str(o.get("description") or ""), str(o.get("preview") or "")]
+             for o in question.get("options") or ()]]
+
+
+def _facts(conflict: IntentConflict) -> str:
+    """What iaso itself says under the agent's words (SR-267, SR-470): the title and both
+    versions with the differing words side by side, and the proposed combined version."""
+    said = question_of(conflict)["question"]
+    combined = (conflict.proposed or {}).get("fields") or {}
+    return said + "".join(f"\nCombined, {field_name(name)}: {show_value(name, value)}"
+                          for name, value in combined.items())
+
+
+def _worded(conflict: IntentConflict, question: str | None, header: str | None,
+            options: str | None) -> dict[str, Any]:
+    """DEC-685, SR-267: the conflict's question in the agent's plain words. The labels stay
+    the conflict's own, so a pick keeps meaning what iaso says it does; no record id."""
+    from iaso.understand import judge
+
+    own = question_of(conflict)
+    labels = [str(o["label"]) for o in own["options"]]
+    given = own["options"]
+    if options is not None:
+        try:
+            given = json.loads(options)
+            if [str(o["label"]) for o in given] != labels:
+                raise ValueError
+            given = [{"label": str(o["label"]), "description": str(o.get("description") or "")}
+                     for o in given]
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise ConflictError("iaso: --options is a JSON list of {label, description} with "
+                                "exactly these labels, in this order: "
+                                + "; ".join(labels)) from None
+    if (question or header or options) and judge._LEFT_IN.search(" ".join(
+            [question or "", header or "",
+             *(str(o.get("description") or "") for o in (given if options else ()))])):
+        raise ConflictError("iaso: put the question in the owner's terms, with no record id")
+    asked = own["question"] if not (question or header or options) else "\n\n".join(
+        filter(None, [question, _facts(conflict)]))
+    return {**own, "question": asked, "header": header or own["header"], "options": given}
+
+
+def ask(core: Any, ref: str, session: str, *, question: str | None = None,
+        header: str | None = None, options: str | None = None) -> dict[str, Any]:
+    """report-cee7804c, DEC-685: file the conflict's question, in the agent's plain words when
+    given, as pending in THIS checkout, exactly as it will be shown, and return the
+    question-tool JSON; the question-answer hook applies the owner's pick here, whichever
+    checkout the session runs in, while the question shown and the conflict match the file."""
     from iaso.understand import files
     from iaso.understand.judge import question_key
 
     conflict = find(core, ref)
-    question = question_of(conflict)
+    worded = _worded(conflict, question, header, options)
+    key = question_key(worded["question"])
+    for path in (state_dir(Path(core.root)) / "session").glob(f"*/{QUESTIONS_FILE}"):
+        for q in pending(core.root, path.parent.name):
+            if q.get("key") == key and q.get("ic") != conflict.ic:
+                raise ConflictError(f"iaso: that question is already filed for {q.get('ic')}; "
+                                    "word this one so the owner can tell them apart")
     kept = [q for q in pending(core.root, session) if q.get("ic") != conflict.ic]
     files.write_json_atomic(files.session_dir(Path(core.root), session) / QUESTIONS_FILE,
-                            [*kept, {"key": question_key(question["question"]),
-                                     "ic": conflict.ic}])
-    return {"questions": [question]}
+                            [*kept, {"key": key, "ic": conflict.ic, "title": conflict.title,
+                                     "version": version_of(conflict),
+                                     "shown": shown_as(worded)}])
+    return {"questions": [worded]}
 
 
-def answer_asked(core: Any, ic: Any, question: str, answer: str) -> dict[str, Any] | None:
-    """The owner's question-tool answer applied (``by: owner``): only when the question
-    asked is ``question_of`` that conflict now and the answer is one of its options, so a
-    pending entry written by hand cannot point the owner's pick at another conflict."""
+def answer_asked(core: Any, ic: Any, answer: str, version: Any) -> dict[str, Any] | None:
+    """The owner's pick applied (``by: owner``): only while the conflict reads as it did when
+    its question was filed, and only for one of its option labels."""
     try:
         conflict = find(core, str(ic))
     except ConflictError:
         return None
-    built, takes = _asked(conflict)
-    if built["question"] != question or not takes.get(answer):
+    _built, takes = _asked(conflict)
+    if not takes.get(answer) or version != version_of(conflict):
         return None
     return apply_choice(core, conflict, str(takes[answer]), by="owner", quote=answer)
 

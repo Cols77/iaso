@@ -21,8 +21,12 @@ If they agree, the code moved away from what the owner wants. Then look at the t
   examples and nothing in the turn asked for that), answer "back-to-development": the agent
   fixes it as development work. Name the example it breaks in "broken_example" (its id and
   what now goes wrong).
-- If the turn asked for the change, or you cannot tell whether the change was wanted, answer
-  "owner". Give 2 to 4 short "options" the owner can pick from, such as keeping the change
+- If "own_change" is true (the session that made the change is settling it) and the turn
+  asked for the change, the requirement is what is outdated, even one the owner confirmed:
+  answer "reword" with "proposed_wording" saying what the turn asked for. A judge checks it
+  against the owner's words.
+- If the turn asked for the change and "own_change" is false, or you cannot tell whether the
+  change was wanted, answer "owner". Give 2 to 4 short "options" the owner can pick from, such as keeping the change
   and rewording the requirement, or undoing the change.
 
 - If the change makes this requirement disagree with another requirement or decision the

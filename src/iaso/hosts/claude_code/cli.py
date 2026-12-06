@@ -66,9 +66,22 @@ def _cannot_run(root: str | None, event: str, why: str) -> None:
 def _hook(argv: list[str]) -> int:
     start = time.monotonic()
     if any(a.split("=", 1)[0] in ("--host", "--format") for a in argv):
-        from iaso.hosts.cli import hook_main  # sp4 3.1: any host through hosts.neutral
+        from iaso.hosts.cli import EVENTS, hook_main  # sp4 3.1: any host through hosts.neutral
 
-        return hook_main(argv, start)
+        if any(a in EVENTS for a in argv):
+            return hook_main(argv, start)
+        # an event only the Claude-shaped modules have (pre-tool, question-answer, ...): a
+        # host that sends their payload (Hermes, SR-475) names itself; the module reads it as is
+        kept: list[str] = []
+        skip = False
+        for arg in argv:
+            if skip:
+                skip = False
+            elif arg in ("--host", "--format"):
+                skip = True
+            elif arg.split("=", 1)[0] not in ("--host", "--format"):
+                kept.append(arg)
+        argv = kept
     root, rest = _root_option(argv)
     if not rest or rest[0] in ("-h", "--help"):
         sys.stdout.write(_HOOK_USAGE)

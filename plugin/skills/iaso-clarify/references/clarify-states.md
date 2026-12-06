@@ -20,7 +20,8 @@ owner's message and says which of these things happened:
   nothing.
 - couldn't check: when the check failed (no judge reachable), say so once in one line and
   work on; nothing is held and nothing is decided by rule. When it is still running, build
-  nothing yet and treat it as waiting.
+  nothing yet and treat it as waiting. When it adds that the judge is not set up, tell the
+  owner that once, and that "set up the judge" turns it on.
 - waiting (the check is not finished yet): build nothing and run `iaso clarify --wait`
   again, twice at most; still waiting after that, build nothing, tell the owner the check of
   their request has not finished, and stop. On an ordinary message `waiting` means iaso's

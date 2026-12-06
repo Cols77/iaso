@@ -108,6 +108,7 @@ class _Plan:
         index = core.index()
         self.intent_ref: str | None = None
         self.intent: dict[str, Any] | None = None
+        self.intent_supersedes: list[str] = []
         raw_intent = doc.get("intent")
         if isinstance(raw_intent, str):
             if index.get(raw_intent) is None or index[raw_intent].kind != "intent":
@@ -121,6 +122,12 @@ class _Plan:
                 mode=str(raw_intent.get("mode") or "incremental"),
                 title=str(raw_intent.get("title") or ""),
                 question=raw_intent.get("question"))
+            # report-0ac085dc: a new intent replaces an earlier one by naming it
+            self.intent_supersedes = [str(o) for o in _as_list(raw_intent.get("supersedes"),
+                                                              "intent.supersedes")]
+            for gone in self.intent_supersedes:
+                if gone not in index or index[gone].kind != "intent":
+                    raise CaptureError(f"intent: supersedes {gone} is not an existing intent")
         elif raw_intent is not None:
             raise CaptureError("intent must be a mapping or an INT ID")
         self.requirements: list[dict[str, Any]] = []
@@ -342,13 +349,19 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
     """Write the read-back ``doc`` as proposed records; see the module docstring."""
     plan = _Plan(core, doc)
     index = core.index()
-    if any((item["fields"].get("proof") or {}).get("evaluator") for item in plan.requirements) \
-            or any((changes.get("proof") or {}).get("evaluator") and not (
-                index[rid].fields.get("proof") or {}).get("evaluator")
-                for rid, changes in plan.updates):
-        from iaso.capture.proof import require_pick
+    new = any((item["fields"].get("proof") or {}).get("evaluator") for item in plan.requirements)
+    updated = [rid for rid, changes in plan.updates
+               if (changes.get("proof") or {}).get("evaluator")
+               and not (index[rid].fields.get("proof") or {}).get("evaluator")]
+    if new or updated:
+        from iaso.capture.proof import intents_of, require_pick
 
-        require_pick(core)   # SR-396 EX-3: the pick is the owner's, in this loop
+        targets = [t for rid in updated for t in intents_of(core, rid) or [(None, "")]]
+        if new:   # of the intent captured here, from this request, or of the one it names
+            held = index.get(plan.intent_ref or "")
+            targets.append((plan.intent_ref, str(held.fields.get("prompt") or "") if held
+                            else str(prompt_digest or "")))
+        require_pick(core, targets)   # SR-396 EX-3: the pick is the owner's, in this loop
     unchecked = _check_quotes(core, plan, prompt_digest)
     if prompt_digest:
         from iaso.approvals import find_prompt
@@ -358,6 +371,7 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
         lines = ["dry run: nothing written"]
         if plan.intent is not None:
             lines.append("INT (new) would be proposed")
+            lines += [f"{gone} would be superseded" for gone in plan.intent_supersedes]
         lines += [f"SR (new) would be proposed: {r['fields']['title']}"
                   for r in plan.requirements]
         lines += [f"DEC (new) would be proposed: {d['fields']['title']}" for d in plan.decisions]
@@ -382,6 +396,8 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
             fields["prompt"] = prompt_digest.removeprefix("sha256:")[:16]
         intent_id = new_record(core, "intent", fields).id
         written.append(intent_id)
+        for gone in plan.intent_supersedes:
+            links.append(core.add_link(intent_id, "supersedes", Target(record=gone)).id)
     sr_ids: list[str] = []
     superseded_lines: list[str] = []
     for item in plan.requirements:
@@ -450,7 +466,7 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
     lines += check_live(core, [i for i in written + updated if i in core.index()
                                and core.index()[i].kind == "requirement"],
                         exclude=[o for item in plan.requirements for o in item["supersedes"]],
-                        backend=backend)
+                        backend=backend, note=True)
     if plan.intent_ref is not None and written:
         from iaso.capture.spec import set_of
 

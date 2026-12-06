@@ -648,6 +648,20 @@ def _time_limit(model: Any, seconds: float | None) -> None:
         limit(max(float(seconds), 0.0))
 
 
+class Said(str):
+    """What a test run said, and for self-fix the facts its text cannot carry safely."""
+
+    failed: tuple[str, ...]     # the ids of the tests that failed, each as it can be run again
+    late: bool                  # stopped at a time limit
+    other: bool                 # more than those went wrong: aborted, discarded, not collected
+
+    def __new__(cls, text: str, *, failed: tuple[str, ...] = (), late: bool = False,
+                other: bool = False) -> Said:
+        said = super().__new__(cls, text)
+        said.failed, said.late, said.other = tuple(failed), late, other
+        return said
+
+
 def default_runner(core: Core,
                    budget_s: float | None = None) -> Callable[[list[str]], tuple[bool, str]]:
     """Run the covering tests of the changed paths through the verification lane, within
@@ -669,21 +683,26 @@ def default_runner(core: Core,
                                      else bool(deferred)):
             # the hook's time ran out before the tests did: the check waits, nothing failed
             return False, OUT_OF_TIME
+        if report.run_id is None and getattr(report, "reused", None):
+            return True, "passed earlier on this code"   # SR-255 EX-6: nothing to run again
         if report.run_id is None:
             # SR-166: an untested end is judged on meaning alone; the judge below still gates
             return True, "no test covers " + ", ".join(paths) + ": judged on meaning only"
         if report.ok and report.flaky:   # SR-254 EX-22: a link rests on a clean first-attempt pass
-            return False, "needed a retry to pass: " + ", ".join(report.flaky)
+            return False, Said("needed a retry to pass: " + ", ".join(report.flaky),
+                               failed=report.flaky)
         if report.ok:
             return True, "passed"
-        if report.failed:
-            return False, "failed: " + ", ".join(report.failed)
         why = (["stopped at the time limit"] if report.timed_out else []) \
             + ([f"aborted: {report.aborted}"] if report.aborted else []) \
             + ([f"discarded: {report.discarded}"] if report.discarded else []) \
             + (["collection errors: " + ", ".join(report.collection_errors)]
                if report.collection_errors else [])
-        return False, "; ".join(why) or "the run did not finish"
+        other = len(why) > bool(report.timed_out) or not (why or report.failed)
+        if report.failed:
+            why.insert(0, "failed: " + ", ".join(report.failed))
+        return False, Said("; ".join(why) or "the run did not finish", failed=report.failed or (),
+                           late=bool(report.timed_out), other=other)
 
     return run
 
@@ -706,7 +725,8 @@ def repin_after_tests(core: Core, selector: str, *,
                       runner: Callable[[list[str]], tuple[bool, str]] | None = None,
                       judge: Any = None, jev: Any = None, diagnoser: Any = None,
                       session: str | None = None, dry_run: bool = False,
-                      auto: bool = False, budget_s: float | None = None) -> AfterTests:
+                      auto: bool = False, budget_s: float | None = None,
+                      own: Collection[str] = ()) -> AfterTests:
     """Repin the stale links of ``selector`` (a link id or a record id) whose linked tests
     pass and whose change a model judges not to alter what the requirement relies on; refuse
     the others, with why. The judging is a cascade (SR-114): ``jev`` (the JEV tier, off
@@ -721,7 +741,12 @@ def repin_after_tests(core: Core, selector: str, *,
     and a changed meaning is one owner question through the question tool (SR-300 EX-3), not a
     diagnosis. ``budget_s`` (SR-310, a hook's remaining time): the test run is bounded by it,
     each model call is cut to the time left and none starts past it; the links not reached
-    wait (``unreachable`` says why), as when no model answers. Never confirms anything."""
+    wait (``unreachable`` says why), as when no model answers. ``own`` (DEC-668, DEC-680):
+    the ids of the links the calling session's own change made stale; their diagnosis rewords
+    a requirement that change outdated, even a confirmed one, and asks the owner only when it
+    cannot be told which side is off. The diagnosis reads a turn that is a best guess, so
+    ``auto`` never rewrites a confirmed requirement for such a link: the refusal hands the
+    wording to the session. Never confirms anything."""
     result = AfterTests()
     states = _select_stale(core, selector)
     candidates = list(states)   # a reworded requirement is judged too (its old wording shown)
@@ -838,7 +863,7 @@ def repin_after_tests(core: Core, selector: str, *,
             pass
         elif not meaning.unchanged:
             _diagnose(core, result, record, link, shown, meaning.reason, diagnoser,
-                      session, dry_run, auto, budget_s=left())
+                      session, dry_run, auto, budget_s=left(), own_change=link.id in own)
         else:
             _repinned(core, result, link.id, "sonnet", meaning.reason + untested, dry_run)
     return result
@@ -1060,7 +1085,8 @@ def _diff_summary(before: str, after: str, path: str) -> str:
 
 def _diagnose(core: Core, result: AfterTests, record: Record | None, link: Link,
               shown: Mapping[str, str], reason: str, diagnoser: Any, session: str | None,
-              dry_run: bool, auto: bool = False, budget_s: float | None = None) -> None:
+              dry_run: bool, auto: bool = False, budget_s: float | None = None,
+              own_change: bool = False) -> None:
     """Sonnet says the change matters: Opus says which way it goes (SR-113, SR-114 EX-3..5).
     No diagnosis (no model, no usable answer) is the plain refusal: nothing is guessed.
     ``budget_s`` (SR-310): the time left to the hook; Opus's call is cut to it."""
@@ -1079,7 +1105,8 @@ def _diagnose(core: Core, result: AfterTests, record: Record | None, link: Link,
     try:
         found, why = diagnoser.diagnose(
             requirement=shown["requirement"], intents=_intents(core, record), link_id=link.id,
-            path=path, change=change, reason=reason, turn=turn)
+            path=path, change=change, reason=reason, turn=turn,
+            **({"own_change": True} if own_change else {}))
     except Exception as exc:  # noqa: BLE001 - an unreachable model diagnoses nothing
         found, why = None, str(exc)
     if found is None:
@@ -1113,6 +1140,12 @@ def _diagnose(core: Core, result: AfterTests, record: Record | None, link: Link,
         if not dry_run and not item["asked"]:
             action = (f"needs the owner but lacks a topic, an issue or two options to ask: "
                       f"{found.explanation}")
+    elif found.outcome == "reword" and own_change and auto and record is not None \
+            and core.status([record.id])[record.id].confirmation != "proposed":
+        item["handed"] = True   # DEC-680: the session rewords it, from its own work
+        action = (f"{record_id} may be outdated by your change ({found.explanation}); if your "
+                  f"work shows it is, reword it through iaso capture to: "
+                  f"{found.proposed_wording}")
     elif found.outcome == "reword" and auto and not dry_run and (changes := reword_and_repin(
             core, record, link, found.proposed_wording,
             f"{REPIN_NOTE} (reworded, unconfirmed edit): {found.explanation}")) is not None:

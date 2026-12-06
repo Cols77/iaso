@@ -84,6 +84,8 @@ def test_sr397_ex1_verified_records_evidence_and_confirms(core) -> None:
     assert not (core.root / ".iaso" / "eval" / "runs").exists()
     line = proofcheck.lines(rows)[0]
     assert "SR-001 verified" in line and "ask nothing" in line
+    # report-fe984f8c: the agent never calls a verified proof pending
+    assert "the proof is confirmed" in line and "not pending their acceptance" in line
 
 
 @pytest.mark.parametrize("fake", [Fake({"SR-001": None}),

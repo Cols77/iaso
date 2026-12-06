@@ -31,6 +31,13 @@ def applies(data: dict[str, Any]) -> bool:
                                          or os.environ.get(STAND_IN_ENV) == "1")
 
 
+def question_tools() -> tuple[str, ...]:
+    """The tools that ask the owner here: the stand-in only in the evaluator's stand-in
+    session; anywhere else an agent could register a tool of that name itself (SR-210,
+    report-d39d9c87)."""
+    return QUESTION_TOOLS if os.environ.get(STAND_IN_ENV) == "1" else QUESTION_TOOLS[:1]
+
+
 def _asked_in_transcript(data: dict[str, Any], store: Path) -> bool:
     """The question tool was called after the judge's last question arrived, as the session's
     transcript shows: a session started before the plugin update has no pre-tool hook on the
@@ -42,8 +49,9 @@ def _asked_in_transcript(data: dict[str, Any], store: Path) -> bool:
     with open(path, "rb") as f:
         f.seek(max(0, os.fstat(f.fileno()).st_size - TRANSCRIPT_TAIL))
         lines = f.read().splitlines()
+    tools = [f'"{t}"'.encode() for t in question_tools()]
     for line in reversed(lines):
-        if b'"tool_use"' not in line or not any(f'"{t}"'.encode() in line for t in QUESTION_TOOLS):
+        if b'"tool_use"' not in line or not any(t in line for t in tools):
             continue
         try:
             at = str(json.loads(line).get("timestamp") or "")
@@ -68,7 +76,7 @@ def decide(root: Path | str, session: str, tool: str, tool_input: dict[str, Any]
     try:
         from iaso.api import open_core
 
-        if tool in QUESTION_TOOLS or _asked_in_transcript(data, store):
+        if tool in question_tools() or _asked_in_transcript(data, store):
             judge.note_asked(open_core(Path(root)), session)
     except Exception:  # noqa: BLE001 - bookkeeping never blocks a call
         pass

@@ -34,8 +34,8 @@ def test_card_shows_both_versions_and_what_merged(repo: Path) -> None:
     assert card[1].split(None, 1) == ["main", OURS_STATEMENT]
     assert card[2].split(None, 1) == ["feat-x", THEIRS_STATEMENT]
     assert card[3] == "  Merged on their own: links +1 from feat-x"
-    assert card[-1] == ("  Ask the owner with the question tool (main's, feat-x's, or combined); "
-                        "never in prose")
+    assert card[-1].startswith("  Ask the owner with the question tool (main's, feat-x's, or ")
+    assert "plain wording of IC-001 first" in card[-1] and "never in prose" in card[-1]
 
 
 def test_card_in_owner_terms_example_as_given_when_then(repo: Path) -> None:

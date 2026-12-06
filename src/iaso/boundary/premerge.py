@@ -601,7 +601,8 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     from iaso.merge import _verification
 
     # the report's own reading of the evidence, so both forms hold alike (EX-10); no test run
-    verification = _verification(core, touched, paths, base)
+    # what git records at this hook is the index, whatever else the checkout holds
+    verification = _verification(core, touched, paths, base, index_is_change=True)
     failing_tests = failing_tests_of(core, verification)
     main = ours == default_branch_of(root)   # DEC-271: tests, questions, proofs hold main only
     proofs = delivered_proofs(core, messages, base=base, paths=paths) if main else []
@@ -618,7 +619,7 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
                             unconfirmed=tuple(unconfirmed), undeclared=tuple(undeclared),
                             claims_errors=tuple(claims_errors), questions=tuple(questions),
                             failing_tests=tuple(failing_tests), proofs=tuple(proofs),
-                            verify_lines=tuple(verification_lines(verification)),
+                            verify_lines=tuple(verification_lines(verification, theirs)),
                             intent_conflicts=tuple(conflicts), collisions=tuple(collisions),
                             unstaged=unstaged, outside=outside, unreadable=unreadable,
                             settled=settled, stale_links=tuple(stale_links),
@@ -696,9 +697,12 @@ def failing_tests_of(core: Any, verification: Mapping[str, Any]) -> list[dict[st
     return rows
 
 
-def verification_lines(verification: Mapping[str, Any]) -> list[str]:
+def verification_lines(verification: Mapping[str, Any], merging: str = "") -> list[str]:
     """The rest of what ``report.verification_holds`` holds on, in the owner's words: a
-    verification that could not be read, a full run pending, a regression."""
+    verification that could not be read, a full run pending (with why no recorded run counted
+    and the commands that end the hold from a terminal: report-bfc940e8), a regression."""
+    from iaso.launcher import cli
+
     if not verification.get("available"):
         return [owner_text.PREMERGE_VERIFY_UNAVAILABLE.format(
             error=verification.get("error") or "no verification lane")]
@@ -706,6 +710,11 @@ def verification_lines(verification: Mapping[str, Any]) -> list[str]:
     if verification.get("full_pending") and not verification.get("full_waived"):
         out.append(owner_text.PREMERGE_FULL_PENDING.format(
             reasons=", ".join(verification.get("full_pending_reasons") or ())))
+        if verification.get("full_run_not_counted"):
+            out.append(owner_text.PREMERGE_FULL_WHY.format(
+                why=verification["full_run_not_counted"]))
+        out.append(owner_text.PREMERGE_FULL_COMMANDS.format(
+            cli=cli(), merging=merging or "<branch>"))
     out += [owner_text.PREMERGE_REGRESSION.format(test=t)
             for t in verification.get("regressions") or ()]
     return out

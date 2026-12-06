@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -14,6 +15,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from iaso import usage
 from iaso.evaluate import ask_server
 from iaso.evaluate import issues as issues_mod
 from iaso.evaluate import score as score_mod
@@ -68,12 +70,11 @@ def _name_the_judge(scratch: Path, host: Path | None) -> None:
                                          "jev": dict(judgment.jev)})
 
 
-def scratch_repo(parent: Path, host: Path | None = None) -> Path:
+def scratch_repo(parent: Path, host: Path | None = None, *, agent: str = "claude-code",
+                 judge_model: str = "") -> Path:
     """A git repository with a first commit (so hooks work), adopted by iaso with the Claude
     Code hooks installed (the owner's choice, DEC-306) and a judge named from ``host``."""
     from iaso.commands import init_repo
-    from iaso.hosts.claude_code import install
-
     root = Path(parent) / "scratch"
     root.mkdir(parents=True)
     _git(root, "init", "-q", "-b", "main")
@@ -83,6 +84,15 @@ def scratch_repo(parent: Path, host: Path | None = None) -> Path:
     init_repo(root)
     _name_the_judge(root, host)
     _test_with_the_hosts_python(root, host)
+    if agent == "hermes":   # SR-477: iaso installed for Hermes; the judge answers through it too
+        from iaso.capture.configfile import update_section
+        from iaso.hosts.hermes import install as hermes_install
+
+        update_section(root, "understand", {"dispatch": "hermes", "model": judge_model})
+        hermes_install.install(root)
+        return root
+    from iaso.hosts.claude_code import install
+
     install.install(root)
     _hear_stand_in(root)
     return root
@@ -175,9 +185,10 @@ def _claude_call(binary: str, scratch: Path, message: str, *, model: str, sessio
         done = subprocess.run(argv, input=message, capture_output=True, text=True,
                               encoding="utf-8", cwd=scratch, env=env, timeout=timeout_s)
     except subprocess.TimeoutExpired:
-        return {**out, "capped": True, "error": "the call ran out of time"}
+        return {**out, "raw": "", "capped": True, "error": "the call ran out of time"}
     except OSError as exc:
-        return {**out, "error": str(exc)}
+        return {**out, "raw": "", "error": str(exc)}
+    out["raw"] = done.stdout     # for the token record (``record_use``); never kept
     try:
         data = json.loads(done.stdout)
     except ValueError:
@@ -187,13 +198,21 @@ def _claude_call(binary: str, scratch: Path, message: str, *, model: str, sessio
                 or f"exit code {done.returncode}"}
     text = str(data.get("result") or "")
     maxed = "max_turns" in str(data.get("subtype", "")) or "max turns" in text.lower()
-    return {"text": text, "session_id": data.get("session_id") or session_id,
+    return {"raw": done.stdout, "text": text,
+            "session_id": data.get("session_id") or session_id,
             "capped": maxed or bool(max_turns and int(data.get("num_turns") or 0) >= max_turns),
             "error": text[:300] if data.get("is_error") and not maxed else ""}
 
 
 # run folders kept per series (task and model, or proof): the new one and one before
 KEEP_RUNS = 2
+
+
+def record_use(root: Path, kind: str, model: str, seconds: float, got: dict[str, Any]) -> None:
+    """The token use of a ``claude`` call made here; a stand-in's reply (no ``raw``) is none."""
+    if "raw" in got:
+        usage.record(root, host="claude-code", kind=kind, model=model, seconds=seconds,
+                     raw=got["raw"], result="error" if got.get("error") else "ok")
 
 
 def _prune_runs(parent: Path, name: str) -> None:
@@ -223,16 +242,20 @@ def _new_run_dir(parent: Path, name: str) -> Path:
 
 def run_task(root: Path, task: Any, *, model: str, owner: Any, runs_dir: Path | None = None,
              claude=claude_turn, now=time.monotonic, binary: str | None = None,
-             limits: dict[str, int | None] | None = None) -> RunResult:
+             limits: dict[str, int | None] | None = None, host: str = "claude-code",
+             models: Any = None) -> RunResult:
     from iaso.hosts.claude_code import claude_binary, claude_missing
 
     binary = binary or claude_binary()
     if binary is None:   # raised before any folder is made (SR-344 EX-3)
         raise RuntimeError(claude_missing())
+    if hasattr(owner, "dispatcher"):   # the scripted owner's calls are recorded here too
+        owner.dispatcher.root = root
     home = Path(tempfile.mkdtemp(prefix="iaso-eval-"))
     try:   # the run folder keeps what is needed; the scratch repository never outlives the run
         return _run_task(root, task, home, model=model, owner=owner, runs_dir=runs_dir,
-                         claude=claude, now=now, binary=binary, limits=limits)
+                         claude=claude, now=now, binary=binary, limits=limits, host=host,
+                         models=models)
     finally:
         from iaso.understand.recover import forget_sessions_under
 
@@ -242,13 +265,15 @@ def run_task(root: Path, task: Any, *, model: str, owner: Any, runs_dir: Path | 
 
 def _run_task(root: Path, task: Any, home: Path, *, model: str, owner: Any,
               runs_dir: Path | None, claude, now, binary: str,
-              limits: dict[str, int | None] | None) -> RunResult:
+              limits: dict[str, int | None] | None, host: str = "claude-code",
+              models: Any = None) -> RunResult:
     limits = {**NO_LIMITS, **(limits or {})}
     run_cap_s = limits["minutes"] * 60 if limits["minutes"] else None
     root = Path(root)
     run_dir = _new_run_dir(runs_dir or state_dir(root) / "eval" / "runs",
-                           f"{time.strftime('%Y%m%dT%H%M%S')}-{task.name}-{model}")
-    scratch = scratch_repo(home, host=root)
+                           f"{time.strftime('%Y%m%dT%H%M%S')}-{task.name}-"
+                           + re.sub(r"[^\w.-]", "-", model))
+    scratch = scratch_repo(home, host=root, agent=host, judge_model=model)
     transcript: list[Turn] = []
     state: dict[str, Any] = {"session": None, "start": now(), "out_of_time": False}
 
@@ -259,11 +284,13 @@ def _run_task(root: Path, task: Any, home: Path, *, model: str, owner: Any,
             state["out_of_time"] = True
             turn = Turn("agent", "", n, "capped")
         else:
+            began = time.monotonic()
             got = claude(binary, scratch, message, model=model, session_id=state["session"],
                          system=task.agent_brief, timeout_s=left, env=None,
                          max_turns=limits["turns"],
                          ask={"brief": task.owner_brief, "request": task.requests[n - 1],
                               "owner_model": str(getattr(owner, "model", "haiku"))})
+            record_use(root, f"evaluate {task.name}", model, time.monotonic() - began, got)
             state["session"] = got.get("session_id") or state["session"]
             turn = Turn("agent", got.get("text") or got.get("error") or "", n,
                         "capped" if got.get("capped") else "error" if got.get("error") else "")
@@ -294,4 +321,8 @@ def _run_task(root: Path, task: Any, home: Path, *, model: str, owner: Any,
                                                               unanswered)
     (run_dir / "score.json").write_text(json.dumps(score, indent=1), encoding="utf-8")
     print(score_mod.line(task.name, model, score))
+    if models is not None:
+        models.note("judge", model)
+        models.write(run_dir)
+        print(models.line())
     return RunResult(run_dir, scratch, score, issues, unanswered)

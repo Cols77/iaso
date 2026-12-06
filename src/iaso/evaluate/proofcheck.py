@@ -189,10 +189,12 @@ def evaluate(root: Path, name: str, subject: str, *, model: str = "sonnet", minu
             env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(root / "src"),
                                                               env.get("PYTHONPATH", "")]))
         system = BRIEF + live(root, binary, env)
+        began = time.monotonic()
         got = claude(binary, workspace, f"{subject}\nThe built tree is at {root}.", model=model,
                      session_id=None, system=system, timeout_s=minutes * 60, env=env,
                      max_turns=None, extra=["--add-dir", str(root)],
                      tools=["Read", "Glob", "Grep", "Write", "Edit"])
+        runmod.record_use(root, f"proof {name}", model, time.monotonic() - began, got)
         verdict, summary, checked, limit = _read_verdict(workspace)
         if got.get("error"):   # the session itself, not the tree: the evaluator's own limit
             limit = verdict != "not verified"   # a failure it found still goes to the owner
@@ -351,8 +353,9 @@ def lines(rows: list[dict[str, Any]]) -> list[str]:
     for r in rows:
         i, why = r["id"], r["summary"]
         if r["verdict"] == "verified":
-            out.append(f"iaso: {i} verified: {why} (evidence: {r['report']}); tell the owner "
-                       "this verdict and where the evidence is; ask nothing")
+            out.append(f"iaso: {i} verified: {why} (evidence: {r['report']}); the proof is "
+                       "confirmed: tell the owner this verdict, that it is confirmed (not "
+                       "pending their acceptance) and where the evidence is; ask nothing")
         elif r["verdict"] == "not verified" and r["retry_left"]:
             out.append(f"iaso: {i} not verified: {why}; fix it and run iaso evaluate proof "
                        f"{i} again; the owner is not asked")

@@ -4,6 +4,7 @@ telemetry files are copied into the main checkout's log, untracked."""
 
 from __future__ import annotations
 
+import errno
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ from boundary.test_landing import docs, head
 from core.test_log_compaction import put
 from mergedriver.mdhelpers import commit_all, run_git
 
+from iaso import log
 from iaso.boundary import landing
 
 pytestmark = pytest.mark.sr("SR-321")
@@ -66,4 +68,40 @@ def test_a_name_the_main_checkout_holds_is_skipped_when_the_same_and_keeps_the_w
     run_git(repo, "merge", "-q", "--no-ff", "--no-verify", "-m", "m", "feat")
     removed, kept = landing.finished_worktrees(repo, before, head(repo))
     assert removed == [] and tree.exists() and "wt-feat" in kept[0] and name in kept[0]
+    assert "compare the two copies and move main's aside" in kept[0]
     assert mine.read_bytes() == b"main's own\n"
+
+
+@pytest.mark.sr("SR-320")
+@pytest.mark.parametrize("fault,said", [
+    (OSError(errno.ENOSPC, "No space left on device"), "the disk is full: free some space"),
+    (PermissionError(errno.EACCES, "Permission denied", "/m/.iaso/log/prompt/x.json"),
+     "no permission for /m/.iaso/log/prompt/x.json: correct the permission"),
+])
+def test_a_failed_copy_keeps_the_worktree_and_names_the_cause_and_the_way_out(
+        repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: OSError,
+        said: str) -> None:
+    """SR-320 EX-11: nothing is lost; the line names the cause and suggests the resolution."""
+    tree = tmp_path / "wt-feat"
+    run_git(repo, "worktree", "add", "-q", "-b", "feat", str(tree))
+    docs(tree, "work.md")
+    commit_all(tree, "work")
+    _local(tree)
+
+    carry, faults = log.carry_local_entries, [fault]
+
+    def fails(main: Path, tree: Path) -> list[str]:
+        if faults:
+            raise faults[0]
+        return carry(main, tree)
+
+    monkeypatch.setattr(log, "carry_local_entries", fails)
+    before = head(repo)
+    run_git(repo, "merge", "-q", "--no-ff", "--no-verify", "-m", "m", "feat")
+    removed, kept = landing.finished_worktrees(repo, before, head(repo))
+    assert removed == [] and tree.exists()
+    assert kept == [f"worktree wt-feat finished but kept: copying its log entries into main "
+                    f"failed, {said}; a later landing removes the worktree"]
+    faults.clear()                         # the cause resolved: the next landing removes it
+    removed, kept = landing.finished_worktrees(repo, before, head(repo))
+    assert removed == ["wt-feat"] and not tree.exists()

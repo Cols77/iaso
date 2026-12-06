@@ -46,6 +46,7 @@ def _conflicts(argv: list[str]) -> int:
     settle_all(core)   # SR-469: a same-meaning clash is settled here too, never put to the owner
     found = list(mod.open_conflicts(core))
     early = _early_open(core, " ".join(args.words))
+    unjudged = _unjudged(core)   # report-6b5d0287: pairs no judge has looked at yet
     if args.words and found:
         try:
             found = [mod.find(core, " ".join(args.words))]
@@ -62,13 +63,17 @@ def _conflicts(argv: list[str]) -> int:
                             for c in found],
               "early": [{"dec": dec, "record": record, "card": card}
                         for dec, record, card in early],
+              "unjudged": unjudged, "judge_unavailable": _no_judge(core),
               "settled": settled}, True)
         return 0
     for line in settled:
         print(line)
-    if not found and not early:
+    if not found and not early and not unjudged:
         if not settled:
-            print(owner_text.NO_CONFLICTS)
+            # never an all-clear when no judge could have found a conflict
+            cause = _no_judge(core)
+            print(owner_text.NO_JUDGE_NO_CLEAR.format(cause=cause) if cause
+                  else owner_text.NO_CONFLICTS)
         return 0
     for conflict in found:
         for line in mod.conflict_card(core, conflict):
@@ -76,7 +81,31 @@ def _conflicts(argv: list[str]) -> int:
     for _dec, _record, card in early:
         for line in card:
             print(line)
+    for item in unjudged:
+        print(item["line"])
     return 0
+
+
+def _unjudged(core: Any) -> list[dict[str, Any]]:
+    """The pairs whose compatibility no judge could answer on when they were captured
+    (``early.note_unjudged``), judged now when a judge answers (``early.open_unjudged``)."""
+    try:
+        from iaso.awareness.early import open_unjudged
+
+        return open_unjudged(core)
+    except Exception:  # noqa: BLE001 - the listing still shows what it can
+        return []
+
+
+def _no_judge(core: Any) -> str:
+    """Why no judge can be opened now, or "" when one can."""
+    try:
+        from iaso.judgment import UnavailableBackend, optional_backend
+
+        backend = optional_backend(core, hook=False)
+    except Exception as exc:  # noqa: BLE001 - a judge that cannot even be asked for
+        return str(exc) or type(exc).__name__
+    return str(backend.error) if isinstance(backend, UnavailableBackend) else ""
 
 
 def _apply_settled(core: Any) -> list[str]:
@@ -163,6 +192,10 @@ def _conflict(argv: list[str]) -> int:
     parser.add_argument("--why", default="",
                         help="propose --take: the one-line reason for the suggested side")
     parser.add_argument("--prompt", default=None, help="digest of the owner's logged prompt")
+    parser.add_argument("--question", default=None, help="ask: the question in plain words")
+    parser.add_argument("--header", default=None, help="ask: its short header")
+    parser.add_argument("--options", default=None,
+                        help="ask: JSON [{label, description}] keeping the conflict's labels")
     parser.add_argument("--quote", default=None, help="the owner's exact words")
     add_common(parser)
     args = parser.parse_args(argv)
@@ -176,7 +209,8 @@ def _conflict(argv: list[str]) -> int:
         from iaso.stale import current_session
 
         try:
-            emit(mod.ask(core, ref, current_session(core.root)), True)
+            emit(mod.ask(core, ref, current_session(core.root), question=args.question,
+                         header=args.header, options=args.options), True)
         except mod.ConflictError as exc:
             print(str(exc), file=sys.stderr)
             return 1

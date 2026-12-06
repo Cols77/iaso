@@ -433,9 +433,11 @@ def unresolved(core: Core, session: str, state: TurnState) -> list[Row]:
 
 
 HOLD_LINE = "iaso: {record}'s link to {what} is stale and unresolved ({link})"
-HOLD_HOW = ("iaso: resolve each before ending the turn: rerun its tests and repin it "
-            "(iaso repin --after-tests <link>), reword the record so it agrees and repin "
-            "it, or ask the owner with the question tool. Held {n} of {max}.")
+HOLD_HOW = ("iaso: your change made each stale, so settle it before ending the turn: rerun "
+            "its tests and repin it (iaso repin --after-tests <link>), or update the code or "
+            "the record from your work's context so they agree and repin it; ask the owner "
+            "with the question tool only when you cannot tell which is off. Held {n} of "
+            "{max}.")
 BEFORE_LINE = ("iaso: {n} links were already stale before this turn and are not held: "
                "{links}")
 
@@ -645,6 +647,24 @@ def turn_number(root: Path | str, session: str) -> int:
         return 0
 
 
+def own_links(core: Core, session: str) -> set[str]:
+    """DEC-668: the links this session's own change made stale: new in its current turn, to a
+    file the edit hook recorded the session editing this turn (``touched.txt``). Nothing is
+    inferred from git: what a merge, a rebase, a checkout or another session changed is not
+    its own, nor is anything without the turn's baseline."""
+    turn = _read_json(session_path(core.root, session) / "turn.json")
+    turn_id = str(turn.get("turn_id") or "") if isinstance(turn, dict) else ""
+    new = turn_state(core, session, turn_id or None).new
+    if not new:
+        return set()
+    try:
+        record = session_path(core.root, session) / "touched.txt"
+        edited = set(record.read_text(encoding="utf-8").splitlines())
+    except OSError:
+        return set()
+    return {r.link for r in new if r.what in edited}
+
+
 def settle_drift(core: Core, session: str, rows: Sequence[Row],
                  waiting: set[str] | None = None, *,
                  budget_s: float | None = None) -> list[str]:
@@ -661,7 +681,7 @@ def settle_drift(core: Core, session: str, rows: Sequence[Row],
 
     from iaso import debug
     from iaso.judgment import waiting_line
-    from iaso.links import NO_MODEL, OUT_OF_TIME, repin_after_tests
+    from iaso.links import CHANGED, NO_MODEL, OUT_OF_TIME, repin_after_tests
 
     said: list[str] = []
     end = None if budget_s is None else time.monotonic() + max(float(budget_s), 0.0)
@@ -675,16 +695,22 @@ def settle_drift(core: Core, session: str, rows: Sequence[Row],
                 said.append(line)
             continue
         try:
-            step = repin_after_tests(core, record, session=session, auto=True, budget_s=left)
+            step = repin_after_tests(core, record, session=session, auto=True, budget_s=left,
+                                     own=own_links(core, session))
         except Exception:  # noqa: BLE001 - an advisory lane never fails the stop
             continue
         cause = step.unreachable
         for link, why in step.refused:  # SR-325 EX-2; no model holds instead (SR-220 EX-5)
-            # a change put to the owner (SR-300 EX-3) is handled, not a iaso failure
-            if (not why.startswith(NO_MODEL) and why != OUT_OF_TIME
+            # a change put to the owner (SR-300 EX-3) is handled, not a iaso failure; a
+            # changed meaning is this session's to settle, no debug case (DEC-668), unless
+            # its record waits for the judge and so the turn is not held for it
+            theirs = not cause and why.startswith(CHANGED.split("{")[0])
+            if (not theirs and not why.startswith(NO_MODEL) and why != OUT_OF_TIME
                     and link not in getattr(step, "asked", ())):
                 debug.open_case(core.root, id=link, kind="stale-refused", target=link,
                                 detail=why)
+        handed = {d["link"] for d in getattr(step, "diagnoses", ()) if d.get("handed")}
+        said += [f"iaso: {link}: {why}" for link, why in step.refused if link in handed]
         if cause and waiting is not None:
             waiting.add(record)
         line = waiting_line(core.root, "the stale check", cause) if cause else None

@@ -318,13 +318,14 @@ class ModelDiagnoser:
 
     def diagnose(self, *, requirement: str, intents: list[dict[str, str]], link_id: str,
                  path: str, change: str, reason: str,
-                 turn: Mapping[str, str] | None) -> tuple[Diagnosis | None, str]:
+                 turn: Mapping[str, str] | None,
+                 own_change: bool = False) -> tuple[Diagnosis | None, str]:
         from iaso.understand import agents
         from iaso.understand import schema as schema_check
 
         inputs = {"requirement": requirement, "intents": intents, "link": link_id,
                   "path": path, "diff": change[:DIFF_MAX], "sonnet_reason": reason,
-                  "turn": dict(turn) if turn else None}
+                  "turn": dict(turn) if turn else None, "own_change": own_change}
         digest = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode("utf-8")).hexdigest()
         job = Job(id=f"diagnose-{digest[:16]}", kind=DIAGNOSE_KIND, schema=DIAGNOSE_SCHEMA_ID,
                   inputs=inputs)
