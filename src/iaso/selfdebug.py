@@ -357,10 +357,13 @@ def _runner(wt_core: Any) -> Runner:
 
 def _carried(root: Path, wt: Path) -> bool:
     """DEC-116 (report-48c5faa0): the copy's local log entries of the owner's words and its
-    live telemetry are in the main checkout's log, so the copy may go; False keeps it."""
-    from iaso.boundary.landing import carry_local_entries
+    live telemetry are in the main checkout's log, so the copy may go; False keeps it, as does
+    a nested worktree or an open debug case in the copy (report-8ffde2d0)."""
+    from iaso.boundary.landing import _held, carry_local_entries
 
     try:
+        if _held(root, wt):
+            return False
         carry_local_entries(root, wt)
     except (OSError, subprocess.CalledProcessError):
         return False
