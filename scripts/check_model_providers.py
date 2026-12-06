@@ -120,7 +120,7 @@ def check_462(tmp: Path) -> None:
 
 def check_463(tmp: Path) -> None:
     from iaso.api import Core
-    from iaso.contracts import DispatchError, NoModel
+    from iaso.contracts import DispatchError
     from iaso.understand.dispatch import providers
     root, bin_dir = world(tmp, codex_fail="You've hit your usage limit. Try again later.")
     try:
@@ -132,11 +132,9 @@ def check_463(tmp: Path) -> None:
     say(not starts(bin_dir, "claude"), "claude was never started to take over")
     say("waiting" in models_table(root), "iaso models lists the job as waiting")
     (tmp / "home" / "config.yaml").unlink()          # no setting names a provider any more
-    try:
-        providers.provider_of(Core(root), "nobody")
-        say(False, "no agent, no personal default, both installed: nothing may run")
-    except NoModel as exc:
-        say("understand.dispatch" in str(exc), f"IASO says which setting to make: {exc}")
+    names, notice = providers.resolve(Core(root))
+    say(names == ["claude-code"] and "understand.dispatch" in (notice or ""),
+        f"no setting, both installed, no agent: the fixed default {names}, said once: {notice}")
 
 
 def check_464(tmp: Path) -> None:

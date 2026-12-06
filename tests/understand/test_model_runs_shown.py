@@ -113,3 +113,20 @@ def test_the_evaluator_of_a_codex_session_is_listed(built, codex_session, capsys
     assert claude_starts(codex_session) == 0
     line = _line(_shown(built, capsys), "evaluator")
     assert "codex" in line and model_of(open_core(built).config, "sonnet", "codex") in line
+
+
+def test_a_default_model_the_account_lacks_is_listed_as_codexs_own_model(
+        world, monkeypatch, tmp_path, capsys) -> None:
+    bin_dir = fake_commands(tmp_path / "bin", claude=False, codex_reject_model="gpt-6-luna")
+    monkeypatch.setenv("PATH", str(bin_dir))
+    _run(world, _job("read"), "haiku")
+    line = _line(_shown(world, capsys), "read-0123456789abcdef")
+    assert "gpt-6-luna" not in line and "codex's own model" in line
+
+
+def test_a_decision_model_call_is_listed_with_its_model(world, capsys) -> None:
+    from iaso import modelruns
+
+    modelruns.record(world, "judge-1", "judge", "decision-model", "heygen/x", "ran")
+    line = _line(_shown(world, capsys), "judge-1")
+    assert "decision-model" in line and "heygen/x" in line

@@ -85,9 +85,26 @@ def test_a_codex_out_of_quota_waits_naming_codex_and_never_borrows_claude(
 
 
 @pytest.mark.sr("SR-463")
-def test_no_agent_no_default_and_both_installed_says_which_setting(
+def test_no_setting_and_both_installed_uses_the_fixed_default_and_says_so_once(
         world, monkeypatch, tmp_path) -> None:
-    _path(monkeypatch, fake_commands(tmp_path / "bin"))
+    bin_dir = _path(monkeypatch, fake_commands(tmp_path / "bin"))
+    core = Core(world)
+    names, notice = providers.resolve(core)
+    assert names == ["claude-code"]
+    assert "claude-code" in notice and "understand.dispatch" in notice
+    lines: list[str] = []
+    for _ in range(2):       # the fake claude fails: the notice comes before the run
+        with pytest.raises(DispatchError):
+            dispatch.configured(core).run(JOB, system="S", user="U", schema=SCHEMA,
+                                          on_step=lines.append)
+    assert sum("no provider is set" in line for line in lines) == 1
+    assert started(bin_dir, "codex") == []
+
+
+@pytest.mark.sr("SR-463")
+def test_nothing_installed_and_nothing_set_says_which_setting(
+        world, monkeypatch, tmp_path) -> None:
+    _path(monkeypatch, fake_commands(tmp_path / "bin", codex=False, claude=False))
     with pytest.raises(NoModel) as raised:
         providers.provider_of(Core(world))
     assert "understand.dispatch" in str(raised.value)

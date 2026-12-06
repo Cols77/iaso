@@ -118,6 +118,7 @@ class CodexDispatcher:
         if binary is None:
             raise DispatchError("start", self.available() or "codex is not available")
         on_step("asking the model")
+        self.served_model = self.model or "codex's own model"   # SR-467: what really answers
         # codex says no token use in its answer file: recorded with unknown use
         with usage.call(self.root, self.name, job.kind, self.model):
             workdir = Path(tempfile.mkdtemp(prefix="iaso-job-"))

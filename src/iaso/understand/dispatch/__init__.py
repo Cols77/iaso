@@ -134,6 +134,26 @@ class FallbackDispatcher:
         raise DispatchError("run", "no host is configured")   # unreachable: hosts is not empty
 
 
+class Noticed:
+    """``inner`` with ``line`` said once (in the run's step lines, then never again on this
+    machine) before its first run: the fixed default provider that was used."""
+
+    def __init__(self, inner: Any, core: Any, line: str) -> None:
+        self.inner, self.core, self.line = inner, core, line
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.inner, name)
+
+    def run(self, job: Job, *, system: str, user: str, schema: Mapping[str, Any],
+            on_step: Callable[[str], None]) -> Mapping[str, Any]:
+        from iaso.understand.dispatch import providers
+
+        if not providers.said_before(self.core, "default-provider-said", self.line):
+            providers.remember_said(self.core, "default-provider-said", self.line)
+            on_step(self.line)
+        return self.inner.run(job, system=system, user=user, schema=schema, on_step=on_step)
+
+
 class Logged:
     """``inner`` with each run noted in the model-run log (SR-467): the provider that served it
     and its model, or, when it raised, that it waited (its provider could not serve) or failed,
@@ -168,7 +188,7 @@ class Logged:
         provider = str(getattr(self.inner, "name", ""))
         host = next((h for h in getattr(self.inner, "hosts", [self.inner])
                      if getattr(h, "name", None) == provider), self.inner)
-        model = getattr(host, "model", None)
+        model = getattr(host, "served_model", None) or getattr(host, "model", None)
         return provider, str(model) if model else model_of(self.config, self.level, provider)
 
 
@@ -187,14 +207,14 @@ def configured(core: Any, *, model: str | None = None, session: str | None = Non
     level = model or settings.model         # SR-389: a name that is no level is a model
     timeout_s = float(settings.timeout_s) * max(1, budget_scale.get())
     config = core.config if core is not None else Config()
-    choices = providers.provider_of(core, session, role)
+    choices, notice = providers.resolve(core, session, role)
     hosts = [_host(core, config, choice, level, timeout_s) for choice in choices]
     for host in hosts:
         host.root = getattr(core, "root", None)     # its calls' token use is recorded there
     out = hosts[0] if len(hosts) == 1 else FallbackDispatcher(hosts)
     if core is not None:
         out = Logged(out, core.root, config, level)
-    return out
+    return Noticed(out, core, notice) if notice and core is not None else out
 
 
 def _host(core: Any, config: Any, choice: str, level: str, timeout_s: float) -> Dispatcher:

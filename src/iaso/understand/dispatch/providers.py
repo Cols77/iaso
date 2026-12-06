@@ -9,8 +9,9 @@ that names providers wins:
    role, then ``understand.dispatch`` (one name or several in order);
 2. the project's ``understand.dispatch`` (the owner's own settings override it);
 3. ``auto`` (the default): the only provider installed, else the agent the running process says
-   it is (Codex's session marker, Claude Code's or Hermes's environment), else ``NoModel``
-   naming the setting. The coding agent a session was opened in never decides by itself."""
+   it is (Codex's session marker, Claude Code's or Hermes's environment), else a fixed default,
+   Claude Code first, then Codex, then Hermes, said once (``resolve``'s notice); ``NoModel``
+   only when none is installed. The coding agent a session was opened in never decides."""
 
 from __future__ import annotations
 
@@ -114,14 +115,20 @@ def _installed() -> list[str]:
 def provider_of(core: Any, session: str | None = None, role: str | None = None) -> list[str]:
     """The providers, in order, a job (``role``: judge, evaluator, self-fix, ...) may run on.
     Raises ``NoModel`` with the line to show when none can be named."""
+    return resolve(core, session, role)[0]
+
+
+def resolve(core: Any, session: str | None = None,
+            role: str | None = None) -> tuple[list[str], str | None]:
+    """``provider_of`` and, when the fixed default chose, the line to say once about it."""
     owner = owner_settings()
     roles = owner.get("roles")
     if role and isinstance(roles, dict) and (
             named := [n for n in names_of(roles.get(role)) if n != "auto"]):
-        return _checked(named, f"understand.roles.{role}")
+        return _checked(named, f"understand.roles.{role}"), None
     named = [n for n in names_of(owner.get("dispatch")) if n != "auto"]
     if named:
-        return _checked(named, "understand.dispatch")
+        return _checked(named, "understand.dispatch"), None
     config = getattr(core, "config", None)
     if config is None and isinstance(core, (str, Path)):   # a bare root: read its settings
         from iaso.config import load_config
@@ -130,22 +137,24 @@ def provider_of(core: Any, session: str | None = None, role: str | None = None) 
     named = [n for n in names_of(getattr(getattr(config, "understand", None), "dispatch", "auto"))
              if n != "auto"]
     if named:
-        return _checked(named, "the project's understand.dispatch")
+        return _checked(named, "the project's understand.dispatch"), None
     installed = _installed()
     if len(installed) == 1:
-        return installed
+        return installed, None
     from iaso.understand.dispatch import host_dispatcher
 
     host = process_agent() or host_dispatcher()
     if host:
-        return [host]
+        return [host], None
     from iaso.launcher import iaso_home
 
     where = iaso_home() / "config.yaml"
-    raise NoModel("no model configured: no provider is set and "
-                  + ("both claude and codex are installed" if len(installed) > 1
-                     else "none of claude, codex or hermes is installed")
-                  + f", so set which provider to use (understand.dispatch in {where})")
+    if not installed:
+        raise NoModel("no model configured: none of claude, codex or hermes is installed, so "
+                      f"install one or set which provider to use (understand.dispatch in {where})")
+    return [installed[0]], (f"no provider is set: using {installed[0]} (the default order is "
+                            f"claude-code, codex, hermes); set understand.dispatch in {where} "
+                            "to choose")
 
 
 def _flag(core: Any, name: str) -> Path:
