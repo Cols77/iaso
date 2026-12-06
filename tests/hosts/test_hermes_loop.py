@@ -101,7 +101,7 @@ def test_ex1_live_a_scripted_intent_loop_in_hermes_reaches_done_without_a_debug_
         git(scratch, *args)
     init_repo(scratch)
     # the judge as an evaluation names it (SR-477, DEC-690): approvals through this
-    # repository's JEV settings (OpenRouter, the judge's key), judge jobs through Hermes
+    # repository's judge settings (OpenRouter, the judge's key), judge jobs through Hermes
     from iaso.capture.configfile import update_section
     from iaso.evaluate.run import _name_the_judge
     from iaso.hosts.hermes.models import DEFAULT_MODEL
