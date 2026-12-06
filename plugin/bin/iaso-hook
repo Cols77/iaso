@@ -146,6 +146,13 @@ agent_env() {  # the agent's shell: the session marker and iaso on the PATH (SP7
     *) printf '%s\n%s\n' 'export IASO_AGENT_SESSION=claude-code' \
          "export PATH=\"$bin:\$PATH\"" >> "$CLAUDE_ENV_FILE" ;;
   esac
+  # the agent's `iaso` must build and use the private copy these hooks look for: its shell has
+  # no CLAUDE_PLUGIN_DATA, so without this `iaso init` set a copy up under ~/.iaso and every
+  # hook kept answering "not ready" (report-d6c86341)
+  case $f in
+    *'export IASO_HOME='*) ;;
+    *) printf '%s\n' "export IASO_HOME=\"$home\"" >> "$CLAUDE_ENV_FILE" ;;
+  esac
 }
 
 if [ -z "$root" ]; then
@@ -364,8 +371,36 @@ error_line() {  # one line in this adopted project's .iaso/session/errors.log (S
   return 0
 }
 
+not_ready="iaso's private copy is not ready, so this check did not run"
+
+clear_not_ready() {  # the copy runs again: the lines saying it was not ready go (report-d6c86341)
+  kept=
+  if [ -r "$root/$sd/session/errors.log" ]; then
+    while IFS= read -r l || [ -n "$l" ]; do
+      case $l in
+        *"$not_ready"*) ;;
+        *) kept="$kept$l$nl" ;;
+      esac
+    done < "$root/$sd/session/errors.log"
+    if [ -n "$kept" ]; then printf '%s' "$kept" > "$root/$sd/session/errors.log"
+    else rm -f "$root/$sd/session/errors.log"; fi
+  fi
+  rm -f "$root/$sd/session/not-ready"
+}
+
 if [ -z "$python" ] || [ ! -f "$python" ]; then
-  [ "$event" = session-start ] || error_line "iaso's private copy is not ready, so this check did not run"
+  # while the copy is being built (its lock is held) a check that cannot run yet is expected
+  # and stays silent (SR-279 EX-4); otherwise one line per check, not one per run, and the
+  # marker has the first hook that runs again take the lines away
+  if [ "$event" != session-start ] && [ ! -d "$home/lock" ]; then
+    read_file "$root/$sd/session/errors.log"
+    case $f in
+      *"iaso hook $event: $not_ready"*) ;;
+      *)
+        error_line "$not_ready"
+        : > "$root/$sd/session/not-ready" 2>/dev/null ;;
+    esac
+  fi
   if [ -n "$own" ] && [ "$event" != session-start ]; then
     out=
     ready=
@@ -392,6 +427,7 @@ if [ -z "$python" ] || [ ! -f "$python" ]; then
 fi
 
 # 6. the hook itself
+[ -f "$root/$sd/session/not-ready" ] && clear_not_ready
 if [ -n "$own" ]; then
   out=$(printf '%s\n' "$input" | IASO_HOME=$home IASO_PLUGIN_ROOT=$plugin_root \
         "$python" -m iaso hook "$event")

@@ -18,6 +18,10 @@ A phase's gate agent ends by reporting its gate to the owner's band:
 the phase's place among the script's n phases); the band draws only that, the workflow view
 keeps the agents.
 
+What you tell the owner is in plain words: never an iaso command, flag or file name
+(`capture --prompt`), never your own steps or retries; a word of iaso's (judge, record,
+loop, repin) is explained in a few words the first time you use it.
+
 Open: `{iaso} intent open --wait` on the owner's words. It drafts the candidates (what will
 be done, what won't, assumptions labelled) and says which check it ran; act on that answer
 as iaso-clarify does (ready, ask, a choice question, couldn't check, waiting).

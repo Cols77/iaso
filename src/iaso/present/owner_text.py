@@ -213,14 +213,20 @@ FF_HOLD_REMOVED = "iaso: merges into {branch} may fast-forward again"
 INIT_DONE = ("iaso now follows this repository. It will show what you asked for, keep the work "
              "tied to it and check merges and pushes.")
 INIT_NO_GIT = ("iaso: this folder is not a git repository, so iaso cannot check merges, pushes "
-               "or commits here; run git init, then /iaso init again")
-INIT_RESTART = ("iaso: restart the session once so the new hooks take effect; /iaso intent "
+               "or commits here; run git init, then /iaso:iaso init again")
+INIT_RESTART = ("iaso: restart the session once so the new hooks take effect; /iaso:iaso intent "
                 "works after that")
 INIT_GUARD = ("iaso: the agent does not edit the main branch's folder directly; each request is "
               "worked on its own branch in a separate folder (a git worktree). The agent says "
               "where the work is and offers to merge it into main when it is done")
-INIT_JEV_UNSET = ("iaso: the judge (JEV) is not configured yet; say \"set up JEV\" to choose the "
-                  "backend and where its key lives")
+INIT_JEV_UNSET = ("iaso: the judge is off. The judge (JEV) is the outside model that reads what "
+                  "iaso writes down from your requests and confirms it or asks you; it needs "
+                  "an API key, and none is set. Until then your requests are not checked and "
+                  "what iaso writes down waits. Say \"set up the judge\" to turn it on")
+# clarify --wait, when the check of a request failed and no judge is set up: for the agent
+COULDNT_NO_JUDGE = ("The judge is also not set up in this project (no API key). Tell the owner "
+                    "once, in plain words, that their requests are not checked by the judge "
+                    "until they say \"set up the judge\".")
 COMMIT_MSG_INSTALLED =("iaso: each commit is checked for the requirement it says it serves")
 FOREIGN_COMMIT_MSG_HOOK = ("iaso: your own commit-msg hook was kept; say \"call iaso from my "
                            "commit-msg hook\" to add the check of the requirement each commit "
