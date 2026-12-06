@@ -533,6 +533,22 @@ def raise_window(title: str, *, which: Any = shutil.which, run: Any = subprocess
         return False
 
 
+def agent_command(root: Path, session: str, new: str = "", name: str = "",
+                  words: str = "") -> list[str]:
+    """SR-462: the command that opens a session on the coding agent of ``session`` (Claude
+    Code when it is not known to be another): ``new`` its session id, ``name`` its title and
+    ``words`` its first message."""
+    from iaso.understand.dispatch import providers
+
+    agent = providers.agent_of(root, session)
+    if agent == "codex":
+        return [shutil.which("codex") or "codex", *([words] if words else [])]
+    from iaso.hosts.claude_code import claude_binary
+
+    return [claude_binary() or "claude", *(["--session-id", new] if new else []),
+            *(["-n", name] if name else []), *([words] if words else [])]
+
+
 def reopen(root: Path, *, words: str = "", loop: str = "", asker: str | None = None,
            agents: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Open the idle intent loop ``words`` (or id ``loop``) name in a new window and session
@@ -564,12 +580,10 @@ def reopen(root: Path, *, words: str = "", loop: str = "", asker: str | None = N
                 and str(d["digest"]).removeprefix("sha256:").startswith(row["id"]))
     new = str(uuid.uuid4())
     cwd, make, undo = _checkout_for(root, row)
-    # the full path: a single-instance terminal (Ptyxis, GNOME Terminal) gives a new window the
-    # desktop's PATH, not this shell's, so a bare "claude" is often not found there
-    from iaso.hosts.claude_code import claude_binary
-
-    command = [claude_binary() or "claude", "--session-id", new, "-n", f"iaso: {row['goal'][:40]}",
-               brief(row, data, new)]
+    # the full path (agent_command): a single-instance terminal (Ptyxis, GNOME Terminal) gives a
+    # new window the desktop's PATH, not this shell's, so a bare "claude" is often not found there
+    command = agent_command(Path(row["root"]), row["session"], new,
+                            f"iaso: {row['goal'][:40]}", brief(row, data, new))
     main = next(w.path for w in checkouts(root) if w.main) if make else root
 
     def prepare() -> Any:

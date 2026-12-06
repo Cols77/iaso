@@ -216,6 +216,9 @@ class UnderstandConfig:
     parallel_calls: int = 3
     # SR-389: the model each capability level runs; the stage settings above name a level
     levels: dict[str, str] = field(default_factory=lambda: {n: n for n in LEVELS})
+    # SR-464: per provider, the model of each level (``models.codex.sonnet``); a level left out
+    # runs the provider's default (``PROVIDER_DEFAULTS``, else ``levels``)
+    models: dict[str, dict[str, str]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.parallel_calls < 1:
@@ -223,11 +226,32 @@ class UnderstandConfig:
         if set(self.levels) != set(LEVELS):
             raise ValueError("understand.levels names exactly the four levels "
                              + ", ".join(LEVELS) + f"; got {', '.join(map(str, self.levels))}")
+        for provider, named in self.models.items():
+            if not isinstance(named, Mapping) or set(named) - set(LEVELS):
+                raise ValueError(f"understand.models.{provider} names levels among the four "
+                                 + ", ".join(LEVELS) + f"; got {named!r}")
 
 
-def model_of(config: Config, level: str) -> str:
-    """SR-389: the model a level runs; a name that is no level is a model and stays as it is."""
-    return config.understand.levels.get(level, level)
+# SR-464: what each level runs on a provider whose models are not the level names themselves
+PROVIDER_DEFAULTS: dict[str, dict[str, str]] = {
+    "codex": {"haiku": "gpt-6-luna", "sonnet": "gpt-6.2-sol", "opus": "gpt-6.2-astra",
+              "fable": "gpt-6.2-astra"}}
+
+
+def model_of(config: Config, level: str, provider: str | None = None) -> str:
+    """SR-389, SR-464: the model a level runs (on ``provider``, when given): the project's
+    ``understand.models.<provider>.<level>``, else a changed ``understand.levels`` entry, else
+    the provider's default; a name that is no level is a model and stays as it is."""
+    if level not in LEVELS:
+        return level
+    understand = config.understand
+    chosen = (understand.models.get(provider or "") or {}).get(level)
+    if chosen:
+        return str(chosen)
+    mapped = understand.levels.get(level, level)
+    if mapped == level and provider in PROVIDER_DEFAULTS:
+        return PROVIDER_DEFAULTS[provider][level]
+    return mapped
 
 
 @dataclass(frozen=True)

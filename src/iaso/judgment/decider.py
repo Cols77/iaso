@@ -329,6 +329,15 @@ class DeciderBackend:
         return self._down is None
 
     # -- wiring
+    def _logged(self, request: Any, record: Any) -> None:
+        """SR-467: the decision model's call is a model run of the log, as any job's."""
+        from iaso import modelruns
+
+        modelruns.record(self.root, f"judge-{time.strftime('%H%M%S')}", "judge",
+                         "decision-model", request.model,
+                         "ran" if record.outcome == "ok" else "failed",
+                         "" if record.outcome == "ok" else str(self.client.last_error or ""))
+
     def _ask(self, questions: Sequence[tuple[str, JudgmentQuestion]], prefix: str,
              paths: Sequence[str] = ()) -> JudgmentRecord:
         from iaso.judgment import JudgmentUnavailable
@@ -346,6 +355,7 @@ class DeciderBackend:
         usage.record(self.root, host="judge", kind="judge", model=request.model,
                      seconds=time.monotonic() - started, raw={"usage": record.usage},
                      result=record.outcome)
+        self._logged(request, record)
         heygen_out_of_credits = False
         if record.outcome != "ok" and self.fallback_model:
             # HeyGen out of credits (402) or unreachable: the same question to the fallback;
@@ -358,6 +368,7 @@ class DeciderBackend:
             usage.record(self.root, host="judge", kind="judge", model=request.model,
                          seconds=time.monotonic() - started, raw={"usage": record.usage},
                          result=record.outcome)
+            self._logged(request, record)
         if record.outcome != "ok":
             # no retries: the rest of this process raises the same error
             self._down = str(self.client.last_error or record.outcome)
