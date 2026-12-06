@@ -291,7 +291,9 @@ def merge(core: Any, ctx: Mapping[str, Any]) -> list[Line]:
     head = f"iaso merge-check: {report.base}..HEAD: " + (
         "nothing holds the merge" if not report.exit else
         f"held (exit {report.exit}); iaso context merge {report.base} prints the full report")
-    return [Line(text) for text in (head, *out)]
+    from iaso.launcher import runnable  # report-bfc940e8: hints a person can run at a terminal
+
+    return [Line(runnable(text)) for text in (head, *out)]
 
 
 # -- (8) a check cut by its budget ---------------------------------------------------------

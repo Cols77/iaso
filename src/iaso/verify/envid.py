@@ -31,7 +31,36 @@ def test_interpreter(root: Path | str, configured: str = "") -> str:
             venv = base / ".venv" / rel if base else None
             if venv and venv.exists():
                 return str(venv)
-    return sys.executable
+    return _own_or_path_python()
+
+
+_FALLBACK: dict[tuple[str, str], str] = {}
+
+
+def _own_or_path_python() -> str:
+    """The interpreter iaso runs in when it has pytest, else the project's own ``python`` (or
+    ``python3``) on PATH (report-bfc940e8: under the plugin iaso's private Python has no
+    pytest, so a plain python3 + pytest project could record no run and every turn was held
+    on ``verify.python``). Whether that one has pytest is the runner's probe to say. Looked up
+    once per process and PATH: ``env_key`` asks on every hook."""
+    import os
+
+    key = (sys.executable, os.environ.get("PATH", ""))
+    if key not in _FALLBACK:
+        import importlib.util
+        import shutil
+
+        found = sys.executable
+        if importlib.util.find_spec("pytest") is None:
+            # compared as named: a venv's python is a link to the very base python PATH gives
+            own = os.path.abspath(sys.executable)
+            for name in ("python", "python3"):
+                exe = shutil.which(name)
+                if exe and os.path.abspath(exe) != own:
+                    found = exe
+                    break
+        _FALLBACK[key] = found
+    return _FALLBACK[key]
 
 
 def _main_checkout(root: Path | str) -> Path | None:

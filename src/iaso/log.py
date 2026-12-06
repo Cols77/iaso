@@ -39,8 +39,11 @@ from iaso.normalize import canonical_json, sha256_bytes
 from iaso.paths import IasoPaths, state_dir
 
 SCHEMA = 1
-LOCK_WAIT_S = 2.0
 LOCK_STALE_S = 10.0
+# report-616b17c3: a waiter outlasts any holder whose lock still counts as live, so a busy
+# machine delays an append and never loses it; under a hook's time limit (timebox.until)
+# it waits only the time left
+LOCK_WAIT_S = LOCK_STALE_S + 2.0
 APPEND_BATCH_SIZE = 32  # bound each lock hold; every entry remains its own immutable file
 PACK_VERSION = 1
 # A cold read takes the entry files the pack cache misses from git's object store in one
@@ -148,6 +151,10 @@ def live_only(on: bool = True) -> Iterator[None]:
 
 class LogLockTimeout(RuntimeError):
     pass
+
+
+class LogEntryDiffers(OSError):
+    """A carried entry's name is held in the main checkout with other content."""
 
 
 class LogError(RuntimeError):
@@ -289,8 +296,8 @@ def _sort_name(name: str) -> tuple[str, str]:
 def _holder_dead(path: Path) -> bool:
     """The lock file names a pid that no longer runs (a crashed or killed hook)."""
     try:
-        pid = int(path.read_text(encoding="utf-8").strip())
-    except (OSError, ValueError):
+        pid = int(path.read_text(encoding="utf-8").split()[0])  # "<pid> <token>"
+    except (OSError, ValueError, IndexError):
         return False
     if pid <= 0 or pid == os.getpid() or os.name == "nt":
         return False
@@ -308,14 +315,17 @@ class _Lock:
 
     def __init__(self, paths: IasoPaths) -> None:
         self.path = paths.lock
+        self.mark = f"{os.getpid()} {uuid.uuid4().hex}"
 
     def __enter__(self) -> _Lock:
+        from iaso import timebox
+
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        deadline = time.monotonic() + LOCK_WAIT_S
+        deadline = time.monotonic() + (timebox.cap(LOCK_WAIT_S) or LOCK_WAIT_S)
         while True:
             try:
                 fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                os.write(fd, str(os.getpid()).encode())
+                os.write(fd, self.mark.encode())
                 os.close(fd)
                 return self
             except FileExistsError:
@@ -335,8 +345,10 @@ class _Lock:
                 time.sleep(0.005)
 
     def __exit__(self, *exc: object) -> None:
+        # a holder slower than LOCK_STALE_S lost the lock to a waiter: never remove the waiter's
         try:
-            os.remove(self.path)
+            if self.path.read_text(encoding="utf-8") == self.mark:
+                os.remove(self.path)
         except OSError:
             pass
 
@@ -400,8 +412,11 @@ def _write_new(paths: IasoPaths, directory: Path, data: bytes,
                 try:
                     os.write(fd, data)
                     os.fsync(fd)
-                finally:
+                except OSError:
                     os.close(fd)
+                    os.remove(target)  # a cut-off entry (disk full) would read as a different one
+                    raise
+                os.close(fd)
                 return name
         raise FileExistsError(f"no free entry name in {directory}")
     finally:
@@ -663,6 +678,27 @@ def other_checkouts(paths: IasoPaths, kinds: Collection[str] | None = None) -> l
                     continue
                 seen.add(digest)
                 out.append(_to_entry("events", raw, -1, f"{kind}/{name}"))
+    return out
+
+
+def waivers_of_other_checkouts(paths: IasoPaths) -> list[LogEntry]:
+    """The ``waiver`` entries the repository's other checkouts logged, read-only
+    (report-bfc940e8): the owner waives a branch's full run in its worktree, and the merge is
+    checked in the main checkout, whose own log never holds that entry before the landing."""
+    out: list[LogEntry] = []
+    for other in sibling_roots(paths):   # every one, as the full runs: not capped
+        folder = IasoPaths(other).log_kind_dir("waiver")
+        try:
+            names = sorted(n for n in os.listdir(folder) if n.endswith(".json"))
+        except OSError:
+            continue
+        for name in names:
+            try:
+                raw = _parse_entry(_read_file(str(folder / name)))
+            except OSError:
+                continue
+            if raw is not None and raw.get("digest") == entry_digest(raw):
+                out.append(_to_entry("events", raw, -1, f"waiver/{name}"))
     return out
 
 
@@ -1930,7 +1966,7 @@ def carry_local_entries(main: Path, tree: Path) -> list[str]:
                 _write_new(IasoPaths(main), target / kind, data, [name])   # SR-232: no replace
             except FileExistsError:
                 if (target / kind / name).read_bytes() != data:
-                    raise OSError(f"log entry {rel} differs in the main checkout") from None
+                    raise LogEntryDiffers(f"log entry {rel} differs in the main checkout") from None
                 continue
             carried.append(rel)
     return carried

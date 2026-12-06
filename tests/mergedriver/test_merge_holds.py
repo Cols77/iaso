@@ -402,7 +402,8 @@ def test_a_hand_written_pending_entry_cannot_redirect_the_yes(tmp_path: Path,
         **entry, "key": question_answer_key(other["questions"][0]["question"])}])
     _answer(root, hook_input, other, proof.YES)
     assert not proof.owner_confirmed(open_core(root), "SR-001")
-    assert proof.pending(root, "test-session") == []
+    # report-0ac085dc: an answer that confirmed nothing leaves the question pending
+    assert len(proof.pending(root, "test-session")) == 1
 
 
 def test_yes_must_be_among_the_options_shown(tmp_path: Path, hook_input) -> None:
@@ -439,3 +440,24 @@ def test_the_same_evidence_recorded_again_keeps_the_owners_yes(delivered, hook_i
     proof.set_evidence(open_core(root), "SR-001", "https://x.test/run", "it printed one pin",
                        passed=True)
     assert not proof.owner_confirmed(open_core(root), "SR-001")
+
+
+def test_an_answer_that_confirms_nothing_keeps_the_question_and_says_why(
+        tmp_path: Path, hook_input) -> None:
+    """report-0ac085dc: the proof question answered without iaso's YES among its options
+    confirms nothing; it stays pending and the hook says so, so it is not filed and asked
+    again and again."""
+    root = make_repo(tmp_path / "main")
+    _sr001(root)
+    _shown(root)
+    asked = proof.ask(open_core(root), "SR-001", "test-session")
+    asked["questions"][0]["options"] = [{"label": "Sure", "description": ""}]
+    question = asked["questions"][0]["question"]
+    payload = hook_input("PostToolUse", tool_name="AskUserQuestion", tool_input=asked,
+                         tool_response={"answers": {question: "Sure"}})
+    out = io.StringIO()
+    assert question_answer.main(stdin=io.StringIO(payload), stdout=out, root=root) == 0
+    assert not proof.owner_confirmed(open_core(root), "SR-001")
+    assert len(proof.pending(root, "test-session")) == 1
+    said = out.getvalue()
+    assert "confirmed nothing" in said and "SR-001" in said and "still pending" in said

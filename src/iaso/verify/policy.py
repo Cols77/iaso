@@ -95,15 +95,73 @@ def range_digest(root: Any, fork: str) -> str:
     return sha256_bytes(b"".join(parts))
 
 
-def waived(core: Any, digest: str) -> bool:
-    """Whether an owner waiver pins ``digest``: written outside the agent session marker
-    (``iaso tests waive``), or by the question-answer hook from the owner's WAIVE answer to
-    the question ``ask_waiver`` filed (SR-254 EX-11, as a proof's yes is: DEC-257)."""
-    for entry in core.events():
+def tree_digest(root: Any, tree: str | None) -> str | None:
+    """The digest that pins the code of git tree ``tree`` (everything outside ``.iaso/``), or
+    None when git cannot read it. A merge-boundary waiver also pins this (report-bfc940e8):
+    ``range_digest`` reads one checkout's working files against one base, so the digest a
+    branch's worktree pinned never matched the one the main checkout's merge hook computed
+    once main had moved or either checkout held a file of its own. The merged tree is the
+    same wherever it is computed, and any edit to what is merged changes it."""
+    import subprocess
+
+    from iaso.normalize import sha256_bytes
+
+    if not tree:
+        return None
+    out = subprocess.run(["git", "ls-tree", tree], cwd=root, capture_output=True, timeout=30,
+                         stdin=subprocess.DEVNULL)
+    if out.returncode != 0:
+        return None
+    rows = [row for row in out.stdout.split(b"\n")
+            if row and row.split(b"\t", 1)[-1] != b".iaso"]
+    return sha256_bytes(b"merged-tree\0" + b"\n".join(rows))
+
+
+def index_digest(root: Any) -> str | None:
+    """``tree_digest`` of what the index holds: the staged result during a merge, the commit
+    after a fast-forward. None while a conflict is open."""
+    import subprocess
+
+    out = subprocess.run(["git", "write-tree"], cwd=root, capture_output=True, text=True,
+                         timeout=30, stdin=subprocess.DEVNULL)
+    return tree_digest(root, out.stdout.strip()) if out.returncode == 0 else None
+
+
+def merged_digests(root: Any, other: str) -> list[str]:
+    """``tree_digest`` of what merging ``other`` and HEAD gives, computed without touching
+    the checkout (``git merge-tree``), plus the index's while that merge is already staged
+    here. Empty when the two conflict or git is too old to tell."""
+    import subprocess
+
+    found = []
+    out = subprocess.run(["git", "merge-tree", "--write-tree", other, "HEAD"], cwd=root,
+                         capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+    if out.returncode == 0 and out.stdout.strip():
+        found.append(tree_digest(root, out.stdout.split()[0]))
+    staged = subprocess.run(["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"], cwd=root,
+                            capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
+    if staged.returncode == 0:
+        found.append(index_digest(root))
+    return sorted({d for d in found if d})
+
+
+def waived(core: Any, *digests: str | None) -> bool:
+    """Whether an owner waiver pins one of ``digests``: written outside the agent session
+    marker (``iaso tests waive``), or by the question-answer hook from the owner's WAIVE
+    answer to the question ``ask_waiver`` filed (SR-254 EX-11, as a proof's yes is: DEC-257).
+    A waiver logged in another checkout of this repository counts (report-bfc940e8): the owner
+    answers in the branch's worktree and the merge is checked in the main checkout."""
+    from iaso.log import waivers_of_other_checkouts
+
+    wanted = {d for d in digests if d}
+    if not wanted:
+        return False
+    for entry in (*core.events(), *waivers_of_other_checkouts(core.paths)):
         if (entry.kind == "waiver"
                 and (entry.marker == "none" or entry.payload.get("via") == "question-tool")
                 and entry.payload.get("by") == "owner"
-                and entry.payload.get("diff_digest") == digest):
+                and wanted & {entry.payload.get("diff_digest"),
+                              *(entry.payload.get("also") or ())}):
             return True
     return False
 
@@ -138,16 +196,19 @@ def ask_waiver(core: Any, base: str, session: str) -> dict[str, Any]:
     raw = files.read_json(path)
     kept = [q for q in raw if isinstance(q, dict) and q.get("key") != key] \
         if isinstance(raw, list) else []
-    files.write_json_atomic(path, [*kept, {"key": key, "diff_digest": digest}])
+    files.write_json_atomic(path, [*kept, {"key": key, "diff_digest": digest,
+                                           "also": merged_digests(core.root, base)}])
+    from iaso.launcher import cli
+
     return {"questions": [{
         "question": question, "header": "Full run", "multiSelect": False,
         "options": [{"label": RUN, "description": "the merge waits until a full run passes "
-                     "(iaso merge-check --run runs it once)"},
+                     f"({cli()} merge-check --run runs it once)"},
                     {"label": WAIVE, "description": "the merge goes ahead without the full "
                      "run; any later edit brings this question back"}]}]}
 
 
-def waive(core: Any, diff_digest: str, reason: str) -> Any:
+def waive(core: Any, diff_digest: str, reason: str, also: Any = ()) -> Any:
     """Append the owner's ``waiver`` event pinned to ``diff_digest``; refused under the
     agent session marker and outside an interactive terminal (``approvals.require_owner``).
     Using it in place of a full rerun belongs to sub-project 3."""
@@ -158,5 +219,7 @@ def waive(core: Any, diff_digest: str, reason: str) -> Any:
                       f"({reason}), as yourself (by: owner)?")
     except Refused as exc:
         raise WaiverRefused(str(exc)) from exc
-    return core.log_append("events", "waiver", {"diff_digest": diff_digest, "reason": reason,
-                                               "by": "owner"})
+    payload = {"diff_digest": diff_digest, "reason": reason, "by": "owner"}
+    if also:
+        payload["also"] = sorted(also)   # the merged tree's digests (``merged_digests``)
+    return core.log_append("events", "waiver", payload)
