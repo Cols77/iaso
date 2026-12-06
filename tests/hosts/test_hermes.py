@@ -218,21 +218,24 @@ def test_plugin_registers_bare_skills_only_when_files_match(project: Path) -> No
 
 
 @needs_hermes
-def test_pinned_hermes_skill_view_resolves_only_qualified_names(project: Path,
-                                                               tmp_path: Path) -> None:
+def test_pinned_hermes_skill_view_resolves_only_qualified_names(project: Path) -> None:
+    import pwd
+
     hermes.install(project, launcher="path")
-    env = os.environ.copy()
-    env["HERMES_HOME"] = str(tmp_path / "hermes-home")
-    env["PYTHONPATH"] = os.pathsep.join([str(Path(__file__).resolve().parents[2] / "src"),
-                                         str(SOURCE_ROOT)])
+    # Hermes's own interpreter and packages (its launcher's --run-module; cProfile runs a file
+    # there), for the account's real home: the suite points HOME and HERMES_HOME elsewhere
+    env = {k: v for k, v in os.environ.items() if k != "HERMES_HOME"}
+    env["HOME"] = pwd.getpwuid(os.getuid()).pw_dir
     probe = Path(__file__).parent / "hermes_probe" / "skill_resolution.py"
-    result = subprocess.run([sys.executable, str(probe), str(hermes.plugin_dir())],
+    result = subprocess.run([str(SOURCE_ROOT / ".hermes" / "bin" / "hermes"), "--run-module",
+                             "cProfile", "-o", os.devnull, str(probe), str(hermes.plugin_dir())],
                             capture_output=True, text=True, env=env)
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["registered"] == ["iaso:iaso-clarify", "iaso:iaso-records"]
+    assert data["registered"] == [f"iaso:{name}" for name in sorted(hermes.SKILLS)]
     assert data["iaso"]["success"] and data["clarify"]["success"]
-    assert not data["flat"]["success"]
+    assert not data["flat"]["success"]          # a plugin skill's bare name does not resolve
+    assert data["profile"]["success"]           # /iaso is the profile skill (DEC-714)
 
 
 @needs_hermes

@@ -89,8 +89,8 @@ def at_pinned() -> bool:
 
 def _known_absent_fields(event: str, entry: dict) -> set[str]:
     """Return the fields absent from this producer's inspected call site."""
-    known = {"parent_session_id", "sender_id", "session_key", "cwd", "workspace",
-             "authenticated_origin", "delivery_receipt"}
+    known = {"session_id", "parent_session_id", "sender_id", "session_key", "cwd", "workspace",
+             "authenticated_origin", "delivery_receipt"}   # subagent_stop has no session_id
     return known - set(entry["kwargs"])
 
 
