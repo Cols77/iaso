@@ -134,26 +134,6 @@ class FallbackDispatcher:
         raise DispatchError("run", "no host is configured")   # unreachable: hosts is not empty
 
 
-class Noticed:
-    """``inner`` with ``line`` said once (in the run's step lines, then never again on this
-    machine) before its first run: the project setting that tried to switch provider."""
-
-    def __init__(self, inner: Any, core: Any, line: str) -> None:
-        self.inner, self.core, self.line = inner, core, line
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self.inner, name)
-
-    def run(self, job: Job, *, system: str, user: str, schema: Mapping[str, Any],
-            on_step: Callable[[str], None]) -> Mapping[str, Any]:
-        from iaso.understand.dispatch import providers
-
-        if not providers.said_before(self.core, "project-dispatch-said", self.line):
-            providers.remember_said(self.core, "project-dispatch-said", self.line)
-            on_step(self.line)
-        return self.inner.run(job, system=system, user=user, schema=schema, on_step=on_step)
-
-
 class Logged:
     """``inner`` with each run noted in the model-run log (SR-467): the provider that served it
     and its model, or, when it raised, that it waited (its provider could not serve) or failed,
@@ -195,7 +175,7 @@ class Logged:
 def configured(core: Any, *, model: str | None = None, session: str | None = None,
                role: str | None = None) -> Dispatcher:
     """The one dispatcher; ``model`` (a level or a model) overrides ``understand.model`` for
-    one kind of job. The provider is the one of the job's ``session`` (SR-462), see
+    one kind of job. The provider is the one iaso's settings name (SR-462), see
     ``providers.provider_of``."""
     script = os.environ.get("IASO_FAKE_DISPATCH")
     if script:
@@ -214,8 +194,7 @@ def configured(core: Any, *, model: str | None = None, session: str | None = Non
     out = hosts[0] if len(hosts) == 1 else FallbackDispatcher(hosts)
     if core is not None:
         out = Logged(out, core.root, config, level)
-    notice = providers.project_notice(core, choices) if core is not None else None
-    return Noticed(out, core, notice) if notice else out
+    return out
 
 
 def _host(core: Any, config: Any, choice: str, level: str, timeout_s: float) -> Dispatcher:

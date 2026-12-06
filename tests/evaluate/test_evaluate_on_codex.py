@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from understand.providers_helpers import write_yaml
 
 from iaso.api import open_core
 from iaso.capture import proof
@@ -92,12 +93,12 @@ def claude_starts(bin_dir: Path) -> int:
 
 @pytest.fixture
 def codex_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A session that runs in Codex: the marker of its shell, a home without settings, and a
-    PATH holding only the fake commands (and what python needs)."""
+    """A Codex setup: the marker, the owner's `understand.dispatch: codex`, fake commands."""
     for name in ("IASO_FAKE_DISPATCH", "CLAUDE_PROJECT_DIR", "CLAUDE_CODE_ENTRYPOINT"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("IASO_HOME", str(tmp_path / "home"))
     monkeypatch.setenv(providers.MARKER, "codex")
+    write_yaml(tmp_path / "home" / "config.yaml", {"understand": {"dispatch": "codex"}})
     bin_dir = tmp_path / "bin"
     monkeypatch.setenv("PATH", str(bin_dir) + ":/usr/bin:/bin")
     return bin_dir

@@ -9,7 +9,7 @@ import pytest
 
 from iaso.api import Core
 from iaso.understand.dispatch import providers
-from understand.providers_helpers import SCHEMA, fake_commands, started
+from understand.providers_helpers import SCHEMA, fake_commands, started, write_yaml
 
 pytestmark = pytest.mark.sr("SR-462")
 
@@ -20,7 +20,8 @@ def codex_session(tmp_path: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("IASO_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("PATH", str(fake_commands(tmp_path / "bin")))
-    providers.record_agent(Core(repo), "sc", "codex")
+    write_yaml(tmp_path / "home" / "config.yaml", {"understand": {"dispatch": "codex"}})
+    providers.record_agent(Core(repo), "sc", "codex")   # only loops.agent_command reads it
     return repo
 
 

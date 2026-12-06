@@ -52,7 +52,8 @@ def model_of_start(argv: list[str]) -> str:
 
 
 def world(tmp: Path, *, agent: str | None = "codex", **fake_options):
-    """A throwaway repository, its fake agents and (``agent``) a session ``sc`` of that agent."""
+    """A throwaway repository, its fake agents and, when ``agent`` is given, your own settings
+    (the throwaway IASO_HOME) naming that provider for every job."""
     for name in list(os.environ):   # no agent may be behind the check unless it says so
         if name.startswith(("CLAUDE_CODE_", "HERMES_")) or name in (
                 "IASO_FAKE_DISPATCH", "CLAUDE_PROJECT_DIR", "IASO_AGENT_SESSION"):
@@ -71,12 +72,16 @@ def world(tmp: Path, *, agent: str | None = "codex", **fake_options):
     (root / "README.md").write_text("check\n", encoding="utf-8")
     subprocess.run(["git", "add", "-A"], cwd=root, check=True)
     subprocess.run(["git", "commit", "-q", "-m", "initial"], cwd=root, check=True)
-    from iaso.api import Core
-    from iaso.understand.dispatch import providers
-    core = Core(root)
     if agent:
-        providers.record_agent(core, "sc", agent)
+        set_owner(tmp, {"dispatch": agent})
     return root, bin_dir
+
+
+def set_owner(tmp: Path, understand: dict) -> None:
+    import yaml
+    home = tmp / "home"
+    home.mkdir(parents=True, exist_ok=True)
+    (home / "config.yaml").write_text(yaml.safe_dump({"understand": understand}), encoding="utf-8")
 
 
 def run_job(root: Path, kind: str, level: str, session: str = "sc") -> None:
@@ -101,17 +106,15 @@ def check_462(tmp: Path) -> None:
     root, bin_dir = world(tmp)
     run_job(root, "judge", "haiku")
     say(len(starts(bin_dir, "codex")) == 1 and not starts(bin_dir, "claude"),
-        "a judge job of a Codex session (claude installed) ran on codex, claude never started")
+        "your settings name codex: a judge job ran on codex, claude (installed) never started")
+    set_owner(tmp, {"dispatch": "claude-code"})
     core = Core(root)
-    providers.record_agent(core, "sc2", "claude-code")
-    mine, other = providers.provider_of(core, "sc"), providers.provider_of(core, "sc2")
-    say(mine == ["codex"] and other == ["claude-code"],
-        f"two sessions on one repository each keep their own agent: {mine} and {other}")
-    os.environ["IASO_AGENT_SESSION"] = "codex"        # a Codex terminal carrying Claude variables
-    os.environ["CLAUDE_PROJECT_DIR"] = str(root)
-    say(providers.provider_of(core, "unknown") == ["codex"],
-        "a Codex session started from a terminal with Claude Code's variables still means codex")
-    os.environ.pop("IASO_AGENT_SESSION")
+    say(providers.provider_of(core, "sc") == ["claude-code"],
+        f"your settings now name claude-code: jobs go to {providers.provider_of(core, 'sc')}")
+    (tmp / "home" / "config.yaml").unlink()
+    os.environ["CLAUDE_PROJECT_DIR"] = str(root)      # a process that is Claude Code's
+    say(providers.provider_of(core, "any-session") == ["claude-code"],
+        "no setting at all, in Claude Code's process with codex installed too: it is claude-code")
     os.environ.pop("CLAUDE_PROJECT_DIR")
 
 
@@ -128,7 +131,7 @@ def check_463(tmp: Path) -> None:
             f"the job waits and names Codex and the cause: {exc}")
     say(not starts(bin_dir, "claude"), "claude was never started to take over")
     say("waiting" in models_table(root), "iaso models lists the job as waiting")
-    os.environ.pop("IASO_AGENT_SESSION", None)
+    (tmp / "home" / "config.yaml").unlink()          # no setting names a provider any more
     try:
         providers.provider_of(Core(root), "nobody")
         say(False, "no agent, no personal default, both installed: nothing may run")
@@ -152,23 +155,20 @@ def check_465(tmp: Path) -> None:
 
     from iaso.api import Core
     from iaso.understand.dispatch import providers
-    root, _ = world(tmp)
-    core = Core(root)
-    home = Path(os.environ["IASO_HOME"])
-    home.mkdir(parents=True, exist_ok=True)
+    root, _ = world(tmp, agent=None)
     (root / ".iaso" / "config.yaml").write_text(
-        yaml.safe_dump({"understand": {"dispatch": "claude-code"}}), encoding="utf-8")
+        yaml.safe_dump({"understand": {"dispatch": "codex"}}), encoding="utf-8")
     core = Core(root)
     say(providers.provider_of(core, "sc") == ["codex"],
-        "a project setting naming claude-code does not switch a Codex session")
-    note = providers.project_notice(core, ["codex"]) or ""
-    say("does not switch provider" in note, f"IASO says so: {note}")
-    (home / "config.yaml").write_text(
-        yaml.safe_dump({"understand": {"roles": {"evaluator": "claude-code"}}}), encoding="utf-8")
+        "only the project's settings name codex: a job runs on codex")
+    set_owner(tmp, {"roles": {"evaluator": "claude-code"}})
     say(providers.provider_of(core, "sc", role="evaluator") == ["claude-code"],
         "your own settings name Claude for the evaluator: the evaluator uses it")
     say(providers.provider_of(core, "sc", role="judge") == ["codex"],
-        "every other job of the Codex session stays on codex")
+        "every other job stays on the project's codex")
+    set_owner(tmp, {"dispatch": "claude-code"})
+    say(providers.provider_of(core, "sc") == ["claude-code"],
+        "your own settings override the project's")
 
 
 def check_467(tmp: Path) -> None:
@@ -203,8 +203,8 @@ def check_466(tmp: Path) -> None:
     spy.write_text(f"#!/bin/sh\necho start >> {bin_dir}/claude.log\nexit 1\n", encoding="utf-8")
     spy.chmod(0o755)
     env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-           "IASO_HOME": str(tmp / "home"), "IASO_AGENT_SESSION": "codex",
-           "PYTHONPATH": str(copy / "src")}
+           "IASO_HOME": str(tmp / "home"), "PYTHONPATH": str(copy / "src")}
+    set_owner(tmp, {"dispatch": "codex"})       # your settings name Codex for every job
     out = subprocess.run([sys.executable, "-m", "iaso", "evaluate", "proof", "INT-143",
                           "--root", str(copy)], capture_output=True, text=True, env=env)
     print((out.stdout + out.stderr)[-2500:])

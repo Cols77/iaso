@@ -9,7 +9,7 @@ import pytest
 
 from iaso.understand import verdict
 from iaso.understand.dispatch import providers
-from understand.providers_helpers import fake_commands, started
+from understand.providers_helpers import fake_commands, started, write_yaml
 from understand.test_judge_cascade import StubJev, configure, fast_track_on, world  # noqa: F401
 from understand.test_judge_job import build_job
 
@@ -27,7 +27,7 @@ def test_ex5_the_decision_model_is_asked_first_and_the_rest_goes_to_codex(
     core = configure(world)
     fast_track_on(core, monkeypatch)
     job, decider = build_job(core, ["INT-001"]), StubJev(score)
-    providers.record_agent(core, job.session, "codex")
+    write_yaml(tmp_path / "home" / "config.yaml", {"understand": {"dispatch": "codex"}})
     seen = providers.session_in_use.set(job.session)   # as the worker does
     try:
         done = verdict.cascade(core, job, system="judge", schema={}, decider=decider)

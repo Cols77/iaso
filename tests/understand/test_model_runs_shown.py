@@ -18,8 +18,7 @@ from iaso.api import Core
 from iaso.config import model_of
 from iaso.contracts import DispatchError, Job
 from iaso.understand import dispatch
-from iaso.understand.dispatch import providers
-from understand.providers_helpers import SCHEMA, fake_commands, started
+from understand.providers_helpers import SCHEMA, fake_commands, started, write_yaml
 
 pytestmark = pytest.mark.sr("SR-467")
 LIMIT = "You've hit your usage limit. Try again later."
@@ -30,7 +29,7 @@ def world(tmp_path: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     for name in ("IASO_FAKE_DISPATCH", "CLAUDE_PROJECT_DIR", "CLAUDE_CODE_ENTRYPOINT"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("IASO_HOME", str(tmp_path / "home"))
-    providers.record_agent(Core(repo), "sc", "codex")
+    write_yaml(tmp_path / "home" / "config.yaml", {"understand": {"dispatch": "codex"}})
     return repo
 
 
