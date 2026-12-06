@@ -51,6 +51,28 @@ class Outcome:
     detail: str = ""
     line: str = ""              # a line to say once (the judge could not be reached)
     rounds: list[str] = field(default_factory=list)
+    question: dict[str, Any] | None = None   # SR-483: the model chooser a waiting case asks
+
+
+def _larger(size: str, model: str, bench: dict[str, Any] | None, *,
+            strict: bool = True) -> list[dict[str, Any]]:
+    """SR-483: the models of a larger size (or this size, not strict) than ``size`` reachable
+    here, smallest size first, the agent in use first within a size; a benchmark run keeps only
+    the providers it allows and, free-only, the free models."""
+    from iaso.config import LEVELS
+    from iaso.understand.dispatch import catalogue
+
+    bench = bench or {}
+    if bench.get("provider"):
+        offered = [{"provider": bench["provider"], **m}
+                   for m in catalogue.CATALOGUE[bench["provider"]]["models"]]
+    else:
+        offered = catalogue.eligible("fixer")["offered"]
+    i = LEVELS.index(size if size in LEVELS else "sonnet") + (1 if strict else 0)
+    keep = [o for o in offered if LEVELS.index(o["size"]) >= i and o["model"] != model
+            and (not bench.get("allowed") or o["provider"] in bench["allowed"])
+            and not (bench.get("free_only") and not o["free"])]
+    return sorted(keep, key=lambda o: LEVELS.index(o["size"]))
 
 
 def _own(root: Path) -> bool:
@@ -575,7 +597,11 @@ def _commit(wt: Path, wt_core: Any, case: dict[str, Any], model: str) -> None:
 
 def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
         runner: Runner | None = None, judge: Any = None, diagnoser: Any = None,
-        reviewer: Any = None, guard: Any = None) -> Outcome:
+        reviewer: Any = None, guard: Any = None, pick: str | None = None,
+        benchmark: dict[str, Any] | None = None) -> Outcome:
+    """SR-483: a failed round never moves to a larger model by itself: the case waits with a
+    model chooser (``Outcome.question``) and runs again with ``pick="<provider>:<model>"``;
+    only a ``benchmark`` run (a dict: allowed providers, free_only, provider) climbs alone."""
     from iaso import stale
     from iaso.api import open_core
     from iaso.judgment import waiting_line
@@ -583,7 +609,8 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
     root = Path(core.root)
     if not _own(root):
         return handle(core, case, rounds=rounds, fixer=fixer, runner=runner, judge=judge,
-                      diagnoser=diagnoser, reviewer=reviewer, guard=guard)
+                      diagnoser=diagnoser, reviewer=reviewer, guard=guard, pick=pick,
+                      benchmark=benchmark)
     branch = f"debug/{_slug(case['id'])}"
     if landed(root, branch):        # an earlier fix is in HEAD: nothing to run, nothing to merge
         debug.resolve(root, [case["id"]])
@@ -635,9 +662,42 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
         try:
             for n in range(1, rounds + 1):
                 debug._update(root, [case["id"]], stage="fix", round=n, pid=os.getpid())
-                # SR-389: a failed round is retried one level up, never past the largest
-                level = first if n == 1 else LEVELS[min(base + n - 1, len(LEVELS) - 1)]
-                model = model_of(cfg, level)
+                if n == 1:
+                    level, model = first, model_of(cfg, first)
+                    if pick:    # the owner's pick (SR-483); shortcut: its provider is not routed
+                        model = pick.split(":", 1)[-1]
+                        level = next((o["size"] for o in _larger("haiku", "", None, strict=False)
+                                      if o["model"] == model), first)
+                    elif benchmark and benchmark.get("provider"):
+                        up = _larger(LEVELS[base], "", benchmark, strict=False)
+                        if up:
+                            level, model = up[0]["size"], up[0]["model"]
+                else:
+                    up = _larger(level, model, benchmark)
+                    if benchmark is not None:   # SR-389: up by itself, never past the largest
+                        if not up:
+                            free = "free " if benchmark.get("free_only") else ""
+                            state, why = "fail", f"no larger {free}model is reachable"
+                            break
+                        level = up[0]["size"]
+                        model = (up[0]["model"] if benchmark.get("provider")
+                                 else model_of(cfg, level))
+                    else:
+                        last = level == LEVELS[-1]
+                        nxt = None if last else LEVELS[LEVELS.index(level) + 1]
+                        if not up:
+                            state, why = "fail", "no larger model is reachable"
+                            break
+                        word = (f"no larger model is set: the {nxt} size names {model} too"
+                                if nxt and model_of(cfg, nxt) == model else
+                                f"the round on {model} failed")
+                        end = "owner"
+                        return Outcome("waiting", branch, f"{word}; choose the model of the next "
+                                       "round", rounds=tried, question={
+                            "question": f"{word}. Which larger model should the next round use?",
+                            "options": [{"label": f"{o['provider']}:{o['model']}",
+                                         "description": o.get("reason") or f"a {o['size']} model"}
+                                        for o in up]})
                 try:
                     before = _staged(wt)
                     said = stage(diagnoser, "diagnosis", n, level, model, evidence=evidence)

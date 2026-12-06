@@ -151,7 +151,9 @@ def run_loop(root: Path, task: Any, *, model: str, rounds: int, run: Any = None,
     from iaso.evaluate import issues
     from iaso.evaluate import run as runmod
 
-    run, fix = run or runmod.run_task, fix or selfdebug.fix
+    run = run or runmod.run_task
+    # SR-483: an evaluation run climbs a size by itself, never asking the owner
+    fix = fix or (lambda core, case: selfdebug.fix(core, case, benchmark={}))
     name, filed = start(root, task, model, rounds - 1), 0
     stop = lambda why, code, **kw: (note(root, name, stopped=why, **kw), code)[1]  # noqa: E731
     issues.open_cases(root, issues.accumulated(root))   # earlier runs' issues are fixed too
