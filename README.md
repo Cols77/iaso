@@ -20,8 +20,16 @@ In Claude Code, add this repository as a plugin marketplace and install IASO fro
 /plugin install iaso@iaso
 ```
 
-Then type `/iaso init` in a project to adopt it. IASO runs from a private copy it sets up on
-first use (it needs uv, or Python 3.12 or later).
+Then, in a project:
+
+1. Type `/iaso:iaso init` to adopt it. That is the command's full name in Claude Code; where
+   the short `/iaso` answers "Unknown command", type `/iaso:iaso` in its place below.
+2. Restart the session once, so IASO's background checks start. IASO runs from a private
+   copy it sets up on first use (it needs uv, or Python 3.12 or later).
+3. Choose about the judge. The judge (JEV) is an outside model that reads what IASO writes
+   down from your requests and confirms it or asks you. It needs an API key (OpenRouter or
+   TypeSafe) and is off until you say "set up the judge"; until then your requests are not
+   checked and what IASO writes down waits for it.
 
 ## Use
 

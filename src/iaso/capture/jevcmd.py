@@ -19,6 +19,11 @@ if TYPE_CHECKING:
     from iaso.api import Core
 
 PROBE_TIMEOUT_S = 2.0
+# jev status opens in plain words: what the judge is and whether it is on (report-d6c86341)
+STATUS_WHAT = ("the judge (JEV): the outside model that reads what iaso writes down from your "
+               "requests and confirms it or asks you")
+STATUS_ON = "state: on"
+STATUS_UNSET = "state: off, not set up; say \"set up the judge\" to turn it on"
 
 
 class ConfigRefused(ValueError):
@@ -109,7 +114,10 @@ def jev_status(core: Core, *, probe: bool = False) -> dict[str, Any]:
 
 def status_lines(data: Mapping[str, Any]) -> list[str]:
     source = f", from {data['credential_source']}" if data.get("credential_source") else ""
-    lines = [f"configured: {'yes' if data['configured'] else 'no'} (judgment.backend: "
+    lines = [STATUS_WHAT,
+             STATUS_ON if data["configured"]
+             and data["credential"] == "present" else STATUS_UNSET,
+             f"configured: {'yes' if data['configured'] else 'no'} (judgment.backend: "
              f"{data['backend']})",
              f"provider: {data.get('provider')}",
              f"endpoint: {data.get('endpoint')}",
@@ -214,6 +222,18 @@ def jev_setup(core: Core, *, env_var: str | None = None, base_url: str | None = 
                                             "env_file": env_path is not None})
     lines.append("iaso: then check it with /iaso jev status")
     return lines
+
+
+def judge_unset(core: Any) -> bool:
+    """No judge was set up, or the chosen JEV has no key."""
+    backend = str(core.config.judgment.backend or "").strip().lower()
+    if backend in ("disabled", "fake"):
+        return False
+    if backend != "jev":
+        return True
+    from iaso.judgment.jev import credential_env, key_source
+
+    return key_source(core.root, name=credential_env(core.config)) is None
 
 
 def _mirror(core: Core, settings: Mapping[str, Any]) -> None:

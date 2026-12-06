@@ -46,6 +46,40 @@ def user_launcher() -> str:
     return _slashes(iaso_home() / "bin" / "iaso")
 
 
+_CLI: dict[tuple[str | None, str, str], str] = {}
+
+
+def cli() -> str:
+    """What a person types to run iaso, for a command a message names (report-bfc940e8): under
+    the plugin the launcher is ``IASO_HOME/bin/iaso`` and is not on PATH, so a bare ``iaso ...``
+    hint fails at a terminal; the full path is given then. ``iaso`` when it is on PATH, outside
+    the plugin, or when no launcher is installed. Looked up once per process and environment."""
+    key = (plugin_root(), str(iaso_home()), os.environ.get("PATH", ""))
+    if key not in _CLI:
+        import shutil
+
+        name = "iaso"
+        if plugin_root() and not shutil.which("iaso"):
+            launcher = iaso_home() / "bin" / "iaso"
+            if launcher.is_file():
+                name = user_launcher()
+                name = f'"{name}"' if " " in name else name
+        _CLI[key] = name
+    return _CLI[key]
+
+
+def runnable(text: str) -> str:
+    """``text`` with each ``iaso <command> ...`` hint spelled as ``cli()`` gives it; unchanged
+    when ``iaso`` itself runs from a terminal."""
+    name = cli()
+    if name == "iaso" or "iaso " not in text:
+        return text
+    import re
+
+    return re.sub(r"(?<![\w/.\"-])iaso (?=(?:merge-check|tests|jev|fidelity|show|spec|context)"
+                  r"(?:[ )]|$))", lambda _m: name + " ", text)
+
+
 def prefix(interpreter: str) -> str:
     """What a git hook or the merge driver runs to call iaso: the user-level launcher under
     the plugin, else ``"<interpreter>" -m iaso``."""

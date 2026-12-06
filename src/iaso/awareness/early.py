@@ -473,6 +473,58 @@ def check_live_rows(core: Any, ids: Sequence[str], *, exclude: Sequence[str] = (
         return [(f"iaso: live requirements not checked ({exc})", False)]
 
 
+def intent_conflicts(core: Any, intent_id: str, *, backend: Any = None,
+                     limit: int = LIVE_LIMIT) -> tuple[list[dict[str, str]], list[str]]:
+    """report-0ac085dc: the live intents and requirements, confirmed or not, that ``intent_id``
+    or a requirement deriving from it contradicts and that nothing settles yet, as
+    ``{new, old, why}``, with the lines saying what could not be judged. Settled: the old
+    record is superseded, or a decision of this intent decides it (the owner was asked). The
+    clarify gate refuses while one is left, so a contradicting intent never passes on the
+    agent's own findings alone."""
+    from iaso import query
+
+    index = core.index()
+    if intent_id not in index:
+        return [], []
+
+    def to(record: Any, kind: str) -> set[str]:
+        return {link.target.record for link in record.links
+                if link.kind == kind and link.target.record}
+
+    own = {intent_id} | {r.id for r in index.values() if intent_id in to(r, "derives_from")}
+    news = [index[i] for i in sorted(own) if index[i].kind in ("intent", "requirement")]
+    settled = query.superseded_ids(index)
+    for record in index.values():
+        if record.kind == "decision" and record.id in own:
+            settled |= to(record, "decides")
+    skip = query.retired_ids(index) | own
+    olds = [r for r in index.values()
+            if r.kind in ("intent", "requirement") and r.id not in skip]
+    judge = None
+    found: list[dict[str, str]] = []
+    notes: list[str] = []
+    for new in news:
+        wanted = query.terms(query.record_text(new))
+        # an intent is the owner's whole request: any shared word makes a record a candidate
+        floor = 0.0 if new.kind == "intent" else LIVE_OVERLAP
+        scored = sorted(((query.overlap(wanted, query.terms(query.record_text(r))), r.id)
+                         for r in olds), reverse=True)
+        unjudged: dict[str, list[str]] = {}
+        for score, old_id in scored[:limit]:
+            if score <= floor or old_id in settled:
+                continue
+            judge = judge if judge is not None else _backend(core, backend)
+            verdict, why, _sure = _judge(judge, query.record_text(index[old_id]), new)
+            if verdict == "contradicts":
+                found.append({"new": new.id, "old": old_id, "why": why})
+            elif why.startswith(("judging unavailable", "no judgment")):
+                unjudged.setdefault(why, []).append(old_id)
+        # the judge could not run: say so in one line, never claim a check it did not make
+        notes += [f"iaso: {why}: {new.id} not checked against {', '.join(sorted(ids))}"
+                  for why, ids in unjudged.items()]
+    return found, notes
+
+
 def check_text(core: Any, request: str, *, backend: Any = None) -> EarlyCheck:
     """The read-back check of ``iaso clarify``: the records the request names or strongly
     matches, against other branches' claims, before anything is written."""

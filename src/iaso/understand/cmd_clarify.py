@@ -279,7 +279,16 @@ def _couldnt(core: Any, session: str, digest: str, why: str) -> Outcome:
     if why == clarify.COULDNT_TIMEOUT:   # the check still runs: its result may yet hold
         return Outcome("couldnt_check", digest, [SHOW_STILL_CHECKING])
     clarify.write_couldnt_check(core, session, digest)   # SR-225 EX-9: a failure holds nothing
-    return Outcome("couldnt_check", digest, [SHOW_COULDNT.format(why=why)])
+    lines = [SHOW_COULDNT.format(why=why)]
+    from iaso.capture.jevcmd import judge_unset
+
+    try:
+        unset = judge_unset(core)
+    except Exception:  # noqa: BLE001 - an unreadable setting never hides the failure itself
+        unset = False
+    if unset:   # report-d6c86341: the owner is told the judge is off and how to change that
+        lines.append(owner_text.COULDNT_NO_JUDGE)
+    return Outcome("couldnt_check", digest, lines)
 
 
 def wait(core: Any, session: str | None = None, *, timeout: float | None = None,
