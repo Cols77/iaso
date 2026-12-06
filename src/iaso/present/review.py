@@ -25,6 +25,21 @@ def _in_scope(record_id: str, scope: set[str] | None) -> bool:
     return scope is None or record_id in scope
 
 
+def _answered(core: Any, record: Any) -> str:
+    """report-994b4d2d: "you answered X; a judge has yet to read it" for a decision the owner
+    answered through the question tool, matched to the decision's own question
+    (``premise.decided_by``, not the session's other answers); "" when not answered."""
+    try:
+        from iaso.understand import premise
+
+        answers = premise.decided_by(core, record)
+    except Exception:  # noqa: BLE001 - an unreadable log: the record's own state stands
+        return ""
+    payload = answers[-1].payload if answers else {}
+    said = " ".join(str(payload.get("answer") or payload.get("text") or "").split())
+    return f"you answered {said}; a judge has yet to read it" if said else ""
+
+
 def _awaiting(core: Any, scope: set[str] | None) -> list[str]:
     lines = ["1. awaits you:"]
     index = core.index()
@@ -50,8 +65,9 @@ def _awaiting(core: Any, scope: set[str] | None) -> list[str]:
         if record.kind == "decision" and record.fields.get("matters") is True \
                 and statuses[record_id].confirmation != "confirmed" \
                 and _in_scope(record_id, scope):
-            lines.append(f"  question \"{record.title}\": assumed "
-                         f"{record.fields.get('chosen') or '?'}")
+            lines.append(f"  question \"{record.title}\": "
+                         + (_answered(core, record)
+                            or f"assumed {record.fields.get('chosen') or '?'}"))
     if len(lines) == 1:
         lines.append("  nothing")
     return lines
@@ -142,6 +158,8 @@ def _drift(core: Any, scope: set[str] | None, base: str) -> list[str]:
     for record_id in data["failing"]:
         if _in_scope(record_id, scope):
             lines.append(f"  {record_id} has a failing acceptance test")
+    # report-64e2cb0f: a file nobody could read is in no count above, whatever the scope
+    lines += [f"  unreadable record file: {problem}" for problem in data["unreadable"]]
     changed = _changed(core, base)
     try:
         from iaso.capture import api
@@ -157,7 +175,11 @@ def _drift(core: Any, scope: set[str] | None, base: str) -> list[str]:
             lines.append("  ownership: " + str(line).removeprefix("iaso: "))
     except Exception:  # noqa: BLE001 - CAPTURE absent: no hints
         pass
-    if len(lines) == 1:
+    if not data["records"] and not data["unreadable"]:
+        from iaso.commands import NO_RECORDS
+
+        lines.append(f"  {NO_RECORDS}")     # never "none": nothing was there to check
+    elif len(lines) == 1:
         lines.append("  none")
     return lines
 
@@ -217,5 +239,8 @@ def review(core: Any, ids: Sequence[str] | None = None) -> dict[str, Any]:
                 _alignment(core, ids), _merge(core, base)]
     header = "iaso review" + (f" of {', '.join(ids)}" if ids else "") + \
         " (it approves nothing)"
-    lines = [header] + [line for section in sections for line in section]
-    return {"lines": lines, "scope": sorted(scope) if scope else None}
+    from iaso.explain import checkout_line
+
+    checkout = checkout_line(core)   # report-64e2cb0f: the same closing line as iaso explain
+    lines = [header] + [line for section in sections for line in section] + [checkout]
+    return {"lines": lines, "scope": sorted(scope) if scope else None, "checkout": checkout}

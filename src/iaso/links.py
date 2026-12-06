@@ -648,6 +648,20 @@ def _time_limit(model: Any, seconds: float | None) -> None:
         limit(max(float(seconds), 0.0))
 
 
+class Said(str):
+    """What a test run said, and for self-fix the facts its text cannot carry safely."""
+
+    failed: tuple[str, ...]     # the ids of the tests that failed, each as it can be run again
+    late: bool                  # stopped at a time limit
+    other: bool                 # more than those went wrong: aborted, discarded, not collected
+
+    def __new__(cls, text: str, *, failed: tuple[str, ...] = (), late: bool = False,
+                other: bool = False) -> Said:
+        said = super().__new__(cls, text)
+        said.failed, said.late, said.other = tuple(failed), late, other
+        return said
+
+
 def default_runner(core: Core,
                    budget_s: float | None = None) -> Callable[[list[str]], tuple[bool, str]]:
     """Run the covering tests of the changed paths through the verification lane, within
@@ -669,21 +683,26 @@ def default_runner(core: Core,
                                      else bool(deferred)):
             # the hook's time ran out before the tests did: the check waits, nothing failed
             return False, OUT_OF_TIME
+        if report.run_id is None and getattr(report, "reused", None):
+            return True, "passed earlier on this code"   # SR-255 EX-6: nothing to run again
         if report.run_id is None:
             # SR-166: an untested end is judged on meaning alone; the judge below still gates
             return True, "no test covers " + ", ".join(paths) + ": judged on meaning only"
         if report.ok and report.flaky:   # SR-254 EX-22: a link rests on a clean first-attempt pass
-            return False, "needed a retry to pass: " + ", ".join(report.flaky)
+            return False, Said("needed a retry to pass: " + ", ".join(report.flaky),
+                               failed=report.flaky)
         if report.ok:
             return True, "passed"
-        if report.failed:
-            return False, "failed: " + ", ".join(report.failed)
         why = (["stopped at the time limit"] if report.timed_out else []) \
             + ([f"aborted: {report.aborted}"] if report.aborted else []) \
             + ([f"discarded: {report.discarded}"] if report.discarded else []) \
             + (["collection errors: " + ", ".join(report.collection_errors)]
                if report.collection_errors else [])
-        return False, "; ".join(why) or "the run did not finish"
+        other = len(why) > bool(report.timed_out) or not (why or report.failed)
+        if report.failed:
+            why.insert(0, "failed: " + ", ".join(report.failed))
+        return False, Said("; ".join(why) or "the run did not finish", failed=report.failed or (),
+                           late=bool(report.timed_out), other=other)
 
     return run
 

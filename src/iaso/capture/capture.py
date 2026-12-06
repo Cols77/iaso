@@ -108,6 +108,7 @@ class _Plan:
         index = core.index()
         self.intent_ref: str | None = None
         self.intent: dict[str, Any] | None = None
+        self.intent_supersedes: list[str] = []
         raw_intent = doc.get("intent")
         if isinstance(raw_intent, str):
             if index.get(raw_intent) is None or index[raw_intent].kind != "intent":
@@ -121,6 +122,12 @@ class _Plan:
                 mode=str(raw_intent.get("mode") or "incremental"),
                 title=str(raw_intent.get("title") or ""),
                 question=raw_intent.get("question"))
+            # report-0ac085dc: a new intent replaces an earlier one by naming it
+            self.intent_supersedes = [str(o) for o in _as_list(raw_intent.get("supersedes"),
+                                                              "intent.supersedes")]
+            for gone in self.intent_supersedes:
+                if gone not in index or index[gone].kind != "intent":
+                    raise CaptureError(f"intent: supersedes {gone} is not an existing intent")
         elif raw_intent is not None:
             raise CaptureError("intent must be a mapping or an INT ID")
         self.requirements: list[dict[str, Any]] = []
@@ -364,6 +371,7 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
         lines = ["dry run: nothing written"]
         if plan.intent is not None:
             lines.append("INT (new) would be proposed")
+            lines += [f"{gone} would be superseded" for gone in plan.intent_supersedes]
         lines += [f"SR (new) would be proposed: {r['fields']['title']}"
                   for r in plan.requirements]
         lines += [f"DEC (new) would be proposed: {d['fields']['title']}" for d in plan.decisions]
@@ -388,6 +396,8 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
             fields["prompt"] = prompt_digest.removeprefix("sha256:")[:16]
         intent_id = new_record(core, "intent", fields).id
         written.append(intent_id)
+        for gone in plan.intent_supersedes:
+            links.append(core.add_link(intent_id, "supersedes", Target(record=gone)).id)
     sr_ids: list[str] = []
     superseded_lines: list[str] = []
     for item in plan.requirements:
@@ -456,7 +466,7 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
     lines += check_live(core, [i for i in written + updated if i in core.index()
                                and core.index()[i].kind == "requirement"],
                         exclude=[o for item in plan.requirements for o in item["supersedes"]],
-                        backend=backend)
+                        backend=backend, note=True)
     if plan.intent_ref is not None and written:
         from iaso.capture.spec import set_of
 

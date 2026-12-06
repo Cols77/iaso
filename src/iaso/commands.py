@@ -107,6 +107,21 @@ def init_repo(root: Path) -> list[str]:
     return changed
 
 
+SCAFFOLD_FILES = (".iaso/.gitignore", ".iaso/.gitattributes", ".iaso/config.yaml",
+                  ".iaso/claims.yaml")
+
+
+def _scaffold_edited(root: Path) -> set[str] | None:
+    """The tracked scaffold files holding an uncommitted change of someone's own, which init
+    leaves uncommitted; None when git cannot tell."""
+    from iaso import log
+
+    try:
+        return {p for p, untracked in log._status(root, SCAFFOLD_FILES).items() if not untracked}
+    except Exception:  # noqa: BLE001 - init itself goes on
+        return None
+
+
 # --------------------------------------------------------------------------- commands
 
 
@@ -120,7 +135,17 @@ def cmd_init(command: str, argv: list[str]) -> int:
     parser = _parser(command, "Adopt this repository: create .iaso/ (idempotent).")
     args = parser.parse_args(argv)
     root = resolve_root(args.root)
+    is_git = (root / ".git").exists()
+    edited = _scaffold_edited(root) if is_git else None
     changed = init_repo(root)
+    if edited is not None:
+        # the ignore file and the rest of the scaffold ride this command's records commit, so
+        # branches and worktrees ignore the local state too
+        from iaso import log
+
+        for rel in SCAFFOLD_FILES:
+            if rel not in edited and (root / rel).is_file():
+                log.note_write(root, root / rel, new=True)
     # sp6 7.1, 10 (R15, R17): adopting a repository also sets up the record merge driver
     # and the quick merge check (no test run) in git, when it is a git repository
     from iaso import launcher
@@ -128,7 +153,7 @@ def cmd_init(command: str, argv: list[str]) -> int:
 
     git_lines: list[str] = []
     plugin = launcher.plugin_root() is not None
-    if (root / ".git").exists():
+    if is_git:
         if plugin:
             # SP7 4.5 (SR-083): under the plugin init also writes the commit check, each hook
             # calling the user-level launcher; nothing under .claude/ is written
@@ -141,23 +166,30 @@ def cmd_init(command: str, argv: list[str]) -> int:
         from iaso.present import owner_text
 
         kept = [line for line in git_lines if "was kept" in line or "not installed" in line]
-        summary = [owner_text.INIT_DONE] + kept
+        summary = [owner_text.INIT_DONE if is_git else owner_text.INIT_NO_GIT] + kept
         if changed or git_lines:
             summary.append(owner_text.INIT_RESTART)
         from iaso.config import load_config
 
         try:
-            backend = str(load_config(root).judgment.backend).strip().lower()
+            config = load_config(root)
+            backend = str(config.judgment.backend).strip().lower()
+            guarded = bool(config.merge.guard_main)
         except Exception:  # an unreadable config is reported by the commands that need it
-            backend = ""
+            backend, guarded = "", False
+        if guarded:     # report-bc8932e2: the guard and the worktree flow are explained up front
+            summary.append(owner_text.INIT_GUARD)
         if backend != "judge":
             summary.append(owner_text.INIT_JUDGE_UNSET)
         emit(summary, False)
         return 0
     if args.as_json:
         emit({"root": str(root), "changed": changed, "git": git_lines}, True)
-    elif changed or git_lines:
-        emit([f"iaso: created {c}" for c in changed] + git_lines, False)
+    elif changed or git_lines or not is_git:
+        from iaso.present import owner_text
+
+        emit([f"iaso: created {c}" for c in changed] + git_lines
+             + ([] if is_git else [owner_text.INIT_NO_GIT]), False)
     else:
         print("iaso: already initialized")
     return 0
@@ -425,10 +457,15 @@ def _failing_text(record_id: str, item: dict) -> str:
     return failing_line(record_id, item)
 
 
+NO_RECORDS = ("no records in this checkout: nothing was checked, so nothing here says the work "
+              "is aligned")
+
+
 def status_data(core) -> dict:
     from iaso.contracts import KIND_PREFIX
     from iaso.present.cards import awaiting_lines, judge_lines
     from iaso.query import retired_ids
+    from iaso.store import unreadable
 
     index = core.index()
     retired = retired_ids(index)   # SR-233: a retired record counts nowhere
@@ -455,6 +492,7 @@ def status_data(core) -> dict:
                          "covered": sum(s.covered for s in requirements),
                          "failing": len(failing)},
         "failing": failing,
+        "unreadable": unreadable(core),
         "confirmation": confirmation,
         "links": links,
         "stale": [s.link.id for st in statuses.values() for s in st.links if s.state == "stale"],
@@ -504,7 +542,10 @@ def cmd_status(command: str, argv: list[str]) -> int:
         try:
             from iaso.awareness.lines import status_data as elsewhere
 
-            data["elsewhere"] = elsewhere(_core(args))["overlaps"]
+            rows = elsewhere(_core(args))
+            data.update(elsewhere=rows["overlaps"], elsewhere_unlinked=rows["unlinked"],
+                        elsewhere_unread=rows["unread"],
+                        elsewhere_inflight=rows.get("inflight", []))
         except Exception:  # noqa: BLE001 - awareness is advisory
             pass
         emit(data, True)
@@ -526,6 +567,11 @@ def cmd_status(command: str, argv: list[str]) -> int:
         f"{links['dangling']}, unpinned {links['unpinned']}",
         *data["awaits_you"],
     ]
+    # report-64e2cb0f: counts of nothing, or counts that leave a file out, are said as that
+    lines += [f"unreadable record file, counted nowhere above: {problem}"
+              for problem in data["unreadable"]]
+    if not any(data["records"].values()) and not data["unreadable"]:
+        lines.append(NO_RECORDS)
     if data["judge_approved"]:
         lines += ["judge-approved:", *data["judge_approved"]]
     for record_id, ends in data["changed_tests"].items():
@@ -631,8 +677,15 @@ def drift_data(core) -> dict:
                 fidelity.append({"requirement": record_id, "state": state})
     fidelity_signals = fidelity if isinstance(fidelity, list) else []
     failing = acceptance_failures(core)
-    clean = not (stale or dangling or unconfirmed or uncovered or fidelity_signals or failing)
+    from iaso.store import unreadable as unreadable_files
+
+    # report-64e2cb0f: a record file the index cannot read is drift (what it says is checked
+    # nowhere); ``records`` lets a reader tell "no drift" from "no record to check"
+    unreadable = unreadable_files(core)
+    clean = not (stale or dangling or unconfirmed or uncovered or fidelity_signals or failing
+                 or unreadable)
     return {"clean": clean, "stale": stale, "dangling": dangling, "failing": failing,
+            "unreadable": unreadable, "records": len(index),
             "unconfirmed_edits": unconfirmed, "changed_tests": changed_tests,
             "uncovered_examples": uncovered,
             "fidelity": fidelity, "never_judged": never_judged, "hints": drift_hint_lines(core)}
@@ -682,8 +735,9 @@ def cmd_drift(command: str, argv: list[str]) -> int:
         for item in data["fidelity"]:
             lines.append(f"{item['requirement']} fidelity {item['state']} "
                          f"(iaso fidelity {item['requirement']})")
+    lines += [f"unreadable record file: {problem}" for problem in data["unreadable"]]
     if not lines:
-        lines.append("drift: none")
+        lines.append("drift: none" if data["records"] else f"drift: {NO_RECORDS}")
     lines.extend(data.get("hints") or [])
     if data["never_judged"]:
         lines.append(f"advisory: fidelity never judged for {len(data['never_judged'])} "

@@ -2,7 +2,9 @@
 
 ``<git common dir>/iaso-landing.json`` is a list of {branch, session, state, waits, at}; state
 is waiting, landing or owner (waits on the owner, ``waits`` says for what). iaso never merges
-into main itself: ``next`` only says which branch is to land, one at a time.
+into main itself: ``next`` only says which branch is to land, one at a time. A landing is
+over when git says so (``_finished``, report-994b4d2d): once its merge is committed, by hand
+too, the board no longer shows it and ``next`` drops it, with no ``done``.
 shortcut: a read-modify-write of the file by two sessions at the same instant can lose one
 change; take a lock around it if that bites.
 """
@@ -11,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -39,8 +42,35 @@ def _save(cwd: Path, queue: list[dict]) -> None:
     os.replace(tmp, path)
 
 
+def _default(cwd: Path) -> str:
+    try:
+        from iaso.api import open_core
+        from iaso.awareness.publish import default_branch
+
+        return default_branch(open_core(cwd))
+    except Exception:  # noqa: BLE001 - outside an adopted checkout: git's usual name
+        return "main"
+
+
+def _finished(cwd: Path, entry: dict) -> bool:
+    """Whether the landing ``entry`` names is over, read from git and not from the queue
+    file: no merge is under way in the main checkout (no ``MERGE_HEAD``) and the default
+    branch holds the branch's tip. One git call, only for a branch marked landing."""
+    if entry.get("state") != "landing":
+        return False
+    try:
+        if (common_dir(cwd) / "MERGE_HEAD").exists():
+            return False
+        return subprocess.run(
+            ["git", "merge-base", "--is-ancestor", f"refs/heads/{entry['branch']}",
+             f"refs/heads/{_default(cwd)}"], cwd=cwd, capture_output=True,
+            timeout=5).returncode == 0
+    except (OSError, KeyError, subprocess.SubprocessError):
+        return False
+
+
 def board_lines(cwd: Path) -> list[str]:
-    queue = load(cwd)
+    queue = [q for q in load(cwd) if not _finished(cwd, q)]
     if not queue:
         return []
     out = ["landing queue:"]
@@ -69,6 +99,7 @@ def run(command: str, argv: list[str]) -> int:
             del rest[i:i + 2]
     queue = load(cwd)
     if verb == "next" and not rest:
+        queue = [q for q in queue if not _finished(cwd, q)]   # merged by hand: done
         landing = next((q for q in queue if q["state"] == "landing"), None)
         if landing:
             print(f"iaso: {landing['branch']} is landing; one branch lands at a time",

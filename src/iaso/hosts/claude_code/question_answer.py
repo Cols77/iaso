@@ -267,9 +267,12 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     _step(ctx, skipped, "conflicts",
           lambda: _apply_conflicts(core, ctx.session_id, live, key_of, lines,
                                    (ctx.data.get("tool_input") or {}).get("questions") or []))
+    explained: list[dict] = []    # proof answers _tag_proofs already said were not counted
     elsewhere = _step(ctx, skipped, "proofs",
-                      lambda: _tag_proofs(core, ctx.session_id, live, key_of), [])
+                      lambda: _tag_proofs(core, ctx.session_id, live, key_of, lines,
+                                          explained), [])
     _step(ctx, skipped, "waivers", lambda: _tag_waivers(core, ctx.session_id, live, key_of))
+    _say_uncounted([e for e in live if not any(e is x for x in explained)], lines)
     logged = core.log_append_many("events", [("question-answer", e) for e in entries])
     from iaso.awareness import edit_conflict
 
@@ -538,11 +541,39 @@ def _tag_waivers(core, session: str, entries: list[dict], key_of) -> None:
                 asked.remove(found)
             if entry["answer"] == WAIVE and WAIVE in [o["label"] for o in entry["options"]]:
                 entry["waiver"] = found.get("diff_digest")
+                also = [d for d in found.get("also") or () if isinstance(d, str)]
                 where.log_append("events", "waiver", {
                     "diff_digest": found.get("diff_digest"), "by": "owner",
+                    **({"also": also} if also else {}),
                     "via": "question-tool", "reason": "the owner waived it through the "
                     "question tool"})
         files.write_json_atomic(path, asked)
+
+
+YES_NOT_COUNTED = ("iaso: the owner's \"{yes}\" to \"{question}\" is not counted as a proof "
+                   "answer: that is not a proof question iaso filed for evidence that stands "
+                   "now. Tell the owner it was not counted, then ask iaso's own question: run "
+                   "iaso proof SR-### --ask for the requirement and put its JSON to the "
+                   "question tool, wording unchanged")
+WAIVE_NOT_COUNTED = ("iaso: the owner's \"{waive}\" to \"{question}\" is not counted as a "
+                     "waiver: that is not the run-or-waive question iaso filed. Tell the owner "
+                     "it was not counted, then ask iaso's own question: run iaso tests "
+                     "ask-waiver and put its JSON to the question tool, wording unchanged")
+
+
+def _say_uncounted(entries: list[dict], lines: list[str]) -> None:
+    """report-ab5528c0: a yes to a proof or a waiver pick that was bound to nothing iaso filed
+    is said in the hook's output, so the agent does not take it as counted."""
+    from iaso.capture import proof
+    from iaso.verify.policy import WAIVE
+
+    for entry in entries:
+        labels = [o.get("label") for o in entry.get("options") or () if isinstance(o, dict)]
+        short = " ".join(str(entry["question"]).split())[:120]
+        if entry["answer"] == proof.YES and proof.YES in labels and "proof" not in entry:
+            lines.append(YES_NOT_COUNTED.format(yes=proof.YES, question=short))
+        if entry["answer"] == WAIVE and WAIVE in labels and "waiver" not in entry:
+            lines.append(WAIVE_NOT_COUNTED.format(waive=WAIVE, question=short))
 
 
 NOT_APPLIED = ("iaso: your answer on {ic} was not applied ({why}): the conflict stays open; "
@@ -649,7 +680,15 @@ def _apply_conflicts(core, session: str, entries: list[dict], key_of,
             lines.append(f"iaso: a conflict question could not be closed in {root}: {exc}")
 
 
-def _tag_proofs(core, session: str, entries: list[dict], key_of) -> list[tuple[Any, dict]]:
+PROOF_NOT_COUNTED = ("iaso: the answer to the proof question of {record} confirmed nothing: the "
+                     "question was not the one iaso words for its current evidence, or \"{yes}\" "
+                     "was not among its options. It is still pending: ask it once more exactly "
+                     "as `iaso proof {record} --ask` prints it; do not file it again.")
+
+
+def _tag_proofs(core, session: str, entries: list[dict], key_of,
+                lines: list[str] | None = None,
+                explained: list[dict] | None = None) -> list[tuple[Any, dict]]:
     """DEC-257: each entry answering a pending proof question gets ``proof`` (when
     ``proof.confirmation`` rebuilds that very question from the record, in the checkout that
     filed it) and that question leaves its ``proof_questions.json``. Returns ``(core, entry)``
@@ -676,7 +715,9 @@ def _tag_proofs(core, session: str, entries: list[dict], key_of) -> list[tuple[A
                 if q.get("key") != key_of(shown):
                     # the agent kept iaso's wording and added context after it: the same
                     # question, asked as the record's current evidence words it
-                    wording = proof.question_of(where.index().get(str(q.get("record"))))
+                    # (report-ab5528c0: a record this checkout does not hold words nothing)
+                    wording = proof.question_of(where.index().get(str(q.get("record"))),
+                                                where.root)
                     if not wording or not shown.startswith(wording):
                         continue
                     shown = wording
@@ -684,9 +725,18 @@ def _tag_proofs(core, session: str, entries: list[dict], key_of) -> list[tuple[A
         for entry, found, shown in hits:
             if "proof" in entry or found not in asked:
                 continue
-            asked.remove(found)
             tag = proof.confirmation(where, found.get("record"), shown,
                                      [o["label"] for o in entry["options"]])
+            if tag is None and str(found.get("record")) in where.index():
+                # report-0ac085dc: an answer that confirms nothing leaves the question pending
+                # and says why, so it is asked once more as iaso words it, not filed again
+                if lines is not None:
+                    lines.append(PROOF_NOT_COUNTED.format(record=found.get("record"),
+                                                          yes=proof.YES))
+                if explained is not None:
+                    explained.append(entry)
+                continue
+            asked.remove(found)
             if tag is not None:
                 entry["proof"] = tag
                 if where is not core:

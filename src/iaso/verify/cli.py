@@ -125,8 +125,11 @@ def report_lines(report: Any, core: Any = None) -> list[str]:
     from iaso.verify.policy import regression_instruction
 
     sel = report.selection
+    reused = getattr(report, "reused", [])
     if report.run_id is None:
         lines = (_selection_lines(sel) if sel is not None and sel.doc_only
+                 else [f"iaso: {_plural(len(reused), 'covering test')} already passed on this "
+                       "code: reused, none run"] if reused
                  else ["iaso: no covering tests to run"])
         if report.full_pending is not None and report.full_pending.pending:
             lines.append("iaso: full verification pending ("
@@ -149,6 +152,8 @@ def report_lines(report: Any, core: Any = None) -> list[str]:
     skipped = counts.get("skipped", 0) + counts.get("xfailed", 0)
     if skipped:
         parts.append(f"{skipped} skipped")
+    if reused:
+        parts.append(f"{len(reused)} reused (already passed on this code)")
     head = (f"iaso: ran {_plural(len(report.outcomes), 'test')} in {report.elapsed_s:g} s "
             f"(run {report.run_id}{', full' if report.full else ''}): " + ", ".join(parts))
     if sel is not None and sel.deferred:
@@ -189,9 +194,11 @@ def report_lines(report: Any, core: Any = None) -> list[str]:
     if sel is not None:
         lines += [line for line in _selection_lines(sel)[1:]]
     if report.full_pending is not None and report.full_pending.pending and not report.full:
+        from iaso.launcher import runnable
+
         lines.append("iaso: full verification pending ("
                      + "; ".join(report.full_pending.reasons)
-                     + "); satisfied by iaso tests run --full at the merge boundary")
+                     + runnable("); satisfied by iaso tests run --full at the merge boundary"))
     return lines
 
 
@@ -261,6 +268,7 @@ def cmd_waive(prog: str, argv: list[str]) -> int:
 
     core = open_core(resolve_root(args.root))
     digest = args.diff_digest
+    also: list[str] = []
     if digest is not None and not re.match(DIGEST_RE, digest):
         print("iaso: --diff-digest must be sha256:<64 lowercase hex>", file=sys.stderr)
         return EXIT_USAGE
@@ -286,9 +294,12 @@ def cmd_waive(prog: str, argv: list[str]) -> int:
                           file=sys.stderr)
                     return EXIT_USAGE
                 digest = range_digest(core.root, fork.stdout.strip())
+                from iaso.verify.policy import merged_digests
+
+                also = merged_digests(core.root, args.merge)
             else:
                 digest = current_diff_digest(core.root)
-        entry = waive(core, digest, args.reason)
+        entry = waive(core, digest, args.reason, also)
     except WaiverRefused as exc:
         print(f"iaso: refused: {exc}", file=sys.stderr)
         return 3

@@ -1,6 +1,6 @@
 [project]
 name = "iaso"
-version = "0.1.3986"
+version = "0.1.4535"
 description = "Keep a coding agent's work aligned with the owner's intent, grounded in the project's own records."
 readme = "README.md"
 authors = [
@@ -25,6 +25,9 @@ build-backend = "uv_build"
 testpaths = ["tests"]
 pythonpath = ["."]   # `from tests.…` also under bare `pytest`, not only `python -m pytest`
 addopts = "-q"
+# /tmp is RAM: keep only the last run's failed tests' folders (some hold ~1 GB)
+tmp_path_retention_policy = "failed"
+tmp_path_retention_count = 1
 markers = ["sr(id): links a test to a iaso requirement",
            "jev_live: calls the live JEV service; skipped unless its credential is set",
            "load_bound: asserts a time budget; waits for a free CPU, a miss is reported load-bound",

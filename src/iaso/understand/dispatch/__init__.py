@@ -147,6 +147,8 @@ def configured(core: Any, *, model: str | None = None) -> Dispatcher:
     timeout_s = float(settings.timeout_s) * max(1, budget_scale.get())
     choices = [c.strip() for c in str(settings.dispatch or "auto").lower().split(",") if c.strip()]
     hosts = [_host(core, choice or "auto", model, timeout_s) for choice in choices or ["auto"]]
+    for host in hosts:
+        host.root = getattr(core, "root", None)     # its calls' token use is recorded there
     return hosts[0] if len(hosts) == 1 else FallbackDispatcher(hosts)
 
 

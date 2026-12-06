@@ -88,6 +88,21 @@ CARD_SAY_COMBINED = ("  Ask the owner with the question tool ({ours}'s, {theirs}
                      "says how) and ask exactly what is filed; never in prose")
 CONFLICTS_HEADER = "intent conflicts wait for your choice (/iaso conflicts):"
 NO_CONFLICTS = "iaso: no intent conflict waits for you"
+# report-6b5d0287: never an all-clear over a pair no judge looked at (early.open_unjudged)
+NO_JUDGE_NO_CLEAR = ("iaso: no intent conflict is recorded, but no judge can be opened "
+                     "({cause}), so new intent is not being judged against other branches; "
+                     "this is not an all-clear")
+UNJUDGED_BRANCH = ('iaso: {id} "{title}" (branch {on}) was never judged against intent in '
+                   'flight on branch {branch} ({who}): {branch} says "{theirs}"; {id} says '
+                   '"{ours}". Whether they conflict is not known: if they differ, show the '
+                   "owner both and ask which holds, or both")
+UNJUDGED_LIVE = ('iaso: {id} "{title}" was never judged against {other} ({who}): {other} '
+                 'says "{theirs}"; {id} says "{ours}". Whether they conflict is not known: if '
+                 "they differ, supersede or reword one, or bring it to the owner")
+UNJUDGED_CONTRADICTS = ('iaso: {id} "{title}" and {where} contradict each other ({why}); the '
+                        'judge could not answer when it was captured: {where} says '
+                        '"{theirs}"; {id} says "{ours}". Show the owner both and ask which '
+                        "holds, or both")
 CONFLICTS_BRIEF = "iaso: {n} intent conflict(s) await your choice (/iaso conflicts)"
 CONFLICTS_CARD = "{n} conflict awaits you"
 CONFLICTS_CARD_MANY = "{n} conflicts await you"
@@ -136,6 +151,13 @@ PREMERGE_VERIFY_UNAVAILABLE = ("  the test evidence could not be read ({error});
 PREMERGE_FULL_PENDING = ("  the full test suite is pending ({reasons}); it holds the merge until "
                          "a full run passes or you waive it for this change (the agent asks "
                          "you once with the question tool; your answer is the waiver)")
+# report-bfc940e8: the same hold read at a terminal has no agent to ask; it says why no run
+# counted and names the two commands that end it, spelled so they run from there
+PREMERGE_FULL_WHY = "    no full run was counted: {why}"
+PREMERGE_FULL_COMMANDS = ("    at a terminal: {cli} tests run --full in the folder of {merging}, "
+                          "with everything committed, records the run; or here {cli} tests "
+                          "waive --merge {merging} --reason \"<why>\" waives it for this "
+                          "change; then merge again")
 PREMERGE_REGRESSION = "  {test} passed before and now fails (it holds the merge)"
 PREMERGE_CLAIMS_UNREADABLE_HEADER = ("the claims check could not read everything (listed; this "
                                      "does not hold the merge):")
@@ -147,7 +169,8 @@ PREMERGE_PROOFS_PREVIEW_HEADER = ("what this branch will deliver into {into} is 
 PREMERGE_PROOF_NOT_SHOWN = ("  \"{title}\": its proof is not shown working yet; the agent shows "
                             "it, then asks you whether you saw it working")
 PREMERGE_PROOF_NOT_CONFIRMED = ("  \"{title}\": you have not said you saw it working; the agent "
-                                "asks you with the question tool")
+                                "asks you with iaso's own proof question; a yes to any "
+                                "other wording is not counted")
 PREMERGE_UNDECLARED = ("  {path} changed without a requirement that declares it; ask the agent "
                        "to link it to the requirement it serves")
 PREMERGE_STALE_HEADER = ("links this merge leaves stale (repin each once its tests pass; a repin "
@@ -170,7 +193,7 @@ PREMERGE_UNSTAGED = "  {path} is left out; say \"{finish}\" to include it"
 PREMERGE_OUTSIDE_HEADER = "uncommitted record files in main's checkout, no part of this merge:"
 PREMERGE_OUTSIDE = ("  {path} holds the merge: abort it, have the work that wrote it commit it "
                     "(git add -- {path} && git commit -m \"iaso: records written\" "
-                    "-m \"SR: SR-329\" -- {path}), then merge again")
+                    "-- {path}), then merge again")
 PREMERGE_UNREADABLE_HEADER = "records iaso cannot read, so it cannot check them:"
 STEP_HELD = ("iaso: this {operation} step is not recorded yet; once this is settled, say "
              "\"continue the {operation}\"")
@@ -197,10 +220,21 @@ FF_HOLD_REMOVED = "iaso: merges into {branch} may fast-forward again"
 # -- the plugin (SP7 4, SR-082 to SR-084)
 INIT_DONE = ("iaso now follows this repository. It will show what you asked for, keep the work "
              "tied to it and check merges and pushes.")
-INIT_RESTART = ("iaso: restart the session once so the new hooks take effect; /iaso intent "
+INIT_NO_GIT = ("iaso: this folder is not a git repository, so iaso cannot check merges, pushes "
+               "or commits here; run git init, then /iaso:iaso init again")
+INIT_RESTART = ("iaso: restart the session once so the new hooks take effect; /iaso:iaso intent "
                 "works after that")
-INIT_JUDGE_UNSET = ("iaso: the judge is not configured yet; say \"set up the judge\" to choose the "
-                    "backend and where its key lives")
+INIT_GUARD = ("iaso: the agent does not edit the main branch's folder directly; each request is "
+              "worked on its own branch in a separate folder (a git worktree). The agent says "
+              "where the work is and offers to merge it into main when it is done")
+INIT_JUDGE_UNSET = ("iaso: the judge is off. The judge is the outside model that reads what "
+                    "iaso writes down from your requests and confirms it or asks you; it needs "
+                    "an API key, and none is set. Until then your requests are not checked and "
+                    "what iaso writes down waits. Say \"set up the judge\" to turn it on")
+# clarify --wait, when the check of a request failed and no judge is set up: for the agent
+COULDNT_NO_JUDGE = ("The judge is also not set up in this project (no API key). Tell the owner "
+                    "once, in plain words, that their requests are not checked by the judge "
+                    "until they say \"set up the judge\".")
 COMMIT_MSG_INSTALLED =("iaso: each commit is checked for the requirement it says it serves")
 FOREIGN_COMMIT_MSG_HOOK = ("iaso: your own commit-msg hook was kept; say \"call iaso from my "
                            "commit-msg hook\" to add the check of the requirement each commit "
@@ -243,6 +277,11 @@ SINCE_FORK_SUMMARY = "changed there after this branch started"
 CONFLICTS_CARD_PLURAL = CONFLICTS_CARD_MANY
 STATUS_OVERLAPS_HEADER = "also being changed elsewhere (ask \"is anyone else changing X?\"):"
 STATUS_NO_OVERLAPS = "also being changed elsewhere: nothing"
+# report-6b5d0287: work no record is linked to, and what status could not read
+STATUS_UNLINKED = ("  branch {branch}{where}: {n} changed file(s) linked to no record, not "
+                   "on the default branch ({names})")
+STATUS_UNREAD = "  branch {branch}{where}: not read (its changes could not be listed)"
+STATUS_MORE = "  +{n} more {what} not shown (/iaso status --json lists them)"
 
 # -- intent in flight (ruling R17, SR-080, SR-081): the early intent-conflict card
 EARLY_CARD_HEAD = "▸ Conflict on \"{title}\"   (awaits the owner's choice, before any work)"

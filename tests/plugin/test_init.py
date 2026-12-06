@@ -61,6 +61,19 @@ def test_init_ends_with_one_summary_of_open_pieces(tmp_path: Path, plugin_home: 
     assert owner_text.INIT_JUDGE_UNSET in again
 
 
+def test_init_explains_the_main_guard_and_the_worktree_flow(
+        tmp_path: Path, plugin_home: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """report-bc8932e2: init says up front that the agent works on a branch in a worktree, not
+    in main's folder; a repository that turns the guard off is not told so."""
+    root = git_repo(tmp_path / "repo")
+    out = _init(root, capsys)
+    assert "worktree" in out and "offers to merge" in out
+    config = root / ".iaso" / "config.yaml"
+    config.write_text(config.read_text(encoding="utf-8") + "\nmerge:\n  guard_main: false\n",
+                      encoding="utf-8")
+    assert "worktree" not in _init(root, capsys)
+
+
 def test_git_hooks_written(tmp_path: Path, plugin_home: Path,
                            capsys: pytest.CaptureFixture[str]) -> None:
     from iaso import launcher

@@ -97,6 +97,7 @@ class RunReport:
     full_pending: FullPending | None = None
     notes: list[str] = field(default_factory=list)  # lines the run says (SR-110)
     workers: int = 0                                 # xdist workers the run used (0: serial)
+    reused: list[str] = field(default_factory=list)  # fresh passes not run again (SR-255 EX-6)
 
     @property
     def failed(self) -> list[str]:
@@ -117,7 +118,7 @@ class RunReport:
             "collection_errors": self.collection_errors, "discarded": self.discarded,
             "aborted": self.aborted, "timed_out": self.timed_out, "exit_status": self.exit_status,
             "elapsed_s": self.elapsed_s, "notes": self.notes, "workers": self.workers,
-            "selection": None if sel is None else {
+            "reused": self.reused, "selection": None if sel is None else {
                 "nodes": list(sel.nodes), "deferred": list(sel.deferred),
                 "sampled": list(sel.sampled), "unknown_coverage": list(sel.unknown_coverage),
                 "infra_changed": list(sel.infra_changed), "doc_only": sel.doc_only,
@@ -1046,6 +1047,13 @@ class Verify:
                 selection = replace(selection, nodes=tuple(args), reasons=reasons)
             report.selection = selection
             timeout = budget * float(vcfg.hard_limit_factor)
+        if not full and args and not nodes and not extends:
+            # SR-255 EX-6: a clean pass on this closure, test source and environment is not
+            # run again. Named nodes always run (a deliberate recheck); a delta run (extends)
+            # too: the merge check reads its entry.
+            evid = self.evidence(args)
+            report.reused = [a for a in args if evid[a].state == "fresh-pass"]
+            args = [a for a in args if a not in set(report.reused)]
         report.timeout_s = timeout
         if not full and not args:
             report.full_pending = self.full_pending()

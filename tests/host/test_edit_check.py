@@ -24,6 +24,19 @@ def _stale_notices_only(monkeypatch: pytest.MonkeyPatch) -> None:
     EX-3) are tested in tests/present/test_insights.py."""
     monkeypatch.setattr(edit_check, "_serves", lambda *args: [])
 
+
+@pytest.fixture(autouse=True)
+def _only_this_tests_commits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Under pytest a hook's end commits what the whole process wrote, in every checkout an
+    earlier test wrote in (``log.commit_later``): several git runs per earlier repository,
+    inside the runs the budget tests time. Each test here starts as a hook's own process
+    does, knowing of no other checkout (as tests/core/test_commit_written.py does)."""
+    from iaso import log
+
+    monkeypatch.setattr(log, "_WRITTEN", {})
+    monkeypatch.setattr(log, "_RECORDS", {})
+
+
 SR5 = """---
 id: SR-005
 title: Relay checks the quote

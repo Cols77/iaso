@@ -51,6 +51,7 @@ if TYPE_CHECKING:
 
 KINDS = ("live-session", "hook", "command", "other")
 NOT_SHOWN = "not shown working yet"
+WAITING = "waiting for the owner's check"   # a guided check not answered yet (``not_shown``)
 QUESTIONS_FILE = "proof_questions.json"
 VERIFIED = "proof-verified"
 NOT_VERIFIED = "proof-not-verified"
@@ -161,6 +162,14 @@ def _bound_pick(core: Core, session: str, held: Sequence[Mapping[str, Any]],
         and _picked_in_request(core, session, str(loop.get("digest")))
 
 
+def is_evaluator_option(label: Any) -> bool:
+    """report-0ac085dc: whether a question's option is the evaluator's: iaso's label, whatever
+    its case or end punctuation and whatever mark the agent put after it ("(Recommended)"), so
+    the owner's pick registers."""
+    bare = re.sub(r"\s*\([^()]*\)\s*$", "", " ".join(str(label or "").split()))
+    return bare.rstrip(" .!").casefold() == EVALUATOR_OPTION.casefold()
+
+
 def require_pick(core: Core, targets: Sequence[tuple[str | None, str]] = ()) -> None:
     """SR-396 EX-3: a new evaluator pick is refused unless the owner, in this session and since
     its open loop opened, answered a question offering the evaluator, or, for every one of
@@ -190,8 +199,9 @@ def require_pick(core: Core, targets: Sequence[tuple[str | None, str]] = ()) -> 
                       if isinstance(o, Mapping)]
             # shortcut: a free-text answer counts as a pick unless it is another option's
             # label; judge the answer if a free-text "no" is ever taken as a pick
-            if EVALUATOR_OPTION in labels:
-                if e.payload.get("answer") in set(labels) - {EVALUATOR_OPTION}:
+            offered = {label for label in labels if is_evaluator_option(label)}
+            if offered:
+                if e.payload.get("answer") in set(labels) - offered:
                     declined.append(e.at)
                 elif e.at >= since:
                     return
@@ -420,7 +430,9 @@ def set_guided(core: Core, sr_id: str, script: str, expect: str, failure: str) -
     fields = record_fields(record)
     fields["evidence"] = {
         "at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), "where": where,
-        "summary": f"Guided check. Working: {expect} Failed: {failure}", "passed": False,
+        # report-ab5528c0: a check nobody ran yet reads as waiting, not as a failure
+        "summary": f"Guided check, not run yet. Working looks like: {expect} "
+                   f"It failed if: {failure}", "passed": False,
         "guided": {"expect": expect, "failure": failure, "digest": digest}}
     core.write_record("requirement", fields, record.body, record_id=record.id)
     return core.index()[record.id]
@@ -463,7 +475,11 @@ def not_shown(core: Core, ids: Sequence[str]) -> list[dict[str, Any]]:
         if record is None or record.kind != "requirement" or shown_working(record) \
                 or seen_by_owner(core, record):
             continue
-        why = ("failed" if evidence_of(record) is not None
+        evidence = evidence_of(record)
+        # report-ab5528c0: a guided check the owner has not answered yet failed nothing
+        why = (WAITING if evidence is not None and evidence.get("guided")
+               and not evaluator_said_no(core, record)
+               else "failed" if evidence is not None
                else "not run" if proof_of(record) is not None else "no proof")
         rows.append({"id": record_id, "title": record.title, "why": why})
     return rows
@@ -570,6 +586,8 @@ def question_of(record: Any, root: Any = None) -> str | None:
     """The owner's question for ``record``'s current passing evidence: its title, what the
     evidence showed, and the proof itself (``shown_proof``: where to watch it or what it
     printed); None unless it is shown working and there is a proof to show."""
+    if record is None:     # report-ab5528c0: a record this checkout does not hold
+        return None
     root = root if root is not None else "."
     guided = guided_question(record, root)
     if guided is not None:
@@ -810,6 +828,14 @@ def set_evidence(core: Core, sr_id: str, where: str, summary: str, passed: bool,
         raise CaptureError("--summary says what the evidence shows")
     fields = record_fields(record)
     where = _where(core, where)
+    if passed and not by_evaluator and where.endswith("(not kept)"):
+        # report-ab5528c0: refused here, not later at --ask: a file outside the repository
+        # shows the owner nothing, so it never counts as shown working
+        raise CaptureError(f"--evidence {where.removesuffix(' (not kept)')}: a file outside "
+                           "the repository shows the owner nothing to look at, so it is not "
+                           "recorded as shown working; keep the run's captured output in a "
+                           "file in the repository (or give a link where it is watched) and "
+                           "record that")
     if at is None:
         # report-c7619a26: the same evidence recorded again (same place, summary and outcome)
         # keeps its time, so the owner's yes or a verdict given on it still stands

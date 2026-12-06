@@ -314,6 +314,9 @@ def cmd_gate(core: Any, args: argparse.Namespace) -> int:
         for finding in blocking:
             print(f"  {finding['level']}: {finding['what']}", file=sys.stderr)
         return EXIT_FINDINGS
+    if args.stage == "clarify" and _contradictions(core, args.intent):
+        _stop(path, data, "the clarify gate: a contradicted record to settle")
+        return EXIT_FINDINGS
     # SR-305: the pane names the low findings left
     data["stages"][args.stage] = {"state": "passed", "at": _now(), "findings": len(findings),
                                   "left": [f["what"] for f in findings]}
@@ -330,6 +333,37 @@ def cmd_gate(core: Any, args: argparse.Namespace) -> int:
           f"({len(findings)} low finding(s) left)")
     _study_hint(root, path, data)
     return 0
+
+
+def _contradictions(core: Any, intent: str) -> bool:
+    """report-0ac085dc: whether ``intent`` or one of its requirements contradicts a live intent
+    or requirement, confirmed or not, that nothing settles; each one is printed with the way
+    out. The agent's findings file does not decide this: the records are judged here. A judge
+    that cannot run is said and holds nothing (INT-029: nothing stands in for it)."""
+    from iaso.awareness import early
+
+    try:
+        found, notes = early.intent_conflicts(core, intent)
+    except Exception as exc:  # noqa: BLE001 - a broken check is said, never a crash of the gate
+        print(f"iaso: {intent} was not checked against the live records ({exc})",
+              file=sys.stderr)
+        return False
+    for note in notes:
+        print(note, file=sys.stderr)
+    if not found:
+        return False
+    index = core.index()
+    print(f"iaso: the clarify gate does not pass: {intent} contradicts {len(found)} live "
+          "record(s) and nothing settles it. Ask the owner which one stands, with the "
+          "question tool, naming the earlier record; then record the answer and judge again:",
+          file=sys.stderr)
+    for item in found:
+        old = index[item["old"]]
+        print(f"  {item['new']} contradicts {old.id} ({old.title}; {item['why']}): when the "
+              f'new one replaces it, capture "supersedes": ["{old.id}"] on the new {old.kind} '
+              f"(or iaso link <new {old.kind}> supersedes {old.id}); when both stand, a "
+              f'decision of {intent} with "decides": ["{old.id}"]', file=sys.stderr)
+    return True
 
 
 def _study_hint(root: Path, path: Path, data: Mapping[str, Any]) -> None:

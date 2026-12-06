@@ -238,6 +238,10 @@ class StatusSnapshot:
     overlap_labels: tuple[str, ...] = ()
     conflicts: int = 0
     awaiting: int = 0                     # SR-337: the questions waiting for the owner (the band)
+    # report-64e2cb0f: what the counts above were read from. None: not counted (an older
+    # snapshot); 0 records is never "aligned", and neither is a record file nobody could read
+    records: int | None = None
+    unreadable: int = 0
 
 
 @dataclass(frozen=True)
@@ -712,7 +716,8 @@ def host_unavailable(text: object) -> bool:
 # INFRA adds the failures no host fixes; report-63c3de43: such an error is no round, no failure,
 # no work copy.
 INFRA = re.compile(f"{OUT_OF_QUOTA.pattern}|{NOT_INSTALLED.pattern}|No response from API|"
-                   r"No space left on device|Errno 28", re.I)
+                   r"No space left on device|Errno 28|"
+                   r"Can't reach the API server", re.I)
 
 
 def is_infra(text: str) -> bool:

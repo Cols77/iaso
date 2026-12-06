@@ -19,7 +19,9 @@ pytestmark = pytest.mark.sr("SR-455")
 
 def _checkout(tmp_path: Path, branch: str) -> Path:
     archive = tmp_path / "head.tar"
-    subprocess.run(["git", "archive", "-o", str(archive), "HEAD"], cwd=REPO, check=True)
+    # the committed records log is ~95% of HEAD and the bundle check never reads it
+    subprocess.run(["git", "archive", "-o", str(archive), "HEAD", "--", ".",
+                    ":(exclude).iaso/log"], cwd=REPO, check=True)
     root = tmp_path / "checkout"
     with tarfile.open(archive) as tar:
         tar.extractall(root, filter="data")
