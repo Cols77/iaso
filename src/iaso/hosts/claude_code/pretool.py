@@ -96,23 +96,32 @@ def decide(root: Path | str, session: str, tool: str,
         from iaso.hosts.claude_code import ask_gate
 
         ask_gate.decide(root, session, tool, tool_input or {}, data)
-    if tool not in EDIT_TOOLS or not session:
+    if tool == "Bash" and tool_input:   # SR-259 EX-1: a shell write waits like an edit
+        from iaso.awareness.edit_conflict import bash_refusal
+
+        here = Path(root).resolve()
+        conflict = bash_refusal(here, str(tool_input.get("command") or ""),
+                                here / str((data or {}).get("cwd") or "."))
+        return _deny(conflict) if conflict else {}
+    if tool not in EDIT_TOOLS:
         return {}
     path = str((tool_input or {}).get("file_path") or "").replace("\\", "/")
     if ".." not in path and re.search(r"\.iaso/session/[^/]+/diagrams/", path):
         return {}  # a card's diagram is drawn while the card is open (SR-146), as gate.sh lets it
     from iaso.understand import files
 
-    state = files.gate_from_json(files.read_json(files.gate_path(Path(root), session)))
-    if state.state != "closed":
-        from iaso.awareness.edit_conflict import refusal
+    if session:
+        state = files.gate_from_json(files.read_json(files.gate_path(Path(root), session)))
+        # SR-378: only an edit that touches the held record waits for the gate
+        if state.state == "closed" and not _unrelated_to_hold(root, session, state, path):
+            reason = state.reason if state.reason and "\\" not in state.reason \
+                else FALLBACK_REASON
+            return _deny(REASON.format(reason=reason))
+    from iaso.awareness.edit_conflict import refusal
 
-        conflict = refusal(Path(root).resolve(), session, tool, tool_input or {})
-        return _deny(conflict) if conflict else {}
-    if _unrelated_to_hold(root, session, state, path):
-        return {}   # SR-378: only an edit that touches the held record waits
-    reason = state.reason if state.reason and "\\" not in state.reason else FALLBACK_REASON
-    return _deny(REASON.format(reason=reason))
+    # SR-259 EX-1: whatever the gate, a record another branch holds differently waits
+    conflict = refusal(Path(root).resolve(), session or "default", tool, tool_input or {})
+    return _deny(conflict) if conflict else {}
 
 
 def _unrelated_to_hold(root: Path | str, session: str, held: Any, path: str) -> bool:

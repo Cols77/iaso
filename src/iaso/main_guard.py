@@ -112,20 +112,42 @@ def _targets(name: str, words: list[str]) -> list[str]:
     return args
 
 
-def _bash_refuses(top: Path, base: Path, words: list[str]) -> bool:
-    from iaso.guard import _ASSIGN, _PREFIX_WORDS, _base, iaso_args
+def _bare(words: list[str]) -> list[str]:
+    """``words`` without the launcher words ahead of the command (rtk, env, VAR=...)."""
+    from iaso.guard import _ASSIGN, _PREFIX_WORDS
 
     words = list(words)
-    for i, word in enumerate(words):                 # a redirect, wherever it stands
-        match = _REDIRECT.match(word)
-        if match:
-            target = match.group(2) or (words[i + 1] if i + 1 < len(words) else "")
-            if target and not target.startswith("&") and target != "/dev/null" \
-                    and _counts(top, base, target):
-                return True
     while words[:1] == ["rtk"] or (words and (_ASSIGN.match(words[0])
                                               or words[0] in _PREFIX_WORDS)):
         words = words[2:] if words[:2] == ["rtk", "bypass"] else words[1:]
+    return words
+
+
+def written_paths(words: list[str]) -> list[str]:
+    """The paths, as written, a simple command writes: a redirect's, wherever it stands, and a
+    listed file command's targets."""
+    from iaso.guard import _base
+
+    out: list[str] = []
+    for i, word in enumerate(words):
+        match = _REDIRECT.match(word)
+        if match:
+            target = match.group(2) or (words[i + 1] if i + 1 < len(words) else "")
+            if target and not target.startswith("&") and target != "/dev/null":
+                out.append(target)
+    words = _bare(words)
+    name = _base(words[0]).lower() if words else ""
+    if name in PATH_COMMANDS or name in ("sed", "tee"):
+        out += _targets(name, words)
+    return out
+
+
+def _bash_refuses(top: Path, base: Path, words: list[str]) -> bool:
+    from iaso.guard import _base, iaso_args
+
+    if any(_counts(top, base, target) for target in written_paths(words)):
+        return True
+    words = _bare(words)
     if not words:
         return False
     args = iaso_args(words)
@@ -136,10 +158,7 @@ def _bash_refuses(top: Path, base: Path, words: list[str]) -> bool:
         sub = next((a for a in args if not a.startswith("-")), "")
         return sub in IASO_WRITES or (
             sub == "intent" and any(a == "--quote" or a.startswith("--quote=") for a in args))
-    name = _base(words[0]).lower()
-    if name in PATH_COMMANDS or name in ("sed", "tee"):
-        return any(_counts(top, base, t) for t in _targets(name, words))
-    if name != "git":
+    if _base(words[0]).lower() != "git":
         return False
     rest = words[1:]
     while rest and rest[0].startswith("-"):          # git -C dir / -c k=v ahead of the verb
