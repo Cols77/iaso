@@ -235,12 +235,15 @@ def test_a_script_running_python_or_pytest_gets_the_projects_interpreter() -> No
 
     script = '#!/bin/bash\npython3 -m pytest -q tests/x.py\n'
     text = proof.with_prelude(script)
-    assert text.startswith("#!/bin/bash\n" + proof.GUIDED_PRELUDE)
-    assert proof.with_prelude('#!/bin/bash\necho hello\n') == '#!/bin/bash\necho hello\n'
+    assert text.startswith("#!/bin/bash\n" + proof.PYTHON_PRELUDE)
+    assert "iaso --version" not in proof.PYTHON_PRELUDE      # no stop for an iaso it never runs
+    for alone in ('#!/bin/bash\necho hello\n', '#!/bin/bash\n# python is needed\necho hi\n'):
+        assert proof.with_prelude(alone) == alone
+    assert proof.guided_faults(text) == ""
     bash = shutil.which("bash")
     if bash is None or not (Path(__file__).resolve().parents[2] / "src" / "iaso").is_dir():
         pytest.skip("needs bash and the source tree")
-    probe = proof.GUIDED_PRELUDE + 'command -v python3; command -v pytest\n'
+    probe = proof.PYTHON_PRELUDE + 'command -v python3; command -v pytest\n'
     found = subprocess.run([bash, "-c", probe], cwd=Path(__file__).resolve().parents[2],
                            capture_output=True, text=True, timeout=60)
     assert found.returncode == 0, found.stderr

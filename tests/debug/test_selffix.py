@@ -154,6 +154,7 @@ def test_ex1_a_planted_defect_ends_as_a_branch_with_its_failing_then_passing_tes
         "Co-Authored-By: Claude Sonnet <noreply@anthropic.com>")
     assert selfdebug._coauthor("claude-opus-5-5").startswith(
         "\n\nCo-Authored-By: Claude Opus 5.5 <")
+    assert "Claude Opus 4.1 <" in selfdebug._coauthor("claude-opus-4-1-20250805")
     assert selfdebug._coauthor("gpt-5.3-codex") == "\n"
     # the test failed without the source change, then passed with it; the covering tests passed
     assert [c for c in runner.calls if c[0] == [TEST]] == [([TEST], True), ([TEST], False)]

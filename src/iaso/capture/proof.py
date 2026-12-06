@@ -347,9 +347,12 @@ fi
 iaso --version >/dev/null 2>&1 || iaso_check_stop "the iaso command does not run here"
 # iaso guided check: end of iaso's own lines
 """
+_IASO_STOP = ('iaso --version >/dev/null 2>&1 || iaso_check_stop '
+              '"the iaso command does not run here"\n')
+# a script that runs python or pytest but no iaso gets the project's interpreter (system
+# python3 may lack pytest), without the stop for an iaso command it never calls
+PYTHON_PRELUDE = GUIDED_PRELUDE.replace(_IASO_STOP, "")
 _RUNS_IASO = re.compile(r"(?m)(?:^|[\s;&|(`])iaso\s+[a-z-]")
-# a script that runs python or pytest gets the project's interpreter (system python3 may lack
-# pytest)
 _RUNS_PYTHON = re.compile(r"(?m)(?:^|[\s;&|(`])(?:python3?|pytest)\s")
 _OWN_WRAPPER = re.compile(r"-m\s+iaso\b|\bbin/iaso\b")   # any python, any installed copy
 _HOOKS_INSTALL = re.compile(r"\bhooks\s+install\b")
@@ -357,20 +360,27 @@ _LANDING_HOOK_GONE = re.compile(r"\brm\s+(-f\s+)?\S*hooks/post-commit")
 
 
 def with_prelude(text: str) -> str:
-    """``text`` with ``GUIDED_PRELUDE`` after its ``#!`` line when it runs iaso, python or
-    pytest and does not hold it yet; unchanged otherwise."""
-    if GUIDED_PRELUDE in text or not (_RUNS_IASO.search(text) or _RUNS_PYTHON.search(text)):
+    """``text`` with ``GUIDED_PRELUDE`` after its ``#!`` line when it runs iaso, else
+    ``PYTHON_PRELUDE`` when a line that is no comment runs python or pytest; unchanged when it
+    holds either already or runs none of them."""
+    if GUIDED_PRELUDE in text or PYTHON_PRELUDE in text:
+        return text
+    if _RUNS_IASO.search(text):
+        prelude = GUIDED_PRELUDE
+    elif _RUNS_PYTHON.search(re.sub(r"(?m)^\s*#.*$", "", text)):
+        prelude = PYTHON_PRELUDE
+    else:
         return text
     first, sep, rest = text.partition("\n")
     if first.startswith("#!"):
-        return first + sep + GUIDED_PRELUDE + rest
-    return GUIDED_PRELUDE + text
+        return first + sep + prelude + rest
+    return prelude + text
 
 
 def guided_faults(text: str) -> str:
     """Why the script ``text`` is no guided check to offer, read without running it; ``""``
     when nothing is found (report-16fc558a)."""
-    own = text.replace(GUIDED_PRELUDE, "")
+    own = text.replace(GUIDED_PRELUDE, "").replace(PYTHON_PRELUDE, "")
     body = re.sub(r"(?m)^\s*#.*$", "", own)   # a comment satisfies and breaks no check below
     # comments and here-documents included: a "#" line there may still be written out and run
     if found := HARMFUL.search(own):
