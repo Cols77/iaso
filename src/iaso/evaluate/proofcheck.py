@@ -74,6 +74,14 @@ running it.
 """
 
 
+HERMES_BRIEF = """
+This project runs through Hermes, with no Claude. Run every case as \
+`iaso evaluate case <folder> --host hermes --model %s --runs-dir runs`: Hermes on OpenRouter \
+works as the agent and plays the scripted owner, and its profile is already set up in your \
+environment (HERMES_HOME). Never read, print or copy any key.
+"""
+
+
 @dataclass
 class Verdict:
     name: str
@@ -172,14 +180,45 @@ def _read_check(workspace: Path) -> tuple[str, str, str]:
 
 def evaluate(root: Path, name: str, subject: str, *, model: str = "sonnet", minutes: int = 30,
              claude: Any = runmod._claude_call, binary: str | None = None,
-             runs_dir: Path | None = None) -> Verdict:
-    """SR-397 EX-7: one fresh session (no ``--resume``) in a folder outside the repository."""
+             runs_dir: Path | None = None, host: str | None = None) -> Verdict:
+    """SR-397 EX-7: one fresh session (no ``--resume``) in a folder outside the repository.
+    SR-477: with ``host`` hermes (by default when understand.dispatch starts with hermes) the
+    session and its case runs go through ``hermes -z`` on an OpenRouter model, no Claude."""
     root = Path(root)
+    if host is None:
+        from iaso.config import load_config
+
+        first = str(load_config(root).understand.dispatch or "").split(",")[0].strip().lower()
+        host = "hermes" if first == "hermes" else "claude-code"
+    if host == "hermes":
+        import functools
+
+        from iaso.evaluate import hermes_host
+        from iaso.hosts.hermes import models as hermes_models
+
+        if binary is None:
+            why = hermes_host.missing()
+            if why:
+                return Verdict(name, "could not check", why, Path())
+            binary = shutil.which("hermes")
+        if "/" not in model:   # a Claude level is no OpenRouter id: the configured free model
+            model = hermes_models.DEFAULT_MODEL
+        if claude is runmod._claude_call:
+            claude = functools.partial(hermes_host.hermes_turn, log=hermes_host.ModelLog())
+        # the profile lives in this run's env only (groups run in threads), never os.environ
+        with hermes_models.throwaway_profile(binary) as home:
+            return _evaluate(root, name, subject, model, minutes, claude, binary, "hermes",
+                             {"HERMES_HOME": str(home)})
     from iaso.hosts.claude_code import claude_binary, claude_missing
 
     binary = binary or claude_binary()
     if binary is None:
         return Verdict(name, "could not check", claude_missing(), Path())
+    return _evaluate(root, name, subject, model, minutes, claude, binary, host, {})
+
+
+def _evaluate(root: Path, name: str, subject: str, model: str, minutes: int, claude: Any,
+              binary: str, host: str, extra_env: dict[str, str]) -> Verdict:
     workspace = Path(tempfile.mkdtemp(prefix="iaso-proof-"))
     try:
         before = _fingerprint(root)
@@ -189,7 +228,9 @@ def evaluate(root: Path, name: str, subject: str, *, model: str = "sonnet", minu
         if (root / "src" / "iaso").is_dir():   # the case and the scratch hooks run the tree
             env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(root / "src"),
                                                               env.get("PYTHONPATH", "")]))
-        system = BRIEF + live(root, binary, env)
+        env.update(extra_env)
+        system = BRIEF + (HERMES_BRIEF % model if host == "hermes"
+                          else live(root, binary, env))
         began = time.monotonic()
         got = claude(binary, workspace, f"{subject}\nThe built tree is at {root}.", model=model,
                      session_id=None, system=system, timeout_s=minutes * 60, env=env,

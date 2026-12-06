@@ -51,6 +51,7 @@ def _case(command: str, argv: list[str]) -> int:
     parser.add_argument("--max-minutes", type=int, default=20, metavar="N")
     parser.add_argument("--max-turns", type=int, metavar="N")
     parser.add_argument("--max-exchanges", type=int, metavar="N")
+    parser.add_argument("--host", choices=("claude-code", "hermes"), default="claude-code")
     parser.add_argument("--runs-dir", default=None)
     parser.add_argument("--root", default=None)
     args = parser.parse_args(argv)
@@ -59,9 +60,49 @@ def _case(command: str, argv: list[str]) -> int:
     except (OSError, ValueError) as exc:
         print(f"iaso: evaluate case: {exc}")
         return 2
+    extra: dict[str, Any] = {}
+    stand_in = owner.ScriptedOwner(args.owner_model)
+    if args.host == "hermes":   # SR-477: Hermes works and plays the owner, no Claude
+        import contextlib
+        import functools
+        import shutil
+
+        from iaso.evaluate import hermes_host
+        from iaso.hosts.hermes import models as hermes_models
+
+        why = hermes_host.missing()
+        if why:
+            print(f"iaso: evaluate case: {why}")
+            return 1
+        log = hermes_host.ModelLog()
+        args.model = args.model if "/" in args.model else hermes_models.DEFAULT_MODEL
+        args.owner_model = args.model
+        stand_in = owner.ScriptedOwner(
+            args.owner_model, dispatcher=hermes_host.owner_dispatcher(args.owner_model, log))
+        binary = shutil.which("hermes")
+        extra = {"claude": functools.partial(hermes_host.hermes_turn, log=log),
+                 "host": "hermes", "models": log, "binary": binary}
+        # the evaluator's own profile when it set one, else a throwaway of this run
+        guard: Any = contextlib.nullcontext() if os.environ.get("HERMES_HOME") \
+            else hermes_models.throwaway_profile(binary)
+        with guard as home:
+            if home is not None:
+                os.environ["HERMES_HOME"] = str(home)
+            try:
+                return _run_case(args, task, stand_in, extra)
+            finally:
+                if home is not None:
+                    os.environ.pop("HERMES_HOME", None)
+    return _run_case(args, task, stand_in, extra)
+
+
+def _run_case(args: Any, task: Any, stand_in: Any, extra: dict[str, Any]) -> int:
+    from iaso.cliutil import resolve_root
+    from iaso.evaluate import run as runmod
+
     try:
         runmod.run_task(resolve_root(args.root), task, model=args.model,
-                        owner=owner.ScriptedOwner(args.owner_model),
+                        owner=stand_in, **extra,
                         runs_dir=Path(args.runs_dir) if args.runs_dir else None,
                         limits={"exchanges": args.max_exchanges, "turns": args.max_turns,
                                 "minutes": args.max_minutes})
