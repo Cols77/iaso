@@ -531,8 +531,9 @@ def _coauthor(model: str) -> str:
     reads as Claude's name; another vendor's model is not Anthropic's, so it gets no trailer."""
     from iaso.config import LEVELS
 
-    found = re.fullmatch(r"claude-([a-z]+)-(\d+)-(\d+)(?:-\d{8})?", model)
-    name = (f"Claude {found[1].title()} {found[2]}.{found[3]}" if found else
+    found = re.fullmatch(r"claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?", model)
+    name = (f"Claude {found[1].title()} {found[2]}{f'.{found[3]}' if found[3] else ''}"
+            if found else
             f"Claude {model.title()}" if model in LEVELS else "")
     return f"\n\nCo-Authored-By: {name} <noreply@anthropic.com>\n" if name else "\n"
 
