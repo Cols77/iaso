@@ -412,8 +412,11 @@ def _write_new(paths: IasoPaths, directory: Path, data: bytes,
                 try:
                     os.write(fd, data)
                     os.fsync(fd)
-                finally:
+                except OSError:
                     os.close(fd)
+                    os.remove(target)  # a cut-off entry (disk full) would read as a different one
+                    raise
+                os.close(fd)
                 return name
         raise FileExistsError(f"no free entry name in {directory}")
     finally:

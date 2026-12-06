@@ -161,6 +161,31 @@ def test_under_a_hook_time_limit_the_wait_ends_with_the_time_left(paths: IasoPat
     assert log_entries(paths.root, "events") == []
 
 
+def test_a_full_disk_without_hard_links_leaves_no_cut_off_entry(
+        paths: IasoPaths, monkeypatch: pytest.MonkeyPatch) -> None:
+    """SR-320 EX-11: a copy that fails on a full disk leaves nothing a later copy would read as
+    a different entry."""
+    import errno
+    import os
+
+    fsync, calls = os.fsync, []
+
+    def no_link(*_args: object) -> None:
+        raise OSError(errno.EPERM, "no hard links here")
+
+    def full(fd: int) -> None:
+        calls.append(fd)
+        if len(calls) > 1:                 # the temporary file is written, the entry is not
+            raise OSError(errno.ENOSPC, "No space left on device")
+        fsync(fd)
+
+    monkeypatch.setattr(os, "link", no_link)
+    monkeypatch.setattr(os, "fsync", full)
+    with pytest.raises(OSError):
+        log._write_new(paths, paths.log_dir / "prompt", b"{}", ["a.json"])
+    assert not (paths.log_dir / "prompt" / "a.json").exists()
+
+
 def test_read_kinds_streams_and_legacy_offset(paths: IasoPaths) -> None:
     log.append(paths, "events", "repin", {"i": 0})
     log.append(paths, "events", "approval", {"i": 1})
