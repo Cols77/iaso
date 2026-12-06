@@ -644,6 +644,7 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
         session=session, root=root)
     evidence, tried = _evidence(core, case), []
     from iaso.config import LEVELS, model_of
+    from iaso.understand import modelmenu
 
     cfg = core.config
     models = [{"stage": "evidence", "model": model_of(cfg, cfg.understand.judge_model)}]
@@ -672,6 +673,10 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                         up = _larger(LEVELS[base], "", benchmark, strict=False)
                         if up:
                             level, model = up[0]["size"], up[0]["model"]
+                    elif benchmark is None and (owned := modelmenu.pick("fixer")):
+                        model = owned[1]    # SR-481: the menu's pick; its provider routes
+                        level = next((o["size"] for o in _larger("haiku", "", None, strict=False)
+                                      if o["model"] == model), first)
                 else:
                     up = _larger(level, model, benchmark)
                     if benchmark is not None:   # SR-389: up by itself, never past the largest

@@ -7,16 +7,20 @@ why."""
 
 from __future__ import annotations
 
-import os
 import shutil
 from typing import Any
 
-from iaso.config import LEVELS, PROVIDER_DEFAULTS
+from iaso.config import JUDGE_PRESET, LEVELS, PROVIDER_DEFAULTS
 from iaso.hosts.hermes import models as hermes_models
 from iaso.understand.dispatch import providers
 
-# jobs: "agent" (coding agent work) or "verdict" (a tool-less answer)
-_OPENROUTER = [{"model": m, "size": s, "free": f} for m, s, f in (
+# jobs: "agent" (coding agent work), "verdict" (a tool-less answer) or "decision" (OpenRouter's
+# decision endpoint, the judge's); a model's own "jobs" narrows its provider's
+_DECIDERS = [{"model": JUDGE_PRESET["model"], "size": "sonnet", "free": False,
+              "jobs": ("decision",)},
+             {"model": JUDGE_PRESET["fallback_model"], "size": "sonnet",
+              "free": JUDGE_PRESET["fallback_model"].endswith(":free"), "jobs": ("decision",)}]
+_OPENROUTER = [{"model": m, "size": s, "free": f, "jobs": ("agent", "verdict")} for m, s, f in (
     ("anthropic/claude-haiku-4.5", "haiku", False), (hermes_models.PAID_MODEL, "sonnet", False),
     ("google/gemma-4-31b-it:free", "haiku", True),
     ("nvidia/nemotron-3.5-super-vl:free", "sonnet", True),
@@ -33,7 +37,7 @@ CATALOGUE: dict[str, dict[str, Any]] = {
     "hermes": {"label": "Hermes", "command": "hermes", "key_env": hermes_models.KEY_ENV,
                "jobs": ("agent", "verdict"), "models": _OPENROUTER},
     "openrouter": {"label": "OpenRouter", "command": None, "key_env": hermes_models.KEY_ENV,
-                   "jobs": ("verdict",), "models": _OPENROUTER},
+                   "jobs": ("verdict", "decision"), "models": _DECIDERS + _OPENROUTER},
 }
 
 # report-b58c2a9d: proofcheck needs claude; set True once its fix lets the evaluator run in Hermes
@@ -41,14 +45,15 @@ EVALUATOR_VIA_HERMES = False
 
 # part -> job, default size; "only" limits the providers (the judge's decisions are OpenRouter's)
 PARTS: dict[str, dict[str, Any]] = {
-    "judge": {"job": "verdict", "size": "sonnet", "only": ("openrouter",)},
+    "judge": {"job": "decision", "size": "sonnet", "only": ("openrouter",)},
     "reader": {"job": "verdict", "size": "haiku"},
     "verdict": {"job": "verdict", "size": "haiku"},      # understand.judge_model
     "repin": {"job": "verdict", "size": "sonnet"},
     "diagnose": {"job": "verdict", "size": "opus"},
-    "fixer": {"job": "agent", "size": "opus"},
+    "fixer": {"job": "agent", "size": "sonnet"},     # SR-388: Sonnet-like, up on failure
     "evaluator": {"job": "agent", "size": "sonnet"},
-    "workflow": {"job": "agent", "size": "sonnet"},
+    # iaso's shipped workflows run in Claude Code only
+    "workflow": {"job": "agent", "size": "sonnet", "only": ("claude-code",)},
 }
 
 
@@ -58,12 +63,16 @@ def _unusable(name: str, part: str) -> str | None:
     if name == "hermes" and part == "evaluator" and not EVALUATOR_VIA_HERMES:
         return "the evaluator cannot run through Hermes yet"
     if spec.get("only") and name not in spec["only"]:
-        return f"the {part} runs through OpenRouter only"
+        only = " or ".join(CATALOGUE[n].get("label", n) for n in spec["only"])
+        return f"the {part} runs through {only} only"
     if spec["job"] not in entry["jobs"]:
         return f"{entry.get('label', name)} cannot run the {part}'s job ({spec['job']})"
     if entry["command"] and not shutil.which(entry["command"]):
         return f"{entry['command']} is not installed"
-    if entry["key_env"] and not os.environ.get(entry["key_env"]):
+    from iaso.judgment.decider import key_source
+
+    # the judge's own lookup: the environment, the env file the owner named, the user store
+    if entry["key_env"] and not key_source(None, name=entry["key_env"]):
         return f"the {part} needs the OpenRouter key: {entry['key_env']} is not set"
     return None
 
@@ -79,8 +88,10 @@ def eligible(part: str, agent: str | None = None) -> dict[str, Any]:
         if reason := _unusable(name, part):
             not_offered.append({"provider": name, "reason": reason})
             continue
-        offered += [{"provider": name, **m, "recommended": False, "reason": ""}
-                    for m in CATALOGUE[name]["models"]]
+        offered += [{"provider": name, **{k: v for k, v in m.items() if k != "jobs"},
+                     "recommended": False, "reason": ""}
+                    for m in CATALOGUE[name]["models"]
+                    if PARTS[part]["job"] in m.get("jobs", CATALOGUE[name]["jobs"])]
     size = PARTS[part]["size"]
     if best := next((o for o in offered if o["size"] == size), None):
         label = CATALOGUE[best["provider"]].get("label", best["provider"])

@@ -134,7 +134,7 @@ def judge_gap(core: Any) -> str:
     from iaso.understand.dispatch import configured
 
     try:
-        gap = configured(core, model=core.config.understand.repin_model).available()
+        gap = configured(core, model=core.config.understand.repin_model, role="repin").available()
         return gap or "no model answered"
     except NoModel as exc:
         return str(exc)
@@ -146,7 +146,7 @@ def open_judge(core: Any) -> ModelMeaningJudge | None:
 
     settings = core.config.understand
     try:
-        dispatcher = configured(core, model=settings.repin_model)
+        dispatcher = configured(core, model=settings.repin_model, role="repin")
     except NoModel:
         return None
     if dispatcher.available() is not None:
@@ -350,7 +350,7 @@ def open_diagnoser(core: Any) -> ModelDiagnoser | None:
     from iaso.understand.dispatch import configured
 
     try:
-        dispatcher = configured(core, model=core.config.understand.diagnose_model)
+        dispatcher = configured(core, model=core.config.understand.diagnose_model, role="diagnose")
     except NoModel:
         return None
     if dispatcher.available() is not None:

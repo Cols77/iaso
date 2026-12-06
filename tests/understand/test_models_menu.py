@@ -87,3 +87,68 @@ def test_the_bare_models_command_still_lists_the_model_runs(
         repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     code, out = run_cli(repo, capsys=capsys)
     assert code == 0 and "no model has run yet" in out
+
+
+def _pick(part: str, choice: str) -> None:
+    provider, _, model = choice.partition(":")
+    (home() / "config.yaml").write_text(yaml.safe_dump(
+        {"understand": {"parts": {part: {"provider": provider, "model": model}}}}), "utf-8")
+
+
+def test_every_part_asks_dispatch_for_its_own_pick(
+        repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each place a part runs a model names its part, so the owner's pick reaches it."""
+    from iaso.api import open_core
+    from iaso.understand import dispatch, repin, verdict
+
+    machine(tmp_path, monkeypatch, "claude", "codex")
+    roles: list[str | None] = []
+
+    def spy(core: object, *, model: str | None = None, session: str | None = None,
+            role: str | None = None) -> object:
+        roles.append(role)
+        raise dispatch.NoModel("spy")
+
+    monkeypatch.setattr(dispatch, "configured", spy)
+    core = open_core(repo)
+    repin.open_judge(core), repin.open_diagnoser(core), verdict.model_gap(core, "haiku")
+    assert roles == ["repin", "diagnose", "verdict"]
+
+
+def test_the_owners_pick_runs_the_part_on_that_model(
+        repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from iaso.api import open_core
+    from iaso.understand import dispatch
+
+    machine(tmp_path, monkeypatch, "claude", "codex")
+    _pick("repin", "claude-code:opus")
+    core = open_core(repo)
+    assert dispatch.configured(core, model="sonnet", role="repin").level == "opus"
+    assert dispatch.configured(core, model="sonnet", role="diagnose").level == "sonnet"
+
+
+def test_the_workflow_pick_runs_the_workflows_stages(
+        repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from iaso.boundary.landing import _level_models
+
+    machine(tmp_path, monkeypatch, "claude")
+    _pick("workflow", "claude-code:opus")
+    assert _level_models(repo)["sonnet"] == "opus"
+
+
+def test_the_judges_pick_is_the_decision_model_and_the_self_fix_role_reads_the_fixer(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    machine(tmp_path, monkeypatch, "claude")
+    _pick("judge", "openrouter:perplexity/pplx-decider-v1.3:free")
+    assert modelmenu.pick("judge") == ("openrouter", "perplexity/pplx-decider-v1.3:free")
+    _pick("fixer", "claude-code:opus")
+    assert modelmenu.pick("self-fix") == ("claude-code", "opus")
+
+
+def test_the_judge_offers_only_decision_models(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    machine(tmp_path, monkeypatch, "claude")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-" + "0" * 64)
+    offered = catalogue.eligible("judge")["offered"]
+    assert offered and all("decision" in m["model"] or "decider" in m["model"] for m in offered)
+    assert offered[0]["model"] == "heygen/heygen-decision-1-turbo"

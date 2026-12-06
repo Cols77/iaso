@@ -15,7 +15,8 @@ def pick(part: str | None) -> tuple[str, str] | None:
     """The owner's (provider, model) for ``part``, else None."""
     from iaso.understand.dispatch import providers
 
-    named = (providers.owner_settings().get("parts") or {}).get(part or "")
+    part = {"self-fix": "fixer"}.get(part or "", part or "")   # dispatch's role name
+    named = (providers.owner_settings().get("parts") or {}).get(part)
     if isinstance(named, dict) and named.get("provider") and named.get("model"):
         return str(named["provider"]), str(named["model"])
     return None
@@ -28,8 +29,15 @@ def model_for(part: str, root: Any) -> tuple[str, str]:
 
     if (named := pick(part)):
         return named
+    config = load_config(Path(root))
+    if part == "judge":     # the decision model the judge's settings name
+        return "openrouter", str(config.judgment.judge.get("model") or "")
+    # the part's own setting (a size or a model), else the part's default size
+    field = {"reader": "model", "verdict": "judge_model", "repin": "repin_model",
+             "diagnose": "diagnose_model", "fixer": "repin_model"}.get(part)
+    size = str(getattr(config.understand, field)) if field else catalogue.PARTS[part]["size"]
     provider = providers.resolve(Path(root), None, part)[0][0]
-    return provider, model_of(load_config(Path(root)), catalogue.PARTS[part]["size"], provider)
+    return provider, model_of(config, size, provider)
 
 
 def menu(root: Any) -> list[dict[str, Any]]:

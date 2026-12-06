@@ -65,7 +65,7 @@ def model_gap(core: Any, model: str) -> str:
     from iaso.understand import dispatch
 
     try:
-        return dispatch.configured(core, model=model).available() or ""
+        return dispatch.configured(core, model=model, role="verdict").available() or ""
     except NoModel as exc:
         return str(exc)
 
@@ -305,7 +305,7 @@ def cascade(core: Any, job: Job, *, system: str, schema: Mapping[str, Any],
     if rest:
         model = str(core.config.understand.judge_model)
         try:
-            dispatcher = dispatcher or dispatch.configured(core, model=model)
+            dispatcher = dispatcher or dispatch.configured(core, model=model, role="verdict")
             gap = dispatcher.available() or ""
         except NoModel as exc:
             gap = str(exc)

@@ -901,8 +901,12 @@ def land(root: Path, head: str, before: str, session: str | None = None) -> dict
 def _level_models(root: Path) -> dict[str, str]:
     """SR-389: the levels whose model is not their own name, to pass to the workflow."""
     from iaso.config import load_config
+    from iaso.understand import modelmenu
 
-    return {k: v for k, v in load_config(root).understand.levels.items() if k != v}
+    out = {k: v for k, v in load_config(root).understand.levels.items() if k != v}
+    if (owned := modelmenu.pick("workflow")):     # SR-481: the menu's pick runs the stages
+        out["sonnet"] = owned[1]
+    return out
 
 
 def lines(root: Path, workflow: str = "") -> list[tuple[str, str]]:
