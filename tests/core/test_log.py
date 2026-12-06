@@ -134,6 +134,20 @@ def test_append_waits_for_a_holder_past_two_seconds(paths: IasoPaths) -> None:
     assert not paths.lock.exists()
 
 
+def test_a_holder_that_lost_a_stale_lock_leaves_the_new_holders_lock(paths: IasoPaths) -> None:
+    import os
+    import time
+
+    slow = log._Lock(paths)
+    slow.__enter__()
+    old = time.time() - 60
+    os.utime(paths.lock, (old, old))          # held past LOCK_STALE_S: a waiter takes it over
+    with log._Lock(paths):
+        slow.__exit__(None, None, None)
+        assert paths.lock.exists()            # the new holder keeps its lock
+    assert not paths.lock.exists()
+
+
 def test_under_a_hook_time_limit_the_wait_ends_with_the_time_left(paths: IasoPaths) -> None:
     import time
 

@@ -292,8 +292,8 @@ def _sort_name(name: str) -> tuple[str, str]:
 def _holder_dead(path: Path) -> bool:
     """The lock file names a pid that no longer runs (a crashed or killed hook)."""
     try:
-        pid = int(path.read_text(encoding="utf-8").strip())
-    except (OSError, ValueError):
+        pid = int(path.read_text(encoding="utf-8").split()[0])  # "<pid> <token>"
+    except (OSError, ValueError, IndexError):
         return False
     if pid <= 0 or pid == os.getpid() or os.name == "nt":
         return False
@@ -311,6 +311,7 @@ class _Lock:
 
     def __init__(self, paths: IasoPaths) -> None:
         self.path = paths.lock
+        self.mark = f"{os.getpid()} {uuid.uuid4().hex}"
 
     def __enter__(self) -> _Lock:
         from iaso import timebox
@@ -320,7 +321,7 @@ class _Lock:
         while True:
             try:
                 fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                os.write(fd, str(os.getpid()).encode())
+                os.write(fd, self.mark.encode())
                 os.close(fd)
                 return self
             except FileExistsError:
@@ -340,8 +341,10 @@ class _Lock:
                 time.sleep(0.005)
 
     def __exit__(self, *exc: object) -> None:
+        # a holder slower than LOCK_STALE_S lost the lock to a waiter: never remove the waiter's
         try:
-            os.remove(self.path)
+            if self.path.read_text(encoding="utf-8") == self.mark:
+                os.remove(self.path)
         except OSError:
             pass
 
