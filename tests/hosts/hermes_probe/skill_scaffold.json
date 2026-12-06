@@ -1,0 +1,9 @@
+{
+  "provenance": {
+    "source": "agent.skill_commands.build_skill_invocation_message('/iaso', 'intent add shout') run with Hermes Agent v0.23.6's own Python and a profile skill iaso/SKILL.md (body shortened)",
+    "runtime_version": "0.23.6"
+  },
+  "skill": "iaso",
+  "instruction": "intent add shout",
+  "scaffold": "[IMPORTANT: The user has invoked the \"iaso\" skill, indicating they want you to follow its instructions. The full skill content is loaded below.]\n\n---\nname: iaso\ndescription: \"iaso in plain words\"\n---\nBody of the skill.\n\n[Skill directory: /home/owner/.hermes/skills/iaso]\nResolve any relative paths in this skill (e.g. `scripts/foo.js`, `templates/config.yaml`) against that directory, then run them with the terminal tool using the absolute path.\n\nThe user has provided the following instruction alongside the skill invocation: intent add shout"
+}

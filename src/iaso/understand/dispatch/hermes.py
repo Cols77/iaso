@@ -20,11 +20,13 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Protocol
 
 from iaso import timebox, usage
 from iaso.contracts import DispatchError, Job, timed_out
+from iaso.hosts.hermes import models as openrouter
 from iaso.understand import schema as schema_check
 
 NARROWEST_TOOLSET = "memory"
@@ -44,6 +46,7 @@ class HermesCliDelegate:
 
     def __init__(self, env: Mapping[str, str] | None = None) -> None:
         self._env = dict(os.environ if env is None else env)
+        self.used_model = ""          # the model that gave the last answer (SR-474)
 
     def _binary(self) -> str | None:
         return shutil.which("hermes", path=self._env.get("PATH", ""))
@@ -62,12 +65,33 @@ class HermesCliDelegate:
             raise DispatchError("start", "the request is too long for Hermes' command line")
         command = [binary, "-z", prompt, "--safe-mode",
                    "-t", ",".join(tools) if tools else NARROWEST_TOOLSET]
-        if "/" in model:                  # a Hermes model name; "haiku" is Claude's alias
-            command += ["-m", model]
         env = {k: v for k, v in self._env.items() if k != "IASO_WORKER"}
         env["IASO_JOB"] = job_id
-        workdir = tempfile.mkdtemp(prefix="iaso-job-")
+        if "/" in model and not env.get(openrouter.KEY_ENV):
+            raise DispatchError("start", openrouter.missing_key_message())
         timeout_s = timebox.cap(timeout_s)    # never past the job's own limit
+        deadline = None if timeout_s is None else time.monotonic() + timeout_s
+        failure: DispatchError | None = None
+        # a free model that fails is followed by the other free ones, then the paid one (DEC-698)
+        for tried in (openrouter.chain(model) if "/" in model else [model]):
+            left = (timeout_s if failure is None or deadline is None
+                    else deadline - time.monotonic())
+            if left is not None and left <= 0:
+                break   # the whole chain shares the one time limit
+            try:
+                text = self._once(command, tried, env, timebox.cap(left))
+            except DispatchError as exc:
+                failure = exc
+                continue
+            self.used_model = tried
+            return text
+        raise failure or timed_out(timeout_s or 0)
+
+    def _once(self, command: list[str], model: str, env: dict[str, str],
+              timeout_s: float) -> str:
+        if "/" in model:                  # a Hermes model name; "haiku" is Claude's alias
+            command = [*command, "-m", model]
+        workdir = tempfile.mkdtemp(prefix="iaso-job-")
         try:
             done = subprocess.run(command, capture_output=True, text=True, encoding="utf-8",
                                   cwd=workdir, env=env, timeout=timeout_s)
@@ -131,6 +155,9 @@ class HermesDispatcher:
                 raise
             except Exception as exc:  # noqa: BLE001 - whatever the seam raises is a run error
                 raise DispatchError("run", f"the delegated session failed: {exc}") from exc
+            used = getattr(self.delegate, "used_model", "")
+            if used and openrouter.is_paid(used):
+                on_step(f"the free models failed; answered by the paid fallback model {used}")
             answer = _json_object(text)
             if answer is None:
                 raise DispatchError("answer", "the delegated session gave no JSON object")
