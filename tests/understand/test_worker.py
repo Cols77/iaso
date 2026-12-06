@@ -277,6 +277,27 @@ def test_start_detached_runs_the_queue_in_another_process(
     assert os.environ.get("IASO_WORKER") is None
 
 
+def test_the_worker_collects_every_process_it_starts_for_a_hook(
+        repo: Path, fake: FakeDispatcher, monkeypatch: pytest.MonkeyPatch) -> None:
+    """report-1619d3a3: a process a hook started outlived the hook, and with nothing left to
+    collect it, stayed a defunct entry. A hook's process is now the worker's child, collected
+    before the worker goes."""
+    from iaso import background
+    from iaso.understand import backlog
+
+    monkeypatch.setattr(backlog, "spawn_argv", lambda root, session: [sys.executable, "-c", ""])
+    monkeypatch.setattr(background, "ensure_worker", lambda root, session: True)
+    started: list[subprocess.Popen] = []
+    popen = subprocess.Popen
+    monkeypatch.setattr(subprocess, "Popen",
+                        lambda argv, **kw: started.append(popen(argv, **kw)) or started[-1])
+    assert background.ask(repo, "s1", "backlog")    # what the session start's hook leaves
+    assert started == []                            # the hook itself starts nothing
+    worker.run_loop(Core(repo), "s1")
+    [child] = started
+    assert child.returncode == 0                    # collected: no defunct entry is left
+
+
 def test_cmd_worker_runs_the_session_in_the_foreground(
         repo: Path, fake: FakeDispatcher, monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture) -> None:
