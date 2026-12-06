@@ -270,6 +270,7 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     elsewhere = _step(ctx, skipped, "proofs",
                       lambda: _tag_proofs(core, ctx.session_id, live, key_of, lines), [])
     _step(ctx, skipped, "waivers", lambda: _tag_waivers(core, ctx.session_id, live, key_of))
+    _say_uncounted(live, lines)
     logged = core.log_append_many("events", [("question-answer", e) for e in entries])
     from iaso.awareness import edit_conflict
 
@@ -547,6 +548,32 @@ def _tag_waivers(core, session: str, entries: list[dict], key_of) -> None:
         files.write_json_atomic(path, asked)
 
 
+YES_NOT_COUNTED = ("iaso: the owner's \"{yes}\" to \"{question}\" is not counted as a proof "
+                   "answer: that is not a proof question iaso filed for evidence that stands "
+                   "now. Tell the owner it was not counted, then ask iaso's own question: run "
+                   "iaso proof SR-### --ask for the requirement and put its JSON to the "
+                   "question tool, wording unchanged")
+WAIVE_NOT_COUNTED = ("iaso: the owner's \"{waive}\" to \"{question}\" is not counted as a "
+                     "waiver: that is not the run-or-waive question iaso filed. Tell the owner "
+                     "it was not counted, then ask iaso's own question: run iaso tests "
+                     "ask-waiver and put its JSON to the question tool, wording unchanged")
+
+
+def _say_uncounted(entries: list[dict], lines: list[str]) -> None:
+    """report-ab5528c0: a yes to a proof or a waiver pick that was bound to nothing iaso filed
+    is said in the hook's output, so the agent does not take it as counted."""
+    from iaso.capture import proof
+    from iaso.verify.policy import WAIVE
+
+    for entry in entries:
+        labels = [o.get("label") for o in entry.get("options") or () if isinstance(o, dict)]
+        short = " ".join(str(entry["question"]).split())[:120]
+        if entry["answer"] == proof.YES and proof.YES in labels and "proof" not in entry:
+            lines.append(YES_NOT_COUNTED.format(yes=proof.YES, question=short))
+        if entry["answer"] == WAIVE and WAIVE in labels and "waiver" not in entry:
+            lines.append(WAIVE_NOT_COUNTED.format(waive=WAIVE, question=short))
+
+
 NOT_APPLIED = ("iaso: your answer on {ic} was not applied ({why}): the conflict stays open; "
                "its question is closed, ask it again with iaso conflict ask {ic}")
 NOT_FILED = ("iaso: no answer was applied to {ic}: that question was not filed with iaso; the "
@@ -685,7 +712,9 @@ def _tag_proofs(core, session: str, entries: list[dict], key_of,
                 if q.get("key") != key_of(shown):
                     # the agent kept iaso's wording and added context after it: the same
                     # question, asked as the record's current evidence words it
-                    wording = proof.question_of(where.index().get(str(q.get("record"))))
+                    # (report-ab5528c0: a record this checkout does not hold words nothing)
+                    wording = proof.question_of(where.index().get(str(q.get("record"))),
+                                                where.root)
                     if not wording or not shown.startswith(wording):
                         continue
                     shown = wording
