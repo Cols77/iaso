@@ -336,22 +336,30 @@ if [ -d "$IASO_CHECK_REPO/src/iaso" ]; then
     "no python here can run iaso from $IASO_CHECK_REPO/src (tried .venv, python3, python)"
   IASO_CHECK_BIN=$(mktemp -d)
   printf '#!/bin/sh\nexec "%s" -m iaso "$@"\n' "$IASO_CHECK_PY" > "$IASO_CHECK_BIN/iaso"
-  chmod +x "$IASO_CHECK_BIN/iaso"
+  for p in python python3; do   # the project's interpreter, which has pytest
+    printf '#!/bin/sh\nexec "%s" "$@"\n' "$IASO_CHECK_PY" > "$IASO_CHECK_BIN/$p"
+  done
+  printf '#!/bin/sh\nexec "%s" -m pytest "$@"\n' "$IASO_CHECK_PY" > "$IASO_CHECK_BIN/pytest"
+  chmod +x "$IASO_CHECK_BIN/iaso" "$IASO_CHECK_BIN/python" "$IASO_CHECK_BIN/python3" \
+    "$IASO_CHECK_BIN/pytest"
   export PATH="$IASO_CHECK_BIN:$PATH"
 fi
 iaso --version >/dev/null 2>&1 || iaso_check_stop "the iaso command does not run here"
 # iaso guided check: end of iaso's own lines
 """
 _RUNS_IASO = re.compile(r"(?m)(?:^|[\s;&|(`])iaso\s+[a-z-]")
+# a script that runs python or pytest gets the project's interpreter (system python3 may lack
+# pytest)
+_RUNS_PYTHON = re.compile(r"(?m)(?:^|[\s;&|(`])(?:python3?|pytest)\s")
 _OWN_WRAPPER = re.compile(r"-m\s+iaso\b|\bbin/iaso\b")   # any python, any installed copy
 _HOOKS_INSTALL = re.compile(r"\bhooks\s+install\b")
 _LANDING_HOOK_GONE = re.compile(r"\brm\s+(-f\s+)?\S*hooks/post-commit")
 
 
 def with_prelude(text: str) -> str:
-    """``text`` with ``GUIDED_PRELUDE`` after its ``#!`` line when it runs iaso and does not
-    hold it yet; unchanged otherwise."""
-    if GUIDED_PRELUDE in text or not _RUNS_IASO.search(text):
+    """``text`` with ``GUIDED_PRELUDE`` after its ``#!`` line when it runs iaso, python or
+    pytest and does not hold it yet; unchanged otherwise."""
+    if GUIDED_PRELUDE in text or not (_RUNS_IASO.search(text) or _RUNS_PYTHON.search(text)):
         return text
     first, sep, rest = text.partition("\n")
     if first.startswith("#!"):

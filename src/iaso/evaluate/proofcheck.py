@@ -59,9 +59,10 @@ would mean it failed). The owner runs check.sh alone with one command, from the 
 makes everything it needs in a fresh temporary folder, finds the repository with \
 git rev-parse --show-toplevel, asks no model and needs no login unless the proof is about \
 one, needs nothing from your working folder and prints what to look at. It calls the tool as \
-plain `iaso`: iaso puts its own lines at the top of the script, which make that command the \
-checkout's own tool under a python that has it, stop the script with a loud line when it \
-cannot run, and clear iaso's and git's location variables with no global git config (so set \
+plain `iaso`, and python, python3 or pytest plainly: iaso puts its own lines at the top of the \
+script, which make iaso the checkout's own tool and python the project's, with pytest, \
+stop the script with a loud line when it cannot run, and clear iaso's and git's location \
+variables with no global git config (so set \
 user.name and user.email in every repository the script makes). Never write your own wrapper \
 and never call python -m iaso or python3 -m iaso: a python without iaso fails in a way that \
 reads as the expected refusal. Right after `iaso hooks install` in a throwaway repository, \

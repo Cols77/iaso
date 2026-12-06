@@ -224,3 +224,25 @@ def test_iaso_never_runs_the_script_itself(root: Path, tmp_path: Path) -> None:
     ran = tmp_path / "ran"
     _evaluated(root, f"#!/bin/bash\ntouch '{ran.as_posix()}'\n")
     assert not ran.exists() and list((root / ".iaso" / "proofs").glob("*-check.sh"))
+
+
+@pytest.mark.sr("SR-472")
+def test_a_script_running_python_or_pytest_gets_the_projects_interpreter() -> None:
+    """A check that runs `python3 -m pytest` runs the project's interpreter, which has pytest,
+    not the system python3 (SR-440's live check)."""
+    import shutil
+    import subprocess
+
+    script = '#!/bin/bash\npython3 -m pytest -q tests/x.py\n'
+    text = proof.with_prelude(script)
+    assert text.startswith("#!/bin/bash\n" + proof.GUIDED_PRELUDE)
+    assert proof.with_prelude('#!/bin/bash\necho hello\n') == '#!/bin/bash\necho hello\n'
+    bash = shutil.which("bash")
+    if bash is None or not (Path(__file__).resolve().parents[2] / "src" / "iaso").is_dir():
+        pytest.skip("needs bash and the source tree")
+    probe = proof.GUIDED_PRELUDE + 'command -v python3; command -v pytest\n'
+    found = subprocess.run([bash, "-c", probe], cwd=Path(__file__).resolve().parents[2],
+                           capture_output=True, text=True, timeout=60)
+    assert found.returncode == 0, found.stderr
+    py3, tool = found.stdout.split()
+    assert Path(py3).parent == Path(tool).parent and Path(py3).parent.name.startswith("tmp")
