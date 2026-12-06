@@ -8,7 +8,8 @@ Rules (every field compared as parsed values, so formatting never conflicts):
 
 - unchanged on both sides keeps the base; changed on one side takes it; changed identically
   on both takes it;
-- changed differently on both: ``links`` three-way set merge (never a conflict);
+- changed differently on both: ``links`` three-way set merge (never a conflict; a pin both
+  sides set differently is the caller's ``pin_side`` choice, ours without one);
   string lists three-way set merge (a conflict only when both sides rewrote one item);
   ``examples`` per example (a clashing new ``EX-n`` from theirs renumbered, with theirs's
   added links that name it); the body through ``git merge-file``; anything else is a
@@ -98,10 +99,14 @@ def text_merge(base: str, ours: str, theirs: str,
 
 
 def _merge_links(base: list[Any], ours: list[Any], theirs: list[Any],
-                 renamed: Mapping[str, str]) -> tuple[list[Any], int]:
+                 renamed: Mapping[str, str],
+                 pin_side: Callable[[Mapping[str, Any]], str | None] | None = None
+                 ) -> tuple[list[Any], int]:
     """Three-way set merge keyed by ``LINK_KEY``; theirs's added links that name a renumbered
-    example are rewritten (``renamed``). Pins: three-way, ours on divergence. Returns the
-    links and the number taken from theirs."""
+    example are rewritten (``renamed``). Pins: three-way; when both sides set different pins,
+    ``pin_side`` (given the link) names the side whose pin is kept, ``"theirs"`` or ours
+    (report-09b5ccb1: the side that changed the linked file, never the stale pin); without
+    it, ours. Returns the links and the number taken from theirs."""
 
     def keyed(items: list[Any]) -> dict[tuple[Any, ...], Any]:
         out: dict[tuple[Any, ...], Any] = {}
@@ -127,6 +132,10 @@ def _merge_links(base: list[Any], ours: list[Any], theirs: list[Any],
             pin_o, pin_t = item.get("pin", MISSING), t[key].get("pin", MISSING)
             if _same(pin_o, pin_b) and not _same(pin_t, pin_b):
                 item = t[key]
+            elif (pin_side is not None and pin_t is not MISSING
+                  and not _same(pin_t, pin_b) and not _same(pin_t, pin_o)
+                  and pin_side(item) == "theirs"):
+                item = t[key]  # both sides pinned: theirs changed the linked file
         out.append(item)
     for key, item in t.items():
         if key in o or key in b:
@@ -273,9 +282,12 @@ def main_is_theirs(labels: tuple[str, str], main: str | None) -> bool:
 
 
 def merge_texts(base: str, ours: str, theirs: str, *, labels: tuple[str, str],
-                reserve_ic: Callable[[], str], main: str | None = None) -> DriverResult:
+                reserve_ic: Callable[[], str], main: str | None = None,
+                pin_side: Callable[[Mapping[str, Any]], str | None] | None = None
+                ) -> DriverResult:
     """Merge one record file (sp6 7.3 to 7.6). ``labels`` are (ours, theirs); ``main`` is the
-    default branch's name: what is settled without a question keeps its side's version."""
+    default branch's name: what is settled without a question keeps its side's version.
+    ``pin_side`` settles a link pin both sides set differently (see ``_merge_links``)."""
     ours_label, theirs_label = labels
     keep_theirs = main_is_theirs(labels, main)
     try:
@@ -307,7 +319,7 @@ def merge_texts(base: str, ours: str, theirs: str, *, labels: tuple[str, str],
         if key == "links":
             merged_links, taken = _merge_links(
                 bv if isinstance(bv, list) else [], ov if isinstance(ov, list) else [],
-                tv if isinstance(tv, list) else [], renamed)
+                tv if isinstance(tv, list) else [], renamed, pin_side)
             if merged_links:
                 result[key] = merged_links
             if taken:

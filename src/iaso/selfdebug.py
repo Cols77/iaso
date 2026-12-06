@@ -526,13 +526,24 @@ def drop_copy(root: Path, wt: Path, branch: str) -> bool:
     return not wt.exists()
 
 
-def _commit(wt: Path, wt_core: Any, case: dict[str, Any]) -> None:
+def _coauthor(model: str) -> str:
+    """The commit trailer naming the model that ran the round: a level or a Claude model id
+    reads as Claude's name; another vendor's model is not Anthropic's, so it gets no trailer."""
+    from iaso.config import LEVELS
+
+    found = re.fullmatch(r"claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?", model)
+    name = (f"Claude {found[1].title()} {found[2]}{f'.{found[3]}' if found[3] else ''}"
+            if found else
+            f"Claude {model.title()}" if model in LEVELS else "")
+    return f"\n\nCo-Authored-By: {name} <noreply@anthropic.com>\n" if name else "\n"
+
+
+def _commit(wt: Path, wt_core: Any, case: dict[str, Any], model: str) -> None:
     changed = set(_changed(wt))
     srs = sorted({r.id for r in wt_core.index().values() if r.id.startswith("SR-")
                   for link in r.links if (link.target.path or "") in changed})
     text = f"Fix iaso for debug case {case['id']}: {case.get('detail', '')}"[:200]
-    text += (f"\n\nSR: {', '.join(srs)}" if srs else "") + \
-        "\n\nCo-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>\n"
+    text += (f"\n\nSR: {', '.join(srs)}" if srs else "") + _coauthor(model)
     with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as f:
         f.write(text)
     try:
@@ -627,7 +638,7 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                         state, why = _verify(core, wt_core, wt, test, runner, judge, baseline,
                                              session, case)
                     if not state:       # a refused commit fails the round with its cause
-                        _commit(wt, wt_core, case)
+                        _commit(wt, wt_core, case, model)
                 except Exception as exc:  # noqa: BLE001 - a round that crashes is a failed round
                     if is_infra(str(exc)) or getattr(exc, "errno", 0) == 28:
                         if made and not _own_commits(root, branch) and not _changed(wt) \

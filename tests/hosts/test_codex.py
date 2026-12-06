@@ -15,6 +15,7 @@ import pytest
 from hosts_helpers import (
     approvals_written,
     approve_in_agent_shell,
+    git,
     make_project,
     snapshot,
 )
@@ -36,7 +37,8 @@ def project(repo: Path, write_record, tmp_path: Path, monkeypatch) -> Path:
     (repo / "AGENTS.md").write_text("# Owner's notes\n\nKeep it simple.\n", "utf-8")
     (repo / ".codex").mkdir()
     (repo / ".codex" / "hooks.json").write_text(json.dumps(
-        {"hooks": {"Stop": [{"hooks": [FOREIGN_HOOK]}]}}), "utf-8")
+        {"hooks": {event: [{"hooks": [FOREIGN_HOOK]}]
+                   for event in ("Stop", "PreToolUse", "PostToolUse")}}), "utf-8")
     (repo / ".codex" / "config.toml").write_text(FOREIGN_TOML, "utf-8")
     return repo
 
@@ -55,7 +57,7 @@ def test_install_idempotent_preserves_foreign(project: Path) -> None:
     assert agents.count("<!-- iaso:begin -->") == 1 and "turn start" in agents
     hooks = json.loads((project / ".codex" / "hooks.json").read_text("utf-8"))["hooks"]
     assert FOREIGN_HOOK in hooks["Stop"][0]["hooks"]
-    for event in ("SessionStart", "UserPromptSubmit", "Stop"):
+    for event, _ in codex.EVENTS:
         commands = [h["command"] for g in hooks[event] for h in g["hooks"]]
         ours = [c for c in commands if "--host codex" in c]
         assert len(ours) == 1 and "--format claude" in ours[0]
@@ -63,6 +65,8 @@ def test_install_idempotent_preserves_foreign(project: Path) -> None:
     assert config["mcp_servers"]["other"]["command"] == "other"
     assert config["shell_environment_policy"]["set"]["IASO_AGENT_SESSION"] == "codex"
     assert "notify" not in config        # Codex ignores it in a project's config
+    assert hooks["PreToolUse"][-1]["matcher"] == "^(Bash|apply_patch)$"
+    assert hooks["PostToolUse"][-1]["matcher"] == "^request_user_input$"
     for event in ("SessionStart", "UserPromptSubmit", "Stop"):
         ours = [h["command"] for g in hooks[event] for h in g["hooks"] if "--host" in h["command"]]
         program = shlex.split(ours[0])[0]
@@ -136,6 +140,69 @@ def _link_running_venv(project: Path) -> None:
         _winapi.CreateJunction(sys.prefix, str(target))
     else:
         target.symlink_to(sys.prefix, target_is_directory=True)
+
+
+def _installed_hook(project: Path, event: str, tool: str, args: dict, **extra) -> dict:
+    hooks = json.loads((project / ".codex" / "hooks.json").read_text("utf-8"))["hooks"]
+    command = hooks[event][-1]["hooks"][0]["command"]
+    data = {"hook_event_name": event, "tool_name": tool, "tool_input": args,
+            "session_id": "codex-thread", "cwd": str(project), **extra}
+    result = subprocess.run(_platform_shells(command)[0], cwd=project, input=json.dumps(data),
+                            capture_output=True, text=True, check=True, timeout=30)
+    return json.loads(result.stdout or "{}")
+
+
+@pytest.mark.sr("SR-384")
+def test_installed_tool_guard_uses_the_effective_checkout(project: Path, tmp_path: Path) -> None:
+    _link_running_venv(project)
+    codex.install(project, launcher="venv")
+    worktree = tmp_path / "worktree"
+    git(project, "worktree", "add", "-qb", "work", str(worktree))
+    for tool, command in (
+        ("Bash", "printf blocked > src/calc.py"),
+        ("apply_patch", "*** Begin Patch\n*** Add File: src/new file.py\n+ok\n*** End Patch"),
+        ("apply_patch", "*** Begin Patch\n  *** Add File: src/indented.py\n+ok\n*** End Patch"),
+    ):
+        args = {"command": command}
+        blocked = _installed_hook(project, "PreToolUse", tool, args)["hookSpecificOutput"]
+        assert blocked["permissionDecision"] == "deny"
+        assert "worktree" in blocked["permissionDecisionReason"]
+        assert _installed_hook(project, "PreToolUse", tool, args, cwd=str(worktree)) == {}
+    move = ("*** Begin Patch\n*** Update File: src/calc.py\n"
+            f"*** Move to: {project / 'src' / 'renamed.py'}\n*** End Patch")
+    blocked = _installed_hook(project, "PreToolUse", "apply_patch", {"command": move},
+                              cwd=str(worktree))["hookSpecificOutput"]
+    assert blocked["permissionDecision"] == "deny"
+    assert _installed_hook(project, "PreToolUse", "Bash", {"command": "cat src/calc.py"}) == {}
+
+
+@pytest.mark.sr("SR-440")
+def test_installed_answer_hook_requires_the_exact_native_question(project: Path) -> None:
+    from iaso.api import open_core
+    from iaso.capture import proof
+
+    _link_running_venv(project)
+    codex.install(project, launcher="venv")
+    (project / "check.sh").write_text("printf working\n", encoding="utf-8")
+    core = open_core(project)
+    proof.set_guided(core, "SR-001", "check.sh", "It prints working", "It fails to run")
+    args = proof.ask(core, "SR-001", "codex-thread")
+    question = args["questions"][0]
+    question["id"] = "guided_proof"
+    response = json.dumps({"answers": {"guided_proof": {"answers": [proof.YES]}}})
+    _installed_hook(project, "PostToolUse", "request_user_input_async", args,
+                    tool_response=response)
+    wrapper = json.dumps([{"question": question["question"], "answer": proof.YES,
+                           "questionItemId": "async-question"}])
+    _installed_hook(project, "UserPromptSubmit", "", {},
+                    prompt=f"<send_user_message_question_reply>\n{wrapper}\n"
+                           "</send_user_message_question_reply>")
+    different = {"questions": [{**question, "question": "Did it work?"}]}
+    _installed_hook(project, "PostToolUse", "request_user_input", different, tool_response=response,
+                    session_id="another-thread")
+    assert not proof.owner_confirmed(open_core(project), "SR-001")
+    _installed_hook(project, "PostToolUse", "request_user_input", args, tool_response=response)
+    assert proof.owner_confirmed(open_core(project), "SR-001")
 
 
 def _platform_shells(command: str) -> list[list[str] | str]:

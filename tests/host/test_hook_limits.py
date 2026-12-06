@@ -100,7 +100,7 @@ def test_codex_hook_timeouts_sit_above_the_hard_limit_and_grace(tmp_path: Path) 
     data = codex._hooks_data(tmp_path / "hooks.json", ["uv", "run", "iaso"])
     timeouts = [h["timeout"] for groups in data["hooks"].values() for g in groups
                 for h in g["hooks"]]
-    assert len(timeouts) == 3
+    assert len(timeouts) == 5   # session-start, prompt, pre-tool, question-answer, stop
     assert min(timeouts) > hookio.HARD_LIMIT_S + STOP_GRACE_S
 
 

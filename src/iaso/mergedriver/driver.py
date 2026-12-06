@@ -21,7 +21,9 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Any
 
 from iaso.paths import state_dir
 
@@ -181,6 +183,49 @@ def labels_of(root: Path, argv_labels: list[str]) -> tuple[str, str]:
     return _branch_name(root, ours.strip()), _theirs_name(root, theirs.strip())
 
 
+def pin_side_of(root: Path, labels: tuple[str, str], main: str | None
+                ) -> Callable[[Mapping[str, Any]], str | None]:
+    """The ``pin_side`` of ``merge_texts`` under ``git merge`` (report-09b5ccb1): for a link
+    to a file whose pin both sides set differently, ``"theirs"`` when only theirs changed the
+    file since the merge base, or when both did and theirs is the default branch (its pin is
+    the landed one; ours's change is what is left to judge); None (ours's pin) otherwise,
+    and whenever git cannot say. git runs only for such a link, the merge base once."""
+    from iaso.mergedriver.merge import main_is_theirs
+
+    root = Path(root)
+    found: dict[str, tuple[str, str] | None] = {}
+
+    def commits() -> tuple[str, str] | None:
+        if "pair" not in found:
+            heads = [key[len("GITHEAD_"):] for key in os.environ
+                     if re.fullmatch(r"GITHEAD_[0-9a-fA-F]{40,64}", key)]
+            base = _git(root, "merge-base", "HEAD", heads[0]) if len(heads) == 1 else None
+            found["pair"] = (base, heads[0]) if base else None
+        return found["pair"]
+
+    def changed(base: str, side: str, path: str) -> bool | None:
+        out = _git(root, "diff", "--name-only", base, side, "--", f":(literal){path}")
+        return None if out is None else bool(out)
+
+    def side(link: Mapping[str, Any]) -> str | None:
+        path = link.get("path") or str(link.get("test") or "").split("::", 1)[0]
+        if not isinstance(path, str) or not path:
+            return None
+        pair = commits()
+        if pair is None:
+            return None
+        base, theirs = pair
+        by_theirs = changed(base, theirs, path)
+        if not by_theirs:
+            return None
+        by_ours = changed(base, "HEAD", path)
+        if by_ours is False or (by_ours and main_is_theirs(labels, main)):
+            return "theirs"
+        return None
+
+    return side
+
+
 def _read(path: str) -> str:
     with open(path, "rb") as handle:
         return handle.read().decode("utf-8", errors="replace")
@@ -201,9 +246,10 @@ def main(argv: list[str]) -> int:
     from iaso.mergedriver.merge import merge_texts
 
     labels = labels_of(root, argv[4:6])
+    main = default_branch_of(root)
     result = merge_texts(_read(base_path), _read(ours_path), _read(theirs_path),
                          labels=labels, reserve_ic=lambda: reserve_ic(root),
-                         main=default_branch_of(root))
+                         main=main, pin_side=pin_side_of(root, labels, main))
     with open(ours_path, "wb") as handle:
         handle.write(result.text.encode("utf-8"))
     for note in result.notes:
