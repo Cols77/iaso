@@ -613,3 +613,33 @@ def test_d00cbd91_the_hermes_evaluator_hands_its_cases_the_workspace_and_every_c
     scratch, env = seen[0]
     assert env[runmod.EVAL_WORKSPACE] == str(scratch)
     assert str(Path(core.root).resolve()) in env[runmod.EVAL_TREE].split(os.pathsep)
+
+
+@pytest.mark.sr("SR-397")
+def test_d00cbd91_review_the_refusal_and_the_brief_say_how_and_paths_match_exactly(
+        tmp_path) -> None:
+    """batch-ten review of the guard: the refusal and the brief give a usable recovery (a copy
+    with no origin, used with --root: the evaluator's shell has no cd); a checkout named with
+    punctuation after it is caught, a longer name that only starts like it is not, and a
+    symlinked alias of a checkout is caught too."""
+    from iaso.evaluate import run as runmod
+
+    real, workspace = tmp_path / "app", tmp_path / "ws"
+    real.mkdir()
+    workspace.mkdir()
+    alias = tmp_path / "alias"
+    alias.symlink_to(real)
+    env = {runmod.EVAL_WORKSPACE: str(workspace),
+           runmod.EVAL_TREE: os.pathsep.join(proofcheck._checkouts(alias))}
+    copy = workspace / "tree"
+    copy.mkdir()
+
+    def why(text: str) -> str:
+        return runmod.case_outside_copy(workspace / "c", workspace / "runs", copy, [text], env)
+
+    assert why(f"work in {real}!") and why(f"cd {alias}; build") and why(f"see {real}.")
+    assert not why(f"read {real}.bak and {real}ing") and not why("nothing named")
+    refusal = runmod.case_outside_copy(workspace / "c", workspace / "runs", real, [], env)
+    assert f"--root {workspace.resolve()}/tree" in refusal and "remote remove origin" in refusal
+    brief = proofcheck.hermes_brief(workspace, real, "x/y:free")
+    assert f"--root {workspace}/tree" in brief and "remote remove origin" in brief

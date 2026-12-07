@@ -9,7 +9,9 @@ or repository file holds it."""
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import secrets
 import stat
 import subprocess
@@ -183,40 +185,49 @@ def profiles_root() -> Path:
 
 
 LEFT_BEHIND_S = 3600   # a profile named without its process id is taken as left behind after
+OWNER_FILE = ".iaso-owner"    # the host and process that made the profile
+_PID_NAME = re.compile(r"([0-9]+)-[0-9a-f]+")
 
 
-def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
+def _host() -> str:
+    import socket
+
+    return socket.gethostname()
 
 
-def _sweep_left_behind(root: Path, prefix: str, binary: str, env: Mapping[str, str]) -> None:
-    """report-ba4b4059: an evaluator killed mid-run (a terminal's timeout) never reaches its
-    cleanup and leaves its profile behind, key file included. Before a new profile is made,
-    every ``prefix`` profile whose process is gone loses its key file first, then its folder;
-    one named before the process id was in the name, once it is ``LEFT_BEHIND_S`` old."""
-    import shutil
+def _left_behind(old: Path, prefix: str) -> bool:
+    """Whether profile ``old`` belongs to no running evaluator: made on this host by a process
+    that is gone, or named the old way (no process id) and ``LEFT_BEHIND_S`` old. A profile of
+    another host (a shared home) is never taken: its process cannot be seen from here."""
     import time
 
+    from iaso.understand.worker import _pid_alive  # Windows-safe: os.kill would end it there
+
+    named = _PID_NAME.fullmatch(old.name[len(prefix):])
+    if named is None:
+        return time.time() - old.stat().st_mtime >= LEFT_BEHIND_S
+    try:
+        host = json.loads((old / OWNER_FILE).read_text("utf-8")).get("host")
+    except (OSError, ValueError, AttributeError):
+        host = None
+    return host == _host() and not _pid_alive(int(named.group(1)))
+
+
+def _sweep_left_behind(root: Path, prefix: str) -> None:
+    """report-ba4b4059: an evaluator killed mid-run (a terminal's timeout) never reaches its
+    cleanup and leaves its profile behind, key file included. Before a new profile is made,
+    every ``prefix`` profile left behind (``_left_behind``) loses its key file first, then its
+    folder. Nothing here may stop the new profile: a profile that cannot be read or removed
+    is left for a later sweep."""
+    import shutil
+
     for old in root.glob(prefix + "*") if root.is_dir() else ():
-        if not old.is_dir():
-            continue
-        owner = old.name[len(prefix):].split("-", 1)[0]
-        if owner.isdigit() and _alive(int(owner)):
-            continue
-        if not owner.isdigit() and time.time() - old.stat().st_mtime < LEFT_BEHIND_S:
-            continue
-        (old / ".env").unlink(missing_ok=True)
         try:
-            subprocess.run([binary, "profile", "delete", "-y", old.name], env=dict(env),
-                           capture_output=True, text=True, timeout=60)
-        except (OSError, subprocess.SubprocessError):
-            pass   # Hermes could not forget it; the folder still goes
+            if not old.is_dir() or not _left_behind(old, prefix):
+                continue
+            (old / ".env").unlink(missing_ok=True)
+        except (OSError, ValueError, OverflowError):
+            continue
         shutil.rmtree(old, ignore_errors=True)
 
 
@@ -233,11 +244,13 @@ def throwaway_profile(binary: str, env: Mapping[str, str] | None = None,
     profile to Hermes before iaso's plugin is installed in it (the caller installs it, then
     makes the first Hermes call)."""
     base = {k: v for k, v in (os.environ if env is None else env).items() if k != "HERMES_HOME"}
-    _sweep_left_behind(profiles_root(), prefix, binary, base)
-    # the process id in the name tells a later run whether this one can still clean up itself
+    _sweep_left_behind(profiles_root(), prefix)
+    # the process id in the name and the host beside it tell a later run whether this one can
+    # still clean up itself
     name = f"{prefix}{os.getpid()}-{secrets.token_hex(4)}"
     home = profiles_root() / name
     home.mkdir(parents=True)
+    (home / OWNER_FILE).write_text(json.dumps({"host": _host(), "pid": os.getpid()}), "utf-8")
     try:
         # the key goes straight to setup: os.environ is never changed, so evaluator groups
         # running in threads cannot leave it there for later children (report-ebef4ca0)

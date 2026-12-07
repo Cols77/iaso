@@ -406,6 +406,7 @@ def test_ex4_profiles_an_evaluator_left_behind_lose_their_key_and_go(
     """report-ba4b4059 (live smoke 2026-12-07): evaluators killed by a terminal's timeout left
     four profiles with the key file in them. The next profile sweeps every one whose process is
     gone (and one named the old way, once an hour old), keeping those of live processes."""
+    import json
     import time
 
     from iaso.hosts.hermes import models
@@ -415,15 +416,26 @@ def test_ex4_profiles_an_evaluator_left_behind_lose_their_key_and_go(
     root = models.profiles_root()
     gone = subprocess.Popen(["true"])
     gone.wait()                                      # a process id nobody holds any more
-    names = {"dead": f"iaso-eval-{gone.pid}-aaaa1111", "live": f"iaso-eval-{os.getpid()}-bbbb2222",
-             "old": "iaso-eval-cccc3333", "young": "iaso-eval-dddd4444"}
-    for name in names.values():
+    here, there = models._host(), "another-host"
+    names = {"dead": (f"iaso-eval-{gone.pid}-aaaa1111", here),
+             "live": (f"iaso-eval-{os.getpid()}-bbbb2222", here),
+             "elsewhere": (f"iaso-eval-{gone.pid}-eeee5555", there),   # a shared home
+             "old": ("iaso-eval-cccc3333", None), "young": ("iaso-eval-dddd4444", None),
+             "digits": ("iaso-eval-12345678", None)}            # old-style, not a process id
+    for name, host in names.values():
         (root / name).mkdir(parents=True)
         (root / name / ".env").write_text(f"{KEY_NAME}={KEY}\n", "utf-8")
+        if host:
+            (root / name / models.OWNER_FILE).write_text(json.dumps({"host": host}), "utf-8")
+    broken = root / f"iaso-eval-{gone.pid}-ffff6666"                 # cannot be cleaned
+    (broken / ".env").mkdir(parents=True)
+    (broken / models.OWNER_FILE).write_text(json.dumps({"host": here}), "utf-8")
     hour_ago = time.time() - models.LEFT_BEHIND_S - 60
-    os.utime(root / names["old"], (hour_ago, hour_ago))
+    os.utime(root / names["old"][0], (hour_ago, hour_ago))
     with models.throwaway_profile(shutil.which("hermes")) as home:
         assert home.name.startswith(f"iaso-eval-{os.getpid()}-")
-        assert not (root / names["dead"]).exists() and not (root / names["old"]).exists()
-        assert (root / names["live"] / ".env").exists() and (root / names["young"]).exists()
+        assert json.loads((home / models.OWNER_FILE).read_text("utf-8"))["host"] == here
+        gone_now = {k for k, (n, _h) in names.items() if not (root / n).exists()}
+        assert gone_now == {"dead", "old"}
+        assert (root / names["live"][0] / ".env").exists()
     assert not home.exists()
