@@ -1,15 +1,16 @@
 """The band's press on a new study opens the browser room on it (SR-294 EX-3, EX-4).
 
-Only ``iaso mod room`` calls this, after the panel's key check, so the room never opens
-without the owner's press (EX-2). The room's capability is derived from the panel's key, which
-the agent never holds: a room this panel started answers it, any other room does not, and a
-press then starts a new one. ``room.json`` in the session folder keeps the origin only."""
+An ordinary study opens through the panel's key check. A reviewed design preview opens
+through the plan's publication path (SR-492). The panel's room capability is derived from
+its key, which the agent never holds. A press starts a new room if the panel's room is
+unavailable. ``room.json`` in the session folder keeps the origin only."""
 
 from __future__ import annotations
 
 import hashlib
 import http.client
 import os
+import secrets
 import subprocess
 import sys
 import urllib.parse
@@ -19,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from iaso import study
+from iaso.paths import state_dir
 from iaso.understand import files
 
 ROOM_FILE = "room.json"
@@ -84,3 +86,28 @@ def open_study(root: Path, session: str, key: str, slug: str) -> dict[str, Any]:
     webbrowser.open(f"{origin}/?study={urllib.parse.quote(slug)}#token={token}")
     opened = study.mark(root, slug, "opened")
     return {"origin": origin, "slug": slug, "status": opened["status"]}
+
+
+def open_design_preview(root: Path, slug: str) -> None:
+    """Open the newly published preview once, using a fresh local room capability."""
+    found = study.get(root, slug)
+    if found.get("design_preview") != "yes":
+        raise LookupError("This study is not a design preview")
+    if found["status"] != "new":
+        return
+    claim = state_dir(root) / "cache" / "preview-opens" / slug
+    claim.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        claim.touch(exist_ok=False)
+    except FileExistsError:
+        return
+    try:
+        token = secrets.token_urlsafe(32)
+        origin = _start(root, token)
+        url = f"{origin}/?study={urllib.parse.quote(slug)}#token={token}"
+        if not webbrowser.open(url):
+            raise OSError("the default browser did not open")
+    except (OSError, webbrowser.Error):
+        claim.unlink(missing_ok=True)
+        raise
+    study.mark(root, slug, "opened")
