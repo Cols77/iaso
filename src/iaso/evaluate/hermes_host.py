@@ -52,7 +52,9 @@ def missing() -> str | None:
     """The one line to print when the run cannot start, else None."""
     import shutil
 
-    if not os.environ.get(KEY_ENV):
+    from iaso.hosts.hermes import models
+
+    if not models.find_key():
         return f"set {KEY_ENV} in the environment: Hermes reaches OpenRouter with it"
     if shutil.which("hermes") is None:
         return "Hermes was not found on this machine (the hermes command)"
@@ -106,7 +108,7 @@ def owner_dispatcher(model: str, log: ModelLog) -> Any:
 def hermes_turn(binary: str, scratch: Path, message: str, *, model: str, session_id: str | None,
                 system: str, timeout_s: float | None, env: dict[str, str] | None = None,
                 max_turns: int | None = None, ask: dict[str, str] | None = None,
-                log: ModelLog | None = None) -> dict[str, Any]:
+                log: ModelLog | None = None, paid_fallback: bool = True) -> dict[str, Any]:
     """One ``hermes -z`` call in the scratch repository (the first carries the agent brief; the
     later ones continue the session). A model that fails is tried once more on the paid one."""
     log = log if log is not None else ModelLog()
@@ -116,7 +118,7 @@ def hermes_turn(binary: str, scratch: Path, message: str, *, model: str, session
     prompt = message if session_id else f"{system}\n\n{message}"
     out: dict[str, Any] = {"text": "", "session_id": session_id, "capped": False, "error": ""}
     last = ""
-    for tried in dict.fromkeys((model, PAID_FALLBACK)):
+    for tried in dict.fromkeys((model, PAID_FALLBACK) if paid_fallback else (model,)):
         usage = scratch.parent / "hermes-usage.json"
         usage.unlink(missing_ok=True)
         argv = [binary, "-z", prompt, "-m", tried, "--provider", "openrouter", "--yolo",

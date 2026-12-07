@@ -74,6 +74,32 @@ running it.
 """
 
 
+BRIEF_CASE = "`iaso evaluate case <folder> --runs-dir runs`"   # relative: the Claude cwd only
+HERMES_BRIEF = """
+This project runs through Hermes, with no Claude. Your workspace is {workspace}: it is your \
+working folder, and every file you write goes under it, never anywhere else. The built tree at \
+{root} is read-only to you: read it, but never write, create, move or delete anything in it, \
+never run git commands that change it, and never run a command with the built tree as its \
+working folder (no `cd {root}`). Write each case folder under your workspace and run it with \
+absolute paths: `iaso evaluate case {workspace}/<case> --host hermes --model {model} \
+--runs-dir {workspace}/runs`: Hermes on OpenRouter works as the agent and plays the scripted \
+owner, and its profile is already set up in your environment (HERMES_HOME). Never read, print \
+or copy any key.
+"""
+
+
+def hermes_brief(workspace: Path, root: Path, model: str) -> str:
+    """report-122cf13b: the Hermes evaluator has no sandbox and no ``--add-dir``, so the brief
+    names its workspace and gives case folders and ``--runs-dir`` as absolute paths under it;
+    with relative ones the session worked from inside the built tree and left eval_case/ and
+    runs/ there, which turned every verdict into TREE_NOT_HELD. Returns the whole system text:
+    BRIEF's relative case command is made absolute under the workspace too."""
+    case = (f"`iaso evaluate case {workspace}/<case> --host hermes --model {model} "
+            f"--runs-dir {workspace}/runs`")
+    return (BRIEF.replace(BRIEF_CASE, case)
+            + HERMES_BRIEF.format(workspace=workspace, root=root, model=model))
+
+
 @dataclass
 class Verdict:
     name: str
@@ -172,9 +198,39 @@ def _read_check(workspace: Path) -> tuple[str, str, str]:
 
 def evaluate(root: Path, name: str, subject: str, *, model: str = "sonnet", minutes: int = 30,
              claude: Any = runmod._claude_call, binary: str | None = None,
-             runs_dir: Path | None = None) -> Verdict:
-    """SR-397 EX-7: one fresh session (no ``--resume``) in a folder outside the repository."""
+             runs_dir: Path | None = None, host: str | None = None) -> Verdict:
+    """SR-397 EX-7: one fresh session (no ``--resume``) in a folder outside the repository.
+    SR-477: with ``host`` hermes (by default when understand.dispatch starts with hermes) the
+    session and its case runs go through ``hermes -z`` on an OpenRouter model, no Claude."""
     root = Path(root)
+    if host is None:
+        from iaso.config import load_config
+
+        first = str(load_config(root).understand.dispatch or "").split(",")[0].strip().lower()
+        host = "hermes" if first == "hermes" else "claude-code"
+    if host == "hermes":
+        import functools
+
+        from iaso.evaluate import hermes_host
+        from iaso.hosts.hermes import models as hermes_models
+
+        if binary is None:
+            why = hermes_host.missing()
+            if why:
+                return Verdict(name, "could not check", why, Path())
+            binary = shutil.which("hermes")
+        if "/" not in model:   # a Claude level is no OpenRouter id: the configured free model
+            model = hermes_models.DEFAULT_MODEL
+        from iaso.config import load_config
+
+        paid = load_config(root).understand.paid_fallback
+        if claude is runmod._claude_call:
+            claude = functools.partial(_hermes_session, log=hermes_host.ModelLog(),
+                                       paid_fallback=paid)
+        # the profile lives in this run's env only (groups run in threads), never os.environ
+        with hermes_models.throwaway_profile(binary, paid_fallback=paid) as home:
+            return _evaluate(root, name, subject, model, minutes, claude, binary, "hermes",
+                             {"HERMES_HOME": str(home)})
     from iaso.hosts.claude_code import claude_binary, claude_missing
 
     codex = False
@@ -190,6 +246,22 @@ def evaluate(root: Path, name: str, subject: str, *, model: str = "sonnet", minu
     binary = binary or claude_binary()
     if binary is None:
         return Verdict(name, "could not check", claude_missing(), Path())
+    return _evaluate(root, name, subject, model, minutes, claude, binary, host, {}, codex)
+
+
+def _hermes_session(binary: str, scratch: Path, message: str, *, extra: Any = None,
+                    tools: Any = None, **kw: Any) -> dict[str, Any]:
+    """The evaluator's session through Hermes: Claude's ``--add-dir`` and tool list have no
+    Hermes form (the built tree's path is in the message; Hermes reads it), so they are dropped
+    rather than passed to ``hermes_turn``, which refused them (smoke 2026-12-07)."""
+    from iaso.evaluate import hermes_host
+
+    return hermes_host.hermes_turn(binary, scratch, message, **kw)
+
+
+def _evaluate(root: Path, name: str, subject: str, model: str, minutes: int, claude: Any,
+              binary: str, host: str, extra_env: dict[str, str],
+              codex: bool = False) -> Verdict:
     workspace = Path(tempfile.mkdtemp(prefix="iaso-proof-"))
     try:
         before = _fingerprint(root)
@@ -199,8 +271,14 @@ def evaluate(root: Path, name: str, subject: str, *, model: str = "sonnet", minu
         if (root / "src" / "iaso").is_dir():   # the case and the scratch hooks run the tree
             env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(root / "src"),
                                                               env.get("PYTHONPATH", "")]))
-        system = BRIEF + live(root, binary, env, "codex" if codex else "claude")
-        message = f"{subject}\nThe built tree is at {root}."
+        env.update(extra_env)
+        if host == "hermes":   # report-122cf13b: no sandbox, so the brief keeps it out
+            system = hermes_brief(workspace, root, model)
+            message = (f"{subject}\nYour workspace is {workspace}; work only there. The built "
+                       f"tree is at {root}: read it, never write in it.")
+        else:
+            system = BRIEF + live(root, binary, env, "codex" if codex else "claude")
+            message = f"{subject}\nThe built tree is at {root}."
         from iaso.config import load_config, model_of
 
         began = time.monotonic()
@@ -216,7 +294,9 @@ def evaluate(root: Path, name: str, subject: str, *, model: str = "sonnet", minu
             (workspace.parent / f"{workspace.name}.txt").unlink(missing_ok=True)
             runmod.remove_leftovers(absent)
         else:
-            chosen = model_of(load_config(root), model, "claude-code")
+            # an OpenRouter id on Hermes is used as it is; a Claude level maps to its model
+            chosen = model if host == "hermes" else model_of(load_config(root), model,
+                                                             "claude-code")
             got = claude(binary, workspace, message, model=chosen, session_id=None,
                          system=system, timeout_s=minutes * 60, env=env, max_turns=None,
                          extra=["--add-dir", str(root)],

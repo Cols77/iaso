@@ -377,3 +377,125 @@ def test_check_fix_returns_empty_when_verified(tmp_path, monkeypatch) -> None:
     assert proofcheck.check_fix(tmp_path, case, "b", run=no) == "why"
     monkeypatch.setattr("iaso.selfdebug._checked_out", lambda root, branch: None)
     assert "no worktree" in proofcheck.check_fix(tmp_path, case, "b", run=ok)
+
+
+def test_sr477_proof_evaluator_runs_through_hermes_without_claude(core, monkeypatch) -> None:
+    """report-b58c2a9d: understand.dispatch hermes: no claude binary; the profile is in each
+    run's env (not os.environ) and the brief sends case runs through --host hermes."""
+    import contextlib
+    import os
+    import shutil
+
+    from iaso.evaluate import hermes_host
+    from iaso.hosts import claude_code
+    from iaso.hosts.hermes import models as hermes_models
+
+    (core.root / ".iaso" / "config.yaml").write_text(
+        "understand:\n  dispatch: hermes\n", encoding="utf-8")
+    monkeypatch.setattr(claude_code, "claude_binary", lambda: None)
+    monkeypatch.setattr(shutil, "which",
+                        lambda n, path=None: "/bin/hermes" if n == "hermes" else None)
+    monkeypatch.setattr(hermes_host, "missing", lambda: None)
+    homes = iter(["/tmp/profile-a", "/tmp/profile-b"])
+    monkeypatch.setattr(hermes_models, "throwaway_profile",
+                        lambda binary, **kw: contextlib.nullcontext(Path(next(homes))))
+    monkeypatch.delenv("HERMES_HOME", raising=False)
+    fake = Fake()
+    seen = []
+
+    def turn(binary, scratch, message, **kw):
+        seen.append((binary, kw["env"].get("HERMES_HOME"), kw["model"], kw["system"]))
+        return fake(binary, scratch, message, **kw)
+
+    rows = proofcheck.evaluate_proofs(core, ["SR-001", "SR-002"], claude=turn)
+    assert [r["verdict"] for r in rows] == ["verified", "verified"]
+    assert [s[1] for s in seen] == ["/tmp/profile-a"]
+    assert "HERMES_HOME" not in os.environ
+    assert all(s[0] == "/bin/hermes" and "/" in s[2] and "--host hermes" in s[3] for s in seen)
+
+
+def test_sr477_the_real_hermes_turn_gets_no_claude_flags_and_the_free_only_setting(
+        core, monkeypatch) -> None:
+    """batch-ten review (live smoke 2026-12-07): the evaluator handed Claude's extra= and tools=
+    to hermes_turn, which refused them (TypeError) and every proof came back could not check;
+    understand.paid_fallback false never reached it either. Through the real default runner,
+    hermes_turn now gets only its own arguments and the free-only setting."""
+    import contextlib
+    import inspect
+    import shutil
+
+    from iaso.evaluate import hermes_host
+    from iaso.hosts import claude_code
+    from iaso.hosts.hermes import models as hermes_models
+
+    (core.root / ".iaso" / "config.yaml").write_text(
+        "understand:\n  dispatch: hermes\n  paid_fallback: false\n", encoding="utf-8")
+    monkeypatch.setattr(claude_code, "claude_binary", lambda: None)
+    monkeypatch.setattr(shutil, "which",
+                        lambda n, path=None: "/bin/hermes" if n == "hermes" else None)
+    monkeypatch.setattr(hermes_host, "missing", lambda: None)
+    monkeypatch.setattr(hermes_models, "throwaway_profile",
+                        lambda binary, **kw: contextlib.nullcontext(Path("/tmp/profile-c")))
+    real = inspect.signature(hermes_host.hermes_turn)
+    fake, got = Fake(), []
+
+    def strict(binary, scratch, message, **kw):
+        real.bind(binary, scratch, message, **kw)      # a TypeError here is the old crash
+        got.append(kw)
+        return fake(binary, scratch, message, **kw)
+
+    monkeypatch.setattr(hermes_host, "hermes_turn", strict)
+    rows = proofcheck.evaluate_proofs(core, ["SR-001"])
+    assert [r["verdict"] for r in rows] == ["verified"]
+    assert got and got[0]["paid_fallback"] is False
+    assert "extra" not in got[0] and "tools" not in got[0]
+
+
+def test_report_122cf13b_hermes_evaluator_works_in_its_workspace_not_the_built_tree(
+        core, monkeypatch) -> None:
+    """report-122cf13b (smoke hermes-unatt-smoke5): the Hermes brief said `--runs-dir runs`
+    with relative paths and named only the built tree, so the session worked from inside it,
+    left eval_case/ and runs/ there, and the verdict became TREE_NOT_HELD. Hermes has no
+    sandbox: the brief names the workspace, and the case folder and --runs-dir are absolute
+    paths under it. The double works where the brief and message send it: in the folder named
+    as its workspace, else (as the live session did) in the built tree the message names."""
+    import contextlib
+    import shutil
+
+    from iaso.evaluate import hermes_host
+    from iaso.hosts import claude_code
+    from iaso.hosts.hermes import models as hermes_models
+
+    (core.root / ".iaso" / "config.yaml").write_text(
+        "understand:\n  dispatch: hermes\n", encoding="utf-8")
+    monkeypatch.setattr(claude_code, "claude_binary", lambda: None)
+    monkeypatch.setattr(shutil, "which",
+                        lambda n, path=None: "/bin/hermes" if n == "hermes" else None)
+    monkeypatch.setattr(hermes_host, "missing", lambda: None)
+    monkeypatch.setattr(hermes_models, "throwaway_profile",
+                        lambda binary, **kw: contextlib.nullcontext(Path("/tmp/profile-d")))
+    fake, seen = Fake(), []
+
+    def session(binary, scratch, message, **kw):
+        system = kw["system"]
+        seen.append((scratch, message, system))
+        named = re.search(r"[Yy]our workspace is (\S+?)[:;.]?\s", system + " " + message)
+        where = Path(named.group(1)) if named else Path(
+            re.search(r"The built tree is at (\S+?)\.?$", message, re.M).group(1))
+        command = re.search(r"`iaso evaluate case (\S+) [^`]*--runs-dir (\S+?)`", system)
+        case, runs = (where / Path(p) for p in command.groups())   # absolute stays absolute
+        case = case.parent / "eval_case" if case.name == "<case>" or case.name == "<folder>" \
+            else case
+        case.mkdir(parents=True, exist_ok=True)
+        (case / "requests.json").write_text('["check it"]', encoding="utf-8")
+        runs.mkdir(parents=True, exist_ok=True)
+        (runs / "score.json").write_text("{}", encoding="utf-8")
+        return fake(binary, scratch, message, **kw)
+
+    rows = proofcheck.evaluate_proofs(core, ["SR-001"], claude=session)
+    assert [r["verdict"] for r in rows] == ["verified"], rows
+    scratch, message, system = seen[0]
+    assert f"--runs-dir {scratch}/runs" in system
+    assert "--runs-dir runs`" not in system
+    assert str(scratch) in message and "never write" in message
+    assert not (core.root / "eval_case").exists() and not (core.root / "runs").exists()
