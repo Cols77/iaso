@@ -657,7 +657,10 @@ def test_d00cbd91_review_the_copy_command_runs_on_a_path_with_a_space(tmp_path) 
     for args in (["init", "-q", "-b", "main"], ["-c", "user.email=t@t", "-c", "user.name=T",
                                                   "commit", "-q", "--allow-empty", "-m", "x"]):
         subprocess.run(["git", "-C", str(real), *args], check=True)
-    subprocess.run(runmod.copy_steps(real, home), shell=True, check=True)
+    commands = runmod.copy_commands(real, home)
+    assert not any("&&" in c for c in commands)     # the evaluator's shell runs plain commands
+    for command in commands:
+        subprocess.run(command, shell=True, check=True)
     remotes = subprocess.run(["git", "-C", str(home / "tree"), "remote"], capture_output=True,
                              text=True, check=True).stdout
     assert (home / "tree" / ".git").is_dir() and remotes.strip() == ""
@@ -678,3 +681,4 @@ def test_3f272f4d_the_hermes_brief_says_a_case_never_tests_the_built_tree(tmp_pa
     assert f"run the check yourself on your copy, with python, python3 or pytest and paths " \
            f"into {workspace}/tree" in text
     assert "Every case runs on that copy" not in text
+    assert "&&" not in text.split("Start by making your own copy")[1].split("That copy")[0]

@@ -249,15 +249,23 @@ EVAL_WORKSPACE = "IASO_EVAL_WORKSPACE"
 EVAL_TREE = "IASO_EVAL_TREE"
 
 
-def copy_steps(tree: Any, home: Any) -> str:
-    """The commands that make the Hermes evaluator's throwaway copy of ``tree`` under ``home``,
-    with no way back to the real repository (its origin removed, no hard links). Paths are
-    shell-quoted: a folder with a space would split the command."""
+def copy_commands(tree: Any, home: Any) -> list[str]:
+    """The two commands, run one after the other, that make the Hermes evaluator's throwaway
+    copy of ``tree`` under ``home`` with no way back to the real repository (its origin
+    removed, no hard links). Two plain commands, not one joined by ``&&``: the evaluator's shell
+    runs only plain commands (proofcheck.BRIEF). Paths are shell-quoted: a folder with a space
+    would split the command."""
     import shlex
 
     copy = shlex.quote(f"{home}/tree")
-    return (f"git clone --quiet --no-hardlinks {shlex.quote(str(tree))} {copy} && "
-            f"git -C {copy} remote remove origin")
+    return [f"git clone --quiet --no-hardlinks {shlex.quote(str(tree))} {copy}",
+            f"git -C {copy} remote remove origin"]
+
+
+def copy_steps(tree: Any, home: Any) -> str:
+    """``copy_commands`` as words: each in backticks, the second after "then"."""
+    first, second = copy_commands(tree, home)
+    return f"`{first}`, then `{second}`"
 
 
 def case_outside_copy(folder: Any, runs_dir: Any, root: Any, texts: Sequence[str],

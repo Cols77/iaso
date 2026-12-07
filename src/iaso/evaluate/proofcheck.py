@@ -101,7 +101,7 @@ def hermes_brief(workspace: Path, root: Path, model: str) -> str:
     # built tree, so the evaluator that ran one for a plain check verified code it never saw;
     # the brief says so and sends every other proof to the copy itself
     copy = (f"Start by making your own copy of the built tree: "
-            f"`{runmod.copy_steps(root, workspace)}`. That copy is what you judge. A case "
+            f"{runmod.copy_steps(root, workspace)}. That copy is what you judge. A case "
             f"(`iaso evaluate case`) never tests the built tree or your copy: it starts a fresh "
             f"agent in a new, empty scratch repository, and its checks see only what that agent "
             f"builds there. So run a case only when the proof is about how an agent works with "
