@@ -86,6 +86,7 @@ class Rig:
             path.chmod(0o755)
         self.state, self.script = tmp / "fake.count", tmp / "fake.json"
         self.merge = tmp / "merge.json"
+        self.db = tmp / "state.db"          # Hermes's session store, empty until a test fills it
         self.merge.write_text(json.dumps({"exit": 0}))
         self.box = LocalBox(str(self.app), {
             "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
@@ -111,7 +112,15 @@ class Rig:
 
         return run_round(self.box, prompt_text="Fix the task.", policy=policy, folder=folder,
                          attempt=att, seconds=seconds, usage_dir=str(self.usage),
-                         python=sys.executable)
+                         python=sys.executable, hermes_db=str(self.db))
+
+    def sessions(self, *models: str) -> None:
+        import sqlite3
+
+        with sqlite3.connect(self.db) as db:
+            db.execute("create table if not exists sessions (id text, model text)")
+            db.executemany("insert into sessions values (?, ?)",
+                           [(f"s{i}", m) for i, m in enumerate(models)])
 
     def prompts(self) -> list[str]:
         k = int(self.state.read_text()) if self.state.exists() else 0

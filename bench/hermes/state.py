@@ -83,12 +83,24 @@ for root in paths:
     for p in glob.glob(io + "/intents/INT-*.md") + glob.glob(io + "/requirements/SR-*.md"):
         out["records"].append({"checkout": root, "id": os.path.basename(p)[:-3],
                                "written": os.path.getmtime(p)})
+out["session_models"] = []
+if len(sys.argv) > 2 and os.path.exists(sys.argv[2]):   # every Hermes session, helpers included
+    import sqlite3
+    try:
+        with sqlite3.connect(f"file:{sys.argv[2]}?mode=ro", uri=True) as db:
+            out["session_models"] = sorted({r[0] for r in db.execute(
+                "select distinct model from sessions") if r[0]})
+    except sqlite3.Error as exc:
+        out["session_models_error"] = str(exc)
 print(json.dumps(out))
 '''
 
 
-def probe(box: Box, python: str = "python3") -> dict[str, Any]:
-    done = box.run([python, "-c", PROBE, box.app], timeout=60)
+HERMES_DB = "/root/.hermes/state.db"
+
+
+def probe(box: Box, python: str = "python3", hermes_db: str = HERMES_DB) -> dict[str, Any]:
+    done = box.run([python, "-c", PROBE, box.app, hermes_db], timeout=60)
     if done.returncode != 0:
         raise RuntimeError(f"state probe failed: {done.stderr.strip()[-400:]}")
     return json.loads(done.stdout)

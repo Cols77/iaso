@@ -84,13 +84,13 @@ def agent_turn(box: Box, prompt: str, session: str | None, seconds: float, model
 def run_round(box: Box, *, prompt_text: str, policy: P.Policy, folder: Path, attempt: A.Attempt,
               seconds: float, released: dict[int, str] | None = None,
               usage_dir: str = "/round-budget", hermes: str = "hermes", iaso: str = "iaso",
-              python: str = "python3") -> A.Attempt:
+              python: str = "python3", hermes_db: str = S.HERMES_DB) -> A.Attempt:
     att, iaso_arm = attempt, attempt.mode in ("observe", "full-loop")
     waits, retries = policy.data.get("waits", {}), policy.data.get("retries", {})
     judge_s, poll_s = float(waits.get("judge_s", 300)), float(waits.get("poll_s", 10))
     deadline = time.monotonic() + seconds
     left = lambda: deadline - time.monotonic()  # noqa: E731
-    seen = S.probe(box, python)
+    seen = S.probe(box, python, hermes_db)
     att.main_start = seen["main"]
     att.intervene("observe", "state probe before the round")
     look_from = float(seen["now"])
@@ -124,8 +124,17 @@ def run_round(box: Box, *, prompt_text: str, policy: P.Policy, folder: Path, att
             if not session:
                 att.end(A.INFRA, "Hermes reported no session id")
                 break
-            seen = S.probe(box, python)
+            seen = S.probe(box, python, hermes_db)
             att.intervene("observe", f"state probe after turn {n}")
+            # every Hermes session, IASO's helpers included (they bypass the launch counter)
+            att.models_used = sorted({*att.models_used, *seen.get("session_models", [])})
+            paid = [m for m in att.models_used if not m.endswith(":free")]
+            if paid:
+                att.end(A.PAID_MODEL, ", ".join(paid))
+                break
+            if S.changed_models(att.model_requested, att.models_used) and \
+                    "model_changed" not in att.flags:
+                att.flags.append("model_changed")
             if A.delivered(att.main_start, seen["main"], seen["merging"]):
                 att.end(A.DELIVERED, f"main {str(att.main_start)[:12]} -> {seen['main'][:12]}")
                 break
@@ -175,7 +184,7 @@ def run_round(box: Box, *, prompt_text: str, policy: P.Policy, folder: Path, att
                 verdict = S.judge_state(seen, session, judge_s)
                 while verdict.state == "pending" and left() > 0:
                     time.sleep(min(poll_s, max(0.0, left())))
-                    seen = S.probe(box, python)
+                    seen = S.probe(box, python, hermes_db)
                     verdict = S.judge_state(seen, session, judge_s)
                 att.judge = {"state": verdict.state, "detail": verdict.detail, "job": verdict.job}
                 att.intervene("observe", f"judge: {verdict.state}")
@@ -230,8 +239,12 @@ def run_round(box: Box, *, prompt_text: str, policy: P.Policy, folder: Path, att
         att.end(A.INFRA, f"{type(exc).__name__}: {exc}")
     finally:
         try:
-            seen = S.probe(box, python)
+            seen = S.probe(box, python, hermes_db)
             att.main_end, att.merging_at_end = seen["main"], bool(seen["merging"])
+            att.models_used = sorted({*att.models_used, *seen.get("session_models", [])})
+            if any(not m.endswith(":free") for m in att.models_used) and \
+                    "paid_model_seen" not in att.flags:
+                att.flags.append("paid_model_seen")
             if iaso_arm and att.loop is None:
                 found = S.loop_of(seen, session)
                 if found:

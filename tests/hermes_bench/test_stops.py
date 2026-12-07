@@ -118,3 +118,12 @@ def test_ex5_a_fallback_model_is_recorded_and_flagged(rig) -> None:
 def test_a_paid_reply_ends_the_attempt(rig) -> None:
     att = rig.run([{"model": "paid/model", "reply": "Hi."}])
     assert att.terminal == {"reason": A.PAID_MODEL, "detail": "paid/model"}
+
+
+def test_a_paid_helper_session_ends_the_attempt(rig) -> None:
+    """IASO's helpers run their own Hermes sessions outside the agent's turn: a paid model there
+    is caught from Hermes's session store, not only from the agent's usage file."""
+    rig.sessions("test/model:free", "deepseek/deepseek-v4.1-flash-1017")
+    att = rig.run([{"write": {**LOOP, **RECORDS, **JUDGED}, "reply": "Captured."}])
+    assert att.terminal["reason"] == A.PAID_MODEL
+    assert "deepseek/deepseek-v4.1-flash-1017" in att.terminal["detail"]
