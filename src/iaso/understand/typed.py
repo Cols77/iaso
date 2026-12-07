@@ -30,6 +30,10 @@ _HEAD = re.compile(r"^" + PREFIX + r"[ \t]+([a-z][a-z-]*)(?:[ \t]+(.*))?$", re.D
 # the plugin's skills answer to /iaso:iaso-intent and /iaso:iaso-clarify, and Codex
 # invokes the same skills as $iaso-intent or $iaso:iaso-intent (likewise clarify).
 _SKILL_SPELLING = re.compile(r"^(?:/iaso:|\$(?:iaso:)?)iaso-(intent|clarify)(?=[ \t])")
+# the skills the plugin ships (Claude Code and Codex alike), and a message's first word that
+# looks like an iaso spelling: the warning for one iaso knows nothing of
+SKILLS = ("iaso-clarify", "iaso-debug", "iaso-intent", "iaso-records", "iaso-study-video")
+_IASO_WORD = re.compile(r"^[/$]iaso[:-]\S*")
 # SR-304: a pasted command arrives wrapped as <pasted_content ...>body</pasted_content ...>
 _PASTE = re.compile(r"^<pasted_content\b[^>]*>(.*?)</pasted_content\b[^>]*>(.*)$", re.DOTALL)
 
@@ -212,14 +216,25 @@ def problem(entry: Any, core: Any) -> str | None:
     return None
 
 
+def unknown_spelling(text: Any) -> str | None:
+    """The first word of ``text`` when it is spelled like an iaso command or skill
+    (``/iaso:<x>``, ``$iaso:<x>``, ``$iaso-<x>``) that neither host has, else None."""
+    word = _IASO_WORD.match(text.strip()) if isinstance(text, str) else None
+    if word is None:
+        return None
+    name = word.group(0)[1:].removeprefix("iaso:")
+    return None if name == "iaso" or name in SKILLS else word.group(0)
+
+
 def on_prompt(core: Any, entry: Any, session: str = "") -> list[str]:
     """What the prompt hook does for the typed commands that need no reading: an undo is done
-    here."""
+    here; a spelling iaso does not know gets one warning and nothing else."""
     if not isinstance(entry, Mapping):
         return []
     parsed = parse(entry.get("text"))
     if parsed is None:
-        return []
+        word = unknown_spelling(entry.get("text"))
+        return [owner_text.UNKNOWN_SPELLING.format(word=word)] if word else []
     if parsed.command == "settle":
         return [owner_text.TYPED_SETTLE_GONE]
     if parsed.command == "undo":

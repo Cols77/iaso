@@ -94,3 +94,27 @@ def test_a_claude_session_started_from_a_codex_shell_opens_its_own_loop(
     assert cmd_intent.run("intent", ["open", "--wait", "--timeout", "5",
                                      "--root", str(repo)]) == 0
     assert cmd_intent.loop_path(repo, "claude-1", digest).exists()
+
+
+@pytest.mark.sr("SR-490")
+@pytest.mark.parametrize("word", ["$iaso:intent", "$iaso-intents", "/iaso:status", "$iaso:iaso-go"])
+def test_an_unknown_iaso_spelling_is_warned_about_and_nothing_runs(word: str) -> None:
+    lines = typed.on_prompt(None, {"text": f"{word} {WORDS}", "digest": "d"})
+    assert len(lines) == 1 and f"does not know {word}," in lines[0], lines
+    assert "$iaso:<skill>" in lines[0] and "iaso-intent" in lines[0]
+    assert typed.parse(f"{word} {WORDS}") is None
+
+
+@pytest.mark.sr("SR-490")
+@pytest.mark.parametrize("text", [
+    "$iaso:iaso-intent " + WORDS, "$iaso-intent " + WORDS, "/iaso:iaso-intent " + WORDS,
+    "/iaso:iaso-debug", "$iaso:iaso-records", "/iaso status", "/iaso:iaso status", "/iaso",
+    "see $iaso:intent", "/wiring up", "$iaso"])
+def test_a_spelling_iaso_knows_gets_no_warning(text: str) -> None:
+    assert typed.unknown_spelling(text) is None
+
+
+@pytest.mark.sr("SR-490")
+def test_the_known_skills_are_the_shipped_ones() -> None:
+    shipped = Path(__file__).resolve().parents[2] / "plugin" / "skills"
+    assert sorted(typed.SKILLS) == sorted(p.name for p in shipped.iterdir() if p.is_dir())
