@@ -119,10 +119,14 @@ def write_key(home: Path, value: str, *, dry_run: bool = False) -> str:
     return "changed"
 
 
-def setup(home: Path | None = None, *, dry_run: bool = False) -> list[str]:
+def setup(home: Path | None = None, *, dry_run: bool = False, key: str = "",
+          paid_fallback: bool = True) -> list[str]:
     """Write the OpenRouter provider, the default model and the fallback chain into the
     profile's ``config.yaml``, keeping every other entry. Returns the lines to print.
-    ``dry_run`` reads the file and reports what would change, writing nothing."""
+    ``dry_run`` reads the file and reports what would change, writing nothing. ``key`` is the
+    key to write (default: ``find_key()``), so a caller never puts it in ``os.environ``
+    (report-ebef4ca0); ``paid_fallback=False`` (understand.paid_fallback) leaves the paid model
+    out of the profile's fallbacks too."""
     import yaml
 
     home = home or hermes_home()
@@ -136,7 +140,7 @@ def setup(home: Path | None = None, *, dry_run: bool = False) -> list[str]:
     model.update({"provider": "openrouter", "base_url": BASE_URL, "default": DEFAULT_MODEL})
     config["model"] = model
     config["fallback_providers"] = [{"provider": "openrouter", "model": m}
-                                    for m in chain()[1:]]
+                                    for m in chain(DEFAULT_MODEL, paid_fallback)[1:]]
     # Hermes loads a plugin only when the profile's plugins.enabled lists it: list iaso here
     plugins = config.get("plugins") if isinstance(config.get("plugins"), dict) else {}
     enabled = plugins.get("enabled") if isinstance(plugins.get("enabled"), list) else []
@@ -146,20 +150,20 @@ def setup(home: Path | None = None, *, dry_run: bool = False) -> list[str]:
     config["plugins"] = plugins
     text = yaml.safe_dump(config, sort_keys=False, allow_unicode=True)
     changed = not path.exists() or path.read_text("utf-8") != text
-    key = find_key()
+    key = key or find_key()
     if not key:
         raise ValueError(missing_key_message())
     key_state = write_key(home, key, dry_run=dry_run)
     if dry_run:
         state = "would change" if changed else "already set"
         return [f"Hermes model: {DEFAULT_MODEL} on OpenRouter ({path}: {state}, nothing written)",
-                "fallbacks: " + ", ".join(chain()[1:]),
+                "fallbacks: " + ", ".join(chain(DEFAULT_MODEL, paid_fallback)[1:]),
                 f"{KEY_ENV} in {home / '.env'}: {key_state}, nothing written"]
     if changed:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, "utf-8")
     return [f"Hermes model: {DEFAULT_MODEL} on OpenRouter ({path})",
-            "fallbacks: " + ", ".join(chain()[1:]),
+            "fallbacks: " + ", ".join(chain(DEFAULT_MODEL, paid_fallback)[1:]),
             f"the {PLUGIN_NAME} plugin is in this profile's plugins.enabled",
             f"{KEY_ENV} from the environment is in Hermes's own secrets file {home / '.env'} "
             f"(owner-only, {key_state}); no iaso or repository file holds it",
@@ -180,7 +184,7 @@ def profiles_root() -> Path:
 
 @contextmanager
 def throwaway_profile(binary: str, env: Mapping[str, str] | None = None,
-                      prefix: str = "iaso-eval-") -> Iterator[Path]:
+                      prefix: str = "iaso-eval-", paid_fallback: bool = True) -> Iterator[Path]:
     """A fresh Hermes profile, set up for OpenRouter with the key in its own secrets file
     (DEC-712), yielded as its home folder and deleted, secrets file included, on the way out.
 
@@ -195,17 +199,10 @@ def throwaway_profile(binary: str, env: Mapping[str, str] | None = None,
     home = profiles_root() / name
     home.mkdir(parents=True)
     try:
-        saved = os.environ.get(KEY_ENV)
-        try:
-            found = find_key(os.environ if env is None else env)
-            if found:
-                os.environ[KEY_ENV] = found
-            setup(home)
-        finally:
-            if saved is None:
-                os.environ.pop(KEY_ENV, None)
-            else:
-                os.environ[KEY_ENV] = saved
+        # the key goes straight to setup: os.environ is never changed, so evaluator groups
+        # running in threads cannot leave it there for later children (report-ebef4ca0)
+        setup(home, key=find_key(os.environ if env is None else env),
+              paid_fallback=paid_fallback)
         yield home
     finally:
         import shutil
