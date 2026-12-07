@@ -59,6 +59,14 @@ def _case(command: str, argv: list[str]) -> int:
     except (OSError, ValueError) as exc:
         print(f"iaso: evaluate case: {exc}")
         return 2
+    from iaso.evaluate import run as runmod
+
+    # report-d00cbd91: inside the Hermes proof evaluator a case runs only in its own copy
+    why = runmod.case_outside_copy(args.folder, args.runs_dir, resolve_root(args.root),
+                                   [task.agent_brief, task.owner_brief, *task.requests])
+    if why:
+        print(f"iaso: evaluate case: {why}")
+        return 2
     extra: dict[str, Any] = {}
     stand_in = owner.ScriptedOwner(args.owner_model, root=resolve_root(args.root))
     if args.host == "hermes":   # SR-477: Hermes works and plays the owner, no Claude
