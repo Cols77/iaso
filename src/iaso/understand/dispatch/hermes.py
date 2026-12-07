@@ -61,10 +61,26 @@ class HermesCliDelegate:
         binary = self._binary()
         if binary is None:
             raise DispatchError("start", self.available() or "Hermes is not available")
-        if len(prompt) > MAX_PROMPT_CHARS:
-            raise DispatchError("start", "the request is too long for Hermes' command line")
-        command = [binary, "-z", prompt, "--safe-mode",
-                   "-t", ",".join(tools) if tools else NARROWEST_TOOLSET]
+        toolset = ",".join(tools) if tools else NARROWEST_TOOLSET
+        if len(prompt) <= MAX_PROMPT_CHARS:
+            return self._chain(
+                [binary, "-z", prompt, "--safe-mode", "-t", toolset], model, timeout_s, job_id)
+        # a long prompt goes by file, not the command line (Hermes v0.23.6: --query-file)
+        folder = tempfile.mkdtemp(prefix="iaso-prompt-")
+        try:
+            path = os.path.join(folder, "prompt.txt")
+            try:
+                with open(path, "w", encoding="utf-8") as handle:
+                    handle.write(prompt)
+            except OSError as exc:
+                raise DispatchError(
+                    "start", f"the request could not be handed to Hermes by file: {exc}") from exc
+            return self._chain([binary, "chat", "--query-file", path, "--oneshot", "--safe-mode",
+                                "-t", toolset], model, timeout_s, job_id)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def _chain(self, command: list[str], model: str, timeout_s: float, job_id: str) -> str:
         env = {k: v for k, v in self._env.items() if k != "IASO_WORKER"}
         env["IASO_JOB"] = job_id
         if "/" in model and not env.get(openrouter.KEY_ENV):
