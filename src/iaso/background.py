@@ -121,11 +121,24 @@ def ensure_worker(root: Path | str, session: str) -> bool:
             return True
         if os.environ.get("PYTEST_CURRENT_TEST") and not os.environ.get("IASO_FAKE_DISPATCH"):
             return False
-        subprocess.Popen(worker_argv(root, session),
-                         **popen_options(root, drop=("IASO_WORKER", "IASO_JOB")))
+        started = subprocess.Popen(worker_argv(root, session),
+                                   **popen_options(root, drop=("IASO_WORKER", "IASO_JOB")))
     except Exception:  # noqa: BLE001 - a hook calls this
         return False
+    _mark_starting(session_dir(root, session) / PRESENT, started.pid)
     return True
+
+
+def _mark_starting(path: Path, pid: int) -> None:
+    """The starting worker's mark, in its pid, before it can write its own: a hook a moment
+    later starts no second worker (one that loses the claim is left for nobody to collect)."""
+    try:
+        if path.parent.is_dir():
+            tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+            tmp.write_text(json.dumps({"pid": pid, "heartbeat": time.time()}), encoding="utf-8")
+            os.replace(tmp, path)
+    except OSError:
+        pass
 
 
 def ask(root: Path | str, session: str, what: str, **detail: Any) -> bool:
@@ -141,5 +154,5 @@ def ask(root: Path | str, session: str, what: str, **detail: Any) -> bool:
         os.replace(tmp, folder / name)
     except (OSError, TypeError, ValueError):
         return False
-    ensure_worker(root, session)
-    return True
+    # a map build no worker will start is started by its caller instead (verify.api)
+    return ensure_worker(root, session) or what != "map"

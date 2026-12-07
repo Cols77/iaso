@@ -49,6 +49,8 @@ def retry_failed(core: Any, session: str) -> list[str]:
     in_row, waits = consecutive_failures(root, session), _waits(root, session)
     for sid in [session, *_ended(root, session)]:
         for outcome in failures(core, sid):
+            if sid != session and not outcome.job.startswith(SELFDEBUG):
+                continue            # only a fixer's case is taken over from a gone session
             if not due(outcome, in_row, waits=waits) or jobs.load(root, sid, outcome.job) is None:
                 continue
             if sid != session:      # report-1515dad2: a gone session's waiting selfdebug job
@@ -68,8 +70,13 @@ def retry_failed(core: Any, session: str) -> list[str]:
 def _ended(root: Path, session: str) -> list[str]:
     """The sessions whose folder the SessionEnd hook marked: no worker runs their jobs."""
     me = files.session_dir(root, session).name
+    # only those holding a fixer's job: a prompt hook reads no other gone session's results
     return [f.parent.name for f in sorted(files.session_dir(root, session).parent.glob(
-        "*/ended.json")) if f.parent.name != me]
+        "*/ended.json")) if f.parent.name != me
+        and next((f.parent / "jobs").glob(f"{SELFDEBUG}*.json"), None) is not None]
+
+
+SELFDEBUG = "selfdebug-"   # the id prefix of a fixer's job (``understand.selfdebug``)
 
 
 def _adopt(core: Any, session: str, old: str, job_id: str) -> None:
@@ -83,6 +90,8 @@ def _adopt(core: Any, session: str, old: str, job_id: str) -> None:
     if new is not None:
         enqueue(core, new)
         close(core, old, job_id, f"taken over by session {session}")
+    elif job is not None:   # its case is no longer open: no later prompt looks at it again
+        close(core, old, job_id, "its case is no longer open")
 
 
 def _waits(root: Path, session: str) -> int:
