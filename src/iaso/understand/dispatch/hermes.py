@@ -67,7 +67,7 @@ class HermesCliDelegate:
                    "-t", ",".join(tools) if tools else NARROWEST_TOOLSET]
         env = {k: v for k, v in self._env.items() if k != "IASO_WORKER"}
         env["IASO_JOB"] = job_id
-        if "/" in model and not env.get(openrouter.KEY_ENV):
+        if "/" in model and not openrouter.find_key(env):
             raise DispatchError("start", openrouter.missing_key_message())
         timeout_s = timebox.cap(timeout_s)    # never past the job's own limit
         deadline = None if timeout_s is None else time.monotonic() + timeout_s
