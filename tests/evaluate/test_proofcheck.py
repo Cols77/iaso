@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
 from pathlib import Path
@@ -530,3 +531,85 @@ def test_report_122cf13b_hermes_evaluator_works_in_its_workspace_not_the_built_t
     assert "--runs-dir runs`" not in system
     assert str(scratch) in message and "never write" in message
     assert not (core.root / "eval_case").exists() and not (core.root / "runs").exists()
+
+
+def _case_folder(where: Path, request: str = "hello") -> Path:
+    where.mkdir(parents=True)
+    (where / "requests.json").write_text(json.dumps([request]), encoding="utf-8")
+    return where
+
+
+@pytest.mark.sr("SR-397")
+def test_d00cbd91_a_hermes_evaluator_case_never_runs_on_the_real_repository(
+        tmp_path, monkeypatch, capsys) -> None:
+    """report-d00cbd91 (live smoke 2026-12-07): the Hermes evaluator ran a case from inside the
+    built tree whose request said "You work in the repository at /app"; its agent renamed
+    iaso's git hooks and committed a held merge in the real checkout. Inside the evaluator a
+    case runs only in the evaluator's own copy, and never one that names a real checkout."""
+    from iaso.evaluate import run as runmod
+
+    real, workspace = tmp_path / "app", tmp_path / "ws"
+    real.mkdir()
+    workspace.mkdir()
+    monkeypatch.setenv(runmod.EVAL_WORKSPACE, str(workspace))
+    monkeypatch.setenv(runmod.EVAL_TREE, os.pathsep.join([str(real), str(real) + "-candidate"]))
+    ran = []
+    monkeypatch.setattr("iaso.evaluate.run.run_task", lambda root, t, **kw: ran.append(t))
+
+    def case(folder: Path, root: Path, runs: Path) -> int:
+        return cli.main(["evaluate", "case", str(folder), "--root", str(root),
+                         "--runs-dir", str(runs)])
+
+    # from the real repository, as in the smoke: refused, the agent is told how to copy
+    assert case(_case_folder(workspace / "c1"), real, workspace / "runs") == 2
+    assert "outside your workspace" in capsys.readouterr().out and not ran
+    # in the copy, but the case sends its agent to a real checkout: refused
+    copy = workspace / "tree"
+    copy.mkdir()
+    folder = _case_folder(workspace / "c2", f"You work in the repository at {real}-candidate.")
+    assert case(folder, copy, workspace / "runs") == 2
+    assert "names the repository being checked" in capsys.readouterr().out and not ran
+    # the runs folder in the real tree: refused
+    assert case(_case_folder(workspace / "c3"), copy, real / "runs") == 2 and not ran
+    # all in its own copy: it runs (a path that only starts like a checkout's is not one)
+    folder = _case_folder(workspace / "c4", f"Read {real}x/notes, then check the copy.")
+    assert case(folder, copy, workspace / "runs") == 0 and len(ran) == 1
+
+
+@pytest.mark.sr("SR-397")
+def test_d00cbd91_outside_an_evaluator_a_case_runs_as_before(tmp_path, monkeypatch) -> None:
+    from iaso.evaluate import run as runmod
+
+    monkeypatch.delenv(runmod.EVAL_WORKSPACE, raising=False)
+    assert runmod.case_outside_copy(tmp_path / "c", None, tmp_path, ["/anything"]) == ""
+
+
+@pytest.mark.sr("SR-477")
+def test_d00cbd91_the_hermes_evaluator_hands_its_cases_the_workspace_and_every_checkout(
+        core, monkeypatch) -> None:
+    import contextlib
+    import shutil
+
+    from iaso.evaluate import hermes_host
+    from iaso.evaluate import run as runmod
+    from iaso.hosts import claude_code
+    from iaso.hosts.hermes import models as hermes_models
+
+    (core.root / ".iaso" / "config.yaml").write_text(
+        "understand:\n  dispatch: hermes\n", encoding="utf-8")
+    monkeypatch.setattr(claude_code, "claude_binary", lambda: None)
+    monkeypatch.setattr(shutil, "which",
+                        lambda n, path=None: "/bin/hermes" if n == "hermes" else None)
+    monkeypatch.setattr(hermes_host, "missing", lambda: None)
+    monkeypatch.setattr(hermes_models, "throwaway_profile",
+                        lambda binary, **kw: contextlib.nullcontext(Path("/tmp/profile-d")))
+    fake, seen = Fake(), []
+
+    def turn(binary, scratch, message, **kw):
+        seen.append((scratch, kw["env"]))
+        return fake(binary, scratch, message, **kw)
+
+    proofcheck.evaluate_proofs(core, ["SR-001"], claude=turn)
+    scratch, env = seen[0]
+    assert env[runmod.EVAL_WORKSPACE] == str(scratch)
+    assert str(Path(core.root).resolve()) in env[runmod.EVAL_TREE].split(os.pathsep)

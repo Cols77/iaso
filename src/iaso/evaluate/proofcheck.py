@@ -259,6 +259,16 @@ def _hermes_session(binary: str, scratch: Path, message: str, *, extra: Any = No
     return hermes_host.hermes_turn(binary, scratch, message, **kw)
 
 
+def _checkouts(root: Path) -> list[str]:
+    """Every checkout of ``root``'s repository (the main one and its worktrees), ``root``
+    first: a case may name none of them."""
+    out = subprocess.run(["git", "-C", str(root), "worktree", "list", "--porcelain"],
+                         capture_output=True, text=True, check=False).stdout
+    found = [line[len("worktree "):] for line in out.splitlines() if line.startswith("worktree ")]
+    return list(dict.fromkeys([str(Path(root).resolve()),
+                               *(str(Path(p).resolve()) for p in found)]))
+
+
 def _evaluate(root: Path, name: str, subject: str, model: str, minutes: int, claude: Any,
               binary: str, host: str, extra_env: dict[str, str],
               codex: bool = False) -> Verdict:
@@ -272,6 +282,9 @@ def _evaluate(root: Path, name: str, subject: str, model: str, minutes: int, cla
             env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(root / "src"),
                                                               env.get("PYTHONPATH", "")]))
         env.update(extra_env)
+        if host == "hermes":   # report-d00cbd91: no sandbox, so its cases check where they run
+            env[runmod.EVAL_WORKSPACE] = str(workspace)
+            env[runmod.EVAL_TREE] = os.pathsep.join(_checkouts(root))
         if host == "hermes":   # report-122cf13b: no sandbox, so the brief keeps it out
             system = hermes_brief(workspace, root, model)
             message = (f"{subject}\nYour workspace is {workspace}; work only there. The built "
