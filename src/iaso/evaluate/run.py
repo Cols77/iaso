@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -242,6 +243,59 @@ def codex_contained() -> list[str]:
 
 # set in the Codex evaluator's environment, so the Codex sessions its case starts know of it
 EVALUATOR_SANDBOX = "IASO_EVAL_SANDBOX"
+# report-d00cbd91: set by the proof evaluator on Hermes, which has no sandbox: its own
+# workspace, and every checkout of the repository it checks (os.pathsep-separated)
+EVAL_WORKSPACE = "IASO_EVAL_WORKSPACE"
+EVAL_TREE = "IASO_EVAL_TREE"
+
+
+def copy_commands(tree: Any, home: Any) -> list[str]:
+    """The two commands, run one after the other, that make the Hermes evaluator's throwaway
+    copy of ``tree`` under ``home`` with no way back to the real repository (its origin
+    removed, no hard links). Two plain commands, not one joined by ``&&``: the evaluator's shell
+    runs only plain commands (proofcheck.BRIEF). Paths are shell-quoted: a folder with a space
+    would split the command."""
+    import shlex
+
+    copy = shlex.quote(f"{home}/tree")
+    return [f"git clone --quiet --no-hardlinks {shlex.quote(str(tree))} {copy}",
+            f"git -C {copy} remote remove origin"]
+
+
+def copy_steps(tree: Any, home: Any) -> str:
+    """``copy_commands`` as words: each in backticks, the second after "then"."""
+    first, second = copy_commands(tree, home)
+    return f"`{first}`, then `{second}`"
+
+
+def case_outside_copy(folder: Any, runs_dir: Any, root: Any, texts: Sequence[str],
+                      env: Mapping[str, str] | None = None) -> str:
+    """report-d00cbd91: inside a Hermes proof evaluator (``EVAL_WORKSPACE`` set), a case runs
+    only in the evaluator's own throwaway copy: its repository, its folder and its runs folder
+    all lie in the workspace, and none of its texts names a checkout of the real repository
+    (a case agent told to work there did, and committed a held merge). Returns why the case
+    may not run, or "" (always "" outside such an evaluator)."""
+    env = os.environ if env is None else env
+    workspace = env.get(EVAL_WORKSPACE)
+    if not workspace:
+        return ""
+    home = Path(workspace).resolve()
+    trees = [t for t in str(env.get(EVAL_TREE) or "").split(os.pathsep) if t]
+    how = (f"make your throwaway copy first ({copy_steps(trees[0] if trees else '<tree>', home)})"
+           f", write the case under {home}, and run `iaso evaluate case {home}/<case> --root "
+           f"{home}/tree --runs-dir {home}/runs`")
+    for what, path in (("the repository", root), ("the case folder", folder),
+                       ("the runs folder", runs_dir)):
+        if path is None or not Path(path).resolve().is_relative_to(home):
+            return (f"{what} ({path or 'not given'}) is outside your workspace {home}: a case "
+                    f"never runs on the real repository; {how}")
+    for tree in trees:
+        # the path itself, not a longer name that starts with it (/x/repo.bak, /x/repository)
+        named = re.compile(re.escape(tree.rstrip("/")) + r"(?![\w-])(?!\.[\w-])")
+        if any(named.search(text or "") for text in texts):
+            return (f"the case names the repository being checked ({tree}): a case works only "
+                    f"in its own copy; {how}")
+    return ""
 
 
 def inside_evaluator_sandbox() -> bool:
