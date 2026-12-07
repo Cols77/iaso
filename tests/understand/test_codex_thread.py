@@ -13,7 +13,7 @@ from capture.capture_helpers import log_prompt
 from iaso.api import open_core
 from iaso.cliutil import EXIT_FINDINGS
 from iaso.stale import SESSION_ENV
-from iaso.understand import clarify, cmd_intent, hooks, typed, worker
+from iaso.understand import clarify, cmd_intent, hooks, read, typed, worker
 
 pytestmark = pytest.mark.sr("SR-439")
 
@@ -97,7 +97,8 @@ def test_a_claude_session_started_from_a_codex_shell_opens_its_own_loop(
 
 
 @pytest.mark.sr("SR-490")
-@pytest.mark.parametrize("word", ["$iaso:intent", "$iaso-intents", "/iaso:status", "$iaso:iaso-go"])
+@pytest.mark.parametrize("word", ["$iaso:intent", "$iaso-intents", "/iaso:status", "$iaso:iaso-go",
+                                  "/iaso-intent", "$iaso:iaso"])
 def test_an_unknown_iaso_spelling_is_warned_about_and_nothing_runs(word: str) -> None:
     lines = typed.on_prompt(None, {"text": f"{word} {WORDS}", "digest": "d"})
     assert len(lines) == 1 and f"does not know {word}," in lines[0], lines
@@ -109,7 +110,7 @@ def test_an_unknown_iaso_spelling_is_warned_about_and_nothing_runs(word: str) ->
 @pytest.mark.parametrize("text", [
     "$iaso:iaso-intent " + WORDS, "$iaso-intent " + WORDS, "/iaso:iaso-intent " + WORDS,
     "/iaso:iaso-debug", "$iaso:iaso-records", "/iaso status", "/iaso:iaso status", "/iaso",
-    "see $iaso:intent", "/wiring up", "$iaso"])
+    "see $iaso:intent", "/wiring up", "$iaso", "/iaso:iaso-intent, " + WORDS])
 def test_a_spelling_iaso_knows_gets_no_warning(text: str) -> None:
     assert typed.unknown_spelling(text) is None
 
@@ -118,3 +119,16 @@ def test_a_spelling_iaso_knows_gets_no_warning(text: str) -> None:
 def test_the_known_skills_are_the_shipped_ones() -> None:
     shipped = Path(__file__).resolve().parents[2] / "plugin" / "skills"
     assert sorted(typed.SKILLS) == sorted(p.name for p in shipped.iterdir() if p.is_dir())
+
+
+@pytest.mark.sr("SR-490")
+def test_an_unknown_spelling_is_neither_read_nor_clarified(monkeypatch: pytest.MonkeyPatch) -> None:
+    called: list[str] = []
+    monkeypatch.setattr(read, "on_prompt", lambda *a, **k: called.append("read"))
+    monkeypatch.setattr(clarify, "on_prompt", lambda *a, **k: called.append("clarify") or [])
+    ctx = SimpleNamespace(session_id=THREAD, root=Path("."))
+    lines = hooks.on_prompt(ctx, None, {"text": "$iaso:intent " + WORDS, "digest": "d"})
+    assert len(lines) == 1 and "does not know $iaso:intent," in lines[0], lines
+    assert called == []
+    hooks.on_prompt(ctx, None, {"text": WORDS, "digest": "d"})
+    assert called == ["read", "clarify"]

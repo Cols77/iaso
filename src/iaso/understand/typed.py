@@ -33,7 +33,7 @@ _SKILL_SPELLING = re.compile(r"^(?:/iaso:|\$(?:iaso:)?)iaso-(intent|clarify)(?=[
 # the skills the plugin ships (Claude Code and Codex alike), and a message's first word that
 # looks like an iaso spelling: the warning for one iaso knows nothing of
 SKILLS = ("iaso-clarify", "iaso-debug", "iaso-intent", "iaso-records", "iaso-study-video")
-_IASO_WORD = re.compile(r"^[/$]iaso[:-]\S*")
+_IASO_WORD = re.compile(r"^[/$]iaso[:-][\w:-]*")
 # SR-304: a pasted command arrives wrapped as <pasted_content ...>body</pasted_content ...>
 _PASTE = re.compile(r"^<pasted_content\b[^>]*>(.*?)</pasted_content\b[^>]*>(.*)$", re.DOTALL)
 
@@ -222,8 +222,10 @@ def unknown_spelling(text: Any) -> str | None:
     word = _IASO_WORD.match(text.strip()) if isinstance(text, str) else None
     if word is None:
         return None
-    name = word.group(0)[1:].removeprefix("iaso:")
-    return None if name == "iaso" or name in SKILLS else word.group(0)
+    # Claude Code: /iaso:iaso, /iaso:<skill>; Codex: $<skill>, $iaso:<skill>
+    known = {"/iaso:iaso", *(f"/iaso:{n}" for n in SKILLS), *(f"${n}" for n in SKILLS),
+             *(f"$iaso:{n}" for n in SKILLS)}
+    return None if word.group(0) in known else word.group(0)
 
 
 def on_prompt(core: Any, entry: Any, session: str = "") -> list[str]:
