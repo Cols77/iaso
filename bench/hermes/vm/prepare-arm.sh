@@ -73,6 +73,7 @@ u = cfg.setdefault("understand", {})
 u["dispatch"] = "hermes"
 u["parallel_calls"] = 1
 u["levels"] = dict.fromkeys(("haiku", "sonnet", "opus", "fable"), sys.argv[1])
+u["paid_fallback"] = False   # owner 2026-12-06: free models only (report-b2546e5d)
 path.write_text(yaml.safe_dump(cfg, sort_keys=False))
 PY
     rm -f /tmp/iaso-*.whl /tmp/uv' >"$root/iaso-install.log" 2>&1
