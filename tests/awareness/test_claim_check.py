@@ -20,8 +20,10 @@ from awareness.gitrepo import add_worktree, requirement
 from awareness.scenario import change, setup
 from iaso import cli
 from iaso.api import open_core
+from iaso.awareness.answer import EARLY_ASK
 from iaso.hosts.claude_code import stop
-from iaso.understand.summary import ASK_OWNER
+
+ASK_OWNER = EARLY_ASK.split("{id}")[0]   # SR-259: the early ask names `iaso conflict ask`
 
 pytestmark = pytest.mark.sr("SR-259")
 THEIRS = "A relay pins the stated group, named by its title."

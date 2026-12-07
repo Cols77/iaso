@@ -206,8 +206,19 @@ def _conflict(argv: list[str]) -> int:
     core = open_core(resolve_root(args.root))
     ref = " ".join(args.ref)
     if args.action == "ask":   # report-cee7804c: the question tool settles it, in this checkout
+        from iaso.awareness.answer import merge_conflict_of
         from iaso.stale import current_session
 
+        if merge_conflict_of(core, ref) is None and not _merge_ref(core, ref, mod) \
+                and _is_early(core, ref, mod):
+            from iaso.awareness import answer  # SR-259: the early conflict's own question
+
+            try:
+                emit(answer.ask(core, ref, current_session(core.root)), True)
+            except answer.AnswerError as exc:
+                print(str(exc), file=sys.stderr)
+                return 1
+            return 0
         try:
             emit(mod.ask(core, ref, current_session(core.root), question=args.question,
                          header=args.header, options=args.options), True)
@@ -267,6 +278,15 @@ def _conflict(argv: list[str]) -> int:
     else:
         print(line)
     return 0
+
+
+def _merge_ref(core: Any, ref: str, mod: Any) -> bool:
+    """The reference names an open merge-time conflict (its IC or record)."""
+    try:
+        mod.find(core, ref)
+    except Exception:  # noqa: BLE001 - no merge conflict by that name
+        return False
+    return True
 
 
 def _is_early(core: Any, ref: str, mod: Any) -> bool:

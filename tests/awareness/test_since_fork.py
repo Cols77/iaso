@@ -25,8 +25,10 @@ from awareness.test_claim_check import _turn as turn
 from iaso import cli
 from iaso.api import open_core
 from iaso.awareness import inflight
+from iaso.awareness.answer import EARLY_ASK
 from iaso.hosts.claude_code import prompt
-from iaso.understand.summary import ASK_OWNER
+
+ASK_OWNER = EARLY_ASK.split("{id}")[0]   # SR-259: the early ask names `iaso conflict ask`
 
 pytestmark = pytest.mark.sr("SR-259")
 

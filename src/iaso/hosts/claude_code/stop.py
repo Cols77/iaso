@@ -597,10 +597,11 @@ def early_asks(ctx: HookContext, core: Any, turn: Mapping[str, Any]) -> list[str
     """SR-259, SR-295: each early conflict of this turn reaches the agent, both versions by
     branch, with the instruction to ask the owner (the card that showed it is gone,
     DEC-384)."""
+    from iaso.awareness.answer import EARLY_ASK
     from iaso.awareness.early import question
-    from iaso.understand.summary import ASK_OWNER
 
-    return [f"{ASK_OWNER} {question(c)}" for c in early_conflicts(ctx, core, turn)]
+    return [f"{EARLY_ASK.format(id=c.record)} {question(c)}"
+            for c in early_conflicts(ctx, core, turn)]
 
 
 def queue_notes(ctx: HookContext, notes: Sequence[str]) -> None:
