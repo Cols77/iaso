@@ -274,9 +274,6 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     _step(ctx, skipped, "waivers", lambda: _tag_waivers(core, ctx.session_id, live, key_of))
     _say_uncounted([e for e in live if not any(e is x for x in explained)], lines)
     logged = core.log_append_many("events", [("question-answer", e) for e in entries])
-    from iaso.awareness import edit_conflict
-
-    edit_conflict.apply_answers(core, ctx.session_id, live)
     others = _share_proofs(core, live, elsewhere)
     judge.rejudge(core, ctx.session_id, [
         entry for entry, e in zip(logged, entries, strict=False) if any(e is x for x in live)])

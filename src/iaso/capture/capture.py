@@ -345,10 +345,8 @@ def _lacks_question(core: Core, plan: _Plan) -> bool:
 
 
 def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = None,
-            dry_run: bool = False, backend: Any = None, hold: bool = False) -> CaptureResult:
-    """Write the read-back ``doc`` as proposed records; see the module docstring. ``hold``
-    (the agent's ``iaso capture``): an update of a record another branch holds at another
-    version is refused before anything is written, until the owner picks (SR-259 EX-1)."""
+            dry_run: bool = False, backend: Any = None) -> CaptureResult:
+    """Write the read-back ``doc`` as proposed records; see the module docstring."""
     plan = _Plan(core, doc)
     index = core.index()
     new = any((item["fields"].get("proof") or {}).get("evaluator") for item in plan.requirements)
@@ -384,12 +382,6 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
         lines += _inflight_preview(core, plan, backend)
         return CaptureResult(lines=tuple(lines), dry_run=True)
 
-    if hold:
-        from iaso.awareness.edit_conflict import capture_hold
-
-        held = capture_hold(core, plan.updates)
-        if held:
-            raise CaptureError(held.removeprefix("iaso: "))
     # one reservation per prefix for the whole read-back (sp6 4.2)
     core.store.prereserve("intent", 1 if plan.intent is not None else 0)
     core.store.prereserve("requirement", len(plan.requirements))

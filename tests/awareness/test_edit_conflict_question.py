@@ -1,8 +1,9 @@
-"""SR-259 EX-1 (report-0c236ba6): a record another branch holds at another version is not
-written, by a direct edit, a shell write or ``iaso capture``, until the owner has picked in a
-question-tool question showing both versions by branch. The reported route: feat-x committed
-its edit and ran its hooks with no live turn, so main saw no claim, only the awareness line
-"also being changed on branch feat-x", and the edit went ahead."""
+"""SR-259 (owner 2026-12-07, report-0c236ba6): a record another branch changed differently is
+never held. A direct edit, a shell write and ``iaso capture`` go ahead, and at the end of that
+turn the agent is handed a question-tool question showing both versions by branch, raised once
+as a decision that holds the merge until the owner answers. The reported route: feat-x
+committed its edit and ran its hooks with no live turn, so main saw no claim, only the
+awareness line "also being changed on branch feat-x"."""
 
 from __future__ import annotations
 
@@ -17,97 +18,85 @@ from awareness.gitrepo import commit_all, requirement
 from awareness.scenario import change, setup
 from iaso import cli, main_guard
 from iaso.api import open_core
-from iaso.awareness import edit_conflict
-from iaso.hosts.claude_code import pretool, question_answer, session_start, stop
+from iaso.awareness import early
+from iaso.awareness.turn import at_stop
+from iaso.hosts.claude_code import pretool, session_start, stop
 
 pytestmark = pytest.mark.sr("SR-259")
 THEIRS = "A relay pins seven records."
 OURS = "A relay pins five records."
+BEFORE = "A relay pins every stated record."
 
 
 def _decisions(root: Path) -> list[Any]:
     return [r for r in open_core(root).index().values() if r.kind == "decision"]
 
 
+def _hooks(root: Path, session: str, hook_input: Any, events: tuple[str, ...]) -> None:
+    for event in events:
+        hook = session_start if event == "SessionStart" else stop
+        kw = {"verify": None} if hook is session_start else {"verify": None, "unjudged": None}
+        hook.main(stdin=io.StringIO(hook_input(event, session_id=session)),
+                  stdout=io.StringIO(), root=root, **kw)
+
+
 def _feat_x_committed(tmp_path: Path, hook_input: Any, statement: str = THEIRS) -> Path:
-    """feat-x commits its SR-005 and runs its session start and stop hooks (no live turn,
-    so no claim is written: main only sees feat-x's worktree changing SR-005)."""
+    """feat-x commits its SR-005 and runs its hooks with no live turn (no claim written)."""
     main, other = setup(tmp_path)
     requirement(other, "SR-005", "relay checks", statement, feature="FEAT-002")
     commit_all(other, "feat-x's relay")
-    for event, hook in (("SessionStart", session_start), ("Stop", stop)):
-        kw = {"verify": None} if hook is session_start else {"verify": None, "unjudged": None}
-        hook.main(stdin=io.StringIO(hook_input(event, session_id="x1")), stdout=io.StringIO(),
-                  root=other, **kw)
+    _hooks(other, "x1", hook_input, ("SessionStart", "Stop"))
     return main
 
 
-def _edit(main: Path) -> dict[str, str]:
-    path = main / open_core(main).index()["SR-005"].path
-    return {"file_path": str(path), "old_string": "A relay pins every stated record.",
-            "new_string": OURS}
+def _record(main: Path) -> Path:
+    return main / open_core(main).index()["SR-005"].path
 
 
-def _answer(main: Path, session: str, pick: int) -> None:
-    (question,) = edit_conflict.questions(main, session)
-    payload = {"session_id": session, "tool_name": "AskUserQuestion",
-               "tool_input": {"questions": [question]},
-               "tool_response": {"answers": {question["question"]:
-                                             question["options"][pick]["label"]}}}
-    question_answer.main(root=main, stdin=io.StringIO(json.dumps(payload)),
-                         stdout=io.StringIO())
+def _turn_ends(main: Path) -> None:
+    """The stop hook's claim step over the turn's changed record."""
+    at_stop(open_core(main), [".iaso/requirements/SR-005.md"], ["SR-005"])
 
 
-@pytest.mark.parametrize("pick, permitted", [(0, True), (1, False)])
-def test_unclaimed_other_version_holds_the_edit_until_the_owner_picks(
-        tmp_path: Path, hook_input: Any, monkeypatch: Any, pick: int, permitted: bool) -> None:
+def _asked(main: Path) -> list[Any]:
+    return [c for c in early.requested(open_core(main).paths.session)
+            if c["record"] == "SR-005"]
+
+
+def test_an_edit_goes_ahead_and_is_asked_at_the_end_of_the_turn(
+        tmp_path: Path, hook_input: Any, monkeypatch: Any) -> None:
     main = _feat_x_committed(tmp_path, hook_input)
     monkeypatch.setattr(main_guard, "refusal", lambda *_args: "")
-    edit = _edit(main)
-    denied = pretool.decide(main, "m1", "Edit", edit)["hookSpecificOutput"]
-    assert denied["permissionDecision"] == "deny"
-    reason = denied["permissionDecisionReason"]
-    assert "question tool" in reason and "clarify" not in reason
-    assert f'main proposes "{OURS}"' in reason and f'feat-x proposes "{THEIRS}"' in reason
-    _answer(main, "m1", pick)
-    assert len(_decisions(main)) == 1
-    assert (pretool.decide(main, "m1", "Edit", edit) == {}) is permitted
-
-
-def test_the_same_version_on_both_branches_is_no_clash(tmp_path: Path, hook_input: Any,
-                                                        monkeypatch: Any) -> None:
-    main = _feat_x_committed(tmp_path, hook_input, statement=OURS)
-    monkeypatch.setattr(main_guard, "refusal", lambda *_args: "")
-    assert pretool.decide(main, "m1", "Edit", _edit(main)) == {}
-
-
-def test_a_shell_write_to_the_record_is_refused(tmp_path: Path, hook_input: Any,
-                                                monkeypatch: Any) -> None:
-    main = _feat_x_committed(tmp_path, hook_input)
-    monkeypatch.setattr(main_guard, "refusal", lambda *_args: "")
+    _hooks(main, "m1", hook_input, ("SessionStart",))
+    edit = {"file_path": str(_record(main)), "old_string": BEFORE, "new_string": OURS}
+    assert pretool.decide(main, "m1", "Edit", edit) == {}          # never held
     command = "sed -i 's/every stated record/five records/' .iaso/requirements/SR-005.md"
-    denied = pretool.decide(main, "m1", "Bash", {"command": command}, {"cwd": str(main)})
-    assert denied["hookSpecificOutput"]["permissionDecision"] == "deny"
-    assert "Edit tool" in denied["hookSpecificOutput"]["permissionDecisionReason"]
-    assert pretool.decide(main, "m1", "Bash", {"command": "ls .iaso"}, {"cwd": str(main)}) == {}
+    assert pretool.decide(main, "m1", "Bash", {"command": command}, {"cwd": str(main)}) == {}
+    path = _record(main)
+    path.write_text(path.read_text(encoding="utf-8").replace(BEFORE, OURS), encoding="utf-8")
+    _turn_ends(main)
+    (card,) = _asked(main)
+    assert card["branch"] == "feat-x" and THEIRS in card["theirs"] and OURS in card["ours"]
+    assert len(_decisions(main)) == 1                    # raised once; it holds the merge
 
 
-def test_capture_waits_for_the_owner_before_writing(tmp_path: Path, monkeypatch: Any,
-                                                    capsys: Any) -> None:
+def test_the_same_version_on_both_branches_is_not_asked(tmp_path: Path, hook_input: Any) -> None:
+    main = _feat_x_committed(tmp_path, hook_input, statement=OURS)
+    _hooks(main, "m1", hook_input, ("SessionStart",))
+    path = _record(main)
+    path.write_text(path.read_text(encoding="utf-8").replace(BEFORE, OURS), encoding="utf-8")
+    _turn_ends(main)
+    assert _asked(main) == [] and _decisions(main) == []
+
+
+def test_capture_writes_and_raises_the_question_once(tmp_path: Path, monkeypatch: Any) -> None:
     main, other = setup(tmp_path)
     change(other, THEIRS)                                   # feat-x's claim
     monkeypatch.setenv("IASO_SESSION_ID", "m1")
     doc = tmp_path / "doc.json"
     doc.write_text(json.dumps({"intent": "INT-001",
                                "updates": [{"id": "SR-005", "statement": OURS}]}))
-    record = main / open_core(main).index()["SR-005"].path
-    before = record.read_text(encoding="utf-8")
-    argv = ["capture", "--file", str(doc), "--root", str(main)]
-    assert cli.main(argv) == 2
-    said = capsys.readouterr().err
-    assert "question tool" in said and f'feat-x proposes "{THEIRS}"' in said
-    assert record.read_text(encoding="utf-8") == before and not _decisions(main)
-    _answer(main, "m1", 0)
-    assert cli.main(argv) == 0
-    assert OURS in record.read_text(encoding="utf-8")
-    assert len(_decisions(main)) == 1                       # raised once, by the answer
+    assert cli.main(["capture", "--file", str(doc), "--root", str(main)]) == 0
+    assert OURS in _record(main).read_text(encoding="utf-8")
+    assert [c["branch"] for c in _asked(main)] == ["feat-x"]
+    assert len(_decisions(main)) == 1
