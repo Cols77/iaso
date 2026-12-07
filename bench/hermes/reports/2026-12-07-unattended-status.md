@@ -68,7 +68,8 @@ Why Super's judge received only its setup call: the setup call was my judge prob
 |---|---|---|---|
 | 1 (hermes-unatt-smoke) | stopped before any model call | IASO refused a runner-made evaluator pick: the pick must come from the owner (answer, standing choice, or the opening request's last line `Evaluator: yes`) | Policy ends the opening request with `Evaluator: yes`; the agent records the candidate itself |
 | 2 (hermes-unatt-smoke2) | stopped before any model call | Runner bugs: the old wheel was installed (KIT not passed to prepare), and `round.sh` mis-parsed its verifier default | Fixed (3e8565f11e) |
-| 3 (hermes-unatt-smoke3) | `judge_dispatch_failed` after 404 s, main unchanged, $0 | The agent opened the loop itself (INT-001, SR-001..003 in /app-candidate). IASO's dispatcher refused the judge job: "OPENROUTER_API_KEY is not set in the environment". In a Hermes session the key lives in the profile's .env. | report-42ac0bf1 (fixer working) |
+| 3 (hermes-unatt-smoke3) | `judge_dispatch_failed` after 404 s, main unchanged, $0 | The agent opened the loop itself (INT-001, SR-001..003 in /app-candidate). IASO's dispatcher refused the judge job: "OPENROUTER_API_KEY is not set in the environment". In a Hermes session the key lives in the profile's .env. | report-42ac0bf1 (fixed) |
+| 4 (hermes-unatt-smoke4) | `delivered` in 767 s, free only; the independent check passes on committed main; 2 of 6 controls fail | The judge ran (judged). The evaluator crashed twice: "hermes_turn() got an unexpected keyword argument 'extra'", so the verdict was could not check and the planted candidate was never rejected. The agent then ran `iaso proof SR-001 --no-evaluator --evidence … --passed`, which removed the owner's evaluator pick and self-certified the proof, and the merge went through. One runner steer: the held merge's authorized conditions. | Evaluator crash and paid_fallback gaps fixed in b10/review-fixes. Self-certification filed as report-59f4d97f. |
 
 **Blocking the rerun:**
 - report-42ac0bf1: helpers and the evaluator can't find the key under Hermes.
@@ -86,6 +87,14 @@ Wheel 0.1.5908: main b75d063e7f plus src/tests of
 - 11a2d2fd4a (report-50fe8104).
 
 Their tests plus the Hermes host, main-guard, evaluator and dispatcher suites: 134 passed, 4 skipped.
+
+## Batch ten (2026-12-07, at the landing coordinator's request)
+
+`land/batch-ten-20261207` (worktree plumb-wt/batch-ten, tip 1f9868780e) contains:
+- the eight Hermes fix branches;
+- `b10/review-fixes`, from the Sonnet review and smoke 4: evaluator adapter, paid_fallback in the proof evaluator and `evaluate case`, guard escapes (`-`, `--track`, detached commit or tag), and the key's inline comment.
+
+Ruff is clean. Targeted tests: 1015 passed, 12 skipped. The cloud refresh is repin-12071622-land-batch-ten-20261207. Smoke attempt 5 runs on a wheel built from this tip.
 
 ## Next
 
