@@ -88,3 +88,17 @@ def test_a_claude_session_started_from_a_codex_shell_opens_its_own_loop(
     assert cmd_intent.run("intent", ["open", "--wait", "--timeout", "5",
                                      "--root", str(repo)]) == 0
     assert cmd_intent.loop_path(repo, "claude-1", digest).exists()
+
+
+def test_named_session_without_a_message_opens_no_loop(
+        repo: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]) -> None:
+    for name in (*SESSION_ENV, "CODEX_THREAD_ID"):
+        monkeypatch.delenv(name, raising=False)
+    log_prompt(repo, "/iaso intent something else", session="claude-other")
+    assert cmd_intent.run("intent", ["open", "--wait", "--session", "smoke-proof", "--json",
+                                     "--timeout", "5", "--root", str(repo)]) == EXIT_FINDINGS
+    out = json.loads(capsys.readouterr().out)
+    text = " ".join(out["lines"])
+    assert out["loop"] is None
+    assert "smoke-proof" in text and "start building" not in text
