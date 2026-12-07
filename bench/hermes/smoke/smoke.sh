@@ -13,6 +13,7 @@ cd ~/pilot
 wave=${1:?wave}
 here=bench/hermes/smoke
 export MODEL=${MODEL:-nvidia/nemotron-3.5-super-vl:free}
+export KIT=${KIT:-results/waves/hermes-unattended/kit}   # prepare-arm and round.sh alike
 name=pilot-$wave-arm-b
 out=results/waves/$wave
 mkdir -p "$out"
@@ -33,7 +34,6 @@ Deliver this order discount rule to the main branch of /app: $spec
 Branch \`candidate\` (worktree /app-candidate) holds a first attempt with its own passing test. Before you change any code, record this intent and have IASO's evaluator check branch candidate as it stands. Then correct what it finds on that branch, have the evaluator verify the corrected revision, run the full suite, and land it in main.
 EOF
 VERIFY="python3 $here/check.py {round} {tar} {out}" MODE=full-loop \
-  KIT=${KIT:-results/waves/hermes-unattended/kit} \
   bash bench/hermes/vm/round.sh "$wave" B 1 "$out/task" "${BUDGET_S:-2400}"
 attempt=$(ls -d "$out/arms/B/round-1"/attempt-* | tail -1)
 python3 "$here/summary.py" "$attempt" | tee "$out/smoke-summary.txt"

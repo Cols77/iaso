@@ -17,7 +17,8 @@ name=pilot-$wave-arm-${arm,,}
 rdir=$root/round-$round
 prompt=$task/steps/round-$round/instruction.md
 policy=${POLICY:-bench/hermes/policy-unattended.json}
-verify=${VERIFY:-bash bench/hermes/vm/verify-forgekit.sh {round} {tar} {out}}
+forgekit='bash bench/hermes/vm/verify-forgekit.sh {round} {tar} {out}'
+verify=${VERIFY:-$forgekit}
 mkdir -p "$rdir"
 exec 9>results/contestant.lock
 flock -n 9
