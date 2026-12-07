@@ -423,6 +423,9 @@ def record_answer(core: Any, early: Early, key: str, *, by: str, quote: str | No
     alternatives = [option(k) for k in keys if k != key]
     block: dict[str, Any] = {"record": early.record, "raised_on": early.raised_on,
                              "other": early.other, "hashes": _hashes(core, early, current)}
+    raised = record.fields.get(FIELD)
+    if isinstance(raised, Mapping) and raised.get("at"):
+        block["at"] = raised["at"]     # when it was raised: still bounds the answers counted
     if early.texts:
         block["texts"] = dict(early.texts)
     rewrite(core, record, {"chosen": chosen, "alternatives": alternatives, FIELD: block})
@@ -469,27 +472,63 @@ def _stated(core: Any, prompt_at: str) -> Mapping[str, Any]:
     return data
 
 
+def asks_about(question: str, branch: str, record: str, title: str,
+               texts: Iterable[str] = ()) -> bool:
+    """A question put to the owner names this early conflict: the other branch by its exact
+    name, and the record by its ID, its title or the start of a version's words (the shape
+    ``early.question`` asks in, which names neither)."""
+    said = " ".join(question.split()).casefold()
+    return bool(branch and _pattern([branch]).search(question)) and (
+        bool(_pattern([record]).search(question))
+        or bool(title) and title.casefold() in said
+        or any(len(w) >= 12 and w in said
+               for w in (" ".join(str(x).split())[:40].casefold() for x in texts)))
+
+
+def owner_answers(core: Any, *, session: str | None = None, since: str = ""
+                  ) -> list[tuple[str, str]]:
+    """``(question, answer)`` of the owner's answers through the question tool (never a
+    plain-text reading or a non-answer), given at ``since`` or later."""
+    return [(str(e.payload.get("question") or ""), str(e.payload.get("answer") or ""))
+            for e in core.events_of(["question-answer"])
+            if e.payload.get("via") == "question-tool" and not e.payload.get("non_answer")
+            and e.at >= since and (session is None or e.payload.get("session") == session)]
+
+
 def unbacked_choice(core: Any, decides: Sequence[str], chosen: str,
                     dec: str | None = None) -> str | None:
-    """SR-259: an agent's write that would pick a side of an early conflict (``chosen`` names
-    a branch's version or both) on decision ``dec`` or on a record in ``decides``, when no
-    answer the owner gave through the question tool names that side: the refusal, else None.
-    The owner's own answer reaches the decision by itself (``record_answer``)."""
+    """SR-259: an agent's write that would pick a side of an OPEN early conflict, on decision
+    ``dec`` itself (any other choice than the one on file) or on a record in ``decides`` (a
+    choice naming a side, "theirs" or "both"), when no answer the owner gave through the
+    question tool after the conflict was raised names that side: the refusal, else None. The
+    owner's own answer reaches the decision by itself (``record_answer``)."""
     index = core.index()
-    found = [e for e in ([early_of(index.get(dec))] if dec else []) if e is not None]
-    found += [e for r in decides for e in early_decisions(index, r)]
-    said = [(str(e.payload.get("question") or ""), str(e.payload.get("answer") or ""))
-            for e in core.events_of(["question-answer"]) if not e.payload.get("non_answer")]
+    own = [e for e in ([early_of(index.get(dec))] if dec else []) if e is not None]
+    found = own + [e for r in decides for e in early_decisions(index, r)]
+    if not found:
+        return None
+    statuses = core.status([e.dec for e in found])
+    current = _current(core)
+    chosen = " ".join(str(chosen or "").split())
     for early in found:
-        key = early.key_of(chosen)
-        if key is None or " ".join(chosen.split()) == early.chosen:
-            continue   # not a side of this conflict, or the choice already on file
-        if not any(early.other in q and chosen_key(named_keys(early, a)) == key
-                   for q, a in said):
-            return (f"{early.dec} asks the owner which version of {early.record} holds, and "
-                    "no answer of theirs through the question tool says "
-                    f"\"{option(key)}\": ask them with the question tool; choose nothing "
-                    "yourself")
+        if statuses[early.dec].confirmation == "confirmed" or chosen == early.chosen:
+            continue   # settled long ago, or the choice already on file
+        named = named_keys(early, chosen, current)
+        key = early.key_of(chosen) or chosen_key(named)
+        if early not in own and key is None and not named and not relative_words(chosen):
+            continue   # another question about the record, not a side of this conflict
+        block = index[early.dec].fields.get(FIELD)
+        since = str(block.get("at") or "") if isinstance(block, Mapping) else ""
+        title = index[early.record].title if early.record in index else ""
+        if key is not None and any(
+                asks_about(q, early.other, early.record, title, early.texts.values())
+                and chosen_key(named_keys(early, a, current)) == key
+                for q, a in owner_answers(core, since=since)):
+            continue
+        said = f"\"{option(key)}\"" if key is not None else "that"
+        return (f"{early.dec} asks the owner which version of {early.record} holds, and no "
+                f"answer of theirs through the question tool since it was raised says {said}: "
+                "ask them with the question tool; choose nothing yourself")
     return None
 
 

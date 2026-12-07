@@ -38,6 +38,7 @@ from iaso.hosts.claude_code.hookio import (
     HookOutput,
     hard_limit_s,
     hook_budget,
+    log_error,
     read_json,
     run_hook,
     write_json_atomic,
@@ -385,10 +386,16 @@ def handle(ctx: HookContext, *, verify: Any = LAZY, unjudged: Any = LAZY) -> Hoo
                             skipped, job)
     ctx.mark("changed paths")
     if not changed:
-        if not active:
-            queue_notes(ctx, early_asks(ctx, core, turn))
-        return (None if active else _ask_block(ctx, core)) or _unchanged(ctx, core, turn,
-                                                                         skipped)
+        early_block, early_notes = early_hold(ctx, core, turn)   # SR-259: a read-back's too
+        queue_notes(ctx, early_notes)
+        out = (None if active else _ask_block(ctx, core)) or _unchanged(ctx, core, turn,
+                                                                        skipped)
+        if not early_block:
+            return out
+        # the read-back's conflict holds too; a judge-question block is said with it
+        return HookOutput(block_reason="\n".join(
+            [*([out.block_reason] if out is not None and out.block_reason else []),
+             *early_block]), system_message=out.system_message if out is not None else "")
     index = core.index()
     by_path = core.records_for_paths(changed)
     touched_ids = sorted({i for ids in by_path.values() for i in ids if i in index})
@@ -598,20 +605,11 @@ def early_conflicts(ctx: HookContext, core: Any, turn: Mapping[str, Any]) -> lis
         return []
 
 
-def early_asks(ctx: HookContext, core: Any, turn: Mapping[str, Any]) -> list[str]:
-    """SR-259, SR-295: each early conflict of this turn reaches the agent, both versions by
-    branch, with the instruction to ask the owner (the card that showed it is gone,
-    DEC-384)."""
-    from iaso.awareness.early import question
-    from iaso.understand.summary import ASK_OWNER
-
-    return [f"{ASK_OWNER} {question(c)}" for c in early_conflicts(ctx, core, turn)]
-
-
 def early_hold(ctx: HookContext, core: Any, turn: Mapping[str, Any]
                ) -> tuple[list[str], list[str]]:
     """SR-259, DEC-742: ``(block lines, notes)``. An early conflict of this turn that no
-    question-tool answer of this session since the turn began names (its other branch) holds
+    question-tool answer of this session since the turn began names (its other branch and
+    its record, ``answer.asks_about``) holds
     the stop, as a stale link does, up to ``hooks.stale_holds_max`` holds; then it is let go
     and its ask waits for the next prompt. Never fails the stop."""
     try:
@@ -621,12 +619,13 @@ def early_hold(ctx: HookContext, core: Any, turn: Mapping[str, Any]
         conflicts = early_conflicts(ctx, core, turn)
         if not conflicts:
             return [], []
-        start = _iso(float(turn["turn_start"]))
-        asked = [str(e.payload.get("question") or "")
-                 for e in core.events_of(["question-answer"])
-                 if e.payload.get("session") == ctx.session_id and e.at >= start]
+        from iaso.awareness.answer import asks_about, owner_answers
+
+        asked = [q for q, _a in owner_answers(core, session=ctx.session_id,
+                                               since=_iso(float(turn["turn_start"])))]
         lines = [f"{ASK_OWNER} {question(c)}" for c in conflicts
-                 if not any(c.branch in q for q in asked)]
+                 if not any(asks_about(q, c.branch, c.record, c.title, (c.theirs, c.ours))
+                            for q in asked)]
         if not lines:
             return [], []
         path = ctx.session_dir / ctx.session_id / "early_holds.json"
@@ -639,7 +638,8 @@ def early_hold(ctx: HookContext, core: Any, turn: Mapping[str, Any]
             return [], lines
         write_json_atomic(path, {"turn": turn_id, "holds": held + 1})
         return lines, []
-    except Exception:  # noqa: BLE001 - an advisory lane never fails the stop
+    except Exception as exc:  # noqa: BLE001 - an advisory lane never fails the stop
+        log_error(ctx.root, "stop", f"early_hold: {type(exc).__name__}: {exc}")
         return [], []
 
 

@@ -610,7 +610,7 @@ REQUESTED_FILE = "early-requested.json"
 
 def request_cards(core: Any, conflicts: Sequence[EarlyConflict]) -> None:
     """Hand these conflicts to the stop hook, which gives each to the agent to ask the owner
-    through the question tool (``stop.early_asks``; nothing is shown to the owner as a card,
+    through the question tool (``stop.early_hold``; nothing is shown to the owner as a card,
     DEC-384), and put them in the stated set (``turn_conflicts``), so the owner's answer
     ("keep feat-x's") is relayed against the question asked, even when nothing is written yet
     (the clarify read-back)."""
@@ -740,7 +740,10 @@ def raise_conflicts(core: Any, conflicts: Sequence[EarlyConflict], *,
             hashes = {me.branch: index[conflict.record].hash}
             if conflict.theirs_hash:
                 hashes[conflict.branch] = conflict.theirs_hash
-            extra["early"] = {"record": conflict.record, "raised_on": me.branch,
+            from iaso.normalize import utc_now
+
+            # ``at``: only an owner's answer given after it was raised can back a pick
+            extra["early"] = {"record": conflict.record, "raised_on": me.branch, "at": utc_now(),
                               "other": conflict.branch, "hashes": hashes,
                               "texts": {conflict.branch: _clip(conflict.theirs, 240),
                                         me.branch: _clip(conflict.ours, 240)}}

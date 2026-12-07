@@ -210,11 +210,17 @@ def _block(root: Path, hook_input: Any, *, active: bool = False) -> str:
     return str(json.loads(text).get("reason") or "") if text.strip() else ""
 
 
-def _owner_answered(root: Path, answer: str) -> None:
-    """The owner's answer through the question tool, as its hook logs it."""
+def _owner_answered(root: Path, answer: str, *, branch: str = "feat-x",
+                    title: str = "", theirs: str = THEIRS, ours: str = OURS,
+                    **more: Any) -> None:
+    """The owner's answer through the question tool, as its hook logs it: by default the
+    question asked word for word as the stop hook gave it (``early.question``)."""
+    from iaso.present.owner_text import EARLY_QUESTION
+
+    asked = EARLY_QUESTION.format(branch=branch, theirs=theirs, ours=ours)
     open_core(root).log_append("events", "question-answer", {
-        "session": "s1", "via": "question-tool", "answer": answer,
-        "question": f"Branch feat-x says \"{THEIRS}\"; this branch says \"{OURS}\": which one?"})
+        "session": "s1", "via": "question-tool", "answer": answer, **more,
+        "question": f"{title}: {asked}" if title else asked})
 
 
 def test_writing_turn_holds_until_the_owner_is_asked(tmp_path: Path, hook_input: Any) -> None:
@@ -264,3 +270,86 @@ def test_agent_cannot_record_an_owner_pick_nobody_gave(tmp_path: Path,
     with contextlib.redirect_stdout(io.StringIO()):
         assert cli.main(["decide", "--supersede", dec.id, "--chosen", "feat-x's version",
                          "--root", str(mine)]) == 0
+
+
+def _edited(tmp_path: Path) -> Path:
+    _other, mine = _lanes(tmp_path)
+    _start_turn(mine)
+    requirement(mine, "SR-005", "relay checks", OURS, feature="FEAT-002")
+    return mine
+
+
+@pytest.mark.parametrize("answer", [
+    {"via": None},                                  # a plain-text reading, not the tool
+    {"non_answer": True},
+    {"branch": "feat-xy"},                          # another branch whose name holds feat-x
+    {"theirs": "Names are checked by a list.", "ours": "Names are checked by a regex.",
+     "title": "pin names"},                         # a question about another record
+])
+def test_only_this_conflicts_tool_answer_lets_the_hold_go(tmp_path: Path, hook_input: Any,
+                                                          answer: dict[str, Any]) -> None:
+    mine = _edited(tmp_path)
+    assert early_asks(_block(mine, hook_input), THEIRS)
+    _owner_answered(mine, "keep feat-x's", **answer)
+    assert early_asks(_block(mine, hook_input, active=True), THEIRS)
+
+
+def test_a_read_back_turn_holds_too(tmp_path: Path, hook_input: Any) -> None:
+    """A turn that changed no file (the read-back's conflict) holds the stop as well."""
+    _other, mine = _lanes(tmp_path)
+    _start_turn(mine)
+    _clarify(mine)
+    assert early_asks(_block(mine, hook_input), THEIRS)
+    _owner_answered(mine, "keep feat-x's")
+    assert not early_asks(_block(mine, hook_input, active=True))
+
+
+def _decide(root: Path, *args: str) -> tuple[int, str]:
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+        code = cli.main(["decide", *args, "--root", str(root)])
+    return code, err.getvalue()
+
+
+def _raised(tmp_path: Path, hook_input: Any) -> tuple[Path, Any]:
+    mine = _edited(tmp_path)
+    _turn(mine, hook_input)
+    [dec] = _decisions(mine)
+    return mine, dec
+
+
+@pytest.mark.parametrize("chosen", ["keep theirs", "use feat-x text"])
+def test_a_free_text_pick_is_refused(tmp_path: Path, hook_input: Any, chosen: str) -> None:
+    mine, dec = _raised(tmp_path, hook_input)
+    assert _decide(mine, "--supersede", dec.id, "--chosen", chosen)[0] == 3
+    assert _decide(mine, "--question", "which relay", "--chosen", chosen,
+                   "--decides", "SR-005")[0] == 3
+    # another question about the record names no side: not this conflict's to refuse
+    assert _decide(mine, "--question", "how are names checked", "--chosen",
+                   "by a regular expression", "--decides", "SR-005")[0] == 0
+
+
+def test_a_plain_text_or_earlier_answer_backs_nothing(tmp_path: Path,
+                                                      hook_input: Any) -> None:
+    mine = _edited(tmp_path)
+    _owner_answered(mine, "keep feat-x's")          # before the conflict was raised
+    time.sleep(1.1)
+    _turn(mine, hook_input)
+    [dec] = _decisions(mine)
+    _owner_answered(mine, "keep feat-x's", via=None)    # plain text, after it
+    assert _decide(mine, "--supersede", dec.id, "--chosen", "feat-x's version")[0] == 3
+
+
+def test_a_settled_conflict_refuses_nothing(tmp_path: Path, hook_input: Any) -> None:
+    mine, dec = _raised(tmp_path, hook_input)
+    assert _answer(mine, dec.id, "feat-x") == 0       # the owner's own terminal settles it
+    assert _decide(mine, "--question", "how are the two combined", "--chosen",
+                   "both, combined", "--decides", "SR-005")[0] == 0
+
+
+def test_a_question_naming_the_record_by_title_lets_the_hold_go(tmp_path: Path,
+                                                                 hook_input: Any) -> None:
+    mine = _edited(tmp_path)
+    assert early_asks(_block(mine, hook_input), THEIRS)
+    _owner_answered(mine, "keep feat-x's", theirs="(one)", ours="(two)", title="relay checks")
+    assert not early_asks(_block(mine, hook_input, active=True))
