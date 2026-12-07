@@ -46,6 +46,33 @@ def hermes_home() -> Path:
     return Path(os.environ.get("HERMES_HOME") or Path.home() / ".hermes")
 
 
+def find_key(env: Mapping[str, str] | None = None) -> str:
+    """The OpenRouter key: from ``env`` (default the process environment), else from the active
+    Hermes profile's ``.env`` (``HERMES_HOME``, default ``~/.hermes``). Empty when neither has
+    it. The key is returned, never printed."""
+    env = os.environ if env is None else env
+    if env.get(KEY_ENV):
+        return env[KEY_ENV]
+    home = Path(env.get("HERMES_HOME") or Path.home() / ".hermes")
+    try:
+        lines = (home / ".env").read_text("utf-8").splitlines()
+    except (OSError, ValueError):
+        return ""
+    for line in lines:
+        if not _defines_key(line):
+            continue
+        body = line.strip()
+        if body.startswith("export "):
+            body = body[len("export "):].lstrip()
+        value = body.split("=", 1)[1].strip()
+        if len(value) >= 2 and value[0] == value[-1] == '"':
+            return value[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+        if len(value) >= 2 and value[0] == value[-1] == "'":
+            return value[1:-1]
+        return value
+    return ""
+
+
 def _defines_key(line: str) -> bool:
     body = line.strip()
     if body.startswith("export "):
@@ -116,7 +143,7 @@ def setup(home: Path | None = None, *, dry_run: bool = False) -> list[str]:
     config["plugins"] = plugins
     text = yaml.safe_dump(config, sort_keys=False, allow_unicode=True)
     changed = not path.exists() or path.read_text("utf-8") != text
-    key = os.environ.get(KEY_ENV, "")
+    key = find_key()
     if not key:
         raise ValueError(missing_key_message())
     key_state = write_key(home, key, dry_run=dry_run)
@@ -167,8 +194,9 @@ def throwaway_profile(binary: str, env: Mapping[str, str] | None = None,
     try:
         saved = os.environ.get(KEY_ENV)
         try:
-            if base.get(KEY_ENV):
-                os.environ[KEY_ENV] = base[KEY_ENV]
+            found = find_key(os.environ if env is None else env)
+            if found:
+                os.environ[KEY_ENV] = found
             setup(home)
         finally:
             if saved is None:

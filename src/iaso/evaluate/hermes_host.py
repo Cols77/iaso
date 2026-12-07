@@ -52,7 +52,9 @@ def missing() -> str | None:
     """The one line to print when the run cannot start, else None."""
     import shutil
 
-    if not os.environ.get(KEY_ENV):
+    from iaso.hosts.hermes import models
+
+    if not models.find_key():
         return f"set {KEY_ENV} in the environment: Hermes reaches OpenRouter with it"
     if shutil.which("hermes") is None:
         return "Hermes was not found on this machine (the hermes command)"
