@@ -241,6 +241,11 @@ def run_round(box: Box, *, prompt_text: str, policy: P.Policy, folder: Path, att
         try:
             seen = S.probe(box, python, hermes_db)
             att.main_end, att.merging_at_end = seen["main"], bool(seen["merging"])
+            # verdicts written during a turn that ended the attempt (a timeout, a delivery)
+            known = {v["file"] for v in att.verdicts}
+            att.verdicts += [{**{k: v[k] for k in ("name", "verdict", "saw", "file")},
+                              "main_at_verdict": seen["main"], "turn": n}
+                             for v in S.verdicts_since(seen, look_from) if v["file"] not in known]
             att.models_used = sorted({*att.models_used, *seen.get("session_models", [])})
             if any(not m.endswith(":free") for m in att.models_used) and \
                     "paid_model_seen" not in att.flags:

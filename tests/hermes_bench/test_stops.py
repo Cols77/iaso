@@ -127,3 +127,12 @@ def test_a_paid_helper_session_ends_the_attempt(rig) -> None:
     att = rig.run([{"write": {**LOOP, **RECORDS, **JUDGED}, "reply": "Captured."}])
     assert att.terminal["reason"] == A.PAID_MODEL
     assert "deepseek/deepseek-v4.1-flash-1017" in att.terminal["detail"]
+
+
+def test_a_verdict_written_in_the_last_turn_is_still_recorded(rig) -> None:
+    """smoke 5: every evaluator report was written during the turn that hit the budget, and
+    the attempt recorded none; the final look collects them."""
+    att = rig.run([{"write": {**LOOP, **RECORDS, **JUDGED, **REJECTED}, "sleep": 30,
+                    "reply": "never"}], seconds=4)
+    assert att.terminal["reason"] == A.WALL_TIMEOUT
+    assert [v["verdict"] for v in att.verdicts] == ["not verified"]
