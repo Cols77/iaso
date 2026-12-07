@@ -251,9 +251,13 @@ EVAL_TREE = "IASO_EVAL_TREE"
 
 def copy_steps(tree: Any, home: Any) -> str:
     """The commands that make the Hermes evaluator's throwaway copy of ``tree`` under ``home``,
-    with no way back to the real repository (its origin removed, no hard links)."""
-    return (f"git clone --quiet --no-hardlinks {tree} {home}/tree && "
-            f"git -C {home}/tree remote remove origin")
+    with no way back to the real repository (its origin removed, no hard links). Paths are
+    shell-quoted: a folder with a space would split the command."""
+    import shlex
+
+    copy = shlex.quote(f"{home}/tree")
+    return (f"git clone --quiet --no-hardlinks {shlex.quote(str(tree))} {copy} && "
+            f"git -C {copy} remote remove origin")
 
 
 def case_outside_copy(folder: Any, runs_dir: Any, root: Any, texts: Sequence[str],

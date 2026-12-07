@@ -643,3 +643,21 @@ def test_d00cbd91_review_the_refusal_and_the_brief_say_how_and_paths_match_exact
     assert f"--root {workspace.resolve()}/tree" in refusal and "remote remove origin" in refusal
     brief = proofcheck.hermes_brief(workspace, real, "x/y:free")
     assert f"--root {workspace}/tree" in brief and "remote remove origin" in brief
+
+
+@pytest.mark.sr("SR-397")
+def test_d00cbd91_review_the_copy_command_runs_on_a_path_with_a_space(tmp_path) -> None:
+    import subprocess
+
+    from iaso.evaluate import run as runmod
+
+    real, home = tmp_path / "jo smith" / "repo", tmp_path / "my ws"
+    real.mkdir(parents=True)
+    home.mkdir()
+    for args in (["init", "-q", "-b", "main"], ["-c", "user.email=t@t", "-c", "user.name=T",
+                                                  "commit", "-q", "--allow-empty", "-m", "x"]):
+        subprocess.run(["git", "-C", str(real), *args], check=True)
+    subprocess.run(runmod.copy_steps(real, home), shell=True, check=True)
+    remotes = subprocess.run(["git", "-C", str(home / "tree"), "remote"], capture_output=True,
+                             text=True, check=True).stdout
+    assert (home / "tree" / ".git").is_dir() and remotes.strip() == ""

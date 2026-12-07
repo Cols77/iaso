@@ -204,12 +204,13 @@ def _left_behind(old: Path, prefix: str) -> bool:
     from iaso.understand.worker import _pid_alive  # Windows-safe: os.kill would end it there
 
     named = _PID_NAME.fullmatch(old.name[len(prefix):])
-    if named is None:
-        return time.time() - old.stat().st_mtime >= LEFT_BEHIND_S
     try:
         host = json.loads((old / OWNER_FILE).read_text("utf-8")).get("host")
     except (OSError, ValueError, AttributeError):
         host = None
+    if named is None or host is None:   # no process id, or no host marker (never written, or a
+        # profile caught between its folder and its marker): taken only once it is old
+        return time.time() - old.stat().st_mtime >= LEFT_BEHIND_S
     return host == _host() and not _pid_alive(int(named.group(1)))
 
 
@@ -250,8 +251,9 @@ def throwaway_profile(binary: str, env: Mapping[str, str] | None = None,
     name = f"{prefix}{os.getpid()}-{secrets.token_hex(4)}"
     home = profiles_root() / name
     home.mkdir(parents=True)
-    (home / OWNER_FILE).write_text(json.dumps({"host": _host(), "pid": os.getpid()}), "utf-8")
     try:
+        (home / OWNER_FILE).write_text(json.dumps({"host": _host(), "pid": os.getpid()}),
+                                       "utf-8")
         # the key goes straight to setup: os.environ is never changed, so evaluator groups
         # running in threads cannot leave it there for later children (report-ebef4ca0)
         setup(home, key=find_key(os.environ if env is None else env),

@@ -439,3 +439,25 @@ def test_ex4_profiles_an_evaluator_left_behind_lose_their_key_and_go(
         assert gone_now == {"dead", "old"}
         assert (root / names["live"][0] / ".env").exists()
     assert not home.exists()
+
+
+@pytest.mark.sr("SR-474")
+def test_ex4_a_profile_with_no_host_marker_is_swept_only_once_old(
+        tmp_path: Path, monkeypatch) -> None:
+    """batch-ten review: a <pid>-<hex> profile with no host marker (killed between its folder
+    and its marker) was never taken, stranding its key file; it goes by the age rule."""
+    import time
+
+    from iaso.hosts.hermes import models
+
+    put_on_path(monkeypatch, install_fake_hermes(tmp_path / "fake"))
+    monkeypatch.setenv(KEY_NAME, KEY)
+    root = models.profiles_root()
+    old, young = root / "iaso-eval-999999-aaaa1111", root / "iaso-eval-999998-bbbb2222"
+    for p in (old, young):
+        p.mkdir(parents=True)
+        (p / ".env").write_text(f"{KEY_NAME}={KEY}\n", "utf-8")
+    hour_ago = time.time() - models.LEFT_BEHIND_S - 60
+    os.utime(old, (hour_ago, hour_ago))
+    with models.throwaway_profile(shutil.which("hermes")):
+        assert not old.exists() and (young / ".env").exists()
