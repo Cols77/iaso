@@ -118,25 +118,30 @@ def waiting(core: Any, session: str) -> list[str]:
 
 
 def spawn(core: Any, session: str) -> bool:
-    """At session start: when records wait, queue them in a detached process, so the hook only
-    enqueues and returns (SR-298 EX-1). Never raises; nothing started for no records."""
+    """At session start: when records wait, queue them in another process, so the hook only
+    asks and returns (SR-298 EX-1). The session's worker starts that process (``spawn_argv``)
+    and waits for its end: one the hook started would have nothing left to collect it
+    (report-1619d3a3). Never raises; nothing asked for no records."""
     import os
-    import subprocess
-    import sys
 
     if os.environ.get("PYTEST_CURRENT_TEST") and not os.environ.get("IASO_FAKE_DISPATCH"):
         return False
     try:
         if not waiting(core, session):
             return False
-        from iaso.background import popen_options
+        from iaso import background
 
-        subprocess.Popen([sys.executable, "-m", "iaso", "understand", "backlog", "--session",
-                          session, "--root", str(core.root), "--queue-only"],
-                         **popen_options(core.root, drop=("IASO_WORKER", "IASO_JOB")))
+        return background.ask(core.root, session, "backlog")
     except Exception:  # noqa: BLE001 - a hook calls this
         return False
-    return True
+
+
+def spawn_argv(root: Any, session: str) -> list[str]:
+    """The process that queues a session's waiting records, no pass marked."""
+    import sys
+
+    return [sys.executable, "-m", "iaso", "understand", "backlog", "--session", session,
+            "--root", str(root), "--queue-only"]
 
 
 def queue_waiting(core: Any, session: str, *, mark: bool = True) -> Started:

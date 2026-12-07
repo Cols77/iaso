@@ -20,12 +20,11 @@ MAP_BUILD_LOCK_S = 300.0
 
 
 def spawn_map_build(root: Path) -> bool:
-    """Start ``iaso map`` detached, so a cold test map is built outside every hook's budget
-    (R5; at most one start per ``MAP_BUILD_LOCK_S``). Never raises; False when not started
+    """Start ``iaso map`` in the background, so a cold test map is built outside every hook's
+    budget (R5; at most one start per ``MAP_BUILD_LOCK_S``). Never raises; False when not started
     (``IASO_NO_BACKGROUND_MAP`` set, a recent start, or no process could start)."""
     import os
     import subprocess
-    import sys
     import time
 
     if os.environ.get("IASO_NO_BACKGROUND_MAP"):
@@ -36,17 +35,27 @@ def spawn_map_build(root: Path) -> bool:
             return False
     except OSError:
         pass
-    from iaso.background import popen_options
+    from iaso import background, verify
 
-    options = popen_options(root)   # no console window for it or for its git and pytest calls
+    options = background.popen_options(root)   # no console window for it, its git and pytest
     try:
         lock.parent.mkdir(parents=True, exist_ok=True)
         lock.write_text(str(os.getpid()), encoding="utf-8")
-        subprocess.Popen([sys.executable, "-m", "iaso", "map", "--root", str(root)],
-                         **options)
+        hook = verify.HOOK_SESSION
+        # in a session's hook the session's worker starts the build and waits for its end: a
+        # process the hook started would have nothing left to collect it (report-1619d3a3)
+        if hook is not None and background.ask(hook[0], hook[1], "map", root=str(root)):
+            return True
+        subprocess.Popen(map_build_argv(root), **options)
     except OSError:
         return False
     return True
+
+
+def map_build_argv(root: Path | str) -> list[str]:
+    import sys
+
+    return [sys.executable, "-m", "iaso", "map", "--root", str(root)]
 
 
 def _pending_dict(pending: FullPending) -> dict[str, Any]:
