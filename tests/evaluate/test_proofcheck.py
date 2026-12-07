@@ -480,3 +480,53 @@ def test_sr477_evaluate_case_on_hermes_keeps_the_free_only_setting(tmp_path, mon
                      "--host", "hermes", "--model", "x/y:free"]) == 0
     assert owners == [False]
     assert runs and runs[0]["paid_fallback"] is False
+
+
+def test_report_122cf13b_hermes_evaluator_works_in_its_workspace_not_the_built_tree(
+        core, monkeypatch) -> None:
+    """report-122cf13b (smoke hermes-unatt-smoke5): the Hermes brief said `--runs-dir runs`
+    with relative paths and named only the built tree, so the session worked from inside it,
+    left eval_case/ and runs/ there, and the verdict became TREE_NOT_HELD. Hermes has no
+    sandbox: the brief names the workspace, and the case folder and --runs-dir are absolute
+    paths under it. The double works where the brief and message send it: in the folder named
+    as its workspace, else (as the live session did) in the built tree the message names."""
+    import contextlib
+    import shutil
+
+    from iaso.evaluate import hermes_host
+    from iaso.hosts import claude_code
+    from iaso.hosts.hermes import models as hermes_models
+
+    (core.root / ".iaso" / "config.yaml").write_text(
+        "understand:\n  dispatch: hermes\n", encoding="utf-8")
+    monkeypatch.setattr(claude_code, "claude_binary", lambda: None)
+    monkeypatch.setattr(shutil, "which",
+                        lambda n, path=None: "/bin/hermes" if n == "hermes" else None)
+    monkeypatch.setattr(hermes_host, "missing", lambda: None)
+    monkeypatch.setattr(hermes_models, "throwaway_profile",
+                        lambda binary, **kw: contextlib.nullcontext(Path("/tmp/profile-d")))
+    fake, seen = Fake(), []
+
+    def session(binary, scratch, message, **kw):
+        system = kw["system"]
+        seen.append((scratch, message, system))
+        named = re.search(r"[Yy]our workspace is (\S+?)[:;.]?\s", system + " " + message)
+        where = Path(named.group(1)) if named else Path(
+            re.search(r"The built tree is at (\S+?)\.?$", message, re.M).group(1))
+        command = re.search(r"`iaso evaluate case (\S+) [^`]*--runs-dir (\S+?)`", system)
+        case, runs = (where / Path(p) for p in command.groups())   # absolute stays absolute
+        case = case.parent / "eval_case" if case.name == "<case>" or case.name == "<folder>" \
+            else case
+        case.mkdir(parents=True, exist_ok=True)
+        (case / "requests.json").write_text('["check it"]', encoding="utf-8")
+        runs.mkdir(parents=True, exist_ok=True)
+        (runs / "score.json").write_text("{}", encoding="utf-8")
+        return fake(binary, scratch, message, **kw)
+
+    rows = proofcheck.evaluate_proofs(core, ["SR-001"], claude=session)
+    assert [r["verdict"] for r in rows] == ["verified"], rows
+    scratch, message, system = seen[0]
+    assert f"--runs-dir {scratch}/runs" in system
+    assert "--runs-dir runs`" not in system
+    assert str(scratch) in message and "never write" in message
+    assert not (core.root / "eval_case").exists() and not (core.root / "runs").exists()

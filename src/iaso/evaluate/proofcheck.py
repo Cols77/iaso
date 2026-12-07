@@ -74,12 +74,30 @@ running it.
 """
 
 
+BRIEF_CASE = "`iaso evaluate case <folder> --runs-dir runs`"   # relative: the Claude cwd only
 HERMES_BRIEF = """
-This project runs through Hermes, with no Claude. Run every case as \
-`iaso evaluate case <folder> --host hermes --model %s --runs-dir runs`: Hermes on OpenRouter \
-works as the agent and plays the scripted owner, and its profile is already set up in your \
-environment (HERMES_HOME). Never read, print or copy any key.
+This project runs through Hermes, with no Claude. Your workspace is {workspace}: it is your \
+working folder, and every file you write goes under it, never anywhere else. The built tree at \
+{root} is read-only to you: read it, but never write, create, move or delete anything in it, \
+never run git commands that change it, and never run a command with the built tree as its \
+working folder (no `cd {root}`). Write each case folder under your workspace and run it with \
+absolute paths: `iaso evaluate case {workspace}/<case> --host hermes --model {model} \
+--runs-dir {workspace}/runs`: Hermes on OpenRouter works as the agent and plays the scripted \
+owner, and its profile is already set up in your environment (HERMES_HOME). Never read, print \
+or copy any key.
 """
+
+
+def hermes_brief(workspace: Path, root: Path, model: str) -> str:
+    """report-122cf13b: the Hermes evaluator has no sandbox and no ``--add-dir``, so the brief
+    names its workspace and gives case folders and ``--runs-dir`` as absolute paths under it;
+    with relative ones the session worked from inside the built tree and left eval_case/ and
+    runs/ there, which turned every verdict into TREE_NOT_HELD. Returns the whole system text:
+    BRIEF's relative case command is made absolute under the workspace too."""
+    case = (f"`iaso evaluate case {workspace}/<case> --host hermes --model {model} "
+            f"--runs-dir {workspace}/runs`")
+    return (BRIEF.replace(BRIEF_CASE, case)
+            + HERMES_BRIEF.format(workspace=workspace, root=root, model=model))
 
 
 @dataclass
@@ -254,9 +272,13 @@ def _evaluate(root: Path, name: str, subject: str, model: str, minutes: int, cla
             env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(root / "src"),
                                                               env.get("PYTHONPATH", "")]))
         env.update(extra_env)
-        system = BRIEF + (HERMES_BRIEF % model if host == "hermes"
-                          else live(root, binary, env, "codex" if codex else "claude"))
-        message = f"{subject}\nThe built tree is at {root}."
+        if host == "hermes":   # report-122cf13b: no sandbox, so the brief keeps it out
+            system = hermes_brief(workspace, root, model)
+            message = (f"{subject}\nYour workspace is {workspace}; work only there. The built "
+                       f"tree is at {root}: read it, never write in it.")
+        else:
+            system = BRIEF + live(root, binary, env, "codex" if codex else "claude")
+            message = f"{subject}\nThe built tree is at {root}."
         from iaso.config import load_config, model_of
 
         began = time.monotonic()
