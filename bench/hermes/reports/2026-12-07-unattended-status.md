@@ -90,7 +90,7 @@ Their tests plus the Hermes host, main-guard, evaluator and dispatcher suites: 1
 
 ## Batch ten (2026-12-07, at the landing coordinator's request)
 
-`land/batch-ten-20261207` (worktree plumb-wt/batch-ten, tip 1f9868780e) contains:
+`land/batch-ten-20261207` (its own worktree, tip 1f9868780e) contains:
 - the eight Hermes fix branches;
 - `b10/review-fixes`, from the Sonnet review and smoke 4: evaluator adapter, paid_fallback in the proof evaluator and `evaluate case`, guard escapes (`-`, `--track`, detached commit or tag), and the key's inline comment.
 
