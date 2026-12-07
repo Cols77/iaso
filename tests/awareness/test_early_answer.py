@@ -108,7 +108,7 @@ def test_capture_card_answer_keep_theirs(tmp_path: Path, hook_input: Any) -> Non
     # both lanes build on it: feat-x reads the owner's answer at once (no extra turn)
     line = early.check_text(open_core(other), "make SR-005 pin the stated group")
     assert line.lines == ['iaso: SR-005 "relay checks": the owner settled it on branch '
-                          "main: \"feat-x's version\"; build on that"]
+                          "main (DEC-001): \"feat-x's version\"; build on that"]
 
 
 def test_capture_card_answer_keep_this_one(tmp_path: Path, hook_input: Any) -> None:

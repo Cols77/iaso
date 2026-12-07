@@ -219,9 +219,11 @@ def choice_named(quote: str, choice: Mapping[str, Any]) -> bool:
     take = str(choice.get("take") or "")
     if not take or not quote:
         return False
-    if take == BOTH:
-        return _pattern(_BOTH).search(quote) is not None
-    names = [take, *(str(n) for n in choice.get("names") or [] if str(n).strip())]
+    names = [str(n) for n in choice.get("names") or [] if str(n).strip()]
+    if take == BOTH:   # the option the owner picked in the question tool names it too
+        return _pattern(_BOTH).search(quote) is not None or bool(
+            names and _pattern(names).search(quote))
+    names = [take, *names]
     if _pattern(names).search(quote):
         return True
     if choice.get("here") == take and _pattern(_RELATIVE).search(quote):
@@ -479,7 +481,7 @@ def asks_about(question: str, branch: str, record: str, title: str,
     ``early.question`` asks in, which names neither)."""
     said = " ".join(question.split()).casefold()
     return bool(branch and _pattern([branch]).search(question)) and (
-        bool(_pattern([record]).search(question))
+        bool(record) and bool(_pattern([record]).search(question))
         or bool(title) and title.casefold() in said
         or any(len(w) >= 12 and w in said
                for w in (" ".join(str(x).split())[:40].casefold() for x in texts)))
@@ -530,6 +532,61 @@ def unbacked_choice(core: Any, decides: Sequence[str], chosen: str,
                 f"answer of theirs through the question tool since it was raised says {said}: "
                 "ask them with the question tool; choose nothing yourself")
     return None
+
+
+def _side_of(early: Early, label: str, shown: str, current: str | None) -> str | None:
+    """The side the owner's pick names: the label's own words first (a branch, "this one" or
+    "theirs", both), then the description the option showed; else the one version whose
+    words the label quotes (three words or more, whole words), or that it holds whole."""
+    for words in (label, shown):
+        if words.strip() and (key := chosen_key(named_keys(early, words, current))):
+            return key
+        if words.strip() and named_keys(early, words, current):
+            return None   # it names more than one side: not a pick
+    said = " ".join(label.split()).casefold()
+    hits = [b for b in early.branches if (v := " ".join(early.texts.get(b, "").split())
+                                          .casefold())
+            and (len(said.split()) >= 3 and _pattern([said]).search(v) or v[:40] in said)]
+    return hits[0] if len(hits) == 1 else None
+
+
+def answer_from_question(core: Any, entry: Mapping[str, Any], *, session: str,
+                         prompt_digest: str | None) -> list[str]:
+    """SR-259 EX-5: the owner answered an early conflict's question through the question
+    tool: each open early decision the question asks about (its other branch and its record,
+    ``asks_about``) takes the side their pick names (the label, with the description the
+    option showed), recorded from their answer (``record_answer``). Returns the lines to say:
+    recorded, or that the pick named no side."""
+    question, picked = str(entry.get("question") or ""), str(entry.get("answer") or "")
+    if entry.get("via") != "question-tool" or entry.get("non_answer") or not picked:
+        return []
+    index = core.index()
+    found = early_decisions(index)
+    if not found:
+        return []
+    statuses = core.status([e.dec for e in found])
+    current = _current(core)
+    shown = " ".join(str(o.get("description") or "") for o in entry.get("options") or []
+                     if isinstance(o, Mapping) and o.get("label") == picked)
+    lines: list[str] = []
+    for early in found:
+        # the conflict's own question: the other branch, and a version's words as shown
+        if statuses[early.dec].confirmation == "confirmed" or not asks_about(
+                question, early.other, "", "", early.texts.values()):
+            continue
+        key = _side_of(early, picked, shown, current)
+        if key is None:
+            lines.append(text.EARLY_NO_SIDE.format(dec=early.dec, id=early.record,
+                                                   answer=_short(picked, 60)))
+            continue
+        if not prompt_digest:
+            lines.append(text.EARLY_NO_PROMPT.format(dec=early.dec, id=early.record))
+            continue
+        record_answer(core, early, key, by="agent-relayed", quote=picked,
+                      prompt={"digest": prompt_digest, "session": session, "via": "hook"},
+                      names=[picked], note="the owner's answer through the question tool")
+        lines.append(answer_line(core, early, key))
+    return lines
 
 
 def choose_owner(core: Any, ref: str, take: str) -> tuple[Early, dict[str, Any]]:

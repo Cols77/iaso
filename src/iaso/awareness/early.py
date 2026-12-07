@@ -106,10 +106,11 @@ def known_line(record_id: str, title: str, known: Mapping[str, Any]) -> str:
     answer, always in branch-neutral words (``inflight.neutral_chosen``)."""
     branch = str(known.get("raised_on") or known.get("branch") or "")
     chosen = inflight.neutral_chosen(str(known.get("chosen") or ""), branch)
+    dec = f" ({known['dec']})" if known.get("dec") else ""   # SR-259 EX-5: names the decision
     if known.get("state") == "confirmed" and chosen:
-        return text.EARLY_SETTLED.format(id=record_id, title=title, branch=branch,
+        return text.EARLY_SETTLED.format(id=record_id, title=title, branch=branch, dec=dec,
                                          chosen=_clip(chosen, 120))
-    return text.EARLY_KNOWN.format(id=record_id, title=title, branch=branch)
+    return text.EARLY_KNOWN.format(id=record_id, title=title, branch=branch, dec=dec)
 
 
 def _all_claims(core: Any) -> tuple[str | None, list[dict[str, Any]], list[dict[str, Any]]]:

@@ -101,7 +101,7 @@ def test_conflict_raised_once_for_both_branches(tmp_path: Path) -> None:
     result = change(main, "main's version again, reworded")
     assert _decisions(main) == []
     known = [line for line in result.lines if "asked on branch feat-x" in line]
-    assert known == ['iaso: SR-005 "relay checks": the owner is asked on branch feat-x '
+    assert known == ['iaso: SR-005 "relay checks": the owner is asked on branch feat-x (DEC-001) '
                      "whether this work or that branch's holds; build on the answer"]
     from iaso import approvals
 
@@ -110,8 +110,8 @@ def test_conflict_raised_once_for_both_branches(tmp_path: Path) -> None:
     assert inflight.sync_decisions(open_core(other)) is False  # nothing new to carry
     result = change(main, "main's version, third wording")
     settled = [line for line in result.lines if "settled it on branch feat-x" in line]
-    assert settled == ['iaso: SR-005 "relay checks": the owner settled it on branch feat-x: '
-                       "\"feat-x's version\"; build on that"]
+    assert settled == ['iaso: SR-005 "relay checks": the owner settled it on branch feat-x '
+                       "(DEC-001): \"feat-x's version\"; build on that"]
 
 
 def test_clarify_shows_the_card_before_anything_is_written(tmp_path: Path) -> None:
@@ -192,7 +192,7 @@ def _settled(tmp_path: Path) -> tuple[Path, Path]:
     return main, other
 
 
-_SETTLED = ('iaso: SR-005 "relay checks": the owner settled it on branch feat-x: '
+_SETTLED = ('iaso: SR-005 "relay checks": the owner settled it on branch feat-x (DEC-001): '
             "\"feat-x's version\"; build on that")
 
 

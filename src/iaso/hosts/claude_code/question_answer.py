@@ -267,6 +267,7 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     _step(ctx, skipped, "conflicts",
           lambda: _apply_conflicts(core, ctx.session_id, live, key_of, lines,
                                    (ctx.data.get("tool_input") or {}).get("questions") or []))
+    _step(ctx, skipped, "early", lambda: _apply_early(core, ctx, live, lines))
     explained: list[dict] = []    # proof answers _tag_proofs already said were not counted
     elsewhere = _step(ctx, skipped, "proofs",
                       lambda: _tag_proofs(core, ctx.session_id, live, key_of, lines,
@@ -580,6 +581,19 @@ WITHOUT_VERSIONS = ("iaso: no answer was applied to {ic}: the question was asked
                     "exactly as iaso conflict ask printed it, the versions included")
 NOT_FILED = ("iaso: no answer was applied to {ic}: that question was not filed with iaso; the "
              "conflict stays open, file its question with iaso conflict ask {ic} and ask it")
+
+
+def _apply_early(core, ctx: HookContext, entries: list[dict], lines: list[str]) -> None:
+    """SR-259 EX-5: an answer to an early conflict's question settles its decision from the
+    owner's pick, on this turn's prompt (``answer.answer_from_question``)."""
+    from iaso.awareness.answer import answer_from_question
+    from iaso.hosts.claude_code.hookio import read_json
+
+    turn = read_json(ctx.session_dir / ctx.session_id / "turn.json")
+    digest = turn.get("prompt_digest") if isinstance(turn, dict) else None
+    for entry in entries:
+        lines.extend(answer_from_question(core, entry, session=ctx.session_id,
+                                          prompt_digest=str(digest) if digest else None))
 
 
 def _apply_conflicts(core, session: str, entries: list[dict], key_of,

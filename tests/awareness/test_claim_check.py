@@ -353,3 +353,101 @@ def test_a_question_naming_the_record_by_title_lets_the_hold_go(tmp_path: Path,
     assert early_asks(_block(mine, hook_input), THEIRS)
     _owner_answered(mine, "keep feat-x's", theirs="(one)", ours="(two)", title="relay checks")
     assert not early_asks(_block(mine, hook_input, active=True))
+
+
+def _tool_answer(root: Path, label: str, description: str = "", question: str = "") -> str:
+    """The owner picks ``label`` in the question tool, asked word for word as the stop hook
+    gave it (``early.question``) unless ``question``, through the real question-answer hook."""
+    from iaso.hosts.claude_code import question_answer
+    from iaso.present.owner_text import EARLY_QUESTION
+
+    asked = {"questions": [{"question": question or EARLY_QUESTION.format(
+                                branch="feat-x", theirs=THEIRS, ours=OURS),
+                            "header": "relay checks", "multiSelect": False,
+                            "options": [{"label": label, "description": description},
+                                        {"label": "Other", "description": "something else"}]}]}
+    payload = {"session_id": "s1", "cwd": str(root), "hook_event_name": "PostToolUse",
+               "tool_name": "AskUserQuestion", "tool_input": asked,
+               "tool_response": {**asked, "answers": {asked["questions"][0]["question"]: label}}}
+    out = io.StringIO()
+    question_answer.main(stdin=io.StringIO(json.dumps(payload)), stdout=out, root=root)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize(("label", "description"), [
+    ("keep feat-x's", ""),
+    ("Pin the stated group", "feat-x's version"),         # the option's own words name it
+    ("A relay pins the stated group", ""),               # the pick quotes that version
+    ("feat-x's version", "its wording only, not both combined"),   # the label decides
+])
+def test_the_owners_tool_answer_settles_the_decision(tmp_path: Path, hook_input: Any,
+                                                     label: str, description: str) -> None:
+    """SR-259 EX-5: the owner's pick in the question tool is recorded as the decision, and
+    the other branch's next line, status and brief name the decision and its answer."""
+    other, mine = _lanes(tmp_path)
+    _start_turn(mine)
+    requirement(mine, "SR-005", "relay checks", OURS, feature="FEAT-002")
+    _turn(mine, hook_input)
+    [dec] = _decisions(mine)
+    said = _tool_answer(mine, label, description)
+    assert "your answer is recorded" in said, said
+    dec = open_core(mine).index()[dec.id]
+    assert dec.fields["chosen"] == "feat-x's version"
+    assert open_core(mine).status([dec.id])[dec.id].confirmation == "confirmed"
+    from iaso.awareness.lines import raised_lines
+
+    [line] = [ln for _s, _st, ln in raised_lines(open_core(other))]
+    assert f"({dec.id})" in line and "feat-x's version" in line, line
+    for command in (["status"], ["brief"]):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            cli.main([*command, "--root", str(other)])
+        assert f"({dec.id})" in out.getvalue(), (command, out.getvalue())
+
+
+def test_a_tool_answer_naming_no_side_records_nothing(tmp_path: Path, hook_input: Any) -> None:
+    _other, mine = _lanes(tmp_path)
+    _start_turn(mine)
+    requirement(mine, "SR-005", "relay checks", OURS, feature="FEAT-002")
+    _turn(mine, hook_input)
+    [dec] = _decisions(mine)
+    assert "names neither version" in _tool_answer(mine, "not sure yet")
+    assert open_core(mine).index()[dec.id].fields["chosen"] == dec.fields["chosen"]
+
+
+def _raised_dec(tmp_path: Path, hook_input: Any) -> tuple[Path, Path, Any]:
+    other, mine = _lanes(tmp_path)
+    _start_turn(mine)
+    requirement(mine, "SR-005", "relay checks", OURS, feature="FEAT-002")
+    _turn(mine, hook_input)
+    [dec] = _decisions(mine)
+    return other, mine, dec
+
+
+def test_another_question_naming_the_branch_settles_nothing(tmp_path: Path,
+                                                             hook_input: Any) -> None:
+    _other, mine, dec = _raised_dec(tmp_path, hook_input)
+    said = _tool_answer(mine, "Rebase onto feat-x",
+                        question="feat-x also changed SR-005 relay checks; rebase onto it first?")
+    assert said == "" or "recorded" not in said, said
+    assert open_core(mine).index()[dec.id].fields["chosen"] == dec.fields["chosen"]
+
+
+def test_no_message_on_file_says_so_and_records_nothing(tmp_path: Path,
+                                                        hook_input: Any) -> None:
+    _other, mine, dec = _raised_dec(tmp_path, hook_input)
+    turn = mine / ".iaso" / "session" / "s1" / "turn.json"
+    turn.write_text(json.dumps({"turn_start": time.time() - 1}), encoding="utf-8")
+    assert "could not be recorded" in _tool_answer(mine, "keep feat-x's")
+    assert open_core(mine).index()[dec.id].fields["chosen"] == dec.fields["chosen"]
+
+
+def test_the_brief_keeps_its_cap_with_a_raised_decision(tmp_path: Path,
+                                                        hook_input: Any) -> None:
+    from iaso.present import api
+
+    other, _mine, dec = _raised_dec(tmp_path, hook_input)
+    for cap in (3, 30):
+        lines = api.brief(open_core(other), max_lines=cap)
+        assert len(lines) <= cap, lines
+        assert any(f"({dec.id})" in line for line in lines), lines
