@@ -282,7 +282,7 @@ def case_outside_copy(folder: Any, runs_dir: Any, root: Any, texts: Sequence[str
             return (f"{what} ({path or 'not given'}) is outside your workspace {home}: a case "
                     f"never runs on the real repository; {how}")
     for tree in trees:
-        # the path itself, not a longer name that starts with it (/x/plumb.bak, /x/plumbing)
+        # the path itself, not a longer name that starts with it (/x/repo.bak, /x/repository)
         named = re.compile(re.escape(tree.rstrip("/")) + r"(?![\w-])(?!\.[\w-])")
         if any(named.search(text or "") for text in texts):
             return (f"the case names the repository being checked ({tree}): a case works only "
