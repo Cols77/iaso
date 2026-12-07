@@ -411,3 +411,71 @@ def test_sr477_proof_evaluator_runs_through_hermes_without_claude(core, monkeypa
     assert [s[1] for s in seen] == ["/tmp/profile-a"]
     assert "HERMES_HOME" not in os.environ
     assert all(s[0] == "/bin/hermes" and "/" in s[2] and "--host hermes" in s[3] for s in seen)
+
+
+def test_sr477_the_real_hermes_turn_gets_no_claude_flags_and_the_free_only_setting(
+        core, monkeypatch) -> None:
+    """batch-ten review (live smoke 2026-12-07): the evaluator handed Claude's extra= and tools=
+    to hermes_turn, which refused them (TypeError) and every proof came back could not check;
+    understand.paid_fallback false never reached it either. Through the real default runner,
+    hermes_turn now gets only its own arguments and the free-only setting."""
+    import contextlib
+    import inspect
+    import shutil
+
+    from iaso.evaluate import hermes_host
+    from iaso.hosts import claude_code
+    from iaso.hosts.hermes import models as hermes_models
+
+    (core.root / ".iaso" / "config.yaml").write_text(
+        "understand:\n  dispatch: hermes\n  paid_fallback: false\n", encoding="utf-8")
+    monkeypatch.setattr(claude_code, "claude_binary", lambda: None)
+    monkeypatch.setattr(shutil, "which",
+                        lambda n, path=None: "/bin/hermes" if n == "hermes" else None)
+    monkeypatch.setattr(hermes_host, "missing", lambda: None)
+    monkeypatch.setattr(hermes_models, "throwaway_profile",
+                        lambda binary: contextlib.nullcontext(Path("/tmp/profile-c")))
+    real = inspect.signature(hermes_host.hermes_turn)
+    fake, got = Fake(), []
+
+    def strict(binary, scratch, message, **kw):
+        real.bind(binary, scratch, message, **kw)      # a TypeError here is the old crash
+        got.append(kw)
+        return fake(binary, scratch, message, **kw)
+
+    monkeypatch.setattr(hermes_host, "hermes_turn", strict)
+    rows = proofcheck.evaluate_proofs(core, ["SR-001"])
+    assert [r["verdict"] for r in rows] == ["verified"]
+    assert got and got[0]["paid_fallback"] is False
+    assert "extra" not in got[0] and "tools" not in got[0]
+
+
+def test_sr477_evaluate_case_on_hermes_keeps_the_free_only_setting(tmp_path, monkeypatch) -> None:
+    """batch-ten review: `iaso evaluate case --host hermes` (what the evaluator's brief runs)
+    built its agent turn and stand-in owner without understand.paid_fallback, so both could
+    fall back to the paid model; they now get the repository's setting."""
+    import contextlib
+
+    from iaso.evaluate import hermes_host
+    from iaso.hosts.hermes import models as hermes_models
+
+    (tmp_path / ".iaso").mkdir()
+    (tmp_path / ".iaso" / "config.yaml").write_text(
+        "understand:\n  paid_fallback: false\n", encoding="utf-8")
+    folder = tmp_path / "mycase"
+    folder.mkdir()
+    (folder / "requests.json").write_text('["hello"]', encoding="utf-8")
+    monkeypatch.setattr(hermes_host, "missing", lambda: None)
+    monkeypatch.setattr("shutil.which", lambda n, path=None: "/bin/hermes")
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "profile"))   # no throwaway profile
+    monkeypatch.setattr(hermes_models, "throwaway_profile",
+                        lambda binary: contextlib.nullcontext(None))
+    owners, runs = [], []
+    monkeypatch.setattr(hermes_host, "owner_dispatcher",
+                        lambda model, log, paid=True: owners.append(paid) or object())
+    monkeypatch.setattr("iaso.evaluate.run.run_task",
+                        lambda root, t, **kw: runs.append(kw["claude"].keywords))
+    assert cli.main(["evaluate", "case", str(folder), "--root", str(tmp_path),
+                     "--host", "hermes", "--model", "x/y:free"]) == 0
+    assert owners == [False]
+    assert runs and runs[0]["paid_fallback"] is False

@@ -124,12 +124,16 @@ def test_a_branch_switch_in_mains_checkout_is_refused(main: Path) -> None:
     default branch only) and every later edit went through; leaving the default branch there is
     refused like any other write, a file restore or staying on main is not."""
     git(main, "branch", "-q", "side")
+    git(main, "tag", "v1")
     for command in ("git checkout -b fix-seven-issues", "git checkout -B x", "git switch -c x",
                     "git switch --create x", "git checkout --detach", "git checkout side",
-                    "git switch side", "cd src && git checkout side"):
+                    "git switch side", "cd src && git checkout side", "git switch -",
+                    "git checkout -", "git checkout HEAD~0^{commit}", "git checkout v1",
+                    "git checkout -t side", "git checkout --track=direct side"):
         assert refused(bash(main, command)), command
     for command in ("git checkout -- src/app.py", "git checkout src/app.py",
-                    "git checkout main", "git switch main"):
+                    "git checkout HEAD -- src/app.py", "git checkout HEAD src/app.py",
+                    "git checkout HEAD", "git checkout main", "git switch main"):
         assert bash(main, command) == {}, command
 
 

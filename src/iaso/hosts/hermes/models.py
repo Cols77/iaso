@@ -71,7 +71,8 @@ def find_key(env: Mapping[str, str] | None = None) -> str:
             return value[1:-1].replace('\\"', '"').replace("\\\\", "\\")
         if len(value) >= 2 and value[0] == value[-1] == "'":
             return value[1:-1]
-        return value
+        # an unquoted value ends at an inline comment, as judgment.decider.parse_env_value reads it
+        return value.split(" #", 1)[0].split("\t#", 1)[0].strip()
     return ""
 
 
