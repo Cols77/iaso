@@ -591,6 +591,16 @@ class _Pass:
             self._say_once(module.UNREACHABLE)
 
     def _call(self, module: Any, job: Job, guard: Any = None) -> tuple[Any, ...]:
+        """SR-462: the job is asked on the provider of the session that queued it."""
+        from iaso.understand.dispatch import providers
+
+        seen = providers.session_in_use.set(job.session or self.session)
+        try:
+            return self._ask(module, job, guard)
+        finally:
+            providers.session_in_use.reset(seen)
+
+    def _ask(self, module: Any, job: Job, guard: Any = None) -> tuple[Any, ...]:
         """SR-387: the one way to ask. No side effect on results, the ledger, failures.json, the
         progress file or the session's lines, so it may run in a thread: ``("ok", answer,
         dispatcher, left, line)`` or ``("err", step, message, dispatcher, line)``; ``"wait"``
@@ -786,6 +796,13 @@ class _Pass:
             self.queued[job.id] = job
             self.process(job)
         return self.ran
+
+
+class Worker(_Pass):
+    """A session's worker pass without the lock (the lock is the caller's)."""
+
+    def __init__(self, core: Any, session: str, token: str = "") -> None:
+        super().__init__(core, session, token)
 
 
 def _run_locked(core: Any, session: str, token: str, job_id: str | None) -> list[str]:

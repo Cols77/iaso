@@ -250,15 +250,21 @@ def _core_with(dispatch_name: str):
 
 
 def test_configured_returns_exactly_one_dispatcher(monkeypatch: pytest.MonkeyPatch) -> None:
+    from iaso.launcher import iaso_home
     from iaso.understand.dispatch.claude_code import ClaudeCodeDispatcher
 
+    monkeypatch.setenv("PATH", "")                           # nothing installed
     with pytest.raises(NoModel, match="no model configured"):
         dispatch.configured(_core_with("auto"))              # neither host: an error
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", "/somewhere")
     assert isinstance(dispatch.configured(_core_with("auto")), ClaudeCodeDispatcher)
     assert isinstance(dispatch.configured(_core_with("claude-code")), ClaudeCodeDispatcher)
+    own = iaso_home() / "config.yaml"                        # the owner's own settings
+    own.parent.mkdir(parents=True, exist_ok=True)
+    own.write_text("understand:\n  dispatch: carrier-pigeon\n", encoding="utf-8")
     with pytest.raises(NoModel, match="no model configured"):
-        dispatch.configured(_core_with("carrier-pigeon"))
+        dispatch.configured(_core_with("auto"))
+    own.unlink()
     monkeypatch.setenv("IASO_FAKE_DISPATCH", "script.json")
     assert dispatch.configured(_core_with("claude-code")).name == "fake"
 

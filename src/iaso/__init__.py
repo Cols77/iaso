@@ -1,3 +1,3 @@
 """iaso: keep agent work aligned with the owner's intent."""
 
-__version__ = "0.1.5908"
+__version__ = "0.1.6400"

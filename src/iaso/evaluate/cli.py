@@ -39,6 +39,7 @@ def _case(command: str, argv: list[str]) -> int:
     """SR-397 EX-8: ``iaso evaluate case <folder>``: an evaluator's case, no fix rounds."""
     import argparse
 
+    from iaso.cliutil import resolve_root
     from iaso.evaluate import owner, tasks
 
     parser = argparse.ArgumentParser(prog=f"iaso {command} case",
@@ -59,7 +60,7 @@ def _case(command: str, argv: list[str]) -> int:
         print(f"iaso: evaluate case: {exc}")
         return 2
     extra: dict[str, Any] = {}
-    stand_in = owner.ScriptedOwner(args.owner_model)
+    stand_in = owner.ScriptedOwner(args.owner_model, root=resolve_root(args.root))
     if args.host == "hermes":   # SR-477: Hermes works and plays the owner, no Claude
         import contextlib
         import functools
@@ -72,7 +73,6 @@ def _case(command: str, argv: list[str]) -> int:
         if why:
             print(f"iaso: evaluate case: {why}")
             return 1
-        from iaso.cliutil import resolve_root
         from iaso.config import load_config
 
         log = hermes_host.ModelLog()
@@ -81,7 +81,7 @@ def _case(command: str, argv: list[str]) -> int:
         args.model = args.model if "/" in args.model else hermes_models.DEFAULT_MODEL
         args.owner_model = args.model
         stand_in = owner.ScriptedOwner(
-            args.owner_model,
+            args.owner_model, root=resolve_root(args.root),
             dispatcher=hermes_host.owner_dispatcher(args.owner_model, log, paid))
         binary = shutil.which("hermes")
         extra = {"claude": functools.partial(hermes_host.hermes_turn, log=log,
@@ -111,7 +111,7 @@ def _run_case(args: Any, task: Any, stand_in: Any, extra: dict[str, Any]) -> int
                         runs_dir=Path(args.runs_dir) if args.runs_dir else None,
                         limits={"exchanges": args.max_exchanges, "turns": args.max_turns,
                                 "minutes": args.max_minutes})
-    except RuntimeError as exc:   # no claude command, no free run folder: one line, no traceback
+    except RuntimeError as exc:   # no claude or codex command, no free run folder: one line
         print(f"iaso: evaluate case: {exc}")
         return 1
     return 0
@@ -122,6 +122,7 @@ def run(command: str, argv: list[str]) -> int:
 
     from iaso.cliutil import resolve_root
     from iaso.evaluate import owner, tasks
+    from iaso.evaluate import run as runmod
 
     if argv[:1] == ["proof"]:
         return _proof(command, argv[1:])
@@ -164,6 +165,7 @@ def run(command: str, argv: list[str]) -> int:
               "question tool, then pass --max-exchanges N --max-turns N --max-minutes N "
               "(any of them) or --no-limits")
         return 2
+    root = resolve_root(args.root)
     if args.host == "hermes":
         import functools
         import shutil
@@ -190,21 +192,32 @@ def run(command: str, argv: list[str]) -> int:
         log = hermes_host.ModelLog()
         binary = shutil.which("hermes")
         stand_in = owner.ScriptedOwner(
-            args.owner_model, dispatcher=hermes_host.owner_dispatcher(args.owner_model, log, paid))
+            args.owner_model, root=root,
+            dispatcher=hermes_host.owner_dispatcher(args.owner_model, log, paid))
         extra = {"claude": functools.partial(hermes_host.hermes_turn, log=log,
-                                         paid_fallback=paid),
+                                             paid_fallback=paid),
                  "host": "hermes", "models": log}
     else:
-        from iaso.hosts.claude_code import claude_binary, claude_missing
-
-        binary = claude_binary()
-        if binary is None:
-            print(f"iaso: evaluate: {claude_missing()}")
+        try:
+            provider = runmod.provider_of_session(root)
+        except RuntimeError as exc:
+            print(f"iaso: evaluate: {exc}")
             return 1
+        binary = None   # SR-466: under Codex run_task finds codex itself
+        if provider == "codex":
+            if runmod.codex_binary() is None:
+                print(f"iaso: evaluate: {runmod.CODEX_MISSING}")
+                return 1
+        else:
+            from iaso.hosts.claude_code import claude_binary, claude_missing
+
+            binary = claude_binary()
+            if binary is None:
+                print(f"iaso: evaluate: {claude_missing()}")
+                return 1
         args.model = args.model or "haiku"
         args.owner_model = args.owner_model or "haiku"
-        stand_in, extra = owner.ScriptedOwner(args.owner_model), {}
-    root = resolve_root(args.root)
+        stand_in, extra = owner.ScriptedOwner(args.owner_model, root=root), {}
     kw = {"model": args.model, "binary": binary, "owner": stand_in, **extra,
           "runs_dir": Path(args.runs_dir) if args.runs_dir else None, "limits": named}
     task = tasks.load(args.task)
