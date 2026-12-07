@@ -661,3 +661,20 @@ def test_d00cbd91_review_the_copy_command_runs_on_a_path_with_a_space(tmp_path) 
     remotes = subprocess.run(["git", "-C", str(home / "tree"), "remote"], capture_output=True,
                              text=True, check=True).stdout
     assert (home / "tree" / ".git").is_dir() and remotes.strip() == ""
+
+
+@pytest.mark.sr("SR-397")
+def test_3f272f4d_the_hermes_brief_says_a_case_never_tests_the_built_tree(tmp_path) -> None:
+    """report-3f272f4d (live smoke 2026-12-07): the Hermes evaluator ran a case for a plain
+    check; the case's fresh agent built the feature in an empty scratch repository, the checks
+    passed on that code, and a wrong candidate was verified. The Hermes system text says a case
+    never tests the built tree or the copy, keeps cases to proofs about an agent working with
+    iaso, and sends every other proof to the evaluator's own copy."""
+    workspace, real = tmp_path / "ws", tmp_path / "app"
+    text = " ".join(proofcheck.hermes_brief(workspace, real, "x/y:free").split())
+    assert "never tests the built tree or your copy" in text
+    assert "empty scratch repository" in text
+    assert "only when the proof is about how an agent works with iaso" in text
+    assert f"run the check yourself on your copy, with python, python3 or pytest and paths " \
+           f"into {workspace}/tree" in text
+    assert "Every case runs on that copy" not in text

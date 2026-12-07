@@ -80,11 +80,11 @@ This project runs through Hermes, with no Claude. Your workspace is {workspace}:
 working folder, and every file you write goes under it, never anywhere else. The built tree at \
 {root} is read-only to you: read it, but never write, create, move or delete anything in it, \
 never run git commands that change it, and never run a command with the built tree as its \
-working folder (no `cd {root}`). Write each case folder under your workspace and run it with \
-absolute paths: `iaso evaluate case {workspace}/<case> --host hermes --model {model} \
---runs-dir {workspace}/runs`: Hermes on OpenRouter works as the agent and plays the scripted \
-owner, and its profile is already set up in your environment (HERMES_HOME). Never read, print \
-or copy any key.
+working folder (no `cd {root}`). When a case is needed, write its folder under your workspace \
+and run it with absolute paths: `iaso evaluate case {workspace}/<case> --host hermes --model \
+{model} --root {workspace}/tree --runs-dir {workspace}/runs`: Hermes on OpenRouter works as the \
+case's agent and plays the scripted owner, and its profile is already set up in your \
+environment (HERMES_HOME). Never read, print or copy any key.
 """
 
 
@@ -96,12 +96,19 @@ def hermes_brief(workspace: Path, root: Path, model: str) -> str:
     BRIEF's relative case command is made absolute under the workspace too."""
     case = (f"`iaso evaluate case {workspace}/<case> --host hermes --model {model} "
             f"--root {workspace}/tree --runs-dir {workspace}/runs`")
-    # report-d00cbd91: a case runs only on the evaluator's own copy (iaso evaluate case refuses
-    # anything else), so the brief says how to make it before the first case
-    copy = (f"Before your first case, make your own copy of the built tree: "
-            f"`{runmod.copy_steps(root, workspace)}`. Every case runs on that copy (--root "
-            f"{workspace}/tree), never on the built tree or any other checkout of it; a case's "
-            f"texts never name them.\n")
+    # report-d00cbd91: the evaluator works on its own copy (iaso evaluate case refuses anything
+    # else). report-3f272f4d: a case builds in a fresh scratch repository and never tests the
+    # built tree, so the evaluator that ran one for a plain check verified code it never saw;
+    # the brief says so and sends every other proof to the copy itself
+    copy = (f"Start by making your own copy of the built tree: "
+            f"`{runmod.copy_steps(root, workspace)}`. That copy is what you judge. A case "
+            f"(`iaso evaluate case`) never tests the built tree or your copy: it starts a fresh "
+            f"agent in a new, empty scratch repository, and its checks see only what that agent "
+            f"builds there. So run a case only when the proof is about how an agent works with "
+            f"iaso. For any other proof (a command, the project's tests, what its functions "
+            f"return), run the check yourself on your copy, with python, python3 or pytest and "
+            f"paths into {workspace}/tree. A case's texts never name the built tree or any other "
+            f"checkout of it.\n")
     return (BRIEF.replace(BRIEF_CASE, case)
             + HERMES_BRIEF.format(workspace=workspace, root=root, model=model) + copy)
 
