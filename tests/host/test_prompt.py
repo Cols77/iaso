@@ -216,7 +216,10 @@ def test_jev_without_its_key_says_so_once_and_judges_nothing_by_rules(
 
 
 @pytest.mark.sr("SR-245")
-def test_no_judge_configured_names_the_setting(records: Path, hook_input) -> None:
+def test_no_judge_configured_names_the_setting(records: Path, hook_input, monkeypatch) -> None:
+    from iaso.understand.dispatch import providers
+
+    monkeypatch.setattr(providers, "_installed", lambda: [])   # no provider, no fixed default
     _confirm(records, "SR-004")
     out = _run(records, hook_input, "SR-004 should now change", backend=prompt.LAZY)
     [line] = [ln for ln in out.splitlines() if "judging unavailable" in ln]

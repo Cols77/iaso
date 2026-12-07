@@ -12,7 +12,6 @@ import pytest
 from iaso.api import Core
 from iaso.config import config_from_mapping, model_of
 from iaso.understand import dispatch
-from iaso.understand.dispatch import providers
 from understand.providers_helpers import (
     JOB,
     SCHEMA,
@@ -59,7 +58,7 @@ def test_a_level_iaso_does_not_know_is_refused_naming_the_four() -> None:
 def codex_world(tmp_path: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.delenv("IASO_FAKE_DISPATCH", raising=False)
     monkeypatch.setenv("IASO_HOME", str(tmp_path / "home"))
-    providers.record_agent(Core(repo), "sc", "codex")
+    write_yaml(tmp_path / "home" / "config.yaml", {"understand": {"dispatch": "codex"}})
     return repo
 
 

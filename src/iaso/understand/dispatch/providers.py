@@ -35,40 +35,10 @@ def _root(core: Any) -> Path:
     return Path(core if isinstance(core, (str, Path)) else core.root)
 
 
-def _record_path(core: Any, session: str) -> Path:
-    from iaso.understand import files
-
-    return files.session_dir(_root(core), session) / "agent.json"
-
-
-def record_agent(core: Any, session: str, agent: str) -> None:
-    """The session's SessionStart hook says which coding agent the session runs in."""
-    from iaso.understand import files
-
-    if session and agent in AGENTS:
-        files.write_json_atomic(_record_path(core, session), {"agent": agent})
-
-
-def agent_of(core: Any, session: str | None) -> str | None:
-    """The agent recorded for ``session``, else None."""
-    from iaso.understand import files
-
-    if not session:
-        return None
-    data = files.read_json(_record_path(core, session))
-    agent = data.get("agent") if isinstance(data, dict) else None
-    return agent if agent in AGENTS else None
-
-
 def process_agent(environ: Any = None) -> str | None:
     """The agent this process runs under by the session marker, else None."""
     value = (os.environ if environ is None else environ).get(MARKER, "")
     return value if value in AGENTS else None
-
-
-def hook_agent() -> str:
-    """The agent a hook runs in: Codex and Hermes set the marker; anything else is Claude Code."""
-    return process_agent() or "claude-code"
 
 
 def names_of(text: object) -> list[str]:

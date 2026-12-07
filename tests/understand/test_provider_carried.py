@@ -21,7 +21,6 @@ def codex_session(tmp_path: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setenv("IASO_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("PATH", str(fake_commands(tmp_path / "bin")))
     write_yaml(tmp_path / "home" / "config.yaml", {"understand": {"dispatch": "codex"}})
-    providers.record_agent(Core(repo), "sc", "codex")   # only loops.agent_command reads it
     return repo
 
 
@@ -43,7 +42,7 @@ def test_a_self_fix_stage_runs_on_the_agent_of_its_session(codex_session, tmp_pa
     assert started(tmp_path / "bin", "claude") == [] and started(tmp_path / "bin", "codex")
 
 
-def test_a_reopened_loop_opens_on_the_agent_of_its_session(codex_session, monkeypatch) -> None:
+def test_a_reopened_loop_opens_on_the_agent_the_settings_name(codex_session, monkeypatch) -> None:
     from iaso.understand import loops
 
     seen: list[list[str]] = []

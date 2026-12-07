@@ -535,12 +535,16 @@ def raise_window(title: str, *, which: Any = shutil.which, run: Any = subprocess
 
 def agent_command(root: Path, session: str, new: str = "", name: str = "",
                   words: str = "") -> list[str]:
-    """SR-462: the command that opens a session on the coding agent of ``session`` (Claude
-    Code when it is not known to be another): ``new`` its session id, ``name`` its title and
+    """SR-462: the command that opens a session on the coding agent iaso's settings name (Claude
+    Code when they name none or cannot be read): ``new`` its session id, ``name`` its title and
     ``words`` its first message."""
+    from iaso.contracts import NoModel
     from iaso.understand.dispatch import providers
 
-    agent = providers.agent_of(root, session)
+    try:
+        agent = providers.provider_of(root, session)[0]
+    except NoModel:
+        agent = "claude-code"
     if agent == "codex":
         return [shutil.which("codex") or "codex", *([words] if words else [])]
     from iaso.hosts.claude_code import claude_binary
