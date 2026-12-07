@@ -39,9 +39,7 @@ def _case(command: str, argv: list[str]) -> int:
     """SR-397 EX-8: ``iaso evaluate case <folder>``: an evaluator's case, no fix rounds."""
     import argparse
 
-    from iaso.cliutil import resolve_root
     from iaso.evaluate import owner, tasks
-    from iaso.evaluate import run as runmod
 
     parser = argparse.ArgumentParser(prog=f"iaso {command} case",
                                      description="Run an evaluation case folder.")
