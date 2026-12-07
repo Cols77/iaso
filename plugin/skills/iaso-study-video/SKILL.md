@@ -72,11 +72,13 @@ For design previews, the background render speaks each storyboard caption during
 its beat using the README video's text-to-speech setup. Keep the subtitles as the
 narration script and check the audio during playback. The renderer uses
 `IASO_VOICE_CMD`, a local command that reads text on stdin and writes WAV with
-`-f <path>`. With no override, put the [Cori medium Piper voice](https://huggingface.co/rhasspy/piper-voices/blob/main/en/en_GB/cori/medium/MODEL_CARD) and its JSON
+`-f <path>`. With no override, put the [Cori medium Piper voice][cori] and its JSON
 configuration under `$XDG_DATA_HOME/iaso/voice` (default
 `~/.local/share/iaso/voice`) and install Piper on PATH or in that folder's
 `.venv`. The renderer uses FFmpeg to fit and mux the speech. The study's text and
 diagrams remain available while the clip renders or if narration cannot render.
+
+[cori]: https://huggingface.co/rhasspy/piper-voices/blob/main/en/en_GB/cori/medium/MODEL_CARD
 
 ## Progress (the owner sees it in the band)
 
