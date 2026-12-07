@@ -171,7 +171,6 @@ def awaiting_lines(core: Any, statuses: Mapping[str, Any]) -> list[str]:
         lines.append(owner_text.AWAITS_QUESTIONS.format(
             n=len(asked), s="s" if len(asked) > 1 else "", said=said))
     from iaso.query import retired_ids
-
     from iaso.understand.backlog import judged_ids
 
     index = core.index()
