@@ -182,6 +182,44 @@ def profiles_root() -> Path:
     return account / ".hermes" / "profiles"
 
 
+LEFT_BEHIND_S = 3600   # a profile named without its process id is taken as left behind after
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _sweep_left_behind(root: Path, prefix: str, binary: str, env: Mapping[str, str]) -> None:
+    """report-ba4b4059: an evaluator killed mid-run (a terminal's timeout) never reaches its
+    cleanup and leaves its profile behind, key file included. Before a new profile is made,
+    every ``prefix`` profile whose process is gone loses its key file first, then its folder;
+    one named before the process id was in the name, once it is ``LEFT_BEHIND_S`` old."""
+    import shutil
+    import time
+
+    for old in root.glob(prefix + "*") if root.is_dir() else ():
+        if not old.is_dir():
+            continue
+        owner = old.name[len(prefix):].split("-", 1)[0]
+        if owner.isdigit() and _alive(int(owner)):
+            continue
+        if not owner.isdigit() and time.time() - old.stat().st_mtime < LEFT_BEHIND_S:
+            continue
+        (old / ".env").unlink(missing_ok=True)
+        try:
+            subprocess.run([binary, "profile", "delete", "-y", old.name], env=dict(env),
+                           capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            pass   # Hermes could not forget it; the folder still goes
+        shutil.rmtree(old, ignore_errors=True)
+
+
 @contextmanager
 def throwaway_profile(binary: str, env: Mapping[str, str] | None = None,
                       prefix: str = "iaso-eval-", paid_fallback: bool = True) -> Iterator[Path]:
@@ -195,7 +233,9 @@ def throwaway_profile(binary: str, env: Mapping[str, str] | None = None,
     profile to Hermes before iaso's plugin is installed in it (the caller installs it, then
     makes the first Hermes call)."""
     base = {k: v for k, v in (os.environ if env is None else env).items() if k != "HERMES_HOME"}
-    name = prefix + secrets.token_hex(4)
+    _sweep_left_behind(profiles_root(), prefix, binary, base)
+    # the process id in the name tells a later run whether this one can still clean up itself
+    name = f"{prefix}{os.getpid()}-{secrets.token_hex(4)}"
     home = profiles_root() / name
     home.mkdir(parents=True)
     try:
