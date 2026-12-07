@@ -17,7 +17,7 @@ from iaso import debug, selfdebug, stale
 from iaso import heavy as heavy_mod
 from iaso.api import open_core
 from iaso.config import Config
-from iaso.contracts import Target
+from iaso.contracts import DispatchError, Target
 from iaso.understand import jobs, judge, repin
 from iaso.understand import selfdebug as kind
 from iaso.understand.repin import Meaning
@@ -387,10 +387,69 @@ def test_an_environment_error_is_no_round_no_report_and_leaves_no_work_copy(
         iaso_repo: Path) -> None:
     """report-63c3de43: a usage limit stops the run at once; the case stays open."""
     def limit(wt: Path) -> None:
-        raise RuntimeError("run: You've hit your 5-hour limit · resets 1:10pm")
+        raise DispatchError("run", "You've hit your 5-hour limit · resets 1:10pm")
 
     out, _, _ = _fix(iaso_repo, Fixer(limit), Meaning(True, "same"))
     assert out.state == "waiting" and out.rounds == []
     row = next(c for c in debug.open_cases(iaso_repo) if c["id"] == CASE)
     assert "report" not in row
     assert not (iaso_repo / ".iaso" / "wt" / "debug-hook-stop-1").exists()
+
+
+def test_a_limit_in_round_two_resumes_there_with_round_one_kept(iaso_repo: Path) -> None:
+    """report-1515dad2: the next run starts at the round reached and keeps the findings."""
+    def limit(wt: Path) -> None:
+        raise DispatchError("run", "You've hit your 5-hour limit")
+
+    fixer = Fixer(fixes_nothing, limit, fixes_add)
+    out, _, _ = _fix(iaso_repo, fixer, Meaning(True, "same"))
+    assert out.state == "waiting" and len(out.rounds) == 1
+    assert fixer.models and len(fixer.models) == 2          # rounds 1 and 2 ran
+    fixer.steps = [fixes_add]
+    fixer.models.clear()
+    out, _, _ = _fix(iaso_repo, fixer, Meaning(True, "same"))
+    assert out.state == "fixed" and len(fixer.models) == 1   # only round 2 ran
+    assert fixer.previous and fixer.previous[0].startswith("round 1:")
+
+
+def test_a_failure_whose_text_holds_a_limit_phrase_is_still_a_round(iaso_repo: Path) -> None:
+    """report-1515dad2: only the run's own failure is a usage limit, not any text."""
+    def says(wt: Path) -> None:
+        raise RuntimeError("the review found: it handles 'usage limit' wrongly")
+
+    out, _, _ = _fix(iaso_repo, Fixer(says), Meaning(True, "same"))
+    assert out.state == "reported" and len(out.rounds) == 3
+
+
+def test_a_waiting_job_of_an_ended_session_runs_in_the_next_one(
+        iaso_repo: Path, monkeypatch) -> None:
+    """report-1515dad2: no worker runs an ended session's jobs; a later prompt adopts them."""
+    from iaso.contracts import JobError, JobResult
+    from iaso.understand import files, ledger, queue
+
+    core = open_core(iaso_repo)
+    job = kind.build(core, "old", case=CASE)
+    files.write_json_atomic(jobs.job_path(iaso_repo, "old", job.id), files.job_to_json(job))
+    jobs.write_result(iaso_repo, "old", JobResult(
+        job=job.id, status="error", error=JobError("run", "You've hit your 5-hour limit"),
+        finished="2026-11-21T10:00:00Z"))
+    ledger.record(iaso_repo, "old", job.id)
+    files.write_json_atomic(files.session_dir(iaso_repo, "old") / "ended.json", {"ended": "x"})
+    monkeypatch.setattr(queue.worker, "start_detached", lambda *a: None)
+    queue.retry_failed(core, "new")
+    assert jobs.load(iaso_repo, "new", job.id) is not None
+    assert not queue.failures(core, "old")                   # closed, not taken again
+
+
+def test_each_usage_limit_wait_is_counted_for_the_growing_delay(
+        iaso_repo: Path, monkeypatch) -> None:
+    """report-1515dad2: the worker counts the waits in a row (a wait is no counted failure)."""
+    from iaso.understand import files, queue, worker
+
+    monkeypatch.setattr(selfdebug, "fix", lambda core, case, **kw: selfdebug.Outcome(
+        "waiting", BRANCH, "run: You've hit your 5-hour limit"))
+    core = open_core(iaso_repo)
+    job = kind.build(core, "s", case=CASE)
+    files.write_json_atomic(jobs.job_path(iaso_repo, "s", job.id), files.job_to_json(job))
+    worker.run_once(core, "s", job.id)
+    assert queue._waits(iaso_repo, "s") == 1

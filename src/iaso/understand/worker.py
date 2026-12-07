@@ -572,11 +572,19 @@ class _Pass:
                                    "a larger budget",
                             log=json.dumps(new["last"]))
 
+    def _wait_more(self) -> None:
+        path = files.failures_path(self.root, self.session)
+        data = files.read_json(path)
+        data = dict(data) if isinstance(data, Mapping) else {"v": 1, "consecutive": 0}
+        files.write_json_atomic(path, {**data, "waits": int(data.get("waits") or 0) + 1})
+
     def _finish(self, job: Job, result: JobResult, *, counted: bool = True) -> None:
         ledger.record(self.root, self.session, job.id)
         jobs.write_result(self.root, self.session, result)
         if counted:             # a job that only waits is neither a failure nor a reset
             self._count(job, result)
+        if result.error and is_infra(f"{result.error.step}: {result.error.message}"):
+            self._wait_more()   # report-1515dad2: the host wait grows with each wait in a row
         self.ran.append(job.id)
 
     def _step_text(self, job: Job) -> str:
