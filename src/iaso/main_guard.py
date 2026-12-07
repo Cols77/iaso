@@ -157,6 +157,16 @@ def _bash_refuses(top: Path, base: Path, words: list[str]) -> bool:
         return not (sub != "apply" and _merging(top))
     if sub in ("cherry-pick", "revert", "rebase"):
         return not {"--abort", "--quit"} & set(flags)
+    if sub in ("checkout", "switch"):   # report-592b94e3: never leave the default branch here
+        if any(f in ("-b", "-B", "-c", "-C", "--create", "--force-create", "--orphan", "--detach",
+                     "-d") for f in flags):
+            return True
+        if "--" in flags:
+            return False
+        here = (_git(top, "rev-parse", "--abbrev-ref", "HEAD") or "").strip()
+        names = _options_and_args(flags)
+        return bool(names) and names[0] != here and bool(
+            _git(top, "rev-parse", "--verify", "-q", f"refs/heads/{names[0]}"))
     if sub == "stash":
         return not (flags[:1] and flags[0] in ("list", "show"))
     return False
