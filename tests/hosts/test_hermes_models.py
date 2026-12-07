@@ -453,11 +453,15 @@ def test_ex4_a_profile_with_no_host_marker_is_swept_only_once_old(
     put_on_path(monkeypatch, install_fake_hermes(tmp_path / "fake"))
     monkeypatch.setenv(KEY_NAME, KEY)
     root = models.profiles_root()
-    old, young = root / "iaso-eval-999999-aaaa1111", root / "iaso-eval-999998-bbbb2222"
-    for p in (old, young):
+    gone = subprocess.Popen(["true"])
+    gone.wait()
+    old, young = root / f"iaso-eval-{gone.pid}-aaaa1111", root / f"iaso-eval-{gone.pid}-bbbb2222"
+    running = root / f"iaso-eval-{os.getpid()}-cccc3333"   # a live evaluator past the hour
+    for p in (old, young, running):
         p.mkdir(parents=True)
         (p / ".env").write_text(f"{KEY_NAME}={KEY}\n", "utf-8")
     hour_ago = time.time() - models.LEFT_BEHIND_S - 60
-    os.utime(old, (hour_ago, hour_ago))
+    for p in (old, running):
+        os.utime(p, (hour_ago, hour_ago))
     with models.throwaway_profile(shutil.which("hermes")):
-        assert not old.exists() and (young / ".env").exists()
+        assert not old.exists() and (young / ".env").exists() and (running / ".env").exists()

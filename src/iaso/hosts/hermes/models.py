@@ -208,9 +208,12 @@ def _left_behind(old: Path, prefix: str) -> bool:
         host = json.loads((old / OWNER_FILE).read_text("utf-8")).get("host")
     except (OSError, ValueError, AttributeError):
         host = None
-    if named is None or host is None:   # no process id, or no host marker (never written, or a
-        # profile caught between its folder and its marker): taken only once it is old
-        return time.time() - old.stat().st_mtime >= LEFT_BEHIND_S
+    aged = time.time() - old.stat().st_mtime >= LEFT_BEHIND_S
+    if named is None:   # no process id in the name (made before it was there): age alone
+        return aged
+    if host is None:    # no host marker (never written, or caught between folder and marker):
+        # old and its process gone, so a live evaluator running past the hour keeps it
+        return aged and not _pid_alive(int(named.group(1)))
     return host == _host() and not _pid_alive(int(named.group(1)))
 
 
