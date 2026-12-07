@@ -50,11 +50,7 @@ def _stop(root: Path, hook_input: Any, *, active: bool = False, session: str = "
     if not text.strip():
         return ""
     data = json.loads(text)
-    if data.get("reason"):   # SR-259: a block's reason is the agent's to read, not the owner's
-        notes = root / ".iaso" / "session" / session / "agent_notes.json"
-        kept = json.loads(notes.read_text("utf-8")) if notes.exists() else []
-        notes.write_text(json.dumps([*kept, str(data["reason"])]), encoding="utf-8")
-    return str(data.get("systemMessage") or "")
+    return str(data.get("systemMessage") or data.get("reason") or "")
 
 
 def _decision(root: Path) -> Any:
@@ -108,7 +104,7 @@ def test_capture_card_answer_keep_theirs(tmp_path: Path, hook_input: Any) -> Non
     # both lanes build on it: feat-x reads the owner's answer at once (no extra turn)
     line = early.check_text(open_core(other), "make SR-005 pin the stated group")
     assert line.lines == ['iaso: SR-005 "relay checks": the owner settled it on branch '
-                          "main (DEC-001): \"feat-x's version\"; build on that"]
+                          "main: \"feat-x's version\"; build on that"]
 
 
 def test_capture_card_answer_keep_this_one(tmp_path: Path, hook_input: Any) -> None:

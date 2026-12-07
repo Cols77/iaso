@@ -106,11 +106,10 @@ def known_line(record_id: str, title: str, known: Mapping[str, Any]) -> str:
     answer, always in branch-neutral words (``inflight.neutral_chosen``)."""
     branch = str(known.get("raised_on") or known.get("branch") or "")
     chosen = inflight.neutral_chosen(str(known.get("chosen") or ""), branch)
-    dec = f" ({known['dec']})" if known.get("dec") else ""   # SR-259 EX-5: names the decision
     if known.get("state") == "confirmed" and chosen:
-        return text.EARLY_SETTLED.format(id=record_id, title=title, branch=branch, dec=dec,
+        return text.EARLY_SETTLED.format(id=record_id, title=title, branch=branch,
                                          chosen=_clip(chosen, 120))
-    return text.EARLY_KNOWN.format(id=record_id, title=title, branch=branch, dec=dec)
+    return text.EARLY_KNOWN.format(id=record_id, title=title, branch=branch)
 
 
 def _all_claims(core: Any) -> tuple[str | None, list[dict[str, Any]], list[dict[str, Any]]]:
@@ -611,7 +610,7 @@ REQUESTED_FILE = "early-requested.json"
 
 def request_cards(core: Any, conflicts: Sequence[EarlyConflict]) -> None:
     """Hand these conflicts to the stop hook, which gives each to the agent to ask the owner
-    through the question tool (``stop.early_hold``; nothing is shown to the owner as a card,
+    through the question tool (``stop.early_asks``; nothing is shown to the owner as a card,
     DEC-384), and put them in the stated set (``turn_conflicts``), so the owner's answer
     ("keep feat-x's") is relayed against the question asked, even when nothing is written yet
     (the clarify read-back)."""
@@ -741,10 +740,7 @@ def raise_conflicts(core: Any, conflicts: Sequence[EarlyConflict], *,
             hashes = {me.branch: index[conflict.record].hash}
             if conflict.theirs_hash:
                 hashes[conflict.branch] = conflict.theirs_hash
-            from iaso.normalize import utc_now
-
-            # ``at``: only an owner's answer given after it was raised can back a pick
-            extra["early"] = {"record": conflict.record, "raised_on": me.branch, "at": utc_now(),
+            extra["early"] = {"record": conflict.record, "raised_on": me.branch,
                               "other": conflict.branch, "hashes": hashes,
                               "texts": {conflict.branch: _clip(conflict.theirs, 240),
                                         me.branch: _clip(conflict.ours, 240)}}
@@ -798,12 +794,6 @@ def claim(core: Any, ids: Sequence[str], *, summary: str, intent: str | None,
     ids = [i for i in ids if i in index]
     mine = [index[i] for i in ids if index[i].kind != "decision"]
     result = check_records(core, mine, new=new, backend=backend, note=True)
-    found = {(c.record, c.branch) for c in result.conflicts}
-    try:
-        extra = unclaimed(core, [r for r in mine if r.kind in ("intent", "requirement")])
-    except Exception:  # noqa: BLE001 - advisory: the claimed conflicts still go ahead
-        extra = []
-    result.conflicts += [c for c in extra if (c.record, c.branch) not in found]
     request_cards(core, result.conflicts)
     entries = raise_conflicts(core, result.conflicts, intent=intent)
     claimed = {i: inflight.record_entry(index[i]) for i in ids
@@ -813,49 +803,6 @@ def claim(core: Any, ids: Sequence[str], *, summary: str, intent: str | None,
         inflight.record_claim(core, records=claimed, summary=summary or "", intent=intent,
                               conflicts=entries)
     return done
-
-
-def unclaimed(core: Any, records: Sequence[Any]) -> list[EarlyConflict]:
-    """The versions of ``records`` that other worktrees and branches edited with no claim
-    naming them (the awareness line's "also being changed on branch X"), each differing from
-    this branch's: a conflict asked at the end of the turn, like a claimed one
-    (report-0c236ba6: feat-x committed its edit with no live turn, so it left no claim)."""
-    from pathlib import Path
-
-    from iaso.awareness.scan import overlaps
-    from iaso.model import RecordError, parse_record
-
-    by_id = {r.id: r for r in records}
-    found = []
-    for item in overlaps(core, list(by_id)) if by_id else ():
-        record = by_id.get(item.record)
-        if item.how != "edited" or record is None:
-            continue
-        try:
-            text_ = (Path(item.worktree, record.path).read_text(encoding="utf-8")
-                     if item.worktree else _show(core.root, item.branch, record.path))
-            theirs = parse_record(text_, record.path)
-        except (OSError, ValueError, RecordError):
-            continue
-        entry = inflight.record_entry(theirs)
-        if _same_version(entry, record, planned=False):
-            continue   # the same version on both branches: no clash
-        found.append(EarlyConflict(
-            record=record.id, title=record.title, branch=item.branch, claim="",
-            theirs=entry["text"], ours=inflight.record_entry(record)["text"],
-            theirs_hash=theirs.hash))
-    return found
-
-
-def _show(root: Any, branch: str, path: str) -> str:
-    import subprocess
-
-    try:
-        out = subprocess.run(["git", "-C", str(root), "show", f"{branch}:{path}"],
-                             capture_output=True, text=True, timeout=5, check=True)
-    except subprocess.SubprocessError as exc:
-        raise OSError(str(exc)) from exc
-    return out.stdout
 
 
 def after_capture(core: Any, *, written: Sequence[str], updated: Sequence[str],

@@ -104,9 +104,12 @@ def decide(root: Path | str, session: str, tool: str,
     from iaso.understand import files
 
     state = files.gate_from_json(files.read_json(files.gate_path(Path(root), session)))
-    # a record another branch changed differently is never held here: it is asked at the end of
-    # the turn, and the merge waits for the answer (SR-259, owner 2026-12-07)
-    if state.state != "closed" or _unrelated_to_hold(root, session, state, path):
+    if state.state != "closed":
+        from iaso.awareness.edit_conflict import refusal
+
+        conflict = refusal(Path(root).resolve(), session, tool, tool_input or {})
+        return _deny(conflict) if conflict else {}
+    if _unrelated_to_hold(root, session, state, path):
         return {}   # SR-378: only an edit that touches the held record waits
     reason = state.reason if state.reason and "\\" not in state.reason else FALLBACK_REASON
     return _deny(REASON.format(reason=reason))

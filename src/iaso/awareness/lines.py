@@ -285,10 +285,6 @@ def status_section(core: Any) -> list[str]:
                 what=f"overlaps ({len({o.record for o in ordered})} records changed elsewhere "
                      "in all)"))
         lines = [text.STATUS_OVERLAPS_HEADER, *shown, *extra]
-    try:   # SR-259 EX-5: the decisions other branches raised on this work, and the answer
-        lines += [line for _subject, _state, line in raised_lines(core)]
-    except Exception:  # noqa: BLE001 - advisory
-        pass
     try:
         lines += [line for _subject, _state, line in superseded_lines(core)]
     except Exception:  # noqa: BLE001 - advisory

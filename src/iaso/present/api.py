@@ -32,17 +32,8 @@ def brief(core: Any, *, full: bool = False, max_lines: int | None = None) -> lis
     from iaso.query import HARD_CAP, brief_lines
 
     cap = 10**6 if full else int(max_lines or core.config.hooks.brief_lines)
-    try:   # SR-259 EX-5: a decision another branch raised on this work, and its answer
-        from iaso.awareness.lines import raised_lines
-
-        raised = [line for _subject, _state, line in raised_lines(core)]
-    except Exception:  # noqa: BLE001 - awareness is advisory
-        raised = []
+    lines = brief_lines(core, cap, show_all=full)
     limit = cap if full else min(cap, HARD_CAP)
-    lines = brief_lines(core, max(cap - len(raised), 1), show_all=full)
-    # within the cap, before the open NCs line like the rest
-    at = len(lines) - 1 if lines and lines[-1].startswith("open NCs") else len(lines)
-    lines[at:at] = raised[:max(limit - len(lines), 0)]
     if len(lines) >= limit:
         return lines
     verification = verification_state(core)

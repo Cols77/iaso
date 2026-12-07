@@ -301,10 +301,10 @@ EARLY_THEIRS = "{branch}'s version"          # every option names its branch: th
 EARLY_RELATIVE = ("this request's version", "this request", "this work's version", "this work",
                   "this one", "keep this one", "this version", "ours", "mine")
 EARLY_BOTH = "both, combined"
-EARLY_KNOWN = ('iaso: {id} "{title}": the owner is asked on branch {branch}{dec} whether this '
-               "work or that branch's holds; build on the answer")
-EARLY_SETTLED = ('iaso: {id} "{title}": the owner settled it on branch {branch}{dec}: '
-                 '"{chosen}"; build on that')
+EARLY_KNOWN = ('iaso: {id} "{title}": the owner is asked on branch {branch} whether this work '
+               "or that branch's holds; build on the answer")
+EARLY_SETTLED = ('iaso: {id} "{title}": the owner settled it on branch {branch}: "{chosen}"; '
+                 "build on that")
 EARLY_COMPATIBLE = ('iaso: {id} "{title}" shares its feature with intent in flight on branch '
                     '{branch} ("{summary}"); judged compatible, nothing to ask')
 # R12/R17: only a confident judge verdict may say "compatible"; a word check or an unsure
@@ -314,10 +314,6 @@ EARLY_UNJUDGED = ('iaso: {id} "{title}" shares its feature with intent in flight
                   '"{theirs}"; this says "{ours}". If they differ, show the owner both and ask '
                   "which holds, or both")
 # the owner's answer to an early conflict card, once recorded (answer.record_answer)
-EARLY_NO_SIDE = ('iaso: {dec} ({id}): the owner\'s answer "{answer}" names neither version: '
-                 "ask again with options naming each branch's version, or both")
-EARLY_NO_PROMPT = ("iaso: {dec} ({id}): the owner's answer could not be recorded (no message of "
-                   "theirs is on file for this turn); it stays open: ask it again next turn")
 EARLY_ANSWERED = ('iaso: {id} "{title}": your answer is recorded: {chosen}; every branch '
                   "working on it builds on that")
 # a merge-time conflict the owner already answered before work began (answer.apply_settled)
