@@ -72,13 +72,20 @@ def _case(command: str, argv: list[str]) -> int:
         if why:
             print(f"iaso: evaluate case: {why}")
             return 1
+        from iaso.cliutil import resolve_root
+        from iaso.config import load_config
+
         log = hermes_host.ModelLog()
+        # understand.paid_fallback false keeps the case's agent and stand-in owner on free models
+        paid = load_config(resolve_root(args.root)).understand.paid_fallback
         args.model = args.model if "/" in args.model else hermes_models.DEFAULT_MODEL
         args.owner_model = args.model
         stand_in = owner.ScriptedOwner(
-            args.owner_model, dispatcher=hermes_host.owner_dispatcher(args.owner_model, log))
+            args.owner_model,
+            dispatcher=hermes_host.owner_dispatcher(args.owner_model, log, paid))
         binary = shutil.which("hermes")
-        extra = {"claude": functools.partial(hermes_host.hermes_turn, log=log),
+        extra = {"claude": functools.partial(hermes_host.hermes_turn, log=log,
+                                             paid_fallback=paid),
                  "host": "hermes", "models": log, "binary": binary}
         # the evaluator's own profile when it set one, else a throwaway of this run
         guard: Any = contextlib.nullcontext() if os.environ.get("HERMES_HOME") \

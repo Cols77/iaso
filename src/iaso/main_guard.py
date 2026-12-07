@@ -26,6 +26,8 @@ REASON = ("iaso: edits in main's checkout are refused; do this work on a branch 
 IASO_WRITES = frozenset({"capture", "decide", "link", "unlink", "relink", "repin", "proof"})
 GIT_WRITES = frozenset({"add", "apply", "rm", "mv", "stash", "cherry-pick", "revert", "rebase"})
 PATH_COMMANDS = frozenset({"rm", "mv", "cp", "touch", "mkdir", "chmod", "ln"})
+_BRANCH_MOVES = frozenset({"-b", "-B", "-c", "-C", "--create", "--force-create", "--orphan",
+                           "--detach", "-d", "-t", "--track"})
 _REDIRECT = re.compile(r"^(?:[0-9]*|&)(>>?)(.*)$")
 
 
@@ -158,15 +160,17 @@ def _bash_refuses(top: Path, base: Path, words: list[str]) -> bool:
     if sub in ("cherry-pick", "revert", "rebase"):
         return not {"--abort", "--quit"} & set(flags)
     if sub in ("checkout", "switch"):   # report-592b94e3: never leave the default branch here
-        if any(f in ("-b", "-B", "-c", "-C", "--create", "--force-create", "--orphan", "--detach",
-                     "-d") for f in flags):
-            return True
+        if "-" in flags or any(f in _BRANCH_MOVES or f.startswith("--track=") for f in flags):
+            return True                                # a new branch, a detach, the last branch
         if "--" in flags:
-            return False
-        here = (_git(top, "rev-parse", "--abbrev-ref", "HEAD") or "").strip()
+            return False                               # git checkout [<tree-ish>] -- <paths>
         names = _options_and_args(flags)
-        return bool(names) and names[0] != here and bool(
-            _git(top, "rev-parse", "--verify", "-q", f"refs/heads/{names[0]}"))
+        if len(names) != 1 or names[0] in ("HEAD", "@"):
+            return False                               # a file restore, or staying put
+        here = (_git(top, "rev-parse", "--abbrev-ref", "HEAD") or "").strip()
+        # any other branch, tag or commit leaves the default branch (a detached HEAD too)
+        return names[0] != here and bool(
+            _git(top, "rev-parse", "--verify", "-q", f"{names[0]}^{{commit}}"))
     if sub == "stash":
         return not (flags[:1] and flags[0] in ("list", "show"))
     return False

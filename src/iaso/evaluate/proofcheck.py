@@ -204,7 +204,11 @@ def evaluate(root: Path, name: str, subject: str, *, model: str = "sonnet", minu
         if "/" not in model:   # a Claude level is no OpenRouter id: the configured free model
             model = hermes_models.DEFAULT_MODEL
         if claude is runmod._claude_call:
-            claude = functools.partial(hermes_host.hermes_turn, log=hermes_host.ModelLog())
+            from iaso.config import load_config
+
+            claude = functools.partial(
+                _hermes_session, log=hermes_host.ModelLog(),
+                paid_fallback=load_config(root).understand.paid_fallback)
         # the profile lives in this run's env only (groups run in threads), never os.environ
         with hermes_models.throwaway_profile(binary) as home:
             return _evaluate(root, name, subject, model, minutes, claude, binary, "hermes",
@@ -215,6 +219,16 @@ def evaluate(root: Path, name: str, subject: str, *, model: str = "sonnet", minu
     if binary is None:
         return Verdict(name, "could not check", claude_missing(), Path())
     return _evaluate(root, name, subject, model, minutes, claude, binary, host, {})
+
+
+def _hermes_session(binary: str, scratch: Path, message: str, *, extra: Any = None,
+                    tools: Any = None, **kw: Any) -> dict[str, Any]:
+    """The evaluator's session through Hermes: Claude's ``--add-dir`` and tool list have no
+    Hermes form (the built tree's path is in the message; Hermes reads it), so they are dropped
+    rather than passed to ``hermes_turn``, which refused them (smoke 2026-12-07)."""
+    from iaso.evaluate import hermes_host
+
+    return hermes_host.hermes_turn(binary, scratch, message, **kw)
 
 
 def _evaluate(root: Path, name: str, subject: str, model: str, minutes: int, claude: Any,
