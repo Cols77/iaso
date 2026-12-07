@@ -348,6 +348,15 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
             dry_run: bool = False, backend: Any = None) -> CaptureResult:
     """Write the read-back ``doc`` as proposed records; see the module docstring."""
     plan = _Plan(core, doc)
+    from iaso.approvals import Refused
+    from iaso.awareness.answer import unbacked_choice
+
+    for refusal in [*(unbacked_choice(core, [], str(c["chosen"]), rid)
+                      for rid, c in plan.updates if "chosen" in c),
+                    *(unbacked_choice(core, [r for r in d["decides"] if not r.startswith("#")],
+                                      d["fields"]["chosen"]) for d in plan.decisions)]:
+        if refusal:
+            raise Refused(refusal)   # SR-259: an owner's pick no answer of theirs backs
     index = core.index()
     new = any((item["fields"].get("proof") or {}).get("evaluator") for item in plan.requirements)
     updated = [rid for rid, changes in plan.updates

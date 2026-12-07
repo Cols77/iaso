@@ -50,7 +50,11 @@ def _stop(root: Path, hook_input: Any, *, active: bool = False, session: str = "
     if not text.strip():
         return ""
     data = json.loads(text)
-    return str(data.get("systemMessage") or data.get("reason") or "")
+    if data.get("reason"):   # SR-259: a block's reason is the agent's to read, not the owner's
+        notes = root / ".iaso" / "session" / session / "agent_notes.json"
+        kept = json.loads(notes.read_text("utf-8")) if notes.exists() else []
+        notes.write_text(json.dumps([*kept, str(data["reason"])]), encoding="utf-8")
+    return str(data.get("systemMessage") or "")
 
 
 def _decision(root: Path) -> Any:

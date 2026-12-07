@@ -223,6 +223,12 @@ def cmd_decide(command: str, argv: list[str]) -> int:
     core = _core(args)
 
     def act() -> int:
+        from iaso.approvals import Refused
+        from iaso.awareness.answer import unbacked_choice
+
+        refusal = unbacked_choice(core, args.decides, args.chosen, args.supersede)
+        if refusal:
+            raise Refused(refusal)
         record = decide(core, args.question, args.chosen, args.alternatives,
                         matters=args.matters, recommended=args.recommended,
                         decides=args.decides, derives_from=args.derives,

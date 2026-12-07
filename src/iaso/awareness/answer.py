@@ -469,6 +469,30 @@ def _stated(core: Any, prompt_at: str) -> Mapping[str, Any]:
     return data
 
 
+def unbacked_choice(core: Any, decides: Sequence[str], chosen: str,
+                    dec: str | None = None) -> str | None:
+    """SR-259: an agent's write that would pick a side of an early conflict (``chosen`` names
+    a branch's version or both) on decision ``dec`` or on a record in ``decides``, when no
+    answer the owner gave through the question tool names that side: the refusal, else None.
+    The owner's own answer reaches the decision by itself (``record_answer``)."""
+    index = core.index()
+    found = [e for e in ([early_of(index.get(dec))] if dec else []) if e is not None]
+    found += [e for r in decides for e in early_decisions(index, r)]
+    said = [(str(e.payload.get("question") or ""), str(e.payload.get("answer") or ""))
+            for e in core.events_of(["question-answer"]) if not e.payload.get("non_answer")]
+    for early in found:
+        key = early.key_of(chosen)
+        if key is None or " ".join(chosen.split()) == early.chosen:
+            continue   # not a side of this conflict, or the choice already on file
+        if not any(early.other in q and chosen_key(named_keys(early, a)) == key
+                   for q, a in said):
+            return (f"{early.dec} asks the owner which version of {early.record} holds, and "
+                    "no answer of theirs through the question tool says "
+                    f"\"{option(key)}\": ask them with the question tool; choose nothing "
+                    "yourself")
+    return None
+
+
 def choose_owner(core: Any, ref: str, take: str) -> tuple[Early, dict[str, Any]]:
     """The owner's own terminal (``approvals.require_owner``: refused under the session
     marker and without an interactive terminal, exit 3, nothing written)."""

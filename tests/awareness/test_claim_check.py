@@ -56,7 +56,11 @@ def _stop(root: Path, hook_input: Any, *, active: bool = False) -> str:
     if not text.strip():
         return ""
     data = json.loads(text)
-    return str(data.get("systemMessage") or data.get("reason") or "")
+    if data.get("reason"):   # SR-259: a block's reason is the agent's to read, not the owner's
+        notes = root / ".iaso" / "session" / "s1" / "agent_notes.json"
+        kept = json.loads(notes.read_text("utf-8")) if notes.exists() else []
+        notes.write_text(json.dumps([*kept, str(data["reason"])]), encoding="utf-8")
+    return str(data.get("systemMessage") or "")
 
 
 def agent_channel(root: Path, session: str = "s1") -> str:
@@ -95,8 +99,8 @@ def early_asks(reply: str, theirs: str = "") -> list[str]:
 
 
 def _assert_asked_and_answered(root: Path, lines: list[str], cards: str, record: str) -> None:
-    # the stop never blocks for it: the owner's text counts no question (SR-363), and the card
-    # reaches the agent tagged for the owner to settle (SR-265, SR-295)
+    # the owner's text counts no question (SR-363); the turn that wrote it holds the stop until
+    # the agent asks it, both versions by branch (SR-259, DEC-742)
     assert lines == [], lines
     assert ASK_OWNER in cards, cards
     assert early_asks(cards), cards
@@ -176,7 +180,7 @@ def test_clarify_then_edit(tmp_path: Path, hook_input: Any) -> None:
     requirement(mine, "SR-005", "relay checks", OURS, feature="FEAT-002")
     lines, cards = _turn(mine, hook_input)
     # the read-back's conflict and the stop's claim of it are handed over once
-    assert len(early_asks(cards, THEIRS)) == 1
+    assert len(set(early_asks(cards, THEIRS))) == 1
     _assert_asked_and_answered(mine, lines, cards, "SR-005")
 
 
@@ -195,3 +199,68 @@ def test_clarify_card_answered_before_any_edit(tmp_path: Path, hook_input: Any) 
     [dec] = _decisions(mine)
     assert dec.fields["chosen"] == "feat-x's version"
     assert open_core(mine).status([dec.id])[dec.id].confirmation == "confirmed"
+
+
+def _block(root: Path, hook_input: Any, *, active: bool = False) -> str:
+    out = io.StringIO()
+    payload = hook_input("Stop", session_id="s1", stop_hook_active=active)
+    assert stop.main(stdin=io.StringIO(payload), stdout=out, root=root, verify=None,
+                     unjudged=None) == 0
+    text = out.getvalue()
+    return str(json.loads(text).get("reason") or "") if text.strip() else ""
+
+
+def _owner_answered(root: Path, answer: str) -> None:
+    """The owner's answer through the question tool, as its hook logs it."""
+    open_core(root).log_append("events", "question-answer", {
+        "session": "s1", "via": "question-tool", "answer": answer,
+        "question": f"Branch feat-x says \"{THEIRS}\"; this branch says \"{OURS}\": which one?"})
+
+
+def test_writing_turn_holds_until_the_owner_is_asked(tmp_path: Path, hook_input: Any) -> None:
+    """DEC-742: the write goes ahead, and the end of that turn holds the stop with the ask,
+    both versions by branch, until the question tool asked it."""
+    _other, mine = _lanes(tmp_path)
+    _start_turn(mine)
+    requirement(mine, "SR-005", "relay checks", OURS, feature="FEAT-002")
+    assert early_asks(_block(mine, hook_input), THEIRS)
+    assert early_asks(_block(mine, hook_input, active=True), THEIRS)   # still not asked
+    _owner_answered(mine, "keep feat-x's")
+    assert not early_asks(_block(mine, hook_input, active=True))
+
+
+def test_the_hold_lets_go_after_its_limit(tmp_path: Path, hook_input: Any) -> None:
+    _other, mine = _lanes(tmp_path)
+    _start_turn(mine)
+    requirement(mine, "SR-005", "relay checks", OURS, feature="FEAT-002")
+    holds = [_block(mine, hook_input, active=n > 0) for n in range(4)]
+    assert [bool(early_asks(h)) for h in holds] == [True, True, True, False]
+    assert early_asks(agent_channel(mine), THEIRS)   # let go: the ask waits for the next prompt
+
+
+def test_agent_cannot_record_an_owner_pick_nobody_gave(tmp_path: Path,
+                                                       hook_input: Any) -> None:
+    """SR-259: with no question-tool answer behind it, neither ``iaso decide`` nor capture
+    records the owner's pick of a side; the owner's answer then lets it through."""
+    _other, mine = _lanes(tmp_path)
+    _start_turn(mine)
+    requirement(mine, "SR-005", "relay checks", OURS, feature="FEAT-002")
+    _turn(mine, hook_input)
+    [dec] = _decisions(mine)
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+        assert cli.main(["decide", "--supersede", dec.id, "--chosen", "feat-x's version",
+                         "--root", str(mine)]) == 3
+        assert cli.main(["decide", "--question", "which relay", "--chosen",
+                         "feat-x's version", "--decides", "SR-005", "--root", str(mine)]) == 3
+        doc = tmp_path / "doc.json"
+        doc.write_text(json.dumps({"updates": [{"id": dec.id, "chosen": "feat-x's version"}]}),
+                       encoding="utf-8")
+        assert cli.main(["capture", "--file", str(doc), "--root", str(mine)]) == 3
+    assert "choose nothing yourself" in err.getvalue()
+    assert [d.id for d in _decisions(mine)] == [dec.id]
+    assert open_core(mine).index()[dec.id].fields["chosen"] == "feat-y's version"
+    _owner_answered(mine, "keep feat-x's")
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert cli.main(["decide", "--supersede", dec.id, "--chosen", "feat-x's version",
+                         "--root", str(mine)]) == 0

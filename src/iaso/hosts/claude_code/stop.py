@@ -434,8 +434,13 @@ def handle(ctx: HookContext, *, verify: Any = LAZY, unjudged: Any = LAZY) -> Hoo
     out, stale_notes = _next_action(ctx, core, index, turn, turn_path, active,
                                     v, changed, asked, queued, turn_start)
     ctx.mark("next action")
+    early_block, early_notes = early_hold(ctx, core, turn)
+    if early_block:   # SR-259: the turn that wrote it asks the owner before it ends
+        out = HookOutput(block_reason="\n".join(
+            [*([out.block_reason] if out is not None and out.block_reason else []),
+             *early_block]), system_message=out.system_message if out is not None else "")
     queue_notes(ctx, [*stale_notes, *(line.text for line in aware),
-                      *([] if active else early_asks(ctx, core, turn)),
+                      *early_notes,   # only once the hold let go: the ask is never lost
                       *([skip_notice(skipped)] if skipped else [])])
     out = out if out is not None else owner_output(ctx, core)
     ctx.mark("owner line")
@@ -601,6 +606,41 @@ def early_asks(ctx: HookContext, core: Any, turn: Mapping[str, Any]) -> list[str
     from iaso.understand.summary import ASK_OWNER
 
     return [f"{ASK_OWNER} {question(c)}" for c in early_conflicts(ctx, core, turn)]
+
+
+def early_hold(ctx: HookContext, core: Any, turn: Mapping[str, Any]
+               ) -> tuple[list[str], list[str]]:
+    """SR-259, DEC-742: ``(block lines, notes)``. An early conflict of this turn that no
+    question-tool answer of this session since the turn began names (its other branch) holds
+    the stop, as a stale link does, up to ``hooks.stale_holds_max`` holds; then it is let go
+    and its ask waits for the next prompt. Never fails the stop."""
+    try:
+        from iaso.awareness.early import question
+        from iaso.understand.summary import ASK_OWNER
+
+        conflicts = early_conflicts(ctx, core, turn)
+        if not conflicts:
+            return [], []
+        start = _iso(float(turn["turn_start"]))
+        asked = [str(e.payload.get("question") or "")
+                 for e in core.events_of(["question-answer"])
+                 if e.payload.get("session") == ctx.session_id and e.at >= start]
+        lines = [f"{ASK_OWNER} {question(c)}" for c in conflicts
+                 if not any(c.branch in q for q in asked)]
+        if not lines:
+            return [], []
+        path = ctx.session_dir / ctx.session_id / "early_holds.json"
+        data = read_json(path)
+        turn_id = str(turn.get("turn_id") or turn["turn_start"])
+        held = int(data.get("holds") or 0) if isinstance(data, dict) \
+            and data.get("turn") == turn_id else 0
+        limit = 1 if ctx.extra.get("host") else int(core.config.hooks.stale_holds_max)
+        if held >= limit:
+            return [], lines
+        write_json_atomic(path, {"turn": turn_id, "holds": held + 1})
+        return lines, []
+    except Exception:  # noqa: BLE001 - an advisory lane never fails the stop
+        return [], []
 
 
 def queue_notes(ctx: HookContext, notes: Sequence[str]) -> None:
