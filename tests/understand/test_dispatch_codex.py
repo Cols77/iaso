@@ -73,6 +73,15 @@ def test_an_answer_outside_the_schema_is_refused(tmp_path: Path) -> None:
         _run(_fake(tmp_path / "bin", json.dumps({"n": "three"})))
 
 
+def _owner(text: str) -> None:
+    """The owner's own settings: only they name a provider (SR-465)."""
+    from iaso.launcher import iaso_home
+
+    path = iaso_home() / "config.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
 def test_a_missing_command_is_unavailable(tmp_path: Path) -> None:
     assert "codex command was not found" in (
         codex.CodexDispatcher(env={"PATH": str(tmp_path)}).available() or "")
@@ -82,13 +91,12 @@ def test_the_configured_dispatcher_is_codex_when_set(repo: Path) -> None:
     from iaso.api import open_core
     from iaso.understand.dispatch import configured
 
-    path = repo / ".iaso" / "config.yaml"
-    path.write_text(path.read_text("utf-8") + "\nunderstand:\n  dispatch: codex\n",
-                    encoding="utf-8")
+    _owner("understand:\n  dispatch: codex\n")
     dispatcher = configured(open_core(repo))
-    assert dispatcher.name == "codex" and dispatcher.model == ""   # an unmapped level: Codex's own
+    assert dispatcher.name == "codex" and dispatcher.model == "gpt-6-luna"   # SR-464: haiku
+    path = repo / ".iaso" / "config.yaml"
     path.write_text(path.read_text("utf-8")
-                    + "  levels: {haiku: gpt-mini, sonnet: s, opus: o, fable: f}\n",
+                    + "\nunderstand:\n  levels: {haiku: gpt-mini, sonnet: s, opus: o, fable: f}\n",
                     encoding="utf-8")
     assert configured(open_core(repo)).model == "gpt-mini"
 
@@ -99,16 +107,15 @@ def test_a_selfdebug_stage_runs_through_codex_in_the_work_copy(
     and the diagnosis is read-only; a bare level names no model; the answer is the schema's."""
     from iaso import selfdebug
 
-    path = repo / ".iaso" / "config.yaml"
-    path.write_text(path.read_text("utf-8") + "\nunderstand:\n  dispatch: codex\n",
-                    encoding="utf-8")
+    _owner("understand:\n  dispatch: codex\n")
     env = _fake(tmp_path / "bin", json.dumps({"test": "tests/x.py::t", "files": ["a.py"]}))
     monkeypatch.setenv("PATH", env["PATH"])
     fix = selfdebug.FixerDispatcher()(round=1, worktree=repo, model="sonnet", previous=[])
     assert fix == {"test": "tests/x.py::t", "files": ["a.py"]}
     call = json.loads((tmp_path / "bin" / "call.json").read_text("utf-8"))
     argv = call["argv"]
-    assert argv[argv.index("-s") + 1] == "workspace-write" and "-m" not in argv
+    assert argv[argv.index("-s") + 1] == "workspace-write" \
+        and argv[argv.index("-m") + 1] == "gpt-6.2-sol"      # SR-464: sonnet's Codex model
     assert argv[argv.index("-C") + 1] == str(repo) and call["cwd"] == str(repo)
     selfdebug.FixerDispatcher(agent="diagnoser", schema={"type": "object", "properties": {}},
                               mode="default", tools=selfdebug.READ_ONLY)(
@@ -177,9 +184,7 @@ def test_several_hosts_in_the_config_make_a_fallback(repo: Path) -> None:
     from iaso.api import open_core
     from iaso.understand.dispatch import FallbackDispatcher, configured
 
-    path = repo / ".iaso" / "config.yaml"
-    path.write_text(path.read_text("utf-8") + "\nunderstand:\n  dispatch: claude-code, codex\n",
-                    encoding="utf-8")
+    _owner("understand:\n  dispatch: claude-code, codex\n")
     dispatcher = configured(open_core(repo))
     assert isinstance(dispatcher, FallbackDispatcher)
     assert [h.name for h in dispatcher.hosts] == ["claude-code", "codex"]
@@ -189,9 +194,7 @@ def test_a_selfdebug_stage_moves_to_codex_when_claude_is_not_installed(
         tmp_path: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from iaso import selfdebug
 
-    path = repo / ".iaso" / "config.yaml"
-    path.write_text(path.read_text("utf-8") + "\nunderstand:\n  dispatch: claude-code,codex\n",
-                    encoding="utf-8")
+    _owner("understand:\n  dispatch: claude-code,codex\n")
     env = _fake(tmp_path / "bin", json.dumps({"test": "t"}))     # a PATH with no claude
     monkeypatch.setenv("PATH", env["PATH"])
     assert selfdebug.FixerDispatcher()(round=1, worktree=repo, model="sonnet",

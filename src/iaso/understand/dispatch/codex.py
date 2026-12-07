@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -21,6 +22,9 @@ from iaso import timebox, usage
 from iaso.contracts import DispatchError, Job, timed_out
 from iaso.understand import schema as schema_check
 from iaso.understand.dispatch.claude_code import cli_schema
+
+NO_SUCH_MODEL = re.compile(r"model is not supported|model_not_found|does not exist|"
+                           r"not supported when using Codex|unknown model", re.I)
 
 
 def strict(schema: Mapping[str, Any]) -> dict[str, Any]:
@@ -66,8 +70,9 @@ class CodexDispatcher:
     root: Any = None
 
     def __init__(self, *, model: str = "", timeout_s: float = 120,
-                 env: Mapping[str, str] | None = None) -> None:
+                 env: Mapping[str, str] | None = None, fallback: Any = None) -> None:
         self.model = model              # empty: the model Codex is set up with
+        self.fallback = fallback        # a core: a default model the account lacks is dropped
         self.timeout_s = timeout_s
         self._env = dict(os.environ if env is None else env)
 
@@ -86,10 +91,34 @@ class CodexDispatcher:
 
     def run(self, job: Job, *, system: str, user: str, schema: Mapping[str, Any],
             on_step: Callable[[str], None]) -> Mapping[str, Any]:
+        """SR-464: with a default ``model`` the account lacks, Codex's own model answers instead
+        (said once, then remembered, so the next job asks for it at once)."""
+        from iaso.understand.dispatch import providers
+
+        flag, model = "codex-models-missing", self.model
+        if not model or self.fallback is None:
+            return self._run(job, system, user, schema, on_step)
+        if providers.said_before(self.fallback, flag, model):
+            self.model = ""
+        try:
+            return self._run(job, system, user, schema, on_step)
+        except DispatchError as exc:
+            if not self.model or not NO_SUCH_MODEL.search(exc.message):
+                raise
+            providers.remember_said(self.fallback, flag, model)
+            on_step(f"this Codex account has no {model} model: using Codex's own model")
+            self.model = ""
+            return self._run(job, system, user, schema, on_step)
+        finally:
+            self.model = model
+
+    def _run(self, job: Job, system: str, user: str, schema: Mapping[str, Any],
+             on_step: Callable[[str], None]) -> Mapping[str, Any]:
         binary = self._binary()
         if binary is None:
             raise DispatchError("start", self.available() or "codex is not available")
         on_step("asking the model")
+        self.served_model = self.model or "codex's own model"   # SR-467: what really answers
         # codex says no token use in its answer file: recorded with unknown use
         with usage.call(self.root, self.name, job.kind, self.model):
             workdir = Path(tempfile.mkdtemp(prefix="iaso-job-"))

@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import inspect
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -198,9 +199,14 @@ def test_stub_signatures_and_behaviour(tmp_path: Path) -> None:
     # the landed summary needs a real core; the stub's empty answer is gone (SHOW/JUDGE landed)
     assert StopParts() == StopParts()
     assert _params(hooks.on_prompt) == ["ctx", "core", "entry"]
-    assert _params(dispatch.configured) == ["core", "model"]   # model: a per-kind override
-    with pytest.raises(NoModel, match="no model configured"):
-        dispatch.configured(None)
+    # model: a per-kind override; session and role pick the provider (SR-462, SR-465)
+    assert _params(dispatch.configured) == ["core", "model", "session", "role"]
+    path, os.environ["PATH"] = os.environ["PATH"], ""     # nothing installed, so none is named
+    try:
+        with pytest.raises(NoModel, match="no model configured"):
+            dispatch.configured(None)
+    finally:
+        os.environ["PATH"] = path
 
 
 def test_hooks_on_prompt_orders_read_then_clarify_and_never_raises(

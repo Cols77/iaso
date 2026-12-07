@@ -126,6 +126,7 @@ def test_sr397_ex8_case_folder_loads_and_iaso_evaluate_case_runs_it(tmp_path, mo
 def test_evaluate_case_without_claude_prints_an_iaso_line_not_a_traceback(
         tmp_path, monkeypatch, capsys) -> None:
     """report-a53d464c: no claude command is one iaso line and a non-zero exit, no traceback."""
+    monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "cli")   # a Claude Code session (SR-466)
     home = tmp_path / "home"
     home.mkdir()
     (home / ".claude-partial").write_text("", encoding="utf-8")   # an update in progress

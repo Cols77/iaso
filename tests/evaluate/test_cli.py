@@ -13,6 +13,7 @@ def test_unknown_task_exits_2_with_usage(capsys):
 
 @pytest.mark.sr("SR-344")
 def test_missing_claude_prints_one_line_and_exits_1(monkeypatch, capsys, tmp_path):
+    monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "cli")   # a Claude Code session (SR-466)
     monkeypatch.setattr("iaso.hosts.claude_code.claude_binary", lambda path=None: None)
     assert cli.main(["evaluate", "simple", "--no-limits", "--root", str(tmp_path)]) == 1
     out = capsys.readouterr().out.strip().splitlines()

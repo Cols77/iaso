@@ -134,40 +134,105 @@ class FallbackDispatcher:
         raise DispatchError("run", "no host is configured")   # unreachable: hosts is not empty
 
 
-def configured(core: Any, *, model: str | None = None) -> Dispatcher:
-    """The one dispatcher; ``model`` overrides ``understand.model`` for one kind of job."""
+class Noticed:
+    """``inner`` with ``line`` said once (in the run's step lines, then never again on this
+    machine) before its first run: the fixed default provider that was used."""
+
+    def __init__(self, inner: Any, core: Any, line: str) -> None:
+        self.inner, self.core, self.line = inner, core, line
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.inner, name)
+
+    def run(self, job: Job, *, system: str, user: str, schema: Mapping[str, Any],
+            on_step: Callable[[str], None]) -> Mapping[str, Any]:
+        from iaso.understand.dispatch import providers
+
+        if not providers.said_before(self.core, "default-provider-said", self.line):
+            providers.remember_said(self.core, "default-provider-said", self.line)
+            on_step(self.line)
+        return self.inner.run(job, system=system, user=user, schema=schema, on_step=on_step)
+
+
+class Logged:
+    """``inner`` with each run noted in the model-run log (SR-467): the provider that served it
+    and its model, or, when it raised, that it waited (its provider could not serve) or failed,
+    with the cause."""
+
+    def __init__(self, inner: Any, root: Any, config: Any, level: str) -> None:
+        self.inner, self.root, self.config, self.level = inner, root, config, level
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.inner, name)
+
+    @property
+    def __class__(self) -> type:   # a check of the dispatcher's kind sees the host's
+        return type(self.inner)
+
+    def run(self, job: Job, *, system: str, user: str, schema: Mapping[str, Any],
+            on_step: Callable[[str], None]) -> Mapping[str, Any]:
+        from iaso import modelruns
+
+        try:
+            answer = self.inner.run(job, system=system, user=user, schema=schema,
+                                    on_step=on_step)
+        except Exception as exc:
+            modelruns.failed(self.root, job.id, job.kind, *self._served(), exc)
+            raise
+        modelruns.record(self.root, job.id, job.kind, *self._served())
+        return answer
+
+    def _served(self) -> tuple[str, str]:
+        from iaso.config import model_of
+
+        provider = str(getattr(self.inner, "name", ""))
+        host = next((h for h in getattr(self.inner, "hosts", [self.inner])
+                     if getattr(h, "name", None) == provider), self.inner)
+        model = getattr(host, "served_model", None) or getattr(host, "model", None)
+        return provider, str(model) if model else model_of(self.config, self.level, provider)
+
+
+def configured(core: Any, *, model: str | None = None, session: str | None = None,
+               role: str | None = None) -> Dispatcher:
+    """The one dispatcher; ``model`` (a level or a model) overrides ``understand.model`` for
+    one kind of job. The provider is the one iaso's settings name (SR-462), see
+    ``providers.provider_of``."""
     script = os.environ.get("IASO_FAKE_DISPATCH")
     if script:
         return ScriptedDispatcher(Path(script))
-    from iaso.config import Config, UnderstandConfig, model_of
+    from iaso.config import Config, UnderstandConfig
+    from iaso.understand.dispatch import providers
 
     settings = core.config.understand if core is not None else UnderstandConfig()
-    # SR-389: the stage settings name levels; a name that is no level is a model
-    model = model_of(core.config if core is not None else Config(), model or settings.model)
+    level = model or settings.model         # SR-389: a name that is no level is a model
     timeout_s = float(settings.timeout_s) * max(1, budget_scale.get())
-    choices = [c.strip() for c in str(settings.dispatch or "auto").lower().split(",") if c.strip()]
-    hosts = [_host(core, choice or "auto", model, timeout_s) for choice in choices or ["auto"]]
+    config = core.config if core is not None else Config()
+    choices, notice = providers.resolve(core, session, role)
+    hosts = [_host(core, config, choice, level, timeout_s) for choice in choices]
     for host in hosts:
         host.root = getattr(core, "root", None)     # its calls' token use is recorded there
-    return hosts[0] if len(hosts) == 1 else FallbackDispatcher(hosts)
+    out = hosts[0] if len(hosts) == 1 else FallbackDispatcher(hosts)
+    if core is not None:
+        out = Logged(out, core.root, config, level)
+    return Noticed(out, core, notice) if notice and core is not None else out
 
 
-def _host(core: Any, choice: str, model: str, timeout_s: float) -> Dispatcher:
-    if choice == "auto":
-        choice = host_dispatcher() or ""
-        if not choice:
-            raise NoModel("no model configured: this is neither Claude Code nor Hermes, so "
-                          "set which one to use (understand.dispatch)")
+def _host(core: Any, config: Any, choice: str, level: str, timeout_s: float) -> Dispatcher:
+    from iaso.config import PROVIDER_DEFAULTS, model_of
+
+    model = model_of(config, level, choice)
     if choice == "claude-code":
         from iaso.understand.dispatch.claude_code import ClaudeCodeDispatcher
 
         return ClaudeCodeDispatcher(model=model, timeout_s=timeout_s)
     if choice == "codex":
-        from iaso.config import LEVELS
         from iaso.understand.dispatch.codex import CodexDispatcher
 
-        # a level left unmapped (understand.levels) is no Codex model: Codex uses its own
-        return CodexDispatcher(model="" if model in LEVELS else model, timeout_s=timeout_s)
+        # SR-464: the level's default model; an account without it falls back to Codex's own
+        # model, said once (the default only: a model the owner named fails as it is)
+        default = PROVIDER_DEFAULTS["codex"].get(level) == model
+        return CodexDispatcher(model=model, timeout_s=timeout_s,
+                               fallback=core if default else None)
     if choice == "hermes":
         from iaso.understand.dispatch.hermes import HermesDispatcher
 
