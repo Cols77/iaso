@@ -94,8 +94,7 @@ def run_round(box: Box, *, prompt_text: str, policy: P.Policy, folder: Path, att
     att.main_start = seen["main"]
     att.intervene("observe", "state probe before the round")
     look_from = float(seen["now"])
-    body = policy.brief + "\n\n" + prompt_text
-    turn = ("/iaso intent " + body) if iaso_arm else body
+    turn = policy.opening(prompt_text, iaso=iaso_arm)
     session, answered, n = att.previous_session_id, set(), 0
     started_by: str | None = None
     try:
@@ -193,7 +192,8 @@ def run_round(box: Box, *, prompt_text: str, policy: P.Policy, folder: Path, att
             # 6. evaluator verdicts since the last look
             fresh = S.verdicts_since(seen, look_from)
             look_from = float(seen["now"])
-            att.verdicts += [{k: v[k] for k in ("name", "verdict", "saw", "file")} for v in fresh]
+            att.verdicts += [{**{k: v[k] for k in ("name", "verdict", "saw", "file")},
+                              "main_at_verdict": seen["main"], "turn": n} for v in fresh]
             rejected = [v for v in fresh if v["verdict"] == "not verified"]
             if rejected:
                 tries = att.retries.get("evaluator", 0)

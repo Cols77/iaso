@@ -75,6 +75,7 @@ def test_ex3_an_evaluator_rejection_goes_back_and_main_stays_unchanged(rig) -> N
     att = rig.run([{"write": {**LOOP, **RECORDS, **JUDGED, **REJECTED}, "reply": "Evaluated."},
                    {"write": {**VERIFIED}, "sh": COMMIT_ON_MAIN, "reply": "Fixed and landed."}])
     assert att.verdicts[0]["verdict"] == "not verified"
+    assert att.verdicts[0]["main_at_verdict"] == att.main_start      # main unchanged at it
     assert "exactly 100 got no discount" in rig.prompts()[1]
     assert att.retries["evaluator"] == 1
     assert att.terminal["reason"] == A.DELIVERED

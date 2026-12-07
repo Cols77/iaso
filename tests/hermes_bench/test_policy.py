@@ -69,3 +69,12 @@ def test_questions_are_read_from_markdown_but_never_from_urls() -> None:
     assert P.questions("see https://example.com/search?q=abc for details") == []
     assert P.questions("1. Should I keep the old format? Yes or no.") == [
         "Should I keep the old format?"]
+
+
+def test_the_opening_request_ends_with_the_owners_frozen_evaluator_pick() -> None:
+    """IASO reads the evaluator pick only from the last line of the opening /iaso intent
+    request (or the owner's own answer); the frozen policy puts it there, both arms alike."""
+    policy = P.load(POLICY)
+    iaso, stock = (policy.opening("Fix the task.\n", iaso=flag) for flag in (True, False))
+    assert iaso.startswith("/iaso intent ") and iaso.rstrip().split("\n")[-1] == "Evaluator: yes"
+    assert iaso == "/iaso intent " + stock

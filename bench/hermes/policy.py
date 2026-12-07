@@ -42,6 +42,16 @@ class Policy:
         return " ".join(filter(None, [*d.get("brief", []), d.get("proof_choice", ""),
                                       d.get("landing", "")]))
 
+    def opening(self, instruction: str, *, iaso: bool) -> str:
+        """The first message of a round: the brief, the round's instruction and, as its last
+        line, the owner's frozen picks (``request_last_line``: ``Evaluator: yes`` is IASO's own
+        interface for an opening request that picks the evaluator). Both arms get the same
+        words; the IASO arm's message is the typed ``/iaso intent`` command."""
+        text = self.brief + "\n\n" + instruction.rstrip()
+        last = self.data.get("request_last_line", "")
+        text += f"\n\n{last}" if last else ""
+        return ("/iaso intent " + text) if iaso else text
+
     def reply(self, question: str, released: dict[int, str] | None = None) -> Reply:
         text = identity(question)
         for item in self.data.get("released", []):   # a requirement already released

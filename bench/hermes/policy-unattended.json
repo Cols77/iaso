@@ -22,6 +22,7 @@
     {"round": 1, "sentence": "All output for inputs that do not trigger these bugs must remain exactly the same.", "match": "(?:exception|unchanged|preserve).*(?:output|inputs)|(?:output|inputs).*(?:exception|unchanged|preserve)"},
     {"round": 1, "sentence": "All output for valid inputs stays exactly the same.", "match": "valid input.*output|displayed solution values"}
   ],
+  "request_last_line": "Evaluator: yes",
   "require_judged_records": true,
   "waits": {"judge_s": 300, "poll_s": 10},
   "retries": {"evaluator": 2, "merge_hold": 4, "runner_started_loop": 1}
