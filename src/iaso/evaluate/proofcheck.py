@@ -116,7 +116,7 @@ def _fingerprint(root: Path) -> str:
     return seen.hexdigest()
 
 
-def live(root: Path, binary: str, env: dict[str, str]) -> str:
+def live(root: Path, binary: str, env: dict[str, str], name: str = "claude") -> str:
     """SR-397 EX-10: the evaluator's sandbox drives claude and the judge. The folder of the
     installed ``claude`` goes first on ``env``'s PATH, so the evaluator's shell and its
     ``iaso evaluate case`` runs find it. The judge's key is read where it already lives (the
@@ -131,15 +131,15 @@ def live(root: Path, binary: str, env: dict[str, str]) -> str:
                                                 env.get("PATH", "")]))
     config = load_config(root)
     backend = config.judgment.backend or "judge"   # a scratch repository names judge by default
-    name = credential_env(config)
+    key = credential_env(config)
     source = {"env": "environment", "env-file": "user's env file",
-              "user-store": "user's store"}.get(key_source(root, env=env, name=name) or "")
+              "user-store": "user's store"}.get(key_source(root, env=env, name=key) or "")
     judge = (f"the judge is {backend} in this tree" if backend != "judge" else
-             f"the judge is set up: iaso reads its key {name} from the {source} itself; "
+             f"the judge is set up: iaso reads its key {key} from the {source} itself; "
              "never read, print or copy it" if source else
-             f"no judge key is set up on this machine ({name} is in neither the environment "
+             f"no judge key is set up on this machine ({key} is in neither the environment "
              "nor the user's store): a case that needs the judge is \"could not check\"")
-    return (f"\nThe installed claude command is on your PATH ({found}) and {judge}. A case run "
+    return (f"\nThe installed {name} command is on your PATH ({found}) and {judge}. A case run "
             "(`iaso evaluate case`) drives live sessions and the judge with them.\n")
 
 
@@ -177,6 +177,16 @@ def evaluate(root: Path, name: str, subject: str, *, model: str = "sonnet", minu
     root = Path(root)
     from iaso.hosts.claude_code import claude_binary, claude_missing
 
+    codex = False
+    if claude is runmod._claude_call and binary is None:   # SR-466: the session's provider
+        try:
+            codex = runmod.provider_of_session(root) == "codex"
+        except RuntimeError as exc:   # SR-463: could not check; claude is not borrowed
+            return Verdict(name, "could not check", str(exc), Path())
+    if codex:
+        binary = runmod.codex_binary()
+        if binary is None:   # Codex cannot do it here: the cause is named, claude is not borrowed
+            return Verdict(name, "could not check", runmod.CODEX_MISSING, Path())
     binary = binary or claude_binary()
     if binary is None:
         return Verdict(name, "could not check", claude_missing(), Path())
@@ -189,13 +199,29 @@ def evaluate(root: Path, name: str, subject: str, *, model: str = "sonnet", minu
         if (root / "src" / "iaso").is_dir():   # the case and the scratch hooks run the tree
             env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(root / "src"),
                                                               env.get("PYTHONPATH", "")]))
-        system = BRIEF + live(root, binary, env)
+        system = BRIEF + live(root, binary, env, "codex" if codex else "claude")
+        message = f"{subject}\nThe built tree is at {root}."
+        from iaso.config import load_config, model_of
+
         began = time.monotonic()
-        got = claude(binary, workspace, f"{subject}\nThe built tree is at {root}.", model=model,
-                     session_id=None, system=system, timeout_s=minutes * 60, env=env,
-                     max_turns=None, extra=["--add-dir", str(root)],
-                     tools=["Read", "Glob", "Grep", "Write", "Edit"])
-        runmod.record_use(root, f"proof {name}", model, time.monotonic() - began, got)
+        if codex:
+            chosen = model_of(load_config(root), model, "codex")
+            env[runmod.EVALUATOR_SANDBOX] = "1"
+            absent = runmod.sandbox_leftovers(Path(tempfile.gettempdir()))
+            got = runmod._codex_call(
+                binary, workspace, message, model=chosen,
+                resume=False, system=system, timeout_s=minutes * 60, env=env,
+                extra=runmod.codex_contained(),
+                answer=workspace.parent / f"{workspace.name}.txt")
+            (workspace.parent / f"{workspace.name}.txt").unlink(missing_ok=True)
+            runmod.remove_leftovers(absent)
+        else:
+            chosen = model_of(load_config(root), model, "claude-code")
+            got = claude(binary, workspace, message, model=chosen, session_id=None,
+                         system=system, timeout_s=minutes * 60, env=env, max_turns=None,
+                         extra=["--add-dir", str(root)],
+                         tools=["Read", "Glob", "Grep", "Write", "Edit"])
+        runmod.record_use(root, f"proof {name}", chosen, time.monotonic() - began, got)
         verdict, summary, checked, limit = _read_verdict(workspace)
         if got.get("error"):   # the session itself, not the tree: the evaluator's own limit
             limit = verdict != "not verified"   # a failure it found still goes to the owner
@@ -259,6 +285,24 @@ def _intent_of(index: Any, record: Any) -> str:
     return ""
 
 
+def _log_run(core: Any, name: str, got: Verdict, level: str) -> None:
+    """SR-467: the evaluator's run in the model-run log, with its provider and model; a run
+    its provider could not serve is waiting, with the cause."""
+    from iaso import modelruns
+    from iaso.config import model_of
+    from iaso.contracts import host_unavailable
+    from iaso.understand.dispatch import providers
+
+    try:
+        provider = providers.provider_of(core, None, "evaluator")[0]
+        model = model_of(core.config, level, provider)
+    except Exception:  # noqa: BLE001 - no provider to name: nothing to log
+        return
+    waiting = got.verdict == "could not check" and host_unavailable(got.summary)
+    modelruns.record(core.root, f"evaluator-{name}", "evaluator", provider, model,
+                     "waiting" if waiting else "ran", got.summary if waiting else "")
+
+
 def evaluate_proofs(core: Any, ids: list[str], *, run: Any = evaluate,
                     **kw: Any) -> list[dict[str, Any]]:
     """One evaluator per intent (owner 2026-11-24, DEC-619; before that one per proof,
@@ -298,11 +342,13 @@ def evaluate_proofs(core: Any, ids: list[str], *, run: Any = evaluate,
             "Exercise this intent end to end through the proofs of its requirements below; "
             "give one verdict for the whole.\n\n")
         try:
-            return run(Path(core.root), name, told + "\n".join(subject(r) for r in members),
-                       **kw)
+            got = run(Path(core.root), name, told + "\n".join(subject(r) for r in members),
+                      **kw)
         except Exception as exc:  # noqa: BLE001 - one evaluator's crash keeps the others' verdicts
-            return Verdict(name, "could not check",
-                           f"the evaluator's run failed: {type(exc).__name__}: {exc}", Path())
+            got = Verdict(name, "could not check",
+                          f"the evaluator's run failed: {type(exc).__name__}: {exc}", Path())
+        _log_run(core, name, got, kw.get("model", "sonnet"))
+        return got
 
     with ThreadPoolExecutor(max_workers=len(groups) or 1) as pool:
         verdicts = list(pool.map(one, groups.items()))

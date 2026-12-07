@@ -33,6 +33,8 @@ def _claude(monkeypatch, reply: dict) -> None:
 
     monkeypatch.setattr(subprocess, "run", run)
     monkeypatch.setattr("iaso.hosts.claude_code.claude_binary", lambda *a: "claude")
+    monkeypatch.setattr("iaso.understand.dispatch.providers._installed",
+                        lambda: ["claude-code"])   # SR-462: with two installed a provider is asked
 
 
 def _rows(repo: Path) -> list[dict]:

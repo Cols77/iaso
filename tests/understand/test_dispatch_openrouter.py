@@ -105,6 +105,15 @@ def test_errors_name_the_step() -> None:
     assert caught.value.step in ("run", "timeout")
 
 
+def _owner(text: str) -> None:
+    """The owner's own settings: only they name a provider (SR-465)."""
+    from iaso.launcher import iaso_home
+
+    path = iaso_home() / "config.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
 def test_not_configured_is_an_error_not_a_fallback(
         repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """No credential: the job fails at the dispatch step; Claude is not tried instead."""
@@ -112,8 +121,7 @@ def test_not_configured_is_an_error_not_a_fallback(
         {"type": "result", "is_error": False, "structured_output": {"n": 1}}))
     monkeypatch.setenv("PATH", claude.env()["PATH"])
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(repo))     # we are "under Claude Code"
-    (repo / ".iaso" / "config.yaml").write_text("understand:\n  dispatch: openrouter\n",
-                                                 encoding="utf-8")
+    _owner("understand:\n  dispatch: openrouter\n")
     monkeypatch.setattr(worker, "start_detached", lambda root, session: None)
     fake_kinds(monkeypatch, {"a": FakeKind("a")})
     core = Core(repo)
@@ -130,8 +138,7 @@ def test_not_configured_is_an_error_not_a_fallback(
 def test_the_key_comes_from_the_credential_iaso_already_reads(
         repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-from-env")
-    (repo / ".iaso" / "config.yaml").write_text("understand:\n  dispatch: openrouter\n",
-                                                 encoding="utf-8")
+    _owner("understand:\n  dispatch: openrouter\n")
     chosen = dispatch.configured(Core(repo))
     assert chosen.available() is None and chosen.key == "sk-or-from-env"
 

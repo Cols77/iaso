@@ -48,5 +48,5 @@ def test_a_cascade_kind_also_runs_with_the_larger_budget(repo: Path, monkeypatch
     monkeypatch.setattr(worker.agents, "load", lambda kind: "")
     w = worker._Pass.__new__(worker._Pass)
     w.root, w.session, w.core = repo, "s1", None
-    w._call(module, types.SimpleNamespace(kind="k"))
+    w._call(module, types.SimpleNamespace(kind="k", session="s1"))
     assert seen == [3] and dispatch.budget_scale.get() == 1

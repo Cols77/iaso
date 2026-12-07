@@ -165,7 +165,9 @@ def test_every_route_names_a_module_path() -> None:
                 # SR-374: `iaso context <condition>`, the full picture of one condition
                 "context",
                 # SR-390: `iaso loops`, every loop of the project
-                "loops"}
+                "loops",
+                # SR-467: `iaso models`, which model ran each job
+                "models"}
     assert set(cli.ROUTES) == expected
     for module in cli.ROUTES.values():
         assert re.fullmatch(r"iaso(\.[a-z_]+)+", module)

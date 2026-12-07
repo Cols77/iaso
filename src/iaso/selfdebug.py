@@ -192,9 +192,11 @@ class FixerDispatcher:
 
     def __init__(self, timeout_s: float = 1800, agent: str = "fixer",
                  schema: dict[str, Any] = FIX_SCHEMA, mode: str = "acceptEdits",
-                 tools: str | None = None) -> None:
+                 tools: str | None = None, session: str | None = None,
+                 root: Path | None = None) -> None:
         self.timeout_s, self.agent, self.schema, self.mode, self.tools = (
             timeout_s, agent, schema, mode, tools)
+        self.session, self.root = session, root   # SR-462: provider per settings
 
     def command(self, binary: str, model: str) -> list[str]:
         from iaso.understand import agents
@@ -208,36 +210,54 @@ class FixerDispatcher:
                 "--no-session-persistence", "--setting-sources", "", "--strict-mcp-config",
                 "--disable-slash-commands"]
 
-    def __call__(self, *, round: int, worktree: Path, model: str, previous: list[str],
-                 **given: Any) -> dict[str, Any]:
+    def __call__(self, *, round: int, worktree: Path, model: str,
+                 previous: list[str] | None = None, **given: Any) -> dict[str, Any]:
+        from types import SimpleNamespace
+
         from iaso.config import load_config
         from iaso.contracts import host_unavailable
+        from iaso.understand.dispatch import providers
+
+        previous = previous or []
+        self.config = load_config(Path(worktree))
 
         user = json.dumps({"round": round, **given, "earlier_rounds": previous},
                           ensure_ascii=False, indent=1)
         # report-6fb712c4: the hosts of understand.dispatch in order; the next one takes the
         # stage only when this one cannot serve (out of quota, not installed)
-        hosts = [h.strip() for h in load_config(Path(worktree)).understand.dispatch.split(",")]
+        hosts = providers.provider_of(
+            SimpleNamespace(root=Path(self.root or worktree), config=self.config),
+            self.session, "self-fix")
+        from iaso import modelruns
+        from iaso.config import model_of
+
+        root = Path(self.root or worktree)
+        job = f"self-fix-{self.agent}-round{round}"      # SR-467: every stage is logged
         case = str((given.get("case") or {}).get("id") or "")
         for i, host in enumerate(hosts):
+            shown = model_of(self.config, model, host)
             try:
-                if host == "codex":
-                    return self.run_codex(user, worktree, model, case)
-                return self.run_claude(user, worktree, model, case)
+                got = (self.run_codex(user, worktree, model, case) if host == "codex"
+                       else self.run_claude(user, worktree, model, case))
+                modelruns.record(root, job, "self-fix", host, shown)
+                return got
             except Exception as exc:  # noqa: BLE001 - only a host that cannot serve moves on
+                modelruns.failed(root, job, "self-fix", host, shown, exc)
                 if i + 1 == len(hosts) or not host_unavailable(exc):
                     raise
         raise RuntimeError("no host is configured")   # unreachable: hosts is not empty
 
     def run_claude(self, user: str, worktree: Path, model: str, case: str = "") -> dict[str, Any]:
+        from iaso.config import model_of
         from iaso.hosts.claude_code import claude_binary, claude_missing
         from iaso.understand.dispatch.claude_code import ClaudeCodeDispatcher
 
         binary = claude_binary()
         if binary is None:
             raise RuntimeError(claude_missing())
-        with usage.call(worktree, "claude-code", f"selfdebug {self.agent}", model, case) as seen:
-            done = subprocess.run(self.command(binary, model), input=user, capture_output=True,
+        chosen = model_of(self.config, model, "claude-code")   # SR-464: the level's model
+        with usage.call(worktree, "claude-code", f"selfdebug {self.agent}", chosen, case) as seen:
+            done = subprocess.run(self.command(binary, chosen), input=user, capture_output=True,
                                   text=True, encoding="utf-8", cwd=worktree,
                                   timeout=self.timeout_s)
             seen["raw"] = done.stdout
@@ -246,12 +266,12 @@ class FixerDispatcher:
 
     def run_codex(self, user: str, worktree: Path, model: str, case: str = "") -> dict[str, Any]:
         """The same stage through ``codex exec`` (report-6fb712c4): the work copy is the working
-        directory; the run may write in it unless the stage is read-only (``tools`` set); no
-        model is named when ``model`` is a bare level, and Codex then uses its own."""
+        directory; the run may write in it unless the stage is read-only (``tools`` set); a
+        bare level names the level's Codex model (SR-464)."""
         import shutil
         import tempfile
 
-        from iaso.config import LEVELS
+        from iaso.config import model_of
         from iaso.understand import agents
         from iaso.understand.dispatch.claude_code import cli_schema
         from iaso.understand.dispatch.codex import CodexDispatcher, strict
@@ -259,7 +279,8 @@ class FixerDispatcher:
         binary = shutil.which("codex")
         if binary is None:
             raise RuntimeError("the codex command was not found on this machine")
-        with usage.call(worktree, "codex", f"selfdebug {self.agent}", model, case):
+        codex_model = model_of(self.config, model, "codex")      # SR-464: the level's model
+        with usage.call(worktree, "codex", f"selfdebug {self.agent}", codex_model, case):
             scratch = Path(tempfile.mkdtemp(prefix="iaso-codex-"))     # outside the work copy
             try:
                 (scratch / "schema.json").write_text(
@@ -270,7 +291,7 @@ class FixerDispatcher:
                            "-s", "read-only" if self.tools else "workspace-write",
                            "--output-schema", str(scratch / "schema.json"),
                            "-o", str(scratch / "answer.json"),
-                           *([] if model in LEVELS else ["-m", model]), "-"]
+                           *(["-m", codex_model] if codex_model else []), "-"]
                 done = subprocess.run(command, input=f"{agents.load(self.agent)}\n\n{user}",
                                       capture_output=True, text=True, encoding="utf-8",
                                       cwd=worktree, timeout=self.timeout_s)
@@ -587,11 +608,13 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
             return own(paths)
 
     # SR-388: three stages, three agent runs; the diagnosis and the review are read-only
-    fixer = fixer or FixerDispatcher()
+    fixer = fixer or FixerDispatcher(session=session, root=root)
     diagnoser = diagnoser or FixerDispatcher(
-        agent="diagnoser", schema=DIAGNOSIS_SCHEMA, mode="default", tools=READ_ONLY)
+        agent="diagnoser", schema=DIAGNOSIS_SCHEMA, mode="default", tools=READ_ONLY,
+        session=session, root=root)
     reviewer = reviewer or FixerDispatcher(
-        agent="reviewer", schema=REVIEW_SCHEMA, mode="default", tools=READ_ONLY)
+        agent="reviewer", schema=REVIEW_SCHEMA, mode="default", tools=READ_ONLY,
+        session=session, root=root)
     evidence, tried = _evidence(core, case), []
     from iaso.config import LEVELS, model_of
 
