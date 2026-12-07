@@ -376,3 +376,38 @@ def test_check_fix_returns_empty_when_verified(tmp_path, monkeypatch) -> None:
     assert proofcheck.check_fix(tmp_path, case, "b", run=no) == "why"
     monkeypatch.setattr("iaso.selfdebug._checked_out", lambda root, branch: None)
     assert "no worktree" in proofcheck.check_fix(tmp_path, case, "b", run=ok)
+
+
+def test_sr477_proof_evaluator_runs_through_hermes_without_claude(core, monkeypatch) -> None:
+    """report-b58c2a9d: understand.dispatch hermes: no claude binary; the profile is in each
+    run's env (not os.environ) and the brief sends case runs through --host hermes."""
+    import contextlib
+    import os
+    import shutil
+
+    from iaso.evaluate import hermes_host
+    from iaso.hosts import claude_code
+    from iaso.hosts.hermes import models as hermes_models
+
+    (core.root / ".iaso" / "config.yaml").write_text(
+        "understand:\n  dispatch: hermes\n", encoding="utf-8")
+    monkeypatch.setattr(claude_code, "claude_binary", lambda: None)
+    monkeypatch.setattr(shutil, "which",
+                        lambda n, path=None: "/bin/hermes" if n == "hermes" else None)
+    monkeypatch.setattr(hermes_host, "missing", lambda: None)
+    homes = iter(["/tmp/profile-a", "/tmp/profile-b"])
+    monkeypatch.setattr(hermes_models, "throwaway_profile",
+                        lambda binary: contextlib.nullcontext(Path(next(homes))))
+    monkeypatch.delenv("HERMES_HOME", raising=False)
+    fake = Fake()
+    seen = []
+
+    def turn(binary, scratch, message, **kw):
+        seen.append((binary, kw["env"].get("HERMES_HOME"), kw["model"], kw["system"]))
+        return fake(binary, scratch, message, **kw)
+
+    rows = proofcheck.evaluate_proofs(core, ["SR-001", "SR-002"], claude=turn)
+    assert [r["verdict"] for r in rows] == ["verified", "verified"]
+    assert [s[1] for s in seen] == ["/tmp/profile-a"]
+    assert "HERMES_HOME" not in os.environ
+    assert all(s[0] == "/bin/hermes" and "/" in s[2] and "--host hermes" in s[3] for s in seen)
