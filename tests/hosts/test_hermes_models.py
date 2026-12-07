@@ -398,3 +398,32 @@ def test_an_evaluation_profile_never_touches_the_process_environment(
         fallbacks = [f["model"] for f in config["fallback_providers"]]
         assert fallbacks and all(m.endswith(":free") for m in fallbacks)
     assert dict(os.environ) == before
+
+
+@pytest.mark.sr("SR-474")
+def test_ex4_profiles_an_evaluator_left_behind_lose_their_key_and_go(
+        tmp_path: Path, monkeypatch) -> None:
+    """report-ba4b4059 (live smoke 2026-12-07): evaluators killed by a terminal's timeout left
+    four profiles with the key file in them. The next profile sweeps every one whose process is
+    gone (and one named the old way, once an hour old), keeping those of live processes."""
+    import time
+
+    from iaso.hosts.hermes import models
+
+    put_on_path(monkeypatch, install_fake_hermes(tmp_path / "fake"))
+    monkeypatch.setenv(KEY_NAME, KEY)
+    root = models.profiles_root()
+    gone = subprocess.Popen(["true"])
+    gone.wait()                                      # a process id nobody holds any more
+    names = {"dead": f"iaso-eval-{gone.pid}-aaaa1111", "live": f"iaso-eval-{os.getpid()}-bbbb2222",
+             "old": "iaso-eval-cccc3333", "young": "iaso-eval-dddd4444"}
+    for name in names.values():
+        (root / name).mkdir(parents=True)
+        (root / name / ".env").write_text(f"{KEY_NAME}={KEY}\n", "utf-8")
+    hour_ago = time.time() - models.LEFT_BEHIND_S - 60
+    os.utime(root / names["old"], (hour_ago, hour_ago))
+    with models.throwaway_profile(shutil.which("hermes")) as home:
+        assert home.name.startswith(f"iaso-eval-{os.getpid()}-")
+        assert not (root / names["dead"]).exists() and not (root / names["old"]).exists()
+        assert (root / names["live"] / ".env").exists() and (root / names["young"]).exists()
+    assert not home.exists()
