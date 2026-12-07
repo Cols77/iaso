@@ -89,7 +89,7 @@ def _case(command: str, argv: list[str]) -> int:
                  "host": "hermes", "models": log, "binary": binary}
         # the evaluator's own profile when it set one, else a throwaway of this run
         guard: Any = contextlib.nullcontext() if os.environ.get("HERMES_HOME") \
-            else hermes_models.throwaway_profile(binary)
+            else hermes_models.throwaway_profile(binary, paid_fallback=paid)
         with guard as home:
             if home is not None:
                 os.environ["HERMES_HOME"] = str(home)
@@ -214,7 +214,7 @@ def run(command: str, argv: list[str]) -> int:
         from iaso.hosts.hermes import models as hermes_models
 
         saved = os.environ.get("HERMES_HOME")
-        with hermes_models.throwaway_profile(binary) as home:
+        with hermes_models.throwaway_profile(binary, paid_fallback=paid) as home:
             os.environ["HERMES_HOME"] = str(home)
             try:
                 return _run(root, task, args, kw)

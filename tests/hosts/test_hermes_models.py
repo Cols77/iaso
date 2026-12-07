@@ -377,3 +377,24 @@ def test_paid_fallback_off_keeps_every_hermes_path_on_free_models(
                                   system="s", timeout_s=30, paid_fallback=False)
     assert out["error"]
     assert PAID not in fake.models()
+
+
+@pytest.mark.sr("SR-474")
+def test_an_evaluation_profile_never_touches_the_process_environment(
+        tmp_path: Path, monkeypatch) -> None:
+    """report-ebef4ca0: the key went into os.environ around setup and back out, which threads
+    running evaluator groups at once could interleave, leaving it there for later children. It
+    now goes straight to setup; with paid_fallback False the profile's fallbacks are free."""
+    from iaso.hosts.hermes import models
+
+    put_on_path(monkeypatch, install_fake_hermes(tmp_path / "fake"))
+    monkeypatch.delenv(KEY_NAME, raising=False)
+    before = dict(os.environ)
+    with models.throwaway_profile(shutil.which("hermes"), env={KEY_NAME: KEY},
+                                  paid_fallback=False) as home:
+        assert dict(os.environ) == before
+        assert f"{KEY_NAME}={KEY}" in (home / ".env").read_text("utf-8").splitlines()
+        config = yaml.safe_load((home / "config.yaml").read_text("utf-8"))
+        fallbacks = [f["model"] for f in config["fallback_providers"]]
+        assert fallbacks and all(m.endswith(":free") for m in fallbacks)
+    assert dict(os.environ) == before

@@ -203,14 +203,14 @@ def evaluate(root: Path, name: str, subject: str, *, model: str = "sonnet", minu
             binary = shutil.which("hermes")
         if "/" not in model:   # a Claude level is no OpenRouter id: the configured free model
             model = hermes_models.DEFAULT_MODEL
-        if claude is runmod._claude_call:
-            from iaso.config import load_config
+        from iaso.config import load_config
 
-            claude = functools.partial(
-                _hermes_session, log=hermes_host.ModelLog(),
-                paid_fallback=load_config(root).understand.paid_fallback)
+        paid = load_config(root).understand.paid_fallback
+        if claude is runmod._claude_call:
+            claude = functools.partial(_hermes_session, log=hermes_host.ModelLog(),
+                                       paid_fallback=paid)
         # the profile lives in this run's env only (groups run in threads), never os.environ
-        with hermes_models.throwaway_profile(binary) as home:
+        with hermes_models.throwaway_profile(binary, paid_fallback=paid) as home:
             return _evaluate(root, name, subject, model, minutes, claude, binary, "hermes",
                              {"HERMES_HOME": str(home)})
     from iaso.hosts.claude_code import claude_binary, claude_missing

@@ -397,7 +397,7 @@ def test_sr477_proof_evaluator_runs_through_hermes_without_claude(core, monkeypa
     monkeypatch.setattr(hermes_host, "missing", lambda: None)
     homes = iter(["/tmp/profile-a", "/tmp/profile-b"])
     monkeypatch.setattr(hermes_models, "throwaway_profile",
-                        lambda binary: contextlib.nullcontext(Path(next(homes))))
+                        lambda binary, **kw: contextlib.nullcontext(Path(next(homes))))
     monkeypatch.delenv("HERMES_HOME", raising=False)
     fake = Fake()
     seen = []
@@ -434,7 +434,7 @@ def test_sr477_the_real_hermes_turn_gets_no_claude_flags_and_the_free_only_setti
                         lambda n, path=None: "/bin/hermes" if n == "hermes" else None)
     monkeypatch.setattr(hermes_host, "missing", lambda: None)
     monkeypatch.setattr(hermes_models, "throwaway_profile",
-                        lambda binary: contextlib.nullcontext(Path("/tmp/profile-c")))
+                        lambda binary, **kw: contextlib.nullcontext(Path("/tmp/profile-c")))
     real = inspect.signature(hermes_host.hermes_turn)
     fake, got = Fake(), []
 
@@ -469,7 +469,7 @@ def test_sr477_evaluate_case_on_hermes_keeps_the_free_only_setting(tmp_path, mon
     monkeypatch.setattr("shutil.which", lambda n, path=None: "/bin/hermes")
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "profile"))   # no throwaway profile
     monkeypatch.setattr(hermes_models, "throwaway_profile",
-                        lambda binary: contextlib.nullcontext(None))
+                        lambda binary, **kw: contextlib.nullcontext(None))
     owners, runs = [], []
     monkeypatch.setattr(hermes_host, "owner_dispatcher",
                         lambda model, log, paid=True: owners.append(paid) or object())
