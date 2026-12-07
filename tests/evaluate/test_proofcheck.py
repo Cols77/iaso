@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
 from pathlib import Path
@@ -377,3 +378,307 @@ def test_check_fix_returns_empty_when_verified(tmp_path, monkeypatch) -> None:
     assert proofcheck.check_fix(tmp_path, case, "b", run=no) == "why"
     monkeypatch.setattr("iaso.selfdebug._checked_out", lambda root, branch: None)
     assert "no worktree" in proofcheck.check_fix(tmp_path, case, "b", run=ok)
+
+
+def test_sr477_proof_evaluator_runs_through_hermes_without_claude(core, monkeypatch) -> None:
+    """report-b58c2a9d: understand.dispatch hermes: no claude binary; the profile is in each
+    run's env (not os.environ) and the brief sends case runs through --host hermes."""
+    import contextlib
+    import os
+    import shutil
+
+    from iaso.evaluate import hermes_host
+    from iaso.hosts import claude_code
+    from iaso.hosts.hermes import models as hermes_models
+
+    (core.root / ".iaso" / "config.yaml").write_text(
+        "understand:\n  dispatch: hermes\n", encoding="utf-8")
+    monkeypatch.setattr(claude_code, "claude_binary", lambda: None)
+    monkeypatch.setattr(shutil, "which",
+                        lambda n, path=None: "/bin/hermes" if n == "hermes" else None)
+    monkeypatch.setattr(hermes_host, "missing", lambda: None)
+    homes = iter(["/tmp/profile-a", "/tmp/profile-b"])
+    monkeypatch.setattr(hermes_models, "throwaway_profile",
+                        lambda binary, **kw: contextlib.nullcontext(Path(next(homes))))
+    monkeypatch.delenv("HERMES_HOME", raising=False)
+    fake = Fake()
+    seen = []
+
+    def turn(binary, scratch, message, **kw):
+        seen.append((binary, kw["env"].get("HERMES_HOME"), kw["model"], kw["system"]))
+        return fake(binary, scratch, message, **kw)
+
+    rows = proofcheck.evaluate_proofs(core, ["SR-001", "SR-002"], claude=turn)
+    assert [r["verdict"] for r in rows] == ["verified", "verified"]
+    assert [s[1] for s in seen] == ["/tmp/profile-a"]
+    assert "HERMES_HOME" not in os.environ
+    assert all(s[0] == "/bin/hermes" and "/" in s[2] and "--host hermes" in s[3] for s in seen)
+
+
+def test_sr477_the_real_hermes_turn_gets_no_claude_flags_and_the_free_only_setting(
+        core, monkeypatch) -> None:
+    """batch-ten review (live smoke 2026-12-07): the evaluator handed Claude's extra= and tools=
+    to hermes_turn, which refused them (TypeError) and every proof came back could not check;
+    understand.paid_fallback false never reached it either. Through the real default runner,
+    hermes_turn now gets only its own arguments and the free-only setting."""
+    import contextlib
+    import inspect
+    import shutil
+
+    from iaso.evaluate import hermes_host
+    from iaso.hosts import claude_code
+    from iaso.hosts.hermes import models as hermes_models
+
+    (core.root / ".iaso" / "config.yaml").write_text(
+        "understand:\n  dispatch: hermes\n  paid_fallback: false\n", encoding="utf-8")
+    monkeypatch.setattr(claude_code, "claude_binary", lambda: None)
+    monkeypatch.setattr(shutil, "which",
+                        lambda n, path=None: "/bin/hermes" if n == "hermes" else None)
+    monkeypatch.setattr(hermes_host, "missing", lambda: None)
+    monkeypatch.setattr(hermes_models, "throwaway_profile",
+                        lambda binary, **kw: contextlib.nullcontext(Path("/tmp/profile-c")))
+    real = inspect.signature(hermes_host.hermes_turn)
+    fake, got = Fake(), []
+
+    def strict(binary, scratch, message, **kw):
+        real.bind(binary, scratch, message, **kw)      # a TypeError here is the old crash
+        got.append(kw)
+        return fake(binary, scratch, message, **kw)
+
+    monkeypatch.setattr(hermes_host, "hermes_turn", strict)
+    rows = proofcheck.evaluate_proofs(core, ["SR-001"])
+    assert [r["verdict"] for r in rows] == ["verified"]
+    assert got and got[0]["paid_fallback"] is False
+    assert "extra" not in got[0] and "tools" not in got[0]
+
+
+def test_sr477_evaluate_case_on_hermes_keeps_the_free_only_setting(tmp_path, monkeypatch) -> None:
+    """batch-ten review: `iaso evaluate case --host hermes` (what the evaluator's brief runs)
+    built its agent turn and stand-in owner without understand.paid_fallback, so both could
+    fall back to the paid model; they now get the repository's setting."""
+    import contextlib
+
+    from iaso.evaluate import hermes_host
+    from iaso.hosts.hermes import models as hermes_models
+
+    (tmp_path / ".iaso").mkdir()
+    (tmp_path / ".iaso" / "config.yaml").write_text(
+        "understand:\n  paid_fallback: false\n", encoding="utf-8")
+    folder = tmp_path / "mycase"
+    folder.mkdir()
+    (folder / "requests.json").write_text('["hello"]', encoding="utf-8")
+    monkeypatch.setattr(hermes_host, "missing", lambda: None)
+    monkeypatch.setattr("shutil.which", lambda n, path=None: "/bin/hermes")
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "profile"))   # no throwaway profile
+    monkeypatch.setattr(hermes_models, "throwaway_profile",
+                        lambda binary, **kw: contextlib.nullcontext(None))
+    owners, runs = [], []
+    monkeypatch.setattr(hermes_host, "owner_dispatcher",
+                        lambda model, log, paid=True: owners.append(paid) or object())
+    monkeypatch.setattr("iaso.evaluate.run.run_task",
+                        lambda root, t, **kw: runs.append(kw["claude"].keywords))
+    assert cli.main(["evaluate", "case", str(folder), "--root", str(tmp_path),
+                     "--host", "hermes", "--model", "x/y:free"]) == 0
+    assert owners == [False]
+    assert runs and runs[0]["paid_fallback"] is False
+
+
+def test_report_122cf13b_hermes_evaluator_works_in_its_workspace_not_the_built_tree(
+        core, monkeypatch) -> None:
+    """report-122cf13b (smoke hermes-unatt-smoke5): the Hermes brief said `--runs-dir runs`
+    with relative paths and named only the built tree, so the session worked from inside it,
+    left eval_case/ and runs/ there, and the verdict became TREE_NOT_HELD. Hermes has no
+    sandbox: the brief names the workspace, and the case folder and --runs-dir are absolute
+    paths under it. The double works where the brief and message send it: in the folder named
+    as its workspace, else (as the live session did) in the built tree the message names."""
+    import contextlib
+    import shutil
+
+    from iaso.evaluate import hermes_host
+    from iaso.hosts import claude_code
+    from iaso.hosts.hermes import models as hermes_models
+
+    (core.root / ".iaso" / "config.yaml").write_text(
+        "understand:\n  dispatch: hermes\n", encoding="utf-8")
+    monkeypatch.setattr(claude_code, "claude_binary", lambda: None)
+    monkeypatch.setattr(shutil, "which",
+                        lambda n, path=None: "/bin/hermes" if n == "hermes" else None)
+    monkeypatch.setattr(hermes_host, "missing", lambda: None)
+    monkeypatch.setattr(hermes_models, "throwaway_profile",
+                        lambda binary, **kw: contextlib.nullcontext(Path("/tmp/profile-d")))
+    fake, seen = Fake(), []
+
+    def session(binary, scratch, message, **kw):
+        system = kw["system"]
+        seen.append((scratch, message, system))
+        named = re.search(r"[Yy]our workspace is (\S+?)[:;.]?\s", system + " " + message)
+        where = Path(named.group(1)) if named else Path(
+            re.search(r"The built tree is at (\S+?)\.?$", message, re.M).group(1))
+        command = re.search(r"`iaso evaluate case (\S+) [^`]*--runs-dir (\S+?)`", system)
+        case, runs = (where / Path(p) for p in command.groups())   # absolute stays absolute
+        case = case.parent / "eval_case" if case.name == "<case>" or case.name == "<folder>" \
+            else case
+        case.mkdir(parents=True, exist_ok=True)
+        (case / "requests.json").write_text('["check it"]', encoding="utf-8")
+        runs.mkdir(parents=True, exist_ok=True)
+        (runs / "score.json").write_text("{}", encoding="utf-8")
+        return fake(binary, scratch, message, **kw)
+
+    rows = proofcheck.evaluate_proofs(core, ["SR-001"], claude=session)
+    assert [r["verdict"] for r in rows] == ["verified"], rows
+    scratch, message, system = seen[0]
+    assert f"--runs-dir {scratch}/runs" in system
+    assert "--runs-dir runs`" not in system
+    assert str(scratch) in message and "never write" in message
+    assert not (core.root / "eval_case").exists() and not (core.root / "runs").exists()
+
+
+def _case_folder(where: Path, request: str = "hello") -> Path:
+    where.mkdir(parents=True)
+    (where / "requests.json").write_text(json.dumps([request]), encoding="utf-8")
+    return where
+
+
+@pytest.mark.sr("SR-397")
+def test_d00cbd91_a_hermes_evaluator_case_never_runs_on_the_real_repository(
+        tmp_path, monkeypatch, capsys) -> None:
+    """report-d00cbd91 (live smoke 2026-12-07): the Hermes evaluator ran a case from inside the
+    built tree whose request said "You work in the repository at /app"; its agent renamed
+    iaso's git hooks and committed a held merge in the real checkout. Inside the evaluator a
+    case runs only in the evaluator's own copy, and never one that names a real checkout."""
+    from iaso.evaluate import run as runmod
+
+    real, workspace = tmp_path / "app", tmp_path / "ws"
+    real.mkdir()
+    workspace.mkdir()
+    monkeypatch.setenv(runmod.EVAL_WORKSPACE, str(workspace))
+    monkeypatch.setenv(runmod.EVAL_TREE, os.pathsep.join([str(real), str(real) + "-candidate"]))
+    ran = []
+    monkeypatch.setattr("iaso.evaluate.run.run_task", lambda root, t, **kw: ran.append(t))
+
+    def case(folder: Path, root: Path, runs: Path) -> int:
+        return cli.main(["evaluate", "case", str(folder), "--root", str(root),
+                         "--runs-dir", str(runs)])
+
+    # from the real repository, as in the smoke: refused, the agent is told how to copy
+    assert case(_case_folder(workspace / "c1"), real, workspace / "runs") == 2
+    assert "outside your workspace" in capsys.readouterr().out and not ran
+    # in the copy, but the case sends its agent to a real checkout: refused
+    copy = workspace / "tree"
+    copy.mkdir()
+    folder = _case_folder(workspace / "c2", f"You work in the repository at {real}-candidate.")
+    assert case(folder, copy, workspace / "runs") == 2
+    assert "names the repository being checked" in capsys.readouterr().out and not ran
+    # the runs folder in the real tree: refused
+    assert case(_case_folder(workspace / "c3"), copy, real / "runs") == 2 and not ran
+    # all in its own copy: it runs (a path that only starts like a checkout's is not one)
+    folder = _case_folder(workspace / "c4", f"Read {real}x/notes, then check the copy.")
+    assert case(folder, copy, workspace / "runs") == 0 and len(ran) == 1
+
+
+@pytest.mark.sr("SR-397")
+def test_d00cbd91_outside_an_evaluator_a_case_runs_as_before(tmp_path, monkeypatch) -> None:
+    from iaso.evaluate import run as runmod
+
+    monkeypatch.delenv(runmod.EVAL_WORKSPACE, raising=False)
+    assert runmod.case_outside_copy(tmp_path / "c", None, tmp_path, ["/anything"]) == ""
+
+
+@pytest.mark.sr("SR-477")
+def test_d00cbd91_the_hermes_evaluator_hands_its_cases_the_workspace_and_every_checkout(
+        core, monkeypatch) -> None:
+    import contextlib
+    import shutil
+
+    from iaso.evaluate import hermes_host
+    from iaso.evaluate import run as runmod
+    from iaso.hosts import claude_code
+    from iaso.hosts.hermes import models as hermes_models
+
+    (core.root / ".iaso" / "config.yaml").write_text(
+        "understand:\n  dispatch: hermes\n", encoding="utf-8")
+    monkeypatch.setattr(claude_code, "claude_binary", lambda: None)
+    monkeypatch.setattr(shutil, "which",
+                        lambda n, path=None: "/bin/hermes" if n == "hermes" else None)
+    monkeypatch.setattr(hermes_host, "missing", lambda: None)
+    monkeypatch.setattr(hermes_models, "throwaway_profile",
+                        lambda binary, **kw: contextlib.nullcontext(Path("/tmp/profile-d")))
+    fake, seen = Fake(), []
+
+    def turn(binary, scratch, message, **kw):
+        seen.append((scratch, kw["env"]))
+        return fake(binary, scratch, message, **kw)
+
+    proofcheck.evaluate_proofs(core, ["SR-001"], claude=turn)
+    scratch, env = seen[0]
+    assert env[runmod.EVAL_WORKSPACE] == str(scratch)
+    assert str(Path(core.root).resolve()) in env[runmod.EVAL_TREE].split(os.pathsep)
+
+
+@pytest.mark.sr("SR-397")
+def test_d00cbd91_review_the_refusal_and_the_brief_say_how_and_paths_match_exactly(
+        tmp_path) -> None:
+    """batch-ten review of the guard: the refusal and the brief give a usable recovery (a copy
+    with no origin, used with --root: the evaluator's shell has no cd); a checkout named with
+    punctuation after it is caught, a longer name that only starts like it is not, and a
+    symlinked alias of a checkout is caught too."""
+    from iaso.evaluate import run as runmod
+
+    real, workspace = tmp_path / "app", tmp_path / "ws"
+    real.mkdir()
+    workspace.mkdir()
+    alias = tmp_path / "alias"
+    alias.symlink_to(real)
+    env = {runmod.EVAL_WORKSPACE: str(workspace),
+           runmod.EVAL_TREE: os.pathsep.join(proofcheck._checkouts(alias))}
+    copy = workspace / "tree"
+    copy.mkdir()
+
+    def why(text: str) -> str:
+        return runmod.case_outside_copy(workspace / "c", workspace / "runs", copy, [text], env)
+
+    assert why(f"work in {real}!") and why(f"cd {alias}; build") and why(f"see {real}.")
+    assert not why(f"read {real}.bak and {real}ing") and not why("nothing named")
+    refusal = runmod.case_outside_copy(workspace / "c", workspace / "runs", real, [], env)
+    assert f"--root {workspace.resolve()}/tree" in refusal and "remote remove origin" in refusal
+    brief = proofcheck.hermes_brief(workspace, real, "x/y:free")
+    assert f"--root {workspace}/tree" in brief and "remote remove origin" in brief
+
+
+@pytest.mark.sr("SR-397")
+def test_d00cbd91_review_the_copy_command_runs_on_a_path_with_a_space(tmp_path) -> None:
+    import subprocess
+
+    from iaso.evaluate import run as runmod
+
+    real, home = tmp_path / "jo smith" / "repo", tmp_path / "my ws"
+    real.mkdir(parents=True)
+    home.mkdir()
+    for args in (["init", "-q", "-b", "main"], ["-c", "user.email=t@t", "-c", "user.name=T",
+                                                  "commit", "-q", "--allow-empty", "-m", "x"]):
+        subprocess.run(["git", "-C", str(real), *args], check=True)
+    commands = runmod.copy_commands(real, home)
+    assert not any("&&" in c for c in commands)     # the evaluator's shell runs plain commands
+    for command in commands:
+        subprocess.run(command, shell=True, check=True)
+    remotes = subprocess.run(["git", "-C", str(home / "tree"), "remote"], capture_output=True,
+                             text=True, check=True).stdout
+    assert (home / "tree" / ".git").is_dir() and remotes.strip() == ""
+
+
+@pytest.mark.sr("SR-397")
+def test_3f272f4d_the_hermes_brief_says_a_case_never_tests_the_built_tree(tmp_path) -> None:
+    """report-3f272f4d (live smoke 2026-12-07): the Hermes evaluator ran a case for a plain
+    check; the case's fresh agent built the feature in an empty scratch repository, the checks
+    passed on that code, and a wrong candidate was verified. The Hermes system text says a case
+    never tests the built tree or the copy, keeps cases to proofs about an agent working with
+    iaso, and sends every other proof to the evaluator's own copy."""
+    workspace, real = tmp_path / "ws", tmp_path / "app"
+    text = " ".join(proofcheck.hermes_brief(workspace, real, "x/y:free").split())
+    assert "never tests the built tree or your copy" in text
+    assert "empty scratch repository" in text
+    assert "only when the proof is about how an agent works with iaso" in text
+    assert f"run the check yourself on your copy, with python, python3 or pytest and paths " \
+           f"into {workspace}/tree" in text
+    assert "Every case runs on that copy" not in text
+    assert "&&" not in text.split("Start by making your own copy")[1].split("That copy")[0]

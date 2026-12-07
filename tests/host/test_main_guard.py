@@ -119,6 +119,24 @@ def test_ex4_git_commit_is_refused_unless_a_merge_is_in_progress(main: Path) -> 
     assert refused(bash(main, "git commit -m x"))
 
 
+def test_a_branch_switch_in_mains_checkout_is_refused(main: Path) -> None:
+    """report-592b94e3: `git checkout -b` in main's checkout ended the guard (it covers the
+    default branch only) and every later edit went through; leaving the default branch there is
+    refused like any other write, a file restore or staying on main is not."""
+    git(main, "branch", "-q", "side")
+    git(main, "tag", "v1")
+    for command in ("git checkout -b fix-seven-issues", "git checkout -B x", "git switch -c x",
+                    "git switch --create x", "git checkout --detach", "git checkout side",
+                    "git switch side", "cd src && git checkout side", "git switch -",
+                    "git checkout -", "git checkout HEAD~0^{commit}", "git checkout v1",
+                    "git checkout -t side", "git checkout --track=direct side"):
+        assert refused(bash(main, command)), command
+    for command in ("git checkout -- src/app.py", "git checkout src/app.py",
+                    "git checkout HEAD -- src/app.py", "git checkout HEAD src/app.py",
+                    "git checkout HEAD", "git checkout main", "git switch main"):
+        assert bash(main, command) == {}, command
+
+
 def test_ex5_reads_tests_merges_and_scratch_files_go_ahead(main: Path, tmp_path: Path) -> None:
     (main / "scratch").mkdir()
     for command in ("cat src/app.py", "git status", "git log -1", "git diff",

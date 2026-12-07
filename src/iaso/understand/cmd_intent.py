@@ -279,6 +279,14 @@ def cmd_open(core: Any, args: argparse.Namespace) -> int:
             else:
                 print(NO_THREAD_REQUEST, file=sys.stderr)
             return EXIT_FINDINGS
+    elif args.session and cmd_clarify.latest_prompt(core, session) is None:
+        line = (f"iaso: no loop opened: no message of session {session} is logged. Run it "
+                "without --session, or name this session.")
+        if args.as_json:
+            emit({"loop": None, "lines": [line]}, True)
+        else:
+            print(line, file=sys.stderr)
+        return EXIT_FINDINGS
     outcome = cmd_clarify.wait(core, session, timeout=args.timeout, stream=sys.stderr)
     logged = cmd_clarify.latest_prompt(core, session)
     opened = None

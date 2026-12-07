@@ -170,12 +170,59 @@ def is_evaluator_option(label: Any) -> bool:
     return bare.rstrip(" .!").casefold() == EVALUATOR_OPTION.casefold()
 
 
+def _evaluator_answers(core: Core, session: str) -> list[tuple[str, bool]]:
+    """``(at, picked)`` for each of ``session``'s question-tool answers to a question offering
+    the evaluator, oldest first: picked unless the answer is another option's label. A loop
+    opened in main keeps its answers in main's log, so every checkout's log is read."""
+    from iaso.api import open_core
+    from iaso.understand import cmd_intent
+
+    found: list[tuple[str, bool]] = []
+    for n, checkout in enumerate(cmd_intent._checkouts(Path(core.root))):
+        for e in (core if n == 0 else open_core(checkout)).events():
+            if e.kind != "question-answer" or e.payload.get("session") != session \
+                    or e.payload.get("non_answer") \
+                    or e.payload.get("via") != "question-tool":
+                continue
+            labels = [o.get("label") for o in e.payload.get("options") or []
+                      if isinstance(o, Mapping)]
+            # shortcut: a free-text answer counts as a pick unless it is another option's
+            # label; judge the answer if a free-text "no" is ever taken as a pick
+            offered = {label for label in labels if is_evaluator_option(label)}
+            if offered:
+                found.append((e.at, e.payload.get("answer") not in set(labels) - offered))
+    return found
+
+
+def require_owner_to_clear(core: Core, record: Record) -> None:
+    """report-59f4d97f: an agent never clears the owner's pick of the evaluator (their answer,
+    their opening request's ``Evaluator: yes``, or their standing choice): ``--no-evaluator``
+    is refused unless the owner, in this session and since its open loop opened, answered a
+    question offering the evaluator with another option. A proof the evaluator could not check
+    goes to the owner as a guided check instead (SR-397 EX-3)."""
+    from iaso.stale import current_session
+    from iaso.understand import cmd_intent
+
+    if not evaluator_picked(record, core):
+        return
+    root = Path(core.root)
+    session = cmd_intent.own_session() or current_session(root)
+    held = [d for _, d in cmd_intent.loops(root, session)
+            if not d.get("handed_to") and not cmd_intent._passed(d, "build")]
+    since = str(held[-1].get("opened_at") or "") if held else ""
+    if any(not picked and at >= since for at, picked in _evaluator_answers(core, session)):
+        return
+    raise CaptureError(f"the owner picked the independent evaluator for {record.id}; only their "
+                       "own answer clears it. When the evaluator could not check, give them "
+                       f"the guided check (iaso proof {record.id} --guided SCRIPT --expect ... "
+                       f"--failure ...) and ask them (iaso proof {record.id} --ask)")
+
+
 def require_pick(core: Core, targets: Sequence[tuple[str | None, str]] = ()) -> None:
     """SR-396 EX-3: a new evaluator pick is refused unless the owner, in this session and since
     its open loop opened, answered a question offering the evaluator, or, for every one of
     ``targets`` (``intents_of``), the request that opened that intent's loop picked it. A loop
     opened in main keeps its answers in main's log, so that log is read too."""
-    from iaso.api import open_core
     from iaso.capture import evaluatorpref
     from iaso.stale import current_session
     from iaso.understand import cmd_intent
@@ -189,22 +236,11 @@ def require_pick(core: Core, targets: Sequence[tuple[str | None, str]] = ()) -> 
             if not d.get("handed_to") and not cmd_intent._passed(d, "build")]
     since = str(held[-1].get("opened_at") or "") if held else ""
     declined: list[str] = []
-    for n, checkout in enumerate(cmd_intent._checkouts(root)):
-        for e in (core if n == 0 else open_core(checkout)).events():
-            if e.kind != "question-answer" or e.payload.get("session") != session \
-                    or e.payload.get("non_answer") \
-                    or e.payload.get("via") != "question-tool":
-                continue
-            labels = [o.get("label") for o in e.payload.get("options") or []
-                      if isinstance(o, Mapping)]
-            # shortcut: a free-text answer counts as a pick unless it is another option's
-            # label; judge the answer if a free-text "no" is ever taken as a pick
-            offered = {label for label in labels if is_evaluator_option(label)}
-            if offered:
-                if e.payload.get("answer") in set(labels) - offered:
-                    declined.append(e.at)
-                elif e.at >= since:
-                    return
+    for at, picked in _evaluator_answers(core, session):
+        if not picked:
+            declined.append(at)
+        elif at >= since:
+            return
     if targets and all(_bound_pick(core, session, held, intent, prompt, declined)
                        for intent, prompt in targets):
         return
@@ -931,11 +967,11 @@ def run(command: str, argv: list[str]) -> int:
     lines: list[str] = []
     try:
         record = _requirement(core, args.sr)
+        if args.evaluator is False:
+            require_owner_to_clear(core, record)
         if args.evaluator is False and any(
                 e.kind in (VERIFIED, NOT_VERIFIED) and e.payload.get("record") == args.sr
                 for e in core.events()):
-            # shortcut: clearing a pick is the agent's note, as post-merge is; tie it to the
-            # owner's logged answer if a pick is ever found cleared without them
             raise CaptureError(f"the evaluator already gave a verdict on {args.sr}: the pick "
                                f"stays; the owner's yes still confirms it (iaso proof "
                                f"{args.sr} --ask)")
