@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -31,7 +32,8 @@ def test_ex1_session_start_queues_every_waiting_record_in_a_spawned_process(
     core = open_core(repo)
     spawned: list[Any] = []
     monkeypatch.setenv("IASO_FAKE_DISPATCH", "1")
-    monkeypatch.setattr("subprocess.Popen", lambda argv, **kw: spawned.append(argv))
+    monkeypatch.setattr("subprocess.Popen",   # a started process has a pid
+                        lambda argv, **kw: spawned.append(argv) or SimpleNamespace(pid=0))
     begun = time.monotonic()
     assert backlog.spawn(core, SESSION) is True                # the hook only asks
     assert time.monotonic() - begun < 1.0 and queued(repo) == 0
@@ -118,7 +120,8 @@ def test_ex1_the_session_start_queue_marks_no_pass_so_turn_ends_stay_fast(
     core = open_core(repo)
     spawned: list[Any] = []
     monkeypatch.setenv("IASO_FAKE_DISPATCH", "1")
-    monkeypatch.setattr("subprocess.Popen", lambda argv, **kw: spawned.append(argv))
+    monkeypatch.setattr("subprocess.Popen",   # a started process has a pid
+                        lambda argv, **kw: spawned.append(argv) or SimpleNamespace(pid=0))
     from iaso.understand import worker
 
     assert backlog.spawn(core, SESSION)
