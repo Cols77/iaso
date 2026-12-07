@@ -26,12 +26,14 @@ PAID_MODEL = "deepseek/deepseek-v4.1-flash-1017"
 PLUGIN_NAME = "iaso"
 
 
-def chain(model: str = DEFAULT_MODEL) -> list[str]:
+def chain(model: str = DEFAULT_MODEL, paid_fallback: bool = True) -> list[str]:
     """The models to try in order for ``model``: itself, the other free ones, the paid last.
-    Only a free model falls back; any other is tried alone."""
+    Only a free model falls back; any other is tried alone. ``paid_fallback=False``
+    (``understand.paid_fallback``) leaves the paid model out."""
     if not model.endswith(":free"):
         return [model]
-    return [model, *(m for m in (DEFAULT_MODEL, *FREE_ALTERNATES) if m != model), PAID_MODEL]
+    free = [model, *(m for m in (DEFAULT_MODEL, *FREE_ALTERNATES) if m != model)]
+    return [*free, PAID_MODEL] if paid_fallback else free
 
 
 def is_paid(model: str) -> bool:

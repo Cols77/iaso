@@ -343,3 +343,37 @@ def test_the_evaluation_calls_the_paid_model_at_most_once(model: str, calls: lis
         pass
     assert seen == calls
     assert log.paid == (["judge"] if PAID in calls else [])
+
+
+@pytest.mark.sr("SR-474")
+def test_paid_fallback_off_keeps_every_hermes_path_on_free_models(
+        hermes_home: Path, tmp_path: Path, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from iaso.config import UnderstandConfig
+    from iaso.evaluate import hermes_host
+    from iaso.hosts.hermes import models
+    from iaso.understand import dispatch
+
+    assert UnderstandConfig().paid_fallback is True          # DEC-691's default stays
+    assert models.chain(DEFAULT)[-1] == PAID
+    assert PAID not in models.chain(DEFAULT, paid_fallback=False)
+    fake = install_fake_hermes(tmp_path / "fake", fail_free=True, json_answer='{"n": 1}')
+    put_on_path(monkeypatch, fake)
+    monkeypatch.setenv(KEY_NAME, KEY)
+    # the dispatcher built from the config: every free model fails, the job fails with a reason
+    understand = UnderstandConfig(dispatch="hermes", model=DEFAULT, paid_fallback=False)
+    core = SimpleNamespace(config=SimpleNamespace(understand=understand), root=None)
+    with pytest.raises(DispatchError) as caught:
+        dispatch.configured(core).run(JOB, system="Answer.", user="{}", schema=SCHEMA,
+                                      on_step=lambda _s: None)
+    assert str(caught.value)
+    # the evaluator's delegate: no second call on the paid model
+    delegate = hermes_host.FallbackDelegate("judge", hermes_host.ModelLog(), paid_fallback=False)
+    with pytest.raises(DispatchError):
+        delegate.delegate("p", tools=(), model=DEFAULT, timeout_s=30, job_id="j")
+    # the evaluator's work turn
+    out = hermes_host.hermes_turn("hermes", tmp_path, "m", model=DEFAULT, session_id=None,
+                                  system="s", timeout_s=30, paid_fallback=False)
+    assert out["error"]
+    assert PAID not in fake.models()
