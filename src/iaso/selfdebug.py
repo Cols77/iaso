@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from iaso import debug, usage
-from iaso.contracts import is_infra
+from iaso.contracts import DispatchError, is_infra
 from iaso.heavy import heavy
 from iaso.paths import state_dir
 
@@ -235,7 +235,7 @@ class FixerDispatcher:
 
         binary = claude_binary()
         if binary is None:
-            raise RuntimeError(claude_missing())
+            raise DispatchError("run", claude_missing())
         with usage.call(worktree, "claude-code", f"selfdebug {self.agent}", model, case) as seen:
             done = subprocess.run(self.command(binary, model), input=user, capture_output=True,
                                   text=True, encoding="utf-8", cwd=worktree,
@@ -258,7 +258,7 @@ class FixerDispatcher:
 
         binary = shutil.which("codex")
         if binary is None:
-            raise RuntimeError("the codex command was not found on this machine")
+            raise DispatchError("run", "the codex command was not found on this machine")
         with usage.call(worktree, "codex", f"selfdebug {self.agent}", model, case):
             scratch = Path(tempfile.mkdtemp(prefix="iaso-codex-"))     # outside the work copy
             try:
@@ -592,7 +592,8 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
         agent="diagnoser", schema=DIAGNOSIS_SCHEMA, mode="default", tools=READ_ONLY)
     reviewer = reviewer or FixerDispatcher(
         agent="reviewer", schema=REVIEW_SCHEMA, mode="default", tools=READ_ONLY)
-    evidence, tried = _evidence(core, case), []
+    # report-1515dad2: earlier rounds' findings and the round reached survive a wait
+    evidence, tried = _evidence(core, case), [str(t) for t in case.get("tried") or []]
     from iaso.config import LEVELS, model_of
 
     cfg = core.config
@@ -610,7 +611,7 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
 
     with _job_env():
         try:
-            for n in range(1, rounds + 1):
+            for n in range(min(len(tried) + 1, rounds), rounds + 1):
                 debug._update(root, [case["id"]], stage="fix", round=n, pid=os.getpid())
                 # SR-389: a failed round is retried one level up, never past the largest
                 level = first if n == 1 else LEVELS[min(base + n - 1, len(LEVELS) - 1)]
@@ -640,7 +641,10 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                     if not state:       # a refused commit fails the round with its cause
                         _commit(wt, wt_core, case, model)
                 except Exception as exc:  # noqa: BLE001 - a round that crashes is a failed round
-                    if is_infra(str(exc)) or getattr(exc, "errno", 0) == 28:
+                    # report-1515dad2: only the run's own failure (DispatchError, not the
+                    # findings of a round) says the host cannot serve
+                    if (isinstance(exc, DispatchError) and is_infra(str(exc))) \
+                            or getattr(exc, "errno", 0) == 28:
                         if made and not _own_commits(root, branch) and not _changed(wt) \
                                 and _carried(root, wt):
                             _git(root, "worktree", "remove", "--force", str(wt), check=False)
@@ -663,6 +667,7 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                 if state == "late":     # the environment's: no failed round, no level up
                     break
                 tried.append(f"round {n}: {why}")
+                debug._update(root, [case["id"]], tried=tried)
                 if n < rounds:      # the next round starts from HEAD; the last try stays
                     _undo(wt)
         finally:
