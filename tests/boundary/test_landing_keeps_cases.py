@@ -13,7 +13,7 @@ from mergedriver.mdhelpers import commit_all, run_git
 from iaso import debug, selfdebug
 from iaso.boundary import landing
 
-pytestmark = pytest.mark.sr("SR-321")
+pytestmark = pytest.mark.sr("SR-320")
 
 
 def _finished(repo: Path, tree: Path) -> str:

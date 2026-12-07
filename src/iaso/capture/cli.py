@@ -80,7 +80,7 @@ def cmd_capture(command: str, argv: list[str]) -> int:
             except OSError as exc:
                 raise CaptureError(f"cannot read {args.file}: {exc}") from exc
         result = capture(core, load_document(text), prompt_digest=args.prompt,
-                         dry_run=args.dry_run, hold=True)
+                         dry_run=args.dry_run)
         emit(dataclasses.asdict(result) if args.as_json else result_lines(result),
              args.as_json)
         return 0
