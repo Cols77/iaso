@@ -179,11 +179,15 @@ def run(command: str, argv: list[str]) -> int:
             print(f"iaso: evaluate: --host hermes takes OpenRouter model ids (provider/name), "
                   f"not {', '.join(named)}")
             return 2
+        from iaso.config import load_config
+
+        paid = load_config(resolve_root(args.root)).understand.paid_fallback
         log = hermes_host.ModelLog()
         binary = shutil.which("hermes")
         stand_in = owner.ScriptedOwner(
-            args.owner_model, dispatcher=hermes_host.owner_dispatcher(args.owner_model, log))
-        extra = {"claude": functools.partial(hermes_host.hermes_turn, log=log),
+            args.owner_model, dispatcher=hermes_host.owner_dispatcher(args.owner_model, log, paid))
+        extra = {"claude": functools.partial(hermes_host.hermes_turn, log=log,
+                                         paid_fallback=paid),
                  "host": "hermes", "models": log}
     else:
         from iaso.hosts.claude_code import claude_binary, claude_missing

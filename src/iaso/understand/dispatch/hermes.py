@@ -44,7 +44,9 @@ class HermesCliDelegate:
     """``hermes -z`` in an empty directory, with the worker's token left out of its
     environment and the job id in it."""
 
-    def __init__(self, env: Mapping[str, str] | None = None) -> None:
+    def __init__(self, env: Mapping[str, str] | None = None, *,
+                 paid_fallback: bool = True) -> None:
+        self.paid_fallback = paid_fallback     # understand.paid_fallback; DEC-691's default on
         self._env = dict(os.environ if env is None else env)
         self.used_model = ""          # the model that gave the last answer (SR-474)
 
@@ -89,7 +91,7 @@ class HermesCliDelegate:
         deadline = None if timeout_s is None else time.monotonic() + timeout_s
         failure: DispatchError | None = None
         # a free model that fails is followed by the other free ones, then the paid one (DEC-698)
-        for tried in (openrouter.chain(model) if "/" in model else [model]):
+        for tried in (openrouter.chain(model, self.paid_fallback) if "/" in model else [model]):
             left = (timeout_s if failure is None or deadline is None
                     else deadline - time.monotonic())
             if left is not None and left <= 0:
@@ -146,8 +148,8 @@ class HermesDispatcher:
     root: Any = None
 
     def __init__(self, *, delegate: HermesDelegate | None = None, model: str = "",
-                 timeout_s: float = 120) -> None:
-        self.delegate = delegate or HermesCliDelegate()
+                 timeout_s: float = 120, paid_fallback: bool = True) -> None:
+        self.delegate = delegate or HermesCliDelegate(paid_fallback=paid_fallback)
         self.model = model
         self.timeout_s = timeout_s
 

@@ -152,6 +152,10 @@ def configured(core: Any, *, model: str | None = None) -> Dispatcher:
     return hosts[0] if len(hosts) == 1 else FallbackDispatcher(hosts)
 
 
+def _paid_fallback(core: Any) -> bool:
+    return bool(core.config.understand.paid_fallback) if core is not None else True
+
+
 def _host(core: Any, choice: str, model: str, timeout_s: float) -> Dispatcher:
     if choice == "auto":
         choice = host_dispatcher() or ""
@@ -171,7 +175,8 @@ def _host(core: Any, choice: str, model: str, timeout_s: float) -> Dispatcher:
     if choice == "hermes":
         from iaso.understand.dispatch.hermes import HermesDispatcher
 
-        return HermesDispatcher(model=model, timeout_s=timeout_s)
+        return HermesDispatcher(model=model, timeout_s=timeout_s,
+                                paid_fallback=_paid_fallback(core))
     if choice == "openrouter":
         from iaso.understand.dispatch.openrouter import OpenRouterDispatcher
 
