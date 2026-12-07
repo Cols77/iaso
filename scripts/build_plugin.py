@@ -70,7 +70,8 @@ REPOSITORY = "https://github.com/Cols77/iaso"
 # hook at 90 s (``hookio.HARD_LIMIT_S`` or ``hooks.hard_limit_s``; the stop hook's read-back
 # gets 1 s more), so these only keep a hung process from holding the session (SR-123, SR-181,
 # SR-310); the pre-tool and edit-check hooks sit in the agent's way on every tool call: 10 s
-# (SR-379).
+# (SR-379). question-answer is synchronous: the line its reply reader gives must reach the agent
+# before its next step (SR-468); run in the background it arrived one question late.
 # post-edit and edit-check share a
 # matcher in two groups because only post-edit is async; they write different files under
 # ``.iaso/session/<id>/`` (``touched.txt``, ``stale_told.json``). MultiEdit stays: the legacy
@@ -84,7 +85,7 @@ HOOKS: tuple[tuple[str, str | None, str, bool, int], ...] = (
      False, 10),
     ("PostToolUse", "Edit|Write|MultiEdit|NotebookEdit", "post-edit", True, 120),
     ("PostToolUse", "Edit|Write|MultiEdit|NotebookEdit", "edit-check", False, 10),
-    ("PostToolUse", QUESTION_MATCHER, "question-answer", True, 120),
+    ("PostToolUse", QUESTION_MATCHER, "question-answer", False, 120),
     ("Stop", None, "stop", False, 120),
     ("SubagentStop", None, "subagent-stop", False, 120),
     ("SessionEnd", None, "session-end", False, 120),
