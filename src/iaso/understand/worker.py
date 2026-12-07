@@ -1009,10 +1009,10 @@ def run_loop(core: Any, session: str, *, stay: bool = False) -> None:
     try:
         _loop(core, session, here, children)
     finally:
+        if here is not None:
+            here.drop()     # a hook now starts a new worker: no request waits on the reaping
         do_asked(root, session, children)   # what a hook asked as this worker was leaving
         _reap(children, CHILD_WAIT_S)
-        if here is not None:
-            here.drop()
     return None
 
 

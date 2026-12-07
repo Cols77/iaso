@@ -415,3 +415,46 @@ def test_a_missing_host_listing_only_stops_an_observed_claude_session(
     listed[0] = {}
     assert leave()
     assert leave.why == "ended"
+
+
+def test_a_starting_worker_is_marked_so_a_second_hook_starts_none(
+        repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """report-1619d3a3 review: two hooks a moment apart started two workers, and the one that
+    lost the claim was left for nobody to collect."""
+    from iaso import background
+
+    monkeypatch.setenv("IASO_FAKE_DISPATCH", "1")
+    files.session_dir(repo, "s1").mkdir(parents=True, exist_ok=True)
+    started: list[list[str]] = []
+    popen = subprocess.Popen
+
+    class Sleeper:      # a worker still importing: alive, its own mark not written yet
+        def __init__(self, argv, **kw) -> None:
+            started.append(argv)
+            self.proc = popen([sys.executable, "-c", "import time; time.sleep(5)"])
+            self.pid = self.proc.pid
+
+    monkeypatch.setattr(background.subprocess, "Popen", Sleeper)
+    try:
+        assert background.ensure_worker(repo, "s1") and background.ensure_worker(repo, "s1")
+        assert len(started) == 1
+    finally:
+        os.kill(int(json.loads((files.session_dir(repo, "s1") / background.PRESENT)
+                               .read_text("utf-8"))["pid"]), 9)
+
+
+def test_a_request_left_as_the_worker_goes_finds_a_new_worker(
+        repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """report-1619d3a3 review: the leaving worker kept its mark fresh while it waited for its
+    children, so a hook asking then started no worker and its request waited for nobody."""
+    from iaso import background
+
+    seen: list[bool] = []
+    monkeypatch.setattr(worker, "_loop", lambda *a: None)
+    monkeypatch.setattr(worker, "_reap", lambda children, wait_s=0.0: seen.append(
+        background.worker_waits(repo, "s1")))
+    files.session_dir(repo, "s1").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(background, "_held_by_other",
+                        lambda path: path.exists())       # this process plays the hook
+    worker.run_loop(Core(repo), "s1", stay=True)
+    assert seen == [False]

@@ -453,3 +453,27 @@ def test_each_usage_limit_wait_is_counted_for_the_growing_delay(
     files.write_json_atomic(jobs.job_path(iaso_repo, "s", job.id), files.job_to_json(job))
     worker.run_once(core, "s", job.id)
     assert queue._waits(iaso_repo, "s") == 1
+
+
+def test_a_gone_sessions_other_jobs_are_not_read_and_a_closed_case_is_closed(
+        iaso_repo: Path, monkeypatch) -> None:
+    """report-1515dad2 review: every prompt read every ended session's results, and a job it
+    could not adopt was looked at again on each prompt."""
+    from iaso.contracts import JobError, JobResult
+    from iaso.understand import files, ledger, queue
+
+    core = open_core(iaso_repo)
+    files.write_json_atomic(files.session_dir(iaso_repo, "other") / "ended.json", {"ended": "x"})
+    assert queue._ended(iaso_repo, "new") == []             # no fixer's job there: not read
+    job = kind.build(core, "old", case=CASE)
+    files.write_json_atomic(jobs.job_path(iaso_repo, "old", job.id), files.job_to_json(job))
+    jobs.write_result(iaso_repo, "old", JobResult(
+        job=job.id, status="error", error=JobError("run", "You've hit your 5-hour limit"),
+        finished="2026-11-21T10:00:00Z"))
+    ledger.record(iaso_repo, "old", job.id)
+    files.write_json_atomic(files.session_dir(iaso_repo, "old") / "ended.json", {"ended": "x"})
+    monkeypatch.setattr(queue.worker, "start_detached", lambda *a: None)
+    monkeypatch.setattr(kind, "build", lambda *a, **kw: None)      # the case is closed
+    queue.retry_failed(core, "new")
+    assert jobs.load(iaso_repo, "new", job.id) is None
+    assert not queue.failures(core, "old")                   # closed: not looked at again
