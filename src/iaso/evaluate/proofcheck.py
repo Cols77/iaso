@@ -95,9 +95,15 @@ def hermes_brief(workspace: Path, root: Path, model: str) -> str:
     runs/ there, which turned every verdict into TREE_NOT_HELD. Returns the whole system text:
     BRIEF's relative case command is made absolute under the workspace too."""
     case = (f"`iaso evaluate case {workspace}/<case> --host hermes --model {model} "
-            f"--runs-dir {workspace}/runs`")
+            f"--root {workspace}/tree --runs-dir {workspace}/runs`")
+    # report-d00cbd91: a case runs only on the evaluator's own copy (iaso evaluate case refuses
+    # anything else), so the brief says how to make it before the first case
+    copy = (f"Before your first case, make your own copy of the built tree: "
+            f"`{runmod.copy_steps(root, workspace)}`. Every case runs on that copy (--root "
+            f"{workspace}/tree), never on the built tree or any other checkout of it; a case's "
+            f"texts never name them.\n")
     return (BRIEF.replace(BRIEF_CASE, case)
-            + HERMES_BRIEF.format(workspace=workspace, root=root, model=model))
+            + HERMES_BRIEF.format(workspace=workspace, root=root, model=model) + copy)
 
 
 @dataclass
@@ -265,8 +271,9 @@ def _checkouts(root: Path) -> list[str]:
     out = subprocess.run(["git", "-C", str(root), "worktree", "list", "--porcelain"],
                          capture_output=True, text=True, check=False).stdout
     found = [line[len("worktree "):] for line in out.splitlines() if line.startswith("worktree ")]
-    return list(dict.fromkeys([str(Path(root).resolve()),
-                               *(str(Path(p).resolve()) for p in found)]))
+    # each as given and as resolved: a case may name a symlinked alias of a checkout
+    return list(dict.fromkeys([str(Path(root).resolve()), str(root),
+                               *(p for f in found for p in (str(Path(f).resolve()), f))]))
 
 
 def _evaluate(root: Path, name: str, subject: str, model: str, minutes: int, claude: Any,

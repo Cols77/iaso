@@ -249,6 +249,17 @@ EVAL_WORKSPACE = "IASO_EVAL_WORKSPACE"
 EVAL_TREE = "IASO_EVAL_TREE"
 
 
+def copy_steps(tree: Any, home: Any) -> str:
+    """The commands that make the Hermes evaluator's throwaway copy of ``tree`` under ``home``,
+    with no way back to the real repository (its origin removed, no hard links). Paths are
+    shell-quoted: a folder with a space would split the command."""
+    import shlex
+
+    copy = shlex.quote(f"{home}/tree")
+    return (f"git clone --quiet --no-hardlinks {shlex.quote(str(tree))} {copy} && "
+            f"git -C {copy} remote remove origin")
+
+
 def case_outside_copy(folder: Any, runs_dir: Any, root: Any, texts: Sequence[str],
                       env: Mapping[str, str] | None = None) -> str:
     """report-d00cbd91: inside a Hermes proof evaluator (``EVAL_WORKSPACE`` set), a case runs
@@ -262,16 +273,17 @@ def case_outside_copy(folder: Any, runs_dir: Any, root: Any, texts: Sequence[str
         return ""
     home = Path(workspace).resolve()
     trees = [t for t in str(env.get(EVAL_TREE) or "").split(os.pathsep) if t]
-    how = (f"make your throwaway copy first (git clone --quiet {trees[0] if trees else '<tree>'}"
-           f" {home}/tree), write the case under {home}, and run `iaso evaluate case` from "
-           f"{home}/tree with --runs-dir {home}/runs")
+    how = (f"make your throwaway copy first ({copy_steps(trees[0] if trees else '<tree>', home)})"
+           f", write the case under {home}, and run `iaso evaluate case {home}/<case> --root "
+           f"{home}/tree --runs-dir {home}/runs`")
     for what, path in (("the repository", root), ("the case folder", folder),
                        ("the runs folder", runs_dir)):
         if path is None or not Path(path).resolve().is_relative_to(home):
             return (f"{what} ({path or 'not given'}) is outside your workspace {home}: a case "
                     f"never runs on the real repository; {how}")
     for tree in trees:
-        named = re.compile(re.escape(tree.rstrip("/")) + r"(?=$|[/\s\"'`.,;:)\]])")
+        # the path itself, not a longer name that starts with it (/x/plumb.bak, /x/plumbing)
+        named = re.compile(re.escape(tree.rstrip("/")) + r"(?![\w-])(?!\.[\w-])")
         if any(named.search(text or "") for text in texts):
             return (f"the case names the repository being checked ({tree}): a case works only "
                     f"in its own copy; {how}")
