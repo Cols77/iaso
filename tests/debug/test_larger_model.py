@@ -198,3 +198,36 @@ def test_a_case_file_write_is_whole_and_concurrent_updates_all_land(iaso_repo: P
     assert all(row(iaso_repo)[f"k{n}"] == n for n in range(8))
     folder = debug._case_path(iaso_repo, CASE).parent
     assert not [p for p in folder.iterdir() if p.suffix in (".tmp", ".lock")]
+
+
+def test_the_owners_answer_in_their_session_resumes_the_case_on_the_picked_model(
+        iaso_repo: Path, claude_only, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    from debug.staged import ok_stages
+
+    from iaso import selfdebug
+    from iaso.api import open_core
+    from iaso.boundary import landing
+    from iaso.understand import jobs, queue, worker
+    from iaso.understand import selfdebug as kind
+    from tests.debug.test_selffix import Judge, Runner
+
+    first = Fixer(fixes_nothing)
+    out, _, _ = _fix(iaso_repo, first, SAME)
+    ask = row(iaso_repo)["question"]
+    core = open_core(iaso_repo)
+    assert any(CASE in text and ask["question"] in text for _, text in landing.lines(iaso_repo))
+    assert kind.resume_picked(core, "s") == []          # nobody answered: nothing is queued
+    entry = {"session": "s", "question": ask["question"], "options": ask["options"],
+             "answer": ask["options"][0]["label"], "via": "question-tool"}
+    core.log_append_many("events", [("question-answer", entry)])
+    assert not any(CASE in text for _, text in landing.lines(iaso_repo))   # asked once only
+    after = Fixer(fixes_add)
+    real = selfdebug.fix
+    monkeypatch.setattr(selfdebug, "fix", lambda c, case, **kw: real(
+        c, case, fixer=after, runner=Runner(after), judge=Judge(SAME), **ok_stages(), **kw))
+    monkeypatch.setattr(worker, "start_detached", lambda *a, **k: None)
+    queue.retry_failed(core, "s")                       # the next pass queues the resume
+    (job,) = [j for j in jobs.pending(iaso_repo, "s") if j.inputs.get("pick")]
+    worker.run_once(core, "s", job.id)
+    assert after.models == ["opus"] and row(iaso_repo)["question"] is None
+    assert jobs.result(iaso_repo, "s", job.id).status == "ok"

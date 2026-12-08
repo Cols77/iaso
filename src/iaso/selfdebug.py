@@ -75,6 +75,22 @@ def _larger(size: str, model: str, bench: dict[str, Any] | None, *,
     return sorted(keep, key=lambda o: LEVELS.index(o["size"]))
 
 
+def picked(core: Any, case: dict[str, Any]) -> str:
+    """The owner's answer to the case's saved model chooser: the label (``provider:model``) of
+    the latest question-tool answer to exactly that question, else ``""``. Asked in the owner's
+    session; the question-answer hook logged it."""
+    from iaso.log import last_of
+
+    ask = case.get("question")
+    if not isinstance(ask, dict) or not ask.get("question"):
+        return ""
+    labels = [o["label"] for o in ask.get("options") or ()]
+    hit = last_of(core.paths, "events", ("question-answer",), lambda e: (
+        e.payload.get("via") == "question-tool" and not e.payload.get("non_answer")
+        and e.payload.get("question") == ask["question"] and e.payload.get("answer") in labels))
+    return str(hit.payload["answer"]) if hit is not None else ""
+
+
 def _own(root: Path) -> bool:
     try:
         return bool((root / "src" / "iaso" / "__init__.py").exists() and re.search(
@@ -710,7 +726,8 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                             if nxt and model_of(cfg, nxt) == model else
                             f"the round on {model} failed")
                     end = "owner"
-                    ask = {"question": f"{word}. Which larger model should the next round use?",
+                    ask = {"question": f"iaso debug case {case['id']}: {word}. Which larger model "
+                                       "should the next round use?",
                            "options": [{"label": f"{o['provider']}:{o['model']}",
                                         "description": o.get("reason") or f"a {o['size']} model"}
                                        for o in up]}
