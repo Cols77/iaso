@@ -98,6 +98,22 @@ def test_ex3_a_dropped_guard_is_one_owner_question_and_never_accepted(
 
 
 @pytest.mark.sr("SR-496")
+def test_ex3_a_drop_the_model_already_asks_about_is_not_asked_twice(
+        world: Path) -> None:  # noqa: F811
+    given = answer(("SR-001", "supported"),
+                   **{"SR-001": {"clear": True, "by": "judge",
+                                 "guards": {"dropped": ["untraced-line"]}}})
+    given["questions"] = [{"question": "This new way skips the untraced line. Skip it there?",
+                           "header": "Untraced", "records": ["SR-001"], "blocking": True,
+                           "options": [{"label": "Keep it", "consequence": "held as usual"},
+                                       {"label": "Skip it", "consequence": "you accept it"}],
+                           "recommended_reason": "a normal session never skips it"}]
+    applied = applied_on(world, ["SR-001"], given)
+    assert _no_approval(applied)
+    assert len(written(world)) == 1
+
+
+@pytest.mark.sr("SR-496")
 def test_a_complete_table_is_no_finding(world: Path) -> None:  # noqa: F811
     given = answer(("SR-001", "supported"), **{"SR-001": {"guards": {}}})
     applied = applied_on(world, ["SR-001"], given)

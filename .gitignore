@@ -44,6 +44,7 @@ plugin/.claude-plugin/types/
 .iaso/log/unlink/
 .iaso/log/verdict/
 .iaso/log/selfdebug-review/
+.iaso/log/selfdebug-guard/
 .iaso/log/mod-hello/
 .iaso/log/browser-hello/
 

@@ -519,6 +519,39 @@ def _trace_new_code(core: Any, wt_core: Any, wt: Path, case: dict[str, Any],
     return ""
 
 
+WORDS = ("title", "statement", "examples", "will", "wont", "assumptions")
+
+
+def _front(text: str) -> dict[str, Any]:
+    import yaml
+
+    parts = text.split("---", 2)
+    return (yaml.safe_load(parts[1]) or {}) if len(parts) == 3 else {}
+
+
+def _ends(record: dict[str, Any]) -> set[tuple[str, str]]:
+    return {(str(link.get("kind")), str(link.get("path") or link.get("to")))
+            for link in record.get("links") or () if isinstance(link, dict)}
+
+
+def _rewritten(wt: Path) -> list[tuple[str, str]]:
+    """SR-499 EX-3: the requirements and intents the fix rewords, removes or unlinks by editing
+    their files; a record the guard step writes is new, so not in HEAD, and not counted."""
+    out = []
+    for path in _changed(wt):
+        if not re.match(r"\.iaso/(requirements|intents)/[^/]+\.md$", path):
+            continue
+        before = _front(_git(wt, "show", f"HEAD:{path}", check=False))
+        if not before:
+            continue
+        after = _front((wt / path).read_text("utf-8")) if (wt / path).exists() else {}
+        if any(before.get(k) != after.get(k) for k in WORDS) or _ends(before) - _ends(after):
+            said = (f'"{before.get("title")}": then "{before.get("statement")}", now '
+                    + (f'"{after.get("statement")}"' if after else "removed"))
+            out.append((str(before.get("id") or Path(path).stem), said))
+    return out
+
+
 def _requirement_text(record: Any) -> str:
     from iaso.understand.judge import record_text
 
@@ -554,6 +587,22 @@ def _verify(core: Any, wt_core: Any, wt: Path, test: str, runner: Runner, judge:
     src = [p for p in _changed(wt) if p.startswith("src/")]
     if src and not (ran := covering(src))[0]:
         return ("late", LATE) if late else ("fail", f"the covering tests do not pass ({ran[1]})")
+    if rewritten := _rewritten(wt):     # SR-499 EX-3: only the owner changes what a record says
+        names = ", ".join(r for r, _ in rewritten)
+        text = (f"The automatic fix of iaso's fault {case['id']} would change what a "
+                "requirement says, or drop its link to the code: "
+                + "; ".join(said for _, said in rewritten) + ". Should the fix change it?")
+        judges.add_question(core, session, {
+            "key": judges.question_key(text), "job": f"selfdebug:{case['id']}",
+            "records": [{"id": r} for r, _ in rewritten], "question": text, "header": "Self-fix",
+            "options": [{"label": "Keep the record as it is (Recommended)",
+                         "description": "The fix is not committed; the fault stays open for a "
+                                        "fix within what the record says. Recommended: a fix "
+                                        "never changes your intent on its own."},
+                        {"label": "Change it",
+                         "description": "The record is changed as the fix needs and reviewed "
+                                        "like any change you ask for."}]})
+        return "owner", f"the fix would change {names}: one question asked"
     guarded = _trace_new_code(core, wt_core, wt, case, judge)    # SR-499
     if guarded:
         return "fail", guarded

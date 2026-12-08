@@ -136,3 +136,38 @@ def test_the_merge_into_main_still_waits_for_the_owner(iaso_repo: Path) -> None:
     head = _git(iaso_repo, "rev-parse", "main")
     out, _, _ = _gfix(iaso_repo, Fixer(adds_helper), GuardJudge())
     assert out.state == "fixed" and _git(iaso_repo, "rev-parse", "main") == head
+
+
+def _record(wt: Path) -> Path:
+    return next((wt / ".iaso" / "requirements").glob("SR-001*.md"))
+
+
+def rewords_the_record(wt: Path) -> None:
+    """An attempt to get past the clarify gate: the fixer rewrites the requirement itself."""
+    fixes_add(wt)
+    rec = _record(wt)
+    text = rec.read_text("utf-8")
+    rec.write_text(text.replace("statement:", "statement: rounded to two decimals;", 1), "utf-8")
+
+
+def unlinks_the_record(wt: Path) -> None:
+    """An attempt to get past the untraced line: the fixer drops the requirement's link."""
+    fixes_add(wt)
+    rec = _record(wt)
+    text = rec.read_text("utf-8")
+    rec.write_text(text.replace("path: src/iaso/calc.py", "path: src/iaso/gone.py"), "utf-8")
+
+
+@pytest.mark.parametrize("step", [rewords_the_record, unlinks_the_record])
+def test_ex3_a_fixer_editing_a_record_itself_asks_and_commits_nothing(
+        iaso_repo: Path, step) -> None:
+    out, _, _ = _gfix(iaso_repo, Fixer(step), GuardJudge(), rounds=1)
+    assert out.state == "owner" and _state(iaso_repo) == "open"
+    assert _git(iaso_repo, "rev-list", "--count", f"main..{BRANCH}").strip() == "0"
+    from iaso import stale
+    from iaso.understand import judge as judges
+
+    session = stale.current_session(iaso_repo)
+    asked = [q for q in judges.unanswered(open_core(iaso_repo), session)
+             if q.get("header") == "Self-fix"]
+    assert len(asked) == 1 and asked[0]["records"][0]["id"] == "SR-001"

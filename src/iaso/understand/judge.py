@@ -1395,7 +1395,11 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
     askable = {i: h for i, h in judged.items()
                if i not in approved | quiet | set(waits) | set(held) | set(sent)}
     answer = {**answer, "questions": [*(answer.get("questions") or ()),
-                                      *(_drop_question(i, g) for i, g in dropped.items()),
+                                      *(_drop_question(i, g) for i, g in dropped.items()
+                                        # SR-496: one question per drop, the judge's own if any
+                                        if not any(i in {str(r.get("id") if isinstance(
+                                            r, Mapping) else r) for r in q.get("records") or ()}
+                                                   for q in answer.get("questions") or ())),
                                       *asks]}
     shaped, refused = _questions(core, job, answer, askable, index) if askable else ([], [])
     _write_questions(core, job, set(judged), shaped)
