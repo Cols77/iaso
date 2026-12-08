@@ -6,7 +6,7 @@ Over ``<base>..HEAD`` plus uncommitted changes:
    decides it must be confirmed at its current hash, and every changed source path must be
    owned by a requirement (``iaso.trace``: an untraced change skipped the read-back); what
    is not holds a merge into the default branch from a branch no intent loop closed, and is
-   only listed otherwise (SR-200, DEC-756; ``boundary.report._untraced_holds``). Links are left out of a
+   only listed otherwise (SR-200, DEC-756). Links are left out of a
    record's hash, so a requirement that gained an ``implemented_by`` or ``verified_by`` end in the
    range (by ``iaso link`` or a frontmatter edit) is an extension of it, listed until
    an approval of it lists that end. A requirement whose ``verified_by`` end (an acceptance
