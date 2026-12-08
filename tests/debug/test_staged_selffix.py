@@ -119,7 +119,7 @@ def test_ex2_a_review_that_says_not_ok_fails_the_round_and_the_next_is_given_the
     out_runner.append(runner)
     out = selfdebug.fix(core, case, fixer=fixer, diagnoser=diag, reviewer=review,
                         runner=runner, judge=Judge(Meaning(True, "same", 0.9)))
-    # SR-483: the failed round waits for the owner's pick; no round 2 runs by itself
+    # SR-514: the failed round waits for the owner's pick; no round 2 runs by itself
     assert out.state == "waiting" and len(out.rounds) == 1
     assert out.rounds[0].startswith("round 1:") and FINDING in out.rounds[0]
     assert runs_at == [0]               # no test ran for a round whose review said not ok

@@ -152,7 +152,7 @@ def run_loop(root: Path, task: Any, *, model: str, rounds: int, run: Any = None,
     from iaso.evaluate import run as runmod
 
     run = run or runmod.run_task
-    # SR-483: an evaluation run waits for the owner's pick like everyday work
+    # SR-514: an evaluation run waits for the owner's pick like everyday work
     fix = fix or (lambda core, case: selfdebug.fix(core, case, benchmark={}))
     name, filed = start(root, task, model, rounds - 1), 0
     stop = lambda why, code, **kw: (note(root, name, stopped=why, **kw), code)[1]  # noqa: E731

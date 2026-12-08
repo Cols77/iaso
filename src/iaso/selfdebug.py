@@ -51,12 +51,12 @@ class Outcome:
     detail: str = ""
     line: str = ""              # a line to say once (the judge could not be reached)
     rounds: list[str] = field(default_factory=list)
-    question: dict[str, Any] | None = None   # SR-483: the model chooser a waiting case asks
+    question: dict[str, Any] | None = None   # SR-514: the model chooser a waiting case asks
 
 
 def _larger(size: str, model: str, bench: dict[str, Any] | None, *,
             strict: bool = True) -> list[dict[str, Any]]:
-    """SR-483: the models of a larger size (or this size, not strict) than ``size`` reachable
+    """SR-514: the models of a larger size (or this size, not strict) than ``size`` reachable
     here, smallest size first, the agent in use first within a size; a benchmark run keeps only
     the providers it allows and, free-only, the free models."""
     from iaso.config import LEVELS
@@ -599,7 +599,7 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
         runner: Runner | None = None, judge: Any = None, diagnoser: Any = None,
         reviewer: Any = None, guard: Any = None, pick: str | None = None,
         benchmark: dict[str, Any] | None = None) -> Outcome:
-    """SR-483: a failed round never moves to a larger model by itself: the case waits with a
+    """SR-514: a failed round never moves to a larger model by itself: the case waits with a
     model chooser (``Outcome.question``) and runs again with ``pick="<provider>:<model>"``;
     only a ``benchmark`` run (a dict: allowed providers, free_only, provider) climbs alone."""
     from iaso import stale
@@ -665,7 +665,7 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                 debug._update(root, [case["id"]], stage="fix", round=n, pid=os.getpid())
                 if n == 1:
                     level, model = first, model_of(cfg, first)
-                    if pick:    # the owner's pick (SR-483); shortcut: its provider is not routed
+                    if pick:    # the owner's pick (SR-514); shortcut: its provider is not routed
                         model = pick.split(":", 1)[-1]
                         if benchmark and benchmark.get("free_only") and not any(
                                 o["model"] == model for o in _larger("haiku", "", benchmark,
@@ -684,7 +684,7 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                                       if o["model"] == model), first)
                 else:
                     up = _larger(level, model, benchmark)
-                    # SR-483: every run, benchmark or not, waits for the owner's pick
+                    # SR-514: every run, benchmark or not, waits for the owner's pick
                     last = level == LEVELS[-1]
                     nxt = None if last else LEVELS[LEVELS.index(level) + 1]
                     if not up:

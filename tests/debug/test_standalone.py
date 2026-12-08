@@ -45,7 +45,7 @@ def test_ex1_every_stage_runs_from_iasos_own_definition_and_nothing_of_another_p
 def test_ex2_the_smallest_model_gathers_evidence_the_middle_one_fixes_the_largest_retries(
         iaso_repo: Path, claude_only,  # noqa: F811
 ) -> None:
-    # SR-483: the retry one size up runs on the owner's pick
+    # SR-514: the retry one size up runs on the owner's pick
     fixer = Fixer(fixes_nothing, fixes_add)
     out, _, _ = _fix(iaso_repo, fixer, Meaning(True, "wording only", 0.9))
     assert out.state == "waiting"

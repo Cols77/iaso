@@ -49,7 +49,7 @@ def test_owner_decision_stops_the_loop(tmp_path, capsys):
         capsys.readouterr().out
 
 
-@pytest.mark.sr("SR-483")
+@pytest.mark.sr("SR-514")
 def test_a_failed_round_waits_for_the_owners_pick_and_ends_the_run_cleanly(tmp_path, capsys):
     """An evaluation run never climbs a size by itself: a waiting fix stops it with its reason."""
     run, calls = _runs([ISSUE], [ISSUE])

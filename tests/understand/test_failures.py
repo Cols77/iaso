@@ -140,7 +140,7 @@ def test_no_second_route(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_no_model_configured_is_an_error_result(repo: Path,
                                                 monkeypatch: pytest.MonkeyPatch) -> None:
-    def none(core):
+    def none(core, **kw):
         raise NoModel("no model configured")
 
     monkeypatch.setattr(dispatch, "configured", none)

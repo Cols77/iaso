@@ -1,4 +1,4 @@
-"""SR-483 (INT-150): a failed round never moves to a larger model by itself. The round ends
+"""SR-514 (INT-150): a failed round never moves to a larger model by itself. The round ends
 ``waiting`` with ``Outcome.question`` ({"question", "options": [{"label": "<provider>:<model>",
 "description": reason}]}, the recommended option first); ``selfdebug.fix(..., pick=
 "<provider>:<model>")`` resumes on the owner's pick. ``benchmark={"allowed": [providers],
@@ -23,7 +23,7 @@ from tests.debug.test_selffix import (  # noqa: F401 - fixtures and helpers
     no_real_models,
 )
 
-pytestmark = pytest.mark.sr("SR-483")
+pytestmark = pytest.mark.sr("SR-514")
 BENCH = {"allowed": ["claude-code"]}
 SAME = Meaning(True, "wording only", 0.9)
 

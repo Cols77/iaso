@@ -202,7 +202,7 @@ def test_ex3_a_changed_meaning_is_one_owner_question_and_no_commit(
 
 def test_ex4_a_failed_round_waits_for_the_owners_pick_and_ask_the_judge_nothing(
         iaso_repo: Path) -> None:
-    # SR-483: no run climbs by itself; the next round waits for the owner's pick
+    # SR-514: no run climbs by itself; the next round waits for the owner's pick
     fixer = Fixer(fixes_nothing)
     out, _, _ = _fix(iaso_repo, fixer, Meaning(True, "same"))
     assert out.state == "waiting" and len(out.rounds) == 1 and fixer.models == ["sonnet"]
