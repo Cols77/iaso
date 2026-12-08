@@ -76,7 +76,7 @@ def _symptom_of(row: dict[str, Any]) -> str:
 
 
 def open_case(root: Path | str, *, id: str, kind: str, target: str, detail: str,
-              log: str = "", session: str | None = None) -> str | None:
+              log: str = "", session: str | None = None, by: str = "hook") -> str | None:
     """SR-325: one case file per id, written the moment a failure happens (idempotent; a
     failure to write it is swallowed, since it runs inside the failing step). It keeps the
     session that detected it (DEC-318), told there once its fix is in main (``lines``).
@@ -98,6 +98,7 @@ def open_case(root: Path | str, *, id: str, kind: str, target: str, detail: str,
         fixed = bool(issue) and issue.get("state") == "fixed"
         row = old or {"id": id, "kind": kind, "target": target, "detail": detail,
                       "state": "open", "log": log, "session": where, "symptom": symptom,
+                      "filed_by": by,
                       **({"issue": issue["id"]} if issue else {})}
         if old is None and not fixed:
             return _write_case(root, row, queue=True)
@@ -340,7 +341,8 @@ def hook_error(root: Path | None, name: str, detail: str) -> None:
         return
     lines = detail.strip().splitlines()
     open_case(root, id=f"hook-{name}-{_same(detail)}",
-              kind="hook-error", target=name, detail=lines[-1] if lines else name, log=detail)
+              kind="hook-error", target=name, detail=lines[-1] if lines else name, log=detail,
+              by="hook")
 
 
 def from_landing(root: Path | str, found: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -358,7 +360,7 @@ def from_landing(root: Path | str, found: list[dict[str, Any]]) -> list[dict[str
     for c in found:
         if c["kind"] in OWN_KINDS:
             open_case(root, id=f"{c['id']}-{_same(str(c['detail']))}", kind=c["kind"],
-                      target=str(c["target"]), detail=str(c["detail"]))
+                      target=str(c["target"]), detail=str(c["detail"]), by="hook")
     return [c for c in found if c["kind"] not in OWN_KINDS]
 
 
@@ -404,11 +406,12 @@ def lines(root: Path | str, session: str) -> list[tuple[str, str]]:
     return out
 
 
-def flag(root: Path | str, words: str) -> str:
+def flag(root: Path | str, words: str, by: str = "agent") -> str:
     """DEC-319: what the owner or the agent noticed (a wrong result, not a crash) is a case,
     queued for the same background fix as a crash."""
     case_id = f"report-{_same(words)}"
-    return open_case(root, id=case_id, kind="report", target="flagged", detail=words) or case_id
+    return open_case(root, id=case_id, kind="report", target="flagged", detail=words,
+                     by=by) or case_id
 
 
 def cases(core: Any, selectors: list[str], *, dry_run: bool = False,
@@ -456,7 +459,8 @@ def _store_cases(root: Path | str, found: list[dict[str, str]],
             if mine:
                 continue  # listed with the links
         out.append({"case": row["id"], "state": state(row),
-                    "what": str(row.get("report") or row.get("detail") or row.get("kind"))})
+                    "what": str(row.get("report") or row.get("detail") or row.get("kind")),
+                    "filed_by": str(row.get("filed_by") or "unknown")})  # SR-507: old cases
     return out
 
 
@@ -681,7 +685,8 @@ def run(command: str, argv: list[str]) -> int:
     else:
         print(LINE.format(n=len(found), resolved=resolved, open=len(found) - resolved))
         for c in found:
-            print(f"  {c['case']}: {c['state']}: {c['what']}")
+            by = f" (filed by {c['filed_by']})" if c.get("filed_by") else ""
+            print(f"  {c['case']}: {c['state']}: {c['what']}{by}")
     return 1 if resolved < len(found) else 0
 
 

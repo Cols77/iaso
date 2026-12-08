@@ -398,7 +398,7 @@ class _Pass:
             debug.open_case(self.root, id=f"job-{job.id}", kind="job-failed", target=job.id,
                             detail=f"{job.kind} failed three times in a row, each retry with "
                                    "a larger budget",
-                            log=json.dumps(new["last"]))
+                            log=json.dumps(new["last"]), by="hook")
 
     def _finish(self, job: Job, result: JobResult, *, counted: bool = True) -> None:
         ledger.record(self.root, self.session, job.id)
