@@ -496,10 +496,14 @@ def _trace_new_code(core: Any, wt_core: Any, wt: Path, case: dict[str, Any],
         wt_core.add_link(record.id, "implemented_by", Target(path=path))
         made.append(record.id)
     asker = getattr(judge, "within_requirement", None)
+    if asker is None and (untraced or linked):  # the background job passes none: open the real one
+        from iaso.understand.repin import open_judge
+
+        asker = getattr(open_judge(wt_core), "within_requirement", None)
     # SR-499: each new record is judged before the commit
     for path, rid in zip(untraced, made, strict=True):
-        if not asker:       # no judge: the record would stay unjudged, so the round does not commit
-            return f"{path}: no judge could read the new record {rid}"
+        if not asker:       # no judge: the record would stay unjudged, so the round holds
+            return f"{UNJUDGED}: {path} ({rid})"
         meaning = asker(requirement=_requirement_text(wt_core.index()[rid]), path=path,
                         added=(wt / path).read_text(encoding="utf-8", errors="replace"))
         if not meaning.unchanged:
@@ -519,6 +523,7 @@ def _trace_new_code(core: Any, wt_core: Any, wt: Path, case: dict[str, Any],
     return ""
 
 
+UNJUDGED = "no judge could read the record the fix adds; nothing is committed"
 WORDS = ("title", "statement", "examples", "will", "wont", "assumptions")
 
 
@@ -604,8 +609,8 @@ def _verify(core: Any, wt_core: Any, wt: Path, test: str, runner: Runner, judge:
                                         "like any change you ask for."}]})
         return "owner", f"the fix would change {names}: one question asked"
     guarded = _trace_new_code(core, wt_core, wt, case, judge)    # SR-499
-    if guarded:
-        return "fail", guarded
+    if guarded:     # an unreachable judge holds the step, as anywhere else (INT-096 A-1)
+        return ("held" if guarded.startswith(UNJUDGED) else "fail"), guarded
     states = [s for s in wt_core.link_states() if s.state in ("stale", "dangling")]
     now = {s.link.id for s in states}
     wanted = sorted(now - baseline | ({case["target"]} & now))

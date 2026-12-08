@@ -171,3 +171,31 @@ def test_ex3_a_fixer_editing_a_record_itself_asks_and_commits_nothing(
     asked = [q for q in judges.unanswered(open_core(iaso_repo), session)
              if q.get("header") == "Self-fix"]
     assert len(asked) == 1 and asked[0]["records"][0]["id"] == "SR-001"
+
+
+class PlainJudge(Judge):
+    """The judge a background job gets: no ``within_requirement`` of its own."""
+
+    within_requirement = None
+
+
+def test_ex1_the_background_job_opens_the_configured_judge_for_a_new_record(
+        iaso_repo: Path, monkeypatch) -> None:
+    from iaso.understand import repin
+
+    real = GuardJudge()
+    monkeypatch.setattr(repin, "open_judge", lambda core: real)
+    out, _, _ = _gfix(iaso_repo, Fixer(adds_helper), PlainJudge(Meaning(True, "same", 0.9)))
+    assert out.state == "fixed", out.detail
+    assert any(s["path"] == HELPER for s in real.within_asked)
+
+
+def test_ex1_no_reachable_judge_holds_the_case_and_commits_nothing(
+        iaso_repo: Path, monkeypatch) -> None:
+    from iaso.understand import repin
+
+    monkeypatch.setattr(repin, "open_judge", lambda core: None)
+    out, _, _ = _gfix(iaso_repo, Fixer(adds_helper), PlainJudge(Meaning(True, "same", 0.9)),
+                      rounds=1)
+    assert out.state != "fixed" and "no judge" in out.detail
+    assert _git(iaso_repo, "rev-list", "--count", f"main..{BRANCH}").strip() == "0"
