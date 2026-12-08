@@ -39,6 +39,14 @@ def test_a_resumed_round_never_takes_the_loop_of_the_round_before() -> None:
     assert S.loop_of(now, SESSION, ROUND_START)["intent"] == "INT-002"
 
 
+@pytest.mark.sr("SR-485")
+def test_a_loop_still_open_from_the_round_before_is_still_the_agents_loop() -> None:
+    carried = seen(loops=[loop(ROUND_START - 600, step="build")])        # its file is still there
+    assert S.loop_of(carried, SESSION, ROUND_START)["step"] == "build"
+    no_time = seen(loops=[loop(None, step="clarify")])
+    assert S.loop_of(no_time, SESSION, ROUND_START)["step"] == "clarify"
+
+
 def test_a_resumed_rounds_new_records_are_never_judged_by_the_last_rounds_job() -> None:
     old_job = {"kind": "judge", "session": SESSION, "id": "j1", "queued": ROUND_START - 500,
                "ran": True, "ran_at": ROUND_START - 490,

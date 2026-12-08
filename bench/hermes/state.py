@@ -168,9 +168,12 @@ def loop_of(seen: dict[str, Any], session: str | None,
     handed to a worktree (``handed_to``) giving way to the copy that took it over; a loop
     already closed (``intent done`` deleted its file) is found by its log entry (smoke 7).
     With ``since`` (the round's start), only a loop opened in this round counts: a resumed
-    round's session still owns the loops of the rounds before it."""
+    round's session still owns the loops of the rounds before it: a loop it closed then is not
+    this round's. A loop still open (its file is there) counts whenever it was opened: the
+    agent may carry it on, and a file without a readable opening time is not dropped."""
     mine = [lp for lp in seen["loops"] if session and lp["session"] == session
-            and (since is None or (lp.get("opened_ts") or 0) >= since - SLACK_S)]
+            and (since is None or not lp.get("closed")
+                 or (lp.get("opened_ts") or 0) >= since - SLACK_S)]
     live = [lp for lp in mine if not lp.get("handed_to")] or mine
     return max(live, key=lambda lp: lp.get("opened_ts") or 0, default=None)
 
@@ -223,6 +226,8 @@ def judge_state(seen: dict[str, Any], session: str | None, wait_s: float,
         return (Judge("pending", "queued, not started", job["id"]) if now - job["queued"] < wait_s
                 else Judge("not_dispatched", f"queued {now - job['queued']:.0f} s ago, never "
                            "started by a worker", job["id"]))
+    # shortcut: the notes file has one time for all its lines, so an old line counts again once a
+    # later line is appended; tie notes to jobs if IASO ever names the job in them
     for note in reversed(seen["notes"]):   # only a note written since this job was queued
         found = REACH.search(note["line"])
         if found and note["session"] == job["session"] and \
