@@ -118,4 +118,11 @@ guard names:
   no merge hold).
 - `dropped`: it is said dropped. Never accept a drop: it always reaches the owner as one
   question.
+
+Any requirement that states a guard (something refuses, holds or asks) must also carry an
+example of an attempt to get past it. Return under `guards`:
+
+- `no_attempt`: the guard (in the requirement's words) has no example of an attempt to get past it.
+- `fake_attempt`: an example is labelled as an attempt but only exercises the normal path.
+
 Leave `guards` empty when the requirement adds no such path or its table is complete.

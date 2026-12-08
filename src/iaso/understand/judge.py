@@ -1222,6 +1222,12 @@ def _guard_findings(raw: Mapping[str, Any], beyond: list[str], verdict: str
             "bypassed": "says kept, yet an example gets past it", "dropped": "drops"}
     lines = [f"a path outside a normal session {how} the guard: {guards.say(g)}"
              for key, how in said.items() for g in _strings(found.get(key))]
+    # SR-498: a stated guard needs an example of an attempt to get past it, not the normal path
+    for key, how in {"no_attempt": "has no example of an attempt to get past",
+                     "fake_attempt": "has an 'attempt' example that only walks the normal path of"
+                     }.items():
+        lines += [f"the requirement {how} the guard: {guards.say(g)}"
+                  for g in _strings(found.get(key))]
     drops = _strings(found.get("dropped"))
     if lines and verdict == "supported":
         verdict = "beyond"
