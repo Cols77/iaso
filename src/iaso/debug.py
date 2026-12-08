@@ -725,7 +725,9 @@ def run(command: str, argv: list[str]) -> int:
                              "this run's fixes at launch")
     parser.add_argument("--worktree", help="iaso debug verify: the work copy holding the fix")
     parser.add_argument("--test", help="iaso debug verify: the test that fails without the fix")
-    args = parser.parse_args(argv)
+    parser.add_argument("--owner", action="store_true",
+                        help="iaso debug report: the words are the owner's own (SR-507)")
+    args = parser.parse_intermixed_args(argv)   # `report --owner <words>` (SR-507)
     core = open_core(resolve_root(args.root))
     if args.selector[:1] == ["verify"]:
         return _verify(core, args.selector[1:], args.worktree, args.test)
@@ -747,7 +749,8 @@ def run(command: str, argv: list[str]) -> int:
             return 2
         from iaso import selfdebug, stale
 
-        case_id = flag(core.root, words)   # SR-357: a known issue's symptom is that issue
+        # SR-357: a known issue's symptom is that issue; SR-507: who filed it
+        case_id = flag(core.root, words, by="owner" if args.owner else "agent")
         said = [text for key, text in lines(core.root, stale.current_session(core.root))
                 if key.split(":")[1] == case_id]
         if said:

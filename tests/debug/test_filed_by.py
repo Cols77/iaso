@@ -29,6 +29,13 @@ def test_ex2_the_owners_own_words_are_filed_by_owner(repo: Path) -> None:
     assert _row(repo, case_id)["filed_by"] == "owner"
 
 
+def test_ex2_the_report_command_files_the_owners_words_with_owner(repo: Path, capsys) -> None:
+    debug.run("debug", ["--root", str(repo), "report", "--owner", "the band shows no loop"])
+    debug.run("debug", ["--root", str(repo), "report", "my own finding"])
+    by = {r["detail"]: r["filed_by"] for r in debug.all_cases(repo) if r["kind"] == "report"}
+    assert by == {"the band shows no loop": "owner", "my own finding": "agent"}
+
+
 def test_ex3_a_failed_hook_is_filed_by_hook(repo: Path) -> None:
     debug.hook_error(repo, "stop", "Traceback\nValueError: boom")
     [row] = [r for r in debug.all_cases(repo) if r["kind"] == "hook-error"]

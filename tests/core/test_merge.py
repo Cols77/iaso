@@ -230,7 +230,7 @@ def test_merge_puts_untraced_changes_to_the_owner(base, capsys) -> None:
     assert "touched requirements: none" in out
     assert "untraced changes (no requirement owns them): src/mul.py" in out
     assert "confirmation: every touched requirement is confirmed" not in out
-    assert "untraced src/mul.py" in out and "trace.exempt" in out
+    assert "untraced source src/mul.py" in out and "trace.exempt" in out
     assert full_report(open_core(root), sha, as_json=True) == 1
     assert json.loads(capsys.readouterr().out)["untraced"] == ["src/mul.py"]
 

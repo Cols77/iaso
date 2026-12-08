@@ -42,7 +42,7 @@ def test_report_caps_lists(repo: Path, capsys) -> None:
     assert "untraced source src/m00.py" in capsys.readouterr().out
     assert cli.main(["context", "merge", base, "--root", str(repo)]) == 0  # informational
     out = capsys.readouterr().out
-    shown = [line for line in out.splitlines() if line.startswith("  untraced src/m")]
+    shown = [line for line in out.splitlines() if line.startswith("  untraced source src/m")]
     assert len(shown) == 10
     assert "+15 more (iaso merge-check --json)" in out
     assert cli.main(["merge-check", base, "--no-run", "--json", "--root", str(repo)]) == 1
