@@ -94,7 +94,9 @@ def test_dec318_once_the_fix_is_in_main_the_detecting_session_is_told_what_to_re
     assert debug.lines(own, "s2") == []
 
 
-def test_dec319_anyone_flags_a_wrong_result_with_one_command(own: Path, capsys) -> None:
+def test_dec319_anyone_flags_a_wrong_result_with_one_command(
+        own: Path, capsys, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(debug, "classify_report", lambda *a, **k: "fault")
     words = ["iaso", "status", "counts", "a", "confirmed", "record", "as", "proposed"]
     assert debug.run("debug", ["--root", str(own), "report", *words]) == 0
     (row,) = debug.open_cases(own)
