@@ -150,11 +150,13 @@ def test_ex6_the_merge_check_prints_only_what_holds(repo: Path, capsys) -> None:
     base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True,
                           text=True, check=True).stdout.strip()
     (repo / "src").mkdir()
-    (repo / "src" / "m.py").write_text("x = 1\n", encoding="utf-8")      # untraced: listed only
+    # untraced on the default branch, no loop closed it: it holds (SR-200 EX-13), printed
+    (repo / "src" / "m.py").write_text("x = 1\n", encoding="utf-8")
     code = cli.main(["merge-check", base, "--no-run", "--root", str(repo)])
     out = capsys.readouterr().out
     assert out.startswith(f"iaso merge-check: {base}..HEAD: ")
-    for info in ("untraced", "approvals in range", "log integrity: ok", "touched requirements",
+    assert "untraced source holds the merge:" in out
+    for info in ("untraced changes (no requirement", "approvals in range", "log integrity: ok", "touched requirements",
                  "fidelity", "full run:"):
         assert info not in out
     assert ("nothing holds the merge" in out) == (code == 0)

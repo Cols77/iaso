@@ -442,7 +442,8 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
 UNTRACED_HOLD = "untraced source "
 
 
-def _untraced_holds(core: Any, base: str, untraced: Sequence[str]) -> bool:
+def _untraced_holds(core: Any, base: str, untraced: Sequence[str],
+                    tips: Sequence[str] = ("HEAD",), into_default: bool | None = None) -> bool:
     """SR-200 EX-13 to EX-15, DEC-756: a merge into the default branch holds on untraced
     source unless a loop closed the branch (an ``intent-closed`` event whose head is in the
     range). shortcut: commits after the recorded head are not re-checked; upgrade if they escape."""
@@ -458,15 +459,17 @@ def _untraced_holds(core: Any, base: str, untraced: Sequence[str]) -> bool:
 
     if not untraced:
         return False
-    try:
-        here = _git(core, "symbolic-ref", "--short", "-q", "HEAD").strip()
-    except (GitError, OSError):
-        return False
-    if here != default_branch_of(core.root):
+    if into_default is None:   # the git hook says it; a run by hand reads the checkout
+        try:
+            here = _git(core, "symbolic-ref", "--short", "-q", "HEAD").strip()
+        except (GitError, OSError):
+            return False
+        into_default = here == default_branch_of(core.root)
+    if not into_default:
         return False
     for event in core.events_of(["intent-closed"]):
         head = str(event.payload.get("head") or "")
-        if head and ancestor(head, "HEAD") and not ancestor(head, base):
+        if head and any(ancestor(head, t) for t in tips) and not ancestor(head, base):
             return False
     return True
 
