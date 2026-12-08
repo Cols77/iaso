@@ -128,9 +128,70 @@ def _write_case(root: Path | str, row: dict[str, Any], queue: bool = False) -> s
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(row, ensure_ascii=False, indent=1), encoding="utf-8")
     _touch(root)
-    if queue:
+    if queue and (row.get("kind") != "report" or _triaged(root, row)):
         _queue_fix(root, row["id"])
     return str(row["id"])
+
+
+TRIAGE_SCHEMA = {"type": "object", "required": ["verdict"], "additionalProperties": False,
+                 "properties": {"verdict": {"type": "string", "enum": ["fault", "new-behaviour"]}}}
+TRIAGE_SYSTEM = ("You read one report filed against iaso. Answer fault when it says iaso does "
+                 "something wrong (a crash, a wrong result, a broken promise). Answer "
+                 "new-behaviour when it asks iaso to do something it never did.")
+
+
+def classify_report(root: Path | str, words: str) -> str | None:
+    """SR-508: one cheap judge call: ``fault``, ``new-behaviour`` or None (no judge reachable)."""
+    try:
+        from iaso.api import open_core
+        from iaso.contracts import Job
+        from iaso.understand.dispatch import configured
+
+        core = open_core(Path(root))
+        job = Job(id="report-triage-" + _same(words), kind="report-triage")
+        got = configured(core, model=str(core.config.understand.judge_model)).run(
+            job, system=TRIAGE_SYSTEM, user=json.dumps({"report": words}, ensure_ascii=False),
+            schema=TRIAGE_SCHEMA, on_step=lambda _step: None)
+        return got.get("verdict") or None
+    except Exception:  # noqa: BLE001 - no judge, no verdict: the report waits
+        return None
+
+
+def _triaged(root: Path | str, row: dict[str, Any]) -> bool:
+    """SR-508: whether a filed report may be queued. New behaviour asks the owner once (open an
+    intent loop or drop it); no judge says once that the report waits. Either way it stays open."""
+    verdict = classify_report(root, str(row.get("detail")))
+    if verdict == "fault":
+        return True
+    from iaso import stale
+    from iaso.api import open_core
+    from iaso.understand import judge
+
+    core = open_core(Path(root))
+    if verdict is None:
+        from iaso.understand.dispatch import providers
+
+        said = f"{row['id']}: waits for the judge"
+        if not providers.said_before(core, "triage-said", said):
+            providers.remember_said(core, "triage-said", said)
+            print(f"iaso: report {row['id']} is not queued: it waits for the judge")
+        _update(root, [row["id"]], stage="held")
+        return False
+    text = (f'You asked for something new: "{row.get("detail")}". It is not a fault, so it is '
+            "not sent to the fixer. Open an intent loop on it, or drop it?")
+    judge.add_question(core, str(row.get("session") or stale.current_session(root)), {
+        "key": judge.question_key(text), "job": f"debug:{row['id']}", "records": [],
+        "principle": "", "blocking": False, "diagram": False, "reword": False,
+        "question": text, "header": "Report",
+        "options": [{"label": "Open an intent loop (Recommended)",
+                     "description": "Does: starts an intent loop on this request. Leaves undone: "
+                                    "nothing is fixed in the background. Recommended: the "
+                                    "request adds behaviour, which an intent loop builds."},
+                    {"label": "Drop it",
+                     "description": "Does: the report is set aside. Leaves undone: the "
+                                    "behaviour is not built."}]})
+    _update(root, [row["id"]], stage="owner")
+    return False
 
 
 def known_issues(root: Path | str) -> list[dict[str, Any]]:
