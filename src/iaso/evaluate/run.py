@@ -95,8 +95,33 @@ def codex_binary() -> str | None:
 CODEX_MISSING = "the codex command was not found on this machine: Codex cannot run this here"
 
 
+_NOT_SEEDED = (".git", ".iaso", ".claude", ".codex", ".agents", ".hermes", ".cursor",
+               ".mcp.json", "CLAUDE.md", "AGENTS.md")   # at any depth
+
+
+def seed_built_tree(scratch: Path, built: Path) -> None:
+    """report-3f272f4d: the files ``built`` tracks (its code, tests and docs; never its git
+    data, iaso records, host settings or agent instructions) are copied into ``scratch``, so a
+    case's agent works on the built code instead of writing it again from nothing."""
+    out = subprocess.run(["git", "-C", str(built), "ls-files", "-z"], capture_output=True,
+                         check=True).stdout
+    skipped = []
+    for name in filter(None, out.split(b"\0")):
+        rel = Path(os.fsdecode(name))
+        source = Path(built) / rel
+        if any(part in _NOT_SEEDED for part in rel.parts):
+            continue
+        if source.is_symlink() or not source.is_file():   # a link is never followed; a gitlink
+            skipped.append(rel.as_posix())                 # (submodule) is a folder
+            continue
+        (scratch / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, scratch / rel)
+    if skipped:
+        print(f"iaso: evaluate case: not copied (symlinks, submodules): {', '.join(skipped)}")
+
+
 def scratch_repo(parent: Path, host: Path | None = None, *, agent: str = "claude-code",
-                 judge_model: str = "") -> Path:
+                 judge_model: str = "", built: bool = False) -> Path:
     """A git repository with a first commit (so hooks work), adopted by iaso with the hooks of
     ``agent`` installed (Claude Code's by the owner's choice, DEC-306; SR-466: Codex's from a
     Codex session; SR-477: Hermes's) and a judge named from ``host``."""
@@ -107,6 +132,8 @@ def scratch_repo(parent: Path, host: Path | None = None, *, agent: str = "claude
     _git(root, "config", "user.email", "eval@example.com")
     _git(root, "config", "user.name", "Eval")
     _git(root, "commit", "-q", "--allow-empty", "-m", "initial")
+    if built and host:   # a case about the built tree starts from it (report-3f272f4d)
+        seed_built_tree(root, host)
     init_repo(root)
     _name_the_judge(root, host)
     _test_with_the_hosts_python(root, host)
@@ -465,7 +492,7 @@ def _new_run_dir(parent: Path, name: str) -> Path:
 def run_task(root: Path, task: Any, *, model: str, owner: Any, runs_dir: Path | None = None,
              claude=claude_turn, now=time.monotonic, binary: str | None = None,
              limits: dict[str, int | None] | None = None, host: str = "claude-code",
-             models: Any = None) -> RunResult:
+             models: Any = None, built: bool = False) -> RunResult:
     from iaso.config import load_config, model_of
     from iaso.hosts.claude_code import claude_binary, claude_missing
 
@@ -485,7 +512,7 @@ def run_task(root: Path, task: Any, *, model: str, owner: Any, runs_dir: Path | 
     try:   # the run folder keeps what is needed; the scratch repository never outlives the run
         return _run_task(root, task, home, model=model, owner=owner, runs_dir=runs_dir,
                          claude=claude, now=now, binary=binary, limits=limits, host=agent,
-                         models=models)
+                         models=models, built=built)
     finally:
         from iaso.understand.recover import forget_sessions_under
 
@@ -509,14 +536,14 @@ def _log_turn(roots: tuple[Path, Path], job: str, provider: str, model: str,
 def _run_task(root: Path, task: Any, home: Path, *, model: str, owner: Any,
               runs_dir: Path | None, claude, now, binary: str,
               limits: dict[str, int | None] | None, host: str = "claude-code",
-              models: Any = None) -> RunResult:
+              models: Any = None, built: bool = False) -> RunResult:
     limits = {**NO_LIMITS, **(limits or {})}
     run_cap_s = limits["minutes"] * 60 if limits["minutes"] else None
     root = Path(root)
     run_dir = _new_run_dir(runs_dir or state_dir(root) / "eval" / "runs",
                            f"{time.strftime('%Y%m%dT%H%M%S')}-{task.name}-"
                            + re.sub(r"[^\w.-]", "-", model))
-    scratch = scratch_repo(home, host=root, agent=host, judge_model=model)
+    scratch = scratch_repo(home, host=root, agent=host, judge_model=model, built=built)
     transcript: list[Turn] = []
     state: dict[str, Any] = {"session": None, "start": now(), "out_of_time": False}
 

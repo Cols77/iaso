@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +54,8 @@ def _case(command: str, argv: list[str]) -> int:
     parser.add_argument("--host", choices=("claude-code", "hermes"), default="claude-code")
     parser.add_argument("--runs-dir", default=None)
     parser.add_argument("--root", default=None)
+    parser.add_argument("--built-tree", action="store_true",
+                        help="start the scratch repository from the files --root tracks")
     args = parser.parse_args(argv)
     try:
         task = tasks.load_case(args.folder)
@@ -115,10 +118,13 @@ def _run_case(args: Any, task: Any, stand_in: Any, extra: dict[str, Any]) -> int
 
     try:
         runmod.run_task(resolve_root(args.root), task, model=args.model,
-                        owner=stand_in, **extra,
+                        owner=stand_in, built=args.built_tree, **extra,
                         runs_dir=Path(args.runs_dir) if args.runs_dir else None,
                         limits={"exchanges": args.max_exchanges, "turns": args.max_turns,
                                 "minutes": args.max_minutes})
+    except (OSError, subprocess.CalledProcessError) as exc:   # --built-tree: no git, no repo
+        print(f"iaso: evaluate case: {exc}")
+        return 2
     except RuntimeError as exc:   # no claude or codex command, no free run folder: one line
         print(f"iaso: evaluate case: {exc}")
         return 1
