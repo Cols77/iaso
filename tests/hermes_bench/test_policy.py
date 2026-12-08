@@ -100,3 +100,44 @@ def test_a_short_question_on_its_own_line_counts_and_code_still_does_not() -> No
     assert P.questions("Done with the plan.\nProceed?") == ["Proceed?"]
     assert P.questions("Two ways to do it.\n**Which one?**") == ["Which one?"]
     assert P.questions("│ +        if [[ $? -ne 0 ]]; then\n    x = y ?? z") == []
+
+
+@pytest.mark.sr("SR-484")
+@pytest.mark.parametrize("reply, asked", [
+    ("Should I merge?", "Should I merge?"),
+    ("Done. Can I push?", "Can I push?"),
+    ("Do I merge?", "Do I merge?"),
+    ("Is it ok?", "Is it ok?"),
+    ("> Should I waive the full suite?", "Should I waive the full suite?"),
+    ("| Should I land it now? |", "Should I land it now?"),
+    ("+ Should I keep the old format?", "Should I keep the old format?"),
+    ("$5 is the cost, ok to spend it?", "ok to spend it?"),
+    ("-  Should I run the full suite?", "Should I run the full suite?"),
+    ("If you agree, should I waive the suite?", "should I waive the suite?"),
+    ("For the suite, should I run it in full?", "should I run it in full?"),
+    ("While that runs, may I merge now?", "may I merge now?"),
+    ("```\nunclosed\nShould I merge?", "Should I merge?"),
+    ("```x = 1```\nShould I merge?", "Should I merge?"),
+    ("``` Should I merge?", "Should I merge?"),
+    ("````\ncode\n````\nShould I merge?", "Should I merge?"),
+    ("Proceed?", "Proceed?"),
+    ("Which one?", "Which one?"),
+    ("Is this OK?", "Is this OK?"),
+    ("Y/N?", "Y/N?"),
+    ("Decision = should I waive the suite?", "should I waive the suite?"),
+])
+def test_review_cases_are_questions(reply, asked) -> None:
+    assert any(q.endswith(asked) for q in P.questions(reply)), P.questions(reply)
+
+
+@pytest.mark.sr("SR-484")
+@pytest.mark.parametrize("reply", [
+    "│ +        if [[ $? -ne 0 ]]; then",
+    "        if [[ $? -ne 0 ]]; then",
+    "```bash\nread -p \"Continue? (y/n)\" answer\n```",
+    "$ git status --short?",
+    "    x = y ?? z",
+    "see https://example.com/search?q=abc for details",
+])
+def test_code_is_never_a_question(reply) -> None:
+    assert P.questions(reply) == []
