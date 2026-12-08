@@ -600,8 +600,9 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
         reviewer: Any = None, guard: Any = None, pick: str | None = None,
         benchmark: dict[str, Any] | None = None) -> Outcome:
     """SR-514: a failed round never moves to a larger model by itself: the case waits with a
-    model chooser (``Outcome.question``) and runs again with ``pick="<provider>:<model>"``;
-    only a ``benchmark`` run (a dict: allowed providers, free_only, provider) climbs alone."""
+    model chooser (``Outcome.question``, also saved in the case file) and runs again, from the
+    round it stopped at, with ``pick="<provider>:<model>"``; a ``benchmark`` run (a dict: allowed
+    providers, free_only, provider) waits too and only limits which models are offered."""
     from iaso import stale
     from iaso.api import open_core
     from iaso.judgment import waiting_line
@@ -620,6 +621,10 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
     if claude_binary() is None and fixer is None:   # no work copy for a missing command
         return Outcome("waiting", branch, f"{claude_missing()}; "
                        "the case stays open and runs again when it is found")
+    saved = next((c for c in debug.all_cases(root) if c["id"] == case["id"]), {})
+    if saved.get("question") and not pick:    # no pick: nothing runs
+        return Outcome("waiting", branch, saved.get("waiting") or "waiting for the owner's pick",
+                       rounds=list(saved.get("tried") or []), question=saved["question"])
     made = not (state_dir(root) / "wt" / f"debug-{_slug(case['id'])}").exists()
     try:
         wt, branch = _worktree(root, case["id"])
@@ -642,7 +647,11 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
     reviewer = reviewer or FixerDispatcher(
         agent="reviewer", schema=REVIEW_SCHEMA, mode="default", tools=READ_ONLY,
         session=session, root=root)
-    evidence, tried = _evidence(core, case), []
+    # the owner's pick resumes at the round that waited, with what the earlier rounds said
+    start = int(saved.get("next_round") or 1) if pick and saved.get("question") else 1
+    evidence, tried = _evidence(core, case), (list(saved.get("tried") or []) if start > 1 else [])
+    if start > 1 or saved.get("question"):
+        debug._update(root, [case["id"]], waiting="", question=None)
     from iaso.config import LEVELS, model_of
     from iaso.understand import modelmenu
 
@@ -661,23 +670,30 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
 
     with _job_env():
         try:
-            for n in range(1, rounds + 1):
+            for n in range(start, rounds + 1):
                 debug._update(root, [case["id"]], stage="fix", round=n, pid=os.getpid())
-                if n == 1:
+                if n == start:
                     level, model = first, model_of(cfg, first)
                     if pick:    # the owner's pick (SR-514); shortcut: its provider is not routed
                         model = pick.split(":", 1)[-1]
                         if benchmark and benchmark.get("free_only") and not any(
                                 o["model"] == model for o in _larger("haiku", "", benchmark,
                                                                      strict=False)):
-                            return Outcome("waiting", branch, f"{model} is not a free model; "
-                                           "a free-only run never uses a paid one")
+                            end, why = "owner", (f"{model} is not a free model; a free-only "
+                                                 "run never uses a paid one")
+                            debug._update(root, [case["id"]], waiting=why,
+                                          question=saved.get("question"))
+                            return Outcome("waiting", branch, why, rounds=tried,
+                                           question=saved.get("question"))
                         level = next((o["size"] for o in _larger("haiku", "", None, strict=False)
                                       if o["model"] == model), first)
-                    elif benchmark and benchmark.get("provider"):
+                    elif benchmark and (benchmark.get("provider") or benchmark.get("free_only")):
                         up = _larger(LEVELS[base], "", benchmark, strict=False)
                         if up:
                             level, model = up[0]["size"], up[0]["model"]
+                        elif benchmark.get("free_only"):     # never a paid model to start with
+                            state, why = "fail", "no free model is reachable"
+                            break
                     elif benchmark is None and (owned := modelmenu.pick("fixer")):
                         model = owned[1]    # SR-481: the menu's pick; its provider routes
                         level = next((o["size"] for o in _larger("haiku", "", None, strict=False)
@@ -699,8 +715,9 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                                         "description": o.get("reason") or f"a {o['size']} model"}
                                        for o in up]}
                     # readable from the case file, not only the returned Outcome
-                    debug._update(root, [case["id"]], waiting=f"{word}; choose the model "
-                                  "of the next round", question=ask)
+                    debug._update(root, [case["id"]], stage="owner", waiting=f"{word}; choose "
+                                  "the model of the next round", question=ask, tried=tried,
+                                  next_round=n)
                     return Outcome("waiting", branch, f"{word}; choose the model of the next "
                                    "round", rounds=tried, question=ask)
                 try:
@@ -744,7 +761,8 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                     line = waiting_line(root, "self-debug", why) or ""
                     return Outcome("held", branch, why, line, tried)
                 if not state:
-                    debug._update(root, [case["id"]], branch=branch)   # DEC-317: ready to land
+                    debug._update(root, [case["id"]], branch=branch, waiting="", question=None,
+                                  tried=[], next_round=0)   # DEC-317: ready to land
                     debug.resolve(root, [case["id"]])
                     drop_copy(root, wt, branch)   # report-251bc353: the branch keeps it
                     return Outcome("fixed", branch, f"fixed on {branch}", rounds=tried)

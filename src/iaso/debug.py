@@ -10,13 +10,17 @@ Nothing here confirms anything or changes a record's meaning.
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
 import tempfile
+import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +47,7 @@ BACK_ELSEWHERE = ("iaso: the iaso defect you hit came back in another session ({
                   "{detail}): the case is reopened there with its history ({n} earlier); "
                   "iaso debug lists it")
 LANDED = "landed, not proven"
+LOCK_STALE_S = 10   # a case file is written in milliseconds
 REGISTER = ("known-issues.json",)  # under the records folder
 RECENT_DAYS = 14
 RETRY = {"hook-error": "what ran the {target} hook", "landing-step": "the landing's {target} step",
@@ -122,10 +127,42 @@ def open_case(root: Path | str, *, id: str, kind: str, target: str, detail: str,
         return None
 
 
+def _save(path: Path, row: dict[str, Any]) -> None:
+    """Write a case file whole or not at all: a reader never sees half of it."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(row, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+@contextlib.contextmanager
+def _locked(path: Path) -> Iterator[None]:
+    """One writer at a time per case file (a sidecar made exclusively; one older than
+    LOCK_STALE_S is a dead holder's and is broken)."""
+    lock = path.with_name(path.name + ".lock")
+    deadline = time.monotonic() + LOCK_STALE_S
+    while True:
+        try:
+            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            break
+        except FileExistsError:
+            try:
+                if time.time() - lock.stat().st_mtime > LOCK_STALE_S or time.monotonic() > deadline:
+                    lock.unlink(missing_ok=True)
+                    continue
+            except OSError:
+                continue
+            time.sleep(0.005)
+    try:
+        yield
+    finally:
+        lock.unlink(missing_ok=True)
+
+
 def _write_case(root: Path | str, row: dict[str, Any], queue: bool = False) -> str:
     path = _case_path(root, row["id"])
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(row, ensure_ascii=False, indent=1), encoding="utf-8")
+    with _locked(path):
+        _save(path, row)
     _touch(root)
     if queue:
         _queue_fix(root, row["id"])
@@ -245,14 +282,16 @@ def _update(root: Path | str, ids: list[str], **fields: Any) -> int:
     changed = 0
     for case_id in ids:
         path = _case_path(root, case_id)
-        try:
-            row = json.loads(path.read_text("utf-8"))
-        except (OSError, ValueError):
+        if not path.exists():
             continue
-        if any(row.get(k) != v for k, v in fields.items()):
-            path.write_text(json.dumps({**row, **fields}, ensure_ascii=False, indent=1),
-                            encoding="utf-8")
-            changed += 1
+        with _locked(path):     # the read and the write are one step
+            try:
+                row = json.loads(path.read_text("utf-8"))
+            except (OSError, ValueError):
+                continue
+            if any(row.get(k) != v for k, v in fields.items()):
+                _save(path, {**row, **fields})
+                changed += 1
     if changed:
         _touch(root)
     return changed
@@ -325,7 +364,7 @@ def loop_rows(root: Path | str) -> list[dict[str, Any]]:
 
 def resolve(root: Path | str, ids: list[str]) -> int:
     """Mark cases resolved; returns how many changed."""
-    return _update(root, ids, state="resolved")
+    return _update(root, ids, state="resolved", waiting="", question=None)
 
 
 def report(root: Path | str, id: str, text: str) -> None:

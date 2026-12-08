@@ -114,3 +114,87 @@ def test_ex6_two_sizes_naming_one_model_record_no_move_up_and_offer_the_larger_o
     assert fixer.models == ["sonnet"]
     assert [m for m in row(iaso_repo)["models"] if m["stage"].startswith("round 2")] == []
     assert any("fable" in o["label"] for o in out.question["options"])
+
+
+def test_a_chooser_wait_runs_nothing_again_until_the_owner_picks_and_resumes_at_its_round(
+        iaso_repo: Path, claude_only) -> None:  # noqa: F811
+    first = Fixer(fixes_nothing)
+    out, _, _ = _fix(iaso_repo, first, SAME)
+    saved = row(iaso_repo)
+    assert saved["next_round"] == 2 and saved["tried"] == out.rounds and saved["question"]
+    idle = Fixer(fixes_add)
+    again, _, _ = _fix(iaso_repo, idle, SAME)       # no pick: nothing runs, nothing is spent
+    assert again.state == "waiting" and again.question == out.question and idle.models == []
+    after = Fixer(fixes_add)
+    done, _, _ = _fix(iaso_repo, after, SAME, pick="claude-code:opus")
+    assert done.state == "fixed" and after.models == ["opus"]
+    assert done.rounds == out.rounds                # the earlier round's text is kept
+    assert [m["stage"] for m in row(iaso_repo)["models"]][-3:][0] == "round 2 diagnosis"
+    assert row(iaso_repo)["question"] is None and row(iaso_repo)["waiting"] == ""
+
+
+def test_a_chooser_wait_is_a_finished_job_never_retried(
+        iaso_repo: Path, claude_only, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    from iaso import selfdebug
+    from iaso.api import open_core
+    from iaso.understand import selfdebug as kind
+    from iaso.understand.repin import Meaning as M  # noqa: F401
+
+    fixer = Fixer(fixes_nothing)
+    from debug.staged import ok_stages
+
+    from tests.debug.test_selffix import Judge, Runner
+    real = selfdebug.fix
+    monkeypatch.setattr(selfdebug, "fix", lambda core, case, **kw: real(
+        core, case, fixer=fixer, runner=Runner(fixer), judge=Judge(SAME), **ok_stages(), **kw))
+    core = open_core(iaso_repo)
+    job = kind.build(core, "s", case=CASE)
+    done = kind.cascade(core, job)          # a Waiting here would be retried after the host wait
+    assert done.answer["state"] == "waiting"
+
+
+def test_a_paid_pick_in_a_free_only_run_is_refused_and_recorded_in_the_case_file(
+        iaso_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    from iaso.understand.dispatch import catalogue
+
+    machine(tmp_path, monkeypatch, "hermes", key=True)
+    monkeypatch.setitem(catalogue.CATALOGUE, "hermes", {
+        "command": "hermes", "key_env": "OPENROUTER_API_KEY", "jobs": ("agent", "verdict"),
+        "models": [{"model": "a:free", "size": "sonnet", "free": True},
+                   {"model": "b:free", "size": "opus", "free": True},
+                   {"model": "paid-c", "size": "fable", "free": False}]})
+    bench = {"provider": "hermes", "free_only": True}
+    _fix(iaso_repo, Fixer(fixes_nothing), SAME, benchmark=bench)
+    asked = row(iaso_repo)["question"]
+    paid, _, _ = _fix(iaso_repo, Fixer(fixes_add), SAME, benchmark=bench, pick="hermes:paid-c")
+    saved = row(iaso_repo)
+    assert "not a free model" in saved["waiting"] and saved["stage"] == "owner"
+    assert saved["question"] == asked and paid.question == asked
+
+
+def test_a_free_only_run_starts_on_a_free_model_or_says_none_is_reachable(
+        iaso_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    from iaso.understand.dispatch import catalogue
+
+    machine(tmp_path, monkeypatch, "hermes", key=True)
+    monkeypatch.setitem(catalogue.CATALOGUE, "hermes", {
+        "command": "hermes", "key_env": "OPENROUTER_API_KEY", "jobs": ("agent", "verdict"),
+        "models": [{"model": "paid-c", "size": "sonnet", "free": False}]})
+    fixer = Fixer(fixes_add)
+    out, _, _ = _fix(iaso_repo, fixer, SAME, benchmark={"free_only": True})
+    assert out.state == "reported" and "no free model is reachable" in out.detail
+    assert fixer.models == []                       # nothing ran on a paid model
+
+
+def test_a_case_file_write_is_whole_and_concurrent_updates_all_land(iaso_repo: Path) -> None:  # noqa: F811
+    import threading
+
+    def put(n: int) -> None:
+        debug._update(iaso_repo, [CASE], **{f"k{n}": n})
+
+    threads = [threading.Thread(target=put, args=(n,)) for n in range(8)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert all(row(iaso_repo)[f"k{n}"] == n for n in range(8))
+    folder = debug._case_path(iaso_repo, CASE).parent
+    assert not [p for p in folder.iterdir() if p.suffix in (".tmp", ".lock")]

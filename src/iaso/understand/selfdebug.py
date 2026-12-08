@@ -43,6 +43,11 @@ def cascade(core: Any, job: Job, guard: Any = None, **context: Any) -> Cascaded:
     # report-5777d805: "waiting" (a usage limit, no claude) is no finished job either. Saved as
     # an ok result it never ran again; as a wait it is an uncounted failure that
     # ``queue.retry_failed`` runs again after the host wait (``queue.due``)
+    if out.state == "waiting" and out.question:
+        # SR-514: the model chooser waits for the owner's pick, not for the host: a rerun with
+        # no pick would spend the same model again, so it is a finished job, never retried
+        return Cascaded({"state": "waiting", "branch": out.branch, "detail": out.detail[:500]},
+                        "selfdebug")
     if out.state in ("held", "waiting"):
         raise Waiting(out.detail, out.line)
     return Cascaded({"state": out.state, "branch": out.branch, "detail": out.detail[:500]},

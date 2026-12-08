@@ -93,15 +93,13 @@ if (!gate || gate.exitCode !== 0) {
 
 // Build: one pipeline per item
 phase('Build')
-const BENCHMARK = !!input.benchmark
-// SR-483: a failed stage never reruns on a larger model by itself; the main session opens the model chooser
+// SR-514: a failed stage never reruns on a larger model by itself, in a benchmark run too; the main session opens the model chooser
+const FREE = !!input.free_only
 const chooser = (finding) => ({
-  question: 'The round on the smaller model failed (' + finding + '). Which larger model should the next round use? The model chooser lists the next size up among the usable providers.',
+  question: 'The round on the smaller model failed (' + finding + '). Which larger model should the next round use? The model chooser lists the next size up among the usable providers' + (FREE ? ', free models only' : '') + '.',
   options: ['the next size up, recommended (the chooser names it)', 'stop and leave it open'],
 })
 const FIRST = { model: LEVEL.sonnet }
-// retry path: the first build of the item failed its tests or review, so it runs again one level up
-const RETRY = { model: LEVEL.opus }
 
 const buildPrompt = (it, earlier) => [
   STATE, '', WORKTREE, '', QUESTION, '',
@@ -128,8 +126,7 @@ const round = async (it, earlier, tier) => {
 const outcomes = await pipeline(plan, async (it) => {
   const first = await round(it, '', FIRST)
   if (first.ok || first.question) return first
-  if (!BENCHMARK) return { question: chooser(first.finding) }
-  return await round(it, first.finding, RETRY)
+  return { question: chooser(first.finding) }
 })
 const built = [], failed = [], questions = []
 outcomes.forEach((o, i) => {

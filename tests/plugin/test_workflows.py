@@ -65,15 +65,17 @@ def test_ex3_land_merges_main_under_the_lock_and_forces_nothing() -> None:
 
 
 @pytest.mark.parametrize("name", NAMES)
-def test_ex4_sonnet_level_everywhere_and_one_level_up_on_a_retry(name: str) -> None:
+def test_ex4_sonnet_level_everywhere_and_never_a_level_up_by_itself(name: str) -> None:
     text = script(name)
     assert ("{ haiku: 'haiku', sonnet: 'sonnet', opus: 'opus', fable: 'fable' }, input.models"
             in text)
     assert text.count("model:") == len(models(text))  # a stage names a level, never a model
     found = models(text)
-    assert found and all(m in ("sonnet", "opus") for m, _ in found)
-    opus = [ctx for m, ctx in found if m == "opus"]
-    assert len(opus) == 1 and re.search(r"fail|not resolved|retry|again", opus[0], re.I)
+    if name == "land":      # its full run retries once on opus: no model chooser to ask
+        opus = [ctx for m, ctx in found if m == "opus"]
+        assert len(opus) == 1 and re.search(r"fail|not resolved|retry|again", opus[0], re.I)
+    else:                   # SR-514: no run climbs alone
+        assert found and all(m == "sonnet" for m, _ in found)
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -137,19 +139,18 @@ def test_ex3_run_a_failed_full_run_stops_the_landing() -> None:
         ("Merge main in", "sonnet"), ("Full run", "sonnet"), ("Full run", "opus")]
 
 
-def test_ex4_run_a_level_up_only_after_a_failed_round() -> None:
+def test_ex4_no_run_goes_a_level_up_by_itself() -> None:
     case = {"id": "c1", "kind": "stale-link", "target": "SR-1", "detail": "d"}
     answers = {"fix c1": [{"resolved": True, "finding": "repinned"}],
                "verify c1": [{"resolved": False, "finding": "still stale"},
                              {"resolved": True, "finding": "fresh"}]}
-    # SR-483: automatic only in a benchmark run; otherwise a question goes to the main session
+    # SR-514: a benchmark run asks the main session like any other
     ran = run("debug-cases", {"cases": [case], "worktree": "/w", "benchmark": True}, answers)
-    assert ran["result"] == {"resolved": ["c1"], "open": [], "questions": []}
-    assert [c["model"] for c in ran["calls"]] == ["sonnet", "sonnet", "opus", "sonnet"]
+    assert ran["result"]["resolved"] == [] and len(ran["result"]["questions"]) == 1
+    assert [c["model"] for c in ran["calls"]] == ["sonnet", "sonnet"]
     given = run("debug-cases", {"cases": [case], "worktree": "/w",
-                                "benchmark": True,
                                 "models": {"sonnet": "m1", "opus": "m2"}}, answers)
-    assert [c["model"] for c in given["calls"]] == ["m1", "m1", "m2", "m1"]
+    assert [c["model"] for c in given["calls"]] == ["m1", "m1"]
 
 
 def test_a_question_comes_back_and_no_agent_asks_the_owner() -> None:

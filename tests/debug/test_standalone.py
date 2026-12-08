@@ -56,7 +56,7 @@ def test_ex2_the_smallest_model_gathers_evidence_the_middle_one_fixes_the_larges
     row = next(c for c in debug.all_cases(iaso_repo) if c["id"] == CASE)
     # SR-388: each round is three stages, all at the round's level
     assert row["models"] == [{"stage": "evidence", "model": "haiku"}] + [
-        {"stage": f"round 1 {s}", "level": "opus", "model": "opus"}
+        {"stage": f"round 2 {s}", "level": "opus", "model": "opus"}
         for s in ("diagnosis", "fix", "review")]
 
 
@@ -74,7 +74,7 @@ def test_ex3_the_sonnet_like_level_set_to_another_model_runs_the_first_round(
     assert out.state == "fixed", out.detail
     assert fixer.models == ["other-model"] and after.models == ["opus"]
     row = next(c for c in debug.all_cases(iaso_repo) if c["id"] == CASE)
-    assert row["models"][1:4] == [{"stage": f"round 1 {s}", "level": "opus", "model": "opus"}
+    assert row["models"][1:4] == [{"stage": f"round 2 {s}", "level": "opus", "model": "opus"}
                                   for s in ("diagnosis", "fix", "review")]
 
 
