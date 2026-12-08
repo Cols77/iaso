@@ -343,3 +343,37 @@ def test_a_fix_hosted_elsewhere_keeps_the_wait_and_shows_it_in_the_host_case_fil
     assert src["question"] == ask and src["tried"] == ["round 1: x"] and src["next_round"] == 2
     mine = next(c for c in debug.all_cases(host) if c["id"] == CASE)
     assert mine["question"] == ask and mine["tried"] == ["round 1: x"]   # announced from here
+
+
+def test_a_resume_that_ends_as_a_report_leaves_nothing_to_resume_at(
+        iaso_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    bench = _hermes(tmp_path, monkeypatch)
+    _fix(iaso_repo, Fixer(fixes_nothing), SAME, benchmark=bench)
+    out, _, _ = _fix(iaso_repo, Fixer(fixes_nothing), SAME, rounds=2, pick="hermes:a:free")
+    assert out.state == "reported"
+    ended = row(iaso_repo)
+    assert ended["resume_pick"] == "" and ended["next_round"] == 0 and ended["tried"] == []
+    assert ended["benchmark"] is None
+    plain = Fixer(fixes_add)
+    done, _, _ = _fix(iaso_repo, plain, SAME)       # a plain fix starts at round 1, no old pick
+    assert done.state == "fixed" and plain.models == ["sonnet"]
+
+
+def test_a_second_answer_does_not_resume_twice_and_a_settled_case_ends_cleanly(
+        iaso_repo: Path, claude_only, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    from iaso import selfdebug
+    from iaso.api import open_core
+    from iaso.understand import selfdebug as kind
+
+    _fix(iaso_repo, Fixer(fixes_nothing), SAME)
+    core = open_core(iaso_repo)
+    ran = []
+    monkeypatch.setattr(selfdebug, "fix", lambda c, case, **kw: ran.append(kw) or selfdebug.Outcome(
+        "fixed", "b", "ok"))
+    first = kind.build(core, "s", case=CASE, pick="claude-code:opus", answer="d1")
+    second = kind.build(core, "s", case=CASE, pick="claude-code:fable", answer="d2")
+    assert kind.cascade(core, first).answer["state"] == "fixed"
+    debug._update(iaso_repo, [CASE], question=None, resume_pick="")     # the first resume took it
+    assert kind.cascade(core, second).answer["state"] == "closed" and len(ran) == 1
+    debug.resolve(iaso_repo, [CASE])
+    assert kind.cascade(core, first).answer["state"] == "closed"        # no StopIteration

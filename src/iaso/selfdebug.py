@@ -645,7 +645,8 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                        "the case stays open and runs again when it is found")
     saved = next((c for c in debug.all_cases(root) if c["id"] == case["id"]), {})
     pick = pick or saved.get("resume_pick") or None     # a resume that was cut off goes on
-    if benchmark is None and saved.get("benchmark"):    # a free-only run stays free-only
+    waiting = bool(saved.get("question") or saved.get("resume_pick"))   # a wait is open
+    if benchmark is None and waiting and saved.get("benchmark"):    # a free-only run stays so
         benchmark = saved["benchmark"]
     if saved.get("question") and not pick:    # no pick: nothing runs
         return Outcome("waiting", branch, saved.get("waiting") or "waiting for the owner's pick",
@@ -673,7 +674,7 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
         agent="reviewer", schema=REVIEW_SCHEMA, mode="default", tools=READ_ONLY,
         session=session, root=root)
     # the owner's pick resumes at the round that waited, with what the earlier rounds said
-    start = int(saved.get("next_round") or 1) if pick else 1
+    start = int(saved.get("next_round") or 1) if pick and waiting else 1
     evidence, tried = _evidence(core, case), (list(saved.get("tried") or []) if start > 1 else [])
     if start > 1:   # kept until the resumed round has started: a kill now loses no round
         debug._update(root, [case["id"]], resume_pick=pick)
@@ -789,8 +790,9 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                     line = waiting_line(root, "self-debug", why) or ""
                     return Outcome("held", branch, why, line, tried)
                 if not state:
+                    # DEC-317: ready to land
                     debug._update(root, [case["id"]], branch=branch, waiting="", question=None,
-                                  tried=[], next_round=0, resume_pick="")   # DEC-317: ready to land
+                                  tried=[], next_round=0, resume_pick="", benchmark=None)
                     debug.resolve(root, [case["id"]])
                     drop_copy(root, wt, branch)   # report-251bc353: the branch keeps it
                     return Outcome("fixed", branch, f"fixed on {branch}", rounds=tried)
@@ -804,6 +806,8 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
     said = [*tried, f"not counted as a round: {why}"] if state == "late" else tried
     text = "; ".join(said) + f". Missing: {why}. Nothing was committed (branch {branch})."
     debug.report(root, case["id"], text)
+    # the resume (if any) is over: a later plain fix() starts fresh, not at the old round
+    debug._update(root, [case["id"]], resume_pick="", next_round=0, tried=[], benchmark=None)
     return Outcome("reported", branch, text, rounds=tried)
 
 
@@ -826,7 +830,8 @@ def handle(core: Any, case: dict[str, Any], **kw: Any) -> Outcome:
                     if k in WAIT_KEYS}
         except (OSError, ValueError):
             kept = {}
-    debug._save(path, {**case, **kept, "state": "open"})
+    with debug._locked(path):
+        debug._save(path, {**case, **kept, "state": "open"})
     out = fix(src, case, **kw)
     # the owner's session reads this checkout's case file: the wait is shown here too
     now = next((c for c in debug.all_cases(src.root) if c["id"] == case["id"]), {})

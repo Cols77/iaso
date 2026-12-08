@@ -58,7 +58,12 @@ def describe(job: Job) -> str:
 
 
 def cascade(core: Any, job: Job, guard: Any = None, **context: Any) -> Cascaded:
-    case = next(c for c in debug.open_cases(core.root) if c["id"] == job.inputs["case"])
+    case = next((c for c in debug.open_cases(core.root) if c["id"] == job.inputs["case"]), None)
+    if case is None or (job.inputs.get("pick") and not (
+            case.get("question") or case.get("resume_pick"))):
+        # settled meanwhile, or an earlier answer already resumed it: nothing to run
+        return Cascaded({"state": "closed", "branch": "", "detail": "nothing waits for this pick"},
+                        "selfdebug")
     if job.inputs.get("answer"):    # this answer is taken: it never answers a later wait
         debug._update(core.root, [case["id"]], consumed=[
             *(case.get("consumed") or ()), job.inputs["answer"]])

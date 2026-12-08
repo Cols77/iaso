@@ -48,7 +48,7 @@ BACK_ELSEWHERE = ("iaso: the iaso defect you hit came back in another session ({
                   "{detail}): the case is reopened there with its history ({n} earlier); "
                   "iaso debug lists it")
 LANDED = "landed, not proven"
-LOCK_STALE_S = 10   # a case file is written in milliseconds
+LOCK_STALE_S = 30   # a case file is written in milliseconds
 REGISTER = ("known-issues.json",)  # under the records folder
 RECENT_DAYS = 14
 RETRY = {"hook-error": "what ran the {target} hook", "landing-step": "the landing's {target} step",
@@ -132,15 +132,23 @@ def _save(path: Path, row: dict[str, Any]) -> None:
     """Write a case file whole or not at all: a reader never sees half of it."""
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(row, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, path)
+    for attempt in range(20):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:     # Windows: a reader has the file open for a moment
+            if attempt == 19:
+                raise
+            time.sleep(0.01)
 
 
 @contextlib.contextmanager
 def _locked(path: Path) -> Iterator[None]:
-    """One writer at a time per case file: a sidecar made exclusively and holding its owner's
-    token. Only a lock whose mtime is older than LOCK_STALE_S (a dead holder's) is broken, by
-    renaming away the very file seen (if it turns out to be a newer one it is put back), and a
-    holder removes only a lock that still holds its own token."""
+    """One writer at a time per case file: a sidecar made exclusively, holding its owner's
+    token, removed only by its owner; one with an mtime older than LOCK_STALE_S is a dead
+    holder's and is broken.
+    shortcut: a write stalled for more than LOCK_STALE_S can lose an update; a real file-lock
+    API is the upgrade if that is ever seen."""
     lock = path.with_name(path.name + ".lock")
     token = f"{os.getpid()}-{uuid.uuid4().hex}"
     while True:
@@ -150,18 +158,10 @@ def _locked(path: Path) -> Iterator[None]:
             os.close(fd)
             break
         except FileExistsError:
-            try:
-                seen = lock.stat()
-                if time.time() - seen.st_mtime > LOCK_STALE_S:
-                    gone = lock.with_name(f"{lock.name}.{token}.stale")
-                    os.rename(lock, gone)
-                    if gone.stat().st_ino != seen.st_ino:    # not the lock seen: put it back
-                        with contextlib.suppress(OSError):
-                            os.link(gone, lock)
-                    gone.unlink(missing_ok=True)
+            with contextlib.suppress(OSError):
+                if time.time() - lock.stat().st_mtime > LOCK_STALE_S:
+                    lock.unlink()
                     continue
-            except OSError:
-                continue
             time.sleep(0.005)
     try:
         yield
@@ -377,7 +377,8 @@ def loop_rows(root: Path | str) -> list[dict[str, Any]]:
 
 def resolve(root: Path | str, ids: list[str]) -> int:
     """Mark cases resolved; returns how many changed."""
-    return _update(root, ids, state="resolved", waiting="", question=None, resume_pick="")
+    return _update(root, ids, state="resolved", waiting="", question=None, resume_pick="",
+                   benchmark=None)
 
 
 def report(root: Path | str, id: str, text: str) -> None:
