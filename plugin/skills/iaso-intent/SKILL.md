@@ -140,7 +140,7 @@ Studies: write none before the owner accepts its idea. When iaso tells you an id
 accepted or a rewrite asked (the prompt's line, or `accepted` in the candidates), first run
 `iaso study gather <slug> --json`: the records on its topic, their examples and test states.
 For a study attached to a reviewed design, the gathered set also includes the plan and
-its pinned historical sources. Write from that set only, at that depth, in plain words: the depth caps the mix: no
+its pinned historical sources. Write from that set only, at that depth, in plain words: no
 diagram at `md`, diagrams where they help at `diagrams`, and at `video` diagrams and clips by
 the iaso-study-video skill; a topic no record covers: say so. Then `iaso study add <slug>
 --records <the IDs you drew on> --file <body.md>`; the band announces it and the owner

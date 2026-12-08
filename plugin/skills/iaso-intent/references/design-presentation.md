@@ -39,8 +39,9 @@ revision. Keep a brief even when no study is offered.
 
 ## Optional study and delivery
 
-Offer a walkthrough via `iaso study propose --for-preview <slug> --title … --why … --depth video`
-in the owning loop. Existing pending owner questions keep their place. Render only after the
+In the owning loop, offer a walkthrough with
+`iaso study propose --for-preview <slug> --title … --why … --depth video`.
+Existing pending owner questions keep their place. Render only after the
 owner chooses video, using the study-video skill. For this linked study, `study gather` adds
 the exact reviewed design, archived plan and validated historical Git sources to the records.
 Use that set. This extension applies only to studies attached to a reviewed design.
