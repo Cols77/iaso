@@ -207,28 +207,38 @@ def _delivery(core: Any, found: dict[str, Any], pinned: list[Any]) -> list[str]:
         state = f"Landed at `{(landing or base)[:12]}`."
     else:
         state = f"Implementation recorded on the branch at `{ref[:12]}`."
-    return [state, "", delivered["body"], "", *_proof_status(root, base if landed else "", pinned)]
+    return [state, "", delivered["body"], "", *_proof_status(core, base if landed else "", pinned)]
 
 
-def _proof_status(root: Path, ref: str, pinned: list[Any]) -> list[str]:
+def _proof_status(core: Any, ref: str, pinned: list[Any]) -> list[str]:
     from iaso.capture import proof
 
+    root = Path(core.root)
     lines = []
     for record in pinned:
         if record.kind != "requirement":
             continue
         evidence = proof.evidence_of(record) or {}
-        if evidence.get("passed") is True:
-            if (not ref or git_clean(root, record.path, ref)) and _evidence_exists(
-                    root, ref, evidence):
+        current_record = not ref or git_clean(root, record.path, ref)
+        if evidence.get("guided"):
+            if not current_record or proof.guided_question(record, root) is None:
+                state = "The guided check changed or is unavailable."
+            elif proof.seen_by_owner(core, record):
+                state = f"The owner confirmed the guided check (`{evidence['where']}`)."
+            else:
+                state = f"Guided check waiting for the owner (`{evidence['where']}`)."
+        elif evidence.get("passed") is True:
+            if current_record and _evidence_exists(root, ref, evidence):
                 summary = evidence.get("summary") or "Proof recorded"
                 state = f"{summary} (`{evidence['where']}`)"
             else:
                 state = "Proof evidence changed or is unavailable for this checkout."
+        elif evidence:
+            state = "The latest proof did not pass."
         elif proof.post_merge(record):
             state = "Post-merge proof pending."
         else:
-            state = "Proof pending or unsuccessful."
+            state = "Proof pending."
         lines.append(f"- **{record.title}** — {state}")
     return lines
 

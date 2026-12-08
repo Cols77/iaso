@@ -70,6 +70,24 @@ def test_cold_return_after_declining_media_shows_the_reviewed_brief(plan, capsys
 
 
 @pytest.mark.sr("SR-511")
+def test_optional_walkthrough_coalesces_with_an_existing_plan_offer(plan, capsys):
+    root, _, _, _, _ = plan
+    study_args = ["--session", SESSION, "--root", str(root)]
+    assert study_cli.run("study", ["propose", "--title", "An open design question",
+                                   "--why", "A separate choice", "--depth", "md", *study_args]) == 0
+    [idea] = study.studies(root)
+    _, gate = _inputs(plan, "The proposed design can be read at a glance.", capsys)
+    assert _run(root, *gate) == 0
+    [brief] = [row for row in study.studies(root) if row.get("presentation")]
+    assert study_cli.run("study", ["propose", "--for-preview", brief["slug"],
+                                   "--title", "Same stage walkthrough",
+                                   "--why", "See the sequence", "--depth", "video",
+                                   *study_args]) == 0
+    assert len(study.studies(root)) == 2
+    assert study.get(root, idea["slug"])["status"] == "idea"
+
+
+@pytest.mark.sr("SR-511")
 def test_review_is_bound_to_the_same_loop_and_plan_across_retries(plan, capsys):
     root, findings, body, urls, _ = plan
     old, gate = _inputs(plan, "First version", capsys)
@@ -134,7 +152,8 @@ def test_legacy_baseline_is_unknown_unless_the_reference_is_established(plan, ca
 
 
 @pytest.mark.sr("SR-512")
-def test_delivery_tracks_current_proof_and_git_landing(plan, capsys):
+def test_delivery_tracks_current_proof_and_git_landing(plan, capsys, monkeypatch):
+    from iaso.capture import proof
     root, _, body, _, _ = plan
     # Put the second requirement and its post-merge proof plan in place before review.
     requirement = root / open_core(root).index()["SR-040"].path
@@ -160,6 +179,17 @@ def test_delivery_tracks_current_proof_and_git_landing(plan, capsys):
     opened = lambda: room.open_study(brief["slug"])["body"]  # noqa: E731
     assert "Implementation recorded on the branch" in opened()
     assert "Keep as Draft" in opened() and "Post-merge proof pending." in opened()
+    script = root / "proof.sh"
+    script.write_text("printf 'ready\n'\n", encoding="utf-8")
+    record["evidence"] = {"where": script.name, "passed": False,
+                          "guided": {"digest": proof._digest(root, script.name)}}
+    requirement.write_text("---\n" + yaml.safe_dump(record) + "---\n", encoding="utf-8")
+    assert "Guided check waiting for the owner" in opened()
+    with monkeypatch.context() as approved:
+        approved.setattr(proof, "owner_confirmed", lambda core, record_id: True)
+        assert "The owner confirmed the guided check" in opened()
+    record.pop("evidence")
+    requirement.write_text("---\n" + yaml.safe_dump(record) + "---\n", encoding="utf-8")
     git(root, "add", ".")
     git(root, "commit", "-m", "keep the reviewed design and delivery")
     git(root, "switch", base)

@@ -257,12 +257,13 @@ def run(command: str, argv: list[str]) -> int:
                 if held.get("slug") != args.for_preview or Path(held["worktree"]) != root:
                     raise ValueError("name the current reviewed design from its own worktree")
                 loop_id, step = loop["preview_loop"], "plan"
-                # The written brief does not consume the owner's optional study choice.
-                existing = next((s for s in study.studies(root)
-                                 if s.get("loop") == loop_id and s.get("preview_of")), None)
+                existing = next((s for s in study.studies(root) if s.get("step") == step
+                                 and (s.get("loop") == path.stem or
+                                      s.get("loop") == loop_id and s.get("preview_of"))), None)
                 if existing:
                     emit({"slug": existing["slug"]} if args.as_json else
-                         f"iaso: walkthrough already offered: {existing['slug']}", args.as_json)
+                         f"iaso: the plan's study was already offered: {existing['slug']}",
+                         args.as_json)
                     return 0
             slug = study.propose(root, title=args.title, why=args.why, depth=args.depth,
                                  loop=loop_id, step=step, topic=args.topic,

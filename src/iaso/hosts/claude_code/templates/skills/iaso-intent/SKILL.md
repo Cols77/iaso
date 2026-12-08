@@ -100,12 +100,17 @@ run `{iaso} stale` for what the new and reworded requirements leave uncovered, w
 the requirements and staleness, and fix until only low findings remain. At plan authoring and
 review, use [the design presentation guide](references/design-presentation.md). Write a brief
 showing current behaviour and what would happen if the branch lands. Keep it with the plan.
-Run the two-pass read in the same plan review. Pass the revision-bound findings through
+Run the two-pass read in the same plan review. Before the gate, check the plan step's
+optional study with `{iaso} study candidates --json`. Use `{iaso} study propose` if a
+separate topic is worth studying. If the reviewed brief itself needs a narrated walkthrough,
+reserve this step's study for the linked offer described in the guide.
+
+Pass the revision-bound findings through
 `{iaso} intent gate plan --findings <file> --intent <intent> --plan-file <plan>
 --preview-file <markdown>`, with the same session and evidence flags as `intent review-plan`.
-When the plan passes, IASO publishes the brief and opens it in the browser. For a walkthrough
-where motion helps, use the existing study choice with `study propose --for-preview <slug>`.
-Continue building while any study or media choice is pending.
+When the plan passes, IASO publishes the brief and opens it in the browser. Use the guide's
+linked-study offer if you reserved the study for a walkthrough. Continue building while the
+owner chooses the depth or a clip is rendered.
 
 Stage C, build and prove: build the plan, show the proof the owner stated, record it with
 `{iaso} proof SR-### --evidence ...`, pick the build step's study as in stage A

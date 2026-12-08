@@ -25,3 +25,9 @@ No extra model call is required by the implementation for a routine plan review.
 cold-reader pass uses that review, and a chosen clip gets the existing independent review.
 The dry scene render took about five seconds on this machine. Playback hardware, a human
 comprehension trial and an actual merge into this repository's default branch remain open.
+
+A later covering run found that the plan instructions had stopped considering optional
+studies before the gate. The revised instructions restore that step and coalesce a
+linked walkthrough with an ordinary study already offered for the plan. The follow-up
+also distinguishes a pending guided check from one the owner confirmed. The final
+focused run passed 171 tests, including the skill and guided-state regressions.
