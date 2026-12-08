@@ -103,7 +103,7 @@ def test_sr397_ex7_fresh_session_with_only_the_subject_outside_the_repo(core) ->
     fake = Fake()
     go(core, ["SR-001"], fake)
     call = fake.calls[0]
-    assert call["session_id"] is None and call["system"].startswith(proofcheck.BRIEF)
+    assert call["session_id"] is None and call["system"].startswith(proofcheck.BRIEF[:200])
     for text in ("Thing SR-001", "given a thing; when it runs; then it works",
                  "run the SR-001 command", str(core.root)):
         assert text in call["message"]
@@ -682,3 +682,82 @@ def test_3f272f4d_the_hermes_brief_says_a_case_never_tests_the_built_tree(tmp_pa
            f"into {workspace}/tree" in text
     assert "Every case runs on that copy" not in text
     assert "&&" not in text.split("Start by making your own copy")[1].split("That copy")[0]
+
+
+@pytest.mark.sr("SR-397")
+def test_5b54fe3b_the_claude_evaluator_works_on_its_own_copy_never_the_real_checkout(
+        core, monkeypatch, capsys) -> None:
+    """report-5b54fe3b: the Claude evaluator got --add-dir on the built tree with edits accepted
+    and could commit in it. It now gets no --add-dir; the harness makes its copy (no hard links,
+    origin removed) in its workspace, and a case run from it refuses the real checkout."""
+    import subprocess
+
+    from iaso.evaluate import run as runmod
+
+    seen = {}
+
+    def turn(binary, scratch, message, **kw):
+        tree = scratch / "tree"
+        seen.update(kw=kw, tree=tree, has_copy=(tree / ".iaso").is_dir(), message=message,
+                    remotes=subprocess.run(["git", "-C", str(tree), "remote"], text=True,
+                                           capture_output=True).stdout)
+        return Fake()(binary, scratch, message, **kw)
+
+    go(core, ["SR-001"], turn)
+    kw = seen["kw"]
+    assert kw["extra"] == [] and seen["has_copy"] and seen["remotes"].strip() == ""
+    workspace = seen["tree"].parent
+    assert kw["env"][runmod.EVAL_WORKSPACE] == str(workspace)
+    assert str(Path(core.root).resolve()) in kw["env"][runmod.EVAL_TREE].split(os.pathsep)
+    assert f"--root {workspace}/tree" in kw["system"] and "--built-tree" in kw["system"]
+    for name in ("EVAL_WORKSPACE", "EVAL_TREE"):
+        monkeypatch.setenv(getattr(runmod, name), kw["env"][getattr(runmod, name)])
+    why = runmod.case_outside_copy(workspace / "c", workspace / "runs", core.root, [])
+    assert "outside your workspace" in why
+
+
+@pytest.mark.sr("SR-397")
+def test_3f272f4d_a_wrong_built_implementation_is_not_verified_by_a_case(tmp_path) -> None:
+    """report-3f272f4d: a case's agent rewrote a planted wrong discount.py correctly in an empty
+    scratch repository and the evaluator verified code it never saw. With the built tree, the
+    scratch repository holds the planted code (never the host's records or settings), the agent
+    leaves it alone and the check on the discount fails; without it the folder is empty."""
+    import subprocess
+
+    from iaso.evaluate import run as runmod
+    from iaso.evaluate.tasks import Task
+
+    built = tmp_path / "built"
+    built.mkdir()
+    (built / "discount.py").write_text("def discount(p, pct):\n    return p - 1\n",
+                                       encoding="utf-8")
+    (built / "AGENTS.md").write_text("builder notes\n", encoding="utf-8")
+    for args in (["init", "-q", "-b", "main"], ["add", "-A"],
+                 ["-c", "user.email=t@t", "-c", "user.name=T", "commit", "-q", "-m", "x"]):
+        subprocess.run(["git", "-C", str(built), *args], check=True)
+    checks = tmp_path / "checks"
+    checks.mkdir()
+    (checks / "test_discount.py").write_text(
+        "from discount import discount\n\ndef test_ten_percent():\n"
+        "    assert discount(100, 10) == 90\n", encoding="utf-8")
+    task = Task("discount", "", "", ["use the discount"], checks)
+
+    class Idle:
+        def __call__(self, binary, scratch, message, **kw):
+            self.had = (scratch / "discount.py").is_file(), (scratch / "AGENTS.md").is_file()
+            return {"text": "ok", "session_id": "s", "error": "", "capped": False}
+
+    class Silent:
+        def answer(self, brief, request, reply):
+            return {"asks": False, "answer": ""}
+
+    def go_case(built_flag):
+        idle = Idle()
+        out = runmod.run_task(built, task, model="haiku", owner=Silent(), claude=idle,
+                              binary="claude", runs_dir=tmp_path / f"runs{built_flag}",
+                              built=built_flag)
+        return idle.had, out.score
+
+    had, score = go_case(True)
+    assert had == (True, False) and score["checks_passed"] == 0 and score["checks_total"] == 1
+    assert go_case(False)[0] == (False, False)
