@@ -914,7 +914,7 @@ def _picked(root: Path, case: dict[str, Any]) -> str:
     from iaso.api import open_core
 
     try:
-        return selfdebug.picked(open_core(Path(root)), case)
+        return selfdebug.picked(open_core(Path(root)), case)[0]
     except Exception:  # noqa: BLE001 - a line about a question is never worth a failed turn
         return ""
 

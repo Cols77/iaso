@@ -26,7 +26,8 @@ def build(core: Any, session: str, **context: Any) -> Job | None:
     case = context.get("case")
     if not case:
         return None
-    given = {"case": case, **({"pick": context["pick"]} if context.get("pick") else {})}
+    given = {"case": case, **({"pick": context["pick"], "answer": context.get("answer", "")}
+                              if context.get("pick") else {})}
     return files.make_job(kind, session, SCHEMA_ID, given)
 
 
@@ -38,8 +39,9 @@ def resume_picked(core: Any, session: str) -> list[str]:
 
     out: list[str] = []
     for case in debug.open_cases(core.root):
-        if case.get("question") and (pick := selfdebug.picked(core, case)):
-            job = build(core, session, case=case["id"], pick=pick)
+        pick, digest = selfdebug.picked(core, case)
+        if case.get("question") and pick:
+            job = build(core, session, case=case["id"], pick=pick, answer=digest)
             queue.enqueue(core, job)
             out.append(job.id)
     return out
@@ -57,6 +59,9 @@ def describe(job: Job) -> str:
 
 def cascade(core: Any, job: Job, guard: Any = None, **context: Any) -> Cascaded:
     case = next(c for c in debug.open_cases(core.root) if c["id"] == job.inputs["case"])
+    if job.inputs.get("answer"):    # this answer is taken: it never answers a later wait
+        debug._update(core.root, [case["id"]], consumed=[
+            *(case.get("consumed") or ()), job.inputs["answer"]])
     out = selfdebug.fix(core, case, guard=guard, **(
         {"pick": job.inputs["pick"]} if job.inputs.get("pick") else {}))
     # report-5777d805: "waiting" (a usage limit, no claude) is no finished job either. Saved as

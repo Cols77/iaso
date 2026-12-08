@@ -75,20 +75,26 @@ def _larger(size: str, model: str, bench: dict[str, Any] | None, *,
     return sorted(keep, key=lambda o: LEVELS.index(o["size"]))
 
 
-def picked(core: Any, case: dict[str, Any]) -> str:
-    """The owner's answer to the case's saved model chooser: the label (``provider:model``) of
-    the latest question-tool answer to exactly that question, else ``""``. Asked in the owner's
-    session; the question-answer hook logged it."""
+WAIT_KEYS = ("waiting", "question", "tried", "next_round", "benchmark", "resume_pick")
+
+
+def picked(core: Any, case: dict[str, Any]) -> tuple[str, str]:
+    """``(label, digest)`` of the owner's answer to the case's saved model chooser: the latest
+    question-tool answer (``provider:model``) to exactly that question that no run has taken yet
+    (``consumed`` holds the digests taken), else ``("", "")``. Asked in the owner's session;
+    the question-answer hook logged it. An old answer never answers a later, equal wait."""
     from iaso.log import last_of
 
     ask = case.get("question")
     if not isinstance(ask, dict) or not ask.get("question"):
-        return ""
+        return "", ""
     labels = [o["label"] for o in ask.get("options") or ()]
+    taken = set(case.get("consumed") or ())
     hit = last_of(core.paths, "events", ("question-answer",), lambda e: (
         e.payload.get("via") == "question-tool" and not e.payload.get("non_answer")
-        and e.payload.get("question") == ask["question"] and e.payload.get("answer") in labels))
-    return str(hit.payload["answer"]) if hit is not None else ""
+        and e.payload.get("question") == ask["question"] and e.payload.get("answer") in labels
+        and e.digest not in taken))
+    return (str(hit.payload["answer"]), str(hit.digest)) if hit is not None else ("", "")
 
 
 def _own(root: Path) -> bool:
@@ -638,6 +644,9 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
         return Outcome("waiting", branch, f"{claude_missing()}; "
                        "the case stays open and runs again when it is found")
     saved = next((c for c in debug.all_cases(root) if c["id"] == case["id"]), {})
+    pick = pick or saved.get("resume_pick") or None     # a resume that was cut off goes on
+    if benchmark is None and saved.get("benchmark"):    # a free-only run stays free-only
+        benchmark = saved["benchmark"]
     if saved.get("question") and not pick:    # no pick: nothing runs
         return Outcome("waiting", branch, saved.get("waiting") or "waiting for the owner's pick",
                        rounds=list(saved.get("tried") or []), question=saved["question"])
@@ -664,10 +673,10 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
         agent="reviewer", schema=REVIEW_SCHEMA, mode="default", tools=READ_ONLY,
         session=session, root=root)
     # the owner's pick resumes at the round that waited, with what the earlier rounds said
-    start = int(saved.get("next_round") or 1) if pick and saved.get("question") else 1
+    start = int(saved.get("next_round") or 1) if pick else 1
     evidence, tried = _evidence(core, case), (list(saved.get("tried") or []) if start > 1 else [])
-    if start > 1 or saved.get("question"):
-        debug._update(root, [case["id"]], waiting="", question=None)
+    if start > 1:   # kept until the resumed round has started: a kill now loses no round
+        debug._update(root, [case["id"]], resume_pick=pick)
     from iaso.config import LEVELS, model_of
     from iaso.understand import modelmenu
 
@@ -697,12 +706,14 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                                                                      strict=False)):
                             end, why = "owner", (f"{model} is not a free model; a free-only "
                                                  "run never uses a paid one")
-                            debug._update(root, [case["id"]], waiting=why,
+                            debug._update(root, [case["id"]], waiting=why, resume_pick="",
                                           question=saved.get("question"))
                             return Outcome("waiting", branch, why, rounds=tried,
                                            question=saved.get("question"))
                         level = next((o["size"] for o in _larger("haiku", "", None, strict=False)
                                       if o["model"] == model), first)
+                        if saved.get("question"):   # the round has started: the wait is over
+                            debug._update(root, [case["id"]], waiting="", question=None)
                     elif benchmark and (benchmark.get("provider") or benchmark.get("free_only")):
                         up = _larger(LEVELS[base], "", benchmark, strict=False)
                         if up:
@@ -734,7 +745,7 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                     # readable from the case file, not only the returned Outcome
                     debug._update(root, [case["id"]], stage="owner", waiting=f"{word}; choose "
                                   "the model of the next round", question=ask, tried=tried,
-                                  next_round=n)
+                                  next_round=n, benchmark=benchmark, resume_pick="")
                     return Outcome("waiting", branch, f"{word}; choose the model of the next "
                                    "round", rounds=tried, question=ask)
                 try:
@@ -779,7 +790,7 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                     return Outcome("held", branch, why, line, tried)
                 if not state:
                     debug._update(root, [case["id"]], branch=branch, waiting="", question=None,
-                                  tried=[], next_round=0)   # DEC-317: ready to land
+                                  tried=[], next_round=0, resume_pick="")   # DEC-317: ready to land
                     debug.resolve(root, [case["id"]])
                     drop_copy(root, wt, branch)   # report-251bc353: the branch keeps it
                     return Outcome("fixed", branch, f"fixed on {branch}", rounds=tried)
@@ -808,8 +819,18 @@ def handle(core: Any, case: dict[str, Any], **kw: Any) -> Outcome:
     src = open_core(Path(cfg.source))
     path = debug._case_path(src.root, case["id"])
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({**case, "state": "open"}), encoding="utf-8")
+    kept = {}   # a wait the source checkout saved (question, tried, next_round...) is kept
+    if path.exists():
+        try:
+            kept = {k: v for k, v in json.loads(path.read_text("utf-8")).items()
+                    if k in WAIT_KEYS}
+        except (OSError, ValueError):
+            kept = {}
+    debug._save(path, {**case, **kept, "state": "open"})
     out = fix(src, case, **kw)
+    # the owner's session reads this checkout's case file: the wait is shown here too
+    now = next((c for c in debug.all_cases(src.root) if c["id"] == case["id"]), {})
+    debug._update(root, [case["id"]], **{k: now.get(k) for k in WAIT_KEYS if k in now})
     if out.state == "fixed":
         debug.resolve(root, [case["id"]])
     elif out.state == "reported":

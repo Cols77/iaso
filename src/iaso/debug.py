@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -136,18 +137,28 @@ def _save(path: Path, row: dict[str, Any]) -> None:
 
 @contextlib.contextmanager
 def _locked(path: Path) -> Iterator[None]:
-    """One writer at a time per case file (a sidecar made exclusively; one older than
-    LOCK_STALE_S is a dead holder's and is broken)."""
+    """One writer at a time per case file: a sidecar made exclusively and holding its owner's
+    token. Only a lock whose mtime is older than LOCK_STALE_S (a dead holder's) is broken, by
+    renaming away the very file seen (if it turns out to be a newer one it is put back), and a
+    holder removes only a lock that still holds its own token."""
     lock = path.with_name(path.name + ".lock")
-    deadline = time.monotonic() + LOCK_STALE_S
+    token = f"{os.getpid()}-{uuid.uuid4().hex}"
     while True:
         try:
-            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(fd, token.encode())
+            os.close(fd)
             break
         except FileExistsError:
             try:
-                if time.time() - lock.stat().st_mtime > LOCK_STALE_S or time.monotonic() > deadline:
-                    lock.unlink(missing_ok=True)
+                seen = lock.stat()
+                if time.time() - seen.st_mtime > LOCK_STALE_S:
+                    gone = lock.with_name(f"{lock.name}.{token}.stale")
+                    os.rename(lock, gone)
+                    if gone.stat().st_ino != seen.st_ino:    # not the lock seen: put it back
+                        with contextlib.suppress(OSError):
+                            os.link(gone, lock)
+                    gone.unlink(missing_ok=True)
                     continue
             except OSError:
                 continue
@@ -155,7 +166,9 @@ def _locked(path: Path) -> Iterator[None]:
     try:
         yield
     finally:
-        lock.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            if lock.read_text("utf-8") == token:
+                lock.unlink()
 
 
 def _write_case(root: Path | str, row: dict[str, Any], queue: bool = False) -> str:
@@ -364,7 +377,7 @@ def loop_rows(root: Path | str) -> list[dict[str, Any]]:
 
 def resolve(root: Path | str, ids: list[str]) -> int:
     """Mark cases resolved; returns how many changed."""
-    return _update(root, ids, state="resolved", waiting="", question=None)
+    return _update(root, ids, state="resolved", waiting="", question=None, resume_pick="")
 
 
 def report(root: Path | str, id: str, text: str) -> None:

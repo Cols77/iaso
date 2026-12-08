@@ -231,3 +231,115 @@ def test_the_owners_answer_in_their_session_resumes_the_case_on_the_picked_model
     worker.run_once(core, "s", job.id)
     assert after.models == ["opus"] and row(iaso_repo)["question"] is None
     assert jobs.result(iaso_repo, "s", job.id).status == "ok"
+
+
+def _hermes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
+    from iaso.understand.dispatch import catalogue
+
+    machine(tmp_path, monkeypatch, "hermes", key=True)
+    monkeypatch.setitem(catalogue.CATALOGUE, "hermes", {
+        "command": "hermes", "key_env": "OPENROUTER_API_KEY", "jobs": ("agent", "verdict"),
+        "models": [{"model": "a:free", "size": "sonnet", "free": True},
+                   {"model": "b:free", "size": "opus", "free": True},
+                   {"model": "paid-c", "size": "fable", "free": False}]})
+    return {"provider": "hermes", "free_only": True}
+
+
+def test_an_answer_a_run_has_taken_never_answers_a_later_wait(
+        iaso_repo: Path, claude_only, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    from iaso import selfdebug
+    from iaso.api import open_core
+    from iaso.understand import selfdebug as kind
+
+    _fix(iaso_repo, Fixer(fixes_nothing), SAME)
+    ask = row(iaso_repo)["question"]
+    core = open_core(iaso_repo)
+    entry = {"session": "s", "question": ask["question"], "options": ask["options"],
+             "answer": ask["options"][0]["label"], "via": "question-tool"}
+    core.log_append_many("events", [("question-answer", entry)])
+    pick, digest = selfdebug.picked(core, row(iaso_repo))
+    assert pick == ask["options"][0]["label"] and digest
+    (job_id,) = kind.resume_picked(core, "s")
+    monkeypatch.setattr(selfdebug, "fix", lambda c, case, **kw: selfdebug.Outcome(
+        "waiting", "b", "again", question=ask))
+    kind.cascade(core, kind.build(core, "s", case=CASE, pick=pick, answer=digest))
+    taken = row(iaso_repo)
+    assert taken["consumed"] == [digest]
+    assert selfdebug.picked(core, taken) == ("", "")
+    assert kind.resume_picked(core, "s") == []
+    entry["answer"] = ask["options"][-1]["label"]       # a fresh answer is a new job
+    core.log_append_many("events", [("question-answer", entry)])
+    (again,) = kind.resume_picked(core, "s")
+    assert again != job_id
+
+
+def test_free_only_survives_a_resume_and_a_paid_pick_is_refused_then(
+        iaso_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    bench = _hermes(tmp_path, monkeypatch)
+    _fix(iaso_repo, Fixer(fixes_nothing), SAME, benchmark=bench)
+    assert row(iaso_repo)["benchmark"] == bench
+    paid, _, _ = _fix(iaso_repo, Fixer(fixes_add), SAME, pick="hermes:paid-c")
+    assert "not a free model" in paid.detail
+    out, _, _ = _fix(iaso_repo, Fixer(fixes_nothing), SAME, pick="hermes:a:free")
+    assert out.state == "waiting" and out.question
+    assert [o["label"] for o in out.question["options"]] == ["hermes:b:free"]
+
+
+def test_a_resume_cut_off_after_its_round_started_loses_no_round(
+        iaso_repo: Path, claude_only) -> None:  # noqa: F811
+    _fix(iaso_repo, Fixer(fixes_nothing), SAME)
+    saved = row(iaso_repo)
+
+    class Killed(Fixer):
+        def __call__(self, **kw):
+            raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        _fix(iaso_repo, Killed(fixes_add), SAME, pick="claude-code:opus")
+    cut = row(iaso_repo)
+    assert cut["tried"] == saved["tried"] and cut["next_round"] == 2 and cut["resume_pick"]
+    after = Fixer(fixes_add)
+    done, _, _ = _fix(iaso_repo, after, SAME)           # no pick given: the saved one goes on
+    assert done.state == "fixed" and after.models == ["opus"] and done.rounds == saved["tried"]
+    assert row(iaso_repo)["resume_pick"] == ""
+
+
+def test_the_case_file_lock_is_taken_by_token_and_only_a_stale_one_is_broken(
+        iaso_repo: Path, claude_only) -> None:  # noqa: F811
+    import os
+    import time
+
+    path = debug._case_path(iaso_repo, CASE)
+    lock = path.with_name(path.name + ".lock")
+    lock.write_text("someone else", "utf-8")
+    old = time.time() - debug.LOCK_STALE_S - 5
+    os.utime(lock, (old, old))
+    debug._update(iaso_repo, [CASE], a=1)               # a dead holder's lock is broken
+    assert row(iaso_repo)["a"] == 1 and not lock.exists()
+    with debug._locked(path):
+        lock.write_text("another process's", "utf-8")   # not ours any more
+    assert lock.read_text("utf-8") == "another process's"   # we never remove it
+    lock.unlink()
+
+
+def test_a_fix_hosted_elsewhere_keeps_the_wait_and_shows_it_in_the_host_case_file(
+        iaso_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    from types import SimpleNamespace
+
+    from iaso import selfdebug
+
+    host = tmp_path / "host"
+    (host / ".iaso").mkdir(parents=True)
+    debug.open_case(host, id=CASE, kind="hook-error", target="t", detail="d")
+    ask = {"question": "q?", "options": [{"label": "claude-code:opus", "description": "d"}]}
+    debug._update(iaso_repo, [CASE], question=ask, tried=["round 1: x"], next_round=2,
+                  waiting="w")
+    core = SimpleNamespace(root=host, config=SimpleNamespace(debug=SimpleNamespace(
+        self_fix=True, source=str(iaso_repo))))
+    monkeypatch.setattr(selfdebug, "fix", lambda src, case, **kw: selfdebug.Outcome(
+        "waiting", "b", "w", question=ask))
+    selfdebug.handle(core, {"id": CASE, "kind": "hook-error", "target": "t", "detail": "d"})
+    src = row(iaso_repo)
+    assert src["question"] == ask and src["tried"] == ["round 1: x"] and src["next_round"] == 2
+    mine = next(c for c in debug.all_cases(host) if c["id"] == CASE)
+    assert mine["question"] == ask and mine["tried"] == ["round 1: x"]   # announced from here
