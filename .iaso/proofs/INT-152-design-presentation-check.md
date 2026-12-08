@@ -31,3 +31,13 @@ studies before the gate. The revised instructions restore that step and coalesce
 linked walkthrough with an ordinary study already offered for the plan. The follow-up
 also distinguishes a pending guided check from one the owner confirmed. The final
 focused run passed 171 tests, including the skill and guided-state regressions.
+
+The final local focused run passed 172 tests, including the check that a later review
+cannot replace the baseline captured when the loop opened. The host's workflow and
+plugin checks passed after regenerating the shipped text from the template.
+
+The Google Cloud runner used an isolated checkout of revision
+`f8e4c434ededcfa3cca8ee6867f81c2840c72a51`. The run covered the plugin, intent,
+study, and browser suites and finished with 602 passed and 30 skipped in 82.21 seconds.
+It is a covering run. The guided confirmation remains open, and the proof script's
+automated mode passed on the local worktree.
