@@ -21,15 +21,20 @@ ROOT = Path(__file__).resolve().parents[2]
 POLICY = ROOT / "bench" / "hermes" / "policy-unattended.json"
 MODEL = "test/model:free"
 
+TABLE = ("create table if not exists sessions (id text, model text, api_call_count integer, "
+         "input_tokens integer, estimated_cost_usd real)")
+
 FAKE_HERMES = r'''#!PYTHON
-import json, os, pathlib, subprocess, sys, time
+import json, os, pathlib, sqlite3, subprocess, sys, time
 args = sys.argv[1:]
-usage = args[args.index("--usage-file") + 1]
+assert args[:1] == ["chat"] and "--oneshot" in args and "-z" not in args, args
 counter = pathlib.Path(os.environ["FAKE_STATE"])
 steps = json.loads(pathlib.Path(os.environ["FAKE_SCRIPT"]).read_text())
 k = int(counter.read_text()) if counter.exists() else 0
 counter.write_text(str(k + 1))
-pathlib.Path(os.environ["FAKE_STATE"] + f".prompt-{k}").write_text(args[args.index("-z") + 1])
+prompt = pathlib.Path(args[args.index("--query-file") + 1]).read_text()
+pathlib.Path(os.environ["FAKE_STATE"] + f".prompt-{k}").write_text(prompt)
+assert prompt.strip() not in " ".join(args), "the prompt is never a command-line word"
 step = steps[min(k, len(steps) - 1)]
 app = os.getcwd()
 for path, text in step.get("write", {}).items():
@@ -39,9 +44,15 @@ for path, text in step.get("write", {}).items():
 for cmd in step.get("sh", []):
     subprocess.run(cmd, shell=True, cwd=app, check=True, capture_output=True)
 time.sleep(step.get("sleep", 0))
-pathlib.Path(usage).write_text(json.dumps({
-    "session_id": step.get("session", "local-s1"), "model": step.get("model", "MODEL"),
-    "api_calls": 1, "total_tokens": 10, "estimated_cost_usd": 0}))
+sid = step.get("session", "local-s1")
+with sqlite3.connect(os.environ["FAKE_DB"]) as db:     # Hermes's store: counts add up per session
+    db.execute(TABLE)
+    got = db.execute("select api_call_count, input_tokens from sessions where id = ?",
+                     (sid,)).fetchone() or (0, 0)
+    db.execute("delete from sessions where id = ?", (sid,))
+    db.execute("insert into sessions values (?, ?, ?, ?, ?)",
+               (sid, step.get("model", "MODEL"), got[0] + 1, got[1] + 10, 0))
+print(f"session_id: {sid}", file=sys.stderr)
 print(step.get("reply", "Done."))
 '''
 
@@ -82,7 +93,8 @@ class Rig:
         for name, text in (("hermes", FAKE_HERMES), ("iaso", FAKE_IASO)):
             path = self.bin / name
             path.write_text(text.replace("#!PYTHON", "#!" + sys.executable)
-                            .replace('"MODEL"', json.dumps(MODEL)))
+                            .replace('"MODEL"', json.dumps(MODEL))
+                            .replace("db.execute(TABLE)", f"db.execute({TABLE!r})"))
             path.chmod(0o755)
         self.state, self.script = tmp / "fake.count", tmp / "fake.json"
         self.merge = tmp / "merge.json"
@@ -91,7 +103,7 @@ class Rig:
         self.box = LocalBox(str(self.app), {
             "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
             "FAKE_STATE": str(self.state), "FAKE_SCRIPT": str(self.script),
-            "FAKE_MERGE": str(self.merge)})
+            "FAKE_MERGE": str(self.merge), "FAKE_DB": str(self.db)})
 
     def run(self, steps: list[dict[str, Any]], *, arm: str = "B", mode: str = "full-loop",
             seconds: float = 30, policy_edit: dict[str, Any] | None = None,
@@ -118,8 +130,8 @@ class Rig:
         import sqlite3
 
         with sqlite3.connect(self.db) as db:
-            db.execute("create table if not exists sessions (id text, model text)")
-            db.executemany("insert into sessions values (?, ?)",
+            db.execute(TABLE)
+            db.executemany("insert into sessions (id, model) values (?, ?)",
                            [(f"s{i}", m) for i, m in enumerate(models)])
 
     def prompts(self) -> list[str]:

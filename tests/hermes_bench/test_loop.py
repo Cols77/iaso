@@ -48,3 +48,15 @@ def test_ex3_full_loop_mode_opens_the_loop_and_labels_the_attempt(rig) -> None:
     assert steer and steer[0]["what"].startswith("runner-started IASO")
     assert "intent loop for your request is open" in rig.prompts()[1]
     assert att.terminal["reason"] == A.DELIVERED
+
+
+def test_each_turn_counts_only_its_own_usage_from_the_session_store(rig) -> None:
+    """The prompt goes to Hermes in a file (the fake refuses it as a command-line word), and a
+    resumed session's counts in Hermes's store add up: each turn keeps its own share."""
+    att = rig.run([{"write": {**LOOP, **RECORDS, **JUDGED}, "reply": "Captured; building."},
+                   {"sh": COMMIT_ON_MAIN, "reply": "Landed."}],
+                  merge={"exit": 0})
+    assert len(att.calls) == 2 and att.session_id == SESSION
+    assert [c["usage"]["api_calls"] for c in att.calls] == [1, 1]
+    assert [c["usage"]["input_tokens"] for c in att.calls] == [10, 10]
+    assert att.usage_total["api_calls"] == 2 and att.usage_total["input_tokens"] == 20

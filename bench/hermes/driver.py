@@ -1,6 +1,10 @@
 """One benchmark round of one arm through headless Hermes, unattended and bounded (SR-484..487).
 
-The agent turn is ``hermes -z`` (resumed by session id). After each turn the runner looks at
+The agent turn is ``hermes chat --query-file F --oneshot`` (resumed by session id): the
+prompt is a file, never a command-line word, so an agent that kills processes by name cannot
+match its own turn by a word of its prompt (smoke 6 ended in exit 137 that way). That mode
+writes no usage file: a turn's usage is its session's row in Hermes's session store, after the
+turn minus before it (a resumed session's counts add up). After each turn the runner looks at
 IASO's state (``state.probe``, read-only) and decides, in this order:
 
 1. a reply from a model other than the requested one is flagged ``model_changed`` (a paid one
@@ -26,6 +30,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -37,8 +42,27 @@ from bench.hermes import state as S
 from bench.hermes.box import Box, DockerBox
 
 MODEL = "nvidia/nemotron-3.5-super-vl:free"
-USAGE_KEYS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens",
-              "reasoning_tokens", "total_tokens", "api_calls", "estimated_cost_usd")
+# the session store's columns the usage of a turn is read from, by the name the attempt keeps
+STORE_USAGE = {"input_tokens": "input_tokens", "output_tokens": "output_tokens",
+               "cache_read_tokens": "cache_read_tokens", "cache_write_tokens": "cache_write_tokens",
+               "reasoning_tokens": "reasoning_tokens", "api_calls": "api_call_count",
+               "estimated_cost_usd": "estimated_cost_usd"}
+USAGE_KEYS = tuple(STORE_USAGE)
+SESSION_LINE = re.compile(r"session_id:\s*(\S+)")
+SESSION_ROW = r'''
+import json, sqlite3, sys
+out = {}
+try:
+    db = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
+    have = {r[1] for r in db.execute("pragma table_info(sessions)")}
+    cols = [c for c in sys.argv[3:] if c in have]
+    row = db.execute(f"select {', '.join(cols)} from sessions where id = ?",
+                     (sys.argv[2],)).fetchone()
+    out = dict(zip(cols, row)) if row else {}
+except sqlite3.Error as exc:
+    out = {"error": str(exc)}
+print(json.dumps(out))
+'''
 
 # the words the runner may send (each one is a steer)
 STEER_LOOP = ("The IASO intent loop for your request is open now (iaso intent status shows it). "
@@ -51,19 +75,27 @@ STEER_LAND = ("Nothing holds the merge now. The owner policy authorizes landing:
               "into the main branch of /app and commit the merge.")
 
 
-def _usage(box: Box, path: str) -> dict[str, Any]:
-    got = box.run(["cat", path], timeout=30)
+def _session_row(box: Box, python: str, hermes_db: str, session: str | None) -> dict[str, Any]:
+    """The session's row in Hermes's store: its model and usage columns ({} when none)."""
+    if not session:
+        return {}
+    done = box.run([python, "-c", SESSION_ROW, hermes_db, session, "model",
+                    *STORE_USAGE.values()], timeout=60)
     try:
-        return json.loads(got.stdout)
+        return json.loads(done.stdout)
     except ValueError:
         return {}
 
 
 def agent_turn(box: Box, prompt: str, session: str | None, seconds: float, model: str,
-               n: int, folder: Path, usage_dir: str, hermes: str = "hermes") -> dict[str, Any]:
-    usage = f"{usage_dir}/driver-usage-{n:02d}.json"
-    argv = [hermes, "-z", prompt, "-m", model, "--provider", "openrouter", "--yolo",
-            "--accept-hooks", "--usage-file", usage, *(["--resume", session] if session else [])]
+               n: int, folder: Path, usage_dir: str, hermes: str = "hermes",
+               python: str = "python3", hermes_db: str = S.HERMES_DB) -> dict[str, Any]:
+    query = f"{usage_dir}/driver-prompt-{n:02d}.txt"
+    box.run(["sh", "-c", 'cat > "$1"', "sh", query], stdin=prompt, timeout=30)
+    argv = [hermes, "chat", "--query-file", query, "--oneshot", "-Q", "-m", model,
+            "--provider", "openrouter", "--yolo", "--accept-hooks",
+            *(["--resume", session] if session else [])]
+    before = _session_row(box, python, hermes_db, session)
     started = time.monotonic()
     try:
         done = box.run(argv, timeout=max(1.0, seconds))
@@ -76,7 +108,13 @@ def agent_turn(box: Box, prompt: str, session: str | None, seconds: float, model
     (folder / f"call-{n:02d}.prompt.txt").write_text(prompt)
     (folder / f"call-{n:02d}.stdout.txt").write_text(out or "")
     (folder / f"call-{n:02d}.stderr.log").write_text(err or "")
-    info = _usage(box, usage)
+    said = SESSION_LINE.findall(err or "")
+    sid = said[-1] if said else session
+    after = _session_row(box, python, hermes_db, sid)
+    info: dict[str, Any] = {"session_id": sid, "model": after.get("model")}
+    for key, column in STORE_USAGE.items():
+        if isinstance(after.get(column), (int, float)):
+            info[key] = after[column] - (before.get(column) or 0 if sid == session else 0)
     return {"n": n, "text": (out or "").strip(), "timed_out": timed, "exit": code,
             "usage": info, "seconds": round(time.monotonic() - started, 2)}
 
@@ -104,7 +142,7 @@ def run_round(box: Box, *, prompt_text: str, policy: P.Policy, folder: Path, att
                 break
             n += 1
             call = agent_turn(box, turn, session, left(), att.model_requested, n, folder,
-                              usage_dir, hermes)
+                              usage_dir, hermes, python, hermes_db)
             att.calls.append({k: call[k] for k in ("n", "timed_out", "exit", "seconds")}
                              | {"usage": call["usage"]})
             used = str(call["usage"].get("model") or "")
