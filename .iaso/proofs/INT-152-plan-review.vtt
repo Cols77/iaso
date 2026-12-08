@@ -1,0 +1,18 @@
+WEBVTT
+
+1
+00:00:00.000 --> 00:00:03.500
+The reviewer starts with plan A.
+
+2
+00:00:03.500 --> 00:00:08.000
+You edit the plan to B. The reviewer still has A.
+
+3
+00:00:08.000 --> 00:00:13.000
+With the old gate, A's findings can turn plan B green.
+
+4
+00:00:13.000 --> 00:00:18.500
+The new gate checks the revision. Plan B needs its own review.
+

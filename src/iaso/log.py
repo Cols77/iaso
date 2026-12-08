@@ -315,8 +315,8 @@ def _holder_dead(path: Path) -> bool:
 class _Lock:
     """The per-worktree log lock (``.iaso/cache/log.lock``); nothing spans worktrees."""
 
-    def __init__(self, paths: IasoPaths) -> None:
-        self.path = paths.lock
+    def __init__(self, paths: IasoPaths, *, path: Path | None = None) -> None:
+        self.path = path if path is not None else paths.lock
         self.mark = f"{os.getpid()} {uuid.uuid4().hex}"
 
     def __enter__(self) -> _Lock:

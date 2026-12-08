@@ -102,12 +102,18 @@ def open_design_preview(root: Path, slug: str) -> None:
     except FileExistsError:
         return
     try:
-        token = secrets.token_urlsafe(32)
-        origin = _start(root, token)
-        url = f"{origin}/?study={urllib.parse.quote(slug)}#token={token}"
-        if not webbrowser.open(url):
-            raise OSError("the default browser did not open")
+        reopen_written_study(root, slug)
     except (OSError, webbrowser.Error):
         claim.unlink(missing_ok=True)
         raise
+
+def reopen_written_study(root: Path, slug: str) -> None:
+    """Open a written study from the owner's explicit CLI action or preview publication."""
+    if study.get(root, slug)["status"] not in study.WRITTEN:
+        raise LookupError("the study is not written yet")
+    token = secrets.token_urlsafe(32)
+    origin = _start(root, token)
+    url = f"{origin}/?study={urllib.parse.quote(slug)}#token={token}"
+    if not webbrowser.open(url):
+        raise OSError("the default browser did not open")
     study.mark(root, slug, "opened")

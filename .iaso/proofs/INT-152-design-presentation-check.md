@@ -1,0 +1,27 @@
+# Design presentation proof run
+
+The live Codex thread opened an intent loop in the implementation worktree from its
+host-recorded namespaced skill invocation. The clarify and plan gates passed. The reviewed
+brief followed a result for plan A through the old gate and the proposed revision check
+after the draft changes to plan B. It opened as a study in the browser. A wording-only
+change used a plain-text brief in its fixture.
+
+The focused pytest run passed 154 tests across the intent, study and browser paths.
+The new tests repeat completion, replan while a clip is rendering, deliver a late review,
+read from two worktrees, adopt across worktrees, return from a new session and reopen the
+same example before and after a Git landing. They also check an implementation deviation,
+an outstanding post-merge proof and replacement evidence with identical requirement wording.
+
+A separate fixture accepted a video study. The regular render job generated 18.5 seconds
+of Manim video and Piper Cori speech. Chromium decoded video and audio, started playback
+and loaded four WebVTT cues. The exact render remains in this proof folder with its captions.
+The room showed the transcript with the media review pending. An independent frame review
+checked both event paths and decoded audio energy inside the respective caption windows.
+Spoken intelligibility and audible timing were unverified. The walkthrough stayed awaiting
+review. In a second fixture, the renderer ran with an unavailable voice command and the
+room showed the self-paced comparison and transcript without a ready player.
+
+No extra model call is required by the implementation for a routine plan review. The
+cold-reader pass uses that review, and a chosen clip gets the existing independent review.
+The dry scene render took about five seconds on this machine. Playback hardware, a human
+comprehension trial and an actual merge into this repository's default branch remain open.
