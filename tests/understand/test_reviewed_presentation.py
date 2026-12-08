@@ -151,6 +151,18 @@ def test_legacy_baseline_is_unknown_unless_the_reference_is_established(plan, ca
     assert "no established baseline commit" in opened["body"]
 
 
+@pytest.mark.sr("SR-511")
+def test_a_new_review_cannot_replace_the_open_loops_baseline(plan, capsys):
+    root, _, _, _, _ = plan
+    initial, gate = _inputs(plan, "An opening brief.", capsys)
+    git(root, "commit", "--allow-empty", "-m", "the branch moves after the loop opens")
+    later = git(root, "rev-parse", "HEAD").strip()
+    assert initial["baseline"] != later
+    assert _run(root, *gate, "--baseline", later) == 2
+    assert "already has a different pinned baseline" in capsys.readouterr().err
+    assert _run(root, *gate) == 0
+
+
 @pytest.mark.sr("SR-512")
 def test_delivery_tracks_current_proof_and_git_landing(plan, capsys, monkeypatch):
     from iaso.capture import proof

@@ -68,9 +68,12 @@ def candidate(core: Any, path: Path, loop: dict[str, Any], args: Any) -> dict[st
         raise ValueError("offer a narrated walkthrough as an optional study at the owner's depth")
     baseline = loop.get("baseline") or ""
     if args.baseline:
-        baseline = commit(root, args.baseline)
-        if not baseline or baseline != args.baseline:
+        historical = commit(root, args.baseline)
+        if not historical or historical != args.baseline:
             raise ValueError("--baseline requires the full commit ID of the historical checkout")
+        if baseline and baseline != historical:
+            raise ValueError("the loop already has a different pinned baseline")
+        baseline = historical
     if baseline and not commit(root, baseline):
         raise ValueError(f"the baseline commit {baseline} is unavailable")
     sources = []
