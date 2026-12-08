@@ -40,7 +40,8 @@ CATALOGUE: dict[str, dict[str, Any]] = {
                    "jobs": ("verdict", "decision"), "models": _DECIDERS + _OPENROUTER},
 }
 
-# report-b58c2a9d: proofcheck needs claude; set True once its fix lets the evaluator run in Hermes
+# Off until report-3f272f4d lands: the Hermes evaluator verified a candidate it never tested
+# (a case rebuilds in a fresh scratch repository), so the menu does not offer it yet
 EVALUATOR_VIA_HERMES = False
 
 # part -> job, default size; "only" limits the providers (the judge's decisions are OpenRouter's)

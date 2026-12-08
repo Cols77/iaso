@@ -209,7 +209,16 @@ def _read_check(workspace: Path) -> tuple[str, str, str]:
     return (script, expect, failure) if script.strip() and expect and failure else ("", "", "")
 
 
-def evaluate(root: Path, name: str, subject: str, *, model: str = "sonnet", minutes: int = 30,
+def owner_model(provider: str) -> str | None:
+    """SR-481: the model the owner picked for the evaluator (iaso models set evaluator), when
+    the provider it names is ``provider``, the one that runs; else None."""
+    from iaso.understand import modelmenu
+
+    picked = modelmenu.pick("evaluator")
+    return picked[1] if picked and picked[0] == provider else None
+
+
+def evaluate(root: Path, name: str, subject: str, *, model: str | None = None, minutes: int = 30,
              claude: Any = runmod._claude_call, binary: str | None = None,
              runs_dir: Path | None = None, host: str | None = None) -> Verdict:
     """SR-397 EX-7: one fresh session (no ``--resume``) in a folder outside the repository.
@@ -221,6 +230,17 @@ def evaluate(root: Path, name: str, subject: str, *, model: str = "sonnet", minu
 
         first = str(load_config(root).understand.dispatch or "").split(",")[0].strip().lower()
         host = "hermes" if first == "hermes" else "claude-code"
+    if model is None:   # an explicit model wins; else the owner's pick for the provider that runs
+        runs = "hermes"
+        if host != "hermes":   # DEC-745: the owner's pick, roles, dispatch, then the project's
+            from iaso.contracts import NoModel
+            from iaso.understand.dispatch import providers
+
+            try:
+                runs = providers.provider_of(root, role="evaluator")[0]
+            except NoModel:
+                runs = ""     # the claude path below says what is missing
+        model = owner_model(runs) or "sonnet"
     if host == "hermes":
         import functools
 
@@ -392,7 +412,7 @@ def _intent_of(index: Any, record: Any) -> str:
     return ""
 
 
-def _log_run(core: Any, name: str, got: Verdict, level: str) -> None:
+def _log_run(core: Any, name: str, got: Verdict, level: str | None) -> None:
     """SR-467: the evaluator's run in the model-run log, with its provider and model; a run
     its provider could not serve is waiting, with the cause."""
     from iaso import modelruns
@@ -402,7 +422,7 @@ def _log_run(core: Any, name: str, got: Verdict, level: str) -> None:
 
     try:
         provider = providers.provider_of(core, None, "evaluator")[0]
-        model = model_of(core.config, level, provider)
+        model = model_of(core.config, level or owner_model(provider) or "sonnet", provider)
     except Exception:  # noqa: BLE001 - no provider to name: nothing to log
         return
     waiting = got.verdict == "could not check" and host_unavailable(got.summary)
@@ -454,7 +474,7 @@ def evaluate_proofs(core: Any, ids: list[str], *, run: Any = evaluate,
         except Exception as exc:  # noqa: BLE001 - one evaluator's crash keeps the others' verdicts
             got = Verdict(name, "could not check",
                           f"the evaluator's run failed: {type(exc).__name__}: {exc}", Path())
-        _log_run(core, name, got, kw.get("model", "sonnet"))
+        _log_run(core, name, got, kw.get("model"))
         return got
 
     with ThreadPoolExecutor(max_workers=len(groups) or 1) as pool:

@@ -682,3 +682,34 @@ def test_3f272f4d_the_hermes_brief_says_a_case_never_tests_the_built_tree(tmp_pa
            f"into {workspace}/tree" in text
     assert "Every case runs on that copy" not in text
     assert "&&" not in text.split("Start by making your own copy")[1].split("That copy")[0]
+
+
+@pytest.mark.sr("SR-481")
+def test_sr481_the_evaluator_runs_the_model_the_owner_picked_and_an_explicit_one_wins(
+        core, tmp_path, monkeypatch, capsys) -> None:
+    """The owner's pick for the evaluator (understand.parts.evaluator in their own settings)
+    is the model `iaso evaluate proof` runs and logs; an explicit --model still wins."""
+    from understand.providers_helpers import machine, write_yaml
+
+    from iaso import modelruns
+
+    machine(tmp_path, monkeypatch, "claude")
+    write_yaml(Path(os.environ["IASO_HOME"]) / "config.yaml", {"understand": {"parts": {
+        "evaluator": {"provider": "claude-code", "model": "claude-opus-picked"}}}})
+    fake = Fake()
+    go(core, ["SR-001"], fake)
+    assert fake.calls[-1]["model"] == "claude-opus-picked"
+    assert modelruns.read(core.root)[-1]["model"] == "claude-opus-picked"
+    go(core, ["SR-001"], fake, model="claude-haiku-explicit")
+    assert fake.calls[-1]["model"] == "claude-haiku-explicit"
+    # the command leaves the model to the pick: it passes none of its own
+    seen = {}
+    monkeypatch.setattr(proofcheck, "evaluate_proofs",
+                        lambda core, ids, **kw: seen.update(kw) or [])
+    cli.main(["evaluate", "proof", "SR-001", "--root", str(core.root)])
+    assert seen["model"] is None
+    # a pick naming another provider than the one that runs is not used
+    write_yaml(Path(os.environ["IASO_HOME"]) / "config.yaml", {"understand": {"parts": {
+        "evaluator": {"provider": "codex", "model": "gpt-picked"}}}})
+    assert proofcheck.owner_model("claude-code") is None
+    assert proofcheck.owner_model("codex") == "gpt-picked"
