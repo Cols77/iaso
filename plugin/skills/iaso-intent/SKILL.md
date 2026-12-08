@@ -113,8 +113,7 @@ linked-study offer if you reserved the study for a walkthrough. Continue buildin
 owner chooses the depth or a clip is rendered.
 
 Stage C, build and prove: build the plan, show the proof the owner stated, record it with
-`iaso proof SR-### --evidence ...`. Reuse the opening example in the delivery comparison
-and attach it as the design presentation guide describes. Then pick the build step's study as in stage A
+`iaso proof SR-### --evidence ...`, pick the build step's study as in stage A
 (`iaso study candidates --json`, then `iaso study propose` one idea or none), then
 `iaso intent done`. It refuses while a proof is missing; `iaso intent status` says
 which gate is open. When the edit hook reports a link stale, before the turn ends: repin it

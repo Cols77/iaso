@@ -80,12 +80,14 @@ const tests = await agent([
   'Use {iaso} intent status --json' + SESSION + ' to find the loop and its baseline. Run {iaso} intent review-plan --intent ' + intent + SESSION + ' with --plan-file <plan> --preview-file <markdown> and any --baseline-source flags. Save the output separately.',
   'Write no implementation. Return ok and a finding naming the test files, planArgs with the quoted plan, preview and evidence flags, and candidate with the review-plan output path.',
 ].join('\n'), { label: 'plan tests', phase: 'Plan', model: LEVEL.sonnet, schema: STEP })
-if (!tests || !tests.ok || !tests.planArgs || !tests.candidate) {
+if (!tests || !tests.ok) {
   return { built: [], failed: [], questions: tests && tests.question ? [tests.question] : [], done: false, stopped: 'plan tests: ' + (tests ? tests.finding : 'no result') }
 }
 const gate = await agent([
   STATE, '', WORKTREE, '',
-  'Read the iaso-intent design presentation guide. First read the brief by itself, then check the plan and evidence in the review snapshot at ' + tests.candidate + '. Use the same review turn for both passes.',
+  tests.candidate && tests.planArgs
+    ? 'Read the iaso-intent design presentation guide. First read the brief by itself, then check the plan and evidence in the review snapshot at ' + tests.candidate + '. Use the same review turn for both passes.'
+    : 'The planning step did not return the review snapshot and its file arguments. Report a refused plan gate and identify the missing handoff. Do not run a plan gate without a reviewed revision.',
   'Write the revision from that snapshot and findings as {revision, findings: [{level, what}]}. Include any material cold-reader defects, open conflicts, unanswered questions and plan items without a failing test.',
   'When the brief and plan are ready, {iaso} intent gate plan --intent ' + intent + ' --findings <file> ' + (tests.planArgs || '') + SESSION,
   'If motion would teach a difficult transition, offer {iaso} study propose --for-preview <slug> at recommended depth video using the owning session. A waiting question or previously offered study does not hold the build. Do not render media in this workflow.',
