@@ -125,6 +125,9 @@ class Judge:
         self.asked.append(shown)
         return self.answer
 
+    def within_requirement(self, **shown):     # SR-499: reads a record the fix adds
+        return self.answer
+
 
 def _fix(repo: Path, fixer: Fixer, answer: Meaning, rounds: int = 3):
     core = open_core(repo)

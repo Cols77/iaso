@@ -475,8 +475,8 @@ def _covering(wt: Path, paths: list[str], runner: Runner) -> tuple[bool, str]:
 def _trace_new_code(core: Any, wt_core: Any, wt: Path, case: dict[str, Any],
                     judge: Any) -> str:
     """SR-499: the guards of a normal session before the commit. Each source file the fix adds
-    that no record links gets a proposed requirement linked to it (its judge job queued here);
-    code added to a linked file is read by the judge against the
+    that no record links gets a proposed requirement linked to it, read by the judge before the
+    commit; code added to a linked file is read by the judge against the
     requirement it is linked to. Returns why the round fails, or ``""``."""
     from iaso.capture.records import new_record
     from iaso.contracts import Target
@@ -495,16 +495,18 @@ def _trace_new_code(core: Any, wt_core: Any, wt: Path, case: dict[str, Any],
             f"{case['id']} ({case.get('detail', '')[:120]}) and nothing else."})
         wt_core.add_link(record.id, "implemented_by", Target(path=path))
         made.append(record.id)
-    if made:    # SR-499: judged before the commit, queued the way a capture queues it
-        from types import SimpleNamespace
-
-        from iaso.understand.judge import queue_for_capture
-
-        queue_for_capture(wt_core, SimpleNamespace(written=made, updated=()))
+    asker = getattr(judge, "within_requirement", None)
+    # SR-499: each new record is judged before the commit
+    for path, rid in zip(untraced, made, strict=True):
+        if not asker:       # no judge: the record would stay unjudged, so the round does not commit
+            return f"{path}: no judge could read the new record {rid}"
+        meaning = asker(requirement=_requirement_text(wt_core.index()[rid]), path=path,
+                        added=(wt / path).read_text(encoding="utf-8", errors="replace"))
+        if not meaning.unchanged:
+            return f"{path}: the new record {rid} does not hold: {meaning.reason}"
     if untraced:
         core.log_append("events", "selfdebug-guard", {"case": case["id"], "untraced": untraced,
                                                       "records": made})
-    asker = getattr(judge, "within_requirement", None)
     for path, record in linked.items():
         if path not in new and path in set(_changed(wt)) and asker:
             added = [ln for ln in _git(wt, "diff", "--cached", "-U0", "HEAD", "--", path)

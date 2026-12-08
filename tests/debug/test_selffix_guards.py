@@ -1,3 +1,4 @@
+# ruff: noqa: F811
 """SR-499: the self-debug fix meets every guard of a normal session before it is committed:
 code no record links gets a proposed record, linked and judged; a fix keeping to linked code is
 checked against the requirement it sits in; a fix needing a new meaning asks the owner once. The
@@ -10,9 +11,9 @@ from pathlib import Path
 import pytest
 from debug.test_selffix import (  # noqa: F401
     BRANCH,
+    CASE,
     Fixer,
     Judge,
-    CASE,
     Runner,
     _fix,
     _git,
@@ -70,8 +71,9 @@ def adds_inside_linked_file(wt: Path) -> None:
 def test_ex1_new_code_no_record_links_gets_a_proposed_linked_record_before_the_commit(
         iaso_repo: Path) -> None:
     fixer = Fixer(adds_helper)
-    out, _, _ = _gfix(iaso_repo, fixer, GuardJudge())
+    out, _, judge = _gfix(iaso_repo, fixer, GuardJudge())
     assert out.state == "fixed", out.detail
+    assert any(s["path"] == HELPER for s in judge.within_asked)   # judged before the commit
     tree = _git(iaso_repo, "ls-tree", "-r", "--name-only", BRANCH)
     assert HELPER in tree
     wt_core = open_core(fixer.wt) if fixer.wt.exists() else None
@@ -98,12 +100,19 @@ def test_ex1_without_the_record_the_case_stays_open(iaso_repo: Path, monkeypatch
     assert _git(iaso_repo, "rev-list", "--count", f"main..{BRANCH}").strip() == "0"
 
 
+def test_ex1_a_new_record_the_judge_refuses_commits_nothing(iaso_repo: Path) -> None:
+    out, _, _ = _gfix(iaso_repo, Fixer(adds_helper), GuardJudge(within=False), rounds=1)
+    assert out.state != "fixed"
+    assert _git(iaso_repo, "rev-list", "--count", f"main..{BRANCH}").strip() == "0"
+
+
 def test_ex2_a_fix_inside_linked_code_keeping_its_meaning_commits_as_before(
         iaso_repo: Path) -> None:
     fixer = Fixer(fixes_add)
     out, _, sonnet = _fix(iaso_repo, fixer, Meaning(True, "same", 0.9))
     assert out.state == "fixed" and _state(iaso_repo) == "resolved"
-    assert not list(open_core(iaso_repo).log_read("events", ["selfdebug-guard"]))   # nothing untraced
+    # nothing untraced
+    assert not list(open_core(iaso_repo).log_read("events", ["selfdebug-guard"]))
 
 
 def test_ex4_code_added_to_a_linked_file_is_checked_against_its_requirement(
