@@ -174,7 +174,8 @@ def test_ex2_a_stale_link_is_repinned_when_the_meaning_holds_else_nothing_is_com
         iaso_repo: Path) -> None:
     fixer = Fixer(fixes_add)
     out, _, _ = _fix(iaso_repo, fixer, Meaning(False, "add now adds"), rounds=1)
-    assert out.state == "reported" and "SR-001#0" in out.detail
+    # SR-509: the fix edits no record, so a changed meaning goes to the owner (SR-326 EX-3)
+    assert out.state == "owner" and "SR-001#0" in out.detail
     assert _state(iaso_repo) == "open"
     assert _git(iaso_repo, "rev-list", "--count", f"main..{BRANCH}").strip() == "0"
     out, _, _ = _fix(iaso_repo, fixer, Meaning(True, "the same meaning"))
@@ -185,13 +186,9 @@ def test_ex2_a_stale_link_is_repinned_when_the_meaning_holds_else_nothing_is_com
 
 def test_ex3_a_changed_meaning_is_one_owner_question_and_no_commit(
         iaso_repo: Path, write_record) -> None:
-    def rewords(wt: Path) -> None:
-        fixes_add(wt)
-        (wt / ".iaso" / "requirements" / "SR-001.md").write_text(
-            SR1.format(suffix=", rounded to two decimals"), "utf-8")
-
-    fixer = Fixer(rewords)
-    out, _, _ = _fix(iaso_repo, fixer, Meaning(False, "the sum is now rounded"))
+    # SR-509: the fix changes code only; the judge reads the moved link's meaning as changed
+    fixer = Fixer(fixes_add)
+    out, _, _ = _fix(iaso_repo, fixer, Meaning(False, "the sum is now rounded to two decimals"))
     assert out.state == "owner" and _state(iaso_repo) == "open"
     assert _git(iaso_repo, "rev-list", "--count", f"main..{BRANCH}").strip() == "0"
     asked = judge.questions_path(iaso_repo, stale.current_session(iaso_repo))

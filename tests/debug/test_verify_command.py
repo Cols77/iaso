@@ -23,8 +23,9 @@ from debug.test_selffix import (  # noqa: F401 - the fixtures and the scripted f
     no_real_models,
 )
 
-from iaso import debug, selfdebug
+from iaso import debug, selfdebug, stale
 from iaso.api import open_core
+from iaso.understand import judge
 from iaso.understand.repin import Meaning
 
 pytestmark = pytest.mark.sr("SR-510")
@@ -72,3 +73,16 @@ def test_a_round_that_edits_a_requirement_does_not_verify_naming_it(work, capsys
         SR1.format(suffix=" of any two numbers"), "utf-8")
     assert _verify(root, wt) == 1
     assert "SR-001" in capsys.readouterr().out
+
+
+def test_ex3_a_meaning_change_is_one_owner_question_and_not_resolved(
+        work, capsys, monkeypatch) -> None:
+    root, wt = work
+    fixes_add(wt)
+    monkeypatch.setattr(debug, "VERIFY_JUDGE",
+                        Judge(Meaning(False, "the sum is now rounded to two decimals")))
+    assert _verify(root, wt) == 1
+    assert "question" in capsys.readouterr().out
+    asked = judge.questions_path(root, stale.current_session(root)).read_text("utf-8")
+    assert asked.count('"key"') == 1
+    assert [c["state"] for c in debug.all_cases(root) if c["id"] == CASE] in ([], ["open"])
