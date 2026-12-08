@@ -267,6 +267,7 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     _step(ctx, skipped, "conflicts",
           lambda: _apply_conflicts(core, ctx.session_id, live, key_of, lines,
                                    (ctx.data.get("tool_input") or {}).get("questions") or []))
+    _step(ctx, skipped, "early", lambda: lines.extend(_early_answers(core, ctx.session_id, live)))
     explained: list[dict] = []    # proof answers _tag_proofs already said were not counted
     elsewhere = _step(ctx, skipped, "proofs",
                       lambda: _tag_proofs(core, ctx.session_id, live, key_of, lines,
@@ -583,6 +584,13 @@ WITHOUT_VERSIONS = ("iaso: no answer was applied to {ic}: the question was asked
                     "exactly as iaso conflict ask printed it, the versions included")
 NOT_FILED = ("iaso: no answer was applied to {ic}: that question was not filed with iaso; the "
              "conflict stays open, file its question with iaso conflict ask {ic} and ask it")
+
+
+def _early_answers(core, session: str, entries: list[dict]) -> list[str]:
+    """SR-259: the owner's pick to an early conflict question ``iaso conflict ask`` filed."""
+    from iaso.awareness.answer import ASKED_FILE, apply_asked
+
+    return apply_asked(core, _pending_files(core, session, ASKED_FILE), entries)
 
 
 def _apply_conflicts(core, session: str, entries: list[dict], key_of,

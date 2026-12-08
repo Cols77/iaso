@@ -9,7 +9,9 @@ or repository file holds it."""
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import secrets
 import stat
 import subprocess
@@ -26,12 +28,14 @@ PAID_MODEL = "deepseek/deepseek-v4.1-flash-1017"
 PLUGIN_NAME = "iaso"
 
 
-def chain(model: str = DEFAULT_MODEL) -> list[str]:
+def chain(model: str = DEFAULT_MODEL, paid_fallback: bool = True) -> list[str]:
     """The models to try in order for ``model``: itself, the other free ones, the paid last.
-    Only a free model falls back; any other is tried alone."""
+    Only a free model falls back; any other is tried alone. ``paid_fallback=False``
+    (``understand.paid_fallback``) leaves the paid model out."""
     if not model.endswith(":free"):
         return [model]
-    return [model, *(m for m in (DEFAULT_MODEL, *FREE_ALTERNATES) if m != model), PAID_MODEL]
+    free = [model, *(m for m in (DEFAULT_MODEL, *FREE_ALTERNATES) if m != model)]
+    return [*free, PAID_MODEL] if paid_fallback else free
 
 
 def is_paid(model: str) -> bool:
@@ -44,6 +48,34 @@ def missing_key_message() -> str:
 
 def hermes_home() -> Path:
     return Path(os.environ.get("HERMES_HOME") or Path.home() / ".hermes")
+
+
+def find_key(env: Mapping[str, str] | None = None) -> str:
+    """The OpenRouter key: from ``env`` (default the process environment), else from the active
+    Hermes profile's ``.env`` (``HERMES_HOME``, default ``~/.hermes``). Empty when neither has
+    it. The key is returned, never printed."""
+    env = os.environ if env is None else env
+    if env.get(KEY_ENV):
+        return env[KEY_ENV]
+    home = Path(env.get("HERMES_HOME") or Path.home() / ".hermes")
+    try:
+        lines = (home / ".env").read_text("utf-8").splitlines()
+    except (OSError, ValueError):
+        return ""
+    for line in lines:
+        if not _defines_key(line):
+            continue
+        body = line.strip()
+        if body.startswith("export "):
+            body = body[len("export "):].lstrip()
+        value = body.split("=", 1)[1].strip()
+        if len(value) >= 2 and value[0] == value[-1] == '"':
+            return value[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+        if len(value) >= 2 and value[0] == value[-1] == "'":
+            return value[1:-1]
+        # an unquoted value ends at an inline comment, as judgment.decider.parse_env_value reads it
+        return value.split(" #", 1)[0].split("\t#", 1)[0].strip()
+    return ""
 
 
 def _defines_key(line: str) -> bool:
@@ -89,10 +121,14 @@ def write_key(home: Path, value: str, *, dry_run: bool = False) -> str:
     return "changed"
 
 
-def setup(home: Path | None = None, *, dry_run: bool = False) -> list[str]:
+def setup(home: Path | None = None, *, dry_run: bool = False, key: str = "",
+          paid_fallback: bool = True) -> list[str]:
     """Write the OpenRouter provider, the default model and the fallback chain into the
     profile's ``config.yaml``, keeping every other entry. Returns the lines to print.
-    ``dry_run`` reads the file and reports what would change, writing nothing."""
+    ``dry_run`` reads the file and reports what would change, writing nothing. ``key`` is the
+    key to write (default: ``find_key()``), so a caller never puts it in ``os.environ``
+    (report-ebef4ca0); ``paid_fallback=False`` (understand.paid_fallback) leaves the paid model
+    out of the profile's fallbacks too."""
     import yaml
 
     home = home or hermes_home()
@@ -106,7 +142,7 @@ def setup(home: Path | None = None, *, dry_run: bool = False) -> list[str]:
     model.update({"provider": "openrouter", "base_url": BASE_URL, "default": DEFAULT_MODEL})
     config["model"] = model
     config["fallback_providers"] = [{"provider": "openrouter", "model": m}
-                                    for m in chain()[1:]]
+                                    for m in chain(DEFAULT_MODEL, paid_fallback)[1:]]
     # Hermes loads a plugin only when the profile's plugins.enabled lists it: list iaso here
     plugins = config.get("plugins") if isinstance(config.get("plugins"), dict) else {}
     enabled = plugins.get("enabled") if isinstance(plugins.get("enabled"), list) else []
@@ -116,20 +152,20 @@ def setup(home: Path | None = None, *, dry_run: bool = False) -> list[str]:
     config["plugins"] = plugins
     text = yaml.safe_dump(config, sort_keys=False, allow_unicode=True)
     changed = not path.exists() or path.read_text("utf-8") != text
-    key = os.environ.get(KEY_ENV, "")
+    key = key or find_key()
     if not key:
         raise ValueError(missing_key_message())
     key_state = write_key(home, key, dry_run=dry_run)
     if dry_run:
         state = "would change" if changed else "already set"
         return [f"Hermes model: {DEFAULT_MODEL} on OpenRouter ({path}: {state}, nothing written)",
-                "fallbacks: " + ", ".join(chain()[1:]),
+                "fallbacks: " + ", ".join(chain(DEFAULT_MODEL, paid_fallback)[1:]),
                 f"{KEY_ENV} in {home / '.env'}: {key_state}, nothing written"]
     if changed:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, "utf-8")
     return [f"Hermes model: {DEFAULT_MODEL} on OpenRouter ({path})",
-            "fallbacks: " + ", ".join(chain()[1:]),
+            "fallbacks: " + ", ".join(chain(DEFAULT_MODEL, paid_fallback)[1:]),
             f"the {PLUGIN_NAME} plugin is in this profile's plugins.enabled",
             f"{KEY_ENV} from the environment is in Hermes's own secrets file {home / '.env'} "
             f"(owner-only, {key_state}); no iaso or repository file holds it",
@@ -148,9 +184,60 @@ def profiles_root() -> Path:
     return account / ".hermes" / "profiles"
 
 
+LEFT_BEHIND_S = 3600   # a profile named without its process id is taken as left behind after
+OWNER_FILE = ".iaso-owner"    # the host and process that made the profile
+_PID_NAME = re.compile(r"([0-9]+)-[0-9a-f]+")
+
+
+def _host() -> str:
+    import socket
+
+    return socket.gethostname()
+
+
+def _left_behind(old: Path, prefix: str) -> bool:
+    """Whether profile ``old`` belongs to no running evaluator: made on this host by a process
+    that is gone, or named the old way (no process id) and ``LEFT_BEHIND_S`` old. A profile of
+    another host (a shared home) is never taken: its process cannot be seen from here."""
+    import time
+
+    from iaso.understand.worker import _pid_alive  # Windows-safe: os.kill would end it there
+
+    named = _PID_NAME.fullmatch(old.name[len(prefix):])
+    try:
+        host = json.loads((old / OWNER_FILE).read_text("utf-8")).get("host")
+    except (OSError, ValueError, AttributeError):
+        host = None
+    aged = time.time() - old.stat().st_mtime >= LEFT_BEHIND_S
+    if named is None:   # no process id in the name (made before it was there): age alone
+        return aged
+    if host is None:    # no host marker (never written, or caught between folder and marker):
+        # old and its process gone, so a live evaluator running past the hour keeps it
+        return aged and not _pid_alive(int(named.group(1)))
+    return host == _host() and not _pid_alive(int(named.group(1)))
+
+
+def _sweep_left_behind(root: Path, prefix: str) -> None:
+    """report-ba4b4059: an evaluator killed mid-run (a terminal's timeout) never reaches its
+    cleanup and leaves its profile behind, key file included. Before a new profile is made,
+    every ``prefix`` profile left behind (``_left_behind``) loses its key file first, then its
+    folder. Nothing here may stop the new profile: a profile that cannot be read or removed
+    is left for a later sweep."""
+    import shutil
+
+    for old in root.glob(prefix + "*") if root.is_dir() else ():
+        try:
+            if not old.is_dir() or not _left_behind(old, prefix):
+                continue
+            (old / ".env").unlink(missing_ok=True)
+        except (OSError, ValueError, OverflowError):
+            continue
+        shutil.rmtree(old, ignore_errors=True)
+
+
 @contextmanager
 def throwaway_profile(binary: str, env: Mapping[str, str] | None = None,
-                      prefix: str = "iaso-eval-") -> Iterator[Path]:
+                      prefix: str = "iaso-eval-", paid_fallback: bool = True) -> Iterator[Path]:
     """A fresh Hermes profile, set up for OpenRouter with the key in its own secrets file
     (DEC-712), yielded as its home folder and deleted, secrets file included, on the way out.
 
@@ -161,20 +248,19 @@ def throwaway_profile(binary: str, env: Mapping[str, str] | None = None,
     profile to Hermes before iaso's plugin is installed in it (the caller installs it, then
     makes the first Hermes call)."""
     base = {k: v for k, v in (os.environ if env is None else env).items() if k != "HERMES_HOME"}
-    name = prefix + secrets.token_hex(4)
+    _sweep_left_behind(profiles_root(), prefix)
+    # the process id in the name and the host beside it tell a later run whether this one can
+    # still clean up itself
+    name = f"{prefix}{os.getpid()}-{secrets.token_hex(4)}"
     home = profiles_root() / name
     home.mkdir(parents=True)
     try:
-        saved = os.environ.get(KEY_ENV)
-        try:
-            if base.get(KEY_ENV):
-                os.environ[KEY_ENV] = base[KEY_ENV]
-            setup(home)
-        finally:
-            if saved is None:
-                os.environ.pop(KEY_ENV, None)
-            else:
-                os.environ[KEY_ENV] = saved
+        (home / OWNER_FILE).write_text(json.dumps({"host": _host(), "pid": os.getpid()}),
+                                       "utf-8")
+        # the key goes straight to setup: os.environ is never changed, so evaluator groups
+        # running in threads cannot leave it there for later children (report-ebef4ca0)
+        setup(home, key=find_key(os.environ if env is None else env),
+              paid_fallback=paid_fallback)
         yield home
     finally:
         import shutil

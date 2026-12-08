@@ -130,3 +130,13 @@ def test_a_decision_model_call_is_listed_with_its_model(world, capsys) -> None:
     modelruns.record(world, "judge-1", "judge", "decision-model", "heygen/x", "ran")
     line = _line(_shown(world, capsys), "judge-1")
     assert "decision-model" in line and "heygen/x" in line
+
+
+def test_a_run_outside_any_repository_is_not_logged_and_does_not_fail() -> None:
+    """batch ten (main 7660e5b7d7 + report-b2546e5d): a dispatcher built with no repository has
+    no root; logging its failed run raised TypeError and hid the run's own error. ``record``
+    never raises, as it says: with no root there is nothing to add to."""
+    from iaso import modelruns
+
+    modelruns.record(None, "j1", "read", "hermes", "x/y:free")
+    modelruns.failed(None, "j1", "read", "hermes", "x/y:free", RuntimeError("boom"))

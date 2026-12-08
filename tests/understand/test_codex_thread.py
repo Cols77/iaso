@@ -132,3 +132,17 @@ def test_an_unknown_spelling_is_neither_read_nor_clarified(monkeypatch: pytest.M
     assert called == []
     hooks.on_prompt(ctx, None, {"text": WORDS, "digest": "d"})
     assert called == ["read", "clarify"]
+
+
+def test_named_session_without_a_message_opens_no_loop(
+        repo: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]) -> None:
+    for name in (*SESSION_ENV, "CODEX_THREAD_ID"):
+        monkeypatch.delenv(name, raising=False)
+    log_prompt(repo, "/iaso intent something else", session="claude-other")
+    assert cmd_intent.run("intent", ["open", "--wait", "--session", "smoke-proof", "--json",
+                                     "--timeout", "5", "--root", str(repo)]) == EXIT_FINDINGS
+    out = json.loads(capsys.readouterr().out)
+    text = " ".join(out["lines"])
+    assert out["loop"] is None
+    assert "smoke-proof" in text and "start building" not in text

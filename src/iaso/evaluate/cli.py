@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -41,7 +42,6 @@ def _case(command: str, argv: list[str]) -> int:
 
     from iaso.cliutil import resolve_root
     from iaso.evaluate import owner, tasks
-    from iaso.evaluate import run as runmod
 
     parser = argparse.ArgumentParser(prog=f"iaso {command} case",
                                      description="Run an evaluation case folder.")
@@ -51,20 +51,80 @@ def _case(command: str, argv: list[str]) -> int:
     parser.add_argument("--max-minutes", type=int, default=20, metavar="N")
     parser.add_argument("--max-turns", type=int, metavar="N")
     parser.add_argument("--max-exchanges", type=int, metavar="N")
+    parser.add_argument("--host", choices=("claude-code", "hermes"), default="claude-code")
     parser.add_argument("--runs-dir", default=None)
     parser.add_argument("--root", default=None)
+    parser.add_argument("--built-tree", action="store_true",
+                        help="start the scratch repository from the files --root tracks")
     args = parser.parse_args(argv)
     try:
         task = tasks.load_case(args.folder)
     except (OSError, ValueError) as exc:
         print(f"iaso: evaluate case: {exc}")
         return 2
+    from iaso.evaluate import run as runmod
+
+    # report-d00cbd91: inside the Hermes proof evaluator a case runs only in its own copy
+    why = runmod.case_outside_copy(args.folder, args.runs_dir, resolve_root(args.root),
+                                   [task.agent_brief, task.owner_brief, *task.requests])
+    if why:
+        print(f"iaso: evaluate case: {why}")
+        return 2
+    extra: dict[str, Any] = {}
+    stand_in = owner.ScriptedOwner(args.owner_model, root=resolve_root(args.root))
+    if args.host == "hermes":   # SR-477: Hermes works and plays the owner, no Claude
+        import contextlib
+        import functools
+        import shutil
+
+        from iaso.evaluate import hermes_host
+        from iaso.hosts.hermes import models as hermes_models
+
+        why = hermes_host.missing()
+        if why:
+            print(f"iaso: evaluate case: {why}")
+            return 1
+        from iaso.config import load_config
+
+        log = hermes_host.ModelLog()
+        # understand.paid_fallback false keeps the case's agent and stand-in owner on free models
+        paid = load_config(resolve_root(args.root)).understand.paid_fallback
+        args.model = args.model if "/" in args.model else hermes_models.DEFAULT_MODEL
+        args.owner_model = args.model
+        stand_in = owner.ScriptedOwner(
+            args.owner_model, root=resolve_root(args.root),
+            dispatcher=hermes_host.owner_dispatcher(args.owner_model, log, paid))
+        binary = shutil.which("hermes")
+        extra = {"claude": functools.partial(hermes_host.hermes_turn, log=log,
+                                             paid_fallback=paid),
+                 "host": "hermes", "models": log, "binary": binary}
+        # the evaluator's own profile when it set one, else a throwaway of this run
+        guard: Any = contextlib.nullcontext() if os.environ.get("HERMES_HOME") \
+            else hermes_models.throwaway_profile(binary, paid_fallback=paid)
+        with guard as home:
+            if home is not None:
+                os.environ["HERMES_HOME"] = str(home)
+            try:
+                return _run_case(args, task, stand_in, extra)
+            finally:
+                if home is not None:
+                    os.environ.pop("HERMES_HOME", None)
+    return _run_case(args, task, stand_in, extra)
+
+
+def _run_case(args: Any, task: Any, stand_in: Any, extra: dict[str, Any]) -> int:
+    from iaso.cliutil import resolve_root
+    from iaso.evaluate import run as runmod
+
     try:
         runmod.run_task(resolve_root(args.root), task, model=args.model,
-                        owner=owner.ScriptedOwner(args.owner_model, root=resolve_root(args.root)),
+                        owner=stand_in, built=args.built_tree, **extra,
                         runs_dir=Path(args.runs_dir) if args.runs_dir else None,
                         limits={"exchanges": args.max_exchanges, "turns": args.max_turns,
                                 "minutes": args.max_minutes})
+    except (OSError, subprocess.CalledProcessError) as exc:   # --built-tree: no git, no repo
+        print(f"iaso: evaluate case: {exc}")
+        return 2
     except RuntimeError as exc:   # no claude or codex command, no free run folder: one line
         print(f"iaso: evaluate case: {exc}")
         return 1
@@ -140,12 +200,16 @@ def run(command: str, argv: list[str]) -> int:
             print(f"iaso: evaluate: --host hermes takes OpenRouter model ids (provider/name), "
                   f"not {', '.join(named)}")
             return 2
+        from iaso.config import load_config
+
+        paid = load_config(resolve_root(args.root)).understand.paid_fallback
         log = hermes_host.ModelLog()
         binary = shutil.which("hermes")
         stand_in = owner.ScriptedOwner(
             args.owner_model, root=root,
-            dispatcher=hermes_host.owner_dispatcher(args.owner_model, log))
-        extra = {"claude": functools.partial(hermes_host.hermes_turn, log=log),
+            dispatcher=hermes_host.owner_dispatcher(args.owner_model, log, paid))
+        extra = {"claude": functools.partial(hermes_host.hermes_turn, log=log,
+                                             paid_fallback=paid),
                  "host": "hermes", "models": log}
     else:
         try:
@@ -177,7 +241,7 @@ def run(command: str, argv: list[str]) -> int:
         from iaso.hosts.hermes import models as hermes_models
 
         saved = os.environ.get("HERMES_HOME")
-        with hermes_models.throwaway_profile(binary) as home:
+        with hermes_models.throwaway_profile(binary, paid_fallback=paid) as home:
             os.environ["HERMES_HOME"] = str(home)
             try:
                 return _run(root, task, args, kw)

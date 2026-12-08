@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -94,8 +95,33 @@ def codex_binary() -> str | None:
 CODEX_MISSING = "the codex command was not found on this machine: Codex cannot run this here"
 
 
+_NOT_SEEDED = (".git", ".iaso", ".claude", ".codex", ".agents", ".hermes", ".cursor",
+               ".mcp.json", "CLAUDE.md", "AGENTS.md")   # at any depth
+
+
+def seed_built_tree(scratch: Path, built: Path) -> None:
+    """report-3f272f4d: the files ``built`` tracks (its code, tests and docs; never its git
+    data, iaso records, host settings or agent instructions) are copied into ``scratch``, so a
+    case's agent works on the built code instead of writing it again from nothing."""
+    out = subprocess.run(["git", "-C", str(built), "ls-files", "-z"], capture_output=True,
+                         check=True).stdout
+    skipped = []
+    for name in filter(None, out.split(b"\0")):
+        rel = Path(os.fsdecode(name))
+        source = Path(built) / rel
+        if any(part in _NOT_SEEDED for part in rel.parts):
+            continue
+        if source.is_symlink() or not source.is_file():   # a link is never followed; a gitlink
+            skipped.append(rel.as_posix())                 # (submodule) is a folder
+            continue
+        (scratch / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, scratch / rel)
+    if skipped:
+        print(f"iaso: evaluate case: not copied (symlinks, submodules): {', '.join(skipped)}")
+
+
 def scratch_repo(parent: Path, host: Path | None = None, *, agent: str = "claude-code",
-                 judge_model: str = "") -> Path:
+                 judge_model: str = "", built: bool = False) -> Path:
     """A git repository with a first commit (so hooks work), adopted by iaso with the hooks of
     ``agent`` installed (Claude Code's by the owner's choice, DEC-306; SR-466: Codex's from a
     Codex session; SR-477: Hermes's) and a judge named from ``host``."""
@@ -106,6 +132,8 @@ def scratch_repo(parent: Path, host: Path | None = None, *, agent: str = "claude
     _git(root, "config", "user.email", "eval@example.com")
     _git(root, "config", "user.name", "Eval")
     _git(root, "commit", "-q", "--allow-empty", "-m", "initial")
+    if built and host:   # a case about the built tree starts from it (report-3f272f4d)
+        seed_built_tree(root, host)
     init_repo(root)
     _name_the_judge(root, host)
     _test_with_the_hosts_python(root, host)
@@ -242,6 +270,59 @@ def codex_contained() -> list[str]:
 
 # set in the Codex evaluator's environment, so the Codex sessions its case starts know of it
 EVALUATOR_SANDBOX = "IASO_EVAL_SANDBOX"
+# report-d00cbd91: set by the proof evaluator on Hermes, which has no sandbox: its own
+# workspace, and every checkout of the repository it checks (os.pathsep-separated)
+EVAL_WORKSPACE = "IASO_EVAL_WORKSPACE"
+EVAL_TREE = "IASO_EVAL_TREE"
+
+
+def copy_commands(tree: Any, home: Any) -> list[str]:
+    """The two commands, run one after the other, that make the Hermes evaluator's throwaway
+    copy of ``tree`` under ``home`` with no way back to the real repository (its origin
+    removed, no hard links). Two plain commands, not one joined by ``&&``: the evaluator's shell
+    runs only plain commands (proofcheck.BRIEF). Paths are shell-quoted: a folder with a space
+    would split the command."""
+    import shlex
+
+    copy = shlex.quote(f"{home}/tree")
+    return [f"git clone --quiet --no-hardlinks {shlex.quote(str(tree))} {copy}",
+            f"git -C {copy} remote remove origin"]
+
+
+def copy_steps(tree: Any, home: Any) -> str:
+    """``copy_commands`` as words: each in backticks, the second after "then"."""
+    first, second = copy_commands(tree, home)
+    return f"`{first}`, then `{second}`"
+
+
+def case_outside_copy(folder: Any, runs_dir: Any, root: Any, texts: Sequence[str],
+                      env: Mapping[str, str] | None = None) -> str:
+    """report-d00cbd91: inside a Hermes proof evaluator (``EVAL_WORKSPACE`` set), a case runs
+    only in the evaluator's own throwaway copy: its repository, its folder and its runs folder
+    all lie in the workspace, and none of its texts names a checkout of the real repository
+    (a case agent told to work there did, and committed a held merge). Returns why the case
+    may not run, or "" (always "" outside such an evaluator)."""
+    env = os.environ if env is None else env
+    workspace = env.get(EVAL_WORKSPACE)
+    if not workspace:
+        return ""
+    home = Path(workspace).resolve()
+    trees = [t for t in str(env.get(EVAL_TREE) or "").split(os.pathsep) if t]
+    how = (f"make your throwaway copy first ({copy_steps(trees[0] if trees else '<tree>', home)})"
+           f", write the case under {home}, and run `iaso evaluate case {home}/<case> --root "
+           f"{home}/tree --runs-dir {home}/runs`")
+    for what, path in (("the repository", root), ("the case folder", folder),
+                       ("the runs folder", runs_dir)):
+        if path is None or not Path(path).resolve().is_relative_to(home):
+            return (f"{what} ({path or 'not given'}) is outside your workspace {home}: a case "
+                    f"never runs on the real repository; {how}")
+    for tree in trees:
+        # the path itself, not a longer name that starts with it (/x/repo.bak, /x/repository)
+        named = re.compile(re.escape(tree.rstrip("/")) + r"(?![\w-])(?!\.[\w-])")
+        if any(named.search(text or "") for text in texts):
+            return (f"the case names the repository being checked ({tree}): a case works only "
+                    f"in its own copy; {how}")
+    return ""
 
 
 def inside_evaluator_sandbox() -> bool:
@@ -411,7 +492,7 @@ def _new_run_dir(parent: Path, name: str) -> Path:
 def run_task(root: Path, task: Any, *, model: str, owner: Any, runs_dir: Path | None = None,
              claude=claude_turn, now=time.monotonic, binary: str | None = None,
              limits: dict[str, int | None] | None = None, host: str = "claude-code",
-             models: Any = None) -> RunResult:
+             models: Any = None, built: bool = False) -> RunResult:
     from iaso.config import load_config, model_of
     from iaso.hosts.claude_code import claude_binary, claude_missing
 
@@ -431,7 +512,7 @@ def run_task(root: Path, task: Any, *, model: str, owner: Any, runs_dir: Path | 
     try:   # the run folder keeps what is needed; the scratch repository never outlives the run
         return _run_task(root, task, home, model=model, owner=owner, runs_dir=runs_dir,
                          claude=claude, now=now, binary=binary, limits=limits, host=agent,
-                         models=models)
+                         models=models, built=built)
     finally:
         from iaso.understand.recover import forget_sessions_under
 
@@ -455,14 +536,14 @@ def _log_turn(roots: tuple[Path, Path], job: str, provider: str, model: str,
 def _run_task(root: Path, task: Any, home: Path, *, model: str, owner: Any,
               runs_dir: Path | None, claude, now, binary: str,
               limits: dict[str, int | None] | None, host: str = "claude-code",
-              models: Any = None) -> RunResult:
+              models: Any = None, built: bool = False) -> RunResult:
     limits = {**NO_LIMITS, **(limits or {})}
     run_cap_s = limits["minutes"] * 60 if limits["minutes"] else None
     root = Path(root)
     run_dir = _new_run_dir(runs_dir or state_dir(root) / "eval" / "runs",
                            f"{time.strftime('%Y%m%dT%H%M%S')}-{task.name}-"
                            + re.sub(r"[^\w.-]", "-", model))
-    scratch = scratch_repo(home, host=root, agent=host, judge_model=model)
+    scratch = scratch_repo(home, host=root, agent=host, judge_model=model, built=built)
     transcript: list[Turn] = []
     state: dict[str, Any] = {"session": None, "start": now(), "out_of_time": False}
 
