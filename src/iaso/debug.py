@@ -574,6 +574,28 @@ def _prune(root: Path | str, slim: bool = False) -> int:
     return 0
 
 
+def _verify(core: Any, ids: list[str], worktree: str | None, test: str | None) -> int:
+    """SR-510: ``iaso debug verify <case> --worktree W --test T`` runs the background fixer's
+    verification (``selfdebug._verify``) on a work copy. 0 when it holds, else 1 with why."""
+    from iaso import selfdebug, stale
+    from iaso.api import open_core
+
+    if len(ids) != 1 or not worktree or not test:
+        print("usage: iaso debug verify <case id> --worktree W --test T", file=sys.stderr)
+        return 2
+    case = next((c for c in all_cases(core.root) if c["id"] == ids[0]),
+                {"id": ids[0], "target": ""})
+    wt = Path(worktree)
+    baseline = {s.link.id for s in core.link_states() if s.state in ("stale", "dangling")}
+    state, why = selfdebug._verify(core, open_core(wt), wt, test, selfdebug._runner(open_core(wt)),
+                                   None, baseline, stale.current_session(core.root), case)
+    if state:
+        print(f"iaso: debug verify: {ids[0]}: {state}: {why}")
+        return 1
+    print(f"iaso: debug verify: {ids[0]}: the fix holds")
+    return 0
+
+
 def _fix(core: Any, ids: list[str], proof_evaluator: bool = False) -> int:
     """``iaso debug fix [id]``: the self-debug workflow on demand (SR-326)."""
     from iaso import selfdebug
@@ -698,8 +720,12 @@ def run(command: str, argv: list[str]) -> int:
     parser.add_argument("--proof-evaluator", action="store_true",
                         help="iaso debug fix: the owner picked the independent evaluator for "
                              "this run's fixes at launch")
+    parser.add_argument("--worktree", help="iaso debug verify: the work copy holding the fix")
+    parser.add_argument("--test", help="iaso debug verify: the test that fails without the fix")
     args = parser.parse_args(argv)
     core = open_core(resolve_root(args.root))
+    if args.selector[:1] == ["verify"]:
+        return _verify(core, args.selector[1:], args.worktree, args.test)
     if args.selector[:1] == ["done"]:
         return _done(core.root, args.selector[1:])
     if args.selector[:1] == ["prune"]:
