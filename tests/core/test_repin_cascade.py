@@ -297,7 +297,10 @@ def test_opus_unreachable_or_unusable_is_a_plain_refusal(project: Path, answer) 
     assert _state(project) == "stale"
 
 
-def test_no_diagnoser_configured_is_the_plain_refusal(project: Path) -> None:
+def test_no_diagnoser_configured_is_the_plain_refusal(project: Path, monkeypatch) -> None:
+    from iaso.understand.dispatch import providers
+
+    monkeypatch.setattr(providers, "_installed", lambda: [])   # no provider, no fixed default
     _edit(project, CHANGED)
     result = links.repin_after_tests(open_core(project), LINK, runner=_runner,
                                      judge=Judge(False, "add now multiplies"))

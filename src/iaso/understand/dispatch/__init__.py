@@ -221,6 +221,10 @@ def configured(core: Any, *, model: str | None = None, session: str | None = Non
     return Noticed(out, core, notice) if notice and core is not None else out
 
 
+def _paid_fallback(core: Any) -> bool:
+    return bool(core.config.understand.paid_fallback) if core is not None else True
+
+
 def _host(core: Any, config: Any, choice: str, level: str, timeout_s: float) -> Dispatcher:
     from iaso.config import PROVIDER_DEFAULTS, model_of
 
@@ -240,7 +244,8 @@ def _host(core: Any, config: Any, choice: str, level: str, timeout_s: float) -> 
     if choice == "hermes":
         from iaso.understand.dispatch.hermes import HermesDispatcher
 
-        return HermesDispatcher(model=model, timeout_s=timeout_s)
+        return HermesDispatcher(model=model, timeout_s=timeout_s,
+                                paid_fallback=_paid_fallback(core))
     if choice == "openrouter":
         from iaso.understand.dispatch.openrouter import OpenRouterDispatcher
 

@@ -25,6 +25,8 @@ def record(root: Any, job: str, kind: str, provider: str, model: str | None,
            status: str = "ran", cause: str = "") -> None:
     """Add one run. ``status``: ran, waiting (the provider could not serve) or failed. Never
     raises: a log that cannot be written must not fail the run."""
+    if root is None:    # a dispatcher outside any repository has no log to add to
+        return
     row = {"at": time.strftime("%Y-%m-%dT%H:%M:%S"), "job": job, "kind": kind,
            "provider": provider, "model": model or "", "status": status,
            "cause": " ".join(str(cause).split())[:160]}

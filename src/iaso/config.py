@@ -202,6 +202,8 @@ class UnderstandConfig:
     # (``eval --repin``: the lowest threshold with no false repin); None leaves the tier off
     repin_judge_threshold: float | None = None
     diagnose_model: str = "opus"     # SR-114: diagnoses a change Sonnet says matters (SR-113)
+    # DEC-691 allows a cheap paid Hermes fallback; False keeps a run on free models only
+    paid_fallback: bool = True
     timeout_s: float = 120
     clarify_wait_s: float = 45
     reader_threshold_start: float = 0.9

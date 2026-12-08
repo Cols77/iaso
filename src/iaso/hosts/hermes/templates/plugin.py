@@ -94,12 +94,12 @@ def _parse(stdout: str) -> dict[str, Any]:
 
 
 def _run(event: str, payload: dict[str, Any], *flags: str,
-         background: bool = False) -> dict[str, Any]:
+         background: bool = False, workdir: str | None = None) -> dict[str, Any]:
     root = _adopted_root()
     if root is None:
         return dict(EMPTY)
     cwd = str(root)
-    data = json.dumps({**payload, "cwd": cwd})
+    data = json.dumps({**payload, "cwd": workdir or cwd})  # a tool's workdir is where it runs
     try:
         if background:
             child = subprocess.Popen(_argv(event, *flags), stdin=subprocess.PIPE,
@@ -269,8 +269,10 @@ def pre_tool_call(**kwargs: Any) -> dict[str, str] | None:
     if call is None:
         return None
     name, tool_input = call
+    workdir = args.get("workdir") if tool == "terminal" and isinstance(args, dict) else None
     out = _run("pre-tool", {"session_id": _session(kwargs), "tool_name": name,
-                            "tool_input": tool_input, "tool_use_id": kwargs.get("tool_call_id")})
+                            "tool_input": tool_input, "tool_use_id": kwargs.get("tool_call_id")},
+               workdir=str(workdir) if workdir else None)
     shown = out.get("hookSpecificOutput")
     shown = shown if isinstance(shown, dict) else {}
     reason = out.get("block") or (shown.get("permissionDecisionReason")

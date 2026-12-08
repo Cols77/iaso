@@ -250,7 +250,7 @@ def _model_setup(args: Any) -> int:
         print("iaso: --model-setup is `iaso hosts install hermes --model-setup`",
               file=sys.stderr)
         return 2
-    if not os.environ.get(models.KEY_ENV):
+    if not models.find_key():
         print(f"iaso: {models.missing_key_message()}; nothing was changed", file=sys.stderr)
         return 1
     try:
