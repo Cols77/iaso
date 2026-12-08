@@ -79,3 +79,18 @@ def test_ex2_a_saved_round_is_rescored_from_its_snapshots_alone(tmp_path) -> Non
     assert json.loads((rnd / "score.json").read_text()) == got
     with tarfile.open(rnd / "main.tar") as tar:
         assert not any(n.removeprefix("./").startswith(".git") for n in tar.getnames())
+
+
+def test_a_git_file_pointing_elsewhere_is_never_followed(tmp_path) -> None:
+    import io
+    import tarfile
+
+    from bench.hermes import score
+
+    tar = tmp_path / "app-after.tar"
+    with tarfile.open(tar, "w") as t:
+        data = f"gitdir: {tmp_path}/elsewhere\n".encode()
+        info = tarfile.TarInfo("./.git")
+        info.size = len(data)
+        t.addfile(info, io.BytesIO(data))
+    assert score.main_ref(tar) is None and score.main_tar(tar, tmp_path / "m.tar") is None

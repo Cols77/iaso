@@ -6,6 +6,7 @@
 #   bash bench/hermes/smoke/guided-check.sh [EVIDENCE_DIR]   (default: the pilot folder's copy)
 # Ends with "INT-151 GUIDED CHECK: ALL PASS" or "INT-151 GUIDED CHECK: FAIL".
 set -u
+export PYTHONDONTWRITEBYTECODE=1   # reads only: no __pycache__ left in the repository
 root=$(git rev-parse --show-toplevel) || { echo "run it from inside the repository"; exit 2; }
 ev=$(cd "${1:-$HOME/iaso-evocode-pilot/evidence/int151-evidence}" && pwd) || exit 2
 [ -d "$ev/smoke7" ] && [ -d "$ev/rounds" ] || { echo "no smoke7/ and rounds/ in $ev"; exit 2; }
@@ -27,7 +28,8 @@ if (set -o pipefail; cd "$root" && PYTHONPATH="$root/src:$root" "$py" -m pytest 
 echo "== 2. smoke 7 (SR-489), from its raw results"
 S=$ev/smoke7
 grep -E "^(PASS|FAIL)" "$S/smoke-summary.txt"
-grep -q "^FAIL" "$S/smoke-summary.txt" && bad "a smoke control failed" || ok "six smoke controls pass"
+if [ "$(grep -c "^PASS" "$S/smoke-summary.txt" 2>/dev/null)" = 6 ] && ! grep -q "^FAIL" "$S/smoke-summary.txt"; then
+  ok "six smoke controls pass"; else bad "the smoke summary does not show six passes and no failure"; fi
 git clone -q "$S/app.bundle" "$tmp/app" 2>/dev/null && git -C "$tmp/app" fetch -q origin 'refs/heads/*:refs/heads/*' 2>/dev/null
 "$py" - "$S" "$tmp/app" <<'PY' && ok "control: not verified on the candidate, main unchanged" || bad "control"
 import json, subprocess, sys

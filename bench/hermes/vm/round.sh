@@ -28,7 +28,9 @@ wheel=$(find "$kit/wheel" -maxdepth 1 -name 'iaso-*.whl' -print -quit 2>/dev/nul
 [[ $arm == B && -n $wheel ]] && args+=(--wheel "$wheel" --iaso-revision "$(cat "$kit/wheel/iaso-revision.txt" 2>/dev/null | head -1)")
 if (( round > 1 )); then
   prev=$(ls -d "$root/round-$((round - 1))"/attempt-* | tail -1)
-  args+=(--resume "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$prev/thread.json")")
+  sid=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"] or "")' "$prev/thread.json")
+  [[ -n $sid ]] || { echo "round $((round - 1)) left no session to resume ($prev)"; exit 1; }
+  args+=(--resume "$sid")
 fi
 docker start hermes-egress >/dev/null
 [[ $(docker inspect "$name" --format '{{.State.Running}}') == true ]] || docker start "$name" >/dev/null
@@ -44,7 +46,9 @@ docker cp "$name:/round-budget" "$attempt/budget"
 docker cp "$name:/app/." - >"$attempt/app-after.tar"
 sha256sum "$prompt" "$attempt/policy.json" "$attempt/app-before.tar" "$attempt/app-after.tar" >"$attempt/input.sha256"
 docker logs hermes-egress >"$attempt/egress.log" 2>&1 || :
-docker start "$name" >/dev/null && docker cp "$name:/root/.hermes/state.db" "$attempt/state.db" && docker stop --time 2 "$name" >/dev/null || :
+# the session store with its write-ahead log, so nothing written last is missing from the copy
+docker start "$name" >/dev/null && for f in state.db state.db-wal state.db-shm; do
+  docker cp "$name:/root/.hermes/$f" "$attempt/$f" 2>/dev/null || :; done && docker stop --time 2 "$name" >/dev/null || :
 # the candidate (working tree) score, then the committed-main score beside it
 cmd=${verify//\{round\}/$round}; cmd=${cmd//\{tar\}/$attempt/app-after.tar}; cmd=${cmd//\{out\}/$attempt/verifier}
 bash -c "$cmd" || :

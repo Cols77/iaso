@@ -31,8 +31,9 @@ class DockerBox(Box):
                               timeout=timeout, check=False)
 
     def kill_agent(self) -> None:
+        # shortcut: every hermes process goes, IASO's helpers too (the turn is over anyway)
         subprocess.run(["docker", "exec", self.container, "pkill", "-f", "hermes"],
-                       capture_output=True, check=False)
+                       capture_output=True, check=False, timeout=60)
 
 
 class LocalBox(Box):

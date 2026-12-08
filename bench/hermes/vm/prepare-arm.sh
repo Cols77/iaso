@@ -16,6 +16,7 @@ root=results/waves/$wave/arms/$arm
 name=pilot-$wave-arm-${arm,,}
 mkdir -p "$root"
 model=${MODEL:-nvidia/nemotron-3.5-super-vl:free}
+[[ $model == *:free ]] || { echo "MODEL must be a free OpenRouter id (:free): $model"; exit 1; }
 docker create --name "$name" --network pilot-agents --cpus 1 --memory 4g --pids-limit 512 \
   --env HTTPS_PROXY=http://hermes-egress:3128 --env HTTP_PROXY=http://hermes-egress:3128 \
   --env ALL_PROXY=http://hermes-egress:3128 --env NO_PROXY=localhost,127.0.0.1 \
@@ -47,13 +48,17 @@ fallback_providers:
   model: google/gemma-4-31b-it:free
 YAML
 docker cp "$cfg" "$name:/root/.hermes/config.yaml"
-docker cp "$key" "$name:/tmp/k"
-docker exec "$name" bash -ec 'printf "OPENROUTER_API_KEY=%s\n" "$(cat /tmp/k)" > /root/.hermes/.env; chmod 600 /root/.hermes/.env; rm /tmp/k'
+# The key goes in only once the container is off the open network (arm B installs IASO there).
+install_key() {
+  docker exec -i "$name" bash -ec 'umask 077; k=$(cat); printf "OPENROUTER_API_KEY=%s\n" "$k" > /root/.hermes/.env' <"$key"
+}
 # Count every Hermes launch (agent turns and IASO helpers) and give each one-shot a usage file.
 docker cp "$here/hermes-wrapper.sh" "$name:/tmp/hermes-wrapper"
 docker exec "$name" bash -ec 'mv /root/.local/bin/hermes /root/.local/bin/hermes-real; install -m 755 /tmp/hermes-wrapper /root/.local/bin/hermes; rm /tmp/hermes-wrapper'
 if [[ $arm == B ]]; then
   wheel=$(find "$kit/wheel" -maxdepth 1 -name 'iaso-*.whl' -print -quit)
+  # whatever fails below, the container leaves the open network before anything else happens
+  trap 'docker network disconnect bridge "$name" >/dev/null 2>&1 || :; rm -f "$cfg"' EXIT
   docker network connect bridge "$name"
   docker cp bin/uv "$name:/tmp/uv"
   docker cp "$wheel" "$name:/tmp/${wheel##*/}"
@@ -78,15 +83,25 @@ path.write_text(yaml.safe_dump(cfg, sort_keys=False))
 PY
     rm -f /tmp/iaso-*.whl /tmp/uv' >"$root/iaso-install.log" 2>&1
   docker network disconnect bridge "$name"
+  trap 'rm -f "$cfg"' EXIT
+  install_key
   docker cp "$here/judge-setup.py" "$name:/tmp/judge-setup.py"
   docker exec -w /app "$name" /opt/iaso/bin/python /tmp/judge-setup.py | tee -a "$root/iaso-install.log"
-  docker exec -w /app "$name" bash -c '/opt/iaso/bin/iaso judge status --probe 2>/dev/null || /opt/iaso/bin/iaso jev status --probe' 2>&1 | tee "$root/judge-status.log" || :
+  docker exec -w /app "$name" timeout 120 bash -c '/opt/iaso/bin/iaso judge status --probe 2>/dev/null || /opt/iaso/bin/iaso jev status --probe' 2>&1 | tee "$root/judge-status.log" || :
   docker exec -w /app "$name" bash -ec 'git add -A .iaso AGENTS.md 2>/dev/null || git add -A .iaso; git commit -q -m "iaso adopted" || :'
+else
+  install_key
 fi
-docker exec "$name" bash -ec '
+# Each check fails the preparation on its own: a `!` or an && chain inside bash -e never would.
+docker exec "$name" bash -c '
+  fail() { echo "PREFLIGHT FAIL: $1"; exit 1; }
   hermes-real --version | head -1
-  grep -c "^OPENROUTER_API_KEY=" /root/.hermes/.env
-  ! grep -q deepseek /root/.hermes/config.yaml
-  test ! -e /var/run/docker.sock && test ! -e /tests && test ! -e /solution && test ! -e /logs/verifier
-  ! command -v claude && ! command -v codex' | tee "$root/preflight.log"
+  grep -q "^OPENROUTER_API_KEY=" /root/.hermes/.env || fail "no key in the profile"
+  [ "$(stat -c %a /root/.hermes/.env)" = 600 ] || fail "the key file is not 600"
+  if grep -q deepseek /root/.hermes/config.yaml; then fail "a paid deepseek fallback"; fi
+  for p in /var/run/docker.sock /tests /solution /logs/verifier; do
+    if [ -e "$p" ]; then fail "$p is reachable"; fi
+  done
+  for c in claude codex; do if command -v "$c" >/dev/null; then fail "$c is on PATH"; fi; done
+  echo "preflight ok"' | tee "$root/preflight.log"
 docker exec "$name" cat /root/.hermes/config.yaml >"$root/hermes-config.yaml"

@@ -34,7 +34,8 @@ def test_a_resumed_round_never_takes_the_loop_of_the_round_before() -> None:
     before = seen(loops=[loop(ROUND_START - 600, closed=True)])
     assert S.loop_of(before, SESSION) is not None             # no round given: any loop
     assert S.loop_of(before, SESSION, ROUND_START) is None    # this round: none of its own
-    now = seen(loops=[loop(ROUND_START - 600, closed=True), loop(ROUND_START + 5, intent="INT-002")])
+    now = seen(loops=[loop(ROUND_START - 600, closed=True),
+                      loop(ROUND_START + 5, intent="INT-002")])
     assert S.loop_of(now, SESSION, ROUND_START)["intent"] == "INT-002"
 
 

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shlex
 import subprocess
 import tarfile
@@ -22,17 +23,28 @@ from typing import Any
 
 
 def _git_dir(app_tar: Path, into: Path) -> Path:
+    """Only the repository's own .git/ folder; a .git file pointing elsewhere (gitdir:) is
+    refused, never followed."""
     with tarfile.open(app_tar) as tar:
-        members = [m for m in tar.getmembers() if m.name.removeprefix("./").startswith(".git")]
+        members = [m for m in tar.getmembers()
+                   if m.name.removeprefix("./").startswith(".git/")]
         tar.extractall(into, members=members, filter="data")
     return into
+
+
+def _git(root: Path, *args: str, **kw: Any) -> subprocess.CompletedProcess:
+    """git on the agent's snapshot: none of the agent's config, hooks or environment applies."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
+                           "-C", str(root), *args], env=env, check=False, **kw)
 
 
 def main_ref(app_tar: Path) -> str | None:
     with tempfile.TemporaryDirectory() as tmp:
         root = _git_dir(app_tar, Path(tmp))
-        got = subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "-q",
-                              "refs/heads/main"], capture_output=True, text=True, check=False)
+        got = _git(root, "rev-parse", "--verify", "-q", "refs/heads/main",
+                   capture_output=True, text=True)
         return got.stdout.strip() or None
 
 
@@ -44,8 +56,8 @@ def main_tar(app_tar: Path, out: Path) -> str | None:
         if sha is None:
             return None
         with out.open("wb") as fh:
-            subprocess.run(["git", "-C", str(root), "archive", "--format=tar", sha],
-                           stdout=fh, check=True)
+            if _git(root, "archive", "--format=tar", sha, stdout=fh).returncode:
+                return None
         return sha
 
 
