@@ -200,16 +200,14 @@ def test_ex3_a_changed_meaning_is_one_owner_question_and_no_commit(
     assert "SR-001" not in text.split('"records"')[0]
 
 
-def test_ex4_three_failed_rounds_end_as_a_defect_report_and_ask_nothing(
+def test_ex4_a_failed_round_waits_for_the_owners_pick_and_ask_the_judge_nothing(
         iaso_repo: Path) -> None:
-    # SR-483: only a benchmark run climbs by itself; an ordinary run waits for the owner's pick
+    # SR-483: no run climbs by itself; the next round waits for the owner's pick
     fixer = Fixer(fixes_nothing)
-    out, _, _ = _fix(iaso_repo, fixer, Meaning(True, "same"), benchmark={})
-    assert out.state == "reported" and len(out.rounds) == 3
-    assert fixer.models == ["sonnet", "opus", "fable"] and len(fixer.previous) == 2
+    out, _, _ = _fix(iaso_repo, fixer, Meaning(True, "same"))
+    assert out.state == "waiting" and len(out.rounds) == 1 and fixer.models == ["sonnet"]
     (row,) = [c for c in debug.open_cases(iaso_repo) if c["id"] == CASE]
-    assert "round 1" in row["report"] and "round 3" in row["report"]
-    assert "Missing:" in row["report"] and "Nothing was committed" in row["report"]
+    assert row["stage"] == "owner" and row["question"] == out.question
     assert _git(iaso_repo, "rev-list", "--count", f"main..{BRANCH}").strip() == "0"
     assert not judge.questions_path(iaso_repo, stale.current_session(iaso_repo)).exists()
 

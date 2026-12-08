@@ -70,7 +70,7 @@ def _fix(repo: Path, *said: str, step=fixes_add):
     runner = Covering(fixer, *said)
     case = next(c for c in debug.open_cases(repo) if c["id"] == CASE)
     out = selfdebug.fix(open_core(repo), case, fixer=fixer, runner=runner,
-                        judge=Judge(Meaning(True, "same", 0.9)), benchmark={}, **ok_stages())
+                        judge=Judge(Meaning(True, "same", 0.9)), **ok_stages())
     return out, fixer, runner
 
 
@@ -83,8 +83,8 @@ def test_failures_the_change_does_not_cause_fail_no_round(iaso_repo: Path, said:
 
 def test_a_test_the_change_breaks_still_fails_the_round(iaso_repo: Path) -> None:
     out, fixer, _ = _fix(iaso_repo, _failed(BROKEN, HARMED))
-    assert out.state == "reported" and len(out.rounds) == 3
-    assert fixer.models == ["sonnet", "opus", "fable"]
+    assert out.state == "waiting" and len(out.rounds) == 1   # SR-483: the next round waits
+    assert fixer.models == ["sonnet"]
 
 
 def test_a_time_limit_is_run_again_without_a_model_then_ends_as_a_report(iaso_repo: Path) -> None:
@@ -111,7 +111,7 @@ def test_a_failure_caused_by_a_changed_helper_outside_src_counts(iaso_repo: Path
         (wt / "tests" / "helper.py").write_text("harm\n", "utf-8")
 
     out, _, _ = _fix(iaso_repo, _failed(HELPED), step=harms_the_helper)
-    assert out.state == "reported" and len(out.rounds) == 3, out.detail
+    assert out.state == "waiting" and len(out.rounds) == 1, out.detail
 
 
 @pytest.mark.parametrize("said", [
@@ -122,7 +122,7 @@ def test_a_failure_caused_by_a_changed_helper_outside_src_counts(iaso_repo: Path
 def test_a_real_failure_is_neither_dismissed_nor_taken_for_a_time_limit(
         iaso_repo: Path, said: str) -> None:
     out, _, _ = _fix(iaso_repo, said)
-    assert out.state == "reported" and len(out.rounds) == 3, out.detail
+    assert out.state == "waiting" and len(out.rounds) == 1, out.detail
 
 
 def test_the_covering_run_hands_over_whole_ids(monkeypatch) -> None:

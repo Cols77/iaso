@@ -667,6 +667,11 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                     level, model = first, model_of(cfg, first)
                     if pick:    # the owner's pick (SR-483); shortcut: its provider is not routed
                         model = pick.split(":", 1)[-1]
+                        if benchmark and benchmark.get("free_only") and not any(
+                                o["model"] == model for o in _larger("haiku", "", benchmark,
+                                                                     strict=False)):
+                            return Outcome("waiting", branch, f"{model} is not a free model; "
+                                           "a free-only run never uses a paid one")
                         level = next((o["size"] for o in _larger("haiku", "", None, strict=False)
                                       if o["model"] == model), first)
                     elif benchmark and benchmark.get("provider"):
@@ -679,30 +684,25 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                                       if o["model"] == model), first)
                 else:
                     up = _larger(level, model, benchmark)
-                    if benchmark is not None:   # SR-389: up by itself, never past the largest
-                        if not up:
-                            free = "free " if benchmark.get("free_only") else ""
-                            state, why = "fail", f"no larger {free}model is reachable"
-                            break
-                        level = up[0]["size"]
-                        model = (up[0]["model"] if benchmark.get("provider")
-                                 else model_of(cfg, level))
-                    else:
-                        last = level == LEVELS[-1]
-                        nxt = None if last else LEVELS[LEVELS.index(level) + 1]
-                        if not up:
-                            state, why = "fail", "no larger model is reachable"
-                            break
-                        word = (f"no larger model is set: the {nxt} size names {model} too"
-                                if nxt and model_of(cfg, nxt) == model else
-                                f"the round on {model} failed")
-                        end = "owner"
-                        return Outcome("waiting", branch, f"{word}; choose the model of the next "
-                                       "round", rounds=tried, question={
-                            "question": f"{word}. Which larger model should the next round use?",
-                            "options": [{"label": f"{o['provider']}:{o['model']}",
-                                         "description": o.get("reason") or f"a {o['size']} model"}
-                                        for o in up]})
+                    # SR-483: every run, benchmark or not, waits for the owner's pick
+                    last = level == LEVELS[-1]
+                    nxt = None if last else LEVELS[LEVELS.index(level) + 1]
+                    if not up:
+                        state, why = "fail", "no larger model is reachable"
+                        break
+                    word = (f"no larger model is set: the {nxt} size names {model} too"
+                            if nxt and model_of(cfg, nxt) == model else
+                            f"the round on {model} failed")
+                    end = "owner"
+                    ask = {"question": f"{word}. Which larger model should the next round use?",
+                           "options": [{"label": f"{o['provider']}:{o['model']}",
+                                        "description": o.get("reason") or f"a {o['size']} model"}
+                                       for o in up]}
+                    # readable from the case file, not only the returned Outcome
+                    debug._update(root, [case["id"]], waiting=f"{word}; choose the model "
+                                  "of the next round", question=ask)
+                    return Outcome("waiting", branch, f"{word}; choose the model of the next "
+                                   "round", rounds=tried, question=ask)
                 try:
                     before = _staged(wt)
                     said = stage(diagnoser, "diagnosis", n, level, model, evidence=evidence)

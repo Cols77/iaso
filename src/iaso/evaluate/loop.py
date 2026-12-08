@@ -152,7 +152,7 @@ def run_loop(root: Path, task: Any, *, model: str, rounds: int, run: Any = None,
     from iaso.evaluate import run as runmod
 
     run = run or runmod.run_task
-    # SR-483: an evaluation run climbs a size by itself, never asking the owner
+    # SR-483: an evaluation run waits for the owner's pick like everyday work
     fix = fix or (lambda core, case: selfdebug.fix(core, case, benchmark={}))
     name, filed = start(root, task, model, rounds - 1), 0
     stop = lambda why, code, **kw: (note(root, name, stopped=why, **kw), code)[1]  # noqa: E731
@@ -189,7 +189,7 @@ def run_loop(root: Path, task: Any, *, model: str, rounds: int, run: Any = None,
                 print(f"  {case_id}: error: {type(exc).__name__}: {exc}")
                 continue
             print(f"  {case_id}: {out.state}: {out.detail}")
-            if out.state in ("owner", "held"):
+            if out.state in ("owner", "held", "waiting"):
                 print(f"stopped: {case_id} waits for the owner ({out.detail})")
                 return stop(f"{case_id} waits for the owner ({out.detail})", 1)
             if out.state == "fixed" and check is not None:   # SR-396 EX-5: no owner asked

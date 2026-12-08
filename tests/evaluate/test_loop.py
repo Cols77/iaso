@@ -49,6 +49,15 @@ def test_owner_decision_stops_the_loop(tmp_path, capsys):
         capsys.readouterr().out
 
 
+@pytest.mark.sr("SR-483")
+def test_a_failed_round_waits_for_the_owners_pick_and_ends_the_run_cleanly(tmp_path, capsys):
+    """An evaluation run never climbs a size by itself: a waiting fix stops it with its reason."""
+    run, calls = _runs([ISSUE], [ISSUE])
+    assert loop.run_loop(tmp_path, None, model="m", rounds=3, run=run,
+                         fix=_fix("waiting", detail="the round on sonnet failed")) == 1
+    assert len(calls) == 1 and "stopped: eval-1 waits for the owner" in capsys.readouterr().out
+
+
 @pytest.mark.sr("SR-348")
 def test_fixed_and_merged_runs_again_and_merge_gets_the_branch(tmp_path, capsys):
     run, calls = _runs([ISSUE], [])

@@ -2,7 +2,7 @@
 ``waiting`` with ``Outcome.question`` ({"question", "options": [{"label": "<provider>:<model>",
 "description": reason}]}, the recommended option first); ``selfdebug.fix(..., pick=
 "<provider>:<model>")`` resumes on the owner's pick. ``benchmark={"allowed": [providers],
-"free_only": bool, "provider": name}`` keeps the automatic one-size-up among allowed models."""
+"free_only": bool, "provider": name}`` limits the models offered; a benchmark run waits too."""
 
 from __future__ import annotations
 
@@ -68,16 +68,20 @@ def test_ex3_no_larger_model_reachable_ends_as_a_defect_report(
     assert fixer.models == ["fable"]
 
 
-def test_ex4_a_benchmark_run_goes_up_by_itself_and_names_each_rounds_model(
+def test_ex4_a_benchmark_run_waits_for_the_pick_and_the_wait_is_in_the_case_file(
         iaso_repo: Path, claude_only) -> None:  # noqa: F811
     fixer = Fixer(fixes_nothing, fixes_add)
     out, _, _ = _fix(iaso_repo, fixer, SAME, benchmark=BENCH)
-    assert out.state == "fixed" and out.question is None and fixer.models == ["sonnet", "opus"]
-    models = [m["model"] for m in row(iaso_repo)["models"] if m["stage"].endswith("fix")]
-    assert models == ["sonnet", "opus"]
+    assert out.state == "waiting" and out.question and fixer.models == ["sonnet"]
+    saved = row(iaso_repo)      # what a read-only reader of iaso's files sees
+    assert saved["stage"] == "owner" and saved["question"] == out.question
+    assert saved["waiting"] and "opus" in saved["question"]["options"][0]["label"]
+    after = Fixer(fixes_add)
+    out, _, _ = _fix(iaso_repo, after, SAME, benchmark=BENCH, pick="claude-code:opus")
+    assert out.state == "fixed" and after.models == ["opus"]
 
 
-def test_ex5_a_free_only_run_climbs_free_models_and_never_to_a_paid_one(
+def test_ex5_a_free_only_run_offers_free_models_only_and_refuses_a_paid_pick(
         iaso_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     from iaso.understand.dispatch import catalogue
 
@@ -87,11 +91,17 @@ def test_ex5_a_free_only_run_climbs_free_models_and_never_to_a_paid_one(
         "models": [{"model": "a:free", "size": "sonnet", "free": True},
                    {"model": "b:free", "size": "opus", "free": True},
                    {"model": "paid-c", "size": "fable", "free": False}]})
-    fixer = Fixer(fixes_nothing)
-    out, _, _ = _fix(iaso_repo, fixer, SAME, rounds=4,
-                     benchmark={"provider": "hermes", "free_only": True})
-    assert fixer.models == ["a:free", "b:free"] and out.state == "reported"
-    assert "no larger free model is reachable" in out.detail
+    bench = {"provider": "hermes", "free_only": True}
+    fixer = Fixer(fixes_nothing, fixes_add)
+    out, _, _ = _fix(iaso_repo, fixer, SAME, benchmark=bench)
+    assert fixer.models == ["a:free"] and out.state == "waiting"
+    assert [o["label"] for o in out.question["options"]] == ["hermes:b:free"]
+    paid, _, _ = _fix(iaso_repo, fixer, SAME, benchmark=bench, pick="hermes:paid-c")
+    assert paid.state == "waiting" and "not a free model" in paid.detail
+    assert fixer.models == ["a:free"]       # nothing ran on the paid model
+    after = Fixer(fixes_add)
+    out, _, _ = _fix(iaso_repo, after, SAME, benchmark=bench, pick="hermes:b:free")
+    assert out.state == "fixed" and after.models == ["b:free"]
 
 
 def test_ex6_two_sizes_naming_one_model_record_no_move_up_and_offer_the_larger_ones(
