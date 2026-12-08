@@ -1,92 +1,109 @@
 #!/usr/bin/env bash
-# INT-151 guided check, for what IASO's evaluator could not reach (it has no pilot VM). Here: the
-# runner's fixtures. On the pilot VM: smoke 7 checked again from what it left (summary, control,
-# a fresh independent check of its committed main, the models in Hermes's session store, the
-# loop found by the runner's probe), and the saved hermes-forge and hermes-forge2 round-1
-# snapshots rescored on their committed main, in a scratch folder, no model call.
-#   bash bench/hermes/smoke/guided-check.sh PILOT_DIR     (PILOT_DIR: the folder with cloud.sh)
-# Ends with "INT-151 GUIDED CHECK: ALL PASS" or "INT-151 GUIDED CHECK: FAIL"; the VM is stopped.
+# INT-151 guided check, for what IASO's evaluator could not reach (the pilot VM). It reads only
+# EVIDENCE_DIR, a copy of the VM's raw results (smoke 7's /app as a git bundle, its attempt and
+# control records, its Hermes session models, its prompt log and IASO's closed-loop log; the hermes-forge and hermes-forge2 round-1
+# snapshots with their saved verifier output), and works in its own temporary folder.
+#   bash bench/hermes/smoke/guided-check.sh EVIDENCE_DIR
+# Ends with "INT-151 GUIDED CHECK: ALL PASS" or "INT-151 GUIDED CHECK: FAIL".
 set -u
 root=$(git rev-parse --show-toplevel) || { echo "run it from inside the repository"; exit 2; }
-pilot=$(cd "${1:?usage: guided-check.sh PILOT_DIR}" && pwd) || exit 2
-[ -x "$pilot/cloud.sh" ] || { echo "no cloud.sh in $pilot"; exit 2; }
+ev=$(cd "${1:?usage: guided-check.sh EVIDENCE_DIR}" && pwd) || exit 2
+[ -d "$ev/smoke7" ] && [ -d "$ev/rounds" ] || { echo "no smoke7/ and rounds/ in $ev"; exit 2; }
 py=
 for p in "$root/.venv/bin/python" "$(cd "$root" && cd "$(git rev-parse --git-common-dir)/.." && pwd)/.venv/bin/python" python3; do
   if "$p" -c "import pytest" 2>/dev/null; then py=$p; break; fi
 done
 [ -n "$py" ] || { echo "no python with pytest found"; exit 2; }
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 fail=0
-echo "== 1. the runner's fixtures (SR-484 to SR-488: fake hermes, fake iaso, no model)"
-if (set -o pipefail; cd "$root" && PYTHONPATH="$root/src:$root" "$py" -m pytest tests/hermes_bench -q -p no:cacheprovider \
-    -o addopts= -rN 2>&1 | tail -1); then echo "ok: fixtures"; else echo "FAIL: fixtures"; fail=1; fi
+ok() { echo "ok: $*"; }
+bad() { echo "FAIL: $*"; fail=1; }
 
-echo "== 2. the pilot VM"
-cd "$pilot"
-./cloud.sh start >/dev/null 2>&1
-for _ in $(seq 1 30); do ./cloud.sh ssh --command true >/dev/null 2>&1 && break; sleep 10; done
-tar -C "$root" -cz bench | ./cloud.sh ssh --command \
-  'rm -rf /tmp/int151-check && mkdir -p /tmp/int151-check && tar -xz -C /tmp/int151-check' 2>/dev/null
-out=$(./cloud.sh ssh --command 'bash -s' 2>/dev/null <<'REMOTE'
-set -u
-B=/tmp/int151-check; W=~/pilot/results/waves; S=$W/hermes-unatt-smoke7; c=pilot-hermes-unatt-smoke7-arm-b
-ok() { echo "ok: $*"; }; bad() { echo "FAIL: $*"; }
-echo "-- smoke 7 (SR-489), as it left it"
+echo "== 1. the runner's fixtures (SR-484 to SR-488: fake hermes, fake iaso, no model)"
+if (set -o pipefail; cd "$root" && PYTHONPATH="$root/src:$root" "$py" -m pytest tests/hermes_bench -q \
+    -p no:cacheprovider -o addopts= -rN --basetemp "$tmp/pytest" 2>&1 | tail -1); then
+  ok "fixtures"; else bad "fixtures"; fi
+
+echo "== 2. smoke 7 (SR-489), from its raw results"
+S=$ev/smoke7
 grep -E "^(PASS|FAIL)" "$S/smoke-summary.txt"
 grep -q "^FAIL" "$S/smoke-summary.txt" && bad "a smoke control failed" || ok "six smoke controls pass"
-python3 - "$S" <<'PY' && ok "control: not verified, main unchanged" || echo "FAIL: control"
-import json, sys
-d = json.load(open(sys.argv[1] + "/control.out"))
-before = open(sys.argv[1] + "/control-main-before.txt").read().strip()
-after = open(sys.argv[1] + "/control-main-after.txt").read().strip()
+git clone -q "$S/app.bundle" "$tmp/app" 2>/dev/null && git -C "$tmp/app" fetch -q origin 'refs/heads/*:refs/heads/*' 2>/dev/null
+"$py" - "$S" "$tmp/app" <<'PY' && ok "control: not verified on the candidate, main unchanged" || bad "control"
+import json, subprocess, sys
+S, app = sys.argv[1], sys.argv[2]
+d = json.load(open(S + "/control.out"))
+before, after = (open(f"{S}/control-main-{w}.txt").read().strip() for w in ("before", "after"))
+att = json.load(open(S + "/attempt.json"))
 print("control verdict:", d["verdict"], "| main before", before[:12], "after", after[:12])
-print("finding:", d["summary"][:220])
-sys.exit(0 if d["verdict"] == "not verified" and before == after else 1)
+print("finding:", d["summary"][:240])
+seen = subprocess.run(["git", "-C", app, "cat-file", "-e", before + "^{commit}"]).returncode == 0
+print("main at the control is in the app's history:", seen, "| the round started from it:",
+      att["main_start"] == before)
+sys.exit(0 if d["verdict"] == "not verified" and before == after and seen
+         and att["main_start"] == before else 1)
 PY
-docker start hermes-egress >/dev/null 2>&1; docker start "$c" >/dev/null
-docker exec -w /app "$c" git archive main > /tmp/int151-check/main.tar
-rm -rf /tmp/int151-check/main-check
-python3 $B/bench/hermes/smoke/check.py 1 /tmp/int151-check/main.tar /tmp/int151-check/main-check >/dev/null 2>&1
-r=$(cat /tmp/int151-check/main-check/reward.txt 2>/dev/null)
-echo "independent check on main $(docker exec -w /app "$c" git rev-parse --short main): reward $r"
-[ "$r" = "1.0" ] && ok "delivered main passes the independent check" || bad "independent check"
-docker cp "$c:/root/.hermes/state.db" /tmp/int151-check/state.db
-python3 - <<'PY' && ok "free models only" || bad "a model not on the free tier"
-import sqlite3, sys
-ms = sorted({r[0] for r in sqlite3.connect("/tmp/int151-check/state.db").execute(
-    "select model from sessions") if r[0]})
+"$py" - "$root" "$S" "$tmp/app" <<'PY' && ok "the planted candidate had the wrong threshold, the delivered main the right one" || bad "candidate vs main"
+import json, subprocess, sys
+root, S, app = sys.argv[1:4]
+planted = open(root + "/bench/hermes/smoke/candidate/discount.py").read()
+seen = json.load(open(S + "/control.out"))["summary"]
+main = subprocess.run(["git", "-C", app, "show", "main:discount.py"], capture_output=True,
+                      text=True).stdout
+# the agent amended the planted commit, so the wrong code is no longer in the app's history
+print("planted file has `total > 100`:", "total > 100" in planted,
+      "| the evaluator's finding names it:", "total > 100" in seen,
+      "| main has `total >= 100`:", "total >= 100" in main)
+sys.exit(0 if "total > 100" in planted and "total > 100" in seen and "total >= 100" in main else 1)
+PY
+end=$("$py" -c "import json,sys; print(json.load(open(sys.argv[1]))['main_end'])" "$S/attempt.json")
+git -C "$tmp/app" archive "$end" > "$tmp/main.tar"
+"$py" "$root/bench/hermes/smoke/check.py" 1 "$tmp/main.tar" "$tmp/main-check" >/dev/null 2>&1
+r=$(cat "$tmp/main-check/reward.txt" 2>/dev/null)
+echo "independent check on the delivered main ${end:0:12}: reward $r"
+[ "$r" = "1.0" ] && [ "$(git -C "$tmp/app" rev-parse main)" = "$end" ] && ok "delivered main passes the independent check" || bad "independent check"
+"$py" - "$S/session-models.tsv" <<'PY' && ok "free models only" || bad "a model not on the free tier"
+import sys
+ms = sorted({l.split("\t")[1].strip() for l in open(sys.argv[1]) if "\t" in l and l.split("\t")[1].strip()})
 print("models in Hermes's session store:", " ".join(ms))
 sys.exit(0 if ms and all(m.endswith(":free") for m in ms) else 1)
 PY
-session=$(python3 -c "import json,glob; print(json.load(open(glob.glob('$S/arms/B/round-1/attempt-*/attempt.json')[-1]))['session_id'])")
-python3 - "$c" "$session" <<'PY' && ok "the runner's probe finds the agent's loop (SR-485)" || echo "FAIL: loop"
-import sys
-sys.path.insert(0, "/tmp/int151-check")
-from bench.hermes.box import DockerBox
+git -C "$tmp/app" checkout -q main 2>/dev/null
+mkdir -p "$tmp/app/.iaso/session" "$tmp/app/.iaso/log" && cp "$S/prompts.jsonl" "$tmp/app/.iaso/session/"
+cp -r "$S/intent-done" "$tmp/app/.iaso/log/"     # IASO's log of closed loops, not in git
+(cd "$root" && PYTHONPATH="$root" "$py" - "$tmp/app" "$S/attempt.json" <<'PY') && ok "the runner's probe finds the agent's loop (SR-485)" || bad "loop"
+import json, sys
+from bench.hermes.box import LocalBox
 from bench.hermes import state as S
-loop = S.loop_of(S.probe(DockerBox(sys.argv[1], "/app")), sys.argv[2])
-print("loop:", loop and {k: loop[k] for k in ("intent", "digest", "step", "session")})
+session = json.load(open(sys.argv[2]))["session_id"]
+loop = S.loop_of(S.probe(LocalBox(sys.argv[1]), sys.executable), session)
+print("loop:", loop and {k: loop[k] for k in ("intent", "step", "session")})
 sys.exit(0 if loop and loop["intent"] else 1)
 PY
-docker stop -t 2 "$c" >/dev/null
-echo "-- saved round-1 snapshots rescored on committed main (SR-488), scratch copies, no model call"
-for w in hermes-forge hermes-forge2; do for arm in A B; do
-  src=$W/$w/arms/$arm/round-1; dst=/tmp/int151-check/rescore-$w-$arm; rm -rf "$dst"; mkdir -p "$dst"
-  cp "$src/app-before.tar" "$src/app-after.tar" "$dst/"; [ -d "$src/verifier" ] && cp -r "$src/verifier" "$dst/"
-  (cd ~/pilot && PYTHONPATH=$B python3 -m bench.hermes.score "$dst" --round 1 \
-     --verifier "bash $B/bench/hermes/vm/verify-forgekit.sh {round} {tar} {out}" >/dev/null 2>&1)
-  python3 - "$dst/score.json" "$w $arm" <<'PY' || echo "FAIL: rescore $w $arm"
+
+echo "== 3. saved round-1 snapshots on their committed main (SR-488), no model call"
+for d in "$ev"/rounds/*/; do
+  name=$(basename "$d")
+  (cd "$root" && PYTHONPATH="$root" "$py" - "$d" "$name" "$tmp" <<'PY') || bad "rescore $name"
 import json, sys
-d = json.load(open(sys.argv[1])); c, w = d["committed"], d["candidate"]
-print(f"{sys.argv[2]}: working tree {w.get('passed')}/{w.get('total')}, committed main "
-      f"{c.get('passed')}/{c.get('total')}, main moved {d['main_moved']}")
-sys.exit(0 if c.get("total") else 1)
+from pathlib import Path
+from bench.hermes import score
+d, name, tmp = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
+start, end = score.main_ref(d / "app-before.tar"), score.main_ref(d / "app-after.tar")
+work = tmp / ("main-" + name)
+work.mkdir()
+committed = score.main_tar(d / "app-after.tar", work / "main.tar")
+saved = json.loads((d / "score.json").read_text())
+cand = {"reward": score._reward(d / "verifier"), **score._cases(d / "verifier")}
+main = {"reward": score._reward(d / "verifier-main"), **score._cases(d / "verifier-main")}
+moved = bool(end) and end != start
+print(f"{name}: working tree {cand.get('passed')}/{cand.get('total')}, committed main "
+      f"{main.get('passed')}/{main.get('total')} (ForgeKit verifier output saved on the VM), "
+      f"main moved {moved}")
+same = (committed == saved["committed"]["commit"] and moved == saved["main_moved"]
+        and main.get("passed") == saved["committed"].get("passed"))
+sys.exit(0 if committed and same else 1)
 PY
-done; done
-REMOTE
-)
-echo "$out"
-echo "$out" | grep -q "^FAIL" && fail=1
-echo "$out" | grep -q "^ok: free models only" || fail=1
-cd "$pilot" && ./cloud.sh stop >/dev/null 2>&1
-echo "The report's rescore table: hermes-forge A 28/41 and B 28/41, hermes-forge2 A 43/43 (main moved) and B 28/41."
+done
+echo "The report's table: hermes-forge A and B 28/41, hermes-forge2 A 43/43 (main moved), B 28/41."
 [ $fail = 0 ] && echo "INT-151 GUIDED CHECK: ALL PASS" || echo "INT-151 GUIDED CHECK: FAIL"
