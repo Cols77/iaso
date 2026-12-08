@@ -97,9 +97,21 @@ each link of a superseded requirement to the new one with a note;
 `{iaso} unlink --note` drops the test of a retired example, deleted in the same commit),
 run `{iaso} stale` for what the new and reworded requirements leave uncovered, write the plan
 (one acceptance test per example, the code the proof needs), review it against the intent,
-the requirements and staleness, fix until only low findings remain, pick the plan step's
-study as in stage A (`{iaso} study candidates --json`, then `{iaso} study propose` one
-idea or none), then `{iaso} intent gate plan --findings <file>`.
+the requirements and staleness, and fix until only low findings remain. Prepare a
+Markdown design preview from the reviewed plan and the relevant records of current
+behavior. Show how the product works today and what will change if the branch lands.
+Draw Mermaid diagrams for meaningful changes to structure or flow. When motion helps,
+use the study-video skill to prepare the storyboard and Manim scene. Include a video
+block for each planned clip.
+
+For the plan step's optional study idea, run `{iaso} study candidates --json` and use
+`{iaso} study propose` only if a separate topic is worth studying.
+
+Pass the preview to `{iaso} intent gate plan --findings <file> --intent <intent>
+--preview-file <markdown>`. When the plan passes, IASO publishes the preview and opens
+it in the browser. Use the slug printed by the gate to start and check any clips through
+the study-video workflow. The study can be read while clips render. Ordinary study ideas
+still go through the owner's depth choice.
 
 Stage C, build and prove: build the plan, show the proof the owner stated, record it with
 `{iaso} proof SR-### --evidence ...`, pick the build step's study as in stage A

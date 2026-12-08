@@ -308,6 +308,8 @@ def cmd_gate(core: Any, args: argparse.Namespace) -> int:
     _intent(core, args.intent)
     path, data = _find(root, _session(args, root), args.intent)
     findings = findings_from(args.findings)
+    if args.preview_file and args.stage != "plan":
+        raise ValueError("the design preview belongs to the plan review")
     data["files"] = sorted({*data.get("files", ()), str(Path(args.findings).resolve())})
     if args.stage == "plan" and not _passed(data, "clarify"):
         _stop(path, data, "the clarify gate")
@@ -325,6 +327,21 @@ def cmd_gate(core: Any, args: argparse.Namespace) -> int:
     if args.stage == "clarify" and _contradictions(core, args.intent):
         _stop(path, data, "the clarify gate: a contradicted record to settle")
         return EXIT_FINDINGS
+    preview = None
+    if args.preview_file:
+        from iaso import study
+
+        try:
+            body = args.preview_file.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            raise ValueError(f"could not read the design preview: {exc}") from exc
+        index = core.index()
+        record_ids = [args.intent, *requirements_of(core, args.intent)]
+        records = [{"id": rid, "title": index[rid].title, "hash": index[rid].hash}
+                   for rid in record_ids]
+        preview = study.publish_preview(root, loop=path.stem,
+                                        title=f"Design preview: {index[args.intent].title}",
+                                        body=body, records=records)
     # SR-305: the pane names the low findings left
     data["stages"][args.stage] = {"state": "passed", "at": _now(), "findings": len(findings),
                                   "left": [f["what"] for f in findings]}
@@ -339,6 +356,18 @@ def cmd_gate(core: Any, args: argparse.Namespace) -> int:
         gate.open(core, path.parent.parent.name, data["digest"], "intent", GATE_OPEN_REASON)
     print(f"iaso: {args.intent}: the {args.stage} gate passed "
           f"({len(findings)} low finding(s) left)")
+    if preview:
+        import webbrowser
+
+        from iaso.browser.launch import open_design_preview
+
+        try:
+            open_design_preview(root, preview)
+        except (OSError, webbrowser.Error):
+            print(f"iaso: the browser did not open; the study room still has {preview}",
+                  file=sys.stderr)
+        else:
+            print(f"iaso: design preview: {preview}")
     _study_hint(root, path, data)
     return 0
 
@@ -632,6 +661,8 @@ def run(command: str, argv: list[str]) -> int:
     gater.add_argument("--intent", required=True, metavar="INT-###")
     gater.add_argument("--findings", required=True, metavar="FILE",
                        help="JSON list of {level: high|medium|low, what}")
+    gater.add_argument("--preview-file", type=Path, metavar="MARKDOWN",
+                       help="publish and open this design preview when the plan passes")
     doner = verbs.add_parser("done")
     doner.add_argument("--intent", required=True, metavar="INT-###")
     verbs.add_parser("status")
