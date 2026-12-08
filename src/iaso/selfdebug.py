@@ -472,6 +472,51 @@ def _covering(wt: Path, paths: list[str], runner: Runner) -> tuple[bool, str]:
     return False, LATE
 
 
+def _trace_new_code(core: Any, wt_core: Any, wt: Path, case: dict[str, Any],
+                    judge: Any) -> str:
+    """SR-499: the guards of a normal session before the commit. Each source file the fix adds
+    that no record links gets a proposed requirement linked to it (judged with the branch's
+    records when it lands); code added to a linked file is read by the judge against the
+    requirement it is linked to. Returns why the round fails, or ``""``."""
+    from iaso.capture.records import new_record
+    from iaso.contracts import Target
+
+    _changed(wt)
+    index = wt_core.index()
+    linked = {link.target.path: r for r in index.values() for link in r.links
+              if link.target.path}
+    new = _git(wt, "diff", "--cached", "--diff-filter=A", "--name-only", "HEAD").split()
+    untraced = [p for p in new if p.startswith("src/") and p not in linked]
+    made = []
+    for path in untraced:
+        title = f"{path} added by the fix of {case['id']}"[:80]
+        record = new_record(wt_core, "requirement", {
+            "title": title, "statement": f"{path} does the part of the fix for debug case "
+            f"{case['id']} ({case.get('detail', '')[:120]}) and nothing else."})
+        wt_core.add_link(record.id, "implemented_by", Target(path=path))
+        made.append(record.id)
+    if untraced:
+        core.log_append("events", "selfdebug-guard", {"case": case["id"], "untraced": untraced,
+                                                      "records": made})
+    asker = getattr(judge, "within_requirement", None)
+    for path, record in linked.items():
+        if path not in new and path in set(_changed(wt)) and asker:
+            added = [ln for ln in _git(wt, "diff", "--cached", "-U0", "HEAD", "--", path)
+                     .splitlines() if ln.startswith("+") and not ln.startswith("+++")]
+            if any(re.match(r"\+\s*(def|class) ", ln) for ln in added):   # new behaviour
+                meaning = asker(requirement=_requirement_text(record), path=path,
+                                added="\n".join(added))
+                if not meaning.unchanged:
+                    return f"{path}: the added code is not within {record.id}: {meaning.reason}"
+    return ""
+
+
+def _requirement_text(record: Any) -> str:
+    from iaso.understand.judge import record_text
+
+    return record_text(record)
+
+
 def _verify(core: Any, wt_core: Any, wt: Path, test: str, runner: Runner, judge: Any,
             baseline: set[str], session: str, case: dict[str, Any]) -> tuple[str, str]:
     """``("", "")`` when the round holds, else ``(state, why)``: ``fail`` (try again),
@@ -501,6 +546,9 @@ def _verify(core: Any, wt_core: Any, wt: Path, test: str, runner: Runner, judge:
     src = [p for p in _changed(wt) if p.startswith("src/")]
     if src and not (ran := covering(src))[0]:
         return ("late", LATE) if late else ("fail", f"the covering tests do not pass ({ran[1]})")
+    guarded = _trace_new_code(core, wt_core, wt, case, judge)    # SR-499
+    if guarded:
+        return "fail", guarded
     states = [s for s in wt_core.link_states() if s.state in ("stale", "dangling")]
     now = {s.link.id for s in states}
     wanted = sorted(now - baseline | ({case["target"]} & now))
