@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -121,6 +122,9 @@ def _run_case(args: Any, task: Any, stand_in: Any, extra: dict[str, Any]) -> int
                         runs_dir=Path(args.runs_dir) if args.runs_dir else None,
                         limits={"exchanges": args.max_exchanges, "turns": args.max_turns,
                                 "minutes": args.max_minutes})
+    except (OSError, subprocess.CalledProcessError) as exc:   # --built-tree: no git, no repo
+        print(f"iaso: evaluate case: {exc}")
+        return 2
     except RuntimeError as exc:   # no claude or codex command, no free run folder: one line
         print(f"iaso: evaluate case: {exc}")
         return 1

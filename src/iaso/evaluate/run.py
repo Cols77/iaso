@@ -95,7 +95,8 @@ def codex_binary() -> str | None:
 CODEX_MISSING = "the codex command was not found on this machine: Codex cannot run this here"
 
 
-_NOT_SEEDED = (".git", ".iaso", ".claude", ".codex", ".agents", "CLAUDE.md", "AGENTS.md")
+_NOT_SEEDED = (".git", ".iaso", ".claude", ".codex", ".agents", ".hermes", ".cursor",
+               ".mcp.json", "CLAUDE.md", "AGENTS.md")   # at any depth
 
 
 def seed_built_tree(scratch: Path, built: Path) -> None:
@@ -104,13 +105,19 @@ def seed_built_tree(scratch: Path, built: Path) -> None:
     case's agent works on the built code instead of writing it again from nothing."""
     out = subprocess.run(["git", "-C", str(built), "ls-files", "-z"], capture_output=True,
                          check=True).stdout
+    skipped = []
     for name in filter(None, out.split(b"\0")):
         rel = Path(os.fsdecode(name))
         source = Path(built) / rel
-        if rel.parts[0] in _NOT_SEEDED or not source.is_file():
+        if any(part in _NOT_SEEDED for part in rel.parts):
+            continue
+        if source.is_symlink() or not source.is_file():   # a link is never followed; a gitlink
+            skipped.append(rel.as_posix())                 # (submodule) is a folder
             continue
         (scratch / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, scratch / rel)
+    if skipped:
+        print(f"iaso: evaluate case: not copied (symlinks, submodules): {', '.join(skipped)}")
 
 
 def scratch_repo(parent: Path, host: Path | None = None, *, agent: str = "claude-code",

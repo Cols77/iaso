@@ -75,6 +75,12 @@ running it.
 
 
 BRIEF_CASE = "`iaso evaluate case <folder> --runs-dir runs`"   # relative: the Claude cwd only
+CLAUDE_BRIEF = """
+Your workspace is {workspace}: it is your working folder, and every file you write goes under \
+it, never anywhere else. The built tree at {root} is read-only to you: never write, create, \
+move or delete anything in it, never run git commands that change it, and never run a command \
+with it as the working folder. Work on your copy at {workspace}/tree.
+"""
 HERMES_BRIEF = """
 This project runs through Hermes, with no Claude. Your workspace is {workspace}: it is your \
 working folder, and every file you write goes under it, never anywhere else. The built tree at \
@@ -117,7 +123,8 @@ def hermes_brief(workspace: Path, root: Path, model: str, host: str = "hermes") 
             f"starts with the files of your copy. A case's texts never name the built tree or "
             f"any other checkout of it.\n")
     return (BRIEF.replace(BRIEF_CASE, case)
-            + HERMES_BRIEF.format(workspace=workspace, root=root, model=model) + copy)
+            + (HERMES_BRIEF if host == "hermes" else CLAUDE_BRIEF).format(
+                workspace=workspace, root=root, model=model) + copy)
 
 
 @dataclass
@@ -290,6 +297,23 @@ def _checkouts(root: Path) -> list[str]:
                                *(p for f in found for p in (str(Path(f).resolve()), f))]))
 
 
+def _make_copy(root: Path, workspace: Path) -> str:
+    """The evaluator's copy of the built tree in ``workspace``: "" when made, else why not. It
+    judges committed code, so uncommitted changes to tracked files (the records in .iaso
+    aside: they are given in the subject) are refused, never judged
+    stale. shortcut: shlex is POSIX, so a Windows shell is not handled; upgrade when needed."""
+    dirty = subprocess.run(["git", "-C", str(root), "diff", "HEAD", "--name-only", "--", ".",
+                            ":!.iaso"], capture_output=True, text=True, check=False)
+    if dirty.returncode == 0 and dirty.stdout.strip():
+        return "the built tree has uncommitted changes; commit them, then evaluate"
+    for command in runmod.copy_commands(root, workspace):
+        done = subprocess.run(shlex.split(command), capture_output=True, text=True, check=False)
+        if done.returncode:
+            return (f"the evaluator's copy of the built tree could not be made: "
+                    f"{(done.stderr or done.stdout).strip()[:200] or done.returncode}")
+    return ""
+
+
 def _evaluate(root: Path, name: str, subject: str, model: str, minutes: int, claude: Any,
               binary: str, host: str, extra_env: dict[str, str],
               codex: bool = False) -> Verdict:
@@ -309,18 +333,22 @@ def _evaluate(root: Path, name: str, subject: str, model: str, minutes: int, cla
         if own_copy:
             env[runmod.EVAL_WORKSPACE] = str(workspace)
             env[runmod.EVAL_TREE] = os.pathsep.join(_checkouts(root))
-            for command in runmod.copy_commands(root, workspace) if host != "hermes" else []:
-                subprocess.run(shlex.split(command), capture_output=True, check=False)
-            # the copy's own iaso
-            if host != "hermes" and (workspace / "tree" / "src" / "iaso").is_dir():
-                env["PYTHONPATH"] = os.pathsep.join(
-                    filter(None, [str(workspace / "tree" / "src"), env.get("PYTHONPATH", "")]))
+            if host != "hermes":
+                why = _make_copy(root, workspace)
+                if why:
+                    return Verdict(name, "could not check", why, Path(), limit=True)
+                if (workspace / "tree" / "src" / "iaso").is_dir():   # the copy's own iaso
+                    env["PYTHONPATH"] = os.pathsep.join(filter(
+                        None, [str(workspace / "tree" / "src"),
+                               *(p for p in env.get("PYTHONPATH", "").split(os.pathsep)
+                                 if p != str(root / "src"))]))
         if own_copy:   # report-122cf13b: the brief keeps it out of the built tree
             system = hermes_brief(workspace, root, model, host)
             if host != "hermes":
                 system += live(root, binary, env, "claude")
             message = (f"{subject}\nYour workspace is {workspace}; work only there. The built "
-                       f"tree is at {root}: read it, never write in it.")
+                       f"tree is at {root}: never write in it; work on your copy at "
+                       f"{workspace}/tree.")
         else:
             system = BRIEF + live(root, binary, env, "codex" if codex else "claude")
             message = f"{subject}\nThe built tree is at {root}."

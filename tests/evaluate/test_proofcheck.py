@@ -207,7 +207,11 @@ def test_dec471_an_evaluator_that_changes_the_tree_could_not_check(core) -> None
 
 
 def test_dec471_an_edit_to_an_already_changed_file_is_seen(core) -> None:
-    (Path(core.root) / "README.md").write_text("dirty before the run\n", encoding="utf-8")
+    note = Path(core.root) / "notes.txt"
+    note.write_text("untracked before the run\n", encoding="utf-8")
+    before = proofcheck._fingerprint(core.root)
+    note.write_text("edited during the run\n", encoding="utf-8")
+    assert proofcheck._fingerprint(core.root) != before
     rows = go(core, ["SR-001"], Fake(touch=core.root))
     assert (rows[0]["verdict"] == "could not check"
             and "changed the built tree" in rows[0]["summary"])
@@ -761,3 +765,65 @@ def test_3f272f4d_a_wrong_built_implementation_is_not_verified_by_a_case(tmp_pat
     had, score = go_case(True)
     assert had == (True, False) and score["checks_passed"] == 0 and score["checks_total"] == 1
     assert go_case(False)[0] == (False, False)
+
+
+@pytest.mark.sr("SR-397")
+def test_5b54fe3b_review_the_claude_brief_is_not_the_hermes_one(tmp_path) -> None:
+    text = proofcheck.hermes_brief(tmp_path / "ws", tmp_path / "app", "haiku", "claude-code")
+    assert "Hermes" not in text and "--host hermes" not in text and "--model" not in text
+    assert f"--root {tmp_path}/ws/tree" in text and "--built-tree" in text
+
+
+@pytest.mark.sr("SR-397")
+def test_5b54fe3b_review_a_dirty_or_uncopyable_tree_is_could_not_check(core, tmp_path) -> None:
+    import subprocess
+
+    def commit() -> None:
+        for a in (["add", "-A"], ["-c", "user.email=t@t", "-c", "user.name=T", "commit", "-q",
+                                  "-m", "x", "--allow-empty"]):
+            subprocess.run(["git", "-C", str(core.root), *a], check=True)
+
+    commit()
+    fake = Fake()
+    assert go(core, ["SR-001"], fake)[0]["verdict"] == "verified"
+    (core.root / "README.md").write_text("edited\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(core.root), "add", "README.md"], check=True)
+    commit()
+    (core.root / "README.md").write_text("again\n", encoding="utf-8")
+    fake = Fake()
+    row = go(core, ["SR-001"], fake)[0]
+    assert "uncommitted changes" in row["summary"] and not fake.calls
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "tree").mkdir()
+    (ws / "tree" / "x").write_text("x", encoding="utf-8")   # clone refuses a non-empty folder
+    from iaso.evaluate import run as runmod
+
+    subprocess.run(["git", "-C", str(core.root), "checkout", "--", "README.md"], check=True)
+    assert "could not be made" in proofcheck._make_copy(core.root, ws)
+    del runmod
+
+
+@pytest.mark.sr("SR-397")
+def test_3f272f4d_review_seeding_skips_links_and_nested_agent_files_and_a_non_repo_exits(
+        tmp_path, capsys) -> None:
+    import subprocess
+
+    from iaso.evaluate import run as runmod
+
+    built, scratch = tmp_path / "built", tmp_path / "s"
+    (built / "sub" / ".claude").mkdir(parents=True)
+    scratch.mkdir()
+    (built / "sub" / ".claude" / "a").write_text("a", encoding="utf-8")
+    (built / "sub" / "CLAUDE.md").write_text("n", encoding="utf-8")
+    (built / "code.py").write_text("x = 1\n", encoding="utf-8")
+    (built / "link").symlink_to("/etc/hostname")
+    for a in (["init", "-q", "-b", "main"], ["add", "-A"],
+              ["-c", "user.email=t@t", "-c", "user.name=T", "commit", "-q", "-m", "x"]):
+        subprocess.run(["git", "-C", str(built), *a], check=True)
+    runmod.seed_built_tree(scratch, built)
+    assert sorted(p.name for p in scratch.rglob("*") if p.is_file()) == ["code.py"]
+    assert "link" in capsys.readouterr().out
+    folder = _case_folder(tmp_path / "c")
+    assert cli.main(["evaluate", "case", str(folder), "--built-tree", "--root",
+                     str(tmp_path / "plain"), "--runs-dir", str(tmp_path / "r")]) in (1, 2)
