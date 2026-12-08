@@ -244,8 +244,9 @@ def clarify(core: Core, request: str, questions: Sequence[Mapping[str, Any]] = (
                        backend=name, inflight=tuple(inflight))
 
 
-INFLIGHT_NOTE = ('a conflict with {branch} over "{title}" comes back at the end of this turn '
-                 "for you to ask the owner")
+# owner-visible (R14): names no shell command; the iaso-records skill says how to ask it
+INFLIGHT_NOTE = ('a conflict with {branch} over "{title}": ask the owner now, in this turn, '
+                 "with the question iaso words for it; choose nothing yourself")
 
 
 def _inflight(core: Core, request: str, backend: Any) -> tuple[list[str], bool]:

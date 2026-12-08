@@ -34,6 +34,7 @@ import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from iaso.present import owner_text as text
@@ -313,23 +314,46 @@ def shown_cards(core: Any, ref: str) -> list[Any]:
     from iaso.awareness import early as early_mod
 
     data = _stated(core, "")
-    items = [e for e in data.get("early") or [] if isinstance(e, Mapping)]
+    cards = early_mod.requested(core.paths.session)
+    # SR-259: and the conflicts handed to the agent this turn (the write's own check,
+    # capture, the read-back), asked before any reply states them
+    items = [e for e in data.get("early") or [] if isinstance(e, Mapping)] + [
+        {"record": c.record, "branch": c.branch}
+        for c in early_mod.turn_conflicts(core.paths.session, _turn_start(core))]
     if not items:
         return []
-    cards = early_mod.requested(core.paths.session)
     index = core.index()
     wanted = " ".join(ref.split())
     words = set(re.findall(r"\w+", wanted.lower()))
-    decided = {e.record for e in early_decisions(index)}
+    decided = {(e.record, b) for e in early_decisions(index) for b in e.branches}
     out = []
+    seen: set[tuple[str, str]] = set()
     for item in items:
         conflict = early_mod.from_stated(item, cards)
-        if conflict is None or conflict.record not in index or conflict.record in decided:
+        if conflict is None or conflict.record not in index \
+                or (conflict.record, conflict.branch) in decided \
+                or (conflict.record, conflict.branch) in seen:
             continue
+        seen.add((conflict.record, conflict.branch))
         title = set(re.findall(r"\w+", index[conflict.record].title.lower()))
         if not wanted or wanted.upper() == conflict.record or words & title:
             out.append(conflict)
     return out
+
+
+def _turn_start(core: Any) -> str:
+    """When the turn in progress began (the CLI's session, ``stale.current_session``)."""
+    import time
+
+    from iaso.stale import current_session
+
+    try:
+        turn = json.loads((core.paths.session / current_session(core.root) / "turn.json")
+                          .read_text(encoding="utf-8"))
+        start = float(turn.get("turn_start") or 0)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return "9999"   # no turn known: no card of "this turn"
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(start))
 
 
 def raise_shown(core: Any, ref: str) -> Early | None:
@@ -467,6 +491,143 @@ def _stated(core: Any, prompt_at: str) -> Mapping[str, Any]:
     if stated_at and prompt_at and stated_at > prompt_at:
         return {}
     return data
+
+
+# the agent's lines (they name a command, so they are not owner text)
+EARLY_NOT_APPLIED = ('iaso: {dec}: the owner\'s answer "{answer}" is not one of the question\'s '
+                     "options, or the conflict changed since it was asked: nothing was recorded; "
+                     "ask it again as `iaso conflict ask {dec}` prints it")
+EARLY_UNBACKED = ("iaso: refused: {dec} asks the owner which version of {id} holds; only their "
+                  "answer settles it: ask it as `iaso conflict ask {dec}` prints it, through the "
+                  "question tool; choose nothing yourself")
+def ask_now(conflict: Any) -> str:
+    """SR-259, DEC-742: what the agent is told the moment a write raises a conflict: ask the
+    owner now, in this turn, with iaso's own question (``ask``)."""
+    from iaso.awareness.early import question
+
+    return f"{EARLY_ASK.format(id=conflict.record)} {question(conflict)}"
+
+
+EARLY_ASK = ("iaso: only the owner can settle this; run `iaso conflict ask {id}` and pass the "
+             "question it prints to the question tool word for word (their pick is bound to "
+             "that question); choose nothing yourself:")
+ASKED_FILE = "early_questions.json"   # per session: the early questions handed to the agent
+
+
+def _asked(path: Any) -> list[dict[str, Any]]:
+    from iaso.understand import files
+
+    raw = files.read_json(Path(path))
+    return [q for q in raw if isinstance(q, dict)] if isinstance(raw, list) else []
+
+
+def _shown(options: Any) -> list[list[str]]:
+    return [[" ".join(str(o.get("label") or "").split()),
+             " ".join(str(o.get("description") or "").split())]
+            for o in options or [] if isinstance(o, Mapping)]
+
+
+def ask(core: Any, ref: str, session: str) -> dict[str, Any]:
+    """SR-259: the early conflict's question as question-tool JSON, filed in this session
+    with what it shows (labels and descriptions), the side each label takes and the versions
+    it chooses between. The agent passes it word for word; the question-answer hook binds the
+    owner's pick to it (``apply_asked``), never by reading the words."""
+    from iaso.understand import files
+    from iaso.understand.judge import question_key
+
+    early = find_or_raise(core, ref)
+    if core.status([early.dec])[early.dec].confirmation == "confirmed":
+        # an older conflict on the record, settled: a new one this turn is raised and asked
+        early = raise_shown(core, ref) or early
+        if core.status([early.dec])[early.dec].confirmation == "confirmed":
+            raise AnswerError(answer_line(core, early, early.chosen_key or BOTH))
+    record = core.index()[early.dec]
+    question = " ".join(str(record.fields.get("question") or "").split())
+    sides = [early.other, early.raised_on, BOTH]
+    options = [{"label": option(k), "description": _short(
+                    early.texts.get(k, "") if k != BOTH else "both versions, combined", 200)}
+               for k in sides]
+    path = files.session_dir(Path(core.root), session) / ASKED_FILE
+    kept = [q for q in _asked(path) if q.get("dec") != early.dec]
+    files.write_json_atomic(path, [*kept, {
+        "key": question_key(question), "dec": early.dec, "hash": record.hash,
+        "versions": _hashes(core, early, _current(core)), "shown": _shown(options),
+        "takes": {option(k): k for k in sides}}])
+    return {"questions": [{"question": question, "header": "Which version",
+                           "multiSelect": False, "options": options}]}
+
+
+def apply_asked(core: Any, filed_at: Sequence[tuple[Any, Any]],
+                entries: Sequence[Mapping[str, Any]]) -> list[str]:
+    """The owner's pick to a question ``ask`` filed (``filed_at``: ``(checkout root, file)``,
+    this session's first): bound to it by its key, applied in the checkout that filed it
+    only while what was shown, the decision and both versions are as filed; the picked label
+    takes its side (``record_answer``, by the owner) and the question is marked answered.
+    Anything else records nothing and is said; a reply not among its options leaves it open."""
+    from iaso.api import open_core
+    from iaso.understand import files
+    from iaso.understand.judge import question_key
+
+    lines: list[str] = []
+    for root, path in filed_at:
+        filed = _asked(path)
+        done: set[str] = set()
+        where = None
+        for entry in entries:
+            key = question_key(str(entry.get("question") or ""))
+            hit = next((q for q in filed if q.get("key") == key and not q.get("answered")
+                        and str(q.get("dec")) not in done), None)
+            if hit is None:
+                continue
+            dec, answer = str(hit.get("dec")), str(entry.get("answer") or "")
+            take = (hit.get("takes") or {}).get(answer)
+            if not take:   # typed words, not one of its options: it stays open
+                lines.append(EARLY_NOT_APPLIED.format(dec=dec, answer=_short(answer, 60)))
+                continue
+            done.add(dec)
+            where = where or (core if Path(root) == Path(core.root) else open_core(root))
+            early = early_of(where.index().get(dec))
+            if early is None or where.index()[dec].hash != hit.get("hash") \
+                    or _shown(entry.get("options")) != hit.get("shown") \
+                    or _hashes(where, early, _current(where)) != hit.get("versions"):
+                lines.append(EARLY_NOT_APPLIED.format(dec=dec, answer=_short(answer, 60)))
+                continue
+            record_answer(where, early, str(take), by="owner",
+                          note="the owner's answer through the question tool")
+            lines.append(answer_line(where, early, str(take)))
+        if done:   # kept, marked: the stop's fallback reads that it was asked and answered
+            files.write_json_atomic(Path(path), [
+                {**q, "answered": True} if str(q.get("dec")) in done else q for q in filed])
+    return lines
+
+
+def unbacked_choice(core: Any, decides: Sequence[str], chosen: str,
+                    dec: str | None = None, *, supersede: bool = False) -> str | None:
+    """SR-259: an agent's write that would pick a side of an OPEN early conflict, on decision
+    ``dec`` itself (any choice but the one on file) or on a record in ``decides`` (a choice
+    naming a side, "theirs" or "both"): the refusal, else None. Only the owner's answer
+    settles it (``apply_asked``, ``choose_owner``)."""
+    index = core.index()
+    own = [e for e in ([early_of(index.get(dec))] if dec else []) if e is not None]
+    found = own + [e for r in decides for e in early_decisions(index, r)]
+    if not found:
+        return None
+    statuses = core.status([e.dec for e in found])
+    chosen = " ".join(str(chosen or "").split())
+    for early in found:
+        if statuses[early.dec].confirmation == "confirmed":
+            continue
+        if early in own:   # the decision itself: no other choice, nor a superseding one
+            if dec and (supersede or chosen != early.chosen):
+                return EARLY_UNBACKED.format(dec=early.dec, id=early.record)
+            continue
+        # another decision on the record: refused only when it picks a side of this one
+        key = early.key_of(chosen)
+        if key == BOTH and chosen.lower() not in _BOTH:
+            key = None   # "both the name and the id": not this conflict's "both"
+        if key is not None or (relative_words(chosen) and len(chosen.split()) <= 3):
+            return EARLY_UNBACKED.format(dec=early.dec, id=early.record)
+    return None
 
 
 def choose_owner(core: Any, ref: str, take: str) -> tuple[Early, dict[str, Any]]:
