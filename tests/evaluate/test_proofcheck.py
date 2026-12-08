@@ -713,3 +713,23 @@ def test_sr481_the_evaluator_runs_the_model_the_owner_picked_and_an_explicit_one
         "evaluator": {"provider": "codex", "model": "gpt-picked"}}}})
     assert proofcheck.owner_model("claude-code") is None
     assert proofcheck.owner_model("codex") == "gpt-picked"
+
+
+@pytest.mark.sr("SR-481")
+def test_sr481_a_hermes_run_logs_hermes_and_its_model_not_the_owners_claude_pick(
+        core, tmp_path, monkeypatch) -> None:
+    from understand.providers_helpers import machine, write_yaml
+
+    from iaso import modelruns
+    from iaso.hosts.hermes import models as hermes_models
+
+    machine(tmp_path, monkeypatch, "claude", "hermes")
+    write_yaml(Path(os.environ["IASO_HOME"]) / "config.yaml", {"understand": {"parts": {
+        "evaluator": {"provider": "claude-code", "model": "claude-opus-picked"}}}})
+    (core.root / ".iaso" / "config.yaml").write_text(
+        "understand:\n  dispatch: hermes\n", encoding="utf-8")
+    proofcheck.evaluate_proofs(open_core(core.root), ["SR-001"],
+                               run=lambda root, name, subject, **kw: proofcheck.Verdict(
+                                   name, "verified", "ok", Path()))
+    row = modelruns.read(core.root)[-1]
+    assert (row["provider"], row["model"]) == ("hermes", hermes_models.DEFAULT_MODEL)

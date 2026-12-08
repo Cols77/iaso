@@ -209,6 +209,30 @@ def _read_check(workspace: Path) -> tuple[str, str, str]:
     return (script, expect, failure) if script.strip() and expect and failure else ("", "", "")
 
 
+def _project_hermes(root: Path) -> bool:
+    """SR-477: only the project's own settings (understand.dispatch starting with hermes) put
+    the evaluator on Hermes; a Hermes named anywhere else refuses (SR-466)."""
+    from iaso.config import load_config
+
+    first = str(load_config(root).understand.dispatch or "").split(",")[0].strip().lower()
+    return first == "hermes"
+
+
+def _runs_on(root: Path) -> str:
+    """The provider the evaluator runs on: hermes by the project's settings, else the first of
+    DEC-745's order (the owner's pick, roles and dispatch, then the project's), "" when none is
+    named (the claude path then says what is missing)."""
+    from iaso.contracts import NoModel
+    from iaso.understand.dispatch import providers
+
+    if _project_hermes(root):
+        return "hermes"
+    try:
+        return providers.provider_of(root, role="evaluator")[0]
+    except NoModel:
+        return ""
+
+
 def owner_model(provider: str) -> str | None:
     """SR-481: the model the owner picked for the evaluator (iaso models set evaluator), when
     the provider it names is ``provider``, the one that runs; else None."""
@@ -226,21 +250,9 @@ def evaluate(root: Path, name: str, subject: str, *, model: str | None = None, m
     session and its case runs go through ``hermes -z`` on an OpenRouter model, no Claude."""
     root = Path(root)
     if host is None:
-        from iaso.config import load_config
-
-        first = str(load_config(root).understand.dispatch or "").split(",")[0].strip().lower()
-        host = "hermes" if first == "hermes" else "claude-code"
-    if model is None:   # an explicit model wins; else the owner's pick for the provider that runs
-        runs = "hermes"
-        if host != "hermes":   # DEC-745: the owner's pick, roles, dispatch, then the project's
-            from iaso.contracts import NoModel
-            from iaso.understand.dispatch import providers
-
-            try:
-                runs = providers.provider_of(root, role="evaluator")[0]
-            except NoModel:
-                runs = ""     # the claude path below says what is missing
-        model = owner_model(runs) or "sonnet"
+        host = "hermes" if _project_hermes(root) else "claude-code"
+    runs = "hermes" if host == "hermes" else _runs_on(root)
+    model = model or owner_model(runs) or "sonnet"     # an explicit model wins
     if host == "hermes":
         import functools
 
@@ -418,12 +430,18 @@ def _log_run(core: Any, name: str, got: Verdict, level: str | None) -> None:
     from iaso import modelruns
     from iaso.config import model_of
     from iaso.contracts import host_unavailable
-    from iaso.understand.dispatch import providers
+    from iaso.hosts.hermes import models as hermes_models
 
     try:
-        provider = providers.provider_of(core, None, "evaluator")[0]
-        model = model_of(core.config, level or owner_model(provider) or "sonnet", provider)
+        provider = _runs_on(Path(core.root))     # the provider evaluate() ran on
+        level = level or owner_model(provider) or "sonnet"
+        if provider == "hermes":   # as evaluate(): a Claude level is no OpenRouter id
+            model = level if "/" in level else hermes_models.DEFAULT_MODEL
+        else:
+            model = model_of(core.config, level, provider)
     except Exception:  # noqa: BLE001 - no provider to name: nothing to log
+        return
+    if not provider:
         return
     waiting = got.verdict == "could not check" and host_unavailable(got.summary)
     modelruns.record(core.root, f"evaluator-{name}", "evaluator", provider, model,
