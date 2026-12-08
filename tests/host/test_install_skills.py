@@ -170,7 +170,8 @@ def test_command_allows_exactly_what_it_runs_and_no_owner_command() -> None:
             first in {"brief", "why", "show", "align", "question"}), rule
     for row in TABLE:
         if row.unless is None:
-            assert not any(r.startswith(f"{{iaso}} {' '.join(row.words)}") for r in allowed)
+            words = re.escape(" ".join(row.words))     # a whole word: "mod" is not "models"
+            assert not any(re.match(rf"\{{iaso\}} {words}(?![\w-])", r) for r in allowed)
     assert not any(r.startswith("{iaso} go") for r in allowed)  # the prompt hook does it
     git = [r for r in allowed if r.startswith("git ")]
     for rule in git:
