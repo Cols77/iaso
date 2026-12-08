@@ -231,13 +231,13 @@ def test_merge_puts_untraced_changes_to_the_owner(base, capsys) -> None:
     assert "untraced changes (no requirement owns them): src/mul.py" in out
     assert "confirmation: every touched requirement is confirmed" not in out
     assert "untraced src/mul.py" in out and "trace.exempt" in out
-    assert full_report(open_core(root), sha, as_json=True) == 0
+    assert full_report(open_core(root), sha, as_json=True) == 1
     assert json.loads(capsys.readouterr().out)["untraced"] == ["src/mul.py"]
 
 
 @pytest.mark.sr("SR-353")
 def test_merge_exact_copy_of_an_owned_file_is_not_untraced(base, capsys) -> None:
-    """SR-353 EX-1, EX-2: an exact copy counts as owned; a drifting copy is listed, no hold."""
+    """SR-353 EX-1, EX-2: an exact copy counts as owned; a drifting copy is listed and, no loop having closed the branch, held (SR-200 EX-13)."""
     root, sha = base
     (root / "plugin").mkdir()
     (root / "plugin" / "mod.py").write_text("x = 1\n", "utf-8")
@@ -245,8 +245,9 @@ def test_merge_exact_copy_of_an_owned_file_is_not_untraced(base, capsys) -> None
     (root / "src" / "mod_copy.py").write_text("x = 1\n", "utf-8")
     _commit(root, "copies")
     code, out = _check(root, sha, capsys)
-    assert code == 0, out
-    assert full_report(open_core(root), sha, as_json=True) == 0
+    assert code == 1, out
+    assert "untraced source plugin/drift.py" in out and "untraced source plugin/mod.py" not in out
+    assert full_report(open_core(root), sha, as_json=True) == 1
     assert json.loads(capsys.readouterr().out)["untraced"] == ["plugin/drift.py"]
 
 

@@ -40,7 +40,7 @@ def test_report_caps_lists(repo: Path, capsys) -> None:
     # SR-200 EX-13: no loop closed this branch, so the merge check holds on the paths (exit 1)
     assert cli.main(["merge-check", base, "--no-run", "--root", str(repo)]) == 1
     assert "untraced source src/m00.py" in capsys.readouterr().out
-    assert cli.main(["context", "merge", base, "--root", str(repo)]) == 1
+    assert cli.main(["context", "merge", base, "--root", str(repo)]) == 0  # informational
     out = capsys.readouterr().out
     shown = [line for line in out.splitlines() if line.startswith("  untraced src/m")]
     assert len(shown) == 10
