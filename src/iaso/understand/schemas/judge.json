@@ -16,6 +16,11 @@
           "beyond": {"type": "array", "items": {"type": "string"}},
           "contradicts": {"type": "array", "items": {"type": "string"}},
           "reason": {"type": "string"},
+          "guards": {"type": "object", "properties": {
+            "unsaid": {"type": "array", "items": {"type": "string"}},
+            "weak": {"type": "array", "items": {"type": "string"}},
+            "bypassed": {"type": "array", "items": {"type": "string"}},
+            "dropped": {"type": "array", "items": {"type": "string"}}}},
           "clear": {"type": "boolean"},
           "answer_corrects": {"type": "boolean"},
           "confidence": {"type": "number", "minimum": 0, "maximum": 1}

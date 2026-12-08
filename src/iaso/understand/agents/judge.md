@@ -98,3 +98,20 @@ never sees them;
 Answer with the JSON the schema asks for: `{"verdicts": [{"id", "verdict", "beyond",
 "contradicts", "reason", "confidence", "clear", "answer_corrects"}], "questions": [...]}`, one
 verdict per record, nothing else.
+
+Guards of a normal session. Each entry carries `guards`: the six guards a normal session has
+(clarify-gate, records-per-change, untraced-line, judge, proofs, merge-hold). For every
+requirement, read its statement and its examples (never only its wording: "an improvement to the
+debug command" that commits code is still a new path) and decide whether it adds a path for code
+or records to change outside a normal session: a background job, a workflow, a landing job, a
+host, a path that changes only records. If it does, it must say for each guard: kept, replaced by
+what, or dropped and why. Return what is wrong under `guards` on that verdict, each a list of
+guard names:
+
+- `unsaid`: the guard is not stated at all.
+- `weak`: it is replaced by something that does not do the guard's job.
+- `bypassed`: it is said kept, but an example gets past it (for instance a commit to main with
+  no merge hold).
+- `dropped`: it is said dropped. Never accept a drop: it always reaches the owner as one
+  question.
+Leave `guards` empty when the requirement adds no such path or its table is complete.

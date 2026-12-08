@@ -36,11 +36,13 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any
 
+from iaso import guards
 from iaso.approvals import approval_items
 from iaso.contracts import Applied, Job
 from iaso.judgment.verdict import BY
 from iaso.paths import state_dir
 from iaso.present import owner_text
+from iaso.guards import NORMAL_GUARDS
 from iaso.understand import backlog, files, premise
 from iaso.understand import verdict as verdict_cascade
 from iaso.understand import words as wording
@@ -152,6 +154,7 @@ def entry_for(core: Any, record: Any, statuses: Mapping[str, Any],
     return {"id": record.id, "hash": record.hash, "kind": record.kind,
             "text": record_text(record),
             "assumptions": _items(record.fields.get("assumptions")),
+            "guards": list(NORMAL_GUARDS),     # SR-496: the list a new path is read against
             "premise": premise.premise_of(core, record, statuses=statuses,
                                           known=known).as_input(),
             "related": _related(core, record, index, statuses)}
@@ -1209,6 +1212,36 @@ def _say_waiting(core: Any, session: str, waits: Mapping[str, str]) -> str:
     return f"waiting: {why}"
 
 
+def _guard_findings(raw: Mapping[str, Any], beyond: list[str], verdict: str
+                    ) -> tuple[list[str], str, list[str]]:
+    """SR-496: a guard a new path leaves unsaid, replaces badly, says kept but gets past, or
+    drops is a finding that holds the gate: never ``supported``. Returns the ``beyond`` lines,
+    the verdict and the dropped guards (one owner question each, never accepted)."""
+    found = raw.get("guards") if isinstance(raw.get("guards"), Mapping) else {}
+    said = {"unsaid": "leaves unsaid", "weak": "replaces with something that does not do its job",
+            "bypassed": "says kept, yet an example gets past it", "dropped": "drops"}
+    lines = [f"a path outside a normal session {how} the guard: {guards.say(g)}"
+             for key, how in said.items() for g in _strings(found.get(key))]
+    drops = _strings(found.get("dropped"))
+    if lines and verdict == "supported":
+        verdict = "beyond"
+    return [*beyond, *lines], verdict, drops
+
+
+def _drop_question(record_id: str, dropped: Sequence[str]) -> dict[str, Any]:
+    """SR-496 EX-3: the judge's own question about a dropped guard."""
+    names = ", ".join(guards.say(g) for g in dropped)
+    return {"question": f"A new way for code to change skips this safeguard of a normal "
+                        f"session: {names}. Should it be skipped there?",
+            "header": "Skip a guard",
+            "options": [{"label": "Keep it", "consequence": "The new way is held to the same "
+                                                             "check as a normal session."},
+                        {"label": "Skip it", "consequence": "The new way runs without it; "
+                                                            "you accept the risk."}],
+            "recommended_reason": "a normal session never skips it without your yes",
+            "records": [record_id], "blocking": True}
+
+
 def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
     """Log the verdicts (with the judge's score when it gave one); approve ``by: auto-judge`` the
     records the fast track takes; write the judge's questions about the others for the
@@ -1236,6 +1269,7 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
     from iaso.capture.spec import escalated_ids
 
     in_sets = escalated_ids(core)
+    dropped: dict[str, list[str]] = {}      # SR-496: record id -> guards a new path drops
     for raw in answer.get("verdicts") or ():
         if not isinstance(raw, Mapping) or str(raw.get("id")) not in asked:
             continue
@@ -1245,6 +1279,9 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
             notes.append(f"no usable verdict for {raw['id']}")
             continue
         beyond, contradicts = _strings(raw.get("beyond")), _strings(raw.get("contradicts"))
+        beyond, verdict, drops = _guard_findings(raw, beyond, verdict)
+        if drops:
+            dropped.setdefault(str(raw["id"]), drops)
         confidence = _confidence(raw.get("confidence"))
         digest = premise.input_digest(item.get("premise") or {})
         record = index.get(item["id"])
@@ -1323,6 +1360,8 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
                 for i in e["payload"]["records"]}
     askable = {i: h for i, h in judged.items()
                if i not in approved | quiet | set(waits) | set(held) | set(sent)}
+    answer = {**answer, "questions": [*(answer.get("questions") or ()),
+                                      *(_drop_question(i, g) for i, g in dropped.items())]}
     shaped, refused = _questions(core, job, answer, askable, index) if askable else ([], [])
     _write_questions(core, job, set(judged), shaped)
     from iaso.judgment import set_aside
