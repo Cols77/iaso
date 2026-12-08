@@ -234,3 +234,33 @@ def test_an_edit_with_no_other_version_asks_nothing(tmp_path: Path, hook_input: 
     _start_turn(mine)
     requirement(mine, "SR-007", "pin names", "Names are pinned.", feature="FEAT-002")
     assert "iaso conflict ask" not in _edit_check(mine, hook_input, ".iaso/requirements/SR-007.md")
+
+
+@pytest.mark.sr("SR-236")
+def test_a_plain_decision_with_alternatives_is_written(tmp_path: Path) -> None:
+    """SR-236 EX-1: no early conflict decision on the record, so nothing is refused."""
+    _other, mine = _lanes(tmp_path)
+    code, _out, err = _run(mine, "decide", "--question", "which relay", "--chosen", "A",
+                           "--alt", "B", "--matters", "--decides", "SR-005")
+    assert code == 0, err
+    [dec] = _decisions(mine)
+    assert (dec.fields["chosen"], dec.fields["alternatives"], dec.fields["matters"]) == (
+        "A", ["B"], True)
+
+
+@pytest.mark.sr("SR-236")
+def test_a_decision_supersedes_an_ordinary_one_and_leaves_it_unchanged(tmp_path: Path) -> None:
+    """SR-236 EX-2: an ordinary (not early) decision is replaced by a new one, never edited."""
+    _other, mine = _lanes(tmp_path)
+    assert _run(mine, "decide", "--question", "which relay", "--chosen", "A",
+                "--alt", "B")[0] == 0
+    [old] = _decisions(mine)
+    before = open_core(mine).index()[old.id].fields
+    code, _out, err = _run(mine, "decide", "--supersede", old.id, "--question", "which relay",
+                           "--chosen", "B")
+    assert code == 0, err
+    core = open_core(mine)
+    [new] = [d for d in _decisions(mine) if d.id != old.id]
+    assert new.fields["chosen"] == "B"
+    assert ("supersedes", old.id) in [(k.kind, k.target.record) for k in core.index()[new.id].links]
+    assert core.index()[old.id].fields == before
