@@ -3,11 +3,11 @@
 # EVIDENCE_DIR, a copy of the VM's raw results (smoke 7's /app as a git bundle, its attempt and
 # control records, its Hermes session models, its prompt log and IASO's closed-loop log; the hermes-forge and hermes-forge2 round-1
 # snapshots with their saved verifier output), and works in its own temporary folder.
-#   bash bench/hermes/smoke/guided-check.sh EVIDENCE_DIR
+#   bash bench/hermes/smoke/guided-check.sh [EVIDENCE_DIR]   (default: the pilot folder's copy)
 # Ends with "INT-151 GUIDED CHECK: ALL PASS" or "INT-151 GUIDED CHECK: FAIL".
 set -u
 root=$(git rev-parse --show-toplevel) || { echo "run it from inside the repository"; exit 2; }
-ev=$(cd "${1:?usage: guided-check.sh EVIDENCE_DIR}" && pwd) || exit 2
+ev=$(cd "${1:-$HOME/iaso-evocode-pilot/evidence/int151-evidence}" && pwd) || exit 2
 [ -d "$ev/smoke7" ] && [ -d "$ev/rounds" ] || { echo "no smoke7/ and rounds/ in $ev"; exit 2; }
 py=
 for p in "$root/.venv/bin/python" "$(cd "$root" && cd "$(git rev-parse --git-common-dir)/.." && pwd)/.venv/bin/python" python3; do
