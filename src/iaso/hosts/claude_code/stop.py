@@ -594,14 +594,31 @@ def early_conflicts(ctx: HookContext, core: Any, turn: Mapping[str, Any]) -> lis
 
 
 def early_asks(ctx: HookContext, core: Any, turn: Mapping[str, Any]) -> list[str]:
-    """SR-259, SR-295: each early conflict of this turn reaches the agent, both versions by
-    branch, with the instruction to ask the owner (the card that showed it is gone,
-    DEC-384)."""
-    from iaso.awareness.answer import EARLY_ASK
-    from iaso.awareness.early import question
+    """SR-259, SR-295: the fallback for each early conflict of this turn the agent did not ask
+    (DEC-742: the ask is handed on right after the write; this one waits for the next prompt):
+    asked means the owner answered, this turn, a question ``iaso conflict ask`` filed for it.
+    Never fails the stop."""
+    from iaso.awareness.answer import ask_now
 
-    return [f"{EARLY_ASK.format(id=c.record)} {question(c)}"
-            for c in early_conflicts(ctx, core, turn)]
+    conflicts = early_conflicts(ctx, core, turn)
+    if not conflicts:
+        return []
+    try:
+        from iaso.awareness.answer import ASKED_FILE, early_decisions
+        from iaso.understand.judge import question_key
+
+        start = _iso(float(turn["turn_start"]))
+        answered = {question_key(str(e.payload.get("question") or ""))
+                    for e in core.events_of(["question-answer"])
+                    if e.payload.get("session") == ctx.session_id and e.at >= start}
+        filed = read_json(ctx.session_dir / ctx.session_id / ASKED_FILE)
+        asked = {str(q.get("dec")) for q in filed or []
+                 if isinstance(q, dict) and q.get("key") in answered}
+        done = {(e.record, b) for e in early_decisions(core.index()) if e.dec in asked
+                for b in e.branches}
+    except Exception:  # noqa: BLE001 - every conflict is said, as before
+        done = set()
+    return [ask_now(c) for c in conflicts if (c.record, c.branch) not in done]
 
 
 def queue_notes(ctx: HookContext, notes: Sequence[str]) -> None:

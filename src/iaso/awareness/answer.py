@@ -314,23 +314,46 @@ def shown_cards(core: Any, ref: str) -> list[Any]:
     from iaso.awareness import early as early_mod
 
     data = _stated(core, "")
-    items = [e for e in data.get("early") or [] if isinstance(e, Mapping)]
+    cards = early_mod.requested(core.paths.session)
+    # SR-259: and the conflicts handed to the agent this turn (the write's own check,
+    # capture, the read-back), asked before any reply states them
+    items = [e for e in data.get("early") or [] if isinstance(e, Mapping)] + [
+        {"record": c.record, "branch": c.branch}
+        for c in early_mod.turn_conflicts(core.paths.session, _turn_start(core))]
     if not items:
         return []
-    cards = early_mod.requested(core.paths.session)
     index = core.index()
     wanted = " ".join(ref.split())
     words = set(re.findall(r"\w+", wanted.lower()))
-    decided = {e.record for e in early_decisions(index)}
+    decided = {(e.record, b) for e in early_decisions(index) for b in e.branches}
     out = []
+    seen: set[tuple[str, str]] = set()
     for item in items:
         conflict = early_mod.from_stated(item, cards)
-        if conflict is None or conflict.record not in index or conflict.record in decided:
+        if conflict is None or conflict.record not in index \
+                or (conflict.record, conflict.branch) in decided \
+                or (conflict.record, conflict.branch) in seen:
             continue
+        seen.add((conflict.record, conflict.branch))
         title = set(re.findall(r"\w+", index[conflict.record].title.lower()))
         if not wanted or wanted.upper() == conflict.record or words & title:
             out.append(conflict)
     return out
+
+
+def _turn_start(core: Any) -> str:
+    """When the turn in progress began (the CLI's session, ``stale.current_session``)."""
+    import time
+
+    from iaso.stale import current_session
+
+    try:
+        turn = json.loads((core.paths.session / current_session(core.root) / "turn.json")
+                          .read_text(encoding="utf-8"))
+        start = float(turn.get("turn_start") or 0)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return "9999"   # no turn known: no card of "this turn"
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(start))
 
 
 def raise_shown(core: Any, ref: str) -> Early | None:
@@ -477,6 +500,14 @@ EARLY_NOT_APPLIED = ('iaso: {dec}: the owner\'s answer "{answer}" is not one of 
 EARLY_UNBACKED = ("iaso: refused: {dec} asks the owner which version of {id} holds; only their "
                   "answer settles it: ask it as `iaso conflict ask {dec}` prints it, through the "
                   "question tool; choose nothing yourself")
+def ask_now(conflict: Any) -> str:
+    """SR-259, DEC-742: what the agent is told the moment a write raises a conflict: ask the
+    owner now, in this turn, with iaso's own question (``ask``)."""
+    from iaso.awareness.early import question
+
+    return f"{EARLY_ASK.format(id=conflict.record)} {question(conflict)}"
+
+
 EARLY_ASK = ("iaso: only the owner can settle this; run `iaso conflict ask {id}` and pass the "
              "question it prints to the question tool word for word (their pick is bound to "
              "that question); choose nothing yourself:")
@@ -505,9 +536,12 @@ def ask(core: Any, ref: str, session: str) -> dict[str, Any]:
     from iaso.understand.judge import question_key
 
     early = find_or_raise(core, ref)
-    record = core.index()[early.dec]
     if core.status([early.dec])[early.dec].confirmation == "confirmed":
-        raise AnswerError(answer_line(core, early, early.chosen_key or BOTH))
+        # an older conflict on the record, settled: a new one this turn is raised and asked
+        early = raise_shown(core, ref) or early
+        if core.status([early.dec])[early.dec].confirmation == "confirmed":
+            raise AnswerError(answer_line(core, early, early.chosen_key or BOTH))
+    record = core.index()[early.dec]
     question = " ".join(str(record.fields.get("question") or "").split())
     sides = [early.other, early.raised_on, BOTH]
     options = [{"label": option(k), "description": _short(
@@ -528,8 +562,8 @@ def apply_asked(core: Any, filed_at: Sequence[tuple[Any, Any]],
     """The owner's pick to a question ``ask`` filed (``filed_at``: ``(checkout root, file)``,
     this session's first): bound to it by its key, applied in the checkout that filed it
     only while what was shown, the decision and both versions are as filed; the picked label
-    takes its side (``record_answer``, by the owner) and the question closes. Anything else
-    records nothing and is said; a reply that is not one of its options leaves it open."""
+    takes its side (``record_answer``, by the owner) and the question is marked answered.
+    Anything else records nothing and is said; a reply not among its options leaves it open."""
     from iaso.api import open_core
     from iaso.understand import files
     from iaso.understand.judge import question_key
@@ -541,7 +575,7 @@ def apply_asked(core: Any, filed_at: Sequence[tuple[Any, Any]],
         where = None
         for entry in entries:
             key = question_key(str(entry.get("question") or ""))
-            hit = next((q for q in filed if q.get("key") == key
+            hit = next((q for q in filed if q.get("key") == key and not q.get("answered")
                         and str(q.get("dec")) not in done), None)
             if hit is None:
                 continue
@@ -561,9 +595,9 @@ def apply_asked(core: Any, filed_at: Sequence[tuple[Any, Any]],
             record_answer(where, early, str(take), by="owner",
                           note="the owner's answer through the question tool")
             lines.append(answer_line(where, early, str(take)))
-        if done:
-            files.write_json_atomic(Path(path), [q for q in filed
-                                                 if str(q.get("dec")) not in done])
+        if done:   # kept, marked: the stop's fallback reads that it was asked and answered
+            files.write_json_atomic(Path(path), [
+                {**q, "answered": True} if str(q.get("dec")) in done else q for q in filed])
     return lines
 
 

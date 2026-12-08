@@ -167,3 +167,70 @@ def test_the_stop_line_names_the_command(tmp_path: Path, hook_input: Any) -> Non
     _lines, cards = _turn(mine, hook_input)
     assert early_asks(cards, THEIRS), cards
     assert "`iaso conflict ask SR-005`" in cards, cards
+
+
+def _edit_check(root: Path, hook_input: Any, rel: str) -> str:
+    from iaso import stale
+    from iaso.hosts.claude_code import edit_check
+
+    stale.ensure_linkmap(open_core(root))
+    out = io.StringIO()
+    payload = hook_input("PostToolUse", tool_name="Edit", session_id="s1",
+                         tool_input={"file_path": str(root / rel)})
+    assert edit_check.main(stdin=io.StringIO(payload), stdout=out, root=root) == 0
+    text = out.getvalue()
+    return json.loads(text)["hookSpecificOutput"]["additionalContext"] if text.strip() else ""
+
+
+def test_the_write_itself_hands_the_ask_on_in_the_same_turn(
+        tmp_path: Path, hook_input: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """DEC-742: right after the direct edit, not at the stop and not at the next prompt: the
+    agent is told to ask with iaso's question; once it has, the stop queues nothing more and
+    blocks nothing."""
+    monkeypatch.setenv("IASO_SESSION_ID", "s1")
+    _other, mine = _lanes(tmp_path)
+    _start_turn(mine)
+    requirement(mine, "SR-005", "relay checks", OURS, feature="FEAT-002")
+    said = _edit_check(mine, hook_input, ".iaso/requirements/SR-005.md")
+    assert "`iaso conflict ask SR-005`" in said and THEIRS[:30] in said, said
+    [q] = _asked(mine)["questions"]                  # raised and asked in the same turn
+    assert [o["label"] for o in q["options"]][0] == "feat-x's version"
+    [dec] = _decisions(mine)
+    assert "your answer is recorded" in _owner_picks(mine, q, "feat-x's version")
+    assert _state(mine, dec.id) == ("feat-x's version", "confirmed")
+    lines, cards = _turn(mine, hook_input)
+    assert lines == [] and not early_asks(cards), (lines, cards)   # no hold, no second ask
+    assert _decisions(mine) == [open_core(mine).index()[dec.id]]  # raised once
+    # the same edit again tells nothing twice
+    assert "iaso conflict ask" not in _edit_check(mine, hook_input, ".iaso/requirements/SR-005.md")
+
+
+def test_filed_but_never_answered_still_gets_the_fallback(
+        tmp_path: Path, hook_input: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("IASO_SESSION_ID", "s1")
+    _other, mine = _lanes(tmp_path)
+    _start_turn(mine)
+    requirement(mine, "SR-005", "relay checks", OURS, feature="FEAT-002")
+    _edit_check(mine, hook_input, ".iaso/requirements/SR-005.md")
+    _asked(mine)                                     # filed, never put to the owner
+    _lines, cards = _turn(mine, hook_input)
+    assert early_asks(cards, THEIRS), cards
+
+
+def test_no_ask_during_a_merge(tmp_path: Path, hook_input: Any,
+                               monkeypatch: pytest.MonkeyPatch) -> None:
+    """report-fefe57f4: a merge's records are the merge's to settle."""
+    from iaso.mergedriver import driver
+
+    _other, mine = _lanes(tmp_path)
+    _start_turn(mine)
+    requirement(mine, "SR-005", "relay checks", OURS, feature="FEAT-002")
+    monkeypatch.setattr(driver, "git_operation", lambda root: "merge")
+    assert "iaso conflict ask" not in _edit_check(mine, hook_input, ".iaso/requirements/SR-005.md")
+
+
+def test_an_edit_with_no_other_version_asks_nothing(tmp_path: Path, hook_input: Any) -> None:
+    _other, mine = _lanes(tmp_path)
+    _start_turn(mine)
+    requirement(mine, "SR-007", "pin names", "Names are pinned.", feature="FEAT-002")
+    assert "iaso conflict ask" not in _edit_check(mine, hook_input, ".iaso/requirements/SR-007.md")

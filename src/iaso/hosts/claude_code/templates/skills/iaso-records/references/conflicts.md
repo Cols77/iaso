@@ -8,10 +8,14 @@ an early conflict is answered with their own typed choose.
 
 ## Before any work: another branch has this intent in flight
 
-When `clarify` showed the conflict before anything was written, run `capture` first: it
-records the question once as a decision, so every branch builds on the same answer. Build
-nothing the conflict touches until the owner answers the question; every other branch hears
-the answer at once.
+A line says another branch holds another version of a record ("a conflict with feat-x over
+...: ask the owner now"): ask them now, in this turn, right after the write that raised it,
+not at the end of the turn. Run `{iaso} conflict ask <the record, or its title's words>` and
+pass exactly what it prints to the question tool: their pick is bound to that question, and a
+reworded question or an option that is not one of its own records nothing. Never record a side
+yourself (`decide` and `capture` refuse it). When `clarify` showed the conflict before anything
+was written, the same command raises and asks it. Build nothing the conflict touches until the
+owner answers; every other branch hears the answer at once.
 
 ## After a merge: two versions left in a record
 

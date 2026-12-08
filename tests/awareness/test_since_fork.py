@@ -53,11 +53,11 @@ def _decisions(root: Path) -> list[Any]:
 
 
 def _card(lines: str) -> None:
-    assert '"relay checks" comes back at the end of this turn' in lines, lines
+    assert '"relay checks": ask the owner now, in this turn' in lines, lines
 
 
 def _note(lines: str) -> None:
-    assert 'over "relay checks" comes back at the end of this turn' in lines, lines
+    assert 'over "relay checks": ask the owner now, in this turn' in lines, lines
 
 
 def _stop_card(lines: list[str], cards: str) -> None:
@@ -85,7 +85,7 @@ def test_capture_raises_the_card_and_one_decision(tmp_path: Path) -> None:
             if c["branch"] == "feat-x"]
     assert mine[0]["conflicts"][0]["branch"] == "main"
     again = change(other, FEAT_X + " Reworded.")                   # asked once
-    assert not any("comes back at the end of this turn" in line for line in again.lines)
+    assert not any(": ask the owner now, in this turn" in line for line in again.lines)
     assert len(_decisions(other)) == 1
 
 
@@ -110,10 +110,10 @@ def test_capture_after_taking_main_or_of_another_record_raises_nothing(tmp_path:
                                                                          ) -> None:
     _main, other = _main_landed(tmp_path)
     result = change(other, "The status card shows the state in two lines.", record="SR-006")
-    assert not any("comes back at the end of this turn" in line for line in result.lines)
+    assert not any(": ask the owner now, in this turn" in line for line in result.lines)
     run_git(other, "merge", "-q", "--no-edit", "main")            # feat-x takes main
     result = change(other, FEAT_X)
-    assert not any("comes back at the end of this turn" in line for line in result.lines)
+    assert not any(": ask the owner now, in this turn" in line for line in result.lines)
     assert _decisions(other) == []
 
 
