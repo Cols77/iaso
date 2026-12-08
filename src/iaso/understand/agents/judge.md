@@ -125,4 +125,4 @@ example of an attempt to get past it. Return under `guards`:
 - `no_attempt`: the guard (in the requirement's words) has no example of an attempt to get past it.
 - `fake_attempt`: an example is labelled as an attempt but only exercises the normal path.
 
-Leave `guards` empty when the requirement adds no such path or its table is complete.
+Leave `guards` empty when the requirement adds no such path, its table is complete and every stated guard has a real attempt example.
