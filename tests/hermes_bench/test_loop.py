@@ -69,9 +69,10 @@ def test_ex1_a_loop_the_agent_already_closed_is_recorded_with_its_real_ids(rig) 
     landed in one turn. The loop is found by its log entry and the prompt log's session."""
     closed = {
         ".iaso/session/prompts.jsonl": json.dumps(
-            {"digest": "sha256:abc123", "session": SESSION, "text": "/iaso intent ..."}) + "\n",
+            {"digest": "sha256:abc123", "session": SESSION, "at": "__NOW__",
+             "text": "/iaso intent ..."}) + "\n",
         ".iaso/log/intent-done/20261208T020216Z-x.json": {
-            "at": "2026-12-08T02:02:16Z", "kind": "intent-done",
+            "at": "__NOW__", "kind": "intent-done",
             "payload": {"digest": "sha256:abc123", "intent": "INT-001"}}}
     att = rig.run([{"write": {**closed, **RECORDS, **JUDGED}, "sh": COMMIT_ON_MAIN,
                     "reply": "Landed."}], merge={"exit": 0})

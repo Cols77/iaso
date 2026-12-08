@@ -37,10 +37,11 @@ pathlib.Path(os.environ["FAKE_STATE"] + f".prompt-{k}").write_text(prompt)
 assert prompt.strip() not in " ".join(args), "the prompt is never a command-line word"
 step = steps[min(k, len(steps) - 1)]
 app = os.getcwd()
+now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())   # a loop opened in this round
 for path, text in step.get("write", {}).items():
     p = pathlib.Path(app, path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(text if isinstance(text, str) else json.dumps(text))
+    p.write_text((text if isinstance(text, str) else json.dumps(text)).replace("__NOW__", now))
 for cmd in step.get("sh", []):
     subprocess.run(cmd, shell=True, cwd=app, check=True, capture_output=True)
 time.sleep(step.get("sleep", 0))
@@ -57,7 +58,7 @@ print(step.get("reply", "Done."))
 '''
 
 FAKE_IASO = r'''#!PYTHON
-import json, os, pathlib, sys
+import json, os, pathlib, sys, time
 args = sys.argv[1:]
 pathlib.Path(os.environ["FAKE_STATE"] + ".iaso").open("a").write(" ".join(args) + "\n")
 if args[:1] == ["merge-check"]:
@@ -67,7 +68,7 @@ elif args[:2] == ["intent", "open"]:
     p = pathlib.Path(os.getcwd(), ".iaso/session", s, "intent", "abc123.json")
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps({"digest": "sha256:abc123", "intent": None, "step": "clarify",
-                             "opened_at": "2026-12-07T00:00:00Z"}))
+                             "opened_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}))
     print("loop opened")
 '''
 
@@ -148,7 +149,7 @@ def rig(tmp_path: Path) -> Rig:
 SESSION = "local-s1"
 LOOP = {".iaso/session/local-s1/intent/abc123.json": {
     "digest": "sha256:abc123", "intent": "INT-001", "step": "build",
-    "opened_at": "2026-12-07T00:00:00Z"}}
+    "opened_at": "__NOW__"}}
 RECORDS = {".iaso/intents/INT-001.md": "---\nid: INT-001\n---\n",
            ".iaso/requirements/SR-001.md": "---\nid: SR-001\n---\n"}
 JUDGE_QUEUED = {".iaso/session/local-s1/jobs/judge-1.json": {"kind": "judge", "id": "judge-1"}}

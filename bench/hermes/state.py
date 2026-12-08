@@ -21,6 +21,7 @@ from bench.hermes.box import Box
 
 PROBE = r'''
 import glob, json, os, re, subprocess, sys, time
+from datetime import datetime
 app = sys.argv[1]
 def git(*a, cwd=app):
     r = subprocess.run(["git", "-C", cwd, *a], capture_output=True, text=True)
@@ -31,28 +32,43 @@ def load(path):
             return json.load(f)
     except (OSError, ValueError):
         return None
+def obj(path):   # a JSON object, or {} (a list or a half-written file reads as nothing)
+    d = load(path)
+    return d if isinstance(d, dict) else {}
+def ts(iso):   # an ISO time as seconds since the epoch, or None
+    try:
+        return datetime.fromisoformat(str(iso).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+def mtime(path):
+    try:
+        return os.path.getmtime(path)
+    except OSError:   # the worker moved it between the listing and the look
+        return None
 out = {"now": time.time(), "main": git("rev-parse", "--verify", "-q", "refs/heads/main"),
        "merging": git("rev-parse", "-q", "--verify", "MERGE_HEAD") is not None,
        "branches": {}, "checkouts": [], "loops": [], "jobs": [], "notes": [], "verdicts": [],
-       "records": []}
+       "records": [], "probe_errors": []}
 refs = git("for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads") or ""
 for line in refs.splitlines():
     name, sha = line.split()
     out["branches"][name] = sha
 paths = [l[9:] for l in (git("worktree", "list", "--porcelain") or "").splitlines()
          if l.startswith("worktree ")] or [app]
-for root in paths:
+def each(root):
     io = os.path.join(root, ".iaso")
     out["checkouts"].append({"path": root,
                              "branch": git("rev-parse", "--abbrev-ref", "HEAD", cwd=root),
                              "head": git("rev-parse", "HEAD", cwd=root)})
     for f in sorted(glob.glob(io + "/session/*/intent/*.json")):
-        d = load(f) or {}
+        d = obj(f)
         out["loops"].append({"checkout": root, "session": f.split("/session/")[1].split("/")[0],
                              **{k: d.get(k) for k in ("digest", "intent", "step", "opened_at",
-                                                      "handed_to", "stopped")}})
+                                                      "handed_to", "stopped")},
+                             "opened_ts": ts(d.get("opened_at"))})
     # a loop closes with `iaso intent done`, which deletes its file: its log entry keeps the
-    # digest and intent, and the prompt log ties that digest to the session that opened it
+    # digest and intent, and the prompt log ties that digest to each session that sent it, and
+    # when (the loop's opening: a resumed round's closed loop is not this round's)
     asked = {}
     try:
         with open(io + "/session/prompts.jsonl") as f:
@@ -61,54 +77,68 @@ for root in paths:
                     e = json.loads(line)
                 except ValueError:
                     continue
-                if e.get("digest") and e.get("session"):
-                    asked.setdefault(e["digest"], e["session"])
+                if isinstance(e, dict) and e.get("digest") and e.get("session"):
+                    asked.setdefault(e["digest"], []).append((e["session"], e.get("at")))
     except OSError:
         pass
     for f in sorted(glob.glob(io + "/log/intent-done/*.json")):
-        d = load(f) or {}
-        p = d.get("payload") or {}
-        if asked.get(p.get("digest")):
-            out["loops"].append({"checkout": root, "session": asked[p["digest"]],
-                                 "digest": p["digest"], "intent": p.get("intent"),
-                                 "step": "done", "opened_at": d.get("at"), "closed": True})
+        d = obj(f)
+        p = d.get("payload") if isinstance(d.get("payload"), dict) else {}
+        for sid, at in asked.get(p.get("digest"), []):
+            out["loops"].append({"checkout": root, "session": sid, "digest": p["digest"],
+                                 "intent": p.get("intent"), "step": "done", "opened_at": at,
+                                 "opened_ts": ts(at), "closed_at": d.get("at"), "closed": True})
     for s in sorted(glob.glob(io + "/session/*/")):
         sid = os.path.basename(s.rstrip("/"))
         for j in sorted(glob.glob(s + "jobs/*.json")):
             jid = os.path.basename(j)[:-5]
-            meta = load(j) or {}
-            ran = None
-            if os.path.exists(s + "ran/" + jid):
-                with open(s + "ran/" + jid) as f:
-                    ran = f.read().split()
+            meta, queued = obj(j), mtime(j)
+            if queued is None:
+                continue
+            ran_at = mtime(s + "ran/" + jid)
             res = load(s + "results/" + jid + ".json")
+            res = res if isinstance(res, dict) else None
+            error = res.get("error") if res else None
             out["jobs"].append({"checkout": root, "session": sid, "id": jid,
-                                "kind": meta.get("kind"), "queued": os.path.getmtime(j),
-                                "ran": ran is not None,
-                                "ran_at": None if ran is None
-                                else os.path.getmtime(s + "ran/" + jid),
+                                "kind": meta.get("kind"), "queued": queued,
+                                "ran": ran_at is not None, "ran_at": ran_at,
                                 "result": None if res is None else {
-                                    "status": res.get("status"), "error": res.get("error"),
+                                    "status": res.get("status"),
+                                    "error": error if isinstance(error, dict) or error is None
+                                    else {"message": str(error)},
                                     "model": res.get("model")}})
-        for line in load(s + "agent_notes.json") or []:
-            out["notes"].append({"checkout": root, "session": sid, "line": str(line)})
+        notes = load(s + "agent_notes.json")
+        when = mtime(s + "agent_notes.json")
+        for line in notes if isinstance(notes, list) else []:
+            out["notes"].append({"checkout": root, "session": sid, "line": str(line),
+                                 "mtime": when})
     for f in sorted(glob.glob(io + "/proofs/*-evaluator-*.md")):
-        with open(f) as fh:
-            t = fh.read()
+        try:
+            with open(f) as fh:
+                t = fh.read()
+        except OSError:
+            continue
         v = re.search(r"^Verdict: (.+)$", t, re.M)
         saw = re.search(r"^Saw: (.+)$", t, re.M)
-        out["verdicts"].append({"checkout": root, "file": f, "mtime": os.path.getmtime(f),
+        out["verdicts"].append({"checkout": root, "file": f, "mtime": mtime(f) or 0.0,
                                 "name": os.path.basename(f).split("-evaluator-")[0],
                                 "verdict": v.group(1).strip() if v else None,
                                 "saw": saw.group(1)[:400] if saw else ""})
     for p in glob.glob(io + "/intents/INT-*.md") + glob.glob(io + "/requirements/SR-*.md"):
-        out["records"].append({"checkout": root, "id": os.path.basename(p)[:-3],
-                               "written": os.path.getmtime(p)})
+        written = mtime(p)
+        if written is not None:
+            out["records"].append({"checkout": root, "id": os.path.basename(p)[:-3],
+                                   "written": written})
+for root in paths:
+    try:
+        each(root)
+    except Exception as exc:   # one checkout's odd file never hides the others
+        out["probe_errors"].append(f"{root}: {type(exc).__name__}: {exc}")
 out["session_models"] = []
 if len(sys.argv) > 2 and os.path.exists(sys.argv[2]):   # every Hermes session, helpers included
     import sqlite3
     try:
-        with sqlite3.connect(f"file:{sys.argv[2]}?mode=ro", uri=True) as db:
+        with sqlite3.connect(f"file:{sys.argv[2]}?mode=ro", uri=True, timeout=10) as db:
             out["session_models"] = sorted({r[0] for r in db.execute(
                 "select distinct model from sessions") if r[0]})
     except sqlite3.Error as exc:
@@ -129,13 +159,20 @@ def probe(box: Box, python: str = "python3", hermes_db: str = HERMES_DB) -> dict
 
 # ---- the loop (SR-485) ----------------------------------------------------------------------
 
-def loop_of(seen: dict[str, Any], session: str | None) -> dict[str, Any] | None:
+SLACK_S = 2.0   # ISO times are whole seconds: a loop opened in the round's first second
+
+
+def loop_of(seen: dict[str, Any], session: str | None,
+            since: float | None = None) -> dict[str, Any] | None:
     """The agent session's loop: the newest loop file of ``session`` in any checkout, a copy
     handed to a worktree (``handed_to``) giving way to the copy that took it over; a loop
-    already closed (``intent done`` deleted its file) is found by its log entry (smoke 7)."""
-    mine = [lp for lp in seen["loops"] if session and lp["session"] == session]
+    already closed (``intent done`` deleted its file) is found by its log entry (smoke 7).
+    With ``since`` (the round's start), only a loop opened in this round counts: a resumed
+    round's session still owns the loops of the rounds before it."""
+    mine = [lp for lp in seen["loops"] if session and lp["session"] == session
+            and (since is None or (lp.get("opened_ts") or 0) >= since - SLACK_S)]
     live = [lp for lp in mine if not lp.get("handed_to")] or mine
-    return max(live, key=lambda lp: str(lp.get("opened_at") or ""), default=None)
+    return max(live, key=lambda lp: lp.get("opened_ts") or 0, default=None)
 
 
 # ---- the judge (SR-486 EX-1, EX-2) -----------------------------------------------------------
@@ -151,13 +188,21 @@ class Judge:
     job: str = ""
 
 
-def judge_state(seen: dict[str, Any], session: str | None, wait_s: float) -> Judge:
+TIMED_OUT = re.compile(r"\btime[sd]?[ -]?out\b|\btimed out\b", re.I)
+
+
+def judge_state(seen: dict[str, Any], session: str | None, wait_s: float,
+                since: float | None = None) -> Judge:
     """What became of the judging of this session's captured records. ``wait_s`` bounds every
-    wait: a job not started, or started and silent, for longer is a failure, not pending."""
+    wait: a job not started, or started and silent, for longer is a failure, not pending.
+    With ``since`` (the round's start), only this round's records and judge jobs count: a
+    resumed round's earlier judging never stands for its new records."""
     now = float(seen["now"])
-    records = [r for r in seen["records"]]
+    floor = -1.0 if since is None else since - SLACK_S
+    records = [r for r in seen["records"] if r["written"] >= floor]
     jobs = [j for j in seen["jobs"]
-            if j["kind"] == "judge" and (not session or j["session"] == session)]
+            if j["kind"] == "judge" and (not session or j["session"] == session)
+            and j["queued"] >= floor]
     if not jobs:
         if not records:
             return Judge("none")
@@ -172,15 +217,16 @@ def judge_state(seen: dict[str, Any], session: str | None, wait_s: float) -> Jud
         if job["result"].get("status") == "ok" and not error:
             return Judge("judged", job=job["id"])
         message = str(error.get("message") or error.get("step") or "error")
-        timed = "time" in message.lower() or str(error.get("step")) == "timeout"
+        timed = bool(TIMED_OUT.search(message)) or str(error.get("step")) == "timeout"
         return Judge("dispatch_timeout" if timed else "dispatch_failed", message, job["id"])
     if not job["ran"]:
         return (Judge("pending", "queued, not started", job["id"]) if now - job["queued"] < wait_s
                 else Judge("not_dispatched", f"queued {now - job['queued']:.0f} s ago, never "
                            "started by a worker", job["id"]))
-    for note in reversed(seen["notes"]):
+    for note in reversed(seen["notes"]):   # only a note written since this job was queued
         found = REACH.search(note["line"])
-        if found and note["session"] == job["session"]:
+        if found and note["session"] == job["session"] and \
+                (note.get("mtime") or 0) >= job["queued"]:
             return Judge("dispatch_failed", found.group(1), job["id"])
     started = float(job["ran_at"] or job["queued"])
     return (Judge("pending", "started, no answer yet", job["id"]) if now - started < wait_s
@@ -231,10 +277,14 @@ def hold_conditions(report: dict[str, Any]) -> tuple[list[str], list[str]]:
     empty when the check lets the merge through (exit 0)."""
     if report.get("error"):
         return [], [f"the merge check could not report: {report['error']}"]
+    if "exit" not in report:
+        return [], ["the merge check gave no exit status"]
     if report.get("exit") == 0:
         return [], []
     mine = [f"{k}: {AUTHORIZED[k]}" for k in AUTHORIZED if _held(k, report.get(k))]
     owner = [k for k in OWNER if report.get(k)]
+    if not mine and not owner:   # held on something the policy does not name: never "go land"
+        owner = [f"the merge check held (exit {report.get('exit')}) on nothing the policy names"]
     return mine, owner
 
 

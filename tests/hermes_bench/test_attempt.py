@@ -13,7 +13,7 @@ from .conftest import JUDGE_DONE, JUDGE_QUEUED, JUDGE_STARTED, LOOP, RECORDS
 pytestmark = pytest.mark.sr("SR-487")
 DONE_LOOP = {".iaso/session/local-s1/intent/abc123.json": {
     "digest": "sha256:abc123", "intent": "INT-001", "step": "proven",
-    "opened_at": "2026-12-07T00:00:00Z"}}
+    "opened_at": "__NOW__"}}
 
 
 def test_ex1_a_staged_merge_and_a_done_intent_are_not_delivery(rig) -> None:

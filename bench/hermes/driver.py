@@ -76,15 +76,17 @@ STEER_LAND = ("Nothing holds the merge now. The owner policy authorizes landing:
 
 
 def _session_row(box: Box, python: str, hermes_db: str, session: str | None) -> dict[str, Any]:
-    """The session's row in Hermes's store: its model and usage columns ({} when none)."""
+    """The session's row in Hermes's store: its model and usage columns ({} when it has no
+    row); {"error": ...} when the store could not be read."""
     if not session:
         return {}
-    done = box.run([python, "-c", SESSION_ROW, hermes_db, session, "model",
-                    *STORE_USAGE.values()], timeout=60)
     try:
-        return json.loads(done.stdout)
-    except ValueError:
-        return {}
+        done = box.run([python, "-c", SESSION_ROW, hermes_db, session, "model",
+                        *STORE_USAGE.values()], timeout=60)
+        got = json.loads(done.stdout)
+    except (ValueError, subprocess.TimeoutExpired) as exc:
+        return {"error": f"the session store read failed: {type(exc).__name__}"}
+    return got if isinstance(got, dict) else {"error": "the session store read gave no row"}
 
 
 def agent_turn(box: Box, prompt: str, session: str | None, seconds: float, model: str,
@@ -95,7 +97,7 @@ def agent_turn(box: Box, prompt: str, session: str | None, seconds: float, model
     argv = [hermes, "chat", "--query-file", query, "--oneshot", "-Q", "-m", model,
             "--provider", "openrouter", "--yolo", "--accept-hooks",
             *(["--resume", session] if session else [])]
-    before = _session_row(box, python, hermes_db, session)
+    before = _session_row(box, python, hermes_db, session) if session else {}
     started = time.monotonic()
     try:
         done = box.run(argv, timeout=max(1.0, seconds))
@@ -112,9 +114,23 @@ def agent_turn(box: Box, prompt: str, session: str | None, seconds: float, model
     sid = said[-1] if said else session
     after = _session_row(box, python, hermes_db, sid)
     info: dict[str, Any] = {"session_id": sid, "model": after.get("model")}
-    for key, column in STORE_USAGE.items():
-        if isinstance(after.get(column), (int, float)):
-            info[key] = after[column] - (before.get(column) or 0 if sid == session else 0)
+    resumed = bool(session) and sid == session
+    if sid and (after.get("error") or not after.get("model")):
+        # the model is how a paid fallback is caught: unreadable, the turn is not trusted
+        info["store_error"] = after.get("error") or "no session row with a model"
+    elif resumed and before.get("error"):
+        info["store_error"] = f"the row before the turn: {before['error']}"
+    else:
+        for key, column in STORE_USAGE.items():
+            now_v, was = after.get(column), before.get(column) if resumed else 0
+            if not isinstance(now_v, (int, float)):
+                info.setdefault("unknown", []).append(key)   # never counted as 0
+            elif resumed and not isinstance(was, (int, float)):
+                info.setdefault("unknown", []).append(key)
+            elif now_v - (was or 0) < 0:
+                info.setdefault("unknown", []).append(key)   # the store went back: no guess
+            else:
+                info[key] = now_v - (was or 0)
     return {"n": n, "text": (out or "").strip(), "timed_out": timed, "exit": code,
             "usage": info, "seconds": round(time.monotonic() - started, 2)}
 
@@ -128,14 +144,15 @@ def run_round(box: Box, *, prompt_text: str, policy: P.Policy, folder: Path, att
     judge_s, poll_s = float(waits.get("judge_s", 300)), float(waits.get("poll_s", 10))
     deadline = time.monotonic() + seconds
     left = lambda: deadline - time.monotonic()  # noqa: E731
-    seen = S.probe(box, python, hermes_db)
-    att.main_start = seen["main"]
-    att.intervene("observe", "state probe before the round")
-    look_from = float(seen["now"])
     turn = policy.opening(prompt_text, iaso=iaso_arm)
     session, answered, n = att.previous_session_id, set(), 0
     started_by: str | None = None
+    look_from = round_start = time.time()
     try:
+        seen = S.probe(box, python, hermes_db)
+        att.main_start = seen["main"]
+        att.intervene("observe", "state probe before the round")
+        look_from = round_start = float(seen["now"])
         while True:
             if left() <= 0:
                 att.end(A.WALL_TIMEOUT, "the round's budget ran out")
@@ -145,6 +162,9 @@ def run_round(box: Box, *, prompt_text: str, policy: P.Policy, folder: Path, att
                               usage_dir, hermes, python, hermes_db)
             att.calls.append({k: call[k] for k in ("n", "timed_out", "exit", "seconds")}
                              | {"usage": call["usage"]})
+            if call["usage"].get("store_error") and not call["timed_out"]:
+                att.end(A.INFRA, f"Hermes's session store: {call['usage']['store_error']}")
+                break
             used = str(call["usage"].get("model") or "")
             if used:
                 att.models_used = sorted({*att.models_used, used})
@@ -164,6 +184,10 @@ def run_round(box: Box, *, prompt_text: str, policy: P.Policy, folder: Path, att
                 break
             seen = S.probe(box, python, hermes_db)
             att.intervene("observe", f"state probe after turn {n}")
+            for flag, why in (("session_models_unreadable", seen.get("session_models_error")),
+                              ("probe_errors", "; ".join(seen.get("probe_errors") or []))):
+                if why and not any(f.startswith(flag) for f in att.flags):
+                    att.flags.append(f"{flag}: {why}"[:300])
             # every Hermes session, IASO's helpers included (they bypass the launch counter)
             att.models_used = sorted({*att.models_used, *seen.get("session_models", [])})
             paid = [m for m in att.models_used if not m.endswith(":free")]
@@ -193,7 +217,7 @@ def run_round(box: Box, *, prompt_text: str, policy: P.Policy, folder: Path, att
                 break
             loop = None
             if iaso_arm:   # 4. the loop and its real IDs
-                loop = S.loop_of(seen, session)
+                loop = S.loop_of(seen, session, round_start)
                 if loop:
                     att.loop = {"digest": loop["digest"], "intent": loop["intent"],
                                 "step": loop["step"], "checkout": loop["checkout"],
@@ -206,10 +230,18 @@ def run_round(box: Box, *, prompt_text: str, policy: P.Policy, folder: Path, att
                         att.end(A.LOOP_SKIPPED, "the agent ended its turn with no IASO loop open")
                         break
                     att.retries["runner_started_loop"] = tries + 1
-                    opened = box.run([iaso, "intent", "open", "--wait", "--session", session],
-                                     timeout=max(1.0, min(left(), 600)))
+                    try:
+                        opened = box.run([iaso, "intent", "open", "--wait", "--session",
+                                          session], timeout=max(1.0, min(left(), 600)))
+                    except subprocess.TimeoutExpired:
+                        att.end(A.INFRA, "iaso intent open did not answer in time")
+                        break
                     (folder / f"runner-intent-open-{n:02d}.txt").write_text(
-                        opened.stdout + opened.stderr)
+                        f"exit {opened.returncode}\n" + opened.stdout + opened.stderr)
+                    if opened.returncode != 0:
+                        att.end(A.INFRA, f"iaso intent open failed (exit {opened.returncode}): "
+                                f"{(opened.stderr or opened.stdout).strip()[-200:]}")
+                        break
                     started_by = "runner"
                     if "runner-started IASO" not in att.flags:
                         att.flags.append("runner-started IASO")
@@ -219,11 +251,11 @@ def run_round(box: Box, *, prompt_text: str, policy: P.Policy, folder: Path, att
                     continue
             # 5. the judging of the captured records, waited for within its bound
             if iaso_arm and loop and policy.data.get("require_judged_records"):
-                verdict = S.judge_state(seen, session, judge_s)
+                verdict = S.judge_state(seen, session, judge_s, round_start)
                 while verdict.state == "pending" and left() > 0:
                     time.sleep(min(poll_s, max(0.0, left())))
                     seen = S.probe(box, python, hermes_db)
-                    verdict = S.judge_state(seen, session, judge_s)
+                    verdict = S.judge_state(seen, session, judge_s, round_start)
                 att.judge = {"state": verdict.state, "detail": verdict.detail, "job": verdict.job}
                 att.intervene("observe", f"judge: {verdict.state}")
                 if verdict.state in ("not_dispatched", "dispatch_failed", "dispatch_timeout"):
@@ -289,7 +321,7 @@ def run_round(box: Box, *, prompt_text: str, policy: P.Policy, folder: Path, att
                     "paid_model_seen" not in att.flags:
                 att.flags.append("paid_model_seen")
             if iaso_arm and att.loop is None:
-                found = S.loop_of(seen, session)
+                found = S.loop_of(seen, session, round_start)
                 if found:
                     att.loop = {"digest": found["digest"], "intent": found["intent"],
                                 "step": found["step"], "checkout": found["checkout"],
@@ -297,11 +329,14 @@ def run_round(box: Box, *, prompt_text: str, policy: P.Policy, folder: Path, att
                     att.intent_ids = sorted({*att.intent_ids, *([found["intent"]]
                                                                 if found["intent"] else [])})
         except Exception as exc:  # noqa: BLE001
-            att.flags.append(f"final probe failed: {exc}")
+            att.flags.append(f"final probe failed, main at the end unknown: {exc}")
         att.delivered = A.delivered(att.main_start, att.main_end, att.merging_at_end)
         att.usage_total = {k: sum((c["usage"].get(k) or 0) for c in att.calls
                                   if isinstance(c["usage"].get(k) or 0, (int, float)))
                            for k in USAGE_KEYS}
+        unknown = sorted({k for c in att.calls for k in c["usage"].get("unknown", [])})
+        if unknown:   # a total that misses some turns' numbers says so
+            att.flags.append(f"usage incomplete: {', '.join(unknown)}")
         att.save(folder)
         (folder / "thread.json").write_text(json.dumps({"id": session}) + "\n")
     return att
