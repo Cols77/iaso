@@ -5,7 +5,7 @@ A model independent of the coding agent is asked, for every record a capture wro
 to this record, given their words?* The record's premise is the owner's whole logged message or
 messages (``understand.premise``), the stored question for a short answer, and the parent
 intent when the owner confirmed it, next to the owner's confirmed records it
-relates to. Labelled assumptions are shown and left out of what is judged.
+relates to. Labelled assumptions are read against the owner's words (SR-497).
 
 ``apply`` logs one ``verdict`` per record (the score is the model's confidence for
 ``supported``, 0 otherwise), approves ``by: auto-judge`` what the fast track takes, and writes
@@ -1228,6 +1228,25 @@ def _guard_findings(raw: Mapping[str, Any], beyond: list[str], verdict: str
     return [*beyond, *lines], verdict, drops
 
 
+def _narrowing(raw: Mapping[str, Any]) -> list[str]:
+    """SR-497: the texts of the assumptions (or will/won't lines, decisions acting as one) the
+    judge read as narrowing the owner's words."""
+    return [_flat(a.get("text")) for a in raw.get("assumptions") or ()
+            if isinstance(a, Mapping) and a.get("reading") == "narrows" and _flat(a.get("text"))]
+
+
+def _narrowing_question(record_id: str, text: str) -> dict[str, Any]:
+    return {"question": f"Your words cover more than this reading of them: \"{text}\". "
+                        "Which do you mean?",
+            "header": "Narrower reading", "records": [record_id],
+            "principle": "narrowing assumption",
+            "recommended_reason": "your words say it without that limit",
+            "options": [{"label": "Everything my words say",
+                         "consequence": "The limit is dropped; the work covers all of it."},
+                        {"label": "Only that limit",
+                         "consequence": "The limit stays, and the work covers only that."}]}
+
+
 def _drop_question(record_id: str, dropped: Sequence[str]) -> dict[str, Any]:
     """SR-496 EX-3: the judge's own question about a dropped guard."""
     names = ", ".join(guards.say(g) for g in dropped)
@@ -1269,6 +1288,7 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
     from iaso.capture.spec import escalated_ids
 
     in_sets = escalated_ids(core)
+    asks: list[dict[str, Any]] = []         # SR-497: questions the judge's own reading adds
     dropped: dict[str, list[str]] = {}      # SR-496: record id -> guards a new path drops
     for raw in answer.get("verdicts") or ():
         if not isinstance(raw, Mapping) or str(raw.get("id")) not in asked:
@@ -1282,6 +1302,11 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
         beyond, verdict, drops = _guard_findings(raw, beyond, verdict)
         if drops:
             dropped.setdefault(str(raw["id"]), drops)
+        narrowing = _narrowing(raw)
+        if narrowing:       # SR-497: a narrowing assumption is the owner's question, never kept
+            verdict = "beyond" if verdict == "supported" else verdict
+            beyond = [*beyond, *(f"narrows your words: {t}" for t in narrowing)]
+            asks += [_narrowing_question(item["id"], t) for t in narrowing]
         confidence = _confidence(raw.get("confidence"))
         digest = premise.input_digest(item.get("premise") or {})
         record = index.get(item["id"])
@@ -1345,7 +1370,7 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
             elif done is not None:
                 confirmed += _approve(core, job, [record.id], item, *done, prompts_known,
                                       cited)
-        elif (auto := _fast_tracked(core, record, raw, decider)) is not None:
+        elif not narrowing and (auto := _fast_tracked(core, record, raw, decider)) is not None:
             confirmed += _approve(core, job, [record.id], item, "auto-judge", auto,
                                   prompts_known)    # SR-248: on the judge's score, no question
     for item_id in asked:
@@ -1361,7 +1386,8 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
     askable = {i: h for i, h in judged.items()
                if i not in approved | quiet | set(waits) | set(held) | set(sent)}
     answer = {**answer, "questions": [*(answer.get("questions") or ()),
-                                      *(_drop_question(i, g) for i, g in dropped.items())]}
+                                      *(_drop_question(i, g) for i, g in dropped.items()),
+                                      *asks]}
     shaped, refused = _questions(core, job, answer, askable, index) if askable else ([], [])
     _write_questions(core, job, set(judged), shaped)
     from iaso.judgment import set_aside

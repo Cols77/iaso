@@ -11,9 +11,13 @@ The input is JSON: `records`, a list of entries. Each entry has:
   owner's. For an intent that is the read-back, what will be done and what will not be done. For a
   requirement it is the statement and its examples (given, when, then). For a decision it is the
   question and the option chosen.
-- `assumptions`: what the agent added on its own and labelled as an assumption. Show them to
-  yourself, but do not judge them as the owner's words. An assumption is fine if it does not
-  change what gets built. If an assumption does change what gets built, say so under `beyond`.
+- `assumptions`: what the agent added on its own and labelled as an assumption. Read each one
+  against the owner's words it rests on, and list it under `assumptions` with its `text`, its
+  `form` (`assumption`, `wont` or `decision`: a will/won't line or a decision acting as an
+  assumption counts the same) and its `reading`: `narrows` when it reads their words as covering
+  less than they say (the owner is asked; it never stays an assumption), or `fills-gap` when it
+  only fills a gap their words leave (it stays a labelled assumption, no question). A gap-filling
+  assumption is fine if it does not change what gets built; if it does, say so under `beyond`.
 - `premise`: the owner's words. `messages` holds the owner's whole logged message or messages
   (read all of it, not only a quoted part). When the owner gave a short answer such as "A" or
   "yes", `question` holds the question that answer was given to: the answer means what it meant in
