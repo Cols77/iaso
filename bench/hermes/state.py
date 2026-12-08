@@ -51,6 +51,27 @@ for root in paths:
         out["loops"].append({"checkout": root, "session": f.split("/session/")[1].split("/")[0],
                              **{k: d.get(k) for k in ("digest", "intent", "step", "opened_at",
                                                       "handed_to", "stopped")}})
+    # a loop closes with `iaso intent done`, which deletes its file: its log entry keeps the
+    # digest and intent, and the prompt log ties that digest to the session that opened it
+    asked = {}
+    try:
+        with open(io + "/session/prompts.jsonl") as f:
+            for line in f:
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if e.get("digest") and e.get("session"):
+                    asked.setdefault(e["digest"], e["session"])
+    except OSError:
+        pass
+    for f in sorted(glob.glob(io + "/log/intent-done/*.json")):
+        d = load(f) or {}
+        p = d.get("payload") or {}
+        if asked.get(p.get("digest")):
+            out["loops"].append({"checkout": root, "session": asked[p["digest"]],
+                                 "digest": p["digest"], "intent": p.get("intent"),
+                                 "step": "done", "opened_at": d.get("at"), "closed": True})
     for s in sorted(glob.glob(io + "/session/*/")):
         sid = os.path.basename(s.rstrip("/"))
         for j in sorted(glob.glob(s + "jobs/*.json")):
@@ -110,7 +131,8 @@ def probe(box: Box, python: str = "python3", hermes_db: str = HERMES_DB) -> dict
 
 def loop_of(seen: dict[str, Any], session: str | None) -> dict[str, Any] | None:
     """The agent session's loop: the newest loop file of ``session`` in any checkout, a copy
-    handed to a worktree (``handed_to``) giving way to the copy that took it over."""
+    handed to a worktree (``handed_to``) giving way to the copy that took it over; a loop
+    already closed (``intent done`` deleted its file) is found by its log entry (smoke 7)."""
     mine = [lp for lp in seen["loops"] if session and lp["session"] == session]
     live = [lp for lp in mine if not lp.get("handed_to")] or mine
     return max(live, key=lambda lp: str(lp.get("opened_at") or ""), default=None)

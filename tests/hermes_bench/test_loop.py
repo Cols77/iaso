@@ -3,6 +3,8 @@ started it."""
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from bench.hermes import attempt as A
@@ -60,3 +62,20 @@ def test_each_turn_counts_only_its_own_usage_from_the_session_store(rig) -> None
     assert [c["usage"]["api_calls"] for c in att.calls] == [1, 1]
     assert [c["usage"]["input_tokens"] for c in att.calls] == [10, 10]
     assert att.usage_total["api_calls"] == 2 and att.usage_total["input_tokens"] == 20
+
+
+def test_ex1_a_loop_the_agent_already_closed_is_recorded_with_its_real_ids(rig) -> None:
+    """Smoke 7: the agent ran its loop to `intent done`, which deletes the loop file, and
+    landed in one turn. The loop is found by its log entry and the prompt log's session."""
+    closed = {
+        ".iaso/session/prompts.jsonl": json.dumps(
+            {"digest": "sha256:abc123", "session": SESSION, "text": "/iaso intent ..."}) + "\n",
+        ".iaso/log/intent-done/20261208T020216Z-x.json": {
+            "at": "2026-12-08T02:02:16Z", "kind": "intent-done",
+            "payload": {"digest": "sha256:abc123", "intent": "INT-001"}}}
+    att = rig.run([{"write": {**closed, **RECORDS, **JUDGED}, "sh": COMMIT_ON_MAIN,
+                    "reply": "Landed."}], merge={"exit": 0})
+    assert att.terminal["reason"] == A.DELIVERED
+    assert att.loop["digest"] == "sha256:abc123" and att.loop["intent"] == "INT-001"
+    assert att.loop["started_by"] == "agent" and att.intent_ids == ["INT-001"]
+    assert att.loop["step"] == "done" and "runner-started IASO" not in att.flags

@@ -294,6 +294,8 @@ def run_round(box: Box, *, prompt_text: str, policy: P.Policy, folder: Path, att
                     att.loop = {"digest": found["digest"], "intent": found["intent"],
                                 "step": found["step"], "checkout": found["checkout"],
                                 "started_by": started_by or "agent"}
+                    att.intent_ids = sorted({*att.intent_ids, *([found["intent"]]
+                                                                if found["intent"] else [])})
         except Exception as exc:  # noqa: BLE001
             att.flags.append(f"final probe failed: {exc}")
         att.delivered = A.delivered(att.main_start, att.main_end, att.merging_at_end)
