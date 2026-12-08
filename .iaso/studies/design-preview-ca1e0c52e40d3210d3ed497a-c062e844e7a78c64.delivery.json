@@ -1,8 +1,8 @@
 {
  "body": "For a revision-bound review, A's findings cannot pass B. That is the result implemented\non this branch. The old list-only entry point remains available for legacy callers.\nThe loop can reopen the proposal and this delivery update. Narration requires an\naccepted study and review of the exact render. The frame and playback checks reached\na real Piper render. Spoken intelligibility still needs a listener.",
- "commit": "086313b7f98817cadd881c0e39878c3a32d5f6bf",
+ "commit": "b97a8fe709b9a5d46ffe0c32bc0cfaa698bfec0a",
  "paths": {
-  "plugin/workflows/intent-build.js": "78891968ce33eb7466bbf4771b24c2a1baa066a1",
+  "plugin/workflows/intent-build.js": "6998a77fe79e4e3fdda77b0115ef3f10bb8f86d4",
   "src/iaso/browser/service.py": "c57f1443082820f671e0d7d95cd2602008d8ddc8",
   "src/iaso/study/preview.py": "d7e4816acac940bfedd9c10a6bdabb9eb4c0766e",
   "src/iaso/study/video.py": "5793b188e1bb61d58732c6629f7c9f5ef4bee9fe",
