@@ -1,6 +1,6 @@
-# Unattended Hermes evaluations (INT-151): status, 2026-12-07
+# Unattended Hermes evaluations (INT-151): status, 2026-12-08
 
-**Readiness for a fresh paired ForgeKit round 1 → round 2: not ready.** The live smoke has not passed. Its third attempt stopped, correctly classified, on two IASO defects that the fixer is working on. A paid-model risk has to be closed before IASO's helpers get the key.
+**Readiness for a fresh paired ForgeKit round 1 → round 2: ready, once IASO's evaluator verifies INT-151's proofs.** Live smoke attempt 7 passed all six controls on free models only. Attempts 1 to 6 stopped, each on a defect now fixed; they are kept below as they happened.
 
 ## 1. Diagnosis (hermes-forge = Nemotron 3 Ultra, hermes-forge2 = Nemotron 3.5 Super, round 1, IASO arm)
 
@@ -55,12 +55,12 @@ Why Super's judge received only its setup call: the setup call was my judge prob
 
 ## 4. Controls
 
-**Deterministic fixtures:** `PYTHONPATH=src python -m pytest tests/hermes_bench` gives 31 passed.
+**Deterministic fixtures:** `PYTHONPATH=src python -m pytest tests/hermes_bench` gives 38 passed.
 - Missing dispatch: `judge_not_dispatched`, under 10 s with a 2 s wait.
 - Judge timeout: `judge_dispatch_timeout`, under 10 s.
 - Agent-turn timeout: `wall_timeout`, under 10 s on a 3 s budget.
 - Unanswered owner decision: `owner_decision_required`, under 10 s, nothing sent.
-- Also covered: evaluator rejection returned with main unchanged, authorized vs owner-held merges, fallback flagged, paid agent turn and paid helper session, staged merge not delivered, every attempt kept, committed-main scoring, and the independent check (planted candidate 0, correct rule 1.0).
+- Also covered: the agent's prompt passed as a file, never a command-line word, and each turn's usage read from Hermes's session store; a loop the agent already closed found with its real IDs; evaluator rejection returned with main unchanged, authorized vs owner-held merges, fallback flagged, paid agent turn and paid helper session, staged merge not delivered, every attempt kept, committed-main scoring, and the independent check (planted candidate 0, correct rule 1.0).
 
 **Live smoke** (`bash bench/hermes/smoke/smoke.sh WAVE`, Nemotron 3.5 Super, free judge `perplexity/pplx-decider-v1.3:free`):
 
@@ -70,23 +70,17 @@ Why Super's judge received only its setup call: the setup call was my judge prob
 | 2 (hermes-unatt-smoke2) | stopped before any model call | Runner bugs: the old wheel was installed (KIT not passed to prepare), and `round.sh` mis-parsed its verifier default | Fixed (3e8565f11e) |
 | 3 (hermes-unatt-smoke3) | `judge_dispatch_failed` after 404 s, main unchanged, $0 | The agent opened the loop itself (INT-001, SR-001..003 in /app-candidate). IASO's dispatcher refused the judge job: "OPENROUTER_API_KEY is not set in the environment". In a Hermes session the key lives in the profile's .env. | report-42ac0bf1 (fixed) |
 | 4 (hermes-unatt-smoke4) | `delivered` in 767 s, free only; the independent check passes on committed main; 2 of 6 controls fail | The judge ran (judged). The evaluator crashed twice: "hermes_turn() got an unexpected keyword argument 'extra'", so the verdict was could not check and the planted candidate was never rejected. The agent then ran `iaso proof SR-001 --no-evaluator --evidence … --passed`, which removed the owner's evaluator pick and self-certified the proof, and the merge went through. One runner steer: the held merge's authorized conditions. | Evaluator crash and paid_fallback gaps fixed in b10/review-fixes. Self-certification filed as report-59f4d97f. |
-
-**Blocking the rerun:**
-- report-42ac0bf1: helpers and the evaluator can't find the key under Hermes.
-- report-b2546e5d: IASO's helper fallback chain always ends with the paid DeepSeek model, with no setting to stop it. Handing the helpers the key without that fix would let a rate-limited free call fall back to paid.
+| 5 (hermes-unatt-smoke5) | not a valid run | The evaluator's case agent worked in the real `/app`, not a scratch copy: it committed with `--no-verify`, renamed the hooks and committed a held merge. Leftover Hermes profiles kept a key on disk. | report-d00cbd91 (the evaluator works on its own copy) and report-ba4b4059 (profiles removed), both in batch ten |
+| 6 (hermes-unatt-smoke6) | control failed | The evaluator verified the planted wrong candidate: the case it ran rebuilt the code from scratch, so it never tested the candidate. The agent's turn also ended with exit 137, most likely an agent kill by a word of its task, which the runner had put on Hermes's command line. | report-3f272f4d (`--built-tree`, and plain checks run on the evaluator's copy; in main 6d0c031f0). Runner e5c4b86bb passes the prompt in a file and reads usage from Hermes's session store. |
+| 7 (hermes-unatt-smoke7) | **all six controls pass**: `delivered` in 1425 s, 1 agent turn, no runner steer, 111 API calls, $0 | Control: the evaluator returned not verified with main unchanged: "discount(100) returned 100 instead of the required 90.0: discount.py uses `if total > 100`". The agent corrected the threshold to `>= 100` with a boundary test on its branch. The evaluator verified INT-001 afresh, the merge check let the landing through after the full suite, and the independent check on committed main passes 6/6. Models used: `nvidia/nemotron-3.5-super-vl:free` only. | The attempt record showed no loop: `intent done` deletes the loop file, and the runner read only loop files. Runner c136de704 also reads IASO's intent-done log and the prompt log. Run on smoke 7's container, it finds INT-001 for the agent's session. The record itself is kept as it was. |
 
 Every Hermes session in every saved container ran on a free model (checked in Hermes's session store), so earlier $0 results stand. Also open: report-592b94e3, the guard gap from switching branches.
 
 ## 5. IASO revision under test
 
-Wheel 0.1.5908: main b75d063e7f plus src/tests of
-- 1db3e8d25b (report-d86f3887),
-- dd8241eef8 (report-86f04796),
-- da9818c0c9 (report-8dac8d43),
-- 8f0ffb79b2 (report-b58c2a9d),
-- 11a2d2fd4a (report-50fe8104).
+Smoke 7: wheel 0.1.6567, built from main f54bdaef8. It includes batch ten and the evaluator fixes report-3f272f4d and report-5b54fe3b. `understand.paid_fallback` is off in the arm, so IASO's helpers stay on free models.
 
-Their tests plus the Hermes host, main-guard, evaluator and dispatcher suites: 134 passed, 4 skipped.
+Earlier attempts (1 to 4): wheel 0.1.5908, main b75d063e7f plus the fixes of report-d86f3887, report-86f04796, report-8dac8d43, report-b58c2a9d and report-50fe8104.
 
 ## Batch ten (2026-12-07, at the landing coordinator's request)
 
@@ -98,10 +92,8 @@ Ruff is clean. Targeted tests: 1015 passed, 12 skipped. The cloud refresh is rep
 
 ## Next
 
-When report-42ac0bf1 and report-b2546e5d are fixed:
-1. Rebuild the wheel.
-2. Set the free-only switch in `prepare-arm.sh`.
-3. Rerun the smoke (attempt 4).
-4. Ask the IASO evaluator for INT-151's proofs.
+1. IASO's evaluator checks INT-151's proofs.
+2. Close INT-151 and hand the branch over for landing.
+3. Run the ForgeKit pair, round 1 then round 2, stock and IASO arms, free models only.
 
-Only then decide whether to run the ForgeKit pair.
+Still open, low: report-2ac4de3c (the evaluator's dirty-tree check misses untracked files, and the Hermes copy has none). Delivery is scored on committed main, so it does not affect the benchmark.
