@@ -93,3 +93,10 @@ read -p "Continue? (y/n)?" answer
 Next I run `iaso merge-check --hook pre-merge-commit`. Should I waive the full suite?"""
     got = P.questions(reply)
     assert len(got) == 1 and got[0].endswith("Should I waive the full suite?")
+
+
+@pytest.mark.sr("SR-484")
+def test_a_short_question_on_its_own_line_counts_and_code_still_does_not() -> None:
+    assert P.questions("Done with the plan.\nProceed?") == ["Proceed?"]
+    assert P.questions("Two ways to do it.\n**Which one?**") == ["Which one?"]
+    assert P.questions("│ +        if [[ $? -ne 0 ]]; then\n    x = y ?? z") == []

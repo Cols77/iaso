@@ -89,6 +89,9 @@ def freeze(source: str | Path, folder: str | Path) -> Policy:
 CODE_LINE = re.compile(r"^\s*([│┃|+$>]|\\$|[-+]{1}\s{2,}|\S+\s*=|if\s|for\s|while\s)")
 
 
+SHORT_QUESTION = re.compile(r"[A-Za-z][A-Za-z' ,-]*\?")   # words only: "Proceed?", "Which one?"
+
+
 def questions(text: str) -> list[str]:
     """Plain-text questions in a reply (Hermes -z has no question channel): one per sentence
     ending in '?', markdown around it allowed (**bold?**), never inside a URL (?q=), a fenced code
@@ -102,6 +105,10 @@ def questions(text: str) -> list[str]:
         if fenced or CODE_LINE.match(raw):
             continue
         line = raw.strip().lstrip("-*#0123456789.) ").strip()
+        alone = line.strip("*_` ")
+        if SHORT_QUESTION.fullmatch(alone):   # a question on its own line, however short
+            found.append(alone)
+            continue
         for q in re.findall(r"[^?]{12,}?\w[*_`'\")]*\?(?=[\s*_`)\]\"']|$)", line):
             q = q.strip().strip("*_`").strip()
             if len(re.findall(r"[A-Za-z]{2,}", q)) >= 3:   # a sentence, not a symbol run
