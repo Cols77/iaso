@@ -74,8 +74,8 @@ narration script and check the audio during playback. The renderer uses
 `IASO_VOICE_CMD`, a local command that reads text on stdin and writes WAV with
 `-f <path>`. With no override, put the [Cori medium Piper voice][cori] and its JSON
 configuration under `$XDG_DATA_HOME/iaso/voice` (default
-`~/.local/share/iaso/voice`) and install Piper on PATH or in that folder's
-`.venv`. The renderer uses FFmpeg to fit and mux the speech. The study's text and
+`~/.local/share/iaso/voice`) and install Piper on PATH or in a Python virtual
+environment made inside that folder. The renderer uses FFmpeg to fit and mux the speech. The study's text and
 diagrams remain available while the clip renders or if narration cannot render.
 
 [cori]: https://huggingface.co/rhasspy/piper-voices/blob/main/en/en_GB/cori/medium/MODEL_CARD
