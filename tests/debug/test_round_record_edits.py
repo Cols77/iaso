@@ -1,3 +1,4 @@
+# ruff: noqa: F811
 """SR-509 (INT-155): a fix round fails when its own diff changes a record under .iaso (intents,
 requirements, decisions, features, proofs) beyond the pins its repins move; the round names the
 record and nothing is committed. Only the round's own changes count, not what the branch
@@ -7,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from debug.test_selffix import (  # noqa: F401 - the fixtures and the scripted fixer
     BRANCH,
     CASE,
@@ -18,8 +20,6 @@ from debug.test_selffix import (  # noqa: F401 - the fixtures and the scripted f
     iaso_repo,
     no_real_models,
 )
-
-import pytest
 
 from iaso.understand.repin import Meaning
 
