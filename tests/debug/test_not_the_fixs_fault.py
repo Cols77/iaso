@@ -70,7 +70,7 @@ def _fix(repo: Path, *said: str, step=fixes_add):
     runner = Covering(fixer, *said)
     case = next(c for c in debug.open_cases(repo) if c["id"] == CASE)
     out = selfdebug.fix(open_core(repo), case, fixer=fixer, runner=runner,
-                        judge=Judge(Meaning(True, "same", 0.9)), **ok_stages())
+                        judge=Judge(Meaning(True, "same", 0.9)), benchmark={}, **ok_stages())
     return out, fixer, runner
 
 

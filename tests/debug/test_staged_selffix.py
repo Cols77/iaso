@@ -45,7 +45,8 @@ def _run(repo: Path, fixer: Fixer, diag: Stage, review: Stage, rounds: int = 3):
     case = next(c for c in debug.open_cases(repo) if c["id"] == CASE)
     runner = Runner(fixer)
     out = selfdebug.fix(core, case, rounds=rounds, fixer=fixer, diagnoser=diag,
-                        reviewer=review, runner=runner, judge=Judge(Meaning(True, "same", 0.9)))
+                        reviewer=review, runner=runner,
+                        judge=Judge(Meaning(True, "same", 0.9)), benchmark={})
     return out, runner
 
 
@@ -117,7 +118,7 @@ def test_ex2_a_review_that_says_not_ok_fails_the_round_and_the_next_is_given_the
     runner = Runner(fixer)
     out_runner.append(runner)
     out = selfdebug.fix(core, case, fixer=fixer, diagnoser=diag, reviewer=review,
-                        runner=runner, judge=Judge(Meaning(True, "same", 0.9)))
+                        runner=runner, judge=Judge(Meaning(True, "same", 0.9)), benchmark={})
     assert out.state == "fixed" and len(out.rounds) == 1
     assert out.rounds[0].startswith("round 1:") and FINDING in out.rounds[0]
     assert runs_at == [0, 0]            # no test ran for a round whose review said not ok

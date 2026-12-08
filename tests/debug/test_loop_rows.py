@@ -133,7 +133,7 @@ def test_selfdebug_stamps_tests_stage_before_verify(iaso_repo: Path) -> None:
 def _after(iaso_repo: Path, fixer: Fixer, answer: Meaning) -> dict[str, Any]:
     case = next(c for c in debug.open_cases(iaso_repo) if c["id"] == CASE)
     selfdebug.fix(open_core(iaso_repo), case, fixer=fixer, runner=Runner(fixer),
-                  judge=Judge(answer), **ok_stages())
+                  judge=Judge(answer), benchmark={}, **ok_stages())
     return next(c for c in debug.all_cases(iaso_repo) if c["id"] == CASE)
 
 
