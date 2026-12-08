@@ -109,7 +109,10 @@ def hermes_text(text: str) -> str:
                   text)
     text = re.sub(r"\b[Tt]he question tool\b", lambda _m: CLARIFY, text)
     text = re.sub(r"\bquestion tool\b", "`clarify` tool", text)
-    return text.replace("AskUserQuestion", "clarify")
+    text = text.replace("AskUserQuestion", "clarify")
+    # Hermes resolves a plugin's sibling skills only by their qualified name
+    return re.sub(r"(?<![\w/:.-])(?<!name: )(iaso-(?:intent|clarify|records|debug))\b(?![/-])",
+                  r"iaso:\1", text)
 
 
 IASO_COMMAND = CANONICAL_SKILLS.parent / "iaso-command.md"   # the text /iaso is in Claude Code

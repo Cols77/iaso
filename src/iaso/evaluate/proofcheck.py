@@ -74,6 +74,59 @@ running it.
 """
 
 
+BRIEF_CASE = "`iaso evaluate case <folder> --runs-dir runs`"   # relative: the Claude cwd only
+CLAUDE_BRIEF = """
+Your workspace is {workspace}: it is your working folder, and every file you write goes under \
+it, never anywhere else. The built tree at {root} is read-only to you: never write, create, \
+move or delete anything in it, never run git commands that change it, and never run a command \
+with it as the working folder. Work on your copy at {workspace}/tree.
+"""
+HERMES_BRIEF = """
+This project runs through Hermes, with no Claude. Your workspace is {workspace}: it is your \
+working folder, and every file you write goes under it, never anywhere else. The built tree at \
+{root} is read-only to you: read it, but never write, create, move or delete anything in it, \
+never run git commands that change it, and never run a command with the built tree as its \
+working folder (no `cd {root}`). When a case is needed, write its folder under your workspace \
+and run it with absolute paths: `iaso evaluate case {workspace}/<case> --host hermes --model \
+{model} --root {workspace}/tree --runs-dir {workspace}/runs`: Hermes on OpenRouter works as the \
+case's agent and plays the scripted owner, and its profile is already set up in your \
+environment (HERMES_HOME). Never read, print or copy any key.
+"""
+
+
+def hermes_brief(workspace: Path, root: Path, model: str, host: str = "hermes") -> str:
+    """report-122cf13b: the Hermes evaluator has no sandbox and no ``--add-dir``, so the brief
+    names its workspace and gives case folders and ``--runs-dir`` as absolute paths under it;
+    with relative ones the session worked from inside the built tree and left eval_case/ and
+    runs/ there, which turned every verdict into TREE_NOT_HELD. Returns the whole system text:
+    BRIEF's relative case command is made absolute under the workspace too. report-5b54fe3b:
+    the Claude evaluator (``host`` claude-code) gets the same text, with its copy already made
+    and no ``--host``/``--model`` on the case command."""
+    flags = f" --host hermes --model {model}" if host == "hermes" else ""
+    case = (f"`iaso evaluate case {workspace}/<case> --built-tree{flags} "
+            f"--root {workspace}/tree --runs-dir {workspace}/runs`")
+    # report-d00cbd91: the evaluator works on its own copy (iaso evaluate case refuses anything
+    # else). report-3f272f4d: a case builds in a fresh scratch repository and, without
+    # --built-tree, never tests the built tree, so the evaluator that ran one for a plain check
+    # verified code it never saw; the brief says so and sends every other proof to the copy
+    made = (f"Start by making your own copy of the built tree: "
+            f"{runmod.copy_steps(root, workspace)}. " if host == "hermes" else
+            f"Your own copy of the built tree is already at {workspace}/tree. ")
+    copy = (made + f"That copy is what you judge. A case "
+            f"(`iaso evaluate case`) never tests the built tree or your copy by itself: it "
+            f"starts a fresh agent in a new, empty scratch repository, and its checks see only "
+            f"what that agent builds there. So run a case only when the proof is about how an "
+            f"agent works with iaso. For any other proof (a command, the project's tests, what "
+            f"its functions return), run the check yourself on your copy, with python, python3 "
+            f"or pytest and paths into {workspace}/tree. When a case's agent must work on the "
+            f"built code, the case command takes --built-tree: its scratch repository then "
+            f"starts with the files of your copy. A case's texts never name the built tree or "
+            f"any other checkout of it.\n")
+    return (BRIEF.replace(BRIEF_CASE, case)
+            + (HERMES_BRIEF if host == "hermes" else CLAUDE_BRIEF).format(
+                workspace=workspace, root=root, model=model) + copy)
+
+
 @dataclass
 class Verdict:
     name: str
@@ -116,7 +169,7 @@ def _fingerprint(root: Path) -> str:
     return seen.hexdigest()
 
 
-def live(root: Path, binary: str, env: dict[str, str]) -> str:
+def live(root: Path, binary: str, env: dict[str, str], name: str = "claude") -> str:
     """SR-397 EX-10: the evaluator's sandbox drives claude and the judge. The folder of the
     installed ``claude`` goes first on ``env``'s PATH, so the evaluator's shell and its
     ``iaso evaluate case`` runs find it. The judge's key is read where it already lives (the
@@ -131,15 +184,15 @@ def live(root: Path, binary: str, env: dict[str, str]) -> str:
                                                 env.get("PATH", "")]))
     config = load_config(root)
     backend = config.judgment.backend or "judge"   # a scratch repository names judge by default
-    name = credential_env(config)
+    key = credential_env(config)
     source = {"env": "environment", "env-file": "user's env file",
-              "user-store": "user's store"}.get(key_source(root, env=env, name=name) or "")
+              "user-store": "user's store"}.get(key_source(root, env=env, name=key) or "")
     judge = (f"the judge is {backend} in this tree" if backend != "judge" else
-             f"the judge is set up: iaso reads its key {name} from the {source} itself; "
+             f"the judge is set up: iaso reads its key {key} from the {source} itself; "
              "never read, print or copy it" if source else
-             f"no judge key is set up on this machine ({name} is in neither the environment "
+             f"no judge key is set up on this machine ({key} is in neither the environment "
              "nor the user's store): a case that needs the judge is \"could not check\"")
-    return (f"\nThe installed claude command is on your PATH ({found}) and {judge}. A case run "
+    return (f"\nThe installed {name} command is on your PATH ({found}) and {judge}. A case run "
             "(`iaso evaluate case`) drives live sessions and the judge with them.\n")
 
 
@@ -172,14 +225,98 @@ def _read_check(workspace: Path) -> tuple[str, str, str]:
 
 def evaluate(root: Path, name: str, subject: str, *, model: str = "sonnet", minutes: int = 30,
              claude: Any = runmod._claude_call, binary: str | None = None,
-             runs_dir: Path | None = None) -> Verdict:
-    """SR-397 EX-7: one fresh session (no ``--resume``) in a folder outside the repository."""
+             runs_dir: Path | None = None, host: str | None = None) -> Verdict:
+    """SR-397 EX-7: one fresh session (no ``--resume``) in a folder outside the repository.
+    SR-477: with ``host`` hermes (by default when understand.dispatch starts with hermes) the
+    session and its case runs go through ``hermes -z`` on an OpenRouter model, no Claude."""
     root = Path(root)
+    if host is None:
+        from iaso.config import load_config
+
+        first = str(load_config(root).understand.dispatch or "").split(",")[0].strip().lower()
+        host = "hermes" if first == "hermes" else "claude-code"
+    if host == "hermes":
+        import functools
+
+        from iaso.evaluate import hermes_host
+        from iaso.hosts.hermes import models as hermes_models
+
+        if binary is None:
+            why = hermes_host.missing()
+            if why:
+                return Verdict(name, "could not check", why, Path())
+            binary = shutil.which("hermes")
+        if "/" not in model:   # a Claude level is no OpenRouter id: the configured free model
+            model = hermes_models.DEFAULT_MODEL
+        from iaso.config import load_config
+
+        paid = load_config(root).understand.paid_fallback
+        if claude is runmod._claude_call:
+            claude = functools.partial(_hermes_session, log=hermes_host.ModelLog(),
+                                       paid_fallback=paid)
+        # the profile lives in this run's env only (groups run in threads), never os.environ
+        with hermes_models.throwaway_profile(binary, paid_fallback=paid) as home:
+            return _evaluate(root, name, subject, model, minutes, claude, binary, "hermes",
+                             {"HERMES_HOME": str(home)})
     from iaso.hosts.claude_code import claude_binary, claude_missing
 
+    codex = False
+    if claude is runmod._claude_call and binary is None:   # SR-466: the session's provider
+        try:
+            codex = runmod.provider_of_session(root) == "codex"
+        except RuntimeError as exc:   # SR-463: could not check; claude is not borrowed
+            return Verdict(name, "could not check", str(exc), Path())
+    if codex:
+        binary = runmod.codex_binary()
+        if binary is None:   # Codex cannot do it here: the cause is named, claude is not borrowed
+            return Verdict(name, "could not check", runmod.CODEX_MISSING, Path())
     binary = binary or claude_binary()
     if binary is None:
         return Verdict(name, "could not check", claude_missing(), Path())
+    return _evaluate(root, name, subject, model, minutes, claude, binary, host, {}, codex)
+
+
+def _hermes_session(binary: str, scratch: Path, message: str, *, extra: Any = None,
+                    tools: Any = None, **kw: Any) -> dict[str, Any]:
+    """The evaluator's session through Hermes: Claude's ``--add-dir`` and tool list have no
+    Hermes form (the built tree's path is in the message; Hermes reads it), so they are dropped
+    rather than passed to ``hermes_turn``, which refused them (smoke 2026-12-07)."""
+    from iaso.evaluate import hermes_host
+
+    return hermes_host.hermes_turn(binary, scratch, message, **kw)
+
+
+def _checkouts(root: Path) -> list[str]:
+    """Every checkout of ``root``'s repository (the main one and its worktrees), ``root``
+    first: a case may name none of them."""
+    out = subprocess.run(["git", "-C", str(root), "worktree", "list", "--porcelain"],
+                         capture_output=True, text=True, check=False).stdout
+    found = [line[len("worktree "):] for line in out.splitlines() if line.startswith("worktree ")]
+    # each as given and as resolved: a case may name a symlinked alias of a checkout
+    return list(dict.fromkeys([str(Path(root).resolve()), str(root),
+                               *(p for f in found for p in (str(Path(f).resolve()), f))]))
+
+
+def _make_copy(root: Path, workspace: Path) -> str:
+    """The evaluator's copy of the built tree in ``workspace``: "" when made, else why not. It
+    judges committed code, so uncommitted changes to tracked files (the records in .iaso
+    aside: they are given in the subject) are refused, never judged
+    stale. shortcut: shlex is POSIX, so a Windows shell is not handled; upgrade when needed."""
+    dirty = subprocess.run(["git", "-C", str(root), "diff", "HEAD", "--name-only", "--", ".",
+                            ":!.iaso"], capture_output=True, text=True, check=False)
+    if dirty.returncode == 0 and dirty.stdout.strip():
+        return "the built tree has uncommitted changes; commit them, then evaluate"
+    for command in runmod.copy_commands(root, workspace):
+        done = subprocess.run(shlex.split(command), capture_output=True, text=True, check=False)
+        if done.returncode:
+            return (f"the evaluator's copy of the built tree could not be made: "
+                    f"{(done.stderr or done.stdout).strip()[:200] or done.returncode}")
+    return ""
+
+
+def _evaluate(root: Path, name: str, subject: str, model: str, minutes: int, claude: Any,
+              binary: str, host: str, extra_env: dict[str, str],
+              codex: bool = False) -> Verdict:
     workspace = Path(tempfile.mkdtemp(prefix="iaso-proof-"))
     try:
         before = _fingerprint(root)
@@ -189,13 +326,54 @@ def evaluate(root: Path, name: str, subject: str, *, model: str = "sonnet", minu
         if (root / "src" / "iaso").is_dir():   # the case and the scratch hooks run the tree
             env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(root / "src"),
                                                               env.get("PYTHONPATH", "")]))
-        system = BRIEF + live(root, binary, env)
+        env.update(extra_env)
+        # report-d00cbd91, report-5b54fe3b: no sandbox on Hermes, and Claude's edits are
+        # accepted: both work on their own copy and their cases check where they run
+        own_copy = host == "hermes" or not codex
+        if own_copy:
+            env[runmod.EVAL_WORKSPACE] = str(workspace)
+            env[runmod.EVAL_TREE] = os.pathsep.join(_checkouts(root))
+            if host != "hermes":
+                why = _make_copy(root, workspace)
+                if why:
+                    return Verdict(name, "could not check", why, Path(), limit=True)
+                if (workspace / "tree" / "src" / "iaso").is_dir():   # the copy's own iaso
+                    env["PYTHONPATH"] = os.pathsep.join(filter(
+                        None, [str(workspace / "tree" / "src"),
+                               *(p for p in env.get("PYTHONPATH", "").split(os.pathsep)
+                                 if p != str(root / "src"))]))
+        if own_copy:   # report-122cf13b: the brief keeps it out of the built tree
+            system = hermes_brief(workspace, root, model, host)
+            if host != "hermes":
+                system += live(root, binary, env, "claude")
+            message = (f"{subject}\nYour workspace is {workspace}; work only there. The built "
+                       f"tree is at {root}: never write in it; work on your copy at "
+                       f"{workspace}/tree.")
+        else:
+            system = BRIEF + live(root, binary, env, "codex" if codex else "claude")
+            message = f"{subject}\nThe built tree is at {root}."
+        from iaso.config import load_config, model_of
+
         began = time.monotonic()
-        got = claude(binary, workspace, f"{subject}\nThe built tree is at {root}.", model=model,
-                     session_id=None, system=system, timeout_s=minutes * 60, env=env,
-                     max_turns=None, extra=["--add-dir", str(root)],
-                     tools=["Read", "Glob", "Grep", "Write", "Edit"])
-        runmod.record_use(root, f"proof {name}", model, time.monotonic() - began, got)
+        if codex:
+            chosen = model_of(load_config(root), model, "codex")
+            env[runmod.EVALUATOR_SANDBOX] = "1"
+            absent = runmod.sandbox_leftovers(Path(tempfile.gettempdir()))
+            got = runmod._codex_call(
+                binary, workspace, message, model=chosen,
+                resume=False, system=system, timeout_s=minutes * 60, env=env,
+                extra=runmod.codex_contained(),
+                answer=workspace.parent / f"{workspace.name}.txt")
+            (workspace.parent / f"{workspace.name}.txt").unlink(missing_ok=True)
+            runmod.remove_leftovers(absent)
+        else:
+            # an OpenRouter id on Hermes is used as it is; a Claude level maps to its model
+            chosen = model if host == "hermes" else model_of(load_config(root), model,
+                                                             "claude-code")
+            got = claude(binary, workspace, message, model=chosen, session_id=None,
+                         system=system, timeout_s=minutes * 60, env=env, max_turns=None,
+                         extra=[], tools=["Read", "Glob", "Grep", "Write", "Edit"])
+        runmod.record_use(root, f"proof {name}", chosen, time.monotonic() - began, got)
         verdict, summary, checked, limit = _read_verdict(workspace)
         if got.get("error"):   # the session itself, not the tree: the evaluator's own limit
             limit = verdict != "not verified"   # a failure it found still goes to the owner
@@ -259,6 +437,24 @@ def _intent_of(index: Any, record: Any) -> str:
     return ""
 
 
+def _log_run(core: Any, name: str, got: Verdict, level: str) -> None:
+    """SR-467: the evaluator's run in the model-run log, with its provider and model; a run
+    its provider could not serve is waiting, with the cause."""
+    from iaso import modelruns
+    from iaso.config import model_of
+    from iaso.contracts import host_unavailable
+    from iaso.understand.dispatch import providers
+
+    try:
+        provider = providers.provider_of(core, None, "evaluator")[0]
+        model = model_of(core.config, level, provider)
+    except Exception:  # noqa: BLE001 - no provider to name: nothing to log
+        return
+    waiting = got.verdict == "could not check" and host_unavailable(got.summary)
+    modelruns.record(core.root, f"evaluator-{name}", "evaluator", provider, model,
+                     "waiting" if waiting else "ran", got.summary if waiting else "")
+
+
 def evaluate_proofs(core: Any, ids: list[str], *, run: Any = evaluate,
                     **kw: Any) -> list[dict[str, Any]]:
     """One evaluator per intent (owner 2026-11-24, DEC-619; before that one per proof,
@@ -298,11 +494,13 @@ def evaluate_proofs(core: Any, ids: list[str], *, run: Any = evaluate,
             "Exercise this intent end to end through the proofs of its requirements below; "
             "give one verdict for the whole.\n\n")
         try:
-            return run(Path(core.root), name, told + "\n".join(subject(r) for r in members),
-                       **kw)
+            got = run(Path(core.root), name, told + "\n".join(subject(r) for r in members),
+                      **kw)
         except Exception as exc:  # noqa: BLE001 - one evaluator's crash keeps the others' verdicts
-            return Verdict(name, "could not check",
-                           f"the evaluator's run failed: {type(exc).__name__}: {exc}", Path())
+            got = Verdict(name, "could not check",
+                          f"the evaluator's run failed: {type(exc).__name__}: {exc}", Path())
+        _log_run(core, name, got, kw.get("model", "sonnet"))
+        return got
 
     with ThreadPoolExecutor(max_workers=len(groups) or 1) as pool:
         verdicts = list(pool.map(one, groups.items()))

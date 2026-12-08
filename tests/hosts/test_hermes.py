@@ -1277,3 +1277,18 @@ def test_the_prompt_payload_uses_hermes_own_helper_when_importable(
     ctx.hooks["pre_llm_call"](session_id="s1", user_message=SCAFFOLD["scaffold"])
     assert [c["text"] for c in calls() if c["event"] == "prompt"] == [
         "/iaso intent add shout"]
+
+
+@pytest.mark.sr("SR-475")
+def test_pre_tool_call_judges_a_terminal_command_in_its_workdir(
+        project: Path, tmp_path: Path, monkeypatch) -> None:
+    ctx, calls = _hook_plugin(project, tmp_path, monkeypatch, "iaso_pre_tool_workdir")
+    work = tmp_path / "worktree-smoke"
+    work.mkdir()
+    with_dir = dict(command="git add a", workdir=str(work))
+    ctx.hooks["pre_tool_call"](tool_name="terminal", session_id="h1", args=with_dir)
+    ctx.hooks["pre_tool_call"](tool_name="terminal", session_id="h1",
+                               args=dict(command="git add a"))
+    first, second = calls("pre-tool")
+    assert first["cwd"] == str(work)
+    assert second["cwd"] == str(project)

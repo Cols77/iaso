@@ -81,8 +81,11 @@ const gate = await agent([
   STATE, '', WORKTREE, '',
   'The plan:', planText, '',
   'Write your findings for the plan gate (open conflicts, unanswered questions, plan items with no failing test) to a file,',
-  'a JSON list of {"level": "high" | "medium" | "low", "what": "..."} (an empty list when there is none), then run:',
-  '{iaso} intent gate plan --intent ' + intent + ' --findings <file>' + SESSION,
+  'a JSON list of {"level": "high" | "medium" | "low", "what": "..."} (an empty list when there is none).',
+  'Prepare a Markdown study showing the current behavior and the proposed behavior after landing. Ground it in the reviewed plan and the current records and use Mermaid where a diagram clarifies the change.',
+  'When motion helps, use the study-video skill to prepare a storyboard and Manim scene and place a video block in the preview.',
+  '{iaso} intent gate plan --intent ' + intent + ' --findings <file> --preview-file <markdown>' + SESSION,
+  'After a successful gate, use the reported preview slug to start any planned clips through the study-video workflow. The browser is opened by the gate.',
   'Then report it to the owner band: {iaso} intent progress --task "plan gate passed" (or "plan gate failed") --done 1 --total 3' + SESSION,
   'Return exitCode (the gate command exit code) and finding (what the gate printed, plainly).',
 ].join('\n'), { label: 'plan gate', phase: 'Plan', model: LEVEL.sonnet, schema: GATE })

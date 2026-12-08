@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import types
 from collections.abc import Mapping, Sequence
 
 import pytest
@@ -102,6 +103,23 @@ def test_the_command_line_delegate_runs_one_shot_in_an_empty_directory(
     assert "-m" not in command                      # "haiku" is not a Hermes model name
     assert "IASO_WORKER" not in seen["env"] and seen["env"]["IASO_JOB"] == "read-1"
     assert seen["timeout"] == 9 and not str(seen["cwd"]).startswith(str(tmp_path))
+
+
+def test_a_long_prompt_goes_by_query_file(monkeypatch) -> None:
+    seen: dict = {}
+
+    def fake_run(command, **kw):
+        path = command[command.index("--query-file") + 1]
+        seen["command"], seen["text"] = command, open(path, encoding="utf-8").read()
+        return types.SimpleNamespace(returncode=0, stdout='{"n": 1}', stderr="")
+
+    monkeypatch.setattr(hermes.subprocess, "run", fake_run)
+    monkeypatch.setattr(hermes.shutil, "which", lambda name, path=None: "/bin/hermes")
+    prompt = "x" * (hermes.MAX_PROMPT_CHARS + 1)
+    cli = hermes.HermesCliDelegate(env={"PATH": "x"})
+    assert cli.delegate(prompt, tools=(), model="haiku", timeout_s=9, job_id="j") == '{"n": 1}'
+    assert "--oneshot" in seen["command"] and prompt not in seen["command"]
+    assert seen["text"] == prompt
 
 
 def test_the_command_line_delegate_is_unavailable_without_hermes(tmp_path) -> None:

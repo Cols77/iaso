@@ -343,3 +343,125 @@ def test_the_evaluation_calls_the_paid_model_at_most_once(model: str, calls: lis
         pass
     assert seen == calls
     assert log.paid == (["judge"] if PAID in calls else [])
+
+
+@pytest.mark.sr("SR-474")
+def test_paid_fallback_off_keeps_every_hermes_path_on_free_models(
+        hermes_home: Path, tmp_path: Path, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from iaso.config import UnderstandConfig
+    from iaso.evaluate import hermes_host
+    from iaso.hosts.hermes import models
+    from iaso.understand import dispatch
+
+    assert UnderstandConfig().paid_fallback is True          # DEC-691's default stays
+    assert models.chain(DEFAULT)[-1] == PAID
+    assert PAID not in models.chain(DEFAULT, paid_fallback=False)
+    fake = install_fake_hermes(tmp_path / "fake", fail_free=True, json_answer='{"n": 1}')
+    put_on_path(monkeypatch, fake)
+    monkeypatch.setenv(KEY_NAME, KEY)
+    # the dispatcher built from the config: every free model fails, the job fails with a reason
+    understand = UnderstandConfig(dispatch="hermes", model=DEFAULT, paid_fallback=False)
+    core = SimpleNamespace(config=SimpleNamespace(understand=understand), root=None)
+    with pytest.raises(DispatchError) as caught:
+        dispatch.configured(core).run(JOB, system="Answer.", user="{}", schema=SCHEMA,
+                                      on_step=lambda _s: None)
+    assert str(caught.value)
+    # the evaluator's delegate: no second call on the paid model
+    delegate = hermes_host.FallbackDelegate("judge", hermes_host.ModelLog(), paid_fallback=False)
+    with pytest.raises(DispatchError):
+        delegate.delegate("p", tools=(), model=DEFAULT, timeout_s=30, job_id="j")
+    # the evaluator's work turn
+    out = hermes_host.hermes_turn("hermes", tmp_path, "m", model=DEFAULT, session_id=None,
+                                  system="s", timeout_s=30, paid_fallback=False)
+    assert out["error"]
+    assert PAID not in fake.models()
+
+
+@pytest.mark.sr("SR-474")
+def test_an_evaluation_profile_never_touches_the_process_environment(
+        tmp_path: Path, monkeypatch) -> None:
+    """report-ebef4ca0: the key went into os.environ around setup and back out, which threads
+    running evaluator groups at once could interleave, leaving it there for later children. It
+    now goes straight to setup; with paid_fallback False the profile's fallbacks are free."""
+    from iaso.hosts.hermes import models
+
+    put_on_path(monkeypatch, install_fake_hermes(tmp_path / "fake"))
+    monkeypatch.delenv(KEY_NAME, raising=False)
+    before = dict(os.environ)
+    with models.throwaway_profile(shutil.which("hermes"), env={KEY_NAME: KEY},
+                                  paid_fallback=False) as home:
+        assert dict(os.environ) == before
+        assert f"{KEY_NAME}={KEY}" in (home / ".env").read_text("utf-8").splitlines()
+        config = yaml.safe_load((home / "config.yaml").read_text("utf-8"))
+        fallbacks = [f["model"] for f in config["fallback_providers"]]
+        assert fallbacks and all(m.endswith(":free") for m in fallbacks)
+    assert dict(os.environ) == before
+
+
+@pytest.mark.sr("SR-474")
+def test_ex4_profiles_an_evaluator_left_behind_lose_their_key_and_go(
+        tmp_path: Path, monkeypatch) -> None:
+    """report-ba4b4059 (live smoke 2026-12-07): evaluators killed by a terminal's timeout left
+    four profiles with the key file in them. The next profile sweeps every one whose process is
+    gone (and one named the old way, once an hour old), keeping those of live processes."""
+    import json
+    import time
+
+    from iaso.hosts.hermes import models
+
+    put_on_path(monkeypatch, install_fake_hermes(tmp_path / "fake"))
+    monkeypatch.setenv(KEY_NAME, KEY)
+    root = models.profiles_root()
+    gone = subprocess.Popen(["true"])
+    gone.wait()                                      # a process id nobody holds any more
+    here, there = models._host(), "another-host"
+    names = {"dead": (f"iaso-eval-{gone.pid}-aaaa1111", here),
+             "live": (f"iaso-eval-{os.getpid()}-bbbb2222", here),
+             "elsewhere": (f"iaso-eval-{gone.pid}-eeee5555", there),   # a shared home
+             "old": ("iaso-eval-cccc3333", None), "young": ("iaso-eval-dddd4444", None),
+             "digits": ("iaso-eval-12345678", None)}            # old-style, not a process id
+    for name, host in names.values():
+        (root / name).mkdir(parents=True)
+        (root / name / ".env").write_text(f"{KEY_NAME}={KEY}\n", "utf-8")
+        if host:
+            (root / name / models.OWNER_FILE).write_text(json.dumps({"host": host}), "utf-8")
+    broken = root / f"iaso-eval-{gone.pid}-ffff6666"                 # cannot be cleaned
+    (broken / ".env").mkdir(parents=True)
+    (broken / models.OWNER_FILE).write_text(json.dumps({"host": here}), "utf-8")
+    hour_ago = time.time() - models.LEFT_BEHIND_S - 60
+    os.utime(root / names["old"][0], (hour_ago, hour_ago))
+    with models.throwaway_profile(shutil.which("hermes")) as home:
+        assert home.name.startswith(f"iaso-eval-{os.getpid()}-")
+        assert json.loads((home / models.OWNER_FILE).read_text("utf-8"))["host"] == here
+        gone_now = {k for k, (n, _h) in names.items() if not (root / n).exists()}
+        assert gone_now == {"dead", "old"}
+        assert (root / names["live"][0] / ".env").exists()
+    assert not home.exists()
+
+
+@pytest.mark.sr("SR-474")
+def test_ex4_a_profile_with_no_host_marker_is_swept_only_once_old(
+        tmp_path: Path, monkeypatch) -> None:
+    """batch-ten review: a <pid>-<hex> profile with no host marker (killed between its folder
+    and its marker) was never taken, stranding its key file; it goes by the age rule."""
+    import time
+
+    from iaso.hosts.hermes import models
+
+    put_on_path(monkeypatch, install_fake_hermes(tmp_path / "fake"))
+    monkeypatch.setenv(KEY_NAME, KEY)
+    root = models.profiles_root()
+    gone = subprocess.Popen(["true"])
+    gone.wait()
+    old, young = root / f"iaso-eval-{gone.pid}-aaaa1111", root / f"iaso-eval-{gone.pid}-bbbb2222"
+    running = root / f"iaso-eval-{os.getpid()}-cccc3333"   # a live evaluator past the hour
+    for p in (old, young, running):
+        p.mkdir(parents=True)
+        (p / ".env").write_text(f"{KEY_NAME}={KEY}\n", "utf-8")
+    hour_ago = time.time() - models.LEFT_BEHIND_S - 60
+    for p in (old, running):
+        os.utime(p, (hour_ago, hour_ago))
+    with models.throwaway_profile(shutil.which("hermes")):
+        assert not old.exists() and (young / ".env").exists() and (running / ".env").exists()

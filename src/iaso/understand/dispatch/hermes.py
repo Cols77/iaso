@@ -44,7 +44,9 @@ class HermesCliDelegate:
     """``hermes -z`` in an empty directory, with the worker's token left out of its
     environment and the job id in it."""
 
-    def __init__(self, env: Mapping[str, str] | None = None) -> None:
+    def __init__(self, env: Mapping[str, str] | None = None, *,
+                 paid_fallback: bool = True) -> None:
+        self.paid_fallback = paid_fallback     # understand.paid_fallback; DEC-691's default on
         self._env = dict(os.environ if env is None else env)
         self.used_model = ""          # the model that gave the last answer (SR-474)
 
@@ -61,19 +63,35 @@ class HermesCliDelegate:
         binary = self._binary()
         if binary is None:
             raise DispatchError("start", self.available() or "Hermes is not available")
-        if len(prompt) > MAX_PROMPT_CHARS:
-            raise DispatchError("start", "the request is too long for Hermes' command line")
-        command = [binary, "-z", prompt, "--safe-mode",
-                   "-t", ",".join(tools) if tools else NARROWEST_TOOLSET]
+        toolset = ",".join(tools) if tools else NARROWEST_TOOLSET
+        if len(prompt) <= MAX_PROMPT_CHARS:
+            return self._chain(
+                [binary, "-z", prompt, "--safe-mode", "-t", toolset], model, timeout_s, job_id)
+        # a long prompt goes by file, not the command line (Hermes v0.23.6: --query-file)
+        folder = tempfile.mkdtemp(prefix="iaso-prompt-")
+        try:
+            path = os.path.join(folder, "prompt.txt")
+            try:
+                with open(path, "w", encoding="utf-8") as handle:
+                    handle.write(prompt)
+            except OSError as exc:
+                raise DispatchError(
+                    "start", f"the request could not be handed to Hermes by file: {exc}") from exc
+            return self._chain([binary, "chat", "--query-file", path, "--oneshot", "--safe-mode",
+                                "-t", toolset], model, timeout_s, job_id)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def _chain(self, command: list[str], model: str, timeout_s: float, job_id: str) -> str:
         env = {k: v for k, v in self._env.items() if k != "IASO_WORKER"}
         env["IASO_JOB"] = job_id
-        if "/" in model and not env.get(openrouter.KEY_ENV):
+        if "/" in model and not openrouter.find_key(env):
             raise DispatchError("start", openrouter.missing_key_message())
         timeout_s = timebox.cap(timeout_s)    # never past the job's own limit
         deadline = None if timeout_s is None else time.monotonic() + timeout_s
         failure: DispatchError | None = None
         # a free model that fails is followed by the other free ones, then the paid one (DEC-698)
-        for tried in (openrouter.chain(model) if "/" in model else [model]):
+        for tried in (openrouter.chain(model, self.paid_fallback) if "/" in model else [model]):
             left = (timeout_s if failure is None or deadline is None
                     else deadline - time.monotonic())
             if left is not None and left <= 0:
@@ -130,8 +148,8 @@ class HermesDispatcher:
     root: Any = None
 
     def __init__(self, *, delegate: HermesDelegate | None = None, model: str = "",
-                 timeout_s: float = 120) -> None:
-        self.delegate = delegate or HermesCliDelegate()
+                 timeout_s: float = 120, paid_fallback: bool = True) -> None:
+        self.delegate = delegate or HermesCliDelegate(paid_fallback=paid_fallback)
         self.model = model
         self.timeout_s = timeout_s
 

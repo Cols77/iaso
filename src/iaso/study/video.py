@@ -213,7 +213,12 @@ def job(root: Path, slug: str, clip: str) -> None:
     try:
         sb = _load(root, slug, clip)
         with tempfile.TemporaryDirectory() as tmp:
-            mp4 = run_manim(path(root, slug, clip, ".py"), Path(tmp))
+            media = Path(tmp)
+            mp4 = run_manim(path(root, slug, clip, ".py"), media)
+            if study.get(root, slug).get("design_preview") == "yes":
+                from iaso.study import narration
+
+                mp4 = narration.add_to_video(mp4, cues(sb), media)
             shutil.move(mp4, path(root, slug, clip, ".mp4"))   # replaces an older one (SR-318 EX-3)
         study._write(path(root, slug, clip, ".vtt"), vtt(sb))
         extract_frames(path(root, slug, clip, ".mp4"), sb, frames_dir(root, slug, clip))
