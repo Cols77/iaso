@@ -86,12 +86,24 @@ def freeze(source: str | Path, folder: str | Path) -> Policy:
     return load(target)
 
 
+CODE_LINE = re.compile(r"^\s*([│┃|+$>]|\\$|[-+]{1}\s{2,}|\S+\s*=|if\s|for\s|while\s)")
+
+
 def questions(text: str) -> list[str]:
     """Plain-text questions in a reply (Hermes -z has no question channel): one per sentence
-    ending in '?', markdown around it allowed (**bold?**), never inside a URL (?q=)."""
-    found = []
-    for line in text.splitlines():
-        line = line.strip().lstrip("-*#>0123456789.) ").strip()
-        for q in re.findall(r"[^?]{12,}?\?(?=[\s*_`)\]\"']|$)", line):
-            found.append(q.strip().strip("*_`").strip())
+    ending in '?', markdown around it allowed (**bold?**), never inside a URL (?q=), a fenced code
+    block, or a line that reads as code or a diff (hermes-forge3 round 1: `if [[ $? -ne 0 ]]`
+    in a shown diff was taken for an owner question and ended the attempt)."""
+    found, fenced = [], False
+    for raw in text.splitlines():
+        if raw.strip().startswith(("```", "~~~")):
+            fenced = not fenced
+            continue
+        if fenced or CODE_LINE.match(raw):
+            continue
+        line = raw.strip().lstrip("-*#0123456789.) ").strip()
+        for q in re.findall(r"[^?]{12,}?\w[*_`'\")]*\?(?=[\s*_`)\]\"']|$)", line):
+            q = q.strip().strip("*_`").strip()
+            if len(re.findall(r"[A-Za-z]{2,}", q)) >= 3:   # a sentence, not a symbol run
+                found.append(q)
     return found

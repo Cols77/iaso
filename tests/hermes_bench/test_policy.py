@@ -78,3 +78,18 @@ def test_the_opening_request_ends_with_the_owners_frozen_evaluator_pick() -> Non
     iaso, stock = (policy.opening("Fix the task.\n", iaso=flag) for flag in (True, False))
     assert iaso.startswith("/iaso intent ") and iaso.rstrip().split("\n")[-1] == "Evaluator: yes"
     assert iaso == "/iaso intent " + stock
+
+
+
+@pytest.mark.sr("SR-484")
+def test_code_and_diff_lines_are_never_questions() -> None:
+    reply = """Landed the fix:
+
+│ +        if [[ $? -ne 0 ]]; then
++    ok = check() ?? fallback
+```bash
+read -p "Continue? (y/n)?" answer
+```
+Next I run `iaso merge-check --hook pre-merge-commit`. Should I waive the full suite?"""
+    got = P.questions(reply)
+    assert len(got) == 1 and got[0].endswith("Should I waive the full suite?")
