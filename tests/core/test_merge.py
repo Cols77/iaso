@@ -237,7 +237,8 @@ def test_merge_puts_untraced_changes_to_the_owner(base, capsys) -> None:
 
 @pytest.mark.sr("SR-353")
 def test_merge_exact_copy_of_an_owned_file_is_not_untraced(base, capsys) -> None:
-    """SR-353 EX-1, EX-2: an exact copy counts as owned; a drifting copy is listed and, no loop having closed the branch, held (SR-200 EX-13)."""
+    """SR-353 EX-1, EX-2: an exact copy counts as owned; a drifting copy is listed and, no
+    loop having closed the branch, held (SR-200 EX-13)."""
     root, sha = base
     (root / "plugin").mkdir()
     (root / "plugin" / "mod.py").write_text("x = 1\n", "utf-8")
