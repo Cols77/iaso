@@ -39,10 +39,10 @@ from typing import Any
 from iaso import guards
 from iaso.approvals import approval_items
 from iaso.contracts import Applied, Job
+from iaso.guards import NORMAL_GUARDS
 from iaso.judgment.verdict import BY
 from iaso.paths import state_dir
 from iaso.present import owner_text
-from iaso.guards import NORMAL_GUARDS
 from iaso.understand import backlog, files, premise
 from iaso.understand import verdict as verdict_cascade
 from iaso.understand import words as wording
