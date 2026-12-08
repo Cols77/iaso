@@ -15,6 +15,7 @@ from debug.test_selffix import (  # noqa: F401 - the fixtures and the scripted f
     SR1,
     TEST,
     Fixer,
+    Judge,
     Runner,
     _git,
     fixes_add,
@@ -24,6 +25,7 @@ from debug.test_selffix import (  # noqa: F401 - the fixtures and the scripted f
 
 from iaso import debug, selfdebug
 from iaso.api import open_core
+from iaso.understand.repin import Meaning
 
 pytestmark = pytest.mark.sr("SR-510")
 
@@ -54,9 +56,10 @@ def test_ex1_a_source_change_with_no_test_that_fails_without_it_is_not_resolved(
 
 
 def test_ex2_a_fix_with_a_failing_then_passing_test_verifies_and_logs_the_review(
-        work, capsys) -> None:
+        work, capsys, monkeypatch) -> None:
     root, wt = work
     fixes_add(wt)
+    monkeypatch.setattr(debug, "VERIFY_JUDGE", Judge(Meaning(True, "wording only", 0.9)))
     assert _verify(root, wt) == 0, capsys.readouterr().out
     assert [e.payload["case"] for e in open_core(root).log_read(
         "events", ["selfdebug-review"])] == [CASE]

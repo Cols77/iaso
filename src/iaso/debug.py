@@ -574,6 +574,9 @@ def _prune(root: Path | str, slim: bool = False) -> int:
     return 0
 
 
+VERIFY_JUDGE: Any = None   # seam: tests set a judge; None reads the configured model
+
+
 def _verify(core: Any, ids: list[str], worktree: str | None, test: str | None) -> int:
     """SR-510: ``iaso debug verify <case> --worktree W --test T`` runs the background fixer's
     verification (``selfdebug._verify``) on a work copy. 0 when it holds, else 1 with why."""
@@ -588,7 +591,7 @@ def _verify(core: Any, ids: list[str], worktree: str | None, test: str | None) -
     wt = Path(worktree)
     baseline = {s.link.id for s in core.link_states() if s.state in ("stale", "dangling")}
     state, why = selfdebug._verify(core, open_core(wt), wt, test, selfdebug._runner(open_core(wt)),
-                                   None, baseline, stale.current_session(core.root), case)
+                                   VERIFY_JUDGE, baseline, stale.current_session(core.root), case)
     if state:
         print(f"iaso: debug verify: {ids[0]}: {state}: {why}")
         return 1
