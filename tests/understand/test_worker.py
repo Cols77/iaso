@@ -298,6 +298,25 @@ def test_the_worker_collects_every_process_it_starts_for_a_hook(
     assert child.returncode == 0                    # collected: no defunct entry is left
 
 
+def test_a_hook_map_build_reaches_the_worker_with_its_root(
+        repo: Path, fake: FakeDispatcher, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A cold test map in a hook asked the worker with ``root=`` twice (TypeError), so every
+    session start in a cold checkout logged "check skipped". The request now carries the
+    folder to build under its own key and the worker builds there."""
+    from iaso import background, verify
+    from iaso.verify import api
+
+    monkeypatch.delenv("IASO_NO_BACKGROUND_MAP", raising=False)
+    monkeypatch.setattr(background, "ensure_worker", lambda root, session: True)
+    monkeypatch.setattr(verify, "HOOK_SESSION", (str(repo), "s1"))
+    wheres: list[str] = []
+    monkeypatch.setattr(api, "map_build_argv",
+                        lambda where: wheres.append(str(where)) or [sys.executable, "-c", ""])
+    assert api.spawn_map_build(repo)                # asked the worker, raised nothing
+    worker.run_loop(Core(repo), "s1")
+    assert wheres == [str(repo)]
+
+
 def test_cmd_worker_runs_the_session_in_the_foreground(
         repo: Path, fake: FakeDispatcher, monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture) -> None:

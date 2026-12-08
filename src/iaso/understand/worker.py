@@ -388,7 +388,7 @@ def do_asked(root: Path, session: str, children: list[Any]) -> None:
             elif what == "map":
                 from iaso.verify.api import map_build_argv
 
-                where = str(raw.get("root") or root)
+                where = str(raw.get("map_root") or root)
                 children.append(subprocess.Popen(
                     map_build_argv(where),
                     **background.popen_options(where, drop=("IASO_WORKER", "IASO_JOB"))))

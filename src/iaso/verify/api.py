@@ -44,7 +44,7 @@ def spawn_map_build(root: Path) -> bool:
         hook = verify.HOOK_SESSION
         # in a session's hook the session's worker starts the build and waits for its end: a
         # process the hook started would have nothing left to collect it (report-1619d3a3)
-        if hook is not None and background.ask(hook[0], hook[1], "map", root=str(root)):
+        if hook is not None and background.ask(hook[0], hook[1], "map", map_root=str(root)):
             return True
         subprocess.Popen(map_build_argv(root), **options)
     except OSError:
