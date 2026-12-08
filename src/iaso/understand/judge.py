@@ -104,6 +104,9 @@ def record_text(record: Any) -> str:
         lines = [_flat(fields.get("statement") or record.title)]
         lines += [f"{e.id}: given {e.given}, when {e.when}, then {e.then}"
                   for e in record.examples]
+        # SR-500: a path's guard table is part of what the requirement says
+        lines += [f"guard {g}: {t}" for g, t in (fields.get("guards") or {}).items()
+                  if isinstance(fields.get("guards"), Mapping)]
         return "\n".join(lines)
     if record.kind == "decision":
         return f"question: {_flat(fields.get('question'))}\nchosen: {_flat(fields.get('chosen'))}"

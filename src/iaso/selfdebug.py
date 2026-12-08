@@ -475,8 +475,8 @@ def _covering(wt: Path, paths: list[str], runner: Runner) -> tuple[bool, str]:
 def _trace_new_code(core: Any, wt_core: Any, wt: Path, case: dict[str, Any],
                     judge: Any) -> str:
     """SR-499: the guards of a normal session before the commit. Each source file the fix adds
-    that no record links gets a proposed requirement linked to it (judged with the branch's
-    records when it lands); code added to a linked file is read by the judge against the
+    that no record links gets a proposed requirement linked to it (its judge job queued here);
+    code added to a linked file is read by the judge against the
     requirement it is linked to. Returns why the round fails, or ``""``."""
     from iaso.capture.records import new_record
     from iaso.contracts import Target
@@ -495,6 +495,12 @@ def _trace_new_code(core: Any, wt_core: Any, wt: Path, case: dict[str, Any],
             f"{case['id']} ({case.get('detail', '')[:120]}) and nothing else."})
         wt_core.add_link(record.id, "implemented_by", Target(path=path))
         made.append(record.id)
+    if made:    # SR-499: judged before the commit, queued the way a capture queues it
+        from types import SimpleNamespace
+
+        from iaso.understand.judge import queue_for_capture
+
+        queue_for_capture(wt_core, SimpleNamespace(written=made, updated=()))
     if untraced:
         core.log_append("events", "selfdebug-guard", {"case": case["id"], "untraced": untraced,
                                                       "records": made})
