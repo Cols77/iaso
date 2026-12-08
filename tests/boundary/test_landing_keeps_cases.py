@@ -43,12 +43,17 @@ def test_a_worktree_holding_a_nested_worktree_or_an_open_case_is_kept(
     removed, kept = landing.finished_worktrees(repo, before, head(repo))
     assert removed == [] and nested.is_dir()
     assert len(kept) == 1 and "debug-report-x" in kept[0]
+    assert "move it out" in kept[0] and "a later landing removes" in kept[0]   # what resolves it
     assert not selfdebug._carried(repo, tree)
     run_git(repo, "worktree", "remove", "--force", str(nested))
     case = _case(tree, "open")
     removed, kept = landing.finished_worktrees(repo, before, head(repo))
     assert removed == [] and case.is_file()
     assert len(kept) == 1 and "report-x" in kept[0]
+    assert "let their fixer finish" in kept[0] and "copies their records into main" in kept[0]
+    case.write_text(case.read_text("utf-8").replace('"open"', '"resolved"'), encoding="utf-8")
+    removed, kept = landing.finished_worktrees(repo, before, head(repo))   # resolved: removed
+    assert removed == ["wt-feat"] and kept == []
 
 
 def test_a_closed_case_record_reaches_the_main_checkout_before_its_worktree_goes(

@@ -564,8 +564,10 @@ def _loop_reason(root: Path, tree: Path, branch: str) -> str:
 
 
 def _held(root: Path, tree: Path) -> str:
-    """report-8ffde2d0: why removing ``tree`` would lose a fixer's work: another worktree sits
-    inside it, or a debug case recorded in it is still open."""
+    """report-8ffde2d0, SR-320: why removing ``tree`` would lose a fixer's work, and what
+    resolves it (the owner: nested worktrees should not exist; resolve first, then remove):
+    another worktree sits inside it (move it out), or a debug case recorded in it is still
+    open (let its fixer finish). A later landing removes it once resolved."""
     from iaso import debug
 
     tree = Path(tree).resolve()
@@ -574,9 +576,11 @@ def _held(root: Path, tree: Path) -> str:
             continue
         other = Path(line[len("worktree "):]).resolve()
         if other != tree and other.is_relative_to(tree) and other.exists():
-            return f"another worktree sits inside it ({other.name})"
+            return (f"another worktree sits inside it ({other.name}): move it out "
+                    f"(git worktree move); a later landing removes this one")
     ids = [str(c["id"]) for c in debug.open_cases(tree)]
-    return f"it holds open debug cases ({', '.join(ids[:3])})" if ids else ""
+    return (f"it holds open debug cases ({', '.join(ids[:3])}): let their fixer finish; "
+            "a later landing copies their records into main and removes it") if ids else ""
 
 
 def _carry_cases(main: Path, tree: Path) -> None:
