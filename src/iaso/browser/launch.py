@@ -107,8 +107,10 @@ def open_design_preview(root: Path, slug: str) -> None:
         claim.unlink(missing_ok=True)
         raise
 
+
 def reopen_written_study(root: Path, slug: str) -> None:
     """Open a written study from the owner's explicit CLI action or preview publication."""
+    # WRITTEN includes "new", the state of a preview just published by the plan gate.
     if study.get(root, slug)["status"] not in study.WRITTEN:
         raise LookupError("the study is not written yet")
     token = secrets.token_urlsafe(32)

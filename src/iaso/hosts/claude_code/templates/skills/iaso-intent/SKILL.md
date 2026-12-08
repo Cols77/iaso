@@ -111,6 +111,8 @@ Pass the revision-bound findings through
 When the plan passes, IASO publishes the brief and opens it in the browser. Use the guide's
 linked-study offer if you reserved the study for a walkthrough. Continue building while the
 owner chooses the depth or a clip is rendered.
+On return to the loop, open its saved brief to recover the same reviewed example against its
+pinned baseline. The link stays available even if the owner declined the walkthrough.
 
 Stage C, build and prove: build the plan, show the proof the owner stated, record it with
 `{iaso} proof SR-### --evidence ...`, pick the build step's study as in stage A
