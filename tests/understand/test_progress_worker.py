@@ -24,7 +24,7 @@ pytestmark = pytest.mark.sr("SR-273", "SR-214")
 @pytest.fixture
 def fake(monkeypatch: pytest.MonkeyPatch) -> FakeDispatcher:
     dispatcher = FakeDispatcher()
-    monkeypatch.setattr(dispatch, "configured", lambda core: dispatcher)
+    monkeypatch.setattr(dispatch, "configured", lambda core, **kw: dispatcher)
     monkeypatch.setattr(worker, "start_detached", lambda root, session: None)
     return dispatcher
 
