@@ -220,18 +220,17 @@ def test_merge_log_integrity_still_catches_edit_of_merge_base_line(base, capsys)
 
 @pytest.mark.sr("SR-200")
 def test_merge_puts_untraced_changes_to_the_owner(base, capsys) -> None:
-    """A changed source path no requirement owns escaped the read-back: listed for the
-    owner, never held on (SR-260)."""
+    """A changed source path no requirement owns escaped the read-back: a merge into the
+    default branch from a branch no loop closed holds on it (SR-200 EX-13, DEC-756)."""
     root, sha = base
     (root / "src" / "mul.py").write_text("def mul(a, b):\n    return a * b\n", "utf-8")
     _commit(root, "add mul")
     code, out = _check(root, sha, capsys)
-    assert code == 0, out
+    assert code == 1, out
     assert "touched requirements: none" in out
     assert "untraced changes (no requirement owns them): src/mul.py" in out
     assert "confirmation: every touched requirement is confirmed" not in out
-    waits = out[out.index("listed for you (none of this holds the merge):"):]
-    assert "untraced src/mul.py" in waits and "trace.exempt" in waits
+    assert "untraced src/mul.py" in out and "trace.exempt" in out
     assert full_report(open_core(root), sha, as_json=True) == 0
     assert json.loads(capsys.readouterr().out)["untraced"] == ["src/mul.py"]
 
@@ -284,7 +283,7 @@ def confirmed_base(base) -> tuple[Path, str]:
 
 def _untraced_waits(root: Path, sha: str, capsys) -> None:
     code, out = _check(root, sha, capsys)
-    assert code == 0, out       # listed, never held (SR-260 EX-11, EX-14)
+    assert code == 1, out       # a branch no loop closed holds on it (SR-200 EX-13, DEC-756)
     assert "untraced changes (no requirement owns them): src/z.py" in out
 
 
@@ -365,5 +364,6 @@ def test_merge_puts_untraced_flat_layout_and_root_files_to_the_owner(repo, capsy
     (repo / "tool.py").write_text("print('tool')\n", "utf-8")
     (repo / "NOTES.txt").write_text("notes\n", "utf-8")
     code, out = _check(repo, sha, capsys)
-    assert code == 0, out
+    assert code == 1, out       # SR-200 EX-8, EX-13: held, naming both; NOTES.txt is not source
     assert "untraced changes (no requirement owns them): mypkg/extra.py, tool.py" in out
+    assert "NOTES.txt" not in out
