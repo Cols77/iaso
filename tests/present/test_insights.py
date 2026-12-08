@@ -156,8 +156,8 @@ def test_ex6_the_merge_check_prints_only_what_holds(repo: Path, capsys) -> None:
     out = capsys.readouterr().out
     assert out.startswith(f"iaso merge-check: {base}..HEAD: ")
     assert "untraced source holds the merge:" in out
-    for info in ("untraced changes (no requirement", "approvals in range", "log integrity: ok", "touched requirements",
-                 "fidelity", "full run:"):
+    for info in ("untraced changes (no requirement", "approvals in range", "log integrity: ok",
+                 "touched requirements", "fidelity", "full run:"):
         assert info not in out
     assert ("nothing holds the merge" in out) == (code == 0)
 
