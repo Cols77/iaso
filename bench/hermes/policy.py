@@ -91,9 +91,13 @@ def freeze(source: str | Path, folder: str | Path) -> Policy:
 FENCE = re.compile(r"\s*(`{3,}|~{3,})[\w+.-]*\s*")       # a fence marker alone on its line
 BOX_DIFF = re.compile(r"\s*[│┃]\s*[+-]?\s")                # a diff shown in a drawn box
 SHELL = re.compile(r"\s*\$\s+[a-z][\w.-]*(\s|$)")           # "$ git status"
-CODEISH = re.compile(r"\[\[|\]\]|\$[?({#@]|[;{}]|==|!=|&&|\|\||\?\?")
+# unmistakable code, tested only on the sentence that ends in the "?": prose may carry {x},
+# ==, || or a ; before it ("I fixed it; should I merge now?")
+CODEISH = re.compile(r"\[\[|\]\]|\$[?(]|;\s*(then|do|fi|done)\b|\?\?")
 SHORT_QUESTION = re.compile(r"[A-Za-z][A-Za-z' ,/-]*\?")      # words only: "Proceed?", "Y/N?"
-QUESTION = re.compile(r"[^?]{2,}?\w[*_`'\")]*\?(?=[\s*_`)\]\"'|]|$)")
+QUESTION = re.compile(r"[^?]{2,}?\w[*_`'\")}\]”’»]*\?(?=[\s*_`)\]\"'|!”’»]|$)")
+SPAN = re.compile(r"`[^`\n]*`")                                # an inline `code span`
+QUOTES = "*_`“”‘’«» "
 
 
 def _fenced(lines: list[str]) -> set[int]:
@@ -116,13 +120,17 @@ def questions(text: str) -> list[str]:
         if i in fenced or BOX_DIFF.match(raw) or SHELL.match(raw):
             continue
         line = re.sub(r"^\s*(?:[>|]\s*)+", "", raw).rstrip(" |")
-        line = line.strip().lstrip("-+*#0123456789.) ").strip()
-        alone = line.strip("*_` ")
+        line = line.strip().lstrip("-+*#0123456789.)$ ").strip()
+        line = re.sub(r"^\[[ xX]\]\s*", "", line)                  # a task-list box
+        alone = line.strip(QUOTES).rstrip("!")
         if SHORT_QUESTION.fullmatch(alone):
             found.append(alone)
             continue
-        for q in QUESTION.findall(line):
-            q = q.strip().strip("*_`").strip()
-            if re.search(r"[A-Za-z]{2,}", q) and not CODEISH.search(q):
+        # a "?" inside a code span never ends a question
+        masked = SPAN.sub(lambda m: m.group(0).replace("?", "\0"), line)
+        for q in QUESTION.findall(masked):
+            q = q.replace("\0", "?").strip().strip(QUOTES).strip()
+            last = re.split(r"(?<=[.!])\s+", q)[-1]            # the sentence the "?" ends
+            if re.search(r"[A-Za-z]{2,}", q) and not CODEISH.search(SPAN.sub("", last)):
                 found.append(q)
     return found

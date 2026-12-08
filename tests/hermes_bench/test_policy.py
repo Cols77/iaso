@@ -125,6 +125,21 @@ def test_a_short_question_on_its_own_line_counts_and_code_still_does_not() -> No
     ("Is this OK?", "Is this OK?"),
     ("Y/N?", "Y/N?"),
     ("Decision = should I waive the suite?", "should I waive the suite?"),
+    ("I fixed it; should I merge now?", "should I merge now?"),
+    ("Tests pass; fail count is 0. Should I merge?", "Should I merge?"),
+    ("Done; Proceed?", "Proceed?"),
+    ("Ran `a && b` fine. Should I merge?", "Should I merge?"),
+    ("Use {a,b} here, ok to merge?", "ok to merge?"),
+    ("Are you ok with {x}?", "Are you ok with {x}?"),
+    ("Is x == y the right check?", "Is x == y the right check?"),
+    ("Do I use cat || true here, or fail?", "or fail?"),
+    ("Should I use ${HOME} here?", "Should I use ${HOME} here?"),
+    ("Which: A; B or C?", "B or C?"),
+    ("“Should I merge it?”", "Should I merge it?"),
+    ("Ready?!", "Ready?"),
+    ("$ ok?", "ok?"),
+    ("a `x?` b and then, should I merge?", "should I merge?"),
+    ("- [ ] Should I merge?", "Should I merge?"),
 ])
 def test_review_cases_are_questions(reply, asked) -> None:
     assert any(q.endswith(asked) for q in P.questions(reply)), P.questions(reply)
