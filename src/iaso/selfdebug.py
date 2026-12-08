@@ -472,6 +472,18 @@ def _covering(wt: Path, paths: list[str], runner: Runner) -> tuple[bool, str]:
     return False, LATE
 
 
+RECORD_DIRS = ("intents", "requirements", "decisions", "features", "proofs")
+
+
+def record_edits(wt: Path) -> list[str]:
+    """SR-509: the records (intents, requirements, decisions, features, proofs) the round's own
+    change edits, by id. The round starts at HEAD, so the work copy's diff is its own; the pins
+    its repins move come after this check, so they never show here."""
+    base = state_dir(wt).name
+    return sorted({Path(p).stem for p in _changed(wt)
+                   if any(p.startswith(f"{base}/{d}/") for d in RECORD_DIRS)})
+
+
 def _verify(core: Any, wt_core: Any, wt: Path, test: str, runner: Runner, judge: Any,
             baseline: set[str], session: str, case: dict[str, Any]) -> tuple[str, str]:
     """``("", "")`` when the round holds, else ``(state, why)``: ``fail`` (try again),
@@ -479,6 +491,8 @@ def _verify(core: Any, wt_core: Any, wt: Path, test: str, runner: Runner, judge:
     from iaso.links import NO_MODEL
     from iaso.understand import judge as judges
 
+    if edited := record_edits(wt):
+        return "fail", "the fix edits the records " + ", ".join(edited) + " (a fix changes code)"
     too_long = f"the test {test} {TIME_LIMIT}"
     ok, said = runner([test])
     if _late(said):
