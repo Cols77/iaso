@@ -178,6 +178,9 @@ def test_iaso_conflicts_lists_the_early_card(tmp_path: Path, hook_input: Any) ->
     assert early_asks(agent_channel(main), "A relay pins the stated group")
     assert _choose(main, "relay checks", "feat-x") == 0
     assert _state(main, dec.id) == "confirmed"
+    line = early.check_text(open_core(_other), "make SR-005 pin the stated group")
+    assert line.lines == ['iaso: SR-005 "relay checks": the owner settled it on branch '
+                          'main: "feat-x\'s version"; build on that']
 
 
 def test_owner_terminal_answer(tmp_path: Path, hook_input: Any) -> None:
