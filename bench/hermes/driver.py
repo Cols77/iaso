@@ -63,6 +63,29 @@ except sqlite3.Error as exc:
     out = {"error": str(exc)}
 print(json.dumps(out))
 '''
+TIMEOUT_SESSION = r'''
+import json, sqlite3, sys
+prompt = sys.stdin.read().strip()
+first, _, body = prompt.partition("\n")
+# Hermes expands the /iaso command and prepends its context to the request body.
+needle = body.strip() if first.startswith("/iaso intent ") else prompt
+matches = []
+if needle:
+    try:
+        with sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True) as db:
+            for sid, content in db.execute("""
+                select s.id, (
+                    select m.content from messages m
+                    where m.session_id = s.id and m.role = 'user' order by m.id limit 1
+                )
+                from sessions s where s.source = 'oneshot' and s.started_at >= ?
+                """, (float(sys.argv[2]),)):
+                if isinstance(content, str) and ("\n" + content.strip()).endswith("\n" + needle):
+                    matches.append(sid)
+    except sqlite3.Error:
+        matches = []
+print(json.dumps(matches[0] if len(matches) == 1 else None))
+'''
 
 # the words the runner may send (each one is a steer)
 STEER_LOOP = ("The IASO intent loop for your request is open now (iaso intent status shows it). "
@@ -99,6 +122,7 @@ def agent_turn(box: Box, prompt: str, session: str | None, seconds: float, model
             *(["--resume", session] if session else [])]
     before = _session_row(box, python, hermes_db, session) if session else {}
     started = time.monotonic()
+    started_at = time.time()
     try:
         done = box.run(argv, timeout=max(1.0, seconds))
         out, err, code, timed = done.stdout, done.stderr, done.returncode, False
@@ -112,6 +136,18 @@ def agent_turn(box: Box, prompt: str, session: str | None, seconds: float, model
     (folder / f"call-{n:02d}.stderr.log").write_text(err or "")
     said = SESSION_LINE.findall(err or "")
     sid = said[-1] if said else session
+    if timed and not sid:
+        # The quiet CLI normally prints its ID at exit, after a timeout can kill it.
+        # Match only the new session with this turn's opening request, excluding helpers.
+        try:
+            recovered = box.run([python, "-c", TIMEOUT_SESSION, hermes_db, str(started_at)],
+                                stdin=prompt, timeout=10)
+            if recovered.returncode == 0:
+                candidate = json.loads(recovered.stdout)
+                if isinstance(candidate, str) and candidate:
+                    sid = candidate
+        except (ValueError, OSError, subprocess.TimeoutExpired):
+            pass
     after = _session_row(box, python, hermes_db, sid)
     info: dict[str, Any] = {"session_id": sid, "model": after.get("model")}
     resumed = bool(session) and sid == session

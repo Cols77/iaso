@@ -4,13 +4,17 @@ decision; each must stop with its reason inside its budget."""
 
 from __future__ import annotations
 
+import json
+import sqlite3
+import subprocess
 import time
+from pathlib import Path
 
 import pytest
 
 from bench.hermes import attempt as A
 
-from .conftest import COMMIT_ON_MAIN, JUDGE_DONE, JUDGE_QUEUED, JUDGE_STARTED, LOOP, RECORDS
+from .conftest import COMMIT_ON_MAIN, JUDGE_DONE, JUDGE_QUEUED, JUDGE_STARTED, LOOP, MODEL, RECORDS
 
 pytestmark = pytest.mark.sr("SR-486")
 FAST = {"waits": {"judge_s": 2, "poll_s": 0.2}}
@@ -51,6 +55,41 @@ def test_control_agent_turn_timeout_stops_at_the_round_budget(rig) -> None:
     att = rig.run([{"sleep": 30, "reply": "never"}], seconds=3)
     assert att.terminal["reason"] == A.WALL_TIMEOUT
     _within(att, began, 3 + 7)
+
+
+@pytest.mark.sr("SR-485")
+@pytest.mark.parametrize(("arm", "matches"), [("A", 1), ("B", 1), ("B", 0), ("B", 2)])
+def test_timeout_retains_the_unique_session_without_counting_a_delivery(
+        rig, monkeypatch, arm, matches) -> None:
+    run = rig.box.run
+
+    def time_out(argv, **kwargs):
+        if argv[:2] != ["hermes", "chat"]:
+            return run(argv, **kwargs)
+        prompt = Path(argv[argv.index("--query-file") + 1]).read_text()
+        body = prompt.partition("\n")[2] if arm == "B" else prompt
+        now = time.time()
+        rows = [("old", body, now - 3600), ("helper", "Review the proposal.", now)]
+        rows += [(sid, "Hermes prepended context.\n" + body, now)
+                 for sid in ("agent", "ambiguous")[:matches]]
+        with sqlite3.connect(rig.db) as db:
+            db.execute("create table sessions (id text, model text, source text, started_at real)")
+            db.execute("create table messages (id integer primary key, session_id text, "
+                       "role text, content text)")
+            for sid, request, started_at in rows:
+                db.execute("insert into sessions values (?, ?, 'oneshot', ?)",
+                           (sid, MODEL, started_at))
+                db.execute("insert into messages (session_id, role, content) values (?, 'user', ?)",
+                           (sid, request))
+        raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+
+    monkeypatch.setattr(rig.box, "run", time_out)
+    attempt = rig.run([{}], arm=arm)
+    session = "agent" if matches == 1 else None
+    assert attempt.terminal["reason"] == A.WALL_TIMEOUT
+    assert not attempt.delivered and not attempt.intent_ids
+    assert attempt.session_id == session
+    assert json.loads((rig.out / "attempt-01/thread.json").read_text()) == {"id": session}
 
 
 def test_control_unanswered_owner_decision_stops_within_its_budget(rig) -> None:
