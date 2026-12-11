@@ -169,6 +169,9 @@ def show_value(name: str, value: Any) -> str:
         parts = [f"{key} {_one_line(str(value[key]))}" for key in ("given", "when", "then")
                  if value.get(key)]
         return ", ".join(parts) or _one_line(str(value.get("criterion") or ""))
+    if isinstance(value, Mapping):   # report-10c942cb: a proof plan, never a Python dict
+        return "; ".join(f"{key}: {show_value(str(key), v)}" for key, v in value.items()) \
+            or "(none)"
     if isinstance(value, list):
         return "; ".join(_one_line(str(v.get("text") if isinstance(v, Mapping) else v))
                          for v in value) or "(none)"
@@ -708,7 +711,10 @@ def ask(core: Any, ref: str, session: str, *, question: str | None = None,
     files.write_json_atomic(files.session_dir(Path(core.root), session) / QUESTIONS_FILE,
                             [*kept, {"key": key, "ic": conflict.ic, "title": conflict.title,
                                      "version": version_of(conflict),
-                                     "shown": shown_as(worded)}])
+                                     "shown": shown_as(worded),
+                                     # report-10c942cb: the agent's words alone, to say so
+                                     # when they are asked without iaso's versions under them
+                                     **({"words": question_key(question)} if question else {})}])
     return {"questions": [worded]}
 
 

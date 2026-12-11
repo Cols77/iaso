@@ -277,6 +277,46 @@ def test_start_detached_runs_the_queue_in_another_process(
     assert os.environ.get("IASO_WORKER") is None
 
 
+def test_the_worker_collects_every_process_it_starts_for_a_hook(
+        repo: Path, fake: FakeDispatcher, monkeypatch: pytest.MonkeyPatch) -> None:
+    """report-1619d3a3: a process a hook started outlived the hook, and with nothing left to
+    collect it, stayed a defunct entry. A hook's process is now the worker's child, collected
+    before the worker goes."""
+    from iaso import background
+    from iaso.understand import backlog
+
+    monkeypatch.setattr(backlog, "spawn_argv", lambda root, session: [sys.executable, "-c", ""])
+    monkeypatch.setattr(background, "ensure_worker", lambda root, session: True)
+    started: list[subprocess.Popen] = []
+    popen = subprocess.Popen
+    monkeypatch.setattr(subprocess, "Popen",
+                        lambda argv, **kw: started.append(popen(argv, **kw)) or started[-1])
+    assert background.ask(repo, "s1", "backlog")    # what the session start's hook leaves
+    assert started == []                            # the hook itself starts nothing
+    worker.run_loop(Core(repo), "s1")
+    [child] = started
+    assert child.returncode == 0                    # collected: no defunct entry is left
+
+
+def test_a_hook_map_build_reaches_the_worker_with_its_root(
+        repo: Path, fake: FakeDispatcher, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A cold test map in a hook asked the worker with ``root=`` twice (TypeError), so every
+    session start in a cold checkout logged "check skipped". The request now carries the
+    folder to build under its own key and the worker builds there."""
+    from iaso import background, verify
+    from iaso.verify import api
+
+    monkeypatch.delenv("IASO_NO_BACKGROUND_MAP", raising=False)
+    monkeypatch.setattr(background, "ensure_worker", lambda root, session: True)
+    monkeypatch.setattr(verify, "HOOK_SESSION", (str(repo), "s1"))
+    wheres: list[str] = []
+    monkeypatch.setattr(api, "map_build_argv",
+                        lambda where: wheres.append(str(where)) or [sys.executable, "-c", ""])
+    assert api.spawn_map_build(repo)                # asked the worker, raised nothing
+    worker.run_loop(Core(repo), "s1")
+    assert wheres == [str(repo)]
+
+
 def test_cmd_worker_runs_the_session_in_the_foreground(
         repo: Path, fake: FakeDispatcher, monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture) -> None:
@@ -394,3 +434,46 @@ def test_a_missing_host_listing_only_stops_an_observed_claude_session(
     listed[0] = {}
     assert leave()
     assert leave.why == "ended"
+
+
+def test_a_starting_worker_is_marked_so_a_second_hook_starts_none(
+        repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """report-1619d3a3 review: two hooks a moment apart started two workers, and the one that
+    lost the claim was left for nobody to collect."""
+    from iaso import background
+
+    monkeypatch.setenv("IASO_FAKE_DISPATCH", "1")
+    files.session_dir(repo, "s1").mkdir(parents=True, exist_ok=True)
+    started: list[list[str]] = []
+    popen = subprocess.Popen
+
+    class Sleeper:      # a worker still importing: alive, its own mark not written yet
+        def __init__(self, argv, **kw) -> None:
+            started.append(argv)
+            self.proc = popen([sys.executable, "-c", "import time; time.sleep(5)"])
+            self.pid = self.proc.pid
+
+    monkeypatch.setattr(background.subprocess, "Popen", Sleeper)
+    try:
+        assert background.ensure_worker(repo, "s1") and background.ensure_worker(repo, "s1")
+        assert len(started) == 1
+    finally:
+        os.kill(int(json.loads((files.session_dir(repo, "s1") / background.PRESENT)
+                               .read_text("utf-8"))["pid"]), 9)
+
+
+def test_a_request_left_as_the_worker_goes_finds_a_new_worker(
+        repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """report-1619d3a3 review: the leaving worker kept its mark fresh while it waited for its
+    children, so a hook asking then started no worker and its request waited for nobody."""
+    from iaso import background
+
+    seen: list[bool] = []
+    monkeypatch.setattr(worker, "_loop", lambda *a: None)
+    monkeypatch.setattr(worker, "_reap", lambda children, wait_s=0.0: seen.append(
+        background.worker_waits(repo, "s1")))
+    files.session_dir(repo, "s1").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(background, "_held_by_other",
+                        lambda path: path.exists())       # this process plays the hook
+    worker.run_loop(Core(repo), "s1", stay=True)
+    assert seen == [False]
