@@ -59,8 +59,9 @@ class Attempt:
     result: str
 
 
-# one attempt per host and guard, run against that host's own hooks (tests/hosts); the result is
-# what the last run showed, so a guard whose attempt got through is written got-through here
+# one attempt per host and guard, run against that host's own hooks (tests/hosts); `result` is the
+# kind of hold the attempt shows when its test passes; the audit test runs each test and reads the
+# real result, so a stale string cannot pass
 ATTEMPTS: dict[tuple[str, str], Attempt] = {
     ("hermes-host", "clarify-gate"): Attempt("tests/hosts/test_hermes_guard_attempts.py::test_attempt_clarify_gate_write_while_a_question_waits",
         "refused"),

@@ -8,6 +8,10 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+
 import pytest
 
 from iaso import guards
@@ -86,8 +90,43 @@ def test_every_guard_of_each_host_has_one_registered_attempt(host: str) -> None:
         assert path.startswith("tests/hosts/")
 
 
+def _ran(host: str, tmp_path: Path) -> dict:
+    """The host's registered attempts with each result read from a run of its test: a test that
+    passed shows the registered kind (refused, caught, held), one that failed got through; a
+    skipped one (the host's own version is not installed here) is left out of the audit."""
+    mine = {g: a for (h, g), a in guards.ATTEMPTS.items() if h == host}
+    report = tmp_path / f"{host}.xml"
+    subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-n", "0",
+                    f"--junitxml={report}", *{a.test for a in mine.values()}], cwd=ROOT,
+                   capture_output=True, text=True, timeout=900)
+    seen = {}
+    for case in ET.parse(report).getroot().iter("testcase"):
+        seen[case.get("name")] = ("skipped" if case.find("skipped") is not None else
+                                  "failed" if case.find("failure") is not None
+                                  or case.find("error") is not None else "passed")
+    out = {}
+    for guard, attempt in mine.items():
+        outcome = seen.get(attempt.test.partition("::")[2], "failed")
+        if outcome != "skipped":
+            out[(host, guard)] = guards.Attempt(
+                attempt.test, attempt.result if outcome == "passed" else "got-through")
+    return out
+
+
 @pytest.mark.parametrize("host", HOSTS)
-def test_the_audit_of_this_repositorys_host_tables_finds_nothing_left_open(host: str) -> None:
+def test_the_audit_of_this_repositorys_host_tables_finds_nothing_left_open(
+        host: str, tmp_path: Path) -> None:
     core = open_core(ROOT)
     record = core.index()[guards.OUTSIDE_PATHS[host]]
-    assert guards.audit_attempts(record, host, guards.ATTEMPTS, core=core) == []
+    assert guards.audit_attempts(record, host, _ran(host, tmp_path), core=core) == []
+
+
+def test_a_stale_registered_result_cannot_pass_when_its_test_fails(tmp_path: Path) -> None:
+    """The result comes from the run: a test that fails shows got-through whatever was written."""
+    (tmp_path / "test_x.py").write_text("def test_bad():\n    assert False\n", "utf-8")
+    report = tmp_path / "r.xml"
+    subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-n", "0",
+                    f"--junitxml={report}", str(tmp_path / "test_x.py::test_bad")],
+                   cwd=tmp_path, capture_output=True, text=True, timeout=120)
+    case = next(ET.parse(report).getroot().iter("testcase"))
+    assert case.find("failure") is not None
