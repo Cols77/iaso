@@ -87,6 +87,9 @@ def isolated_environment(request: pytest.FixtureRequest, tmp_path_factory: pytes
             monkeypatch.delenv(name)
     # report-dadc31d7: the heavy-job space floor is tested on its own, not on this disk
     monkeypatch.setenv("IASO_SKIP_SPACE_CHECK", "1")
+    # report-1619d3a3: a detached worker a test starts waits for its session's next work; no
+    # host says here that the session runs, so it goes soon after its last work
+    monkeypatch.setenv("IASO_WORKER_LINGER_S", "3")
     if live:
         return
     home = tmp_path_factory.mktemp("home")

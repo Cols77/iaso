@@ -412,6 +412,8 @@ def run_hook(name: str, handler: Callable[[HookContext], HookOutput | None], *,
         ctx = HookContext(name=name, data=data, root=found,
                           session_id=safe_session_id(data.get("session_id")),
                           deadline=Deadline(budget, start), kept=kept)
+        if lane is not None:
+            lane.HOOK_SESSION = (str(found), ctx.session_id)
         result = handler(ctx)
         writer.write(result.render() if result is not None else "")
     except BudgetExceeded as exc:
@@ -434,8 +436,10 @@ def run_hook(name: str, handler: Callable[[HookContext], HookOutput | None], *,
         _close_hash_cache()
         if lane is not None:
             lane.HOOK_PROCESS = was_hook
-        # starts a detached process that commits the records: the hook neither commits nor waits
-        iaso_log.commit_later(found)
+            lane.HOOK_SESSION = None
+        # the session's worker commits the records: the hook neither commits nor waits, and
+        # starts no process of its own that nothing would collect (report-1619d3a3)
+        iaso_log.commit_later(found, ctx.session_id if ctx is not None else None)
         iaso_log.LIVE_ONLY = was_live
     return 0
 

@@ -28,7 +28,7 @@ from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
-from iaso import timebox
+from iaso import background, timebox
 from iaso.contracts import Applied, DispatchError, Job, JobError, JobResult, NoModel, is_infra
 from iaso.understand import agents, dispatch, files, jobs, ledger
 from iaso.understand import schema as schema_check
@@ -102,6 +102,11 @@ class _Leave:
         self._born = time.monotonic()
         self._looked = self._born - ENDED_LOOK_S
         self._seen_in_claude = False
+
+    @property
+    def seen(self) -> bool:
+        """True once the host listed the session as running: its end will be noticed."""
+        return self._seen_in_claude
 
     def __call__(self) -> bool:
         if self.why:
@@ -268,8 +273,10 @@ def _as_worker(token: str) -> Iterator[None]:
 # ---- starting one ---------------------------------------------------------------------------
 
 def start_detached(root: Path, session: str) -> None:
-    """Ask for a worker for ``session``: a detached process, unless a live one has the lock.
-    Never waits and never raises (a hook calls this)."""
+    """Ask for a worker for ``session``: a detached process that then waits for the session's
+    work until the session ends (``run_loop(stay=True)``), unless a live one has the lock or
+    waits already. So a session has one such process, not one for each job or hook
+    (report-1619d3a3). Never waits and never raises (a hook calls this)."""
     root = Path(root)
     if os.environ.get("PYTEST_CURRENT_TEST") and not os.environ.get("IASO_FAKE_DISPATCH"):
         return None          # a test that queues a job does not start a process of its own
@@ -277,14 +284,179 @@ def start_detached(root: Path, session: str) -> None:
         path = files.lock_path(root, session)
         if path.exists() and _lock_is_held(root, session, path):
             return None
-        from iaso.background import popen_options
-
-        options = popen_options(root, drop=("IASO_WORKER", "IASO_JOB"))  # no console window
-        subprocess.Popen([sys.executable, "-m", "iaso", "understand", "worker", "--session",
-                          session, "--root", str(root)], **options)
+        background.ensure_worker(root, session)     # no console window
     except OSError:
         return None
     return None
+
+
+# ---- the waiting worker (report-1619d3a3) ---------------------------------------------------
+
+WAIT_LOOK_S = 0.5               # a waiting worker looks this often for new work
+LINGER_S = 120.0                # it waits this long when it cannot tell that its session runs
+CHILD_WAIT_S = 900.0            # at its end it waits this long for a process it started
+
+
+def linger_s() -> float:
+    try:
+        return float(os.environ.get("IASO_WORKER_LINGER_S") or LINGER_S)
+    except ValueError:
+        return LINGER_S
+
+
+class _Present:
+    """The mark of a session's waiting worker (``background.PRESENT``), kept fresh by a thread
+    for as long as the worker lives, working or waiting: who asks for a worker starts none
+    while it is fresh. ``lost`` once another live worker holds the mark."""
+
+    def __init__(self, root: Path, session: str) -> None:
+        self.path = files.session_dir(root, session) / background.PRESENT
+        self.root, self.session = root, session
+        self.lost = False
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def _beat(self) -> bool:
+        if background.worker_waits(self.root, self.session):
+            self.lost = True
+            return False
+        try:
+            if self.path.parent.is_dir():       # a removed session folder is not made again
+                files.write_json_atomic(self.path, {"pid": os.getpid(),
+                                                    "heartbeat": time.time()})
+        except OSError:
+            pass
+        return True
+
+    def claim(self) -> bool:
+        """Take the mark; False when another live worker waits for this session already."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if not self._beat():
+            return False
+
+        def beat() -> None:
+            while not self._stop.wait(HEARTBEAT_S):
+                if not self._beat():
+                    return
+
+        self._thread = threading.Thread(target=beat, daemon=True)
+        self._thread.start()
+        return True
+
+    def drop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(5)
+        raw = files.read_json(self.path)
+        if isinstance(raw, Mapping) and raw.get("pid") == os.getpid():
+            with contextlib.suppress(OSError):
+                self.path.unlink()
+
+
+def _asked(root: Path, session: str) -> list[Path]:
+    try:
+        return sorted(background.asked_dir(root, session).glob("*.json"))
+    except OSError:
+        return []
+
+
+def do_asked(root: Path, session: str, children: list[Any]) -> None:
+    """Do what the session's hooks left for its worker (``background.ask``): a commit of the
+    records a hook wrote is made here; a process (the session start's queueing of waiting
+    records, a test map build) is started here, kept in ``children`` and waited for by this
+    worker, so its end leaves nothing behind. Only these named requests are done: a request
+    file never says what to run. Never raises."""
+    for note in _asked(root, session):
+        raw = files.read_json(note)
+        with contextlib.suppress(OSError):
+            note.unlink()
+        if not isinstance(raw, Mapping):
+            continue
+        try:
+            what = raw.get("what")
+            if what == "commit":
+                from iaso import log
+
+                log.commit_asked(str(raw["key"]), dict(raw.get("records") or {}),
+                                 [str(n) for n in raw.get("written") or []])
+            elif what == "backlog":
+                from iaso.understand import backlog
+
+                children.append(subprocess.Popen(
+                    backlog.spawn_argv(root, session),
+                    **background.popen_options(root, drop=("IASO_WORKER", "IASO_JOB"))))
+            elif what == "map":
+                from iaso.verify.api import map_build_argv
+
+                where = str(raw.get("map_root") or root)
+                children.append(subprocess.Popen(
+                    map_build_argv(where),
+                    **background.popen_options(where, drop=("IASO_WORKER", "IASO_JOB"))))
+        except Exception as exc:  # noqa: BLE001 - the worker goes on; the hooks' log says why
+            from iaso.hosts.claude_code.hookio import log_error
+
+            log_error(root, "worker", f"a hook's request ({raw.get('what')}) failed: {exc}")
+
+
+def _reap(children: list[Any], wait_s: float = 0.0) -> None:
+    """Collect the ended processes this worker started; with ``wait_s``, wait that long for
+    the rest to end."""
+    end = time.monotonic() + wait_s
+    while True:
+        children[:] = [c for c in children if c is not None and c.poll() is None]
+        if not children or time.monotonic() >= end:
+            return
+        time.sleep(0.2)
+
+
+def _signs(root: Path, session: str) -> tuple[Any, ...]:
+    """What changes when work arrives for the session: a job queued, a result removed for a
+    retry, a turn end's note, a hook's request."""
+    from iaso.understand.summary import AFTER_STOP
+
+    folder = files.session_dir(root, session)
+
+    def changed(path: Path) -> int:
+        try:
+            return path.stat().st_mtime_ns
+        except OSError:
+            return 0
+
+    return (changed(files.jobs_dir(root, session)), changed(files.results_dir(root, session)),
+            changed(background.asked_dir(root, session)), (folder / AFTER_STOP).exists())
+
+
+def _wait_for_work(root: Path, session: str, signs: tuple[Any, ...], here: _Present,
+                   leave: _Leave, children: list[Any]) -> bool:
+    """Wait, holding no lock, until the session's work differs from ``signs`` (True). False
+    when the worker is to go: its session ended, it is old, another worker took its place, the
+    session's folder is gone, or it cannot tell that the session still runs and nothing came
+    for ``linger_s()``."""
+    began = time.monotonic()
+    while True:
+        _reap(children)
+        if _signs(root, session) != signs:
+            return True
+        if here.lost or leave() or not files.session_dir(root, session).is_dir():
+            return False
+        if not children and not leave.seen and time.monotonic() - began >= linger_s():
+            return False
+        time.sleep(WAIT_LOOK_S)
+
+
+def _renew(root: Path, session: str, here: _Present | None, children: list[Any]) -> None:
+    """An old worker's place is taken by a fresh process. A waiting worker becomes it in place
+    where the system can, keeping its process id, so no ended process is left behind; else a
+    detached one is started."""
+    if here is not None:
+        _reap(children, CHILD_WAIT_S)
+        if os.name != "nt" and not children and "pytest" not in sys.modules:
+            with contextlib.suppress(OSError):
+                for name in ("IASO_WORKER", "IASO_JOB"):
+                    os.environ.pop(name, None)
+                os.execv(sys.executable, background.worker_argv(root, session))
+        here.drop()
+    start_detached(root, session)
 
 
 # ---- running jobs ---------------------------------------------------------------------------
@@ -400,11 +572,19 @@ class _Pass:
                                    "a larger budget",
                             log=json.dumps(new["last"]), by="hook")
 
+    def _wait_more(self) -> None:
+        path = files.failures_path(self.root, self.session)
+        data = files.read_json(path)
+        data = dict(data) if isinstance(data, Mapping) else {"v": 1, "consecutive": 0}
+        files.write_json_atomic(path, {**data, "waits": int(data.get("waits") or 0) + 1})
+
     def _finish(self, job: Job, result: JobResult, *, counted: bool = True) -> None:
         ledger.record(self.root, self.session, job.id)
         jobs.write_result(self.root, self.session, result)
         if counted:             # a job that only waits is neither a failure nor a reset
             self._count(job, result)
+        if result.error and is_infra(f"{result.error.step}: {result.error.message}"):
+            self._wait_more()   # report-1515dad2: the host wait grows with each wait in a row
         self.ran.append(job.id)
 
     def _step_text(self, job: Job) -> str:
@@ -825,50 +1005,108 @@ def run_once(core: Any, session: str, job_id: str | None = None) -> list[str]:
         release(root, session, token)
 
 
-def run_loop(core: Any, session: str) -> None:
+def run_loop(core: Any, session: str, *, stay: bool = False) -> None:
     """Run jobs until none is left (the worker's loop). The lock is let go before the last look
-    at the queue, so a job queued as the worker leaves starts a worker of its own."""
+    at the queue, so a job queued as the worker leaves starts a worker of its own.
+
+    With ``stay`` (the detached worker) it does not go when the queue is empty: it lets the
+    lock go and waits for the session's next work, until the session ends. A session then has
+    one background process, which also does what its hooks leave (``do_asked``), instead of
+    one process for each hook and job, each left behind when it ended with nothing to collect
+    it (report-1619d3a3). Every process this worker started is waited for before it goes."""
     if core is None:
         return None
+    root = Path(core.root)
+    here: _Present | None = None
+    if stay:
+        here = _Present(root, session)
+        if not here.claim():
+            return None         # the session has its waiting worker
+    children: list[Any] = []
+    try:
+        _loop(core, session, here, children)
+    finally:
+        if here is not None:
+            here.drop()     # a hook now starts a new worker: no request waits on the reaping
+        do_asked(root, session, children)   # what a hook asked as this worker was leaving
+        _reap(children, CHILD_WAIT_S)
+    return None
+
+
+def _reopened(core: Any) -> Any:
+    """A fresh core for the work that came after a wait: nothing read before it is kept."""
+    try:
+        from iaso.api import open_core
+
+        return open_core(Path(core.root))
+    except Exception:  # noqa: BLE001 - the one at hand still works
+        return core
+
+
+def _loop(core: Any, session: str, here: _Present | None, children: list[Any]) -> None:
     root = Path(core.root)
     from iaso.understand.summary import AFTER_STOP, after_stop
 
     idle_looks = 0
     leave = _Leave(root, session)
     while True:
+        signs = _signs(root, session)       # before the look: work that comes during it shows
+        do_asked(root, session, children)
         token = acquire(root, session)
+        busy = token is None
+        ran: list[str] = []
         if token is None:
-            return None
-        try:
-            with _beating(root, session, token):
-                try:
-                    # SR-375: what a turn end left for the background, under the lock (done
-                    # outside it, each turn end met no lock and started one more worker);
-                    # looked at on every pass, since a stop that found this worker holding
-                    # the lock started no worker of its own
-                    if not leave():
-                        after_stop(core, session)
-                except Exception:  # noqa: BLE001 - the jobs still run
-                    pass
-                ran = [] if leave() else _Pass(core, session, token).run(None, leave)
-        finally:
-            release(root, session, token)
-            forget = getattr(core, "forget_log", None)
-            # the worker lives long: no pass keeps the log (report-30e224a3)
-            if forget is not None:
-                forget()
+            if here is None:
+                return None
+            # a command runs the session's jobs itself: this worker looks again when it is done
+        else:
+            try:
+                with _beating(root, session, token):
+                    try:
+                        # SR-375: what a turn end left for the background, under the lock (done
+                        # outside it, each turn end met no lock and started one more worker);
+                        # looked at on every pass, since a stop that found this worker holding
+                        # the lock started no worker of its own
+                        if not leave():
+                            after_stop(core, session)
+                    except Exception:  # noqa: BLE001 - the jobs still run
+                        pass
+                    ran = [] if leave() else _Pass(core, session, token).run(None, leave)
+            finally:
+                release(root, session, token)
+                forget = getattr(core, "forget_log", None)
+                # the worker lives long: no pass keeps the log (report-30e224a3)
+                if forget is not None:
+                    forget()
         left = bool(jobs.pending(root, session)
-                    or (files.session_dir(root, session) / AFTER_STOP).exists())
+                    or (files.session_dir(root, session) / AFTER_STOP).exists()
+                    or _asked(root, session))
+        staying = here is not None and not here.lost
         if leave():
             # report-f27227a7: an ended session's worker goes and leaves its queue; an old one
-            # goes too, and a fresh process (the lock is free now) works on what is left
-            if leave.why == "old" and left:
-                start_detached(root, session)
+            # goes too, and a fresh process (the lock is free now) works on what is left, or
+            # waits on for a session known to run
+            if leave.why == "old" and (left or (staying and leave.seen)):
+                _renew(root, session, here, children)
             return None
         if ran:
             idle_looks = 0
-        elif idle_looks >= 3 or not left:
-            return None
-        else:
+        elif here is None:
+            if idle_looks >= 3 or not left:
+                return None
             idle_looks += 1
             time.sleep(0.2)
+        elif not staying:
+            return None         # another worker waits for this session
+        elif busy:
+            time.sleep(WAIT_LOOK_S)
+        elif left and idle_looks < 3:
+            idle_looks += 1
+            time.sleep(0.2)
+        else:
+            if not _wait_for_work(root, session, signs, here, leave, children):
+                if leave.why == "old" and leave.seen and not here.lost:
+                    _renew(root, session, here, children)
+                return None
+            idle_looks = 0
+            core = _reopened(core)
