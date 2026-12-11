@@ -1096,6 +1096,8 @@ def _loop(core: Any, session: str, here: _Present | None, children: list[Any]) -
             time.sleep(0.2)
         else:
             if not _wait_for_work(root, session, signs, here, leave, children):
-                return None
+                # the lock is free here: a job queued as the quiet spell ended still runs
+                if leave() or not jobs.pending(root, session):
+                    return None
             idle_looks = 0
             core = _reopened(core)
