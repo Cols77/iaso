@@ -1,0 +1,266 @@
+"""SR-259: the early conflict's question is iaso's own (``iaso conflict ask``), passed to the
+question tool word for word; the owner's pick is bound to that question by its key, never read
+from the agent's words, and an agent's own pick of a side is refused."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from awareness.gitrepo import requirement
+from awareness.test_claim_check import (
+    OURS,
+    THEIRS,
+    _decisions,
+    _lanes,
+    _start_turn,
+    _turn,
+    early_asks,
+)
+from iaso import cli
+from iaso.api import open_core
+
+pytestmark = pytest.mark.sr("SR-259")
+
+
+@pytest.fixture
+def raised(tmp_path: Path, hook_input: Any, monkeypatch: pytest.MonkeyPatch
+           ) -> tuple[Path, Path, Any]:
+    """feat-y edits SR-005, which feat-x claims at another version: the decision is raised."""
+    monkeypatch.setenv("IASO_SESSION_ID", "s1")
+    other, mine = _lanes(tmp_path)
+    _start_turn(mine)
+    requirement(mine, "SR-005", "relay checks", OURS, feature="FEAT-002")
+    _turn(mine, hook_input)
+    [dec] = _decisions(mine)
+    return other, mine, dec
+
+
+def _run(root: Path, *args: str) -> tuple[int, str, str]:
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = cli.main([*args, "--root", str(root)])
+    return code, out.getvalue(), err.getvalue()
+
+
+def _asked(root: Path) -> dict[str, Any]:
+    code, out, err = _run(root, "conflict", "ask", "SR-005")
+    assert code == 0, err
+    return json.loads(out)
+
+
+def _owner_picks(root: Path, question: dict[str, Any], label: str) -> str:
+    """The owner picks ``label``, through the real question-answer hook."""
+    from iaso.hosts.claude_code import question_answer
+
+    asked = {"questions": [question]}
+    payload = {"session_id": "s1", "cwd": str(root), "hook_event_name": "PostToolUse",
+               "tool_name": "AskUserQuestion", "tool_input": asked,
+               "tool_response": {**asked, "answers": {question["question"]: label}}}
+    out = io.StringIO()
+    question_answer.main(stdin=io.StringIO(json.dumps(payload)), stdout=out, root=root)
+    return out.getvalue()
+
+
+def _state(root: Path, dec: str) -> tuple[str, str]:
+    core = open_core(root)
+    return core.index()[dec].fields["chosen"], core.status([dec])[dec].confirmation
+
+
+def test_the_question_offers_both_versions_by_branch(raised: tuple[Path, Path, Any]) -> None:
+    _other, mine, dec = raised
+    [q] = _asked(mine)["questions"]
+    assert q["question"] == dec.fields["question"]
+    assert [o["label"] for o in q["options"]] == [
+        "feat-x's version", "feat-y's version", "both, combined"]
+    assert THEIRS[:30] in q["options"][0]["description"]
+
+
+def test_the_owners_pick_is_bound_to_iasos_question(raised: tuple[Path, Path, Any]) -> None:
+    other, mine, dec = raised
+    [q] = _asked(mine)["questions"]
+    said = _owner_picks(mine, q, "feat-x's version")
+    assert "your answer is recorded" in said, said
+    assert _state(mine, dec.id) == ("feat-x's version", "confirmed")
+    assert _run(mine, "conflict", "ask", "SR-005")[0] == 1     # answered: nothing to ask
+
+
+def test_a_reworded_question_settles_nothing(raised: tuple[Path, Path, Any]) -> None:
+    _other, mine, dec = raised
+    [q] = _asked(mine)["questions"]
+    _owner_picks(mine, {**q, "question": "Which relay rule should hold, feat-x's or ours?"},
+                 "feat-x's version")
+    assert _state(mine, dec.id) == (dec.fields["chosen"], "proposed")
+
+
+def test_a_typed_answer_records_nothing_and_says_so(raised: tuple[Path, Path, Any]) -> None:
+    _other, mine, dec = raised
+    [q] = _asked(mine)["questions"]
+    from iaso.awareness.answer import apply_asked
+
+    said = _owner_picks(mine, q, "keep feat-x's")      # typed, not one of the options
+    assert "nothing was recorded" in said or "question stays open" in said, said
+    assert _state(mine, dec.id) == (dec.fields["chosen"], "proposed")
+    # read as an answer, typed words still name no option: nothing recorded, it stays open
+    filed = mine / ".iaso" / "session" / "s1" / "early_questions.json"
+    lines = apply_asked(open_core(mine), [(mine, filed)], [
+        {"question": q["question"], "answer": "keep feat-x's", "options": q["options"]}])
+    assert lines and "nothing was recorded" in lines[0], lines
+    assert json.loads(filed.read_text("utf-8")), "the question stays open"
+
+
+def test_swapped_descriptions_settle_nothing(raised: tuple[Path, Path, Any]) -> None:
+    """What the owner read is what iaso filed: options shown otherwise record nothing."""
+    _other, mine, dec = raised
+    [q] = _asked(mine)["questions"]
+    a, b, both = q["options"]
+    shown = [{**a, "description": b["description"]}, {**b, "description": a["description"]},
+             both]
+    assert "nothing was recorded" in _owner_picks(mine, {**q, "options": shown},
+                                                  "feat-x's version")
+    assert _state(mine, dec.id) == (dec.fields["chosen"], "proposed")
+
+
+def test_asked_in_another_session_is_still_bound(raised: tuple[Path, Path, Any],
+                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    """The question filed under another session id (the CLI's guess) still binds."""
+    _other, mine, dec = raised
+    monkeypatch.setenv("IASO_SESSION_ID", "cli-guess")
+    [q] = _asked(mine)["questions"]
+    assert "your answer is recorded" in _owner_picks(mine, q, "feat-y's version")
+    assert _state(mine, dec.id) == ("feat-y's version", "confirmed")
+
+
+def test_the_agent_cannot_pick_a_side(raised: tuple[Path, Path, Any],
+                                      tmp_path: Path) -> None:
+    _other, mine, dec = raised
+    assert _run(mine, "decide", "--supersede", dec.id, "--chosen", "feat-x's version")[0] == 3
+    # superseding it with the preset side is a pick too
+    assert _run(mine, "decide", "--supersede", dec.id, "--chosen", dec.fields["chosen"],
+                "--question", "which relay")[0] == 3
+    assert _run(mine, "decide", "--question", "which relay", "--chosen", "keep theirs",
+                "--decides", "SR-005")[0] == 3
+    doc = tmp_path / "doc.json"
+    doc.write_text(json.dumps({"updates": [{"id": dec.id, "chosen": "both, combined"}]}),
+                   encoding="utf-8")
+    code, _out, err = _run(mine, "capture", "--file", str(doc))
+    assert code == 3 and "iaso conflict ask" in err, err
+    # another question about the record names no side
+    for chosen in ("by a regular expression", "both the name and the id"):
+        assert _run(mine, "decide", "--question", "how are names checked", "--chosen",
+                    chosen, "--decides", "SR-005")[0] == 0
+    [q] = _asked(mine)["questions"]
+    _owner_picks(mine, q, "both, combined")
+    assert _run(mine, "decide", "--question", "how are both combined", "--chosen",
+                "both, combined", "--decides", "SR-005")[0] == 0    # settled: refuses nothing
+
+
+def test_the_stop_line_names_the_command(tmp_path: Path, hook_input: Any) -> None:
+    _other, mine = _lanes(tmp_path)
+    _start_turn(mine)
+    requirement(mine, "SR-005", "relay checks", OURS, feature="FEAT-002")
+    _lines, cards = _turn(mine, hook_input)
+    assert early_asks(cards, THEIRS), cards
+    assert "`iaso conflict ask SR-005`" in cards, cards
+
+
+def _edit_check(root: Path, hook_input: Any, rel: str) -> str:
+    from iaso import stale
+    from iaso.hosts.claude_code import edit_check
+
+    stale.ensure_linkmap(open_core(root))
+    out = io.StringIO()
+    payload = hook_input("PostToolUse", tool_name="Edit", session_id="s1",
+                         tool_input={"file_path": str(root / rel)})
+    assert edit_check.main(stdin=io.StringIO(payload), stdout=out, root=root) == 0
+    text = out.getvalue()
+    return json.loads(text)["hookSpecificOutput"]["additionalContext"] if text.strip() else ""
+
+
+def test_the_write_itself_hands_the_ask_on_in_the_same_turn(
+        tmp_path: Path, hook_input: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """DEC-742: right after the direct edit, not at the stop and not at the next prompt: the
+    agent is told to ask with iaso's question; once it has, the stop queues nothing more and
+    blocks nothing."""
+    monkeypatch.setenv("IASO_SESSION_ID", "s1")
+    _other, mine = _lanes(tmp_path)
+    _start_turn(mine)
+    requirement(mine, "SR-005", "relay checks", OURS, feature="FEAT-002")
+    said = _edit_check(mine, hook_input, ".iaso/requirements/SR-005.md")
+    assert "`iaso conflict ask SR-005`" in said and THEIRS[:30] in said, said
+    [q] = _asked(mine)["questions"]                  # raised and asked in the same turn
+    assert [o["label"] for o in q["options"]][0] == "feat-x's version"
+    [dec] = _decisions(mine)
+    assert "your answer is recorded" in _owner_picks(mine, q, "feat-x's version")
+    assert _state(mine, dec.id) == ("feat-x's version", "confirmed")
+    lines, cards = _turn(mine, hook_input)
+    assert lines == [] and not early_asks(cards), (lines, cards)   # no hold, no second ask
+    assert _decisions(mine) == [open_core(mine).index()[dec.id]]  # raised once
+    # the same edit again tells nothing twice
+    assert "iaso conflict ask" not in _edit_check(mine, hook_input, ".iaso/requirements/SR-005.md")
+
+
+def test_filed_but_never_answered_still_gets_the_fallback(
+        tmp_path: Path, hook_input: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("IASO_SESSION_ID", "s1")
+    _other, mine = _lanes(tmp_path)
+    _start_turn(mine)
+    requirement(mine, "SR-005", "relay checks", OURS, feature="FEAT-002")
+    _edit_check(mine, hook_input, ".iaso/requirements/SR-005.md")
+    _asked(mine)                                     # filed, never put to the owner
+    _lines, cards = _turn(mine, hook_input)
+    assert early_asks(cards, THEIRS), cards
+
+
+def test_no_ask_during_a_merge(tmp_path: Path, hook_input: Any,
+                               monkeypatch: pytest.MonkeyPatch) -> None:
+    """report-fefe57f4: a merge's records are the merge's to settle."""
+    from iaso.mergedriver import driver
+
+    _other, mine = _lanes(tmp_path)
+    _start_turn(mine)
+    requirement(mine, "SR-005", "relay checks", OURS, feature="FEAT-002")
+    monkeypatch.setattr(driver, "git_operation", lambda root: "merge")
+    assert "iaso conflict ask" not in _edit_check(mine, hook_input, ".iaso/requirements/SR-005.md")
+
+
+def test_an_edit_with_no_other_version_asks_nothing(tmp_path: Path, hook_input: Any) -> None:
+    _other, mine = _lanes(tmp_path)
+    _start_turn(mine)
+    requirement(mine, "SR-007", "pin names", "Names are pinned.", feature="FEAT-002")
+    assert "iaso conflict ask" not in _edit_check(mine, hook_input, ".iaso/requirements/SR-007.md")
+
+
+@pytest.mark.sr("SR-236")
+def test_a_plain_decision_with_alternatives_is_written(tmp_path: Path) -> None:
+    """SR-236 EX-1: no early conflict decision on the record, so nothing is refused."""
+    _other, mine = _lanes(tmp_path)
+    code, _out, err = _run(mine, "decide", "--question", "which relay", "--chosen", "A",
+                           "--alt", "B", "--matters", "--decides", "SR-005")
+    assert code == 0, err
+    [dec] = _decisions(mine)
+    assert (dec.fields["chosen"], dec.fields["alternatives"], dec.fields["matters"]) == (
+        "A", ["B"], True)
+
+
+@pytest.mark.sr("SR-236")
+def test_a_decision_supersedes_an_ordinary_one_and_leaves_it_unchanged(tmp_path: Path) -> None:
+    """SR-236 EX-2: an ordinary (not early) decision is replaced by a new one, never edited."""
+    _other, mine = _lanes(tmp_path)
+    assert _run(mine, "decide", "--question", "which relay", "--chosen", "A",
+                "--alt", "B")[0] == 0
+    [old] = _decisions(mine)
+    before = open_core(mine).index()[old.id].fields
+    code, _out, err = _run(mine, "decide", "--supersede", old.id, "--question", "which relay",
+                           "--chosen", "B")
+    assert code == 0, err
+    core = open_core(mine)
+    [new] = [d for d in _decisions(mine) if d.id != old.id]
+    assert new.fields["chosen"] == "B"
+    assert ("supersedes", old.id) in [(k.kind, k.target.record) for k in core.index()[new.id].links]
+    assert core.index()[old.id].fields == before

@@ -1,0 +1,31 @@
+{
+  "question": "When does a proposed design become a study the owner can read?",
+  "goals": [
+    "Recognize that an unresolved review keeps the plan in design",
+    "See when the preview opens relative to video rendering"
+  ],
+  "context": "The plan review described by SR-491 publishes a preview, SR-492 opens its page, and SR-493 explains changes with diagrams and video.",
+  "beats": [
+    {
+      "shows": "An outlined plan card and an amber revision arrow returning toward the plan",
+      "subtitle": "Open findings send the plan back for revision.",
+      "seconds": 4
+    },
+    {
+      "shows": "The revision arrow clears and the approved plan points to a written preview",
+      "subtitle": "When review passes, IASO publishes the written preview.",
+      "seconds": 4
+    },
+    {
+      "shows": "A browser panel opens above a separate video rendering label",
+      "subtitle": "The browser opens as soon as the study can be read.",
+      "seconds": 5
+    },
+    {
+      "shows": "The diagram stays visible in the browser while a rendering indicator advances below it",
+      "subtitle": "You can read the diagram while Manim renders the clip.",
+      "seconds": 5,
+      "recap": true
+    }
+  ]
+}

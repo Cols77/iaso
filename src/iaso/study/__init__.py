@@ -23,6 +23,7 @@ chooses nothing (DEC-154).
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import os
 import re
@@ -53,15 +54,21 @@ def picture_path(root: Path) -> Path:
     return state_dir(Path(root)) / "understanding.md"
 
 
-def _write(path: Path, text: str) -> None:
+def _write(path: Path, text: str, *, new: bool = False) -> None:
     from iaso import log
 
     # the checkout: a study sits two folders below it, the picture one
     log.note_write(path.parents[2 if path.parent.name == "studies" else 1], path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(text, encoding="utf-8", newline="\n")
-    os.replace(tmp, path)
+    try:
+        tmp.write_text(text, encoding="utf-8", newline="\n")
+        if new:
+            os.link(tmp, path)
+        else:
+            os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _marks_path(root: Path) -> Path:
@@ -434,6 +441,32 @@ def add(root: Path, slug: str, body: str, records: list[dict[str, str]] | None =
     if found["status"] not in ("accepted", "new") and found.get("refresh") != "asked":
         raise ValueError(f"the study {found['title']} is not accepted by the owner"
                          + (" yet: propose it and wait" if found["status"] == "idea" else ""))
+    _publish(root, found, body, records)
+    return slug
+
+
+def publish_preview(root: Path, *, loop: str, title: str, body: str,
+                    records: list[dict[str, str]]) -> str:
+    """Publish the reviewed design directly. The same content in the same loop is one study."""
+    from iaso.study import video
+
+    revision = hashlib.sha256(body.strip().encode("utf-8")).hexdigest()[:16]
+    slug = f"design-preview-{loop}-{revision}"
+    path = folder(root) / f"{slug}.md"
+    if not path.exists():
+        depth = "video" if video.clips_in(body) else "diagrams"
+        fields = {"slug": slug, "title": title, "topic": title, "loop": loop,
+                  "step": "plan", "depth": depth, "design_preview": "yes"}
+        try:
+            _publish(root, fields, body, records, new=True)
+        except FileExistsError:
+            pass
+    return slug
+
+
+def _publish(root: Path, found: dict[str, Any], body: str,
+             records: list[dict[str, str]] | None, *, new: bool = False) -> None:
+    slug = found["slug"]
     if not body.strip():
         raise ValueError("a study needs a body")
     from iaso.study import video
@@ -455,12 +488,13 @@ def add(root: Path, slug: str, body: str, records: list[dict[str, str]] | None =
     tail = ("\n\nWritten from: " + ", ".join(f"{r['id']} {r['title']}" for r in records)
             if records else "")
     fields = {**_fields(found), "records": records}
-    _set_mark(root, slug, "", "")
+    if not new:
+        _set_mark(root, slug, "", "")
     if not clips:      # with clips the bar goes when the last passes its check (video.check)
         fields.pop("progress", None)
     _write(folder(root) / f"{slug}.md",
-           _front({**fields, "status": "new"}) + "\n" + head + body.strip() + tail + "\n")
-    return slug
+           _front({**fields, "status": "new"}) + "\n" + head + body.strip() + tail + "\n",
+           new=new)
 
 
 def out_of_date(root: Path, index: Any) -> list[str]:
