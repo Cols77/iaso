@@ -42,8 +42,11 @@ the skills its agent follows) and set it up in the case. A case that never reach
 shows nothing either way: that is "could not check", never "not verified".
 
 Your shell runs only plain commands that start with python, python3, iaso, git, pytest, ls, \
-cat or echo: no cd, no &&, no pipes, no variables in front. Name folders by absolute path and \
-with each tool's own option (git -C, iaso's --root, a path given to pytest).
+cat, echo, make, cc, gcc, g++, cmake, cargo, go, node or npm (sh -c and bash -c too): these \
+build and test a project that is not Python, and they run only on your copy of the tree in \
+your workspace, never on the built tree. No cd, no &&, no pipes, no variables in front. \
+Name folders by absolute path and with each tool's own option (git -C, iaso's --root, a path \
+given to pytest).
 
 Be strict: verified only when you saw what the proof states. End by writing verdict.json in \
 your working folder: {"verdict": "verified" | "not verified" | "could not check", \
