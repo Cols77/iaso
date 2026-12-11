@@ -1144,7 +1144,8 @@ def test_the_generated_plugin_imports_and_registers_without_iaso_importable(
                           cwd=tmp_path, env={"PATH": os.environ.get("PATH", "")})
     assert done.returncode == 0, done.stderr[-800:]
     registered = done.stdout.split()
-    assert {"pre_tool_call", "post_tool_call", "subagent_stop", "on_session_finalize"} <= set(registered)
+    assert {"pre_tool_call", "post_tool_call", "subagent_stop",
+            "on_session_finalize"} <= set(registered)
     for name in registered:          # the manifest names every hook the plugin registers
         assert f"  - {name}\n" in manifest, name
 
