@@ -136,6 +136,7 @@ def agent_turn(box: Box, prompt: str, session: str | None, seconds: float, model
     (folder / f"call-{n:02d}.stderr.log").write_text(err or "")
     said = SESSION_LINE.findall(err or "")
     sid = said[-1] if said else session
+    recovered_sid = False
     if timed and not sid:
         # The quiet CLI normally prints its ID at exit, after a timeout can kill it.
         # Match only the new session with this turn's opening request, excluding helpers.
@@ -145,11 +146,13 @@ def agent_turn(box: Box, prompt: str, session: str | None, seconds: float, model
             if recovered.returncode == 0:
                 candidate = json.loads(recovered.stdout)
                 if isinstance(candidate, str) and candidate:
-                    sid = candidate
+                    sid, recovered_sid = candidate, True
         except (ValueError, OSError, subprocess.TimeoutExpired):
             pass
     after = _session_row(box, python, hermes_db, sid)
     info: dict[str, Any] = {"session_id": sid, "model": after.get("model")}
+    if recovered_sid:   # Hermes never printed it: read from its session store, and said so
+        info["session_recovered"] = True
     resumed = bool(session) and sid == session
     if sid and (after.get("error") or not after.get("model")):
         # the model is how a paid fallback is caught: unreadable, the turn is not trusted
@@ -198,6 +201,9 @@ def run_round(box: Box, *, prompt_text: str, policy: P.Policy, folder: Path, att
                               usage_dir, hermes, python, hermes_db)
             att.calls.append({k: call[k] for k in ("n", "timed_out", "exit", "seconds")}
                              | {"usage": call["usage"]})
+            if call["usage"].get("session_recovered") and \
+                    "session recovered from Hermes's session store" not in att.flags:
+                att.flags.append("session recovered from Hermes's session store")
             if call["usage"].get("store_error") and not call["timed_out"]:
                 att.end(A.INFRA, f"Hermes's session store: {call['usage']['store_error']}")
                 break

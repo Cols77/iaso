@@ -90,6 +90,10 @@ def test_timeout_retains_the_unique_session_without_counting_a_delivery(
     assert not attempt.delivered and not attempt.intent_ids
     assert attempt.session_id == session
     assert json.loads((rig.out / "attempt-01/thread.json").read_text()) == {"id": session}
+    # a recovered id is never passed off as one Hermes printed
+    recovered = "session recovered from Hermes's session store" in attempt.flags
+    assert recovered == (matches == 1)
+    assert attempt.calls[0]["usage"].get("session_recovered", False) == (matches == 1)
 
 
 def test_control_unanswered_owner_decision_stops_within_its_budget(rig) -> None:
