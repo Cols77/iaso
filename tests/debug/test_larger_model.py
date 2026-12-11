@@ -59,13 +59,16 @@ def test_ex2_the_owners_pick_runs_the_next_round(
     assert fixer.models == ["gpt-6.2-astra"]
 
 
-def test_ex3_no_larger_model_reachable_ends_as_a_defect_report(
+def test_ex3_no_larger_model_reachable_says_so_and_stops_with_no_defect_report(
         iaso_repo: Path, claude_only) -> None:  # noqa: F811
     config(iaso_repo, "understand:\n  repin_model: fable\n")
     fixer = Fixer(fixes_nothing, fixes_add)
     out, _, _ = _fix(iaso_repo, fixer, SAME)
-    assert out.state == "reported" and "no larger model is reachable" in out.detail
-    assert fixer.models == ["fable"]
+    assert out.state == "owner" and "no larger model is reachable" in out.detail
+    assert fixer.models == ["fable"] and out.question is None
+    saved = row(iaso_repo)
+    assert not saved.get("report") and saved["stage"] == "owner"     # no defect report
+    assert "no larger model is reachable" in saved["waiting"]
 
 
 def test_ex4_a_benchmark_run_waits_for_the_pick_and_the_wait_is_in_the_case_file(
@@ -136,7 +139,7 @@ def test_ex8_a_free_only_pre_pick_moves_to_the_next_free_model_and_never_a_paid_
     fixer = Fixer(fixes_nothing)
     out, _, _ = _fix(iaso_repo, fixer, SAME, benchmark=bench)
     assert fixer.models == ["a:free", "b:free"]             # never paid-c
-    assert out.state == "reported" and "no larger model is reachable" in out.detail
+    assert out.state == "owner" and "no larger model is reachable" in out.detail
 
 
 def test_ex9_a_pre_pick_to_stay_runs_the_same_model_and_says_it_stayed(

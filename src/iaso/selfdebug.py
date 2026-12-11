@@ -750,9 +750,14 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                         # SR-514: with no pre-pick, every run, benchmark or not, waits for the pick
                         last = level == LEVELS[-1]
                         nxt = None if last else LEVELS[LEVELS.index(level) + 1]
-                        if not up:
-                            state, why = "fail", "no larger model is reachable"
-                            break
+                        if not up:      # SR-514 EX-3: say so and stop; no defect report
+                            end, why = "owner", (f"the round on {model} failed and no larger "
+                                                 "model is reachable here; the case stops, "
+                                                 f"nothing was committed (branch {branch})")
+                            debug._update(root, [case["id"]], waiting=why, question=None,
+                                          tried=[], next_round=0, resume_pick="",
+                                          benchmark=None)
+                            return Outcome("owner", branch, why, rounds=tried)
                         word = (f"no larger model is set: the {nxt} size names {model} too"
                                 if nxt and model_of(cfg, nxt) == model else
                                 f"the round on {model} failed")
