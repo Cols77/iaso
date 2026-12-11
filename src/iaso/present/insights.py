@@ -266,8 +266,14 @@ def merge(core: Any, ctx: Mapping[str, Any]) -> list[Line]:
     from iaso.merge import failing_line
 
     out: list[str] = []
-    if report.integrity:
-        out += ["log integrity: FAILED", *(f"  {p}" for p in report.integrity)]
+    from iaso.boundary.report import UNTRACED_HOLD
+
+    held = [p for p in report.integrity if p.startswith(UNTRACED_HOLD)]
+    rest = [p for p in report.integrity if not p.startswith(UNTRACED_HOLD)]
+    if held:
+        out += ["untraced source holds the merge:", *(f"  {p}" for p in held)]
+    if rest:
+        out += ["log integrity: FAILED", *(f"  {p}" for p in rest)]
     if report.links:
         from iaso.boundary.gates import link_line
 

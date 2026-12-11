@@ -11,7 +11,8 @@ files) before 5 (verification, and for work landing on the default branch a new 
 requirement whose proof is not shown working or not confirmed by the owner) before 4 (an open
 intent conflict, a sure contradiction, a question waiting for the owner on a required record);
 0 is green. Records waiting on a judge, extensions, exemptions added in the range and
-undeclared or untraced paths are listed and never hold (SR-260, DEC-252, DEC-255 to DEC-257).
+undeclared paths are listed and never hold (SR-260, DEC-252, DEC-255 to DEC-257); untraced
+source holds a merge into the default branch from a branch no loop closed (SR-200, DEC-756).
 """
 
 from __future__ import annotations
@@ -338,6 +339,10 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     problems, base_digests = log_integrity(
         core, base, only=None if coverage is None else set(paths))
     integrity = list(problems) + _validation_errors(core)
+    if _untraced_holds(core, base, untraced):
+        integrity += [f"{UNTRACED_HOLD}{p}: no requirement owns it and no intent loop closed "
+                      "this branch; record a requirement linked implemented_by it, or list "
+                      "it under trace.exempt in .iaso/config.yaml" for p in untraced]
     id_collisions = _id_collisions(core, fork)
     glance = glance_rows(core, base_digests.get("events", set()))
     claims = claims_gate(core, fork)
@@ -434,6 +439,41 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     return _replace(report, evidence=evidence, exit=code)
 
 
+UNTRACED_HOLD = "untraced source "
+
+
+def _untraced_holds(core: Any, base: str, untraced: Sequence[str],
+                    tips: Sequence[str] = ("HEAD",), into_default: bool | None = None) -> bool:
+    """SR-200 EX-13 to EX-15, DEC-756: a merge into the default branch holds on untraced
+    source unless a loop closed the branch (an ``intent-closed`` event whose head is in the
+    range). shortcut: commits after the recorded head are not re-checked; upgrade if they escape."""
+    from iaso.boundary.premerge import default_branch_of
+    from iaso.merge import GitError, _git
+
+    def ancestor(a: str, b: str) -> bool:
+        try:
+            _git(core, "merge-base", "--is-ancestor", a, b)
+            return True
+        except (GitError, OSError):
+            return False
+
+    if not untraced:
+        return False
+    if into_default is None:   # the git hook says it; a run by hand reads the checkout
+        try:
+            here = _git(core, "symbolic-ref", "--short", "-q", "HEAD").strip()
+        except (GitError, OSError):
+            return False
+        into_default = here == default_branch_of(core.root)
+    if not into_default:
+        return False
+    for event in core.events_of(["intent-closed"]):
+        head = str(event.payload.get("head") or "")
+        if head and any(ancestor(head, t) for t in tips) and not ancestor(head, base):
+            return False
+    return True
+
+
 def _replace(report: MergeReport, **changes: Any) -> MergeReport:
     from dataclasses import replace
 
@@ -507,21 +547,23 @@ def _render(report: MergeReport) -> list[str]:
     from iaso.boundary.premerge import hold_lines
 
     out.extend(hold_lines(report, "the default branch"))
-    if report.awaiting or report.untraced:
+    held = [p for p in report.integrity if p.startswith(UNTRACED_HOLD)]
+    listed = () if held else report.untraced   # SR-200 EX-13: held ones are not "listed"
+    if report.awaiting or listed:
         out.append("listed for you (none of this holds the merge):")
         out.extend(_awaiting_lines(report))
         out.extend(_capped([f"  untraced {p}: no read-back or example covers this change"
-                            for p in report.untraced]))
+                            for p in listed]))
         if report.awaiting:     # counted, no id and no command (SR-260 EX-8, EX-31, SR-267)
             n = len(report.awaiting)
             out.append(f"iaso: waiting on a judge: {n} record{'s' if n > 1 else ''}; the "
                        "judge approves them on your behalf or asks you a question with the "
                        "question tool")
-        if report.untraced:
+        if listed:
             out.append("iaso: for the untraced changes, ask the agent to read them back and "
                        "record a requirement linked implemented_by them; or, if they need no "
                        "requirement, list them under trace.exempt in .iaso/config.yaml")
-    else:
+    elif not held:
         out.append("confirmation: every touched requirement is confirmed")
     out.extend(_capped([f"trace.exempt {g}: added in this range; it exempts paths from any "
                         "requirement and the judge accepts it unless it contradicts you"
@@ -562,9 +604,13 @@ def _render(report: MergeReport) -> list[str]:
         out.append(CONFLICTS_HEADER)
         for conflict in report.intent_conflicts:
             out.extend(str(line) for line in conflict.get("card") or [])
-    if report.integrity:
+    if held:
+        out.append("untraced source holds the merge:")
+        out.extend(_capped([f"  {problem}" for problem in held]))
+    rest = [p for p in report.integrity if not p.startswith(UNTRACED_HOLD)]
+    if rest:
         out.append("log integrity: FAILED")
-        out.extend(_capped([f"  {problem}" for problem in report.integrity]))
+        out.extend(_capped([f"  {problem}" for problem in rest]))
     else:
         out.append("log integrity: ok")
     if report.legacy_log_lines:

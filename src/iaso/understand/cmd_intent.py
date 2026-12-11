@@ -426,6 +426,32 @@ def _owed(core: Any, required: Sequence[str]) -> list[dict[str, Any]]:
             if not proof.post_merge(index[row["id"]])]
 
 
+def _untraced_source(core: Any, root: Path) -> list[str]:
+    """Source paths the loop's branch changed (from the merge-base with the default branch)
+    that no requirement owns (SR-506); empty when git cannot say."""
+    from iaso.boundary.premerge import default_branch_of
+    from iaso.merge import GitError, changed_paths
+    from iaso.trace import untraced_paths
+
+    try:
+        paths, _ = changed_paths(core, default_branch_of(root))
+    except (GitError, OSError):
+        return []
+    return untraced_paths(core, paths)
+
+
+def _record_closed(core: Any, root: Path, intent: str) -> None:
+    """Log the branch this loop closed, for the merge check to read (SR-506)."""
+    from iaso.merge import GitError, _git
+
+    try:
+        branch = _git(core, "rev-parse", "--abbrev-ref", "HEAD").strip()
+        head = _git(core, "rev-parse", "HEAD").strip()
+    except (GitError, OSError):
+        return
+    core.log_append("events", "intent-closed", {"intent": intent, "branch": branch, "head": head})
+
+
 def cmd_done(core: Any, args: argparse.Namespace) -> int:
     from iaso.capture import proof
 
@@ -436,6 +462,9 @@ def cmd_done(core: Any, args: argparse.Namespace) -> int:
     required = requirements_of(core, args.intent)
     if not required:     # SR-197 EX-2: nothing captured is no proof shown
         missing.append(f"no requirement derives from {args.intent}: no proof to show")
+    untraced = _untraced_source(core, root)
+    missing += [f"{rel}: untraced source, no requirement owns it (link a requirement or "
+                f"add it to trace.exempt)" for rel in untraced]
     missing += [f"{row['id']} ({row['title']}): proof {row['why']}"
                 for row in _owed(core, required)]
     missing += [f"{row['id']} ({row['title']}): proof {row['why']} "
@@ -453,6 +482,7 @@ def cmd_done(core: Any, args: argparse.Namespace) -> int:
     save(path, data)
     reset_head(root, path.parent.parent.name)
     core.log_append("events", "intent-done", {"intent": args.intent, "digest": data["digest"]})
+    _record_closed(core, root, args.intent)
     _clean_up(root, path, data)
     print(f"iaso: {args.intent} done: every proof shown (the records stay as they are)")
     return 0
