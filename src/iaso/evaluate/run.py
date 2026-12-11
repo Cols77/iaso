@@ -25,9 +25,13 @@ from iaso.paths import state_dir
 
 # DEC-308: the owner chose no limits by default; each limit is set only when named (None: none)
 NO_LIMITS = {"exchanges": None, "turns": None, "minutes": None}
+BUILD_TOOLS = ("make", "cc", "gcc", "g++", "cmake", "cargo", "go", "node", "npm")
 # what the agent may run unasked in the scratch repository (headless: nobody answers a prompt)
 ALLOWED_TOOLS = ("Bash(python:*)", "Bash(python3:*)", "Bash(iaso:*)", "Bash(git:*)",
-                 "Bash(pytest:*)", "Bash(ls:*)", "Bash(cat:*)", "Bash(echo:*)")
+                 "Bash(pytest:*)", "Bash(ls:*)", "Bash(cat:*)", "Bash(echo:*)",
+                 # report-52789cd0: a non-Python project is built and tested with its own tools;
+                 # they run in the evaluator's copy, never in the built tree
+                 *(f"Bash({t}:*)" for t in BUILD_TOOLS), "Bash(sh -c:*)", "Bash(bash -c:*)")
 
 
 @dataclass

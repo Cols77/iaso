@@ -827,3 +827,21 @@ def test_3f272f4d_review_seeding_skips_links_and_nested_agent_files_and_a_non_re
     folder = _case_folder(tmp_path / "c")
     assert cli.main(["evaluate", "case", str(folder), "--built-tree", "--root",
                      str(tmp_path / "plain"), "--runs-dir", str(tmp_path / "r")]) in (1, 2)
+
+
+@pytest.mark.sr("SR-397")
+def test_52789cd0_the_evaluator_may_build_and_test_a_non_python_project(tmp_path) -> None:
+    """report-52789cd0: make, gcc and sh were refused, so a C project was always "could not
+    check". The allowlist and the brief name the build tools, and the brief keeps them to the copy
+    and the built tree read-only."""
+    from iaso.evaluate import run as runmod
+
+    for tool in ("make", "gcc", "cmake", "cargo", "npm", "sh -c", "bash -c"):
+        assert f"Bash({tool}:*)" in runmod.ALLOWED_TOOLS
+    assert not {"Bash(sh:*)", "Bash(bash:*)", "Bash(curl:*)"} & set(runmod.ALLOWED_TOOLS)
+    for host in ("hermes", "claude-code"):
+        brief = proofcheck.hermes_brief(tmp_path / "ws", tmp_path / "app", "m", host)
+        text = " ".join(brief.split())
+        assert "make, cc, gcc" in text
+        assert "run only on your copy of the tree in your workspace" in text
+        assert "is read-only to you" in text

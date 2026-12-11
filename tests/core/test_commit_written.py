@@ -367,3 +367,34 @@ def test_a_command_git_runs_never_commits(monkeypatch, argv):
     monkeypatch.setattr("iaso.cli.commit_records", lambda *_: ran.append(1))
     main(argv)   # refused for its arguments or not: nothing is committed either way
     assert ran == []
+
+
+def test_a_commit_another_git_keeps_from_the_index_is_asked_again(repo):
+    """The worker's commit met another git's index.lock (a `git status` refreshing the index):
+    it was logged and dropped, and with no later hook the records stayed uncommitted."""
+    from iaso import background
+    from iaso.understand import worker
+
+    log.append(IasoPaths(repo), "events", "approval", {"by": "judge"})
+    key = str(repo.resolve())
+    assert background.ask(repo, "s", "commit", key=key, records={},
+                          written=log._WRITTEN.pop(key))   # the hook ends
+    (repo / ".git" / "index.lock").write_text("")
+    worker.do_asked(repo, "s", [])
+    assert worker._asked(repo, "s")     # kept for the next look, not dropped
+    (repo / ".git" / "index.lock").unlink()
+    worker.do_asked(repo, "s", [])
+    assert dirty(repo) == [] and not worker._asked(repo, "s")
+
+
+def test_a_waiting_worker_sees_a_request_its_folder_time_missed(repo, monkeypatch):
+    """A request written in the same clock tick as the look before it leaves the folder's time
+    unchanged: the waiting worker looks at the request files themselves."""
+    from iaso import background
+    from iaso.understand import worker
+
+    monkeypatch.setenv("IASO_WORKER_LINGER_S", "0")
+    background.ask(repo, "s", "commit", key=str(repo), records={}, written=[])
+    signs = worker._signs(repo, "s")    # taken after the write, as when the tick hid it
+    here, leave = worker._Present(repo, "s"), worker._Leave(repo, "s")
+    assert worker._wait_for_work(repo, "s", signs, here, leave, []) is True
