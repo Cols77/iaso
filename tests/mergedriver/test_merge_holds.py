@@ -461,3 +461,29 @@ def test_an_answer_that_confirms_nothing_keeps_the_question_and_says_why(
     assert len(proof.pending(root, "test-session")) == 1
     said = out.getvalue()
     assert "confirmed nothing" in said and "SR-001" in said and "still pending" in said
+
+
+SET = ("---\nid: INT-002\ntitle: Escalated spec\nquote: q\nreadback: {r}\nmode: escalated\n"
+       "members: [SR-001]\n---\n")
+
+
+@pytest.mark.sr("SR-516")
+def test_the_quick_check_holds_a_landing_on_an_unapproved_escalated_set(
+        tmp_path: Path) -> None:
+    """SR-516 EX-1 at git's merge step: the branch changes the set's own intent while SR-001,
+    its member, waits for the judge: exit 4, the set named by title with its waiting member."""
+    root = make_repo(tmp_path / "main")
+    _sr001(root)
+    (root / ".iaso" / "intents").mkdir(parents=True, exist_ok=True)
+    (root / ".iaso" / "intents" / "INT-002.md").write_text(SET.format(r="r"), "utf-8")
+    commit_all(root, "SR-001 in an escalated set")
+    feat = _branch(root, "feat-s", tmp_path / "feat")
+    (feat / ".iaso" / "intents" / "INT-002.md").write_text(SET.format(r="r2"), "utf-8")
+    commit_all(feat, "the set changes")
+    _change(root, "notes.txt", "main side")
+    run_git(root, "merge", "--no-commit", "--no-ff", "--no-verify", "feat-s")
+    report = check(open_core(root))
+    assert report.exit == 4, report.lines
+    assert [s["set"] for s in report.unapproved_sets] == ["INT-002"]
+    assert '"Escalated spec" waits for the judge to approve its whole set: SR-001' in \
+        "\n".join(report.lines)

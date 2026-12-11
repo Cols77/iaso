@@ -82,6 +82,9 @@ class MergeReport:
     proofs: tuple[Mapping[str, Any], ...] = ()        # {id, title, why}
     # DEC-271: tests, questions and proofs hold only a merge into the default branch
     into_default: bool = True
+    # SR-516: an escalated set the range touches whose whole current membership the judge has
+    # not approved, on a merge into the default branch (exit 4)
+    unapproved_sets: tuple[Mapping[str, Any], ...] = ()   # {set, title, waiting}
     # report-ba903806 (the pre-push hook): the first-parent commits of the range a landing's
     # own merge check already covered; left out of every section above
     landed: tuple[str, ...] = ()
@@ -112,7 +115,8 @@ def exit_code(report: MergeReport) -> int:
     if main and (verification_holds(report.verification) or report.regressions or
                  report.failing or report.unverified or report.proofs):
         return 5
-    if report.intent_conflicts or report.contradictions or (main and report.questions):
+    if report.intent_conflicts or report.contradictions or (main and (
+            report.questions or report.unapproved_sets)):
         return 4
     return 0
 
@@ -140,6 +144,28 @@ def _escalated_sets(index: Mapping[str, Any]) -> dict[str, list[str]]:
                 and isinstance(members, list):
             for member in members:
                 out.setdefault(str(member), []).append(record.id)
+    return out
+
+
+def _unapproved_sets(core: Any, required: Sequence[str],
+                     paths: Sequence[str]) -> list[dict[str, Any]]:
+    """SR-516: each escalated set the range touches (a member is required or its file changed,
+    or the set's own intent changed) whose current membership no one approval pins whole."""
+    index = core.index()
+    hit = set(required) | {r.id for r in index.values() if r.path in set(paths)}
+    out = []
+    for record in index.values():
+        members = record.fields.get("members")
+        if record.kind != "intent" or record.fields.get("mode") != "escalated" \
+                or not isinstance(members, list):
+            continue
+        members = [str(m) for m in members]
+        if not hit & {record.id, *members} or _set_confirmed(core, members):
+            continue
+        known = [m for m in members if m in index]
+        statuses = core.status(known)
+        waiting = [m for m in known if statuses[m].confirmation != "confirmed"] or members
+        out.append({"set": record.id, "title": record.title, "waiting": waiting})
     return out
 
 
@@ -393,6 +419,7 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
         held = touched_requirements(core, *held_work(Path(core.root)))
         asked_on += required_records(core, held)
     questions = open_questions_on(core, asked_on)
+    sets = _unapproved_sets(core, required, paths) if into_default else []
     # report-4901add3: a hidden-regression flag is never a question to the owner; it holds
     # as a failing test, naming the work the judge cascade left (``merge.failing_line``)
 
@@ -410,7 +437,7 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
         legacy_log_lines=_legacy_log_lines(core),
         not_shown=tuple(_not_shown(core, touched)),
         questions=tuple(questions), proofs=tuple(proofs),
-        into_default=into_default,
+        into_default=into_default, unapproved_sets=tuple(sets),
         landed=() if coverage is None else tuple(coverage.covered))
     unmerged, conflicts = _merge_state(core, hook, settle)
     report = _replace(report, unmerged=tuple(unmerged), intent_conflicts=tuple(conflicts),
