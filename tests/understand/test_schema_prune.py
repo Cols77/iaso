@@ -35,3 +35,9 @@ def test_a_missing_required_field_still_fails() -> None:
     kept = schema.prune({"b": 1, "items": [{"x": "1", "y": 2}]}, closed)
     assert kept == {"items": [{"x": "1"}]}
     assert schema.problems(kept, closed) == ["answer lacks a"]
+
+
+def test_an_object_of_only_unknown_fields_is_kept_whole_and_refused() -> None:
+    answer = {"intent": "yes", "gap": False, "gaps": [], "readback": {"topic": "x", "summary": "y"}}
+    kept = schema.prune(answer, CLARIFY)
+    assert kept["readback"] == {"topic": "x", "summary": "y"} and schema.problems(kept, CLARIFY)
