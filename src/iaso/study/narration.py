@@ -65,7 +65,8 @@ def add_to_video(mp4: Path, cues: list[dict[str, Any]], folder: Path) -> Path:
                        f"adelay={delay}:all=1{track}")
         tracks.append(track)
 
-    filters.append("".join(tracks) + f"amix=inputs={len(tracks)}:normalize=0[speech]")
+    filters.append("".join(tracks) + f"amix=inputs={len(tracks)}:normalize=0,"
+                   f"apad=whole_dur={cues[-1]['end']:.6f}[speech]")
     output = folder / "narrated.mp4"
     _run([ffmpeg, "-nostdin", "-v", "error", "-i", str(mp4), *inputs,
           "-filter_complex", ";".join(filters), "-map", "0:v:0", "-map", "[speech]",

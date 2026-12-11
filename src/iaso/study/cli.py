@@ -25,7 +25,7 @@ from typing import Any
 
 from iaso import study
 from iaso.cliutil import EXIT_FINDINGS, EXIT_USAGE, add_common, emit, resolve_root
-from iaso.study import video
+from iaso.study import preview, video
 
 PROMPTS = 20
 
@@ -99,10 +99,18 @@ def gather(core: Any, root: Path, words: str) -> dict[str, Any]:
         found = study.get(root, words)
         words = found.get("topic") or found["title"]
     except LookupError:
-        pass
+        found = {}
+    anchor = study.get(root, found["preview_of"]) if found.get("preview_of") else {}
     index = core.index()
-    ids = [i.ref for i in resolve(core, words).items if i.kind == "record"]
-    ids += [r.id for r in index.values() if r.kind == "decision" and r.id not in ids
+    if anchor:
+        held = anchor.get("records") or []
+        if not preview.current(root, anchor) or any(
+                r["id"] not in index or index[r["id"]].hash != r["hash"] for r in held):
+            raise ValueError("the reviewed design has changed; the walkthrough is historical")
+        ids = [r["id"] for r in held]
+    else:
+        ids = [i.ref for i in resolve(core, words).items if i.kind == "record"]
+    ids += [r.id for r in index.values() if not anchor and r.kind == "decision" and r.id not in ids
             and any(link.kind == "decides" and link.target.record in ids for link in r.links)]
     out = []
     for i in ids:
@@ -115,6 +123,8 @@ def gather(core: Any, root: Path, words: str) -> dict[str, Any]:
                     "examples": [example_text(e) for e in record.examples],
                     "tests": test_states(core, ends) if ends else {}})
     return {"topic": words, "records": out,
+            **({"reviewed_design": {"slug": anchor["slug"], "body": anchor["body"],
+                                    **anchor["presentation"]}} if anchor else {}),
             "line": "" if out else f"no record covers {words}: the study says so"}
 
 
@@ -168,6 +178,9 @@ def run(command: str, argv: list[str]) -> int:
                           help="the keys of the waiting questions it is studied ahead of")
     proposer.add_argument("--asked", action="store_true",
                           help="the owner asked for it: any time, outside every limit (SR-355)")
+    proposer.add_argument("--for-preview", help="offer a deeper study of this reviewed design")
+    opener = verbs.add_parser("open", help="open this written study in the room")
+    opener.add_argument("slug")
     adder = verbs.add_parser("add", help="write the study of an idea the owner accepted")
     adder.add_argument("slug")
     adder.add_argument("--file", required=True,
@@ -203,6 +216,8 @@ def run(command: str, argv: list[str]) -> int:
     checker.add_argument("--finding", action="append", default=[], metavar="SEVERITY: TEXT",
                          help="critical|high|medium|low: what is wrong; repeatable")
     checker.add_argument("--reviewer", required=True)
+    checker.add_argument("--revision", default="", help="review input revision shown by frames")
+    checker.add_argument("--heard", action="store_true", help="reviewer listened to this render")
     verbs.add_parser("list")
     verbs.add_parser("candidates", help="what to pick this step's study from")
     marker = verbs.add_parser("mark")
@@ -227,6 +242,8 @@ def run(command: str, argv: list[str]) -> int:
             from iaso.api import open_core
             from iaso.understand import cmd_intent
 
+            if args.for_preview and (args.serves or args.asked):
+                raise ValueError("offer the walkthrough through the open loop's study choice")
             if args.serves or args.asked:   # SR-336, SR-355: inside a loop step or not
                 path, loop = Path(""), {"step": ""}
             elif _waiting(open_core(root), root, cmd_intent._session(args, root)):
@@ -234,9 +251,24 @@ def run(command: str, argv: list[str]) -> int:
                                  "their keys (iaso study candidates), or nothing")
             else:
                 path, loop = _open_loop(root, args)
+            loop_id, step = path.stem, str(loop.get("step"))
+            held = loop.get("presentation") or {}
+            if args.for_preview:
+                if held.get("slug") != args.for_preview or Path(held["worktree"]) != root:
+                    raise ValueError("name the current reviewed design from its own worktree")
+                loop_id, step = loop["preview_loop"], "plan"
+                existing = next((s for s in study.studies(root) if s.get("step") == step
+                                 and (s.get("loop") == path.stem or
+                                      s.get("loop") == loop_id and s.get("preview_of"))), None)
+                if existing:
+                    emit({"slug": existing["slug"]} if args.as_json else
+                         f"iaso: the plan's study was already offered: {existing['slug']}",
+                         args.as_json)
+                    return 0
             slug = study.propose(root, title=args.title, why=args.why, depth=args.depth,
-                                 loop=path.stem, step=str(loop.get("step")), topic=args.topic,
-                                 serves=args.serves, asked=args.asked)
+                                 loop=loop_id, step=step, topic=args.topic,
+                                 serves=args.serves, asked=args.asked,
+                                 preview_of=args.for_preview or "")
             emit({"slug": slug} if args.as_json else
                  f"iaso: study idea: {args.title} ({slug}); write nothing until the owner "
                  "accepts it in the band", args.as_json)
@@ -251,7 +283,11 @@ def run(command: str, argv: list[str]) -> int:
             if unknown:
                 raise LookupError(f"no such record: {', '.join(unknown)}")
             # SR-360 EX-3: 'no record covers it' is gather's finding, never a forgotten flag
-            if not args.records and (held := gather(core, root, args.slug)["records"]):
+            gathered = gather(core, root, args.slug)
+            if gathered.get("reviewed_design") and set(args.records) - {
+                    rec["id"] for rec in gathered["records"]}:
+                raise ValueError("use the evidence gathered for this reviewed revision")
+            if not args.records and (held := gathered["records"]):
                 raise ValueError(f"records cover this topic ({', '.join(r['id'] for r in held)}):"
                                  " pass --records with the IDs you drew on")
             slug = study.add(root, args.slug, body, [
@@ -286,7 +322,7 @@ def run(command: str, argv: list[str]) -> int:
             emit(video.frames(root, args.slug, args.clip), True)
         elif args.verb == "check":
             video.check(root, args.slug, args.clip, args.ok, args.reason, args.reviewer,
-                        args.finding)
+                        args.finding, revision=args.revision, heard=args.heard)
             print(f"iaso: clip {args.clip} of {args.slug}: {'ready' if args.ok else 'failed'}")
         elif args.verb == "list":
             held = study.studies(root)
@@ -311,6 +347,10 @@ def run(command: str, argv: list[str]) -> int:
             else:
                 for key, value in found.items():
                     print(f"{key}: {value}")
+        elif args.verb == "open":
+            from iaso.browser.launch import reopen_written_study
+
+            reopen_written_study(root, args.slug)
         else:
             study.mark(root, args.slug, args.how)
             print(f"iaso: study {args.slug}: {args.how}")

@@ -97,21 +97,22 @@ each link of a superseded requirement to the new one with a note;
 `iaso unlink --note` drops the test of a retired example, deleted in the same commit),
 run `iaso stale` for what the new and reworded requirements leave uncovered, write the plan
 (one acceptance test per example, the code the proof needs), review it against the intent,
-the requirements and staleness, and fix until only low findings remain. Prepare a
-Markdown design preview from the reviewed plan and the relevant records of current
-behavior. Show how the product works today and what will change if the branch lands.
-Draw Mermaid diagrams for meaningful changes to structure or flow. When motion helps,
-use the study-video skill to prepare the storyboard and Manim scene. Include a video
-block for each planned clip.
+the requirements and staleness, and fix until only low findings remain. At plan authoring and
+review, use [the design presentation guide](references/design-presentation.md). Write a brief
+showing current behaviour and what would happen if the branch lands. Keep it with the plan.
+Run the two-pass read in the same plan review. Before the gate, check the plan step's
+optional study with `iaso study candidates --json`. Use `iaso study propose` if a
+separate topic is worth studying. If the reviewed brief itself needs a narrated walkthrough,
+reserve this step's study for the linked offer described in the guide.
 
-For the plan step's optional study idea, run `iaso study candidates --json` and use
-`iaso study propose` only if a separate topic is worth studying.
-
-Pass the preview to `iaso intent gate plan --findings <file> --intent <intent>
---preview-file <markdown>`. When the plan passes, IASO publishes the preview and opens
-it in the browser. Use the slug printed by the gate to start and check any clips through
-the study-video workflow. The study can be read while clips render. Ordinary study ideas
-still go through the owner's depth choice.
+Pass the revision-bound findings through
+`iaso intent gate plan --findings <file> --intent <intent> --plan-file <plan>
+--preview-file <markdown>`, with the same session and evidence flags as `intent review-plan`.
+When the plan passes, IASO publishes the brief and opens it in the browser. Use the guide's
+linked-study offer if you reserved the study for a walkthrough. Continue building while the
+owner chooses the depth or a clip is rendered.
+On return to the loop, open its saved brief to recover the same reviewed example against its
+pinned baseline. The link stays available even if the owner declined the walkthrough.
 
 Stage C, build and prove: build the plan, show the proof the owner stated, record it with
 `iaso proof SR-### --evidence ...`, pick the build step's study as in stage A
@@ -140,7 +141,8 @@ proof with the evaluator picked is checked the same way the turn after the landi
 Studies: write none before the owner accepts its idea. When iaso tells you an idea was
 accepted or a rewrite asked (the prompt's line, or `accepted` in the candidates), first run
 `iaso study gather <slug> --json`: the records on its topic, their examples and test states.
-Write from that set only, at that depth, in plain words: the depth caps the mix: no
+For a study attached to a reviewed design, the gathered set also includes the plan and
+its pinned historical sources. Write from that set only, at that depth, in plain words: no
 diagram at `md`, diagrams where they help at `diagrams`, and at `video` diagrams and clips by
 the iaso-study-video skill; a topic no record covers: say so. Then `iaso study add <slug>
 --records <the IDs you drew on> --file <body.md>`; the band announces it and the owner

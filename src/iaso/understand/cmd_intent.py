@@ -35,9 +35,11 @@ from typing import Any
 
 from iaso.cliutil import EXIT_FINDINGS, EXIT_USAGE, add_common, emit, resolve_root
 from iaso.paths import state_dir
+from iaso.study import preview as design
 from iaso.understand import files, gate
 
-LOOP_VERBS = ("open", "gate", "done", "status", "progress", "adopt", "drop")
+LOOP_VERBS = ("open", "gate", "done", "status", "progress", "adopt", "drop",
+              "review-plan", "delivery")
 STAGES = ("clarify", "plan", "build")
 LEVELS = ("high", "medium", "low")
 BLOCKING = ("high", "medium")
@@ -104,6 +106,7 @@ def open_loop(root: Path, session: str, digest: str, at: str = "") -> Path:
         reset_head(root, session)
         save(path, {
             "digest": digest, "intent": None, "opened_at": _now(),
+            "baseline": design.commit(root, "HEAD"),
             "stages": {stage: {"state": "open"} for stage in STAGES}, "tasks": None,
             "stopped": None})
     return path
@@ -223,12 +226,16 @@ def on_evidence(core: Any, sr_id: str) -> None:
             save(path, data)
 
 
-def findings_from(path: str) -> list[dict[str, str]]:
+def findings_from(path: str, revision: str = "") -> list[dict[str, str]]:
     """The findings file: a JSON list of ``{level: high|medium|low, what}``."""
     try:
         raw = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise ValueError(f"--findings {path}: {exc}") from exc
+    if revision:
+        if not isinstance(raw, dict) or raw.get("revision") != revision:
+            raise ValueError("the review does not match this plan, brief and evidence revision")
+        raw = raw.get("findings")
     if not isinstance(raw, list) or not all(isinstance(f, Mapping) for f in raw):
         raise ValueError(f"--findings {path}: a JSON list of {{level, what}}")
     out = []
@@ -303,13 +310,53 @@ def cmd_open(core: Any, args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_gate(core: Any, args: argparse.Namespace) -> int:
+def cmd_review_plan(core: Any, args: argparse.Namespace) -> int:
     root = Path(core.root)
     _intent(core, args.intent)
     path, data = _find(root, _session(args, root), args.intent)
-    findings = findings_from(args.findings)
-    if args.preview_file and args.stage != "plan":
+    if not _passed(data, "clarify"):
+        raise ValueError("the clarify gate has not passed")
+    emit(design.candidate(core, path, data, args), True)
+    return 0
+
+
+def cmd_delivery(core: Any, args: argparse.Namespace) -> int:
+    root = Path(core.root)
+    _path, data = _find(root, _session(args, root), args.intent)
+    held = data.get("presentation") or {}
+    if not _passed(data, "plan") or held.get("revision") != args.revision:
+        raise ValueError("this delivery belongs to a different plan revision")
+    if Path(held["worktree"]) != root.resolve():
+        raise ValueError(f"record delivery from the reviewed worktree at {held['worktree']}")
+    design.save_delivery(core, held, design.text(args.file), args.source)
+    path = design.delivery_path(root, held["slug"]).relative_to(root)
+    print(f"iaso: delivery recorded in {path}")
+    return 0
+
+
+def cmd_gate(core: Any, args: argparse.Namespace) -> int:
+    if not args.plan_file:
+        return _gate(core, args)
+    from iaso.log import LogLockTimeout, _Lock
+
+    root = Path(core.root)
+    try:
+        with _Lock(core.paths, path=state_dir(root) / "cache" / "plan-publication.lock"):
+            return _gate(core, args)
+    except LogLockTimeout as exc:
+        raise ValueError("another plan publication is in progress; retry the gate") from exc
+
+
+def _gate(core: Any, args: argparse.Namespace) -> int:
+    root = Path(core.root)
+    _intent(core, args.intent)
+    path, data = _find(root, _session(args, root), args.intent)
+    if (args.preview_file or args.plan_file) and args.stage != "plan":
         raise ValueError("the design preview belongs to the plan review")
+    if args.plan_file and not args.preview_file:
+        raise ValueError("a reviewed plan needs a --preview-file")
+    candidate = design.candidate(core, path, data, args) if args.plan_file else None
+    findings = findings_from(args.findings, candidate["revision"] if candidate else "")
     data["files"] = sorted({*data.get("files", ()), str(Path(args.findings).resolve())})
     if args.stage == "plan" and not _passed(data, "clarify"):
         _stop(path, data, "the clarify gate")
@@ -318,6 +365,8 @@ def cmd_gate(core: Any, args: argparse.Namespace) -> int:
         return EXIT_FINDINGS
     blocking = [f for f in findings if f["level"] in BLOCKING]
     if blocking:
+        if candidate and candidate["revision"] != (data.get("presentation") or {}).get("revision"):
+            data["stages"]["plan"] = {"state": "open"}
         _stop(path, data, f"the {args.stage} gate: {len(blocking)} finding(s) to fix")
         print(f"iaso: the {args.stage} gate does not pass: {len(blocking)} finding(s) above low "
               "remain; fix them and judge again", file=sys.stderr)
@@ -328,7 +377,15 @@ def cmd_gate(core: Any, args: argparse.Namespace) -> int:
         _stop(path, data, "the clarify gate: a contradicted record to settle")
         return EXIT_FINDINGS
     preview = None
-    if args.preview_file:
+    previous = data.get("presentation")
+    if candidate:
+        title = core.index()[args.intent].title
+        held = design.publish(root, candidate, f"Design preview: {title}")
+        data.update(presentation=held, preview_loop=candidate["loop"])
+        if candidate["baseline"]:
+            data["baseline"] = candidate["baseline"]
+        preview = held["slug"]
+    elif args.preview_file:
         from iaso import study
 
         try:
@@ -342,6 +399,12 @@ def cmd_gate(core: Any, args: argparse.Namespace) -> int:
         preview = study.publish_preview(root, loop=path.stem,
                                         title=f"Design preview: {index[args.intent].title}",
                                         body=body, records=records)
+    if candidate and previous == data["presentation"] and _passed(data, "plan") \
+            and not data.get("stopped"):
+        # Retry a failed browser launch but never open a study twice.
+        _open_preview(root, preview)
+        print(f"iaso: design preview: {preview}")
+        return 0
     # SR-305: the pane names the low findings left
     data["stages"][args.stage] = {"state": "passed", "at": _now(), "findings": len(findings),
                                   "left": [f["what"] for f in findings]}
@@ -356,20 +419,23 @@ def cmd_gate(core: Any, args: argparse.Namespace) -> int:
         gate.open(core, path.parent.parent.name, data["digest"], "intent", GATE_OPEN_REASON)
     print(f"iaso: {args.intent}: the {args.stage} gate passed "
           f"({len(findings)} low finding(s) left)")
-    if preview:
-        import webbrowser
-
-        from iaso.browser.launch import open_design_preview
-
-        try:
-            open_design_preview(root, preview)
-        except (OSError, webbrowser.Error):
-            print(f"iaso: the browser did not open; the study room still has {preview}",
-                  file=sys.stderr)
-        else:
-            print(f"iaso: design preview: {preview}")
+    if preview and (not previous or previous.get("slug") != preview):
+        _open_preview(root, preview)
+        print(f"iaso: design preview: {preview}")
     _study_hint(root, path, data)
     return 0
+
+
+def _open_preview(root: Path, slug: str) -> None:
+    import webbrowser
+
+    from iaso.browser.launch import open_design_preview
+
+    try:
+        open_design_preview(root, slug)
+    except (OSError, webbrowser.Error):
+        print(f"iaso: the browser did not open; the study room still has {slug}",
+              file=sys.stderr)
 
 
 def _contradictions(core: Any, intent: str) -> bool:
@@ -560,6 +626,8 @@ def cmd_status(core: Any, args: argparse.Namespace) -> int:
     for _, data in found:
         states = ", ".join(f"{s} {data['stages'].get(s, {}).get('state', 'open')}" for s in STAGES)
         print(f"{data.get('intent') or data['digest'].removeprefix('sha256:')[:12]}: {states}")
+        if data.get("presentation"):
+            print("  " + presentation_command(data["presentation"]))
     if not found:
         print("iaso: no intent loop is open")
     from iaso.boundary.landing import _level_models
@@ -568,6 +636,12 @@ def cmd_status(core: Any, args: argparse.Namespace) -> int:
         print(f"iaso: workflow models {json.dumps(models)}: pass them as `models` to "
               "iaso:intent-build and iaso:land")
     return 0
+
+
+def presentation_command(held: Mapping[str, str]) -> str:
+    import shlex
+
+    return shlex.join(["iaso", "study", "open", held["slug"], "--root", held["worktree"]])
 
 
 def _checkouts(root: Path) -> list[Path]:
@@ -693,6 +767,18 @@ def run(command: str, argv: list[str]) -> int:
                        help="JSON list of {level: high|medium|low, what}")
     gater.add_argument("--preview-file", type=Path, metavar="MARKDOWN",
                        help="publish and open this design preview when the plan passes")
+    review = verbs.add_parser("review-plan", help="read the inputs bound to a plan review")
+    review.add_argument("--intent", required=True)
+    review.add_argument("--preview-file", type=Path, required=True)
+    for sub in (gater, review):
+        sub.add_argument("--plan-file", type=Path, required=sub is review)
+        sub.add_argument("--baseline", help="full Git commit ID of a recovered historical baseline")
+        sub.add_argument("--baseline-source", action="append", default=[], metavar="PATH")
+    delivery = verbs.add_parser("delivery", help="attach the delivered comparison to the plan")
+    delivery.add_argument("--intent", required=True)
+    delivery.add_argument("--revision", required=True)
+    delivery.add_argument("--file", type=Path, required=True)
+    delivery.add_argument("--source", action="append", required=True, metavar="PATH")
     doner = verbs.add_parser("done")
     doner.add_argument("--intent", required=True, metavar="INT-###")
     verbs.add_parser("status")
@@ -708,7 +794,7 @@ def run(command: str, argv: list[str]) -> int:
         sub.add_argument("--from-session", default=None)
         sub.add_argument("--intent", default=None, metavar="INT-###")
         sub.add_argument("--digest", default=None)
-    for sub in (opener, gater, doner, verbs.choices["status"], progress, adopter, dropper):
+    for sub in verbs.choices.values():
         add_common(sub)
         sub.add_argument("--session", default=None)
     try:
@@ -720,7 +806,8 @@ def run(command: str, argv: list[str]) -> int:
     core = open_core(resolve_root(args.root))
     try:
         return {"open": cmd_open, "gate": cmd_gate, "done": cmd_done, "status": cmd_status,
-                "progress": cmd_progress, "adopt": cmd_adopt, "drop": cmd_drop}[
+                "progress": cmd_progress, "adopt": cmd_adopt, "drop": cmd_drop,
+                "review-plan": cmd_review_plan, "delivery": cmd_delivery}[
             args.verb](core, args)
     except (LookupError, ValueError) as exc:
         print(f"iaso: {exc}", file=sys.stderr)
