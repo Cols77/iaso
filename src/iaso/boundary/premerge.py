@@ -344,6 +344,7 @@ class PremergeReport:
     failing_tests: tuple[Mapping[str, Any], ...] = ()  # {id, title, test, state} (exit 5)
     verify_lines: tuple[str, ...] = ()  # SR-254: pending, unavailable, regressions (exit 5)
     proofs: tuple[Mapping[str, Any], ...] = ()  # DEC-256 {id, title, why}, into default (5)
+    unapproved_sets: tuple[Mapping[str, Any], ...] = ()  # SR-516 {set, title, waiting} (4)
     intent_conflicts: tuple[Mapping[str, Any], ...] = ()  # {ic, record, title, card}
     collisions: tuple[Mapping[str, Any], ...] = ()       # {id, line}
     unstaged: tuple[str, ...] = ()       # .iaso/ paths that differ from the index committed
@@ -609,6 +610,9 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     untraced = _untraced(core, base, paths, [sha for sha, _ in heads], main) \
         if operation in ("merge", "fast-forward") else []
     proofs = delivered_proofs(core, messages, base=base, paths=paths) if main else []
+    from iaso.boundary.report import _unapproved_sets
+
+    sets = _unapproved_sets(core, required, paths) if main else []   # SR-516
     # report-4901add3: a hidden-regression flag is never a question; it holds as a failing
     # test (``failing_tests_of``) with the work the judge cascade left
     # a settled conflict holds once: git wrote this commit's tree before its hook ran, so
@@ -617,11 +621,12 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
                 or stale_links or untested_links or validate_errors or untraced
                 or (main and any(map(_record_file, outside))))
     code = 1 if held else 5 if main and (verification_holds(verification) or proofs) else \
-        4 if (conflicts or contradictions or (main and questions)) else 0
+        4 if (conflicts or contradictions or (main and (questions or sets))) else 0
     report = PremergeReport(merging=theirs, into=ours, touched=tuple(touched),
                             unconfirmed=tuple(unconfirmed), undeclared=tuple(undeclared),
                             claims_errors=tuple(claims_errors), questions=tuple(questions),
                             failing_tests=tuple(failing_tests), proofs=tuple(proofs),
+                            unapproved_sets=tuple(sets),
                             verify_lines=tuple(verification_lines(verification, theirs)),
                             intent_conflicts=tuple(conflicts), collisions=tuple(collisions),
                             unstaged=unstaged, outside=outside, unreadable=unreadable,
@@ -1051,6 +1056,11 @@ def hold_lines(report: Any, into: str) -> list[str]:
             held=f" ({owner_text.PREMERGE_HELD})" if held else ""))
         out.extend(_capped([owner_text.PREMERGE_QUESTION.format(title=title)
                             for q in questions for title in q.get("titles") or q["records"]]))
+    sets = getattr(report, "unapproved_sets", ())
+    if sets:    # SR-516: an escalated set the judge has not approved whole holds the landing
+        out.append(owner_text.PREMERGE_SETS_HEADER)
+        out.extend(_capped([owner_text.PREMERGE_SET.format(
+            title=r["title"], waiting=", ".join(r["waiting"])) for r in sets]))
     failing = getattr(report, "failing_tests", ())
     if failing:
         out.append(owner_text.PREMERGE_FAILING_HEADER.format(

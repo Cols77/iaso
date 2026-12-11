@@ -99,7 +99,8 @@ def candidate(core: Any, path: Path, loop: dict[str, Any], args: Any) -> dict[st
 
 def publish(root: Path, data: dict[str, Any], title: str) -> dict[str, str]:
     # The brief is immutable. Later evidence is attached to this revision separately.
-    keys = ("intent", "worktree", "baseline", "sources", "plan", "previous", "revision")
+    # The worktree stays in the untracked loop state: a tracked file holds no machine path.
+    keys = ("intent", "baseline", "sources", "plan", "previous", "revision")
     fields = {key: data[key] for key in keys}
     slug = study.publish_preview(root, loop=data["loop"], title=title, body=data["body"],
                                  records=data["records"], presentation=fields)
@@ -166,7 +167,6 @@ def view(core: Any, found: dict[str, Any]) -> str:
 
     snapshot = reviewed["baseline"]
     provenance = [f"Plan revision `{reviewed['revision'][:12]}`.",
-                  f"Worktree `{reviewed['worktree']}`.",
                   f"Baseline commit `{snapshot}`." if snapshot else
                   "The loop has no established baseline commit. "
                   "Old behaviour needs independent evidence."]

@@ -98,6 +98,11 @@ class ModelMeaningJudge:
         return self._ask("reword", {"requirement": record, "decisions": decisions,
                                     "diff": change})
 
+    def within_requirement(self, *, requirement: str, path: str, added: str) -> Meaning:
+        """SR-499: is the code a self-fix added to ``path`` inside ``requirement``? Its own
+        question (``agents/within.md``); ``unchanged`` True means it is."""
+        return self._ask("within", {"requirement": requirement, "path": path, "diff": added})
+
     def _ask(self, prompt: str, inputs: Mapping[str, Any]) -> Meaning:
         from iaso.understand import agents
         from iaso.understand import schema as schema_check

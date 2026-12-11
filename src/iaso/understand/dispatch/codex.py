@@ -157,6 +157,7 @@ class CodexDispatcher:
             kind = "run" if code != 0 or not text.strip() else "answer"
             raise DispatchError(kind, f"codex gave no structured answer ({detail})")
         answer = unnull(answer, schema)
+        answer = schema_check.prune(answer, schema)   # a field iaso never reads is no failure
         found = schema_check.problems(answer, schema)
         if found:
             raise DispatchError("schema", "; ".join(found[:3]))

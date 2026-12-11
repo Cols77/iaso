@@ -43,6 +43,8 @@ def test_cold_return_after_declining_media_shows_the_reviewed_brief(plan, capsys
     assert _run(root, *gate) == 0
     [brief] = study.studies(root)
     assert brief["depth"] == "md"
+    assert "worktree" not in brief["presentation"]
+    assert str(root) not in (root / ".iaso" / "studies" / f"{brief['slug']}.md").read_text()
     propose = ["propose", "--for-preview", brief["slug"], "--title", "Walk through the label",
                "--why", "See the moment the label changes", "--depth", "video", "--session",
                SESSION, "--root", str(root)]

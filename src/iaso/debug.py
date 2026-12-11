@@ -595,7 +595,7 @@ def _verify(core: Any, ids: list[str], worktree: str | None, test: str | None) -
     if state:
         print(f"iaso: debug verify: {ids[0]}: {state}: {why}")
         return 1
-    print(f"iaso: debug verify: {ids[0]}: the fix holds")
+    print(f"iaso: debug verify: {ids[0]}: the fix holds" + (f" ({why})" if why else ""))
     return 0
 
 

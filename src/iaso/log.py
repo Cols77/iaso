@@ -113,7 +113,7 @@ LOCAL_KINDS = frozenset({
     "question-withdrawn", "answer-read",
     "study-choice",     # the owner's press on a study idea; the studies stay on the machine too
     # DEC-605, DEC-607: machine-local; a debug case's review, a mod's and the browser's hello
-    "selfdebug-review", "mod-hello", "browser-hello",
+    "selfdebug-review", "selfdebug-guard", "mod-hello", "browser-hello",
     OLD_SETUP_KIND,   # old setup entries still on disk stay ignored by git
 }) | OWNER_WORDS_KINDS
 

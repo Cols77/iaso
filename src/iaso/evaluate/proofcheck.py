@@ -254,8 +254,11 @@ def evaluate(root: Path, name: str, subject: str, *, model: str = "sonnet", minu
         if claude is runmod._claude_call:
             claude = functools.partial(_hermes_session, log=hermes_host.ModelLog(),
                                        paid_fallback=paid)
-        # the profile lives in this run's env only (groups run in threads), never os.environ
-        with hermes_models.throwaway_profile(binary, paid_fallback=paid) as home:
+        # the profile lives in this run's env only (groups run in threads), never os.environ;
+        # registered with Hermes (no plugin goes in it), or its gateway stays parked and
+        # refuses the session (report-ad5490b7)
+        with hermes_models.throwaway_profile(binary, paid_fallback=paid,
+                                             register=True) as home:
             return _evaluate(root, name, subject, model, minutes, claude, binary, "hermes",
                              {"HERMES_HOME": str(home)})
     from iaso.hosts.claude_code import claude_binary, claude_missing

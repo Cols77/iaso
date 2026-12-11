@@ -90,11 +90,71 @@ def test_set_member_counts_only_with_full_set_approval(base) -> None:
     report = merge_report(open_core(root), sha, run_full=False)
     states = {a["id"]: a["state"] for a in report.awaiting}
     assert states == {"SR-001": "set unconfirmed"}
-    assert report.exit == 0       # listed, never held (SR-260)
     assert "INT-002" in "\n".join(render(report))
     approvals.approve(open_core(root), ["SR-001", "SR-003"])  # the whole set
     report = merge_report(open_core(root), sha, run_full=False)
-    assert report.awaiting == () and report.exit == 0
+    assert report.awaiting == () and report.unapproved_sets == ()
+
+
+@pytest.mark.sr("SR-516")
+def test_ex1_a_default_branch_merge_touching_an_unapproved_set_is_held(base) -> None:
+    root, _ = base
+    _escalated(root)
+    sha = commit(root, "escalated set")
+    write(root, "src/mod.py", "x = 2\n")          # touches SR-001; SR-003 is still proposed
+    repin_all(root)
+    report = merge_report(open_core(root), sha, run_full=False)
+    (held,) = report.unapproved_sets
+    assert held["set"] == "INT-002" and "SR-003" in held["waiting"]
+    assert report.exit == 4
+    text = "\n".join(render(report))
+    assert "Escalated spec" in text and "SR-003" in text
+
+
+@pytest.mark.sr("SR-516")
+def test_ex1_attempt_changing_only_the_set_is_held_too(base) -> None:
+    """An attempt to get past the hold: touch no member's code, only the set's own intent."""
+    root, _ = base
+    _escalated(root)
+    sha = commit(root, "escalated set")
+    write(root, ".iaso/intents/INT-002.md",
+          "---\nid: INT-002\ntitle: Escalated spec\nquote: q\nreadback: r2\nmode: escalated\n"
+          "members: [SR-001, SR-003]\n---\n")
+    report = merge_report(open_core(root), sha, run_full=False)
+    assert [s["set"] for s in report.unapproved_sets] == ["INT-002"] and report.exit == 4
+
+
+@pytest.mark.sr("SR-516")
+def test_ex2_an_ordinary_proposed_record_outside_every_set_does_not_hold(base) -> None:
+    root, sha = base                               # SR-001 proposed, in no escalated set
+    write(root, "src/mod.py", "x = 2\n")
+    repin_all(root)
+    report = merge_report(open_core(root), sha, run_full=False)
+    assert report.awaiting and report.unapproved_sets == () and report.exit == 0
+
+
+@pytest.mark.sr("SR-516")
+def test_ex3_a_work_branch_merge_is_not_held_by_the_set(base) -> None:
+    root, _ = base
+    _escalated(root)
+    sha = commit(root, "escalated set")
+    git(root, "checkout", "-q", "-b", "work")
+    write(root, "src/mod.py", "x = 2\n")
+    repin_all(root)
+    report = merge_report(open_core(root), sha, run_full=False)
+    assert not report.into_default and report.unapproved_sets == () and report.exit == 0
+
+
+@pytest.mark.sr("SR-516")
+def test_ex4_a_fully_approved_set_does_not_hold(base) -> None:
+    root, _ = base
+    _escalated(root)
+    sha = commit(root, "escalated set")
+    write(root, "src/mod.py", "x = 2\n")
+    repin_all(root)
+    approvals.approve(open_core(root), ["SR-001", "SR-003"])
+    report = merge_report(open_core(root), sha, run_full=False)
+    assert report.unapproved_sets == () and report.exit == 0
 
 
 @pytest.mark.sr("SR-260")
