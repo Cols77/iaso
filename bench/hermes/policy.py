@@ -3,7 +3,8 @@
 ``freeze`` copies the policy file into the attempt folder once, before the round, and the
 driver reads only that copy: its sha256 is in the attempt record, so what the scripted owner may
 say is fixed before the agent runs. ``Policy.reply`` answers a question only by a rule the policy
-declares; a question no rule covers is an owner decision: the attempt ends and nothing is sent.
+declares; a question no rule covers is an owner decision: the attempt ends and nothing is sent
+(unless the policy carries a ``catch_all`` answer, counted per attempt).
 The policy never accepts a proof, approves a record or waives a gate: those rules answer by
 pointing at the evaluator, IASO's judge and the full suite.
 """
@@ -19,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 ANSWER, OWNER_DECISION = "answer", "owner_decision"
+CATCH_ALL = "catch-all"
 
 
 @dataclass(frozen=True)
@@ -62,6 +64,11 @@ class Policy:
         for rule, pattern, answer in self._rules:
             if pattern.search(text):
                 return Reply(ANSWER, rule, answer)
+        # owner 2026-12-11: a policy may carry one catch-all answer for a question no rule
+        # covers; each use keeps the rule name "catch-all", so a report can count them
+        catch_all = self.data.get("catch_all")
+        if catch_all:
+            return Reply(ANSWER, CATCH_ALL, str(catch_all))
         return Reply(OWNER_DECISION, "outside the policy", None)
 
 

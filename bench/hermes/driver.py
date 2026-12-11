@@ -415,7 +415,8 @@ def main(argv: list[str] | None = None) -> int:
               folder=folder, attempt=att, seconds=a.seconds, released=released)
     print(json.dumps({"attempt": str(folder), "terminal": att.terminal,
                       "delivered": att.delivered, "loop": att.loop, "flags": att.flags,
-                      "elapsed": att.elapsed_seconds, "usage": att.usage_total}))
+                      "elapsed": att.elapsed_seconds, "usage": att.usage_total,
+                      "catch_all_answers": sum(q["rule"] == P.CATCH_ALL for q in att.questions)}))
     return 0
 
 
