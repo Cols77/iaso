@@ -238,3 +238,68 @@ trust_level = "trusted"
                     [sys.executable, "-m", "iaso", command, "SR-001"], cwd=worktree, env=env,
                     text=True, timeout=20)
                 assert "evidence (shown working," in shown, shown
+
+
+@pytest.mark.sr("SR-439")
+@pytest.mark.sr("SR-490")
+def test_installed_codex_opens_the_loop_from_the_skill_menus_spelling(
+    repo: Path, write_record, tmp_path: Path,
+) -> None:
+    """Codex's $ menu puts ``$iaso:iaso-intent`` in the message and attaches the skill: the
+    prompt hook records it for the thread and ``iaso intent open`` opens that thread's loop."""
+    binary = shutil.which("codex")
+    assert binary, "install Codex CLI before running this test"
+    project = make_project(repo, write_record, decision=False)
+    _link_running_venv(project)
+    codex.install(project, launcher="venv")
+    (project / ".gitignore").write_text(".venv\n.iaso/session/\n.iaso/cache/\n", encoding="utf-8")
+    git(project, "add", "-A")
+    git(project, "commit", "-qm", "Install the fixture hooks")
+    home = tmp_path / "codex-home"
+    home.mkdir()
+    env = {**os.environ, "CODEX_HOME": str(home), "IASO_CODEX_FIXTURE_TOKEN": "local-fixture-only"}
+    skill = Path(__file__).resolve().parents[2] / "plugin" / "skills" / "iaso-intent" / "SKILL.md"
+    text = "$iaso:iaso-intent add multiply next to add"
+    items = Queue()
+    with _provider(items) as port:
+        config = f'''model = "gpt-5.5"
+model_provider = "fixture"
+approval_policy = "never"
+[model_providers.fixture]
+name = "Local scripted model"
+base_url = "http://127.0.0.1:{port}/v1"
+wire_api = "responses"
+env_key = "IASO_CODEX_FIXTURE_TOKEN"
+supports_websockets = false
+[projects.{json.dumps(str(project))}]
+trust_level = "trusted"
+'''
+        (home / "config.toml").write_text(config, encoding="utf-8")
+        stderr = tmp_path / "codex-stderr.txt"
+        with _app_server(binary, project, env, stderr) as client:
+            discovered = client.request("hooks/list", cwds=[str(project)])
+        trusted = {hook["key"]: hook["currentHash"] for row in discovered["data"]
+                   for hook in row["hooks"] if " --host codex " in (hook.get("command") or "")}
+        assert any(h["eventName"] == "userPromptSubmit" for row in discovered["data"]
+                   for h in row["hooks"]), discovered
+        for key, digest in trusted.items():
+            config += f'\n[hooks.state.{json.dumps(key)}]\ntrusted_hash = {json.dumps(digest)}\n'
+        (home / "config.toml").write_text(config, encoding="utf-8")
+        with _app_server(binary, project, env, stderr) as client:
+            thread = client.request("thread/start", cwd=str(project),
+                                    sandbox="workspace-write")["thread"]["id"]
+            items.put(MESSAGE)
+            client.request("turn/start", threadId=thread, input=[
+                {"type": "text", "text": text},
+                {"type": "skill", "name": "iaso:iaso-intent", "path": str(skill)}])
+            turn = client.wait(lambda msg: msg.get("method") == "turn/completed")
+            assert turn["params"]["turn"]["status"] == "completed", client.events[-10:]
+    # what the skill then runs in that thread
+    run_env = {k: v for k, v in env.items()
+               if k not in ("IASO_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID")}
+    run_env["CODEX_THREAD_ID"] = thread
+    opened = json.loads(subprocess.check_output(
+        [sys.executable, "-m", "iaso", "intent", "open", "--json", "--timeout", "5"],
+        cwd=project, env=run_env, text=True, timeout=60))
+    assert opened["loop"], opened
+    assert f"/session/{thread}/intent/" in opened["loop"], opened

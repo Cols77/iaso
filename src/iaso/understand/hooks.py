@@ -30,6 +30,8 @@ def on_prompt(ctx: Any, core: Any, entry: Any) -> list[str]:
         from iaso.understand import clarify, queue, read, typed
 
         lines.extend(typed.on_prompt(core, entry, getattr(ctx, "session_id", "")))
+        if isinstance(entry, dict) and typed.unknown_spelling(entry.get("text")):
+            return lines    # SR-490: a spelling iaso does not know is warned about, not read
         read_job = read.on_prompt(ctx, core, entry)
         lines.extend(clarify.on_prompt(ctx, core, entry, after=read_job))
         queue.retry_failed(core, getattr(ctx, "session_id", ""))

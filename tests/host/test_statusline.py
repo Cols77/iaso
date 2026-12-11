@@ -129,3 +129,19 @@ def test_awaiting_counts_questions_and_no_card(repo: Path, write_record) -> None
     snapshot.refresh_counts(open_core(repo))  # the worker after a turn brings it up to date
     data = json.loads((repo / ".iaso" / "session" / "status.json").read_text("utf-8"))
     assert data["awaiting"] == 1
+
+
+def test_judged_record_is_not_waiting_on_a_judge(repo: Path, write_record) -> None:
+    """report-5d408743: a verdict of the current version confirms nothing, yet the record is
+    no longer waiting on a judge, in status and in the review alike."""
+    from iaso.present import review
+    from iaso.present.cards import awaiting_lines
+
+    write_record(repo, SR1)
+    core = open_core(repo)
+    assert any("waiting on a judge" in x for x in awaiting_lines(core, core.status()))
+    core.log_append("events", "verdict", {"id": "SR-001", "hash": core.index()["SR-001"].hash,
+                                          "verdict": "supported", "score": 0.9})
+    core = open_core(repo)
+    assert not any("waiting on a judge" in x for x in awaiting_lines(core, core.status()))
+    assert not any("waiting on a judge" in x for x in review._awaiting(core, None))
