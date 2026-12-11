@@ -114,6 +114,7 @@ class ClaudeCodeDispatcher:
                 answer = None
         if not isinstance(answer, Mapping):
             raise DispatchError("answer", "the model gave no structured answer")
+        answer = schema_check.prune(answer, schema)   # a field iaso never reads is no failure
         found = schema_check.problems(answer, schema)
         if found:
             raise DispatchError("schema", "; ".join(found[:3]))

@@ -179,6 +179,7 @@ class HermesDispatcher:
             answer = _json_object(text)
             if answer is None:
                 raise DispatchError("answer", "the delegated session gave no JSON object")
+            answer = schema_check.prune(answer, schema)   # a field iaso never reads is no failure
             found = schema_check.problems(answer, schema)
             if found:
                 raise DispatchError("schema", "; ".join(found[:3]))

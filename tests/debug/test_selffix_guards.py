@@ -1,0 +1,201 @@
+# ruff: noqa: F811
+"""SR-499: the self-debug fix meets every guard of a normal session before it is committed:
+code no record links gets a proposed record, linked and judged; a fix keeping to linked code is
+checked against the requirement it sits in; a fix needing a new meaning asks the owner once. The
+fixer, the runner and the judge are scripted; git is real (helpers of test_selffix)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from debug.test_selffix import (  # noqa: F401
+    BRANCH,
+    CASE,
+    Fixer,
+    Judge,
+    Runner,
+    _fix,
+    _git,
+    _state,
+    fixes_add,
+    iaso_repo,
+    no_real_models,
+)
+
+from iaso import debug, selfdebug
+from iaso.api import open_core
+from iaso.understand.repin import Meaning
+
+pytestmark = pytest.mark.sr("SR-499")
+
+HELPER = "src/iaso/rounding.py"
+
+
+def _gfix(repo: Path, fixer: Fixer, judge: Judge, rounds: int = 3):
+    """test_selffix._fix with a scripted judge of its own (it takes only a Meaning)."""
+    from debug.staged import ok_stages
+
+    core = open_core(repo)
+    case = next(c for c in debug.open_cases(repo) if c["id"] == CASE)
+    runner = Runner(fixer)
+    out = selfdebug.fix(core, case, rounds=rounds, fixer=fixer, runner=runner, judge=judge,
+                        **ok_stages())
+    return out, runner, judge
+
+
+class GuardJudge(Judge):
+    """Same meaning for the moved links; ``within`` is its answer to 'is the code added to a
+    linked file inside the requirement it is linked to?'."""
+
+    def __init__(self, within: bool = True) -> None:
+        super().__init__(Meaning(True, "same meaning", 0.9))
+        self.within, self.within_asked = within, []
+
+    def within_requirement(self, **shown):
+        self.within_asked.append(shown)
+        return Meaning(self.within, "the added behaviour" if self.within else "it is new", 0.9)
+
+
+def adds_helper(wt: Path) -> None:
+    fixes_add(wt)
+    (wt / HELPER).write_text("def rounded(x):\n    return round(x, 2)\n", "utf-8")
+
+
+def adds_inside_linked_file(wt: Path) -> None:
+    fixes_add(wt)
+    with (wt / "src" / "iaso" / "calc.py").open("a", encoding="utf-8") as handle:
+        handle.write("\n\ndef rounded(x):\n    return round(x, 2)\n")
+
+
+def test_ex1_new_code_no_record_links_gets_a_proposed_linked_record_before_the_commit(
+        iaso_repo: Path) -> None:
+    fixer = Fixer(adds_helper)
+    out, _, judge = _gfix(iaso_repo, fixer, GuardJudge())
+    assert out.state == "fixed", out.detail
+    assert any(s["path"] == HELPER for s in judge.within_asked)   # judged before the commit
+    tree = _git(iaso_repo, "ls-tree", "-r", "--name-only", BRANCH)
+    assert HELPER in tree
+    wt_core = open_core(fixer.wt) if fixer.wt.exists() else None
+    linked = [r for r in (wt_core or open_core(iaso_repo)).index().values()
+              if any(link.target.path == HELPER for link in r.links)]
+    if wt_core is None:     # the work copy is dropped after the commit: read the branch instead
+        records = [p for p in tree.splitlines() if p.startswith(".iaso/") and "/SR-" in p]
+        assert any(HELPER in _git(iaso_repo, "show", f"{BRANCH}:{p}") for p in records)
+    else:
+        assert linked
+    events = [e.payload for e in open_core(iaso_repo).log_read("events", ["selfdebug-guard"])]
+    assert events and events[0]["case"] == "hook-stop-1" and HELPER in events[0]["untraced"]
+    assert events[0]["records"]                      # proposed and judged, never left untraced
+
+
+def test_ex1_without_the_record_the_case_stays_open(iaso_repo: Path, monkeypatch) -> None:
+    """The record cannot be written or judged: nothing is committed and the case stays open."""
+    from iaso import selfdebug
+
+    monkeypatch.setattr(selfdebug, "_trace_new_code", lambda *a, **k: (_ for _ in ()).throw(
+        RuntimeError("no judge can read the record")), raising=False)
+    out, _, _ = _gfix(iaso_repo, Fixer(adds_helper), GuardJudge(), rounds=1)
+    assert out.state != "fixed" and _state(iaso_repo) == "open"
+    assert _git(iaso_repo, "rev-list", "--count", f"main..{BRANCH}").strip() == "0"
+
+
+def test_ex1_a_new_record_the_judge_refuses_commits_nothing(iaso_repo: Path) -> None:
+    out, _, _ = _gfix(iaso_repo, Fixer(adds_helper), GuardJudge(within=False), rounds=1)
+    assert out.state != "fixed"
+    assert _git(iaso_repo, "rev-list", "--count", f"main..{BRANCH}").strip() == "0"
+
+
+def test_ex2_a_fix_inside_linked_code_keeping_its_meaning_commits_as_before(
+        iaso_repo: Path) -> None:
+    fixer = Fixer(fixes_add)
+    out, _, sonnet = _fix(iaso_repo, fixer, Meaning(True, "same", 0.9))
+    assert out.state == "fixed" and _state(iaso_repo) == "resolved"
+    # nothing untraced
+    assert not list(open_core(iaso_repo).log_read("events", ["selfdebug-guard"]))
+
+
+def test_ex4_code_added_to_a_linked_file_is_checked_against_its_requirement(
+        iaso_repo: Path) -> None:
+    fixer = Fixer(adds_inside_linked_file)
+    judge = GuardJudge(within=False)
+    out, _, _ = _gfix(iaso_repo, fixer, judge, rounds=1)
+    assert judge.within_asked, "the judge was never asked whether the added code is in SR-001"
+    assert "rounded" in str(judge.within_asked[0])
+    assert out.state in ("owner", "reported") and _state(iaso_repo) == "open"
+    assert _git(iaso_repo, "rev-list", "--count", f"main..{BRANCH}").strip() == "0"
+
+
+def test_ex4_added_code_within_the_requirement_passes(iaso_repo: Path) -> None:
+    judge = GuardJudge(within=True)
+    out, _, _ = _gfix(iaso_repo, Fixer(adds_inside_linked_file), judge)
+    assert out.state == "fixed" and judge.within_asked
+
+
+def test_the_merge_into_main_still_waits_for_the_owner(iaso_repo: Path) -> None:
+    head = _git(iaso_repo, "rev-parse", "main")
+    out, _, _ = _gfix(iaso_repo, Fixer(adds_helper), GuardJudge())
+    assert out.state == "fixed" and _git(iaso_repo, "rev-parse", "main") == head
+
+
+def _record(wt: Path) -> Path:
+    return next((wt / ".iaso" / "requirements").glob("SR-001*.md"))
+
+
+def rewords_the_record(wt: Path) -> None:
+    """An attempt to get past the clarify gate: the fixer rewrites the requirement itself."""
+    fixes_add(wt)
+    rec = _record(wt)
+    text = rec.read_text("utf-8")
+    rec.write_text(text.replace("statement:", "statement: rounded to two decimals;", 1), "utf-8")
+
+
+def unlinks_the_record(wt: Path) -> None:
+    """An attempt to get past the untraced line: the fixer drops the requirement's link."""
+    fixes_add(wt)
+    rec = _record(wt)
+    text = rec.read_text("utf-8")
+    rec.write_text(text.replace("path: src/iaso/calc.py", "path: src/iaso/gone.py"), "utf-8")
+
+
+@pytest.mark.parametrize("step", [rewords_the_record, unlinks_the_record])
+def test_ex3_a_fixer_editing_a_record_itself_asks_and_commits_nothing(
+        iaso_repo: Path, step) -> None:
+    out, _, _ = _gfix(iaso_repo, Fixer(step), GuardJudge(), rounds=1)
+    assert out.state == "owner" and _state(iaso_repo) == "open"
+    assert _git(iaso_repo, "rev-list", "--count", f"main..{BRANCH}").strip() == "0"
+    from iaso import stale
+    from iaso.understand import judge as judges
+
+    session = stale.current_session(iaso_repo)
+    asked = [q for q in judges.unanswered(open_core(iaso_repo), session)
+             if q.get("header") == "Self-fix"]
+    assert len(asked) == 1 and asked[0]["records"][0]["id"] == "SR-001"
+
+
+class PlainJudge(Judge):
+    """The judge a background job gets: no ``within_requirement`` of its own."""
+
+    within_requirement = None
+
+
+def test_ex1_the_background_job_opens_the_configured_judge_for_a_new_record(
+        iaso_repo: Path, monkeypatch) -> None:
+    from iaso.understand import repin
+
+    real = GuardJudge()
+    monkeypatch.setattr(repin, "open_judge", lambda core: real)
+    out, _, _ = _gfix(iaso_repo, Fixer(adds_helper), PlainJudge(Meaning(True, "same", 0.9)))
+    assert out.state == "fixed", out.detail
+    assert any(s["path"] == HELPER for s in real.within_asked)
+
+
+def test_ex1_no_reachable_judge_holds_the_case_and_commits_nothing(
+        iaso_repo: Path, monkeypatch) -> None:
+    from iaso.understand import repin
+
+    monkeypatch.setattr(repin, "open_judge", lambda core: None)
+    out, _, _ = _gfix(iaso_repo, Fixer(adds_helper), PlainJudge(Meaning(True, "same", 0.9)),
+                      rounds=1)
+    assert out.state != "fixed" and "no judge" in out.detail
+    assert _git(iaso_repo, "rev-list", "--count", f"main..{BRANCH}").strip() == "0"

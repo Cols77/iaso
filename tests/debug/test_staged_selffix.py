@@ -80,22 +80,24 @@ def test_ex1_the_case_names_three_stages_with_their_models_and_the_review_is_its
     assert review.seen[0] != fixer.seen[0]
 
 
-def test_ex1_a_diagnosis_that_changes_a_file_fails_the_round_and_is_undone(
+def test_ex1_a_diagnosis_that_changes_a_file_is_undone_and_the_round_goes_on(
         iaso_repo: Path) -> None:
+    """DEC-777: a slip of the read-only stage is not the fix's failure; its change never
+    reaches the fix or the branch."""
     trail: list = []
     fixer = Fixer(trail, fixes_add)
+    seen = []
 
     def writes(wt: Path) -> None:
-        (wt / "src" / "iaso" / "calc.py").write_text("def add(a, b):\n    return 0\n", "utf-8")
+        (wt / "src" / "iaso" / "other.py").write_text("x = 1\n", "utf-8")
+        seen.append(wt)
 
     diag = Stage("diagnosis", [diagnosis()], trail, effect=writes)
     review = Stage("review", [OK], trail)
     out, _ = _run(iaso_repo, fixer, diag, review, rounds=1)
-    assert out.state == "reported" and out.rounds[0].startswith("round 1:")
-    assert fixer.models == [] and review.models == []         # nothing after a bad diagnosis
-    wt = iaso_repo / ".iaso" / "wt" / "debug-hook-stop-1"
-    assert "BUG" in (wt / "src" / "iaso" / "calc.py").read_text("utf-8")
-    assert _git(wt, "status", "--porcelain").strip() == "" and _commits(iaso_repo) == "0"
+    assert out.state == "fixed" and "diagnosis changed a file" in out.detail, out.detail
+    assert fixer.models and review.models
+    assert "src/iaso/other.py" not in _git(iaso_repo, "ls-tree", "-r", "--name-only", BRANCH)
 
 
 def test_ex2_a_review_that_says_not_ok_fails_the_round_and_the_next_is_given_the_finding(

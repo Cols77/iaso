@@ -237,7 +237,8 @@ def _sweep_left_behind(root: Path, prefix: str) -> None:
 
 @contextmanager
 def throwaway_profile(binary: str, env: Mapping[str, str] | None = None,
-                      prefix: str = "iaso-eval-", paid_fallback: bool = True) -> Iterator[Path]:
+                      prefix: str = "iaso-eval-", paid_fallback: bool = True,
+                      register: bool = False) -> Iterator[Path]:
     """A fresh Hermes profile, set up for OpenRouter with the key in its own secrets file
     (DEC-712), yielded as its home folder and deleted, secrets file included, on the way out.
 
@@ -246,14 +247,26 @@ def throwaway_profile(binary: str, env: Mapping[str, str] | None = None,
     The folder is made here, not with ``hermes profile create``: Hermes's shared gateway reads
     a profile's plugins once, the first time it sees the profile, so nothing may show the
     profile to Hermes before iaso's plugin is installed in it (the caller installs it, then
-    makes the first Hermes call)."""
+    makes the first Hermes call).
+
+    ``register`` (the proof evaluator, which installs no plugin): the profile is made with
+    ``hermes profile create``, so Hermes knows it. A folder made by hand is no profile to
+    Hermes's shared gateway, which then counts one profile, stays parked and refuses the
+    session ("Gateway inaccessible: profile_parked", report-ad5490b7). A create that fails
+    leaves the folder to be made here, as without ``register``."""
     base = {k: v for k, v in (os.environ if env is None else env).items() if k != "HERMES_HOME"}
     _sweep_left_behind(profiles_root(), prefix)
     # the process id in the name and the host beside it tell a later run whether this one can
     # still clean up itself
     name = f"{prefix}{os.getpid()}-{secrets.token_hex(4)}"
     home = profiles_root() / name
-    home.mkdir(parents=True)
+    if register:
+        try:
+            subprocess.run([binary, "profile", "create", name], env=base,
+                           capture_output=True, text=True, timeout=120)
+        except (OSError, subprocess.SubprocessError):
+            pass   # the folder is made below; the session may still find a gateway
+    home.mkdir(parents=True, exist_ok=register)
     try:
         (home / OWNER_FILE).write_text(json.dumps({"host": _host(), "pid": os.getpid()}),
                                        "utf-8")
