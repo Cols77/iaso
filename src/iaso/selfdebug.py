@@ -733,9 +733,7 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                                       if o["model"] == model), first)
                 else:
                     up = _larger(level, model, benchmark)
-                    # an unattended run's pre-pick; with none it moves up by default (SR-514);
-                    # the owner's own session (no benchmark) always waits for the pick
-                    pre = None if benchmark is None else (benchmark.get("next") or "up")
+                    pre = (benchmark or {}).get("next")     # an unattended run's pre-pick
                     moved = ""
                     if pre == "stay" or (pre == "up" and up):
                         # SR-514: the owner's pick made up front; the run goes on and logs it
@@ -743,12 +741,11 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                             level, model = up[0]["size"], up[0]["model"]
                         moved = (f"stays on {model}" if pre == "stay" else
                                  f"moved up to {up[0]['provider']}:{model}")
-                        by = ("the run's pre-pick" if benchmark.get("next") else
-                              "unattended default: up")
                         models.append({"stage": f"round {n} model", "level": level,
-                                       "model": model, "by": f"{by}: {moved}"})
+                                       "model": model, "by": f"the run's pre-pick: {moved}"})
                         debug._update(root, [case["id"]], models=models)
-                        print(f"iaso: debug case {case['id']}: round {n} {moved} ({by})")
+                        print(f"iaso: debug case {case['id']}: round {n} {moved} "
+                              "(the run's pre-pick)")
                     if not moved:
                         # SR-514: with no pre-pick, every run, benchmark or not, waits for the pick
                         last = level == LEVELS[-1]

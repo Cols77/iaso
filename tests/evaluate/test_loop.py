@@ -58,6 +58,24 @@ def test_a_failed_round_waits_for_the_owners_pick_and_ends_the_run_cleanly(tmp_p
     assert len(calls) == 1 and "stopped: eval-1 waits for the owner" in capsys.readouterr().out
 
 
+@pytest.mark.sr("SR-514")
+def test_an_unattended_run_with_no_model_set_warns_the_agent_at_its_start(tmp_path, capsys):
+    run, _ = _runs([])
+    loop.run_loop(tmp_path, None, model="m", rounds=2, run=run, fix=_fix("fixed"),
+                  merge=lambda r, b: "")
+    out = capsys.readouterr().out
+    assert out.index(loop.NO_PRE_PICK) < out.index("line 1")     # before the run starts
+    assert "--next-model up|stay" in out and "waiting" in out
+
+
+@pytest.mark.sr("SR-514")
+def test_a_run_with_a_model_set_ahead_says_nothing_of_it(tmp_path, capsys):
+    run, _ = _runs([])
+    loop.run_loop(tmp_path, None, model="m", rounds=2, run=run, fix=_fix("fixed"),
+                  merge=lambda r, b: "", next_model="up")
+    assert loop.NO_PRE_PICK not in capsys.readouterr().out
+
+
 @pytest.mark.sr("SR-348")
 def test_fixed_and_merged_runs_again_and_merge_gets_the_branch(tmp_path, capsys):
     run, calls = _runs([ISSUE], [])

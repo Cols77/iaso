@@ -14,7 +14,7 @@ from iaso import debug
 from iaso.selfdebug import FixerDispatcher
 from iaso.understand import agents
 from iaso.understand.repin import Meaning
-from tests.debug.test_larger_model import claude_only  # noqa: F401
+from tests.debug.test_larger_model import BENCH, claude_only  # noqa: F401
 from tests.debug.test_selffix import (  # noqa: F401 - fixtures and helpers
     CASE,
     Fixer,
@@ -67,7 +67,7 @@ def test_ex3_the_sonnet_like_level_set_to_another_model_runs_the_first_round(
     (iaso_repo / ".iaso" / "config.yaml").write_text(
         "understand:\n  levels:\n    sonnet: other-model\n", encoding="utf-8")
     fixer = Fixer(fixes_nothing, fixes_add)
-    out, _, _ = _fix(iaso_repo, fixer, Meaning(True, "wording only", 0.9))
+    out, _, _ = _fix(iaso_repo, fixer, Meaning(True, "wording only", 0.9), benchmark=BENCH)
     assert out.state == "waiting" and fixer.models == ["other-model"]
     after = Fixer(fixes_add)
     out, _, _ = _fix(iaso_repo, after, Meaning(True, "wording only", 0.9), pick="claude-code:opus")

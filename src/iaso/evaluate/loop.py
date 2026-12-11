@@ -143,6 +143,12 @@ def rows(root: Path) -> list[dict[str, Any]]:
     return out
 
 
+NO_PRE_PICK = ("iaso: evaluate: this unattended run has no model set for a failed fix round: "
+               "a failed round will stop the run as waiting for the owner's pick. To go on "
+               "unattended, set it with --next-model up|stay (a benchmark: \"next\": "
+               "\"up\" or \"stay\")")
+
+
 def run_loop(root: Path, task: Any, *, model: str, rounds: int, run: Any = None,
              fix: Any = None, merge: Any = merge_branch, check: Any = None,
              next_model: str = "", **run_kw: Any) -> int:
@@ -155,6 +161,8 @@ def run_loop(root: Path, task: Any, *, model: str, rounds: int, run: Any = None,
     # SR-514: an evaluation run waits for the owner's pick like everyday work, unless the
     # owner pre-picked the next model for this unattended run (``next_model``: up or stay)
     bench = {"next": next_model} if next_model else {}
+    if not next_model:      # SR-514: say so before the run, not at its first failed round
+        print(NO_PRE_PICK)
     fix = fix or (lambda core, case: selfdebug.fix(core, case, benchmark=bench))
     name, filed = start(root, task, model, rounds - 1), 0
     stop = lambda why, code, **kw: (note(root, name, stopped=why, **kw), code)[1]  # noqa: E731
