@@ -93,7 +93,7 @@ def _case(repo: Path) -> dict:
 
 
 def _debug(repo: Path) -> int:
-    return main(["debug", "--root", str(repo)])
+    return main(["debug", "--root", str(repo), "run"])
 
 
 def test_ex1_self_debug_off_ends_with_a_defect_report_and_changes_no_code(

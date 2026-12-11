@@ -13,8 +13,9 @@ nothing else is needed.
    It fixes and checks each case at the Sonnet-like level and goes a level up only after
    a failed round; `models` in its args sets the model of a level (haiku, sonnet, opus,
    fable). Its result lists resolved, open and questions. You write no workflow script.
-1. Run `iaso debug`. It reruns each case once and says which are resolved, open, or landed,
-   not proven (the fix is in main, not yet seen working where it failed). A case that came
+1. Run `iaso debug`: it lists the cases and counts them open and resolved in seconds,
+   running nothing. `iaso debug run` reruns each open case once and says which are resolved,
+   open, or landed, not proven (the fix is in main, not yet seen working where it failed). A case that came
    back is reopened with its history; a known issue is matched by its symptom.
 2. In iaso's own repository, run `iaso debug fix [<id>]` for a case still open: iaso works
    in a worktree and a branch of its own (`debug/<case>`), never in the main checkout, and
@@ -26,11 +27,13 @@ nothing else is needed.
    with no records or code in it.
 4. A fix the judge reads as changing a requirement's meaning is not committed. It reaches the
    owner as one question through the question tool, with options and what each one does;
-   pass their answer on and rerun `iaso debug`. Ask the owner nothing any other way.
+   pass their answer on and rerun `iaso debug run`. Ask the owner nothing any other way.
 5. `iaso debug done <id>...` closes a case you settled by hand, or a landed one once you
    retried what failed and it worked. You confirm no record. A "reload plugins" line, or
    `done` refused with exit 1, means this session runs another build than main's: tell
    the owner in one line the fix that line names; the case stays landed, not proven.
+   A stale or duplicate case closes with `iaso debug done <id>... --reason <words>`: it is
+   listed closed with that reason, never counted as proven, and reopens if seen again.
 6. When the owner launches iaso's own fixes from a session they attend (`iaso debug fix`,
    `iaso evaluate` with fix rounds), offer the independent proof evaluator once with the
    question tool, with the run's other choices. Yes: pass `--proof-evaluator`; a fix it does

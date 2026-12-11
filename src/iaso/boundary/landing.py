@@ -680,7 +680,8 @@ def idle_debug_copies(root: Path) -> tuple[list[tuple[Path, str, int]], list[str
 
     root = Path(root).resolve()
     wt_dir = state_dir(root) / "wt"
-    open_slugs = {selfdebug._slug(c["id"]) for c in debug.open_cases(root)}
+    # SR-517: a resolved case's copy goes through remove_idle's own path, never listed here
+    open_slugs = {selfdebug._slug(c["id"]) for c in debug.open_cases(root)} | _resolved_slugs(root)
     idle: list[tuple[Path, str, int]] = []
     kept: list[str] = []
     for block in _git(root, "worktree", "list", "--porcelain").split(chr(10) * 2):
@@ -751,11 +752,77 @@ def slim_copies(root: Path) -> tuple[list[tuple[str, int]], list[str]]:
     return done, skipped
 
 
-def remove_idle(root: Path) -> tuple[list[tuple[str, int]], list[str]]:
-    """SR-401: remove every idle debug work copy (its branch stays): ``([(name, MB)], kept
-    lines)``."""
-    idle, kept = idle_debug_copies(root)
+def _resolved_slugs(root: Path) -> set[str]:
+    """SR-517: the work copy names (slugs) whose every case is resolved: not open, and not
+    landed but unproven."""
+    from iaso import debug, selfdebug
+
+    seen: dict[str, set[str]] = {}
+    for row in debug.all_cases(root):
+        seen.setdefault(selfdebug._slug(row["id"]), set()).add(debug.state(row))
+    return {slug for slug, states in seen.items() if states == {"resolved"}}
+
+
+def _remove_resolved(root: Path) -> tuple[list[tuple[str, int]], list[str]]:
+    """SR-517: each debug work copy whose case is resolved: its uncommitted changes become one
+    commit on its kept branch, the copy goes, and a branch ahead of HEAD is named for the
+    landing coordinator; nothing is merged. ``([(name, MB)], lines)``."""
+    from iaso import log
+    from iaso.paths import IasoPaths
+
+    root = Path(root).resolve()
+    wt_dir = state_dir(root) / "wt"
+    slugs = _resolved_slugs(root)
     removed: list[tuple[str, int]] = []
+    lines: list[str] = []
+    for block in _git(root, "worktree", "list", "--porcelain").split(chr(10) * 2):
+        fields = dict(line.partition(" ")[::2] for line in block.splitlines())
+        tree = Path(fields.get("worktree", "")).resolve()
+        branch = fields.get("branch", "").removeprefix("refs/heads/")
+        if tree.parent != wt_dir or not tree.name.startswith("debug-") or not branch \
+                or tree.name.removeprefix("debug-") not in slugs:
+            continue
+        try:
+            if _loop_reason(root, tree, branch):
+                continue
+            dirty = [x for x in _git(tree, "status", "--porcelain", "--untracked-files=all"
+                                     ).splitlines() if not log.untracked_own(tree, x)]
+            work = ignored_work(tree)
+            if work:   # an ignored file is in no commit: removing the copy would lose it
+                lines.append(f"debug work copy {tree.name} is resolved but kept: ignored files "
+                             f"that may be work ({', '.join(work[:3])})")
+                continue
+            saved = False
+            if dirty:
+                own = IasoPaths(tree)
+                skip = [f":(exclude){p.relative_to(tree).as_posix()}"
+                        for p in (own.log_dir, own.cache)]
+                _git(tree, "add", "-A", "--", ".", *skip)
+                _git(tree, "commit", "-q", "--no-verify", "-m",
+                     f"iaso: attempt saved from {tree.name} (its case is resolved)")
+                saved = True
+            ahead = int(_git(root, "rev-list", "--count", f"HEAD..refs/heads/{branch}").strip())
+            mb = _size_mb(tree)
+            carry_local_entries(root, tree)
+            _git(root, "worktree", "remove", "--force", str(tree))   # the branch stays
+            removed.append((tree.name, mb))
+            if ahead:
+                lines.append(("attempt saved from " if saved else "resolved copy ")
+                             + f"{tree.name} on branch {branch}, waiting for the landing "
+                             "coordinator")
+        except (OSError, subprocess.CalledProcessError, ValueError) as exc:
+            why = ((getattr(exc, "stderr", "") or str(exc)).strip().splitlines() or ["?"])[-1]
+            lines.append(f"debug work copy {tree.name} is resolved but kept: {why[:120]}")
+    return removed, lines
+
+
+def remove_idle(root: Path) -> tuple[list[tuple[str, int]], list[str]]:
+    """SR-401/SR-517: remove every idle debug work copy and every resolved case's copy (each
+    branch stays, a resolved copy's changes saved on it first): ``([(name, MB)], lines)``,
+    the lines naming copies kept and attempts saved for the landing coordinator."""
+    removed, resolved = _remove_resolved(root)
+    idle, kept = idle_debug_copies(root)
+    kept = resolved + kept
     for tree, _branch, mb in idle:
         try:
             carry_local_entries(root, tree)
@@ -859,6 +926,7 @@ def land(root: Path, head: str, before: str, session: str | None = None) -> dict
     step("owner-words", lambda: words_back.extend(restore_owner_words(root, before, head)))
     step("proofs", lambda: proofs.extend(post_merge_proofs(open_core(root), before, head)))
     step("fixes", lambda: debug.landed(root, head))  # before the worktrees step drops branches
+    step("duplicates", lambda: debug.merge_duplicates(root))   # SR-518
     step("tidy", do_tidy)
     step("eval-scratch", lambda: swept.extend(sweep_eval_scratch(root)))
     step("compaction", do_compact)

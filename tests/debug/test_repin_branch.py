@@ -29,7 +29,7 @@ def test_ex1_a_repin_is_a_commit_on_a_debug_branch_announced_and_main_is_unchang
         AfterTests(changes=[{"link": c["link"], "tier": "tests pass"}
                             for c in repin(core, record, all_stale=True)])))
     head = _git(iaso_repo, "rev-parse", "HEAD")
-    assert debug.run("debug", ["--root", str(iaso_repo)]) == 1   # the hook case stays open
+    assert debug.run("debug", ["--root", str(iaso_repo), "run"]) == 1   # the hook case stays open
     assert "DEC-001#0: resolved" in capsys.readouterr().out
     assert _git(iaso_repo, "status", "--porcelain", "--untracked-files=no") == ""
     assert _git(iaso_repo, "rev-parse", "HEAD") == head
@@ -55,11 +55,11 @@ def stale_dec(iaso_repo: Path, write_record, monkeypatch) -> Path:
 
 
 def test_a_second_pass_after_main_moved_replaces_the_first_announcement(stale_dec: Path) -> None:
-    debug.run("debug", ["--root", str(stale_dec)])
+    debug.run("debug", ["--root", str(stale_dec), "run"])
     (stale_dec / "note.txt").write_text("x", "utf-8")
     _git(stale_dec, "add", "note.txt")
     _git(stale_dec, "commit", "-qm", "main moves")
-    debug.run("debug", ["--root", str(stale_dec)])
+    debug.run("debug", ["--root", str(stale_dec), "run"])
     assert _git(stale_dec, "rev-list", "--count", "main..debug/repin").strip() == "1"
     assert _git(stale_dec, "merge-base", "main", "debug/repin").strip() == _git(
         stale_dec, "rev-parse", "main").strip()
@@ -68,7 +68,7 @@ def test_a_second_pass_after_main_moved_replaces_the_first_announcement(stale_de
 
 def test_a_pass_that_changes_nothing_keeps_the_branch_and_its_announcement(
         stale_dec: Path) -> None:
-    debug.run("debug", ["--root", str(stale_dec)])
+    debug.run("debug", ["--root", str(stale_dec), "run"])
     tip = _git(stale_dec, "rev-parse", "debug/repin")
     assert debug.on_branch(open_core(stale_dec), lambda c: None) == (None, "")
     assert len(debug.lines(stale_dec, "s1")) == 1
@@ -76,7 +76,7 @@ def test_a_pass_that_changes_nothing_keeps_the_branch_and_its_announcement(
 
 
 def test_dry_run_makes_no_branch(stale_dec: Path) -> None:
-    debug.run("debug", ["--root", str(stale_dec), "--dry-run"])
+    debug.run("debug", ["--root", str(stale_dec), "run", "--dry-run"])
     assert _git(stale_dec, "branch", "--list", "debug/repin") == ""
 
 
@@ -90,7 +90,7 @@ def test_a_failed_commit_reports_open_and_drops_the_edits(stale_dec: Path,
         return real(cwd, *args, **kw)
 
     monkeypatch.setattr(selfdebug, "_git", boom)
-    debug.run("debug", ["--root", str(stale_dec)])
+    debug.run("debug", ["--root", str(stale_dec), "run"])
     assert "hook said no" in capsys.readouterr().out
     assert _git(stale_dec, "rev-list", "--count", "main..debug/repin").strip() == "0"
     assert debug.lines(stale_dec, "s1") == []
@@ -98,7 +98,7 @@ def test_a_failed_commit_reports_open_and_drops_the_edits(stale_dec: Path,
 
 def test_main_uncommitted_work_is_not_touched(stale_dec: Path) -> None:
     (stale_dec / "src" / "iaso" / "calc.py").write_text("# edited", "utf-8")
-    debug.run("debug", ["--root", str(stale_dec)])
+    debug.run("debug", ["--root", str(stale_dec), "run"])
     assert (stale_dec / "src" / "iaso" / "calc.py").read_text("utf-8") == "# edited"
 
 

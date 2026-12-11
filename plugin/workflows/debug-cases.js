@@ -65,7 +65,7 @@ const verifyPrompt = (c, fix) => [
   STATE, 'You verify; you do not fix.', '', WORKTREE, '', HEAVY, '',
   caseText(c), '',
   'The fixing agent says: ' + fix.finding, '',
-  'Rerun the case check (iaso debug, or the failing step the case names) and say whether the case is resolved now, with why.',
+  'Rerun the case check (iaso debug run, or the failing step the case names) and say whether the case is resolved now, with why.',
   'Return resolved and finding.',
 ].join('\n')
 

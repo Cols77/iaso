@@ -1,4 +1,4 @@
-"""SR-325 EX-5, DEC-260: a judge job that failed is retried with a larger budget than the last
+"""SR-519 EX-5, DEC-260: a judge job that failed is retried with a larger budget than the last
 time, and only the third failure in a row is a debug case."""
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import pytest
 from iaso.api import open_core
 from iaso.understand import dispatch, files, worker
 
-pytestmark = pytest.mark.sr("SR-325")
+pytestmark = pytest.mark.sr("SR-519")
 
 
 def test_each_retry_gets_a_larger_budget(repo: Path, monkeypatch) -> None:
