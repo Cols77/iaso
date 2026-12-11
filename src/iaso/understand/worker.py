@@ -725,6 +725,7 @@ class _Pass:
             self._error(job, got[1], got[2], started, t0, got[3], counted=got[0] == "err")
             return
         _, answer, dname, left, _line = got
+        answer = schema_check.prune(answer, module.schema)   # fields iaso never reads go
         found = schema_check.problems(answer, module.schema)
         if found:
             self._error(job, "schema", "; ".join(found[:3]), started, t0, dname)
