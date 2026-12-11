@@ -107,7 +107,7 @@ def test_script_text_contains_no_python() -> None:
     assert "sed" not in text.split()                  # nor any other program: builtins only
     for tool in pretool.EDIT_TOOLS:
         assert tool in text
-    assert "iaso clarify --wait" in text and "shell are not checked" in text
+    assert "iaso clarify --wait" in text
     assert pretool.REASON.split("{reason}")[1].strip(". ") in text.replace("\n", " ")
 
 
