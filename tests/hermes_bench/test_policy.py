@@ -156,3 +156,17 @@ def test_review_cases_are_questions(reply, asked) -> None:
 ])
 def test_code_is_never_a_question(reply) -> None:
     assert P.questions(reply) == []
+
+
+def test_a_catch_all_answers_what_no_rule_covers_and_is_named(tmp_path) -> None:
+    src = tmp_path / "p.json"
+    src.write_text(json.dumps({"rules": [], "catch_all": "Decide yourself and note it."}))
+    reply = P.load(src).reply("Should a NaN scalar be a breakdown?")
+    assert (reply.kind, reply.rule) == (P.ANSWER, P.CATCH_ALL)
+    assert reply.text == "Decide yourself and note it."
+    src.write_text(json.dumps({"rules": []}))
+    assert P.load(src).reply("Should a NaN scalar be a breakdown?").kind == P.OWNER_DECISION
+
+
+def test_the_shipped_policy_carries_the_owners_catch_all() -> None:
+    assert json.loads(POLICY.read_text())["catch_all"].startswith("The task text is all there is")
