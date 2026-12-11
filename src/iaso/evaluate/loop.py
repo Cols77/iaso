@@ -145,15 +145,17 @@ def rows(root: Path) -> list[dict[str, Any]]:
 
 def run_loop(root: Path, task: Any, *, model: str, rounds: int, run: Any = None,
              fix: Any = None, merge: Any = merge_branch, check: Any = None,
-             **run_kw: Any) -> int:
+             next_model: str = "", **run_kw: Any) -> int:
     from iaso import debug, selfdebug
     from iaso.api import open_core
     from iaso.evaluate import issues
     from iaso.evaluate import run as runmod
 
     run = run or runmod.run_task
-    # SR-514: an evaluation run waits for the owner's pick like everyday work
-    fix = fix or (lambda core, case: selfdebug.fix(core, case, benchmark={}))
+    # SR-514: an evaluation run waits for the owner's pick like everyday work, unless the
+    # owner pre-picked the next model for this unattended run (``next_model``: up or stay)
+    bench = {"next": next_model} if next_model else {}
+    fix = fix or (lambda core, case: selfdebug.fix(core, case, benchmark=bench))
     name, filed = start(root, task, model, rounds - 1), 0
     stop = lambda why, code, **kw: (note(root, name, stopped=why, **kw), code)[1]  # noqa: E731
     issues.open_cases(root, issues.accumulated(root))   # earlier runs' issues are fixed too

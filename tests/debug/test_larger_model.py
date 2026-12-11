@@ -116,6 +116,38 @@ def test_ex6_two_sizes_naming_one_model_record_no_move_up_and_offer_the_larger_o
     assert any("fable" in o["label"] for o in out.question["options"])
 
 
+def _pre_picked(repo: Path) -> list[dict]:
+    return [m for m in row(repo)["models"] if "pre-pick" in str(m.get("by"))]
+
+
+def test_ex7_an_unattended_run_that_pre_picked_up_moves_up_logs_it_and_does_not_wait(
+        iaso_repo: Path, claude_only) -> None:  # noqa: F811
+    fixer = Fixer(fixes_nothing, fixes_add)
+    out, _, _ = _fix(iaso_repo, fixer, SAME, benchmark={"next": "up"})
+    assert out.state == "fixed", out.detail
+    assert fixer.models == ["sonnet", "opus"] and out.question is None
+    (moved,) = _pre_picked(iaso_repo)
+    assert moved["model"] == "opus" and "moved up" in moved["by"]
+
+
+def test_ex8_a_free_only_pre_pick_moves_to_the_next_free_model_and_never_a_paid_one(
+        iaso_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    bench = {**_hermes(tmp_path, monkeypatch), "next": "up"}
+    fixer = Fixer(fixes_nothing)
+    out, _, _ = _fix(iaso_repo, fixer, SAME, benchmark=bench)
+    assert fixer.models == ["a:free", "b:free"]             # never paid-c
+    assert out.state == "reported" and "no larger model is reachable" in out.detail
+
+
+def test_ex9_a_pre_pick_to_stay_runs_the_same_model_and_says_it_stayed(
+        iaso_repo: Path, claude_only) -> None:  # noqa: F811
+    fixer = Fixer(fixes_nothing, fixes_add)
+    out, _, _ = _fix(iaso_repo, fixer, SAME, benchmark={"next": "stay"})
+    assert out.state == "fixed" and fixer.models == ["sonnet", "sonnet"]
+    (stayed,) = _pre_picked(iaso_repo)
+    assert "stays on sonnet" in stayed["by"] and "moved up" not in stayed["by"]
+
+
 def test_a_chooser_wait_runs_nothing_again_until_the_owner_picks_and_resumes_at_its_round(
         iaso_repo: Path, claude_only) -> None:  # noqa: F811
     first = Fixer(fixes_nothing)

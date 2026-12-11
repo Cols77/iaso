@@ -170,6 +170,10 @@ def run(command: str, argv: list[str]) -> int:
     parser.add_argument("--proof-evaluator", action="store_true",
                         help="the owner picked the independent evaluator for this run's fixes "
                              "at launch")
+    parser.add_argument("--next-model", choices=("up", "stay"), default="",
+                        help="the owner's pick, made up front, for a fix round that failed: "
+                             "the next model up or stay on this model; the run goes on and "
+                             "logs it (without it the run ends as waiting for the pick)")
     parser.add_argument("--root", default=None)
     args = parser.parse_args(argv)
     named = {"exchanges": args.max_exchanges, "turns": args.max_turns,
@@ -260,7 +264,8 @@ def _run(root: Path, task: Any, args: Any, kw: dict[str, Any]) -> int:
 
     if args.rounds > 0:   # DEC-309: the loop runs by itself; each fix round ends in a rerun
         check = proofcheck.check_fix if args.proof_evaluator else None
-        return loop.run_loop(root, task, rounds=args.rounds + 1, check=check, **kw)
+        return loop.run_loop(root, task, rounds=args.rounds + 1, check=check,
+                             next_model=args.next_model, **kw)
     name = loop.start(root, task, args.model, 0)
     try:
         runmod.run_task(root, task, **kw)

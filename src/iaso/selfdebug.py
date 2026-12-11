@@ -733,27 +733,41 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                                       if o["model"] == model), first)
                 else:
                     up = _larger(level, model, benchmark)
-                    # SR-514: every run, benchmark or not, waits for the owner's pick
-                    last = level == LEVELS[-1]
-                    nxt = None if last else LEVELS[LEVELS.index(level) + 1]
-                    if not up:
-                        state, why = "fail", "no larger model is reachable"
-                        break
-                    word = (f"no larger model is set: the {nxt} size names {model} too"
-                            if nxt and model_of(cfg, nxt) == model else
-                            f"the round on {model} failed")
-                    end = "owner"
-                    ask = {"question": f"iaso debug case {case['id']}: {word}. Which larger model "
-                                       "should the next round use?",
-                           "options": [{"label": f"{o['provider']}:{o['model']}",
-                                        "description": o.get("reason") or f"a {o['size']} model"}
-                                       for o in up]}
-                    # readable from the case file, not only the returned Outcome
-                    debug._update(root, [case["id"]], stage="owner", waiting=f"{word}; choose "
-                                  "the model of the next round", question=ask, tried=tried,
-                                  next_round=n, benchmark=benchmark, resume_pick="")
-                    return Outcome("waiting", branch, f"{word}; choose the model of the next "
-                                   "round", rounds=tried, question=ask)
+                    pre = (benchmark or {}).get("next")     # an unattended run's pre-pick
+                    moved = ""
+                    if pre == "stay" or (pre == "up" and up):
+                        # SR-514: the owner's pick made up front; the run goes on and logs it
+                        if pre == "up":
+                            level, model = up[0]["size"], up[0]["model"]
+                        moved = (f"stays on {model}" if pre == "stay" else
+                                 f"moved up to {up[0]['provider']}:{model}")
+                        models.append({"stage": f"round {n} model", "level": level,
+                                       "model": model, "by": f"the run's pre-pick: {moved}"})
+                        debug._update(root, [case["id"]], models=models)
+                        print(f"iaso: debug case {case['id']}: round {n} {moved} "
+                              "(the run's pre-pick)")
+                    if not moved:
+                        # SR-514: with no pre-pick, every run, benchmark or not, waits for the pick
+                        last = level == LEVELS[-1]
+                        nxt = None if last else LEVELS[LEVELS.index(level) + 1]
+                        if not up:
+                            state, why = "fail", "no larger model is reachable"
+                            break
+                        word = (f"no larger model is set: the {nxt} size names {model} too"
+                                if nxt and model_of(cfg, nxt) == model else
+                                f"the round on {model} failed")
+                        end = "owner"
+                        ask = {"question": f"iaso debug case {case['id']}: {word}. Which "
+                                           "larger model should the next round use?",
+                               "options": [{"label": f"{o['provider']}:{o['model']}",
+                                            "description": o.get("reason")
+                                            or f"a {o['size']} model"} for o in up]}
+                        # readable from the case file, not only the returned Outcome
+                        debug._update(root, [case["id"]], stage="owner", waiting=f"{word}; choose "
+                                      "the model of the next round", question=ask, tried=tried,
+                                      next_round=n, benchmark=benchmark, resume_pick="")
+                        return Outcome("waiting", branch, f"{word}; choose the model of the next "
+                                       "round", rounds=tried, question=ask)
                 try:
                     before = _staged(wt)
                     said = stage(diagnoser, "diagnosis", n, level, model, evidence=evidence)
