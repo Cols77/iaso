@@ -103,7 +103,7 @@ def test_sr397_ex7_fresh_session_with_only_the_subject_outside_the_repo(core) ->
     fake = Fake()
     go(core, ["SR-001"], fake)
     call = fake.calls[0]
-    assert call["session_id"] is None and call["system"].startswith(proofcheck.BRIEF)
+    assert call["session_id"] is None and call["system"].startswith(proofcheck.BRIEF[:200])
     for text in ("Thing SR-001", "given a thing; when it runs; then it works",
                  "run the SR-001 command", str(core.root)):
         assert text in call["message"]
@@ -207,7 +207,11 @@ def test_dec471_an_evaluator_that_changes_the_tree_could_not_check(core) -> None
 
 
 def test_dec471_an_edit_to_an_already_changed_file_is_seen(core) -> None:
-    (Path(core.root) / "README.md").write_text("dirty before the run\n", encoding="utf-8")
+    note = Path(core.root) / "notes.txt"
+    note.write_text("untracked before the run\n", encoding="utf-8")
+    before = proofcheck._fingerprint(core.root)
+    note.write_text("edited during the run\n", encoding="utf-8")
+    assert proofcheck._fingerprint(core.root) != before
     rows = go(core, ["SR-001"], Fake(touch=core.root))
     assert (rows[0]["verdict"] == "could not check"
             and "changed the built tree" in rows[0]["summary"])
@@ -733,3 +737,144 @@ def test_sr481_a_hermes_run_logs_hermes_and_its_model_not_the_owners_claude_pick
                                    name, "verified", "ok", Path()))
     row = modelruns.read(core.root)[-1]
     assert (row["provider"], row["model"]) == ("hermes", hermes_models.DEFAULT_MODEL)
+
+
+@pytest.mark.sr("SR-397")
+def test_5b54fe3b_the_claude_evaluator_works_on_its_own_copy_never_the_real_checkout(
+        core, monkeypatch, capsys) -> None:
+    """report-5b54fe3b: the Claude evaluator got --add-dir on the built tree with edits accepted
+    and could commit in it. It now gets no --add-dir; the harness makes its copy (no hard links,
+    origin removed) in its workspace, and a case run from it refuses the real checkout."""
+    import subprocess
+
+    from iaso.evaluate import run as runmod
+
+    seen = {}
+
+    def turn(binary, scratch, message, **kw):
+        tree = scratch / "tree"
+        seen.update(kw=kw, tree=tree, has_copy=(tree / ".iaso").is_dir(), message=message,
+                    remotes=subprocess.run(["git", "-C", str(tree), "remote"], text=True,
+                                           capture_output=True).stdout)
+        return Fake()(binary, scratch, message, **kw)
+
+    go(core, ["SR-001"], turn)
+    kw = seen["kw"]
+    assert kw["extra"] == [] and seen["has_copy"] and seen["remotes"].strip() == ""
+    workspace = seen["tree"].parent
+    assert kw["env"][runmod.EVAL_WORKSPACE] == str(workspace)
+    assert str(Path(core.root).resolve()) in kw["env"][runmod.EVAL_TREE].split(os.pathsep)
+    assert f"--root {workspace}/tree" in kw["system"] and "--built-tree" in kw["system"]
+    for name in ("EVAL_WORKSPACE", "EVAL_TREE"):
+        monkeypatch.setenv(getattr(runmod, name), kw["env"][getattr(runmod, name)])
+    why = runmod.case_outside_copy(workspace / "c", workspace / "runs", core.root, [])
+    assert "outside your workspace" in why
+
+
+@pytest.mark.sr("SR-397")
+def test_3f272f4d_a_wrong_built_implementation_is_not_verified_by_a_case(tmp_path) -> None:
+    """report-3f272f4d: a case's agent rewrote a planted wrong discount.py correctly in an empty
+    scratch repository and the evaluator verified code it never saw. With the built tree, the
+    scratch repository holds the planted code (never the host's records or settings), the agent
+    leaves it alone and the check on the discount fails; without it the folder is empty."""
+    import subprocess
+
+    from iaso.evaluate import run as runmod
+    from iaso.evaluate.tasks import Task
+
+    built = tmp_path / "built"
+    built.mkdir()
+    (built / "discount.py").write_text("def discount(p, pct):\n    return p - 1\n",
+                                       encoding="utf-8")
+    (built / "AGENTS.md").write_text("builder notes\n", encoding="utf-8")
+    for args in (["init", "-q", "-b", "main"], ["add", "-A"],
+                 ["-c", "user.email=t@t", "-c", "user.name=T", "commit", "-q", "-m", "x"]):
+        subprocess.run(["git", "-C", str(built), *args], check=True)
+    checks = tmp_path / "checks"
+    checks.mkdir()
+    (checks / "test_discount.py").write_text(
+        "from discount import discount\n\ndef test_ten_percent():\n"
+        "    assert discount(100, 10) == 90\n", encoding="utf-8")
+    task = Task("discount", "", "", ["use the discount"], checks)
+
+    class Idle:
+        def __call__(self, binary, scratch, message, **kw):
+            self.had = (scratch / "discount.py").is_file(), (scratch / "AGENTS.md").is_file()
+            return {"text": "ok", "session_id": "s", "error": "", "capped": False}
+
+    class Silent:
+        def answer(self, brief, request, reply):
+            return {"asks": False, "answer": ""}
+
+    def go_case(built_flag):
+        idle = Idle()
+        out = runmod.run_task(built, task, model="haiku", owner=Silent(), claude=idle,
+                              binary="claude", runs_dir=tmp_path / f"runs{built_flag}",
+                              built=built_flag)
+        return idle.had, out.score
+
+    had, score = go_case(True)
+    assert had == (True, False) and score["checks_passed"] == 0 and score["checks_total"] == 1
+    assert go_case(False)[0] == (False, False)
+
+
+@pytest.mark.sr("SR-397")
+def test_5b54fe3b_review_the_claude_brief_is_not_the_hermes_one(tmp_path) -> None:
+    text = proofcheck.hermes_brief(tmp_path / "ws", tmp_path / "app", "haiku", "claude-code")
+    assert "Hermes" not in text and "--host hermes" not in text and "--model" not in text
+    assert f"--root {tmp_path}/ws/tree" in text and "--built-tree" in text
+
+
+@pytest.mark.sr("SR-397")
+def test_5b54fe3b_review_a_dirty_or_uncopyable_tree_is_could_not_check(core, tmp_path) -> None:
+    import subprocess
+
+    def commit() -> None:
+        for a in (["add", "-A"], ["-c", "user.email=t@t", "-c", "user.name=T", "commit", "-q",
+                                  "-m", "x", "--allow-empty"]):
+            subprocess.run(["git", "-C", str(core.root), *a], check=True)
+
+    commit()
+    fake = Fake()
+    assert go(core, ["SR-001"], fake)[0]["verdict"] == "verified"
+    (core.root / "README.md").write_text("edited\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(core.root), "add", "README.md"], check=True)
+    commit()
+    (core.root / "README.md").write_text("again\n", encoding="utf-8")
+    fake = Fake()
+    row = go(core, ["SR-001"], fake)[0]
+    assert "uncommitted changes" in row["summary"] and not fake.calls
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "tree").mkdir()
+    (ws / "tree" / "x").write_text("x", encoding="utf-8")   # clone refuses a non-empty folder
+    from iaso.evaluate import run as runmod
+
+    subprocess.run(["git", "-C", str(core.root), "checkout", "--", "README.md"], check=True)
+    assert "could not be made" in proofcheck._make_copy(core.root, ws)
+    del runmod
+
+
+@pytest.mark.sr("SR-397")
+def test_3f272f4d_review_seeding_skips_links_and_nested_agent_files_and_a_non_repo_exits(
+        tmp_path, capsys) -> None:
+    import subprocess
+
+    from iaso.evaluate import run as runmod
+
+    built, scratch = tmp_path / "built", tmp_path / "s"
+    (built / "sub" / ".claude").mkdir(parents=True)
+    scratch.mkdir()
+    (built / "sub" / ".claude" / "a").write_text("a", encoding="utf-8")
+    (built / "sub" / "CLAUDE.md").write_text("n", encoding="utf-8")
+    (built / "code.py").write_text("x = 1\n", encoding="utf-8")
+    (built / "link").symlink_to("/etc/hostname")
+    for a in (["init", "-q", "-b", "main"], ["add", "-A"],
+              ["-c", "user.email=t@t", "-c", "user.name=T", "commit", "-q", "-m", "x"]):
+        subprocess.run(["git", "-C", str(built), *a], check=True)
+    runmod.seed_built_tree(scratch, built)
+    assert sorted(p.name for p in scratch.rglob("*") if p.is_file()) == ["code.py"]
+    assert "link" in capsys.readouterr().out
+    folder = _case_folder(tmp_path / "c")
+    assert cli.main(["evaluate", "case", str(folder), "--built-tree", "--root",
+                     str(tmp_path / "plain"), "--runs-dir", str(tmp_path / "r")]) in (1, 2)
