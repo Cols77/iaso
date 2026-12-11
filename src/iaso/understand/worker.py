@@ -818,7 +818,7 @@ class _Pass:
             return "ok", done.answer, done.dispatcher, done.left, done.line or ""
         scale = dispatch.budget_scale.set(budget_scale_for(self.root, self.session))
         try:
-            dispatcher = dispatch.configured(self.core)
+            dispatcher = dispatch.configured(self.core, role="reader")
         except NoModel as exc:
             return "err", "dispatch", str(exc), "", ""
         finally:

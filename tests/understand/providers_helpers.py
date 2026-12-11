@@ -4,9 +4,12 @@ start, so a test can say which provider ran and which never started. Never a rea
 from __future__ import annotations
 
 import json
+import shutil
 import stat
 import sys
 from pathlib import Path
+
+import pytest
 
 from iaso.contracts import Job
 
@@ -62,3 +65,20 @@ def write_yaml(path: Path, data: dict) -> None:
 
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
+
+
+def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *names: str,
+            key: bool = False) -> Path:
+    """A PATH holding exactly the commands ``names`` (empty executables)."""
+    bin_dir = fake_commands(tmp_path / "bin", codex=False, claude=False)
+    for name in names:
+        (bin_dir / name).write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        (bin_dir / name).chmod(0o755)
+    git = shutil.which("git")   # the only real command kept on the faked PATH
+    if git and not (bin_dir / "git").exists():
+        (bin_dir / "git").symlink_to(git)
+    monkeypatch.setenv("PATH", str(bin_dir))
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    if key:
+        monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+    return bin_dir

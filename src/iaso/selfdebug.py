@@ -51,6 +51,50 @@ class Outcome:
     detail: str = ""
     line: str = ""              # a line to say once (the judge could not be reached)
     rounds: list[str] = field(default_factory=list)
+    question: dict[str, Any] | None = None   # SR-514: the model chooser a waiting case asks
+
+
+def _larger(size: str, model: str, bench: dict[str, Any] | None, *,
+            strict: bool = True) -> list[dict[str, Any]]:
+    """SR-514: the models of a larger size (or this size, not strict) than ``size`` reachable
+    here, smallest size first, the agent in use first within a size; a benchmark run keeps only
+    the providers it allows and, free-only, the free models."""
+    from iaso.config import LEVELS
+    from iaso.understand.dispatch import catalogue
+
+    bench = bench or {}
+    if bench.get("provider"):
+        offered = [{"provider": bench["provider"], **m}
+                   for m in catalogue.CATALOGUE[bench["provider"]]["models"]]
+    else:
+        offered = catalogue.eligible("fixer")["offered"]
+    i = LEVELS.index(size if size in LEVELS else "sonnet") + (1 if strict else 0)
+    keep = [o for o in offered if LEVELS.index(o["size"]) >= i and o["model"] != model
+            and (not bench.get("allowed") or o["provider"] in bench["allowed"])
+            and not (bench.get("free_only") and not o["free"])]
+    return sorted(keep, key=lambda o: LEVELS.index(o["size"]))
+
+
+WAIT_KEYS = ("waiting", "question", "tried", "next_round", "benchmark", "resume_pick")
+
+
+def picked(core: Any, case: dict[str, Any]) -> tuple[str, str]:
+    """``(label, digest)`` of the owner's answer to the case's saved model chooser: the latest
+    question-tool answer (``provider:model``) to exactly that question that no run has taken yet
+    (``consumed`` holds the digests taken), else ``("", "")``. Asked in the owner's session;
+    the question-answer hook logged it. An old answer never answers a later, equal wait."""
+    from iaso.log import last_of
+
+    ask = case.get("question")
+    if not isinstance(ask, dict) or not ask.get("question"):
+        return "", ""
+    labels = [o["label"] for o in ask.get("options") or ()]
+    taken = set(case.get("consumed") or ())
+    hit = last_of(core.paths, "events", ("question-answer",), lambda e: (
+        e.payload.get("via") == "question-tool" and not e.payload.get("non_answer")
+        and e.payload.get("question") == ask["question"] and e.payload.get("answer") in labels
+        and e.digest not in taken))
+    return (str(hit.payload["answer"]), str(hit.digest)) if hit is not None else ("", "")
 
 
 def _own(root: Path) -> bool:
@@ -765,7 +809,12 @@ def _commit(wt: Path, wt_core: Any, case: dict[str, Any], model: str) -> None:
 
 def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
         runner: Runner | None = None, judge: Any = None, diagnoser: Any = None,
-        reviewer: Any = None, guard: Any = None) -> Outcome:
+        reviewer: Any = None, guard: Any = None, pick: str | None = None,
+        benchmark: dict[str, Any] | None = None) -> Outcome:
+    """SR-514: a failed round never moves to a larger model by itself: the case waits with a
+    model chooser (``Outcome.question``, also saved in the case file) and runs again, from the
+    round it stopped at, with ``pick="<provider>:<model>"``; a ``benchmark`` run (a dict: allowed
+    providers, free_only, provider) waits too and only limits which models are offered."""
     from iaso import stale
     from iaso.api import open_core
     from iaso.judgment import waiting_line
@@ -773,7 +822,8 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
     root = Path(core.root)
     if not _own(root):
         return handle(core, case, rounds=rounds, fixer=fixer, runner=runner, judge=judge,
-                      diagnoser=diagnoser, reviewer=reviewer, guard=guard)
+                      diagnoser=diagnoser, reviewer=reviewer, guard=guard, pick=pick,
+                      benchmark=benchmark)
     branch = f"debug/{_slug(case['id'])}"
     if landed(root, branch):        # an earlier fix is in HEAD: nothing to run, nothing to merge
         debug.resolve(root, [case["id"]])
@@ -783,6 +833,14 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
     if claude_binary() is None and fixer is None:   # no work copy for a missing command
         return Outcome("waiting", branch, f"{claude_missing()}; "
                        "the case stays open and runs again when it is found")
+    saved = next((c for c in debug.all_cases(root) if c["id"] == case["id"]), {})
+    pick = pick or saved.get("resume_pick") or None     # a resume that was cut off goes on
+    waiting = bool(saved.get("question") or saved.get("resume_pick"))   # a wait is open
+    if benchmark is None and waiting and saved.get("benchmark"):    # a free-only run stays so
+        benchmark = saved["benchmark"]
+    if saved.get("question") and not pick:    # no pick: nothing runs
+        return Outcome("waiting", branch, saved.get("waiting") or "waiting for the owner's pick",
+                       rounds=list(saved.get("tried") or []), question=saved["question"])
     made = not (state_dir(root) / "wt" / f"debug-{_slug(case['id'])}").exists()
     try:
         wt, branch = _worktree(root, case["id"])
@@ -805,9 +863,15 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
     reviewer = reviewer or FixerDispatcher(
         agent="reviewer", schema=REVIEW_SCHEMA, mode="default", tools=READ_ONLY,
         session=session, root=root)
-    # report-1515dad2: earlier rounds' findings and the round reached survive a wait
-    evidence, tried = _evidence(core, case), [str(t) for t in case.get("tried") or []]
+    # report-1515dad2, SR-514: earlier rounds' findings and the round reached survive any wait
+    # (a usage limit, the owner's pick): the run resumes at the round after the last one tried
+    evidence = _evidence(core, case)
+    tried = [str(t) for t in saved.get("tried") or case.get("tried") or []]
+    start = min(len(tried) + 1, rounds)
+    if pick and waiting:   # kept until the resumed round has started: a kill loses no round
+        debug._update(root, [case["id"]], resume_pick=pick)
     from iaso.config import LEVELS, model_of
+    from iaso.understand import modelmenu
 
     cfg = core.config
     models = [{"stage": "evidence", "model": model_of(cfg, cfg.understand.judge_model)}]
@@ -824,11 +888,78 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
 
     with _job_env():
         try:
-            for n in range(min(len(tried) + 1, rounds), rounds + 1):
+            for n in range(start, rounds + 1):
                 debug._update(root, [case["id"]], stage="fix", round=n, pid=os.getpid())
-                # SR-389: a failed round is retried one level up, never past the largest
-                level = first if n == 1 else LEVELS[min(base + n - 1, len(LEVELS) - 1)]
-                model = model_of(cfg, level)
+                if n == start:
+                    level, model = first, model_of(cfg, first)
+                    if pick:    # the owner's pick (SR-514); shortcut: its provider is not routed
+                        model = pick.split(":", 1)[-1]
+                        if benchmark and benchmark.get("free_only") and not any(
+                                o["model"] == model for o in _larger("haiku", "", benchmark,
+                                                                     strict=False)):
+                            end, why = "owner", (f"{model} is not a free model; a free-only "
+                                                 "run never uses a paid one")
+                            debug._update(root, [case["id"]], waiting=why, resume_pick="",
+                                          question=saved.get("question"))
+                            return Outcome("waiting", branch, why, rounds=tried,
+                                           question=saved.get("question"))
+                        level = next((o["size"] for o in _larger("haiku", "", None, strict=False)
+                                      if o["model"] == model), first)
+                        if saved.get("question"):   # the round has started: the wait is over
+                            debug._update(root, [case["id"]], waiting="", question=None)
+                    elif benchmark and (benchmark.get("provider") or benchmark.get("free_only")):
+                        up = _larger(LEVELS[base], "", benchmark, strict=False)
+                        if up:
+                            level, model = up[0]["size"], up[0]["model"]
+                        elif benchmark.get("free_only"):     # never a paid model to start with
+                            state, why = "fail", "no free model is reachable"
+                            break
+                    elif benchmark is None and (owned := modelmenu.pick("fixer")):
+                        model = owned[1]    # SR-481: the menu's pick; its provider routes
+                        level = next((o["size"] for o in _larger("haiku", "", None, strict=False)
+                                      if o["model"] == model), first)
+                else:
+                    up = _larger(level, model, benchmark)
+                    pre = (benchmark or {}).get("next")     # an unattended run's pre-pick
+                    moved = ""
+                    if pre == "stay" or (pre == "up" and up):
+                        # SR-514: the owner's pick made up front; the run goes on and logs it
+                        if pre == "up":
+                            level, model = up[0]["size"], up[0]["model"]
+                        moved = (f"stays on {model}" if pre == "stay" else
+                                 f"moved up to {up[0]['provider']}:{model}")
+                        models.append({"stage": f"round {n} model", "level": level,
+                                       "model": model, "by": f"the run's pre-pick: {moved}"})
+                        debug._update(root, [case["id"]], models=models)
+                        print(f"iaso: debug case {case['id']}: round {n} {moved} "
+                              "(the run's pre-pick)")
+                    if not moved:
+                        # SR-514: with no pre-pick, every run, benchmark or not, waits for the pick
+                        last = level == LEVELS[-1]
+                        nxt = None if last else LEVELS[LEVELS.index(level) + 1]
+                        if not up:      # SR-514 EX-3: say so and stop; no defect report
+                            end, why = "owner", (f"the round on {model} failed and no larger "
+                                                 "model is reachable here; the case stops, "
+                                                 f"nothing was committed (branch {branch})")
+                            debug._update(root, [case["id"]], waiting=why, question=None,
+                                          tried=[], next_round=0, resume_pick="",
+                                          benchmark=None)
+                            return Outcome("owner", branch, why, rounds=tried)
+                        word = (f"no larger model is set: the {nxt} size names {model} too"
+                                if nxt and model_of(cfg, nxt) == model else
+                                f"the round on {model} failed")
+                        end = "owner"
+                        ask = {"question": f"iaso debug case {case['id']}: {word}. Which "
+                                           "larger model should the next round use?",
+                               "options": [{"label": f"{o['provider']}:{o['model']}",
+                                            "description": o.get("reason")
+                                            or f"a {o['size']} model"} for o in up]}
+                        # readable from the case file, not only the returned Outcome
+                        debug._update(root, [case["id"]], stage="owner", waiting=f"{word}; choose "
+                                      "the model of the next round", question=ask, tried=tried,
+                                      next_round=n, benchmark=benchmark, resume_pick="")
+                        return Outcome("waiting", branch, f"{word}; choose the model of the next "
+                                       "round", rounds=tried, question=ask)
                 try:
                     before = _staged(wt)
                     said = stage(diagnoser, "diagnosis", n, level, model, evidence=evidence)
@@ -876,7 +1007,9 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                     line = waiting_line(root, "self-debug", why) or ""
                     return Outcome("held", branch, why, line, tried)
                 if not state:
-                    debug._update(root, [case["id"]], branch=branch)   # DEC-317: ready to land
+                    # DEC-317: ready to land
+                    debug._update(root, [case["id"]], branch=branch, waiting="", question=None,
+                                  tried=[], next_round=0, resume_pick="", benchmark=None)
                     debug.resolve(root, [case["id"]])
                     drop_copy(root, wt, branch)   # report-251bc353: the branch keeps it
                     return Outcome("fixed", branch, _noted(f"fixed on {branch}", why),
@@ -892,6 +1025,8 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
     said = [*tried, f"not counted as a round: {why}"] if state == "late" else tried
     text = "; ".join(said) + f". Missing: {why}. Nothing was committed (branch {branch})."
     debug.report(root, case["id"], text)
+    # the resume (if any) is over: a later plain fix() starts fresh, not at the old round
+    debug._update(root, [case["id"]], resume_pick="", next_round=0, tried=[], benchmark=None)
     return Outcome("reported", branch, text, rounds=tried)
 
 
@@ -907,8 +1042,19 @@ def handle(core: Any, case: dict[str, Any], **kw: Any) -> Outcome:
     src = open_core(Path(cfg.source))
     path = debug._case_path(src.root, case["id"])
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({**case, "state": "open"}), encoding="utf-8")
+    kept = {}   # a wait the source checkout saved (question, tried, next_round...) is kept
+    if path.exists():
+        try:
+            kept = {k: v for k, v in json.loads(path.read_text("utf-8")).items()
+                    if k in WAIT_KEYS}
+        except (OSError, ValueError):
+            kept = {}
+    with debug._locked(path):
+        debug._save(path, {**case, **kept, "state": "open"})
     out = fix(src, case, **kw)
+    # the owner's session reads this checkout's case file: the wait is shown here too
+    now = next((c for c in debug.all_cases(src.root) if c["id"] == case["id"]), {})
+    debug._update(root, [case["id"]], **{k: now.get(k) for k in WAIT_KEYS if k in now})
     if out.state == "fixed":
         debug.resolve(root, [case["id"]])
     elif out.state == "reported":

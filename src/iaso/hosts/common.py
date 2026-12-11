@@ -275,6 +275,12 @@ def instruction_block(argv: Sequence[str], host: str, *, hooks: bool) -> str:
         f"  resolve them to records (`{iaso} explain`, `{iaso} status`, `{iaso} show`) "
         "and",
         "  answer in the owner's terms, not code terms.",
+        f"- `/iaso models` (SR-481): run `{iaso} models menu --json`, ask the owner one "
+        "question per part",
+        "  with your question tool (current model named, recommended one first with its "
+        "reason), then",
+        f"  save each answered part with `{iaso} models set <part> <provider>:<model>`; a "
+        "skipped part stays.",
         "- iaso's judge approves on the owner's behalf; no approval command exists",
         "  (approve, revoke, relay are refused); never run",
         f"  config auto-approve (adapter: {host}).",

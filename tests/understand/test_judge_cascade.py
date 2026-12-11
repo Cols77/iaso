@@ -169,7 +169,7 @@ def test_ex3_judge_model_setting_picks_the_model_that_judges(
     asked: list[str | None] = []
     fake = FakeDispatcher({"judge": verdict_answer(("SR-001", "supported", 0.9))})
 
-    def configured(core: Any, *, model: str | None = None) -> FakeDispatcher:
+    def configured(core: Any, *, model: str | None = None, **kw: Any) -> FakeDispatcher:
         asked.append(model)
         return fake
 

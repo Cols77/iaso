@@ -129,14 +129,14 @@ class Judge:
         return self.answer
 
 
-def _fix(repo: Path, fixer: Fixer, answer: Meaning, rounds: int = 3):
+def _fix(repo: Path, fixer: Fixer, answer: Meaning, rounds: int = 3, **extra):
     core = open_core(repo)
     case = next(c for c in debug.open_cases(repo) if c["id"] == CASE)
     runner, sonnet = Runner(fixer), Judge(answer)
     from debug.staged import ok_stages  # SR-388: the diagnosis and the review, scripted
 
     out = selfdebug.fix(core, case, rounds=rounds, fixer=fixer, runner=runner, judge=sonnet,
-                        **ok_stages())
+                        **ok_stages(), **extra)
     return out, runner, sonnet
 
 
@@ -200,15 +200,14 @@ def test_ex3_a_changed_meaning_is_one_owner_question_and_no_commit(
     assert "SR-001" not in text.split('"records"')[0]
 
 
-def test_ex4_three_failed_rounds_end_as_a_defect_report_and_ask_nothing(
+def test_ex4_a_failed_round_waits_for_the_owners_pick_and_ask_the_judge_nothing(
         iaso_repo: Path) -> None:
+    # SR-514: no run climbs by itself; the next round waits for the owner's pick
     fixer = Fixer(fixes_nothing)
     out, _, _ = _fix(iaso_repo, fixer, Meaning(True, "same"))
-    assert out.state == "reported" and len(out.rounds) == 3
-    assert fixer.models == ["sonnet", "opus", "fable"] and len(fixer.previous) == 2
+    assert out.state == "waiting" and len(out.rounds) == 1 and fixer.models == ["sonnet"]
     (row,) = [c for c in debug.open_cases(iaso_repo) if c["id"] == CASE]
-    assert "round 1" in row["report"] and "round 3" in row["report"]
-    assert "Missing:" in row["report"] and "Nothing was committed" in row["report"]
+    assert row["stage"] == "owner" and row["question"] == out.question
     assert _git(iaso_repo, "rev-list", "--count", f"main..{BRANCH}").strip() == "0"
     assert not judge.questions_path(iaso_repo, stale.current_session(iaso_repo)).exists()
 
@@ -403,12 +402,14 @@ def test_a_limit_in_round_two_resumes_there_with_round_one_kept(iaso_repo: Path)
 
     fixer = Fixer(fixes_nothing, limit, fixes_add)
     out, _, _ = _fix(iaso_repo, fixer, Meaning(True, "same"))
-    assert out.state == "waiting" and len(out.rounds) == 1
-    assert fixer.models and len(fixer.models) == 2          # rounds 1 and 2 ran
+    assert out.state == "waiting" and out.question          # SR-514: round 2 waits for a pick
+    out, _, _ = _fix(iaso_repo, fixer, Meaning(True, "same"), pick="claude-code:opus")
+    assert out.state == "waiting" and len(out.rounds) == 1 and not out.question   # the limit
+    assert fixer.models == ["sonnet", "opus"]               # rounds 1 and 2 ran
     fixer.steps = [fixes_add]
     fixer.models.clear()
     out, _, _ = _fix(iaso_repo, fixer, Meaning(True, "same"))
-    assert out.state == "fixed" and len(fixer.models) == 1   # only round 2 ran
+    assert out.state == "fixed" and fixer.models == ["opus"]   # only round 2 ran, on the pick
     assert fixer.previous and fixer.previous[0].startswith("round 1:")
 
 
@@ -418,6 +419,9 @@ def test_a_failure_whose_text_holds_a_limit_phrase_is_still_a_round(iaso_repo: P
         raise RuntimeError("the review found: it handles 'usage limit' wrongly")
 
     out, _, _ = _fix(iaso_repo, Fixer(says), Meaning(True, "same"))
+    assert out.state == "waiting" and len(out.rounds) == 1   # a counted round, then a pick
+    for pick in ("claude-code:opus", "claude-code:fable"):   # SR-514: each next round's pick
+        out, _, _ = _fix(iaso_repo, Fixer(says), Meaning(True, "same"), pick=pick)
     assert out.state == "reported" and len(out.rounds) == 3
 
 
