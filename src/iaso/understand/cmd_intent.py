@@ -70,10 +70,42 @@ def save(path: Path, data: dict[str, Any]) -> None:
     """Write the loop state with its ``step``: the first stage not passed, ``proven`` after all."""
     data["step"] = next((s for s in STAGES if not _passed(data, s)), "proven")
     files.write_json_atomic(path, data)
+    _mirror_to_handed_copy(path, data)
     if len(path.parents) > 4:       # <root>/.iaso/session/<id>/intent/<file>
         from iaso.understand import loops
 
         loops.touch(path.parents[4])
+
+
+_MIRRORED = ("stages", "step", "tasks", "stopped", "intent")
+
+
+def _mirror_to_handed_copy(path: Path, data: Mapping[str, Any]) -> None:
+    """SR-291 EX-10: an adopted loop keeps the copy it was handed from in step, so once the
+    worktree it went on in is gone, the band's fallback to that copy shows where the loop
+    really got to, not its pre-handover step. Written by the loop's own flow, only while
+    that copy still names this one as its taker; ``handed_to`` stays, so the CLI still
+    counts the loop once."""
+    src = data.get("adopted_from")
+    if not isinstance(src, Mapping) or not isinstance(src.get("root"), str) \
+            or not isinstance(src.get("session"), str) or not data.get("digest"):
+        return
+    there = loop_path(Path(src["root"]), src["session"], str(data["digest"]))
+    if len(path.parents) <= 4 or not there.is_file():
+        return      # the handed copy is gone (or this is no loop file): nothing to keep in step
+    old = files.read_json(there)
+    to = old.get("handed_to") if isinstance(old, Mapping) else None
+    if not isinstance(to, Mapping) or not isinstance(to.get("root"), str) \
+            or not isinstance(to.get("session"), str) \
+            or loop_path(Path(to["root"]), to["session"], str(data["digest"])).resolve() \
+            != path.resolve():
+        return      # handed on elsewhere since: that taker keeps it in step, not this one
+    mirrored = {**old, **{k: data[k] for k in _MIRRORED if k in data}}
+    if "stopped" not in data:
+        mirrored.pop("stopped", None)
+    if "tasks" not in data:
+        mirrored.pop("tasks", None)
+    files.write_json_atomic(there, mirrored)
 
 
 def _stop(path: Path, data: dict[str, Any], what: str) -> None:
