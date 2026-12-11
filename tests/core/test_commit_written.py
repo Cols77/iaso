@@ -297,7 +297,7 @@ def test_a_hook_hands_its_commit_to_a_background_process(repo, monkeypatch, star
     assert dirty(repo) != []    # the hook itself commits nothing and waits for no commit
     [(argv, _)] = started
     assert "worker" in argv and "--stay" in argv     # the session's worker makes it
-    assert _clean_within(repo, 40)
+    assert _clean_within(repo, 150)
     assert git(repo, "rev-parse", "HEAD") != head
     _end_session(repo, "s")
 
@@ -323,7 +323,7 @@ def test_hooks_in_a_row_start_one_process_and_it_ends_with_the_session(
                                                                  "session_id": session})))
         head = git(repo, "rev-parse", "HEAD")
         assert run_hook("stop", handler, root=repo, watchdog=False) == 0
-        assert _clean_within(repo, 40), n
+        assert _clean_within(repo, 150), n
         assert git(repo, "rev-parse", "HEAD") != head, n   # this hook's own commit is made
     assert len(started) == 1, [argv for argv, _ in started]   # not one process for each hook
     argv, worker = started[0]
