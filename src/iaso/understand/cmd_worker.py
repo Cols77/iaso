@@ -1,5 +1,6 @@
-"""``iaso understand worker --session <id> [--root PATH] [--once]``: the worker in the
-foreground (for tests and a terminal); ``start_detached`` starts the same command detached."""
+"""``iaso understand worker --session <id> [--root PATH] [--once|--stay]``: the worker in the
+foreground (for tests and a terminal); ``start_detached`` starts the same command detached,
+with ``--stay``: it waits for the session's work until the session ends."""
 
 from __future__ import annotations
 
@@ -20,6 +21,8 @@ def run(command: str, argv: list[str]) -> int:
     parser.add_argument("--session", required=True)
     parser.add_argument("--root", default=None)
     parser.add_argument("--once", action="store_true", help="run what is queued, then stop")
+    parser.add_argument("--stay", action="store_true",
+                        help="wait for the session's next work until the session ends")
     try:
         args = parser.parse_args(argv)
     except SystemExit as exc:
@@ -32,7 +35,7 @@ def run(command: str, argv: list[str]) -> int:
     if args.once:
         worker.run_once(core, args.session)
     else:
-        worker.run_loop(core, args.session)
+        worker.run_loop(core, args.session, stay=args.stay)
     return 0
 
 

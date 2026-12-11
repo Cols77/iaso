@@ -9,10 +9,12 @@ inputs make a new id) and asks for a worker without waiting for it. Inside a job
 from __future__ import annotations
 
 import calendar
+import datetime
 import os
 import re
 import shutil
 import time
+import zoneinfo
 from pathlib import Path
 from typing import Any
 
@@ -44,19 +46,60 @@ def retry_failed(core: Any, session: str) -> list[str]:
         return []
     root = Path(core.root)
     again: list[str] = []
-    in_row = consecutive_failures(root, session)
-    for outcome in failures(core, session):
-        if not due(outcome, in_row) or jobs.load(root, session, outcome.job) is None:
-            continue
-        try:
-            jobs.result_path(root, session, outcome.job).unlink()
-        except OSError:
-            continue
-        ledger.forget(root, session, outcome.job)
-        again.append(outcome.job)
+    in_row, waits = consecutive_failures(root, session), _waits(root, session)
+    for sid in [session, *_ended(root, session)]:
+        for outcome in failures(core, sid):
+            if sid != session and not outcome.job.startswith(SELFDEBUG):
+                continue            # only a fixer's case is taken over from a gone session
+            if not due(outcome, in_row, waits=waits) or jobs.load(root, sid, outcome.job) is None:
+                continue
+            if sid != session:      # report-1515dad2: a gone session's waiting selfdebug job
+                _adopt(core, session, sid, outcome.job)
+                continue
+            try:
+                jobs.result_path(root, session, outcome.job).unlink()
+            except OSError:
+                continue
+            ledger.forget(root, session, outcome.job)
+            again.append(outcome.job)
     if again:
         worker.start_detached(root, session)
     return again
+
+
+def _ended(root: Path, session: str) -> list[str]:
+    """The sessions whose folder the SessionEnd hook marked: no worker runs their jobs."""
+    me = files.session_dir(root, session).name
+    # only those holding a fixer's job: a prompt hook reads no other gone session's results
+    return [f.parent.name for f in sorted(files.session_dir(root, session).parent.glob(
+        "*/ended.json")) if f.parent.name != me
+        and next((f.parent / "jobs").glob(f"{SELFDEBUG}*.json"), None) is not None]
+
+
+SELFDEBUG = "selfdebug-"   # the id prefix of a fixer's job (``understand.selfdebug``)
+
+
+def _adopt(core: Any, session: str, old: str, job_id: str) -> None:
+    """report-1515dad2: a selfdebug job an ended session left waiting runs in this one (the case
+    is still open); the old job is closed so no later prompt takes it again."""
+    from iaso.understand import selfdebug
+
+    job = jobs.load(Path(core.root), old, job_id)
+    new = selfdebug.build(core, session, case=job.inputs.get("case")) \
+        if job is not None and job.kind == selfdebug.kind else None
+    if new is not None:
+        enqueue(core, new)
+        close(core, old, job_id, f"taken over by session {session}")
+    elif job is not None:   # its case is no longer open: no later prompt looks at it again
+        close(core, old, job_id, "its case is no longer open")
+
+
+def _waits(root: Path, session: str) -> int:
+    data = files.read_json(files.failures_path(Path(root), session))
+    try:
+        return int(data.get("waits") or 0) if isinstance(data, dict) else 0
+    except (TypeError, ValueError):
+        return 0
 
 
 # report-a7830a1c: a failure the same inputs always meet again; a changed record is a new job
@@ -67,7 +110,7 @@ HOST_WAIT_S = (60, 300, 1800, 3600)   # by failures in a row: a host that cannot
 UNREACHABLE = re.compile(r"could not be reached", re.I)
 
 
-def due(outcome: JobResult, in_row: int, now: float | None = None) -> bool:
+def due(outcome: JobResult, in_row: int, now: float | None = None, waits: int = 0) -> bool:
     """Whether a failed job is worth running again now: never after a permanent failure; after a
     host failure (``contracts.is_infra``: out of quota, not installed, disk full; or a model
     that could not be reached, ``UNREACHABLE``) or a timeout
@@ -80,12 +123,32 @@ def due(outcome: JobResult, in_row: int, now: float | None = None) -> bool:
     if (not is_infra(text) and not UNREACHABLE.search(text)
             and not text.startswith(("deadline:", "timeout:"))):
         return True
-    wait = HOST_WAIT_S[min(max(in_row, 1), len(HOST_WAIT_S)) - 1]
+    wait = HOST_WAIT_S[min(max(in_row, waits, 1), len(HOST_WAIT_S)) - 1]
     try:
         failed = calendar.timegm(time.strptime(outcome.finished, "%Y-%m-%dT%H:%M:%SZ"))
     except (TypeError, ValueError):
         return True
-    return (time.time() if now is None else now) - failed >= wait
+    # report-1515dad2: a limit that names its reset waits for it, not for the growing delay
+    return (time.time() if now is None else now) >= (reset_at(text, failed) or failed + wait)
+
+
+RESETS = re.compile(r"resets (\d{1,2})(?::(\d\d))?\s*([ap]m)(?: \(([\w/+-]+)\))?", re.I)
+
+
+def reset_at(text: str, after: float) -> float | None:
+    """When "resets 3:30am (Australia/Sydney)" next happens after ``after`` (a minute later, to
+    be sure), or None when the text names no time or a zone that is not known."""
+    found = RESETS.search(text)
+    if found is None:
+        return None
+    try:
+        zone = zoneinfo.ZoneInfo(found[4]) if found[4] else None
+    except (zoneinfo.ZoneInfoNotFoundError, ValueError):
+        return None
+    start = datetime.datetime.fromtimestamp(after, zone)
+    at = start.replace(hour=int(found[1]) % 12 + 12 * (found[3].lower() == "pm"),
+                       minute=int(found[2] or 0), second=0, microsecond=0)
+    return (at if at > start else at + datetime.timedelta(days=1)).timestamp() + 60
 
 
 def failures(core: Any, session: str) -> list[JobResult]:

@@ -44,8 +44,11 @@ def _awaiting(core: Any, scope: set[str] | None) -> list[str]:
     lines = ["1. awaits you:"]
     index = core.index()
     statuses = core.status()
+    from iaso.understand.backlog import judged_ids
+
+    judged = judged_ids(core, [index[i] for i in statuses if i in index])
     pending = [i for i, s in sorted(statuses.items()) if s.confirmation != "confirmed"
-               and _in_scope(i, scope)]
+               and i not in judged and _in_scope(i, scope)]
     if pending:
         from iaso.present.owner_text import AWAITS_JUDGE
 
