@@ -75,6 +75,18 @@ def test_a_round_that_edits_a_requirement_does_not_verify_naming_it(work, capsys
     assert "SR-001" in capsys.readouterr().out
 
 
+def test_a_decision_edit_is_put_back_and_the_fix_holds(work, capsys, monkeypatch) -> None:
+    """SR-509 (DEC-777): the workflow's verify puts the record back and says so."""
+    root, wt = work
+    fixes_add(wt)
+    monkeypatch.setattr(debug, "VERIFY_JUDGE", Judge(Meaning(True, "same", 0.9)))
+    path = next((wt / ".iaso" / "decisions").glob("DEC-001*.md"))
+    before = path.read_text("utf-8")
+    path.write_text(before + "rationale: the fixer thought so\n", "utf-8")
+    assert _verify(root, wt) == 0
+    assert "DEC-001" in capsys.readouterr().out and path.read_text("utf-8") == before
+
+
 def test_ex3_a_meaning_change_is_one_owner_question_and_not_resolved(
         work, capsys, monkeypatch) -> None:
     root, wt = work

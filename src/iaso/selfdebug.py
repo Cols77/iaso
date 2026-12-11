@@ -579,13 +579,45 @@ def _requirement_text(record: Any) -> str:
 
 def _verify(core: Any, wt_core: Any, wt: Path, test: str, runner: Runner, judge: Any,
             baseline: set[str], session: str, case: dict[str, Any]) -> tuple[str, str]:
-    """``("", "")`` when the round holds, else ``(state, why)``: ``fail`` (try again),
-    ``owner`` (a question was filed), ``held`` (no judge) or ``late`` (the tests never ended)."""
+    """``("", note)`` when the round holds, else ``(state, why)``: ``fail`` (try again),
+    ``owner`` (a question was filed), ``held`` (no judge) or ``late`` (the tests never ended).
+    The note, else part of ``why``, names the record edits put back (SR-509)."""
+    note = _put_back(core, wt, case)
+    state, why = _checked(core, wt_core, wt, test, runner, judge, baseline, session, case)
+    return state, _noted(note, why)
+
+
+RECORD_RULE = "a fix changes code; records change only through the owner"
+
+
+def _put_back(core: Any, wt: Path, case: dict[str, Any]) -> str:
+    """SR-509 (DEC-777): the records the round's own change edits go back to HEAD and the round
+    goes on, but for the rewordings SR-499 EX-3 asks the owner about. Returns what the next
+    round's fixer (in earlier_rounds) and the owner (in the outcome) read, or ``""``."""
+    ids = set(record_edits(wt)) - {r for r, _ in _rewritten(wt)}
+    base = f"{state_dir(wt).name}/"
+    edited = [p for p in _changed(wt) if p.startswith(base) and Path(p).stem in ids]
+    for path in edited:
+        if _git(wt, "ls-tree", "HEAD", "--", path).strip():
+            _git(wt, "checkout", "HEAD", "--", path)
+        else:
+            _git(wt, "rm", "-q", "-f", "--", path)
+    if not edited:
+        return ""
+    names = sorted({Path(p).stem for p in edited})
+    core.log_append("events", "selfdebug-guard", {"case": case["id"], "put_back": names})
+    return f"the fix's edits to {', '.join(names)} were put back: {RECORD_RULE}"
+
+
+def _noted(note: str, why: str) -> str:
+    return "; ".join(t for t in (note, why) if t)
+
+
+def _checked(core: Any, wt_core: Any, wt: Path, test: str, runner: Runner, judge: Any,
+             baseline: set[str], session: str, case: dict[str, Any]) -> tuple[str, str]:
     from iaso.links import NO_MODEL
     from iaso.understand import judge as judges
 
-    if edited := record_edits(wt):
-        return "fail", "the fix edits the records " + ", ".join(edited) + " (a fix changes code)"
     too_long = f"the test {test} {TIME_LIMIT}"
     ok, said = runner([test])
     if _late(said):
@@ -800,15 +832,17 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                 try:
                     before = _staged(wt)
                     said = stage(diagnoser, "diagnosis", n, level, model, evidence=evidence)
+                    slip = ""   # DEC-777: the stage's slip, not the fix's failure: undo, go on
                     if _staged(wt) != before:
                         _undo(wt)
-                        raise RuntimeError("the diagnosis changed a file")
+                        slip = "the read-only diagnosis changed a file; the change was undone"
                     cause = {"cause": str(said.get("cause") or ""),
                              "path": str(said.get("path") or "")}
                     got = stage(fixer, "fix", n, level, model, evidence=evidence,
                                 diagnosis=cause)
                     test = str(got.get("test") or "")
                     state, why = ("", "") if test else ("fail", "the fixer named no test")
+                    note = _noted(slip, _put_back(core, wt, case) if not state else "")
                     if not state:
                         seen = stage(reviewer, "review", n, level, model, cause=cause,
                                      change=_staged(wt), records=_touched(wt_core, wt))
@@ -819,6 +853,7 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                         debug._update(root, [case["id"]], stage="tests")
                         state, why = _verify(core, wt_core, wt, test, runner, judge, baseline,
                                              session, case)
+                    why = _noted(note, why)
                     if not state:       # a refused commit fails the round with its cause
                         _commit(wt, wt_core, case, model)
                 except Exception as exc:  # noqa: BLE001 - a round that crashes is a failed round
@@ -844,7 +879,8 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                     debug._update(root, [case["id"]], branch=branch)   # DEC-317: ready to land
                     debug.resolve(root, [case["id"]])
                     drop_copy(root, wt, branch)   # report-251bc353: the branch keeps it
-                    return Outcome("fixed", branch, f"fixed on {branch}", rounds=tried)
+                    return Outcome("fixed", branch, _noted(f"fixed on {branch}", why),
+                                   rounds=tried)
                 if state == "late":     # the environment's: no failed round, no level up
                     break
                 tried.append(f"round {n}: {why}")
