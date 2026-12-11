@@ -486,16 +486,138 @@ def record_edits(wt: Path) -> list[str]:
     return sorted({Path(p).stem for p in _changed(wt)
                    if any(p.startswith(f"{base}/{d}/") for d in RECORD_DIRS)})
 
+def _trace_new_code(core: Any, wt_core: Any, wt: Path, case: dict[str, Any],
+                    judge: Any) -> str:
+    """SR-499: the guards of a normal session before the commit. Each source file the fix adds
+    that no record links gets a proposed requirement linked to it, read by the judge before the
+    commit; code added to a linked file is read by the judge against the
+    requirement it is linked to. Returns why the round fails, or ``""``."""
+    from iaso.capture.records import new_record
+    from iaso.contracts import Target
+
+    _changed(wt)
+    index = wt_core.index()
+    linked = {link.target.path: r for r in index.values() for link in r.links
+              if link.target.path}
+    new = _git(wt, "diff", "--cached", "--diff-filter=A", "--name-only", "HEAD").split()
+    untraced = [p for p in new if p.startswith("src/") and p not in linked]
+    made = []
+    for path in untraced:
+        title = f"{path} added by the fix of {case['id']}"[:80]
+        record = new_record(wt_core, "requirement", {
+            "title": title, "statement": f"{path} does the part of the fix for debug case "
+            f"{case['id']} ({case.get('detail', '')[:120]}) and nothing else."})
+        wt_core.add_link(record.id, "implemented_by", Target(path=path))
+        made.append(record.id)
+    asker = getattr(judge, "within_requirement", None)
+    if asker is None and (untraced or linked):  # the background job passes none: open the real one
+        from iaso.understand.repin import open_judge
+
+        asker = getattr(open_judge(wt_core), "within_requirement", None)
+    # SR-499: each new record is judged before the commit
+    for path, rid in zip(untraced, made, strict=True):
+        if not asker:       # no judge: the record would stay unjudged, so the round holds
+            return f"{UNJUDGED}: {path} ({rid})"
+        meaning = asker(requirement=_requirement_text(wt_core.index()[rid]), path=path,
+                        added=(wt / path).read_text(encoding="utf-8", errors="replace"))
+        if not meaning.unchanged:
+            return f"{path}: the new record {rid} does not hold: {meaning.reason}"
+    if untraced:
+        core.log_append("events", "selfdebug-guard", {"case": case["id"], "untraced": untraced,
+                                                      "records": made})
+    for path, record in linked.items():
+        if path not in new and path in set(_changed(wt)) and asker:
+            added = [ln for ln in _git(wt, "diff", "--cached", "-U0", "HEAD", "--", path)
+                     .splitlines() if ln.startswith("+") and not ln.startswith("+++")]
+            if any(re.match(r"\+\s*(def|class) ", ln) for ln in added):   # new behaviour
+                meaning = asker(requirement=_requirement_text(record), path=path,
+                                added="\n".join(added))
+                if not meaning.unchanged:
+                    return f"{path}: the added code is not within {record.id}: {meaning.reason}"
+    return ""
+
+
+UNJUDGED = "no judge could read the record the fix adds; nothing is committed"
+WORDS = ("title", "statement", "examples", "will", "wont", "assumptions")
+
+
+def _front(text: str) -> dict[str, Any]:
+    import yaml
+
+    parts = text.split("---", 2)
+    return (yaml.safe_load(parts[1]) or {}) if len(parts) == 3 else {}
+
+
+def _ends(record: dict[str, Any]) -> set[tuple[str, str]]:
+    return {(str(link.get("kind")), str(link.get("path") or link.get("to")))
+            for link in record.get("links") or () if isinstance(link, dict)}
+
+
+def _rewritten(wt: Path) -> list[tuple[str, str]]:
+    """SR-499 EX-3: the requirements and intents the fix rewords, removes or unlinks by editing
+    their files; a record the guard step writes is new, so not in HEAD, and not counted."""
+    out = []
+    for path in _changed(wt):
+        if not re.match(r"\.iaso/(requirements|intents)/[^/]+\.md$", path):
+            continue
+        before = _front(_git(wt, "show", f"HEAD:{path}", check=False))
+        if not before:
+            continue
+        after = _front((wt / path).read_text("utf-8")) if (wt / path).exists() else {}
+        if any(before.get(k) != after.get(k) for k in WORDS) or _ends(before) - _ends(after):
+            said = (f'"{before.get("title")}": then "{before.get("statement")}", now '
+                    + (f'"{after.get("statement")}"' if after else "removed"))
+            out.append((str(before.get("id") or Path(path).stem), said))
+    return out
+
+
+def _requirement_text(record: Any) -> str:
+    from iaso.understand.judge import record_text
+
+    return record_text(record)
+
 
 def _verify(core: Any, wt_core: Any, wt: Path, test: str, runner: Runner, judge: Any,
             baseline: set[str], session: str, case: dict[str, Any]) -> tuple[str, str]:
-    """``("", "")`` when the round holds, else ``(state, why)``: ``fail`` (try again),
-    ``owner`` (a question was filed), ``held`` (no judge) or ``late`` (the tests never ended)."""
+    """``("", note)`` when the round holds, else ``(state, why)``: ``fail`` (try again),
+    ``owner`` (a question was filed), ``held`` (no judge) or ``late`` (the tests never ended).
+    The note, else part of ``why``, names the record edits put back (SR-509)."""
+    note = _put_back(core, wt, case)
+    state, why = _checked(core, wt_core, wt, test, runner, judge, baseline, session, case)
+    return state, _noted(note, why)
+
+
+RECORD_RULE = "a fix changes code; records change only through the owner"
+
+
+def _put_back(core: Any, wt: Path, case: dict[str, Any]) -> str:
+    """SR-509 (DEC-777): the records the round's own change edits go back to HEAD and the round
+    goes on, but for the rewordings SR-499 EX-3 asks the owner about. Returns what the next
+    round's fixer (in earlier_rounds) and the owner (in the outcome) read, or ``""``."""
+    ids = set(record_edits(wt)) - {r for r, _ in _rewritten(wt)}
+    base = f"{state_dir(wt).name}/"
+    edited = [p for p in _changed(wt) if p.startswith(base) and Path(p).stem in ids]
+    for path in edited:
+        if _git(wt, "ls-tree", "HEAD", "--", path).strip():
+            _git(wt, "checkout", "HEAD", "--", path)
+        else:
+            _git(wt, "rm", "-q", "-f", "--", path)
+    if not edited:
+        return ""
+    names = sorted({Path(p).stem for p in edited})
+    core.log_append("events", "selfdebug-guard", {"case": case["id"], "put_back": names})
+    return f"the fix's edits to {', '.join(names)} were put back: {RECORD_RULE}"
+
+
+def _noted(note: str, why: str) -> str:
+    return "; ".join(t for t in (note, why) if t)
+
+
+def _checked(core: Any, wt_core: Any, wt: Path, test: str, runner: Runner, judge: Any,
+             baseline: set[str], session: str, case: dict[str, Any]) -> tuple[str, str]:
     from iaso.links import NO_MODEL
     from iaso.understand import judge as judges
 
-    if edited := record_edits(wt):
-        return "fail", "the fix edits the records " + ", ".join(edited) + " (a fix changes code)"
     too_long = f"the test {test} {TIME_LIMIT}"
     ok, said = runner([test])
     if _late(said):
@@ -518,6 +640,25 @@ def _verify(core: Any, wt_core: Any, wt: Path, test: str, runner: Runner, judge:
     src = [p for p in _changed(wt) if p.startswith("src/")]
     if src and not (ran := covering(src))[0]:
         return ("late", LATE) if late else ("fail", f"the covering tests do not pass ({ran[1]})")
+    if rewritten := _rewritten(wt):     # SR-499 EX-3: only the owner changes what a record says
+        names = ", ".join(r for r, _ in rewritten)
+        text = (f"The automatic fix of iaso's fault {case['id']} would change what a "
+                "requirement says, or drop its link to the code: "
+                + "; ".join(said for _, said in rewritten) + ". Should the fix change it?")
+        judges.add_question(core, session, {
+            "key": judges.question_key(text), "job": f"selfdebug:{case['id']}",
+            "records": [{"id": r} for r, _ in rewritten], "question": text, "header": "Self-fix",
+            "options": [{"label": "Keep the record as it is (Recommended)",
+                         "description": "The fix is not committed; the fault stays open for a "
+                                        "fix within what the record says. Recommended: a fix "
+                                        "never changes your intent on its own."},
+                        {"label": "Change it",
+                         "description": "The record is changed as the fix needs and reviewed "
+                                        "like any change you ask for."}]})
+        return "owner", f"the fix would change {names}: one question asked"
+    guarded = _trace_new_code(core, wt_core, wt, case, judge)    # SR-499
+    if guarded:     # an unreachable judge holds the step, as anywhere else (INT-096 A-1)
+        return ("held" if guarded.startswith(UNJUDGED) else "fail"), guarded
     states = [s for s in wt_core.link_states() if s.state in ("stale", "dangling")]
     now = {s.link.id for s in states}
     wanted = sorted(now - baseline | ({case["target"]} & now))
@@ -691,15 +832,17 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                 try:
                     before = _staged(wt)
                     said = stage(diagnoser, "diagnosis", n, level, model, evidence=evidence)
+                    slip = ""   # DEC-777: the stage's slip, not the fix's failure: undo, go on
                     if _staged(wt) != before:
                         _undo(wt)
-                        raise RuntimeError("the diagnosis changed a file")
+                        slip = "the read-only diagnosis changed a file; the change was undone"
                     cause = {"cause": str(said.get("cause") or ""),
                              "path": str(said.get("path") or "")}
                     got = stage(fixer, "fix", n, level, model, evidence=evidence,
                                 diagnosis=cause)
                     test = str(got.get("test") or "")
                     state, why = ("", "") if test else ("fail", "the fixer named no test")
+                    note = _noted(slip, _put_back(core, wt, case) if not state else "")
                     if not state:
                         seen = stage(reviewer, "review", n, level, model, cause=cause,
                                      change=_staged(wt), records=_touched(wt_core, wt))
@@ -710,6 +853,7 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                         debug._update(root, [case["id"]], stage="tests")
                         state, why = _verify(core, wt_core, wt, test, runner, judge, baseline,
                                              session, case)
+                    why = _noted(note, why)
                     if not state:       # a refused commit fails the round with its cause
                         _commit(wt, wt_core, case, model)
                 except Exception as exc:  # noqa: BLE001 - a round that crashes is a failed round
@@ -735,7 +879,8 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                     debug._update(root, [case["id"]], branch=branch)   # DEC-317: ready to land
                     debug.resolve(root, [case["id"]])
                     drop_copy(root, wt, branch)   # report-251bc353: the branch keeps it
-                    return Outcome("fixed", branch, f"fixed on {branch}", rounds=tried)
+                    return Outcome("fixed", branch, _noted(f"fixed on {branch}", why),
+                                   rounds=tried)
                 if state == "late":     # the environment's: no failed round, no level up
                     break
                 tried.append(f"round {n}: {why}")

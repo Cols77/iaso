@@ -11,9 +11,13 @@ The input is JSON: `records`, a list of entries. Each entry has:
   owner's. For an intent that is the read-back, what will be done and what will not be done. For a
   requirement it is the statement and its examples (given, when, then). For a decision it is the
   question and the option chosen.
-- `assumptions`: what the agent added on its own and labelled as an assumption. Show them to
-  yourself, but do not judge them as the owner's words. An assumption is fine if it does not
-  change what gets built. If an assumption does change what gets built, say so under `beyond`.
+- `assumptions`: what the agent added on its own and labelled as an assumption. Read each one
+  against the owner's words it rests on, and list it under `assumptions` with its `text`, its
+  `form` (`assumption`, `wont` or `decision`: a will/won't line or a decision acting as an
+  assumption counts the same) and its `reading`: `narrows` when it reads their words as covering
+  less than they say (the owner is asked; it never stays an assumption), or `fills-gap` when it
+  only fills a gap their words leave (it stays a labelled assumption, no question). A gap-filling
+  assumption is fine if it does not change what gets built; if it does, say so under `beyond`.
 - `premise`: the owner's words. `messages` holds the owner's whole logged message or messages
   (read all of it, not only a quoted part). When the owner gave a short answer such as "A" or
   "yes", `question` holds the question that answer was given to: the answer means what it meant in
@@ -98,3 +102,27 @@ never sees them;
 Answer with the JSON the schema asks for: `{"verdicts": [{"id", "verdict", "beyond",
 "contradicts", "reason", "confidence", "clear", "answer_corrects"}], "questions": [...]}`, one
 verdict per record, nothing else.
+
+Guards of a normal session. Each entry carries `guards`: the six guards a normal session has
+(clarify-gate, records-per-change, untraced-line, judge, proofs, merge-hold). For every
+requirement, read its statement and its examples (never only its wording: "an improvement to the
+debug command" that commits code is still a new path) and decide whether it adds a path for code
+or records to change outside a normal session: a background job, a workflow, a landing job, a
+host, a path that changes only records. If it does, it must say for each guard: kept, replaced by
+what, or dropped and why. Return what is wrong under `guards` on that verdict, each a list of
+guard names:
+
+- `unsaid`: the guard is not stated at all.
+- `weak`: it is replaced by something that does not do the guard's job.
+- `bypassed`: it is said kept, but an example gets past it (for instance a commit to main with
+  no merge hold).
+- `dropped`: it is said dropped. Never accept a drop: it always reaches the owner as one
+  question.
+
+Any requirement that states a guard (something refuses, holds or asks) must also carry an
+example of an attempt to get past it. Return under `guards`:
+
+- `no_attempt`: the guard (in the requirement's words) has no example of an attempt to get past it.
+- `fake_attempt`: an example is labelled as an attempt but only exercises the normal path.
+
+Leave `guards` empty when the requirement adds no such path, its table is complete and every stated guard has a real attempt example.
