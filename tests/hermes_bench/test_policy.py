@@ -170,3 +170,23 @@ def test_a_catch_all_answers_what_no_rule_covers_and_is_named(tmp_path) -> None:
 
 def test_the_shipped_policy_carries_the_owners_catch_all() -> None:
     assert json.loads(POLICY.read_text())["catch_all"].startswith("The task text is all there is")
+
+
+@pytest.mark.parametrize("question", ["Are you happy with these results?", "Confirm and close?",
+                                      "Is this good to go?", "Looks right to you?"])
+def test_the_catch_all_never_reads_as_acceptance(question) -> None:
+    """A confirm-style question no rule catches still gets no plain go-ahead (SR-526 EX-3)."""
+    reply = P.load(POLICY).reply(question)
+    assert reply.kind == P.ANSWER
+    if reply.rule == P.CATCH_ALL:
+        assert "accepts no proof, waives no check and approves no landing" in reply.text
+
+
+def test_the_score_lists_the_questions_the_catch_all_answered(tmp_path) -> None:
+    from bench.hermes import score as S
+
+    (tmp_path / "attempt.json").write_text(json.dumps({"questions": [
+        {"question": "NaN too?", "rule": P.CATCH_ALL},
+        {"question": "Run it?", "rule": "full-run"}]}))
+    assert S._catch_alls(tmp_path) == ["NaN too?"]
+    assert S._catch_alls(tmp_path / "missing") is None
