@@ -93,7 +93,7 @@ def test_ex5_a_free_only_run_offers_free_models_only_and_refuses_a_paid_pick(
                    {"model": "paid-c", "size": "fable", "free": False}]})
     bench = {"provider": "hermes", "free_only": True}
     fixer = Fixer(fixes_nothing, fixes_add)
-    out, _, _ = _fix(iaso_repo, fixer, SAME, benchmark=bench)
+    out, _, _ = _fix(iaso_repo, fixer, SAME, benchmark=bench, pick="hermes:a:free")
     assert fixer.models == ["a:free"] and out.state == "waiting"
     assert [o["label"] for o in out.question["options"]] == ["hermes:b:free"]
     paid, _, _ = _fix(iaso_repo, fixer, SAME, benchmark=bench, pick="hermes:paid-c")
@@ -114,6 +114,40 @@ def test_ex6_two_sizes_naming_one_model_record_no_move_up_and_offer_the_larger_o
     assert fixer.models == ["sonnet"]
     assert [m for m in row(iaso_repo)["models"] if m["stage"].startswith("round 2")] == []
     assert any("fable" in o["label"] for o in out.question["options"])
+
+
+def test_ex7_the_first_round_waits_for_the_owners_pick_one_option_recommended(
+        iaso_repo: Path, claude_only) -> None:  # noqa: F811
+    fixer = Fixer(fixes_add)
+    out, _, _ = _fix(iaso_repo, fixer, SAME, pick=None)
+    assert out.state == "waiting" and fixer.models == []        # nothing ran before the pick
+    options = out.question["options"]
+    assert options[0]["label"] == "claude-code:sonnet"          # the fix's configured size
+    assert [o["description"].startswith("Recommended") for o in options] == \
+        [True] + [False] * (len(options) - 1)
+    assert "claude-code:opus" in [o["label"] for o in options]
+    assert row(iaso_repo)["question"] == out.question and row(iaso_repo)["next_round"] == 1
+    again, _, _ = _fix(iaso_repo, fixer, SAME)                  # still no pick: still waiting
+    assert again.state == "waiting" and fixer.models == []
+    out, _, _ = _fix(iaso_repo, fixer, SAME, pick="claude-code:opus")
+    assert out.state == "fixed", out.detail
+    assert fixer.models == ["opus"]
+
+
+def test_the_first_round_recommends_the_model_the_owner_picked_in_the_menu(
+        iaso_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    import os
+
+    import yaml
+
+    machine(tmp_path, monkeypatch, "claude", "codex")
+    home = Path(os.environ["IASO_HOME"])
+    home.mkdir(parents=True, exist_ok=True)
+    (home / "config.yaml").write_text(yaml.safe_dump({"understand": {"parts": {
+        "fixer": {"provider": "codex", "model": "gpt-6.2-astra"}}}}), "utf-8")
+    out, _, _ = _fix(iaso_repo, Fixer(fixes_add), SAME, pick=None)
+    assert out.state == "waiting"
+    assert out.question["options"][0]["label"] == "codex:gpt-6.2-astra"
 
 
 def test_a_chooser_wait_runs_nothing_again_until_the_owner_picks_and_resumes_at_its_round(
@@ -181,7 +215,7 @@ def test_a_free_only_run_starts_on_a_free_model_or_says_none_is_reachable(
         "command": "hermes", "key_env": "OPENROUTER_API_KEY", "jobs": ("agent", "verdict"),
         "models": [{"model": "paid-c", "size": "sonnet", "free": False}]})
     fixer = Fixer(fixes_add)
-    out, _, _ = _fix(iaso_repo, fixer, SAME, benchmark={"free_only": True})
+    out, _, _ = _fix(iaso_repo, fixer, SAME, benchmark={"free_only": True}, pick=None)
     assert out.state == "reported" and "no free model is reachable" in out.detail
     assert fixer.models == []                       # nothing ran on a paid model
 
@@ -276,7 +310,7 @@ def test_an_answer_a_run_has_taken_never_answers_a_later_wait(
 def test_free_only_survives_a_resume_and_a_paid_pick_is_refused_then(
         iaso_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     bench = _hermes(tmp_path, monkeypatch)
-    _fix(iaso_repo, Fixer(fixes_nothing), SAME, benchmark=bench)
+    _fix(iaso_repo, Fixer(fixes_nothing), SAME, benchmark=bench, pick="hermes:a:free")
     assert row(iaso_repo)["benchmark"] == bench
     paid, _, _ = _fix(iaso_repo, Fixer(fixes_add), SAME, pick="hermes:paid-c")
     assert "not a free model" in paid.detail
@@ -348,7 +382,7 @@ def test_a_fix_hosted_elsewhere_keeps_the_wait_and_shows_it_in_the_host_case_fil
 def test_a_resume_that_ends_as_a_report_leaves_nothing_to_resume_at(
         iaso_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     bench = _hermes(tmp_path, monkeypatch)
-    _fix(iaso_repo, Fixer(fixes_nothing), SAME, benchmark=bench)
+    _fix(iaso_repo, Fixer(fixes_nothing), SAME, benchmark=bench, pick="hermes:a:free")
     out, _, _ = _fix(iaso_repo, Fixer(fixes_nothing), SAME, rounds=2, pick="hermes:a:free")
     assert out.state == "reported"
     ended = row(iaso_repo)

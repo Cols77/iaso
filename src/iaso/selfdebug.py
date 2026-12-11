@@ -621,7 +621,7 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
         runner: Runner | None = None, judge: Any = None, diagnoser: Any = None,
         reviewer: Any = None, guard: Any = None, pick: str | None = None,
         benchmark: dict[str, Any] | None = None) -> Outcome:
-    """SR-514: a failed round never moves to a larger model by itself: the case waits with a
+    """SR-514: no round picks its model by itself, the first included: the case waits with a
     model chooser (``Outcome.question``, also saved in the case file) and runs again, from the
     round it stopped at, with ``pick="<provider>:<model>"``; a ``benchmark`` run (a dict: allowed
     providers, free_only, provider) waits too and only limits which models are offered."""
@@ -676,7 +676,7 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
     # the owner's pick resumes at the round that waited, with what the earlier rounds said
     start = int(saved.get("next_round") or 1) if pick and waiting else 1
     evidence, tried = _evidence(core, case), (list(saved.get("tried") or []) if start > 1 else [])
-    if start > 1:   # kept until the resumed round has started: a kill now loses no round
+    if pick and waiting:   # kept until the resumed round has started: a kill loses no round
         debug._update(root, [case["id"]], resume_pick=pick)
     from iaso.config import LEVELS, model_of
     from iaso.understand import modelmenu
@@ -715,17 +715,31 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                                       if o["model"] == model), first)
                         if saved.get("question"):   # the round has started: the wait is over
                             debug._update(root, [case["id"]], waiting="", question=None)
-                    elif benchmark and (benchmark.get("provider") or benchmark.get("free_only")):
+                    else:   # SR-514, SR-326: the first round waits for the owner's pick too
                         up = _larger(LEVELS[base], "", benchmark, strict=False)
-                        if up:
-                            level, model = up[0]["size"], up[0]["model"]
-                        elif benchmark.get("free_only"):     # never a paid model to start with
-                            state, why = "fail", "no free model is reachable"
+                        owned = modelmenu.pick("fixer") if benchmark is None else None
+                        # recommended first: the menu's pick (SR-481), else the configured size
+                        up.sort(key=lambda o: not (owned and o["provider"] == owned[0]
+                                                   and o["model"] == owned[1]))
+                        if not up:
+                            state, why = "fail", ("no free model is reachable"
+                                                  if benchmark and benchmark.get("free_only")
+                                                  else "no model is reachable")
                             break
-                    elif benchmark is None and (owned := modelmenu.pick("fixer")):
-                        model = owned[1]    # SR-481: the menu's pick; its provider routes
-                        level = next((o["size"] for o in _larger("haiku", "", None, strict=False)
-                                      if o["model"] == model), first)
+                        end = "owner"
+                        word = "the first round has no model yet"
+                        ask = {"question": f"iaso debug case {case['id']}: which model should "
+                                           "the first round use?",
+                               "options": [{"label": f"{o['provider']}:{o['model']}",
+                                            "description": ("Recommended: " if not i else "")
+                                            + (o.get("reason") or f"a {o['size']} model")}
+                                           for i, o in enumerate(up)]}
+                        debug._update(root, [case["id"]], stage="owner", waiting=f"{word}; "
+                                      "choose the model of the first round", question=ask,
+                                      tried=[], next_round=n, benchmark=benchmark,
+                                      resume_pick="")
+                        return Outcome("waiting", branch, f"{word}; choose the model of the "
+                                       "first round", rounds=[], question=ask)
                 else:
                     up = _larger(level, model, benchmark)
                     # SR-514: every run, benchmark or not, waits for the owner's pick

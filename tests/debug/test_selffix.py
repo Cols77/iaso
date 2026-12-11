@@ -126,11 +126,23 @@ class Judge:
         return self.answer
 
 
+def first_pick(core, case) -> str | None:
+    """The owner's pick of the first round (SR-514: every round waits for one): the configured
+    size's model; None when the case already waits, so a resume takes only a given pick."""
+    from iaso.config import model_of
+
+    if case.get("question") or case.get("resume_pick"):
+        return None
+    return f"claude-code:{model_of(core.config, core.config.understand.repin_model)}"
+
+
 def _fix(repo: Path, fixer: Fixer, answer: Meaning, rounds: int = 3, **extra):
     core = open_core(repo)
     case = next(c for c in debug.open_cases(repo) if c["id"] == CASE)
     runner, sonnet = Runner(fixer), Judge(answer)
     from debug.staged import ok_stages  # SR-388: the diagnosis and the review, scripted
+
+    extra.setdefault("pick", first_pick(core, case))
 
     out = selfdebug.fix(core, case, rounds=rounds, fixer=fixer, runner=runner, judge=sonnet,
                         **ok_stages(), **extra)
@@ -208,6 +220,20 @@ def test_ex4_a_failed_round_waits_for_the_owners_pick_and_ask_the_judge_nothing(
     assert out.state == "waiting" and len(out.rounds) == 1 and fixer.models == ["sonnet"]
     (row,) = [c for c in debug.open_cases(iaso_repo) if c["id"] == CASE]
     assert row["stage"] == "owner" and row["question"] == out.question
+    assert _git(iaso_repo, "rev-list", "--count", f"main..{BRANCH}").strip() == "0"
+    assert not judge.questions_path(iaso_repo, stale.current_session(iaso_repo)).exists()
+
+
+def test_ex4_three_rounds_each_on_the_owners_pick_end_as_a_defect_report(
+        iaso_repo: Path) -> None:
+    # SR-326 with SR-514: each round waits for the owner's pick; three at most, then a report
+    for pick in ("claude-code:sonnet", "claude-code:opus", "claude-code:fable"):
+        fixer = Fixer(fixes_nothing)
+        out, _, _ = _fix(iaso_repo, fixer, Meaning(True, "same"), pick=pick)
+        assert fixer.models == [pick.split(":")[1]]
+    assert out.state == "reported", out.detail
+    assert all(f"round {n}:" in out.detail for n in (1, 2, 3)) and "Missing:" in out.detail
+    assert "Nothing was committed" in out.detail
     assert _git(iaso_repo, "rev-list", "--count", f"main..{BRANCH}").strip() == "0"
     assert not judge.questions_path(iaso_repo, stale.current_session(iaso_repo)).exists()
 

@@ -63,6 +63,11 @@ class Fixer(base.Fixer):
                                 model=model, previous=previous)
 
 
+# SR-514: every round waits for the owner's model pick, the first included; a test that runs a
+# round gives the pick the owner would make, the fix's configured size
+FIRST = "claude-code:sonnet"
+
+
 def ok_stages() -> dict[str, Any]:
     """``selfdebug.fix(..., fixer=f, **ok_stages())``: a diagnosis, then a review that says ok."""
     trail: list = []
