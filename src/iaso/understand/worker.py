@@ -295,6 +295,7 @@ def start_detached(root: Path, session: str) -> None:
 WAIT_LOOK_S = 0.5               # a waiting worker looks this often for new work
 LINGER_S = 120.0                # it waits this long when it cannot tell that its session runs
 CHILD_WAIT_S = 900.0            # at its end it waits this long for a process it started
+COMMIT_TRIES = 20               # a commit another git keeps from the index is tried this often
 
 
 def linger_s() -> float:
@@ -377,8 +378,17 @@ def do_asked(root: Path, session: str, children: list[Any]) -> None:
             if what == "commit":
                 from iaso import log
 
-                log.commit_asked(str(raw["key"]), dict(raw.get("records") or {}),
-                                 [str(n) for n in raw.get("written") or []])
+                lines = log.commit_asked(str(raw["key"]), dict(raw.get("records") or {}),
+                                         [str(n) for n in raw.get("written") or []])
+                tries = int(raw.get("tries") or 0) + 1
+                if log.busy_index(lines) and tries < COMMIT_TRIES:
+                    # another git held the index: asked again at the next look, not dropped
+                    files.write_json_atomic(note, {**raw, "tries": tries})
+                    continue
+                from iaso.hosts.claude_code.hookio import log_error
+
+                for line in lines:  # nobody reads the worker's output
+                    log_error(Path(str(raw["key"])), "records-commit", line)
             elif what == "backlog":
                 from iaso.understand import backlog
 
@@ -435,7 +445,8 @@ def _wait_for_work(root: Path, session: str, signs: tuple[Any, ...], here: _Pres
     began = time.monotonic()
     while True:
         _reap(children)
-        if _signs(root, session) != signs:
+        # the request files themselves too: a folder's time can miss a write in the same tick
+        if _signs(root, session) != signs or _asked(root, session):
             return True
         if here.lost or leave() or not files.session_dir(root, session).is_dir():
             return False
