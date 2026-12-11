@@ -340,11 +340,15 @@ def subagent_stop(**kwargs: Any) -> None:
                                "stop_hook_active": True}, background=True)
 
 
-def on_session_end(**kwargs: Any) -> None:
+def on_session_finalize(**kwargs: Any) -> None:
+    """The session ends: /new, /reset, a gateway session closed. Not on_session_end, which
+    Hermes fires after every turn, and not a process exit (reason "shutdown"): a Hermes session
+    is resumed later, one-shot turns each round, and an ended mark makes the worker leave the
+    queue the next turn waits on (report-de815e0e)."""
     session = _owner_session(kwargs)
-    if session is not None:
-        _run("session-end", {"session_id": session, "reason": str(
-            kwargs.get("turn_exit_reason") or "")}, background=True)
+    reason = str(kwargs.get("reason") or "")
+    if session is not None and reason != "shutdown":
+        _run("session-end", {"session_id": session, "reason": reason}, background=True)
 
 
 def pre_verify(**kwargs: Any) -> dict[str, str] | None:
@@ -387,7 +391,7 @@ HOOKS = (("on_session_start", on_session_start), ("pre_llm_call", pre_llm_call),
          ("post_tool_call", post_tool_call), ("pre_verify", pre_verify),
          ("transform_llm_output", transform_llm_output), ("post_llm_call", post_llm_call),
          ("pre_tool_call", pre_tool_call), ("subagent_stop", subagent_stop),
-         ("on_session_end", on_session_end))
+         ("on_session_finalize", on_session_finalize))
 
 
 def register(ctx: Any) -> None:

@@ -246,7 +246,7 @@ def test_hook_contract_probe_consumes_source_fixture() -> None:
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
     assert data["boundary_cases"] == 4
-    assert data["events"] == 9
+    assert data["events"] == 10
     assert data["explicit_parent_child_excluded"]
     assert data["parentless_cron_dispatched"]
     assert data["parentless_cron_authenticated"] is False
@@ -693,7 +693,7 @@ def test_hermes_register_drives_callbacks(project: Path, tmp_path: Path, monkeyp
     assert set(ctx.hooks) == {"on_session_start", "pre_llm_call", "post_tool_call",
                               "pre_verify", "transform_llm_output", "post_llm_call",
                               # SR-475: every iaso event Claude Code has
-                              "pre_tool_call", "subagent_stop", "on_session_end"}
+                              "pre_tool_call", "subagent_stop", "on_session_finalize"}
     ctx.hooks["on_session_start"](session_id="h1", model="m", platform="cli")
     context = ctx.hooks["pre_llm_call"](session_id="h1", user_message="hello",
                                         is_first_turn=True)
@@ -982,13 +982,30 @@ def test_ex1_a_subagent_stop_and_a_session_end_reach_iaso(project: Path, tmp_pat
     ctx.hooks["subagent_stop"](parent_session_id="h1", child_session_id="c1",
                                child_role=None, child_summary="done", child_status="completed",
                                tool_call_history=[], duration_ms=12, parent_turn_id="t1")
-    ctx.hooks["on_session_end"](session_id="h1", task_id="t1", turn_id="t1", completed=True,
-                                failed=False, interrupted=False,
-                                turn_exit_reason="text_response(stop)", model="m",
-                                platform="cli")
+    ctx.hooks["on_session_finalize"](session_id="h1", platform="cli", reason="session_boundary")
     (stopped,) = calls("subagent-stop", wait=1)
     (ended,) = calls("session-end", wait=1)
     assert stopped["session_id"] == "h1" and ended["session_id"] == "h1"
+
+
+@pytest.mark.sr("SR-475")
+def test_a_turn_or_a_process_exit_does_not_end_the_session(project: Path, tmp_path: Path,
+                                                          monkeypatch) -> None:
+    """report-de815e0e: Hermes fires on_session_end after every turn and on_session_finalize
+    ("shutdown") at every process exit, one-shot rounds included; the session is resumed after
+    both, so neither marks it ended (the worker would leave the queue the next round waits on).
+    A /new ends it."""
+    ctx, calls = _hook_plugin(project, tmp_path, monkeypatch, "iaso_no_end")
+    assert "on_session_end" not in ctx.hooks
+    ctx.hooks["on_session_finalize"](session_id="h1", platform="cli", reason="shutdown")
+    ctx.hooks["subagent_stop"](parent_session_id="h1", child_session_id="c1",
+                               child_role=None, child_summary="done", child_status="completed",
+                               tool_call_history=[], duration_ms=1, parent_turn_id="t1")
+    calls("subagent-stop", wait=1)          # a call the plugin made would have landed by now
+    assert calls("session-end") == []
+    ctx.hooks["on_session_finalize"](session_id="h1", platform="cli", reason="session_boundary")
+    (ended,) = calls("session-end", wait=1)
+    assert ended["reason"] == "session_boundary"
 
 
 # the real iaso behind the rendered plugin
@@ -1083,7 +1100,7 @@ def test_the_probe_fixtures_are_those_of_hermes_0_23_6() -> None:
     data = json.loads((Path(__file__).parent / "hermes_probe" /
                        "hook_payloads.json").read_text("utf-8"))
     assert "0.23.6" in data["provenance"]["runtime_version"]
-    for event in ("pre_tool_call", "post_tool_call", "subagent_stop", "on_session_end"):
+    for event in ("pre_tool_call", "post_tool_call", "subagent_stop", "on_session_finalize"):
         assert event in data["events"], event
     assert {"tool_name", "args", "session_id"} <= set(data["events"]["pre_tool_call"]["kwargs"])
     assert "parent_session_id" in data["events"]["subagent_stop"]["kwargs"]
@@ -1093,7 +1110,7 @@ def test_the_probe_fixtures_are_those_of_hermes_0_23_6() -> None:
 def test_docs_hosts_lists_every_hermes_hook_of_the_plugin() -> None:
     text = (Path(__file__).resolve().parents[2] / "docs" / "hosts.md").read_text("utf-8")
     section = text[text.index("## Hermes"):]
-    for needle in ("0.23.6", "pre_tool_call", "subagent_stop", "on_session_end", "clarify"):
+    for needle in ("0.23.6", "pre_tool_call", "subagent_stop", "on_session_finalize", "clarify"):
         assert needle in section, needle
 
 
@@ -1127,7 +1144,8 @@ def test_the_generated_plugin_imports_and_registers_without_iaso_importable(
                           cwd=tmp_path, env={"PATH": os.environ.get("PATH", "")})
     assert done.returncode == 0, done.stderr[-800:]
     registered = done.stdout.split()
-    assert {"pre_tool_call", "post_tool_call", "subagent_stop", "on_session_end"} <= set(registered)
+    assert {"pre_tool_call", "post_tool_call", "subagent_stop",
+            "on_session_finalize"} <= set(registered)
     for name in registered:          # the manifest names every hook the plugin registers
         assert f"  - {name}\n" in manifest, name
 

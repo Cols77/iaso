@@ -33,7 +33,8 @@ PRODUCERS = {
     "post_llm_call": ("agent/turn_finalizer.py", "507-520"),
     "pre_tool_call": ("hermes_cli/plugins.py", "1292-1296"),
     "subagent_stop": ("agent/subagents/results.py", "381-389"),
-    "on_session_end": ("agent/turn_finalizer.py", "916-929"),
+    "on_session_end": ("agent/turn_finalizer.py", "916-929"),     # per turn: iaso skips it
+    "on_session_finalize": ("hermes_cli/cli_shutdown.py", "187-191"),
 }
 
 

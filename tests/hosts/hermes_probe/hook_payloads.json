@@ -194,6 +194,19 @@
         "cwd",
         "workspace"
       ]
+    },
+    "on_session_finalize": {
+      "source": "hermes_cli/cli_shutdown.py:187-191",
+      "kwargs": {
+        "session_id": "synthetic-session",
+        "platform": "cli",
+        "reason": "shutdown"
+      },
+      "absent_fields": [
+        "parent_session_id",
+        "cwd",
+        "workspace"
+      ]
     }
   }
 }
