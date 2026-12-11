@@ -99,14 +99,15 @@ def _ran(host: str, tmp_path: Path) -> dict:
     subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-n", "0",
                     f"--junitxml={report}", *{a.test for a in mine.values()}], cwd=ROOT,
                    capture_output=True, text=True, timeout=900)
-    seen = {}
-    for case in ET.parse(report).getroot().iter("testcase"):
-        seen[case.get("name")] = ("skipped" if case.find("skipped") is not None else
-                                  "failed" if case.find("failure") is not None
-                                  or case.find("error") is not None else "passed")
+    cases = [(c.get("name"), "skipped" if c.find("skipped") is not None else
+              "failed" if c.find("failure") is not None or c.find("error") is not None
+              else "passed") for c in ET.parse(report).getroot().iter("testcase")]
     out = {}
     for guard, attempt in mine.items():
-        outcome = seen.get(attempt.test.partition("::")[2], "failed")
+        base = attempt.test.partition("::")[2]
+        # parametrized cases carry a "[...]" suffix; the worst outcome wins, none found is failed
+        got = {o for n, o in cases if n == base or n.startswith(base + "[")} or {"failed"}
+        outcome = ("failed" if "failed" in got else "passed" if "passed" in got else "skipped")
         if outcome != "skipped":
             out[(host, guard)] = guards.Attempt(
                 attempt.test, attempt.result if outcome == "passed" else "got-through")
