@@ -49,6 +49,16 @@ def popen_options(cwd: Path | str, drop: tuple[str, ...] = ()) -> dict[str, Any]
     return options
 
 
+def launch(argv: list[str], *, root: Path | str, session: str = "", host: str = "",
+           kind: str = "", drop: tuple[str, ...] = ()) -> subprocess.Popen:
+    """Start ``argv`` as a background process and write it in the machine-wide list (SR-531)."""
+    from iaso import proclist
+
+    proc = subprocess.Popen(argv, **popen_options(root, drop=drop))
+    proclist.register(proc.pid, host=host, session=session, repo=str(root), kind=kind)
+    return proc
+
+
 # ---- what a hook leaves for its session's worker (report-1619d3a3) ---------------------------
 #
 # A hook ends at once, so a process it starts has no parent left to collect it when it ends:
@@ -121,8 +131,9 @@ def ensure_worker(root: Path | str, session: str) -> bool:
             return True
         if os.environ.get("PYTEST_CURRENT_TEST") and not os.environ.get("IASO_FAKE_DISPATCH"):
             return False
-        started = subprocess.Popen(worker_argv(root, session),
-                                   **popen_options(root, drop=("IASO_WORKER", "IASO_JOB")))
+        started = launch(worker_argv(root, session), root=root, session=session,
+                         host=os.environ.get("IASO_HOST", ""), kind="worker",
+                         drop=("IASO_WORKER", "IASO_JOB"))
     except Exception:  # noqa: BLE001 - a hook calls this
         return False
     _mark_starting(session_dir(root, session) / PRESENT, started.pid)

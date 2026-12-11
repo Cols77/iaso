@@ -1,0 +1,95 @@
+"""SR-531: the per-user list of the background processes iaso started (one file per pid), and
+the sweep that stops one that holds no job and went silent. Every call never raises."""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import time
+from pathlib import Path
+from typing import Any
+
+STALE_S = 900.0     # a process holding no job and silent this long is stuck (workers beat every 5 s)
+
+
+def list_dir() -> Path:
+    env = os.environ.get("IASO_PROCLIST_DIR")
+    if env:
+        return Path(env)
+    base = os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local" / "state")
+    return Path(base) / "iaso" / "processes"
+
+
+def _started(pid: int) -> float | None:
+    """The process's start time, to tell a reused pid; None when it is gone or unknown."""
+    try:
+        import psutil
+
+        return round(psutil.Process(pid).create_time(), 2)
+    except ImportError:
+        pass
+    except Exception:  # noqa: BLE001 - gone
+        return None
+    try:     # /proc: field 22 of stat, after the command's closing parenthesis
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+        return float(stat.rsplit(")", 1)[1].split()[19])
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def _write(pid: int, data: dict[str, Any]) -> None:
+    folder = list_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    tmp = folder / f".{pid}.{os.getpid()}.tmp"
+    tmp.write_text(json.dumps(data), encoding="utf-8")
+    os.replace(tmp, folder / f"{pid}.json")
+
+
+def register(pid: int, *, host: str = "", session: str = "", repo: str = "", kind: str = "",
+             job: str = "") -> None:
+    try:
+        _write(pid, {"pid": pid, "host": host, "session": session, "repo": repo, "kind": kind,
+                     "job": job, "heartbeat": time.time(), "started": _started(pid)})
+    except OSError:
+        pass
+
+
+def touch(pid: int | None = None, job: str | None = None) -> None:
+    """Refresh a listed process's heartbeat (and its job when given); not listed: nothing."""
+    pid = pid or os.getpid()
+    try:
+        raw = json.loads((list_dir() / f"{pid}.json").read_text(encoding="utf-8"))
+        raw["heartbeat"] = time.time()
+        if job is not None:
+            raw["job"] = job
+        _write(pid, raw)
+    except (OSError, ValueError):
+        pass
+
+
+def _stop(pid: int) -> None:
+    try:
+        os.kill(pid, signal.SIGTERM if os.name != "nt" else signal.CTRL_BREAK_EVENT)
+    except OSError:
+        pass
+
+
+def sweep(free_memory_mb: float | None = None) -> None:  # noqa: ARG001 - memory never matters
+    """Drop the entries of gone or reused processes; stop a silent one that holds no job."""
+    try:
+        files = list(list_dir().glob("*.json"))
+    except OSError:
+        return
+    for path in files:
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            pid = int(raw["pid"])
+            now = _started(pid)
+            if now is None or (raw.get("started") is not None and abs(now - raw["started"]) > 1):
+                path.unlink(missing_ok=True)        # gone, or the number is another program's
+            elif not raw.get("job") and time.time() - float(raw.get("heartbeat") or 0) > STALE_S:
+                _stop(pid)
+                path.unlink(missing_ok=True)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue

@@ -27,7 +27,7 @@ from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
-from iaso import background, timebox
+from iaso import background, proclist, timebox
 from iaso.contracts import Applied, DispatchError, Job, JobError, JobResult, NoModel, is_infra
 from iaso.understand import agents, dispatch, files, jobs, ledger
 from iaso.understand import schema as schema_check
@@ -242,14 +242,17 @@ def _beating(root: Path, session: str, token: str) -> Iterator[None]:
     def beat() -> None:
         while not stop.wait(HEARTBEAT_S):
             heartbeat(root, session, token)
+            proclist.touch()
 
     thread = threading.Thread(target=beat, daemon=True)
     thread.start()
+    proclist.touch(job=session)             # SR-531: holding a job, the sweep leaves it be
     try:
         yield
     finally:
         stop.set()
         thread.join(5)
+        proclist.touch(job="")
 
 
 @contextlib.contextmanager
@@ -320,6 +323,7 @@ class _Present:
             if self.path.parent.is_dir():       # a removed session folder is not made again
                 files.write_json_atomic(self.path, {"pid": os.getpid(),
                                                     "heartbeat": time.time()})
+                proclist.touch()
         except OSError:
             pass
         return True
