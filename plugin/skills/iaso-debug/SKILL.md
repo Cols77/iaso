@@ -15,8 +15,9 @@ nothing else is needed.
    fable). Its result lists resolved, open and questions. You write no workflow script.
 1. Run `iaso debug`: it lists the cases and counts them open and resolved in seconds,
    running nothing. `iaso debug run` reruns each open case once and says which are resolved,
-   open, or landed, not proven (the fix is in main, not yet seen working where it failed). A case that came
-   back is reopened with its history; a known issue is matched by its symptom.
+   open, or landed, not proven (the fix is in main, not yet seen working where it failed).
+   A case that came back is reopened with its history; a known issue is matched by its
+   symptom.
 2. In iaso's own repository, run `iaso debug fix [<id>]` for a case still open: iaso works
    in a worktree and a branch of its own (`debug/<case>`), never in the main checkout, and
    never merges. The evidence stage runs at the Haiku-like level, the cause, test and fix
