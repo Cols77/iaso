@@ -475,6 +475,18 @@ def _covering(wt: Path, paths: list[str], runner: Runner) -> tuple[bool, str]:
     return False, LATE
 
 
+RECORD_DIRS = ("intents", "requirements", "decisions", "features", "proofs")
+
+
+def record_edits(wt: Path) -> list[str]:
+    """SR-509: the records (intents, requirements, decisions, features, proofs) the round's own
+    change edits, by id. The round starts at HEAD, so the work copy's diff is its own; the pins
+    its repins move come after this check, so they never show here."""
+    base = state_dir(wt).name
+    return sorted({Path(p).stem for p in _changed(wt)
+                   if any(p.startswith(f"{base}/{d}/") for d in RECORD_DIRS)})
+
+
 def _verify(core: Any, wt_core: Any, wt: Path, test: str, runner: Runner, judge: Any,
             baseline: set[str], session: str, case: dict[str, Any]) -> tuple[str, str]:
     """``("", "")`` when the round holds, else ``(state, why)``: ``fail`` (try again),
@@ -482,6 +494,8 @@ def _verify(core: Any, wt_core: Any, wt: Path, test: str, runner: Runner, judge:
     from iaso.links import NO_MODEL
     from iaso.understand import judge as judges
 
+    if edited := record_edits(wt):
+        return "fail", "the fix edits the records " + ", ".join(edited) + " (a fix changes code)"
     too_long = f"the test {test} {TIME_LIMIT}"
     ok, said = runner([test])
     if _late(said):
@@ -512,11 +526,12 @@ def _verify(core: Any, wt_core: Any, wt: Path, test: str, runner: Runner, judge:
     core.log_append("events", "selfdebug-review", {"case": case["id"], "links": wanted,
                                                    "cases": found})
     left = [c for c in found if c["state"] != "resolved"]
-    asked = judges.open_questions(wt_core, session)
+    asked = judges.open_questions(wt_core, session) or _meaning_questions(wt_core, left, case)
     for question in asked:
         judges.add_question(core, session, question)
     if asked:
-        return "owner", "the judge reads a requirement's meaning as changed: one question asked"
+        named = ", ".join(str(c["case"]) for c in left) or "a requirement"
+        return "owner", f"the judge reads the meaning of {named} as changed: one question asked"
     if late:
         return "late", LATE
     if any(NO_MODEL in c["what"] for c in left):
@@ -524,6 +539,37 @@ def _verify(core: Any, wt_core: Any, wt: Path, test: str, runner: Runner, judge:
     if left:
         return "fail", "; ".join(f"{c['case']} is still open: {c['what']}" for c in left)
     return "", ""
+
+
+def _meaning_questions(wt_core: Any, left: list[dict[str, Any]],
+                       case: dict[str, Any]) -> list[dict[str, Any]]:
+    """SR-326 EX-3 under SR-509: a fix edits no record, so a fix whose code the judge reads as
+    changing a requirement's meaning comes to the owner as one question about the behaviour."""
+    from iaso.links import CHANGED
+    from iaso.understand import judge as judges
+
+    said = CHANGED.split("{")[0]
+    changed = [c for c in left if str(c["what"]).startswith(said)]
+    if not changed:
+        return []
+    index = wt_core.index()
+    first = changed[0]
+    record = index.get(str(first["case"]).split("#")[0])
+    title = record.title if record else str(first["case"])
+    what = str(first["what"])[len(said):]
+    text = (f'A fix of a fault in iaso would change how "{title}" behaves: {what}. '
+            "Should the fix change that behaviour?")
+    return [{"key": judges.question_key(text), "job": f"selfdebug:{case['id']}",
+             "records": [{"id": record.id, "hash": record.hash}] if record else [],
+             "question": text, "header": "Behaviour",
+             "options": [
+                 {"label": "Keep the behaviour (Recommended)",
+                  "description": "Does: the fix is not kept and is tried again without changing "
+                                 "it. Recommended: a fix repairs a fault; a new behaviour comes "
+                                 "through an intent loop of yours."},
+                 {"label": "Open an intent loop on it",
+                  "description": "Does: the change is set aside for an intent loop, where you "
+                                 "decide it. Leaves undone: the fault stays until then."}]}]
 
 
 def drop_copy(root: Path, wt: Path, branch: str) -> bool:

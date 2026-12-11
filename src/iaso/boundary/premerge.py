@@ -353,6 +353,7 @@ class PremergeReport:
     stale_links: tuple[str, ...] = ()    # SR-166: links the merge leaves stale
     untested_links: tuple[str, ...] = ()  # SR-166: links the merge adds to files no test covers
     validate_errors: tuple[str, ...] = ()  # SR-306: every validate error of the result
+    untraced: tuple[str, ...] = ()       # SR-200 EX-13: source no requirement owns (holds, 1)
     contradictions: tuple[str, ...] = ()  # SR-165: new requirements against live ones
     contradiction_notes: tuple[str, ...] = ()  # unsure verdicts: shown, never held on
     judge_note: str = ""                 # set when the contradiction check could not judge
@@ -605,13 +606,15 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     verification = _verification(core, touched, paths, base, index_is_change=True)
     failing_tests = failing_tests_of(core, verification)
     main = ours == default_branch_of(root)   # DEC-271: tests, questions, proofs hold main only
+    untraced = _untraced(core, base, paths, [sha for sha, _ in heads], main) \
+        if operation in ("merge", "fast-forward") else []
     proofs = delivered_proofs(core, messages, base=base, paths=paths) if main else []
     # report-4901add3: a hidden-regression flag is never a question; it holds as a failing
     # test (``failing_tests_of``) with the work the judge cascade left
     # a settled conflict holds once: git wrote this commit's tree before its hook ran, so
     # the commit that finishes it ("finish the merge") records the settled version
     held = bool(collisions or unstaged or unreadable or settled
-                or stale_links or untested_links or validate_errors
+                or stale_links or untested_links or validate_errors or untraced
                 or (main and any(map(_record_file, outside))))
     code = 1 if held else 5 if main and (verification_holds(verification) or proofs) else \
         4 if (conflicts or contradictions or (main and questions)) else 0
@@ -624,12 +627,29 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
                             unstaged=unstaged, outside=outside, unreadable=unreadable,
                             settled=settled, stale_links=tuple(stale_links),
                             untested_links=tuple(untested_links),
-                            validate_errors=tuple(validate_errors),
+                            validate_errors=tuple(validate_errors), untraced=tuple(untraced),
                             contradictions=tuple(contradictions),
                             contradiction_notes=tuple(contradiction_notes),
                             judge_note=judge_note, into_default=main,
                             operation=operation, exit=code)
     return _with_lines(report)
+
+
+def _untraced(core: Any, base: str, paths: Sequence[str], tips: Sequence[str],
+              main: bool) -> list[str]:
+    """SR-200 EX-13, DEC-756: the source paths that hold this merge into the default branch
+    (no requirement owns them, no exemption covers them, no intent loop closed the branch)."""
+    from iaso.boundary.report import _not_copies_of_owned, _untraced_holds
+    from iaso.merge import base_config
+    from iaso.trace import untraced_paths
+
+    if not main:
+        return []
+    before = base_config(core, base)
+    found = _not_copies_of_owned(core, untraced_paths(
+        core, paths, configs=[core.config, before],
+        exempt=[str(g) for g in core.config.trace.exempt]))
+    return found if _untraced_holds(core, base, found, tips=tips, into_default=True) else []
 
 
 def open_questions_on(core: Any, required: Sequence[str]) -> list[dict[str, Any]]:
@@ -1085,6 +1105,14 @@ def render(report: PremergeReport) -> list[str]:
     out.extend(drift_lines(report))
     # SR-374 EX-6: only what holds the merge is printed; records waiting on a judge, undeclared
     # paths and unreadable claims never hold it and stay in the full report (iaso context merge)
+    if report.untraced:
+        from iaso.boundary.report import UNTRACED_HOLD
+
+        out.append("untraced source holds the merge:")
+        out.extend(_capped([f"  {UNTRACED_HOLD}{p}: no requirement owns it and no intent loop "
+                            "closed this branch; record a requirement linked implemented_by "
+                            "it, or list it under trace.exempt in .iaso/config.yaml"
+                            for p in report.untraced]))
     if report.collisions:
         out.append("two different records hold one ID:")
         out.extend(_capped([owner_text.PREMERGE_COLLISION.format(record=r["id"])

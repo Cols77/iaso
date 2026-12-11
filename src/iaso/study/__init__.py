@@ -228,7 +228,7 @@ def _same(a: dict[str, Any], topic: str, title: str) -> bool:
 
 def propose(root: Path, *, title: str, why: str, depth: str, loop: str, step: str,
             topic: str | None = None, serves: list[str] | None = None,
-            asked: bool = False) -> str:
+            asked: bool = False, preview_of: str = "") -> str:
     """An idea of a study for ``loop``'s ``step`` (SR-293 EX-6): no page is written. At most
     one per step, ideas counted (EX-5); none on a topic the owner knows (SR-292 EX-1, SR-293
     EX-3) or on an idea the owner declined (EX-9). ``serves``: the keys of the waiting
@@ -245,7 +245,8 @@ def propose(root: Path, *, title: str, why: str, depth: str, loop: str, step: st
         if held:
             raise ValueError(f"the owner has still to choose on the study idea {held['title']}")
     elif not asked and (held := next((s for s in studies(root)
-                       if s.get("loop") == loop and s.get("step") == step), None)):
+                       if s.get("loop") == loop and s.get("step") == step
+                       and not (preview_of and s.get("design_preview") == "yes")), None)):
         raise ValueError(f"the {step} step already has its study: {held['title']}")
     if not asked and knows(root, topic):
         raise ValueError(f"the owner knows {topic} (the understanding picture): no study")
@@ -256,7 +257,8 @@ def propose(root: Path, *, title: str, why: str, depth: str, loop: str, step: st
     _write(folder(root) / f"{slug}.md", _front({
         "title": title.strip(), "topic": topic, "step": step, "loop": loop,
         "why": " ".join(why.split()), "recommend": depth, "depth": "", "status": "idea",
-        **({"serves": list(serves)} if serves else {})}))
+        **({"serves": list(serves)} if serves else {}),
+        **({"preview_of": preview_of} if preview_of else {})}))
     return slug
 
 
@@ -446,17 +448,22 @@ def add(root: Path, slug: str, body: str, records: list[dict[str, str]] | None =
 
 
 def publish_preview(root: Path, *, loop: str, title: str, body: str,
-                    records: list[dict[str, str]]) -> str:
+                    records: list[dict[str, str]],
+                    presentation: dict[str, Any] | None = None) -> str:
     """Publish the reviewed design directly. The same content in the same loop is one study."""
     from iaso.study import video
 
-    revision = hashlib.sha256(body.strip().encode("utf-8")).hexdigest()[:16]
+    revision = (presentation["revision"][:16] if presentation else
+                hashlib.sha256(body.strip().encode("utf-8")).hexdigest()[:16])
     slug = f"design-preview-{loop}-{revision}"
     path = folder(root) / f"{slug}.md"
     if not path.exists():
-        depth = "video" if video.clips_in(body) else "diagrams"
+        depth = ("video" if video.clips_in(body) else
+                 "diagrams" if not presentation or "```mermaid" in body else "md")
         fields = {"slug": slug, "title": title, "topic": title, "loop": loop,
                   "step": "plan", "depth": depth, "design_preview": "yes"}
+        if presentation:
+            fields["presentation"] = presentation
         try:
             _publish(root, fields, body, records, new=True)
         except FileExistsError:

@@ -129,7 +129,9 @@ def test_quick_check_prints_only_what_holds_not_unconfirmed_or_undeclared(tmp_pa
     assert "changed without a requirement that declares it" not in output
     assert '"relay checks": its proof is not shown working yet' in output
     report = check(open_core(root))
-    assert report.unconfirmed and report.undeclared and report.exit == 5
+    # SR-200 EX-13: src/relay.py no requirement owns holds the merge (1), above the proof (5)
+    assert report.unconfirmed and report.undeclared and report.exit == 1
+    assert report.untraced == ("src/relay.py",)
 
 
 @pytest.mark.sr("SR-260")
@@ -479,3 +481,42 @@ def test_dec436_the_stale_header_says_repin_and_a_refused_repin_goes_to_the_owne
     assert "repin each once its tests pass" in header
     assert "refused goes to the owner as the judge's question" in header
     assert "ask the owner" not in header
+
+
+def _untraced_branch(tmp_path: Path) -> tuple[Path, Path]:
+    root = make_repo(tmp_path / "main")
+    install_hook(root, sys.executable)
+    other = tmp_path / "feat"
+    run_git(root, "worktree", "add", "-q", "-b", "feat-x", str(other))
+    (root / "notes.txt").write_text("main\n", encoding="utf-8")
+    commit_all(root, "main side")
+    (other / "src").mkdir()
+    (other / "src" / "mul.py").write_text("def mul(a, b):\n    return a * b\n", "utf-8")
+    commit_all(other, "mul")
+    return root, other
+
+
+@pytest.mark.sr("SR-200")
+def test_a_real_git_merge_of_a_branch_no_loop_closed_holds_on_untraced_source(
+        tmp_path: Path) -> None:
+    """SR-200 EX-13 through git's own hook: the quick check holds and names the path."""
+    root, _ = _untraced_branch(tmp_path)
+    head = run_git(root, "rev-parse", "HEAD").stdout
+    merged = run_git(root, "merge", "--no-edit", "feat-x", check=False)
+    output = merged.stdout + merged.stderr
+    assert merged.returncode != 0, output
+    assert run_git(root, "rev-parse", "HEAD").stdout == head
+    assert "untraced source holds the merge:" in output and "src/mul.py" in output
+
+
+@pytest.mark.sr("SR-200")
+def test_a_real_git_merge_of_a_branch_a_loop_closed_is_not_held_on_untraced_source(
+        tmp_path: Path) -> None:
+    """SR-200 EX-14: an intent-closed event names the branch's head: not held on it."""
+    root, other = _untraced_branch(tmp_path)
+    tip = run_git(other, "rev-parse", "HEAD").stdout.strip()
+    open_core(root).log_append("events", "intent-closed",
+                               {"intent": "INT-001", "branch": "feat-x", "head": tip})
+    commit_all(root, "loop closed")
+    merged = run_git(root, "merge", "--no-edit", "feat-x", check=False)
+    assert "untraced source" not in merged.stdout + merged.stderr

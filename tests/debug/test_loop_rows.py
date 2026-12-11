@@ -149,13 +149,8 @@ def test_a_reported_fix_clears_the_stage_and_waits_for_the_owner(iaso_repo: Path
 
 
 def test_an_owner_outcome_leaves_stage_owner(iaso_repo: Path) -> None:
-    def rewords(wt: Path) -> None:
-        fixes_add(wt)
-        (wt / ".iaso" / "requirements" / "SR-001.md").write_text(
-            "---\nid: SR-001\ntitle: Adds numbers\nfeature: FEAT-001\n"
-            "statement: add returns the sum, rounded.\n---\n", "utf-8")
-
-    case = _after(iaso_repo, Fixer(rewords), Meaning(False, "rounded now"))
+    # SR-509: a fix edits no record; its code changing the meaning reaches the owner
+    case = _after(iaso_repo, Fixer(fixes_add), Meaning(False, "rounded now"))
     assert case["stage"] == "owner" and case["pid"] == 0
 
 
