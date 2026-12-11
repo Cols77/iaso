@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-STALE_S = 900.0     # a process holding no job and silent this long is stuck (workers beat every 5 s)
+STALE_S = 900.0     # silent this long with no job: stuck (workers beat every 5 s)
 
 
 def list_dir() -> Path:
