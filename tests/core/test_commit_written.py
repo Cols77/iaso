@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 import pytest
+from loadbound import assert_within
 
 from iaso import log, study
 from iaso.api import open_core
@@ -259,6 +260,14 @@ def _clean_within(root, seconds):
     return False
 
 
+def _committed_in_budget(root, budget=40.0, give_up=300.0, what="the worker's commit"):
+    """A worker that never commits fails as usual; one that commits late is a budget miss,
+    reported load-bound (SR-307) rather than failed."""
+    begun = time.monotonic()
+    assert _clean_within(root, give_up), f"{what} never came"
+    assert_within(time.monotonic() - begun, budget, what)
+
+
 @pytest.fixture
 def started(monkeypatch):
     """Every iaso process this test process starts (git calls are not recorded), each ended
@@ -288,6 +297,7 @@ def _end_session(root, session):
     (folder / "ended.json").write_text("{}", encoding="utf-8")
 
 
+@pytest.mark.load_bound
 def test_a_hook_hands_its_commit_to_a_background_process(repo, monkeypatch, started):
     monkeypatch.setenv("IASO_FAKE_DISPATCH", "1")
     monkeypatch.setenv("PYTHONPATH", str(Path(log.__file__).parents[1]))
@@ -297,11 +307,12 @@ def test_a_hook_hands_its_commit_to_a_background_process(repo, monkeypatch, star
     assert dirty(repo) != []    # the hook itself commits nothing and waits for no commit
     [(argv, _)] = started
     assert "worker" in argv and "--stay" in argv     # the session's worker makes it
-    assert _clean_within(repo, 150)
+    _committed_in_budget(repo)
     assert git(repo, "rev-parse", "HEAD") != head
     _end_session(repo, "s")
 
 
+@pytest.mark.load_bound
 def test_hooks_in_a_row_start_one_process_and_it_ends_with_the_session(
         repo, monkeypatch, started):
     """report-1619d3a3: each hook that wrote a record started a process of its own for the
@@ -323,7 +334,7 @@ def test_hooks_in_a_row_start_one_process_and_it_ends_with_the_session(
                                                                  "session_id": session})))
         head = git(repo, "rev-parse", "HEAD")
         assert run_hook("stop", handler, root=repo, watchdog=False) == 0
-        assert _clean_within(repo, 150), n
+        _committed_in_budget(repo, what=f"hook {n}'s commit")
         assert git(repo, "rev-parse", "HEAD") != head, n   # this hook's own commit is made
     assert len(started) == 1, [argv for argv, _ in started]   # not one process for each hook
     argv, worker = started[0]

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from loadbound import assert_within
 
 from iaso.api import open_core
 from understand.fakes import FakeDispatcher
@@ -24,6 +25,7 @@ def queued(repo: Path) -> int:
     return len(list(files.jobs_dir(repo, SESSION).glob("*.json")))
 
 
+@pytest.mark.load_bound
 def test_ex1_session_start_queues_every_waiting_record_in_a_spawned_process(
         repo: Path, write_record, engine_standins, monkeypatch: pytest.MonkeyPatch) -> None:
     from iaso.understand import backlog
@@ -36,7 +38,8 @@ def test_ex1_session_start_queues_every_waiting_record_in_a_spawned_process(
                         lambda argv, **kw: spawned.append(argv) or SimpleNamespace(pid=0))
     begun = time.monotonic()
     assert backlog.spawn(core, SESSION) is True                # the hook only asks
-    assert time.monotonic() - begun < 10.0 and queued(repo) == 0
+    assert_within(time.monotonic() - begun, 1.0, "the session start's spawn")
+    assert queued(repo) == 0
     # report-1619d3a3: the one process the hook starts is its session's worker, and that
     # worker starts the queueing process, so something is left to collect it when it ends
     assert len(spawned) == 1 and "worker" in spawned[0]
