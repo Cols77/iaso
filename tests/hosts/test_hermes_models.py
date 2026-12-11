@@ -261,6 +261,41 @@ def test_ex4_an_evaluation_profile_holds_the_key_and_is_deleted_after(
 
 
 @pytest.mark.sr("SR-474")
+def test_the_proof_evaluator_profile_is_registered_with_hermes(tmp_path: Path, monkeypatch,
+                                                               repo: Path) -> None:
+    """report-ad5490b7: a profile folder made by hand is not one Hermes knows, so its shared
+    gateway counts one profile, stays parked and refuses the evaluator's session
+    ("Gateway inaccessible: profile_parked"). The proof evaluator installs no plugin, so its
+    profile is made with ``hermes profile create`` before any session runs."""
+    import contextlib
+
+    from iaso.evaluate import hermes_host, proofcheck
+    from iaso.hosts.hermes import models
+
+    fake = install_fake_hermes(tmp_path / "fake")
+    put_on_path(monkeypatch, fake)
+    monkeypatch.setenv("FAKE_HERMES_PROFILES", str(tmp_path / "profiles"))
+    monkeypatch.setenv(KEY_NAME, KEY)
+    with models.throwaway_profile(shutil.which("hermes"), register=True) as home:
+        assert (home / ".env").is_file()
+        name = home.name
+    created = [c["argv"] for c in fake.calls() if c["argv"][:2] == ["profile", "create"]]
+    assert created and created[0][-1] == name
+    assert not home.exists()
+
+    # the proof evaluator asks for a registered profile
+    asked: list[dict] = []
+    monkeypatch.setattr(models, "throwaway_profile",
+                        lambda binary, **kw: asked.append(kw)
+                        or contextlib.nullcontext(tmp_path / "p"))
+    monkeypatch.setattr(hermes_host, "missing", lambda: None)
+    monkeypatch.setattr(proofcheck, "_evaluate", lambda *a, **k: None)
+    proofcheck.evaluate(repo, "SR-001", "subject", claude=lambda *a, **k: {},
+                        binary=shutil.which("hermes"), host="hermes")
+    assert asked and asked[0].get("register") is True
+
+
+@pytest.mark.sr("SR-474")
 @pytest.mark.parametrize("delete", ["missing", "timeout"])
 def test_ex4_the_key_never_outlives_an_evaluation_profile_whose_delete_fails(
         delete: str, tmp_path: Path, monkeypatch) -> None:
