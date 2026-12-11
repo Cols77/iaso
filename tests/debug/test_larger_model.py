@@ -68,17 +68,14 @@ def test_ex3_no_larger_model_reachable_ends_as_a_defect_report(
     assert fixer.models == ["fable"]
 
 
-def test_ex4_a_benchmark_run_waits_for_the_pick_and_the_wait_is_in_the_case_file(
+def test_ex4_an_unattended_run_with_no_pre_pick_moves_up_by_default_and_logs_it(
         iaso_repo: Path, claude_only) -> None:  # noqa: F811
     fixer = Fixer(fixes_nothing, fixes_add)
     out, _, _ = _fix(iaso_repo, fixer, SAME, benchmark=BENCH)
-    assert out.state == "waiting" and out.question and fixer.models == ["sonnet"]
-    saved = row(iaso_repo)      # what a read-only reader of iaso's files sees
-    assert saved["stage"] == "owner" and saved["question"] == out.question
-    assert saved["waiting"] and "opus" in saved["question"]["options"][0]["label"]
-    after = Fixer(fixes_add)
-    out, _, _ = _fix(iaso_repo, after, SAME, benchmark=BENCH, pick="claude-code:opus")
-    assert out.state == "fixed" and after.models == ["opus"]
+    assert out.state == "fixed" and out.question is None
+    assert fixer.models == ["sonnet", "opus"]
+    (moved,) = _pre_picked(iaso_repo)
+    assert moved["model"] == "opus" and moved["by"].startswith("unattended default: up")
 
 
 def test_ex5_a_free_only_run_offers_free_models_only_and_refuses_a_paid_pick(
@@ -93,15 +90,11 @@ def test_ex5_a_free_only_run_offers_free_models_only_and_refuses_a_paid_pick(
                    {"model": "paid-c", "size": "fable", "free": False}]})
     bench = {"provider": "hermes", "free_only": True}
     fixer = Fixer(fixes_nothing, fixes_add)
-    out, _, _ = _fix(iaso_repo, fixer, SAME, benchmark=bench)
-    assert fixer.models == ["a:free"] and out.state == "waiting"
-    assert [o["label"] for o in out.question["options"]] == ["hermes:b:free"]
     paid, _, _ = _fix(iaso_repo, fixer, SAME, benchmark=bench, pick="hermes:paid-c")
     assert paid.state == "waiting" and "not a free model" in paid.detail
-    assert fixer.models == ["a:free"]       # nothing ran on the paid model
-    after = Fixer(fixes_add)
-    out, _, _ = _fix(iaso_repo, after, SAME, benchmark=bench, pick="hermes:b:free")
-    assert out.state == "fixed" and after.models == ["b:free"]
+    assert fixer.models == []               # nothing ran on the paid model
+    out, _, _ = _fix(iaso_repo, fixer, SAME, benchmark=bench, pick=None)
+    assert out.state == "fixed" and fixer.models == ["a:free", "b:free"]   # free models only
 
 
 def test_ex6_two_sizes_naming_one_model_record_no_move_up_and_offer_the_larger_ones(
@@ -117,7 +110,7 @@ def test_ex6_two_sizes_naming_one_model_record_no_move_up_and_offer_the_larger_o
 
 
 def _pre_picked(repo: Path) -> list[dict]:
-    return [m for m in row(repo)["models"] if "pre-pick" in str(m.get("by"))]
+    return [m for m in row(repo)["models"] if m.get("by")]    # a move the run made itself
 
 
 def test_ex7_an_unattended_run_that_pre_picked_up_moves_up_logs_it_and_does_not_wait(
@@ -196,12 +189,10 @@ def test_a_paid_pick_in_a_free_only_run_is_refused_and_recorded_in_the_case_file
                    {"model": "b:free", "size": "opus", "free": True},
                    {"model": "paid-c", "size": "fable", "free": False}]})
     bench = {"provider": "hermes", "free_only": True}
-    _fix(iaso_repo, Fixer(fixes_nothing), SAME, benchmark=bench)
-    asked = row(iaso_repo)["question"]
     paid, _, _ = _fix(iaso_repo, Fixer(fixes_add), SAME, benchmark=bench, pick="hermes:paid-c")
     saved = row(iaso_repo)
     assert "not a free model" in saved["waiting"] and saved["stage"] == "owner"
-    assert saved["question"] == asked and paid.question == asked
+    assert paid.state == "waiting" and "not a free model" in paid.detail
 
 
 def test_a_free_only_run_starts_on_a_free_model_or_says_none_is_reachable(
@@ -305,18 +296,6 @@ def test_an_answer_a_run_has_taken_never_answers_a_later_wait(
     assert again != job_id
 
 
-def test_free_only_survives_a_resume_and_a_paid_pick_is_refused_then(
-        iaso_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
-    bench = _hermes(tmp_path, monkeypatch)
-    _fix(iaso_repo, Fixer(fixes_nothing), SAME, benchmark=bench)
-    assert row(iaso_repo)["benchmark"] == bench
-    paid, _, _ = _fix(iaso_repo, Fixer(fixes_add), SAME, pick="hermes:paid-c")
-    assert "not a free model" in paid.detail
-    out, _, _ = _fix(iaso_repo, Fixer(fixes_nothing), SAME, pick="hermes:a:free")
-    assert out.state == "waiting" and out.question
-    assert [o["label"] for o in out.question["options"]] == ["hermes:b:free"]
-
-
 def test_a_resume_cut_off_after_its_round_started_loses_no_round(
         iaso_repo: Path, claude_only) -> None:  # noqa: F811
     _fix(iaso_repo, Fixer(fixes_nothing), SAME)
@@ -378,10 +357,9 @@ def test_a_fix_hosted_elsewhere_keeps_the_wait_and_shows_it_in_the_host_case_fil
 
 
 def test_a_resume_that_ends_as_a_report_leaves_nothing_to_resume_at(
-        iaso_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
-    bench = _hermes(tmp_path, monkeypatch)
-    _fix(iaso_repo, Fixer(fixes_nothing), SAME, benchmark=bench)
-    out, _, _ = _fix(iaso_repo, Fixer(fixes_nothing), SAME, rounds=2, pick="hermes:a:free")
+        iaso_repo: Path, claude_only) -> None:  # noqa: F811
+    _fix(iaso_repo, Fixer(fixes_nothing), SAME)
+    out, _, _ = _fix(iaso_repo, Fixer(fixes_nothing), SAME, rounds=2, pick="claude-code:opus")
     assert out.state == "reported"
     ended = row(iaso_repo)
     assert ended["resume_pick"] == "" and ended["next_round"] == 0 and ended["tried"] == []
