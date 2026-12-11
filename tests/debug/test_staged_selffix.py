@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from debug.staged import CAUSE, FIRST, OK, Fixer, Stage, diagnosis, not_ok
+from debug.staged import CAUSE, OK, Fixer, Stage, diagnosis, not_ok
 from debug.test_selffix import (  # noqa: F401 - fixtures
     BRANCH,
     CASE,
@@ -46,7 +46,7 @@ def _run(repo: Path, fixer: Fixer, diag: Stage, review: Stage, rounds: int = 3):
     runner = Runner(fixer)
     out = selfdebug.fix(core, case, rounds=rounds, fixer=fixer, diagnoser=diag,
                         reviewer=review, runner=runner,
-                        judge=Judge(Meaning(True, "same", 0.9)), pick=FIRST)
+                        judge=Judge(Meaning(True, "same", 0.9)))
     return out, runner
 
 
@@ -118,7 +118,7 @@ def test_ex2_a_review_that_says_not_ok_fails_the_round_and_the_next_is_given_the
     runner = Runner(fixer)
     out_runner.append(runner)
     out = selfdebug.fix(core, case, fixer=fixer, diagnoser=diag, reviewer=review,
-                        runner=runner, judge=Judge(Meaning(True, "same", 0.9)), pick=FIRST)
+                        runner=runner, judge=Judge(Meaning(True, "same", 0.9)))
     # SR-514: the failed round waits for the owner's pick; no round 2 runs by itself
     assert out.state == "waiting" and len(out.rounds) == 1
     assert out.rounds[0].startswith("round 1:") and FINDING in out.rounds[0]
@@ -263,7 +263,7 @@ def test_ex3_three_cases_limit_two_run_side_by_side_with_their_test_runs_in_turn
                     fixer=lambda **k: (stage("f", {"test": f"tests/test_c{n}.py::test_c"},
                                              writes)(**k)),
                     reviewer=stage("r", OK), runner=runner,
-                    judge=Judge(Meaning(True, "same", 0.9)), **{"pick": FIRST, **kw})
+                    judge=Judge(Meaning(True, "same", 0.9)), **kw)
 
     monkeypatch.setattr(selfdebug, "fix", scripted)
     worker.run_once(core, session)

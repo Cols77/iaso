@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from debug.staged import FIRST, ok_stages  # SR-388: the diagnosis and the review, scripted
+from debug.staged import ok_stages  # SR-388: the diagnosis and the review, scripted
 from debug.test_selffix import (  # noqa: F401
     CASE,
     TEST,
@@ -126,14 +126,14 @@ def test_selfdebug_stamps_tests_stage_before_verify(iaso_repo: Path) -> None:
 
     case = next(c for c in debug.open_cases(iaso_repo) if c["id"] == CASE)
     selfdebug.fix(open_core(iaso_repo), case, fixer=fixer, runner=spy,
-                  judge=Judge(Meaning(True, "same")), pick=FIRST, **ok_stages())
+                  judge=Judge(Meaning(True, "same")), **ok_stages())
     assert seen[0]["stage"] == "tests" and seen[0]["round"] == 1 and seen[0]["pid"] == os.getpid()
 
 
 def _after(iaso_repo: Path, fixer: Fixer, answer: Meaning, **kw: Any) -> dict[str, Any]:
     case = next(c for c in debug.open_cases(iaso_repo) if c["id"] == CASE)
     selfdebug.fix(open_core(iaso_repo), case, fixer=fixer, runner=Runner(fixer),
-                  judge=Judge(answer), **{"pick": FIRST, **kw}, **ok_stages())
+                  judge=Judge(answer), **kw, **ok_stages())
     return next(c for c in debug.all_cases(iaso_repo) if c["id"] == CASE)
 
 

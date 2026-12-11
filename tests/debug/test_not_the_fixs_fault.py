@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from debug.staged import FIRST, ok_stages
+from debug.staged import ok_stages
 from debug.test_selffix import (  # noqa: F401 - fixtures
     BRANCH,
     CASE,
@@ -70,7 +70,7 @@ def _fix(repo: Path, *said: str, step=fixes_add):
     runner = Covering(fixer, *said)
     case = next(c for c in debug.open_cases(repo) if c["id"] == CASE)
     out = selfdebug.fix(open_core(repo), case, fixer=fixer, runner=runner,
-                        judge=Judge(Meaning(True, "same", 0.9)), pick=FIRST, **ok_stages())
+                        judge=Judge(Meaning(True, "same", 0.9)), **ok_stages())
     return out, fixer, runner
 
 
