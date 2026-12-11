@@ -570,7 +570,7 @@ class _Pass:
             debug.open_case(self.root, id=f"job-{job.id}", kind="job-failed", target=job.id,
                             detail=f"{job.kind} failed three times in a row, each retry with "
                                    "a larger budget",
-                            log=json.dumps(new["last"]))
+                            log=json.dumps(new["last"]), by="hook")
 
     def _wait_more(self) -> None:
         path = files.failures_path(self.root, self.session)
@@ -725,6 +725,7 @@ class _Pass:
             self._error(job, got[1], got[2], started, t0, got[3], counted=got[0] == "err")
             return
         _, answer, dname, left, _line = got
+        answer = schema_check.prune(answer, module.schema)   # fields iaso never reads go
         found = schema_check.problems(answer, module.schema)
         if found:
             self._error(job, "schema", "; ".join(found[:3]), started, t0, dname)

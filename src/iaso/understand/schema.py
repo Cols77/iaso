@@ -22,6 +22,26 @@ def _is(value: Any, name: str) -> bool:
     return isinstance(value, _TYPES.get(name, ()))
 
 
+def prune(value: Any, schema: Mapping[str, Any] | None) -> Any:
+    """``value`` without the object properties a closed schema (``additionalProperties: false``)
+    does not name, at every depth: a model that adds a field iaso never reads (a free model's
+    ``readback.topic`` in hermes-forge5 round 1) must not lose its whole answer to it. What the
+    schema requires is still checked by ``problems``. An object with none of the named fields
+    is kept whole, so a wrong-shaped answer is still refused, never emptied into a valid one."""
+    if not schema:
+        return value
+    if isinstance(value, Mapping):
+        props = schema.get("properties") or {}
+        closed = schema.get("additionalProperties") is False
+        if closed and props and value and not any(k in props for k in value):
+            return dict(value)
+        return {k: prune(v, props.get(k)) if isinstance(props.get(k), Mapping) else v
+                for k, v in value.items() if not closed or k in props}
+    if isinstance(value, list) and isinstance(schema.get("items"), Mapping):
+        return [prune(v, schema["items"]) for v in value]
+    return value
+
+
 def problems(value: Any, schema: Mapping[str, Any] | None, path: str = "answer") -> list[str]:
     """Plain sentences naming what in ``value`` the ``schema`` does not allow (empty = fine)."""
     found: list[str] = []

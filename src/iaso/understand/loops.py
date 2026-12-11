@@ -244,6 +244,7 @@ def intent_rows(root: Path, agents: Mapping[str, Any] | None,
             "last": last, "idle_since": "" if live else last[:10],
             "branch": tree.branch or "", "root": tree.path.as_posix(), "session": session,
             "reopen": not live and not opening, "send": live,
+            **({"presentation": data["presentation"]} if data.get("presentation") else {}),
             "steps": steps, "tasks": {"done": int(tasks.get("done") or 0), "total": total,
                                       "left": left_tasks},
             "message": message_state(sroot, session, digest.removeprefix("sha256:")[:12])}
@@ -385,6 +386,8 @@ def brief(row: Mapping[str, Any], data: Mapping[str, Any], new_session: str) -> 
         "First take the loop over: " + shlex.join(adopt),
         "Then carry on from this step, following the iaso-intent skill.",
         f"Goal: {row['goal_full']}", f"Step: {row['progress']}",
+        *([f"Reviewed design: {cmd_intent.presentation_command(data['presentation'])}"]
+          if data.get("presentation") else []),
         f"Done: {', '.join(row['done']) or 'nothing yet'}",
         f"Left: {', '.join(row['left']) or 'nothing'}",
         "Records: " + ("; ".join(f"{r['id']} {r['title']}" for r in records) or "none yet"),

@@ -1,0 +1,1 @@
+{"at":"2026-12-08T07:53:38Z","digest":"sha256:2dc29a90ee4556d46a38024f2babaddfe28e8b3314b40ad7125daf87e94faf4a","kind":"intent-closed","marker":"claude-code","payload":{"branch":"intent/traced-fixes","head":"215862733bb926dd7a4716ae01d0be9902e094d2","intent":"INT-155"},"prev":"sha256:8609fc3b367798bf2d7be42485a3c3cf6ceae675e672ff32844b4611dab194da","v":1}

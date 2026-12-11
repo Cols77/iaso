@@ -72,6 +72,7 @@ SHARED_KINDS = frozenset({
     "proof-unchecked",    # SR-472: could not check, so a guided check may be offered
     "test-change-verdict",   # SR-207: a judge's reading of a test edit that hid a regression
     "question-pushback", "question-ruling",   # SR-362: past send-backs (the step is gone)
+    "intent-closed",      # SR-506: the merge into main reads which branches a loop closed
 })
 # DEC-116 (owner, 2026-11-01): nothing the owner writes goes into the tracked log. Their words
 # stay on the machine that heard them: the entries are LOCAL kinds, and a reader finds the ones
@@ -112,7 +113,7 @@ LOCAL_KINDS = frozenset({
     "question-withdrawn", "answer-read",
     "study-choice",     # the owner's press on a study idea; the studies stay on the machine too
     # DEC-605, DEC-607: machine-local; a debug case's review, a mod's and the browser's hello
-    "selfdebug-review", "mod-hello", "browser-hello",
+    "selfdebug-review", "selfdebug-guard", "mod-hello", "browser-hello",
     OLD_SETUP_KIND,   # old setup entries still on disk stay ignored by git
 }) | OWNER_WORDS_KINDS
 
@@ -315,8 +316,8 @@ def _holder_dead(path: Path) -> bool:
 class _Lock:
     """The per-worktree log lock (``.iaso/cache/log.lock``); nothing spans worktrees."""
 
-    def __init__(self, paths: IasoPaths) -> None:
-        self.path = paths.lock
+    def __init__(self, paths: IasoPaths, *, path: Path | None = None) -> None:
+        self.path = path if path is not None else paths.lock
         self.mark = f"{os.getpid()} {uuid.uuid4().hex}"
 
     def __enter__(self) -> _Lock:

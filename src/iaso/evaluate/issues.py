@@ -60,7 +60,7 @@ def open_cases(root: Path, issues: list[dict[str, Any]]) -> list[str]:
             continue
         detail = f"expected: {issue.get('expected', '')}; got: {issue.get('got', '')}"
         debug.open_case(root, id=cid, kind="eval-issue", target=str(issue.get("command", "")),
-                        detail=detail, log=str(issue.get("context", "")))
+                        detail=detail, log=str(issue.get("context", "")), by="hook")
         opened.append(cid)
     return opened
 

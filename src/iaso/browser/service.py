@@ -4,8 +4,10 @@ import threading
 from pathlib import Path
 
 from iaso import study
+from iaso.api import open_core
 from iaso.cli import commit_records
 from iaso.mod.session import refuse_under_marker
+from iaso.study import preview, video
 
 
 class BrowserService:
@@ -38,7 +40,22 @@ class BrowserService:
         with self.lock:
             opened = study.mark(self.root, slug, "opened")
             commit_records()
-            return self._video(opened)
+            return self._written(opened)
+
+    def _written(self, found):
+        if found.get("presentation"):
+            found = {**found, "body": preview.view(open_core(self.root), found)}
+        elif found.get("preview_of"):
+            body = found["body"]
+            if not preview.current(self.root, found):
+                body = "This walkthrough belongs to a previous plan revision.\n\n" + body
+            if any(clip.get("state") == "checking" for clip in (found.get("clips") or {}).values()):
+                body += "\n\nThe walkthrough is awaiting independent media review."
+            transcript = video.transcript(self.root, found)
+            if transcript:
+                body += "\n\n" + transcript
+            found = {**found, "body": body}
+        return self._video(found)
 
     @staticmethod
     def _video(s):
@@ -50,8 +67,10 @@ class BrowserService:
         """The bytes and type of a ready clip's mp4 or vtt (SR-319, SR-365); the path is built
         from the validated slug and clip name alone, never from a field of the study."""
         with self.lock:
-            held = self._video(study.get(self.root, slug))["clips"].get(clip)
-            if not isinstance(held, dict) or held.get("state") != "ready":
+            found = self._video(study.get(self.root, slug))
+            held = found["clips"].get(clip)
+            if (not isinstance(held, dict) or held.get("state") != "ready"
+                    or found.get("preview_of") and not video.is_reviewed(self.root, slug, clip)):
                 raise LookupError("No video for this study")
             name, mime = (f"{slug}.{clip}.mp4", "video/mp4") if kind == "video" else (
                 f"{slug}.{clip}.vtt", "text/vtt; charset=utf-8")
@@ -67,7 +86,7 @@ class BrowserService:
         with self.lock:
             marked = study.mark(self.root, slug, how)
             commit_records()
-            return {"study": self._video(marked), "understanding": self._understanding()}
+            return {"study": self._written(marked), "understanding": self._understanding()}
 
     def save_understanding(self, payload):
         with self.lock:

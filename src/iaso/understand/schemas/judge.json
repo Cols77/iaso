@@ -16,8 +16,20 @@
           "beyond": {"type": "array", "items": {"type": "string"}},
           "contradicts": {"type": "array", "items": {"type": "string"}},
           "reason": {"type": "string"},
+          "guards": {"type": "object", "properties": {
+            "unsaid": {"type": "array", "items": {"type": "string"}},
+            "weak": {"type": "array", "items": {"type": "string"}},
+            "bypassed": {"type": "array", "items": {"type": "string"}},
+            "dropped": {"type": "array", "items": {"type": "string"}},
+            "no_attempt": {"type": "array", "items": {"type": "string"}},
+            "fake_attempt": {"type": "array", "items": {"type": "string"}}}},
           "clear": {"type": "boolean"},
           "answer_corrects": {"type": "boolean"},
+          "assumptions": {"type": "array", "items": {"type": "object",
+            "required": ["text", "reading"], "properties": {
+              "text": {"type": "string"},
+              "reading": {"type": "string", "enum": ["narrows", "fills-gap"]},
+              "form": {"type": "string", "enum": ["assumption", "wont", "decision"]}}}},
           "confidence": {"type": "number", "minimum": 0, "maximum": 1}
         }
       }

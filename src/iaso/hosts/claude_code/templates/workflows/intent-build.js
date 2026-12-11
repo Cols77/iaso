@@ -52,6 +52,8 @@ const STEP = {
   properties: {
     ok: { type: 'boolean' },
     finding: { type: 'string' },
+    planArgs: { type: 'string' },
+    candidate: { type: 'string' },
     question: {
       type: 'object',
       properties: { question: { type: 'string' }, options: { type: 'array', items: { type: 'string' } } },
@@ -62,7 +64,9 @@ const STEP = {
 }
 const GATE = {
   type: 'object',
-  properties: { exitCode: { type: 'number' }, finding: { type: 'string' } },
+  properties: {
+    exitCode: { type: 'number' }, finding: { type: 'string' }, revision: { type: 'string' },
+  },
   required: ['exitCode', 'finding'],
 }
 
@@ -72,22 +76,23 @@ const tests = await agent([
   STATE, '', WORKTREE, '', HEAVY, '', QUESTION, '',
   'The plan:', planText, '',
   'Write the acceptance tests of these items, from the examples of each requirement ({iaso} show <SR>), each marked with its requirement. Run them: they must FAIL now for the right reason (the feature is missing), never for a typo.',
-  'Write no implementation. Return ok and a finding naming the test files.',
+  'Read the iaso-intent design presentation guide. Save the supplied plan and a Markdown design brief in temporary files in the worktree. Prepare the brief for a cold reader, citing current behaviour at the baseline and proposed effects when the branch lands.',
+  'Use {iaso} intent status --json' + SESSION + ' to find the loop and its baseline. Run {iaso} intent review-plan --intent ' + intent + SESSION + ' with --plan-file <plan> --preview-file <markdown> and any --baseline-source flags. Save the output separately.',
+  'Write no implementation. Return ok and a finding naming the test files, planArgs with the quoted plan, preview and evidence flags, and candidate with the review-plan output path.',
 ].join('\n'), { label: 'plan tests', phase: 'Plan', model: LEVEL.sonnet, schema: STEP })
 if (!tests || !tests.ok) {
   return { built: [], failed: [], questions: tests && tests.question ? [tests.question] : [], done: false, stopped: 'plan tests: ' + (tests ? tests.finding : 'no result') }
 }
 const gate = await agent([
   STATE, '', WORKTREE, '',
-  'The plan:', planText, '',
-  'Write your findings for the plan gate (open conflicts, unanswered questions, plan items with no failing test) to a file,',
-  'a JSON list of {"level": "high" | "medium" | "low", "what": "..."} (an empty list when there is none).',
-  'Prepare a Markdown study showing the current behavior and the proposed behavior after landing. Ground it in the reviewed plan and the current records and use Mermaid where a diagram clarifies the change.',
-  'When motion helps, use the study-video skill to prepare a storyboard and Manim scene and place a video block in the preview.',
-  '{iaso} intent gate plan --intent ' + intent + ' --findings <file> --preview-file <markdown>' + SESSION,
-  'After a successful gate, use the reported preview slug to start any planned clips through the study-video workflow. The browser is opened by the gate.',
+  tests.candidate && tests.planArgs
+    ? 'Read the iaso-intent design presentation guide. First read the brief by itself, then check the plan and evidence in the review snapshot at ' + tests.candidate + '. Use the same review turn for both passes.'
+    : 'The planning step did not return the review snapshot and its file arguments. Report a refused plan gate and identify the missing handoff. Do not run a plan gate without a reviewed revision.',
+  'Write the revision from that snapshot and findings as {revision, findings: [{level, what}]}. Include any material cold-reader defects, open conflicts, unanswered questions and plan items without a failing test.',
+  'When the brief and plan are ready, {iaso} intent gate plan --intent ' + intent + ' --findings <file> ' + (tests.planArgs || '') + SESSION,
+  'If motion would teach a difficult transition, offer {iaso} study propose --for-preview <slug> at recommended depth video using the owning session. A waiting question or previously offered study does not hold the build. Do not render media in this workflow.',
   'Then report it to the owner band: {iaso} intent progress --task "plan gate passed" (or "plan gate failed") --done 1 --total 3' + SESSION,
-  'Return exitCode (the gate command exit code) and finding (what the gate printed, plainly).',
+  'Return exitCode, finding (what the gate printed, plainly) and revision (the full reviewed revision).',
 ].join('\n'), { label: 'plan gate', phase: 'Plan', model: LEVEL.sonnet, schema: GATE })
 if (!gate || gate.exitCode !== 0) {
   log('plan gate did not pass: stopping before Build')
@@ -153,7 +158,8 @@ const proof = await agent([
   '2. Repin the links the work moved, under the lock: {iaso} repin --after-tests',
   '3. Record the proof the owner stated for each requirement: {iaso} proof <SR> --evidence <file holding the output> --summary "<what it shows>" --passed (or --failed)',
   '4. Commit the work on this branch, never on main: the message through a file (git commit -F <file>) with one trailer line SR: <SR> per requirement; bypass no hook.',
-  '5. Close the loop: {iaso} intent done --intent ' + intent + SESSION + '. Report the gate to the band: {iaso} intent progress --task "prove gate passed" (or failed) --done 3 --total 3' + SESSION,
+  '5. Write a short delivery comparison using the opening example. After committing implementation, run {iaso} intent delivery --intent ' + intent + ' --revision ' + (gate.revision || '') + ' --file <comparison> --source <committed path>' + SESSION + '. Include the reviewed brief and delivery record in the branch, in a commit with the same requirement trailers if needed.',
+  '6. Close the loop: {iaso} intent done --intent ' + intent + SESSION + '. Report the gate to the band: {iaso} intent progress --task "prove gate passed" (or failed) --done 3 --total 3' + SESSION,
   'Return exitCode (of intent done) and finding (the gate output, plainly, and which proofs are still open).',
 ].join('\n'), { label: 'prove', phase: 'Prove', model: LEVEL.sonnet, schema: GATE })
 return { built, failed, questions, done: !!proof && proof.exitCode === 0, finding: proof ? proof.finding : 'no result' }

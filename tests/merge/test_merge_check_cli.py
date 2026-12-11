@@ -37,14 +37,15 @@ def test_report_caps_lists(repo: Path, capsys) -> None:
     base = _head(repo)
     for n in range(25):
         write(repo, f"src/m{n:02d}.py", "x = 1\n")
-    assert cli.main(["merge-check", base, "--no-run", "--root", str(repo)]) == 0
-    assert "untraced" not in capsys.readouterr().out
-    assert cli.main(["context", "merge", base, "--root", str(repo)]) == 0
+    # SR-200 EX-13: no loop closed this branch, so the merge check holds on the paths (exit 1)
+    assert cli.main(["merge-check", base, "--no-run", "--root", str(repo)]) == 1
+    assert "untraced source src/m00.py" in capsys.readouterr().out
+    assert cli.main(["context", "merge", base, "--root", str(repo)]) == 0  # informational
     out = capsys.readouterr().out
-    shown = [line for line in out.splitlines() if line.startswith("  untraced src/m")]
+    shown = [line for line in out.splitlines() if line.startswith("  untraced source src/m")]
     assert len(shown) == 10
     assert "+15 more (iaso merge-check --json)" in out
-    assert cli.main(["merge-check", base, "--no-run", "--json", "--root", str(repo)]) == 0
+    assert cli.main(["merge-check", base, "--no-run", "--json", "--root", str(repo)]) == 1
     assert len(json.loads(capsys.readouterr().out)["untraced"]) == 25
 
 
