@@ -28,7 +28,7 @@ PREFIX = r"/iaso(?::iaso)?"
 _PREFIX_HEAD = re.compile(r"^" + PREFIX + r"(?=[ \t])")
 _HEAD = re.compile(r"^" + PREFIX + r"[ \t]+([a-z][a-z-]*)(?:[ \t]+(.*))?$", re.DOTALL)
 # the plugin's skills answer to /iaso:iaso-intent and /iaso:iaso-clarify, and Codex
-# can send either $iaso-intent or $iaso:iaso-intent, and likewise for clarify.
+# invokes the same skills as $iaso-intent or $iaso:iaso-intent (likewise clarify).
 _SKILL_SPELLING = re.compile(r"^(?:/iaso:|\$(?:iaso:)?)iaso-(intent|clarify)(?=[ \t])")
 # SR-304: a pasted command arrives wrapped as <pasted_content ...>body</pasted_content ...>
 _PASTE = re.compile(r"^<pasted_content\b[^>]*>(.*?)</pasted_content\b[^>]*>(.*)$", re.DOTALL)

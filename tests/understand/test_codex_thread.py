@@ -26,18 +26,21 @@ def test_codex_skill_spelling_is_the_intent_command() -> None:
     assert typed.parse("$iaso-intent " + WORDS) == typed.Typed("intent", words=WORDS)
     assert clarify.commanded_words("$iaso-clarify " + WORDS) == WORDS
     assert clarify.commanded_words("$iaso:iaso-clarify " + WORDS) == WORDS
-    assert typed.parse("$another:iaso-intent " + WORDS) is None
     assert typed.parse("$iaso-intents " + WORDS) is None
+    assert typed.parse("$iaso:iaso-intents " + WORDS) is None
+    assert typed.parse("$other:iaso-intent " + WORDS) is None
+    assert typed.parse("see $iaso:iaso-intent " + WORDS) is None
 
 
 @pytest.mark.parametrize("spelling", ["$iaso-intent", "$iaso:iaso-intent"])
-def test_ex1_the_thread_id_picks_this_threads_request(
-        repo: Path, engine_standins: Any, monkeypatch: pytest.MonkeyPatch, spelling: str) -> None:
+def test_ex1_the_thread_id_picks_this_threads_request(repo: Path, engine_standins: Any,
+                                                      monkeypatch: pytest.MonkeyPatch,
+                                                      spelling: str) -> None:
     for name in SESSION_ENV:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("CODEX_THREAD_ID", THREAD)
     engine_standins.dispatcher.script = {"clarify": NO_GAP}
-    text = f"{spelling} {WORDS}"
+    text = spelling + " " + WORDS
     digest = log_prompt(repo, text, session=THREAD)
     hooks.on_prompt(SimpleNamespace(session_id=THREAD), open_core(repo),
                     {"digest": digest, "text": text})

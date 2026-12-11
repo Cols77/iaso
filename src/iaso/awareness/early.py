@@ -583,11 +583,12 @@ def check_text(core: Any, request: str, *, backend: Any = None) -> EarlyCheck:
 
 
 def notes(conflicts: Sequence[EarlyConflict]) -> list[str]:
-    """What the agent is told of conflicts: each comes back at the end of the turn, for the
-    agent to ask the owner (SR-151, DEC-384)."""
+    """What the agent is told of conflicts: ask the owner now, in this turn, with iaso's own
+    question (SR-151, DEC-384, SR-259)."""
     from iaso.capture.clarify import INFLIGHT_NOTE
 
-    return [INFLIGHT_NOTE.format(title=c.title or c.record, branch=c.branch) for c in conflicts]
+    return [INFLIGHT_NOTE.format(title=c.title or c.record, branch=c.branch)
+            for c in conflicts]
 
 
 def card(conflict: EarlyConflict) -> list[str]:

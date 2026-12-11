@@ -40,7 +40,7 @@ def test_same_record_conflict_card_and_one_decision(tmp_path: Path) -> None:
     change(other, "A relay pins the stated group, named by its title.")
     result = change(main, "A relay pins only the records the owner's words affirm.")
     text = "\n".join(result.lines)
-    assert '"relay checks" comes back at the end of this turn' in text
+    assert '"relay checks": ask the owner now, in this turn' in text
     assert "Say:" not in text      # the card asks the owner, not the agent
     decisions = _decisions(main)
     assert len(decisions) == 1
@@ -67,7 +67,7 @@ def test_feature_overlap_judged_contradictory_is_a_conflict(tmp_path: Path) -> N
                              backend=judge)
     assert judge.calls and judge.calls[0][0] == "A relay confirms a group named by its title."
     text = "\n".join(result.lines)
-    assert "comes back at the end of this turn" in text
+    assert ": ask the owner now, in this turn" in text
     assert len(_decisions(main)) == 1
 
 
@@ -123,8 +123,8 @@ def test_clarify_shows_the_card_before_anything_is_written(tmp_path: Path) -> No
     before = sorted(p.name for p in (main / ".iaso").rglob("*.md"))
     view = clarify(open_core(main), "make SR-005 pin only the affirmed records")
     lines = view_lines(view)
-    assert lines[0] == ('a conflict with feat-x over "relay checks" comes back at the end of '
-                        "this turn for you to ask the owner")
+    assert lines[0] == ('a conflict with feat-x over "relay checks": ask the owner now, in '
+                        "this turn, with the question iaso words for it; choose nothing yourself")
     assert not any("SR-005" in line or "Say:" in line for line in lines)    # SR-151 EX-3
     assert sorted(p.name for p in (main / ".iaso").rglob("*.md")) == before
     assert inflight.read(main, allow_git=True)[1]["claims"][0]["branch"] == "feat-x"
@@ -134,7 +134,7 @@ def test_dry_run_checks_and_records_nothing(tmp_path: Path) -> None:
     main, other = setup(tmp_path)
     change(other, "feat-x's version")
     result = change(main, "main's version", dry_run=True)
-    assert any("comes back at the end of this turn" in line for line in result.lines)
+    assert any(": ask the owner now, in this turn" in line for line in result.lines)
     assert "iaso: nothing recorded (a preview)" in result.lines
     assert _decisions(main) == []
     assert [c["branch"] for c in inflight.read(main, allow_git=True)[1]["claims"]] == [
@@ -258,7 +258,7 @@ def test_different_examples_are_a_conflict(tmp_path: Path) -> None:
     main, other = setup(tmp_path)
     capture(other, _examples("the group is pinned"))
     result = capture(main, _examples("only the affirmed records are pinned"))
-    assert any('"relay checks" comes back at the end of this turn' in line for line in result.lines)
+    assert any('"relay checks": ask the owner now, in this turn' in line for line in result.lines)
     assert len(_decisions(main)) == 1
 
 
@@ -269,7 +269,7 @@ def test_different_tails_of_a_long_statement_are_a_conflict(tmp_path: Path) -> N
     main, other = setup(tmp_path)
     change(other, _LONG + "Then the group is pinned.")
     result = change(main, _LONG + "Then only the affirmed records are pinned.")
-    assert any("comes back at the end of this turn" in line for line in result.lines)
+    assert any(": ask the owner now, in this turn" in line for line in result.lines)
     assert len(_decisions(main)) == 1
 
 
@@ -278,7 +278,7 @@ def test_preview_of_a_different_tail_shows_the_card(tmp_path: Path) -> None:
     main, other = setup(tmp_path)
     change(other, _LONG + "Then the group is pinned.")
     result = change(main, _LONG + "Then only the affirmed records are pinned.", dry_run=True)
-    assert any("comes back at the end of this turn" in line for line in result.lines)
+    assert any(": ask the owner now, in this turn" in line for line in result.lines)
     assert _decisions(main) == []
 
 
@@ -320,7 +320,7 @@ def test_capture_asks_once_against_the_newest_version(
     """check_records: one card and one decision, not one per claim of feat-x."""
     main, _other = _edited_outside_capture(tmp_path, monkeypatch)
     result = change(main, "main version")
-    cards = [line for line in result.lines if "comes back at the end of this turn" in line]
+    cards = [line for line in result.lines if ": ask the owner now, in this turn" in line]
     assert len(cards) == 1
     assert len(_decisions(main)) == 1
 

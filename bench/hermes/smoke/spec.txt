@@ -1,0 +1,1 @@
+discount(total) returns the total minus 10% when the total is 100 or more, and the total unchanged when it is below 100, rounded to 2 decimals.

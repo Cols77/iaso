@@ -118,14 +118,51 @@ def handle(ctx: HookContext) -> HookOutput | None:
             said.append((f"derived:{link}", state, stale.derived_line(source, target, kind)))
     _note_stale(ctx, root, made)
     serves = _serves(ctx, root, rel, core)
-    if not said and not serves:
+    asks = _early_asks(ctx, root, record, core)
+    if not said and not serves and not asks:
         return None
     shown = said[:stale.MAX_NOTICES]
-    lines = [*serves, *(line for _key, _state, line in shown)]
+    lines = [*asks, *serves, *(line for _key, _state, line in shown)]
     if len(said) > len(shown):
         lines.append(f"iaso: +{len(said) - len(shown)} more")
     stale.mark_told(root, ctx.session_id, {key: state for key, state, _line in shown})
     return HookOutput(additional_context="\n".join(lines))
+
+
+def _early_asks(ctx: HookContext, root: Path, record: str | None, core: object) -> list[str]:
+    """SR-259, DEC-742: a direct edit of a record another branch holds at another version is
+    asked right after the write, in this turn: the check is the claim's own (``early.
+    check_records``, deterministic for an edited record: no judge call), each conflict is handed
+    on (``request_cards``) so ``iaso conflict ask`` raises and asks it. Never fails the edit."""
+    if record is None or root != ctx.root or ctx.deadline.expired():
+        return []
+    try:
+        from iaso import stale, timebox
+        from iaso.awareness import early
+        from iaso.awareness.answer import ask_now
+        from iaso.mergedriver.conflicts import open_conflicts
+        from iaso.mergedriver.driver import git_operation
+
+        if git_operation(root) is not None:
+            return []   # report-fefe57f4: a merge's records are the merge's to settle
+        if core is None:
+            from iaso.api import open_core
+
+            core = open_core(root)
+        mine = core.index().get(record)  # type: ignore[attr-defined]
+        if mine is None or mine.kind not in early.CLAIMED_KINDS or record in {
+                c.record for c in open_conflicts(core)}:
+            return []
+        with timebox.until(min(ctx.deadline.remaining_s(), 5.0)):   # its git reads too
+            found = early.check_records(core, [mine]).conflicts
+        early.request_cards(core, found)
+        told = {f"early:{c.record}:{c.branch}": c.theirs_hash or c.theirs for c in found}
+        fresh = [c for c in found if not stale.was_told(
+            root, ctx.session_id, f"early:{c.record}:{c.branch}", c.theirs_hash or c.theirs)]
+        stale.mark_told(root, ctx.session_id, told)
+        return [ask_now(c) for c in fresh]
+    except Exception:  # noqa: BLE001 - the stop hook's claim is the backstop
+        return []
 
 
 def _serves(ctx: HookContext, root: Path, rel: str, core: object) -> list[str]:
