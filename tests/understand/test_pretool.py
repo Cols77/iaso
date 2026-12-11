@@ -152,12 +152,14 @@ def test_script_answers_inside_50_ms_min_of_5(repo: Path) -> None:
     assert added < 0.050 * 0.9, f"the script adds {added * 1000:.0f} ms"
 
 
-def test_bash_edit_not_gated_and_reason_says_so(repo: Path) -> None:
+def test_bash_write_gated_while_closed(repo: Path) -> None:
+    """SR-528 EX-1: a shell redirect waits like an edit; a read-only command does not."""
     _closed(repo)
     assert pretool.decide(repo, SESSION, "Bash") == {}
-    reason = pretool.decide(repo, SESSION, "Edit")["hookSpecificOutput"][
-        "permissionDecisionReason"]
-    assert "edits made through the shell are not checked" in reason
+    assert pretool.decide(repo, SESSION, "Bash", {"command": "ls src"}) == {}
+    assert pretool.decide(repo, SESSION, "Bash", {"command": "make 2>/dev/null"}) == {}
+    out = pretool.decide(repo, SESSION, "Bash", {"command": "printf x > src/a.py"})
+    assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
 
 
 def test_install_registers_pretool(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:

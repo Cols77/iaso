@@ -12,7 +12,7 @@ The gate (SHOW S4, SR-103): while the gate of the session is closed an edit is r
 ``templates/gate.sh`` is the fast route the installer registers (shell only, no Python, within
 the hook's 50 ms); this module is the Python route of the same decision, for tests and for
 launchers that cannot run the script (``iaso hook pre-tool``). The gate covers the edit tools
-only: edits made through the shell are out of scope, and the reason says so. Standard library
+and a shell command that writes a file (SR-528 EX-1). Standard library
 and ``iaso.understand.files`` only."""
 
 from __future__ import annotations
@@ -25,9 +25,7 @@ from typing import Any, TextIO
 
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 REASON = ("iaso: edits are on hold until the owner has answered: {reason}. Run iaso clarify "
-          "--wait, show the owner what it returns, and do not build until they have answered. "
-          "This guard covers the edit tools only; edits made through the shell are not "
-          "checked.")
+          "--wait, show the owner what it returns, and do not build until they have answered.")
 FALLBACK_REASON = "your request is still being checked"
 
 
@@ -60,6 +58,26 @@ def incomplete_question(tool_input: dict[str, Any]) -> str:
     return ("iaso: this question is incomplete: " + "; ".join(missing) + ". Ask it again with "
             "each option's consequence in its description and the reason for the recommended "
             "one.")
+
+
+_SHELL_WRITERS = frozenset({"tee", "cp", "mv", "rm", "touch", "mkdir", "chmod", "ln", "dd"})
+
+
+def shell_writes(command: str) -> bool:
+    """A shell command that writes a file: a redirect (not to /dev/null or a descriptor), or tee,
+    cp, mv and the like, or sed -i. shortcut: a word scan, not a shell parse; widen on a miss."""
+    from iaso.guard import _base, commands
+    from iaso.main_guard import _REDIRECT
+
+    for words in commands(command):
+        for w in words:
+            m = _REDIRECT.match(w)
+            if m and m.group(2) not in ("/dev/null",) and not m.group(2).startswith("&"):
+                return True
+        if _base(words[0]).lower() in _SHELL_WRITERS or (
+                words[0] == "sed" and any(re.fullmatch(r"-[A-Za-z]*i.*", w) for w in words[1:])):
+            return True
+    return False
 
 
 def decide(root: Path | str, session: str, tool: str,
@@ -96,7 +114,8 @@ def decide(root: Path | str, session: str, tool: str,
         from iaso.hosts.claude_code import ask_gate
 
         ask_gate.decide(root, session, tool, tool_input or {}, data)
-    if tool not in EDIT_TOOLS or not session:
+    shell = tool == "Bash" and shell_writes(str((tool_input or {}).get("command") or ""))
+    if not (tool in EDIT_TOOLS or shell) or not session:
         return {}
     path = str((tool_input or {}).get("file_path") or "").replace("\\", "/")
     if ".." not in path and re.search(r"\.iaso/session/[^/]+/diagrams/", path):
@@ -107,7 +126,8 @@ def decide(root: Path | str, session: str, tool: str,
     if state.state != "closed":
         from iaso.awareness.edit_conflict import refusal
 
-        conflict = refusal(Path(root).resolve(), session, tool, tool_input or {})
+        conflict = refusal(Path(root).resolve(), session, tool, tool_input or {}) \
+            if tool in EDIT_TOOLS else ""
         return _deny(conflict) if conflict else {}
     if _unrelated_to_hold(root, session, state, path):
         return {}   # SR-378: only an edit that touches the held record waits

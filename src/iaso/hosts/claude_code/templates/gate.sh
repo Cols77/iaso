@@ -67,5 +67,5 @@ reason=${reason%%\"*}
 case "$reason" in
   ""|*\*) reason="your request is still being checked" ;;
 esac
-printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"iaso: edits are on hold until the owner has answered: '"$reason"'. Run iaso clarify --wait, show the owner what it returns, and do not build until they have answered. This guard covers the edit tools only; edits made through the shell are not checked."}}'
+printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"iaso: edits are on hold until the owner has answered: '"$reason"'. Run iaso clarify --wait, show the owner what it returns, and do not build until they have answered."}}'
 exit 0
