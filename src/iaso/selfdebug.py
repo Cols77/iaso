@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from iaso import debug, usage
-from iaso.contracts import is_infra
+from iaso.contracts import DispatchError, is_infra
 from iaso.heavy import heavy
 from iaso.paths import state_dir
 
@@ -298,7 +298,7 @@ class FixerDispatcher:
 
         binary = claude_binary()
         if binary is None:
-            raise RuntimeError(claude_missing())
+            raise DispatchError("run", claude_missing())
         chosen = model_of(self.config, model, "claude-code")   # SR-464: the level's model
         with usage.call(worktree, "claude-code", f"selfdebug {self.agent}", chosen, case) as seen:
             done = subprocess.run(self.command(binary, chosen), input=user, capture_output=True,
@@ -322,7 +322,7 @@ class FixerDispatcher:
 
         binary = shutil.which("codex")
         if binary is None:
-            raise RuntimeError("the codex command was not found on this machine")
+            raise DispatchError("run", "the codex command was not found on this machine")
         codex_model = model_of(self.config, model, "codex")      # SR-464: the level's model
         with usage.call(worktree, "codex", f"selfdebug {self.agent}", codex_model, case):
             scratch = Path(tempfile.mkdtemp(prefix="iaso-codex-"))     # outside the work copy
@@ -422,10 +422,13 @@ def _runner(wt_core: Any) -> Runner:
 
 def _carried(root: Path, wt: Path) -> bool:
     """DEC-116 (report-48c5faa0): the copy's local log entries of the owner's words and its
-    live telemetry are in the main checkout's log, so the copy may go; False keeps it."""
-    from iaso.boundary.landing import carry_local_entries
+    live telemetry are in the main checkout's log, so the copy may go; False keeps it, as does
+    a nested worktree or an open debug case in the copy (report-8ffde2d0)."""
+    from iaso.boundary.landing import _held, carry_local_entries
 
     try:
+        if _held(root, wt):
+            return False
         carry_local_entries(root, wt)
     except (OSError, subprocess.CalledProcessError):
         return False
@@ -673,10 +676,12 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
     reviewer = reviewer or FixerDispatcher(
         agent="reviewer", schema=REVIEW_SCHEMA, mode="default", tools=READ_ONLY,
         session=session, root=root)
-    # the owner's pick resumes at the round that waited, with what the earlier rounds said
-    start = int(saved.get("next_round") or 1) if pick and waiting else 1
-    evidence, tried = _evidence(core, case), (list(saved.get("tried") or []) if start > 1 else [])
-    if start > 1:   # kept until the resumed round has started: a kill now loses no round
+    # report-1515dad2, SR-514: earlier rounds' findings and the round reached survive any wait
+    # (a usage limit, the owner's pick): the run resumes at the round after the last one tried
+    evidence = _evidence(core, case)
+    tried = [str(t) for t in saved.get("tried") or case.get("tried") or []]
+    start = min(len(tried) + 1, rounds)
+    if pick and waiting:   # kept until the resumed round has started: a kill loses no round
         debug._update(root, [case["id"]], resume_pick=pick)
     from iaso.config import LEVELS, model_of
     from iaso.understand import modelmenu
@@ -774,7 +779,10 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                     if not state:       # a refused commit fails the round with its cause
                         _commit(wt, wt_core, case, model)
                 except Exception as exc:  # noqa: BLE001 - a round that crashes is a failed round
-                    if is_infra(str(exc)) or getattr(exc, "errno", 0) == 28:
+                    # report-1515dad2: only the run's own failure (DispatchError, not the
+                    # findings of a round) says the host cannot serve
+                    if (isinstance(exc, DispatchError) and is_infra(str(exc))) \
+                            or getattr(exc, "errno", 0) == 28:
                         if made and not _own_commits(root, branch) and not _changed(wt) \
                                 and _carried(root, wt):
                             _git(root, "worktree", "remove", "--force", str(wt), check=False)
@@ -799,6 +807,7 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                 if state == "late":     # the environment's: no failed round, no level up
                     break
                 tried.append(f"round {n}: {why}")
+                debug._update(root, [case["id"]], tried=tried)
                 if n < rounds:      # the next round starts from HEAD; the last try stays
                     _undo(wt)
         finally:

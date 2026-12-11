@@ -22,7 +22,7 @@ def test_a_permanent_failure_is_never_run_again() -> None:
 
 
 def test_a_host_failure_waits_longer_after_each_failure_in_a_row() -> None:
-    limit = failed("DEC-001: You've hit your 5-hour limit · resets 2:30am (Australia/Sydney)")
+    limit = failed("DEC-001: You've hit your 5-hour limit")
     assert not queue.due(limit, 1, now=T + 30)
     assert queue.due(limit, 1, now=T + 60)
     assert not queue.due(limit, 3, now=T + 1000)
@@ -95,3 +95,18 @@ def test_a_newer_tidy_replaces_the_older_ones_still_waiting(repo, monkeypatch) -
     assert queue.failures(core, "s1") == [] and queue.consecutive_failures(repo, "s1") == 0
     assert files.read_json(files.failures_path(repo, "s1")) in (None, {}) or \
         files.read_json(files.failures_path(repo, "s1"))["consecutive"] == 0
+
+
+def test_a_limit_that_names_its_reset_waits_for_it() -> None:
+    """report-1515dad2: not the growing delay; 10:00Z is 21:00 in Sydney, so 2:30am is 5.5 h on."""
+    limit = failed("run: You've hit your 5-hour limit · resets 2:30am (Australia/Sydney)")
+    assert not queue.due(limit, 1, now=T + 5 * 3600)
+    assert queue.due(limit, 1, now=T + 5.5 * 3600 + 60)
+
+
+def test_the_wait_grows_with_the_waits_in_a_row() -> None:
+    """report-1515dad2: a wait is no counted failure, so the waits are counted on their own."""
+    limit = failed("run: You've hit your 5-hour limit")
+    assert queue.due(limit, 0, now=T + 60, waits=1)
+    assert not queue.due(limit, 0, now=T + 60, waits=2)
+    assert queue.due(limit, 0, now=T + 300, waits=2)

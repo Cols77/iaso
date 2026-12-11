@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from loadbound import assert_within
 
 from iaso.api import open_core
 from understand.fakes import FakeDispatcher
@@ -23,6 +25,7 @@ def queued(repo: Path) -> int:
     return len(list(files.jobs_dir(repo, SESSION).glob("*.json")))
 
 
+@pytest.mark.load_bound
 def test_ex1_session_start_queues_every_waiting_record_in_a_spawned_process(
         repo: Path, write_record, engine_standins, monkeypatch: pytest.MonkeyPatch) -> None:
     from iaso.understand import backlog
@@ -31,11 +34,19 @@ def test_ex1_session_start_queues_every_waiting_record_in_a_spawned_process(
     core = open_core(repo)
     spawned: list[Any] = []
     monkeypatch.setenv("IASO_FAKE_DISPATCH", "1")
-    monkeypatch.setattr("subprocess.Popen", lambda argv, **kw: spawned.append(argv))
+    monkeypatch.setattr("subprocess.Popen",   # a started process has a pid
+                        lambda argv, **kw: spawned.append(argv) or SimpleNamespace(pid=0))
     begun = time.monotonic()
-    assert backlog.spawn(core, SESSION) is True                # the hook only spawns
-    assert time.monotonic() - begun < 1.0 and queued(repo) == 0
-    assert spawned and "backlog" in spawned[0]
+    assert backlog.spawn(core, SESSION) is True                # the hook only asks
+    assert_within(time.monotonic() - begun, 1.0, "the session start's spawn")
+    assert queued(repo) == 0
+    # report-1619d3a3: the one process the hook starts is its session's worker, and that
+    # worker starts the queueing process, so something is left to collect it when it ends
+    assert len(spawned) == 1 and "worker" in spawned[0]
+    from iaso.understand import worker
+
+    worker.do_asked(repo, SESSION, [])
+    assert len(spawned) == 2 and "backlog" in spawned[1]
     waiting = backlog.waiting(core, SESSION)
     started = backlog.queue_waiting(core, SESSION)             # what the process does
     assert started.records == len(waiting) >= 192
@@ -112,8 +123,13 @@ def test_ex1_the_session_start_queue_marks_no_pass_so_turn_ends_stay_fast(
     core = open_core(repo)
     spawned: list[Any] = []
     monkeypatch.setenv("IASO_FAKE_DISPATCH", "1")
-    monkeypatch.setattr("subprocess.Popen", lambda argv, **kw: spawned.append(argv))
-    assert backlog.spawn(core, SESSION) and "--queue-only" in spawned[0]
+    monkeypatch.setattr("subprocess.Popen",   # a started process has a pid
+                        lambda argv, **kw: spawned.append(argv) or SimpleNamespace(pid=0))
+    from iaso.understand import worker
+
+    assert backlog.spawn(core, SESSION)
+    worker.do_asked(repo, SESSION, [])      # the session's worker starts what the hook asked
+    assert "--queue-only" in spawned[-1] and "backlog" in spawned[-1]
     assert backlog.queue_waiting(core, SESSION, mark=False).records == 4
     assert not backlog.marker_path(repo, SESSION).exists()
     assert backlog.resume(core, SESSION).jobs == []

@@ -23,6 +23,12 @@ def _roomy_hook_budget(monkeypatch: pytest.MonkeyPatch) -> None:
     line. The cut itself is tested on a fake clock that jumps 5 s, past this budget; the
     hook's real speed is held by test_hook_perf."""
     monkeypatch.setattr(session_start, "hook_budget", lambda name: (lambda root: 4000.0))
+    # the tree scan's own 0.8 s git limit is a hook-latency choice; under load a slow
+    # `git status` would drop the notice, which these tests expect
+    from iaso.hosts.claude_code import hygiene
+
+    monkeypatch.setattr(hygiene, "GIT_TIMEOUT_S", 30.0)
+    monkeypatch.setattr(hygiene.TreeScan.__init__, "__defaults__", (30.0,))
 
 
 def _run(repo: Path, hook_input, **kwargs) -> str:

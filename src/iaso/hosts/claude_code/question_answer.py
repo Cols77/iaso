@@ -585,6 +585,9 @@ def _say_uncounted(entries: list[dict], lines: list[str]) -> None:
 
 NOT_APPLIED = ("iaso: your answer on {ic} was not applied ({why}): the conflict stays open; "
                "its question is closed, ask it again with iaso conflict ask {ic}")
+WITHOUT_VERSIONS = ("iaso: no answer was applied to {ic}: the question was asked without the two "
+                    "versions iaso puts under your words; the conflict stays open, ask it again "
+                    "exactly as iaso conflict ask printed it, the versions included")
 NOT_FILED = ("iaso: no answer was applied to {ic}: that question was not filed with iaso; the "
              "conflict stays open, file its question with iaso conflict ask {ic} and ask it")
 
@@ -637,6 +640,9 @@ def _apply_conflicts(core, session: str, entries: list[dict], key_of,
         if not hits:
             if entry.get("asked") or entry.get("proof") or key_of(asked) in proofs:
                 continue
+            bare = {str(q.get("ic")) for _r, _p, q in pending if q.get("words") == key_of(asked)}
+            for ic in bare:
+                refused.setdefault((None, ic), WITHOUT_VERSIONS.format(ic=ic))
             for ic, title in named.items():
                 if re.search(rf"\b{re.escape(ic)}\b", asked, re.IGNORECASE) \
                         or title and title.casefold() in asked.casefold():
