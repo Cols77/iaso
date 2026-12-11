@@ -210,9 +210,12 @@ def configured(core: Any, *, model: str | None = None, session: str | None = Non
     choices, notice = providers.resolve(core, session, role)
     from iaso.understand import modelmenu
 
-    if (named := modelmenu.pick(role)):     # SR-481: the owner's model for this part
+    named = modelmenu.pick(role)            # SR-481: the owner's model for this part
+    # SR-465: the pick's model runs on the pick's provider; a fallback runs the level's model
+    hosts = [_host(core, config, choice, named[1] if named and choice == named[0] else level,
+                   timeout_s) for choice in choices]
+    if named:
         level = named[1]
-    hosts = [_host(core, config, choice, level, timeout_s) for choice in choices]
     for host in hosts:
         host.root = getattr(core, "root", None)     # its calls' token use is recorded there
     out = hosts[0] if len(hosts) == 1 else FallbackDispatcher(hosts)

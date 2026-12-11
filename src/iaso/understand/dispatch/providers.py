@@ -6,7 +6,9 @@ tried only from this list, so no subscription is borrowed. iaso's settings decid
 that names providers wins:
 
 1. the owner's own settings, ``$IASO_HOME/config.yaml``: ``understand.roles.<role>`` for that
-   role, then ``understand.dispatch`` (one name or several in order);
+   role, then ``understand.dispatch`` (one name or several in order); a model the owner
+   picked for the role in the model menu (``understand.parts``) puts its provider first and
+   keeps the rest of the list that names providers as its fallback;
 2. the project's ``understand.dispatch`` (the owner's own settings override it);
 3. ``auto`` (the default): the only provider installed, else the agent the running process says
    it is (Codex's session marker, Claude Code's or Hermes's environment), else a fixed default,
@@ -91,27 +93,16 @@ def provider_of(core: Any, session: str | None = None, role: str | None = None) 
 def resolve(core: Any, session: str | None = None,
             role: str | None = None) -> tuple[list[str], str | None]:
     """``provider_of`` and, when the fixed default chose, the line to say once about it."""
-    owner = owner_settings()
     from iaso.understand import modelmenu
 
+    named = _named(core, role)
     if (named_pick := modelmenu.pick(role)):   # SR-481: a named model names its provider
-        return _checked([named_pick[0]], f"understand.parts.{role}"), None
-    roles = owner.get("roles")
-    if role and isinstance(roles, dict) and (
-            named := [n for n in names_of(roles.get(role)) if n != "auto"]):
-        return _checked(named, f"understand.roles.{role}"), None
-    named = [n for n in names_of(owner.get("dispatch")) if n != "auto"]
+        # SR-465: a pick lives only in the owner's own settings, so it is as strong as any
+        # provider setting: it leads, and the ordered list the settings name stays its fallback
+        first = _checked([named_pick[0]], f"understand.parts.{role}")[0]
+        return [first, *[n for n in named if n != first]], None
     if named:
-        return _checked(named, "understand.dispatch"), None
-    config = getattr(core, "config", None)
-    if config is None and isinstance(core, (str, Path)):   # a bare root: read its settings
-        from iaso.config import load_config
-
-        config = load_config(Path(core))
-    named = [n for n in names_of(getattr(getattr(config, "understand", None), "dispatch", "auto"))
-             if n != "auto"]
-    if named:
-        return _checked(named, "the project's understand.dispatch"), None
+        return named, None
     installed = _installed()
     if len(installed) == 1:
         return installed, None
@@ -129,6 +120,26 @@ def resolve(core: Any, session: str | None = None,
     return [installed[0]], (f"no provider is set: using {installed[0]} (the default order is "
                             f"claude-code, codex, hermes); set understand.dispatch in {where} "
                             "to choose")
+
+
+def _named(core: Any, role: str | None) -> list[str]:
+    """The providers the first setting that names any names, in order; [] for ``auto``."""
+    owner = owner_settings()
+    roles = owner.get("roles")
+    if role and isinstance(roles, dict) and (
+            named := [n for n in names_of(roles.get(role)) if n != "auto"]):
+        return _checked(named, f"understand.roles.{role}")
+    named = [n for n in names_of(owner.get("dispatch")) if n != "auto"]
+    if named:
+        return _checked(named, "understand.dispatch")
+    config = getattr(core, "config", None)
+    if config is None and isinstance(core, (str, Path)):   # a bare root: read its settings
+        from iaso.config import load_config
+
+        config = load_config(Path(core))
+    named = [n for n in names_of(getattr(getattr(config, "understand", None), "dispatch", "auto"))
+             if n != "auto"]
+    return _checked(named, "the project's understand.dispatch")
 
 
 def _flag(core: Any, name: str) -> Path:
