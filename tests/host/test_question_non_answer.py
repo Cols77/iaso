@@ -5,6 +5,8 @@ stays open and the agent is told to answer, then ask the same question again (DE
 from __future__ import annotations
 
 import io
+import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -67,6 +69,18 @@ def core(repo: Path, write_record):
 
 def _answers(repo: Path) -> list:
     return open_core(repo).log_read("events", ["question-answer"])
+
+
+def test_the_plugin_waits_for_the_question_answer_hook() -> None:
+    """report-2bd17114: SR-468's line reaches the agent before its next step only if the host
+    waits for the hook; a hook run in the background delivers it one question late."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+    import build_plugin
+
+    groups = json.loads(build_plugin.hooks_json())["hooks"]["PostToolUse"]
+    (heard,) = [h for g in groups for h in g["hooks"]
+                if h["command"].endswith(" question-answer")]
+    assert not heard.get("async")
 
 
 def _not_an_answer(repo: Path, out: str, said: str) -> None:

@@ -372,6 +372,10 @@ AWAITS_NOTHING = "awaits you: nothing"
 TYPED_CONFIRMED = "Confirmed: {titles}"
 TYPED_SETTLE_GONE = ("That switch no longer exists; nothing changed. Records are confirmed by you, "
                      "or by the judge reading your words when automatic confirmation is on.")
+UNKNOWN_SPELLING = ("iaso does not know {word}, so it did nothing with it. iaso reads "
+                    "/iaso <words> (or /iaso:iaso) and its skills as /iaso:<skill>, $<skill> "
+                    "or $iaso:<skill>: "
+                    "iaso-intent, iaso-clarify, iaso-debug, iaso-records, iaso-study-video.")
 AUTO_APPROVE_SWITCHED = "Automatic confirmation is now {state}."
 EVALUATOR_SWITCHED = {
     "always": ("The independent evaluator now checks every proof; "

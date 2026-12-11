@@ -158,7 +158,7 @@ def test_every_hook_has_a_timeout() -> None:
     assert all(t > HARD_LIMIT_S + STOP_GRACE_S for n, t in timeouts.items()
                if n not in ("pre-tool", "edit-check"))
     post = hooks["PostToolUse"]
-    assert [g["hooks"][0].get("async", False) for g in post] == [True, False, True]
+    assert [g["hooks"][0].get("async", False) for g in post] == [True, False, False]
 
 
 @pytest.mark.sr("SR-279")

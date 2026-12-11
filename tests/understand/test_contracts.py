@@ -447,7 +447,7 @@ def test_c2_stubs_have_final_signatures_and_are_marked() -> None:
     from iaso.understand import queue, worker
 
     assert _params(worker.run_once) == ["core", "session", "job_id"]
-    assert _params(worker.run_loop) == ["core", "session"]
+    assert _params(worker.run_loop) == ["core", "session", "stay"]
     assert _params(queue.failures) == ["core", "session"]
     assert _params(queue.consecutive_failures) == ["root", "session"]
     for func in (worker.run_once, worker.run_loop, queue.failures, queue.consecutive_failures):

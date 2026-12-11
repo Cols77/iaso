@@ -9,8 +9,12 @@ the process starts its own session."""
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import subprocess
+import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -43,3 +47,112 @@ def popen_options(cwd: Path | str, drop: tuple[str, ...] = ()) -> dict[str, Any]
     else:
         options["start_new_session"] = True
     return options
+
+
+# ---- what a hook leaves for its session's worker (report-1619d3a3) ---------------------------
+#
+# A hook ends at once, so a process it starts has no parent left to collect it when it ends:
+# where process 1 collects nothing (a container), each stays in the process table as a defunct
+# entry, one per hook. So a session's hook starts no process for its own work. It leaves a
+# request file, and the session's one worker, which waits for the session's work until the
+# session ends, does it: a commit in the worker itself, a process as the worker's own child,
+# which the worker waits for.
+
+ASKED = "asked"                  # the folder of request files in the session's folder
+PRESENT = "worker.present"       # the waiting worker's mark there: its pid and heartbeat
+QUIET_S = 30.0                   # a mark not renewed for this long is nobody's
+_SAFE = re.compile(r"[^A-Za-z0-9_-]+")      # as ``understand.files.session_dir``
+
+
+def session_dir(root: Path | str, session: str) -> Path:
+    from iaso.paths import state_dir
+
+    return state_dir(Path(root)) / "session" / (_SAFE.sub("-", session).strip("-") or "default")
+
+
+def asked_dir(root: Path | str, session: str) -> Path:
+    return session_dir(root, session) / ASKED
+
+
+def _alive(pid: int) -> bool:
+    if os.name == "nt":
+        from iaso.understand.worker import _pid_alive
+
+        return _pid_alive(pid)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def _held_by_other(path: Path) -> bool:
+    """True when ``path`` (a worker's mark) names another live process heard from within
+    ``QUIET_S``."""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        pid, beat = int(raw.get("pid") or 0), float(raw.get("heartbeat") or 0)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return False
+    return pid > 0 and pid != os.getpid() and time.time() - beat < QUIET_S and _alive(pid)
+
+
+def worker_waits(root: Path | str, session: str) -> bool:
+    """True when another live process is the session's waiting worker."""
+    return _held_by_other(session_dir(root, session) / PRESENT)
+
+
+def worker_argv(root: Path | str, session: str) -> list[str]:
+    """The session's waiting worker (``--stay``): it goes when the session ends."""
+    return [sys.executable, "-m", "iaso", "understand", "worker", "--session", session,
+            "--root", str(root), "--stay"]
+
+
+def ensure_worker(root: Path | str, session: str) -> bool:
+    """Start the session's waiting worker unless one lives: the one process a session's hooks
+    start. Never waits, never raises; False when none lives and none could be started (under
+    pytest none is started without IASO_FAKE_DISPATCH)."""
+    try:
+        if worker_waits(root, session):
+            return True
+        if os.environ.get("PYTEST_CURRENT_TEST") and not os.environ.get("IASO_FAKE_DISPATCH"):
+            return False
+        started = subprocess.Popen(worker_argv(root, session),
+                                   **popen_options(root, drop=("IASO_WORKER", "IASO_JOB")))
+    except Exception:  # noqa: BLE001 - a hook calls this
+        return False
+    _mark_starting(session_dir(root, session) / PRESENT, started.pid)
+    return True
+
+
+def _mark_starting(path: Path, pid: int) -> None:
+    """The starting worker's mark, in its pid, before it can write its own: a hook a moment
+    later starts no second worker (one that loses the claim is left for nobody to collect)."""
+    try:
+        if path.parent.is_dir():
+            tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+            tmp.write_text(json.dumps({"pid": pid, "heartbeat": time.time()}), encoding="utf-8")
+            os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def ask(root: Path | str, session: str, what: str, **detail: Any) -> bool:
+    """Leave ``what`` (``commit``, ``backlog`` or ``map``) for the session's worker and see
+    that one lives. One file a request, written whole, so no lock is needed. False when the
+    request could not be written; never raises."""
+    try:
+        folder = asked_dir(root, session)
+        folder.mkdir(parents=True, exist_ok=True)
+        name = f"{time.time_ns()}-{os.getpid()}.json"
+        tmp = folder / f".{name}.tmp"
+        tmp.write_text(json.dumps({"what": what, **detail}), encoding="utf-8")
+        os.replace(tmp, folder / name)
+    except (OSError, TypeError, ValueError):
+        return False
+    # a map build no worker will start is started by its caller instead (verify.api)
+    return ensure_worker(root, session) or what != "map"

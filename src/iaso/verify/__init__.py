@@ -14,6 +14,8 @@ from __future__ import annotations
 from typing import Any
 
 HOOK_PROCESS = False  # True while a hook runs in this process (hookio.run_hook)
+# (root, session id) of that hook: its session's worker builds the map it found missing
+HOOK_SESSION: tuple[str, str] | None = None
 
 
 def open_verify(core: Any, *, hook: bool | None = None) -> Any:

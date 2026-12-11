@@ -249,3 +249,23 @@ def test_the_same_words_are_filed_for_one_conflict_only(held) -> None:
                             [{"key": question_key(asked), "ic": "IC-999"}])
     with pytest.raises(conflicts.ConflictError, match="already filed for IC-999"):
         _worded(feat)
+
+
+def test_the_agents_words_asked_without_iasos_versions_say_so(held, hook_input) -> None:
+    """report-10c942cb (IC-027): the coordinator filed its words, then asked them without the
+    two versions iaso put under them; nothing applies, and the line says what was left out
+    instead of claiming the question was never filed."""
+    root, feat, _ = held
+    asked = _worded(feat)["questions"][0]
+    said = _said(root, hook_input, "Which wording of the relay should hold?", asked["options"],
+                 "Keep feat-x's version", asked["header"])
+    assert "without the two versions" in said and "not filed" not in said
+    assert len(open_conflicts(open_core(feat))) == 1
+    _answer(root, hook_input, {"questions": [asked]}, "Keep feat-x's version")
+    assert open_conflicts(open_core(feat)) == ()      # asked as filed, it applies
+
+
+def test_a_mapping_field_is_shown_in_words() -> None:
+    """report-10c942cb: IC-027's proof plan reached the owner as a Python dict."""
+    shown = conflicts.show_value("proof", {"plan": "tests pass", "evaluator": True})
+    assert shown == "plan: tests pass; evaluator: yes"
