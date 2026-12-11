@@ -38,7 +38,6 @@ HEARTBEAT_S = 5.0
 MIDWAY_S = 120.0     # a count older than this is not the pass in progress
 _HELD: dict[tuple[str, str], str] = {}     # the locks this process holds: (root, session) -> token
 ENDED_LOOK_S = 60.0             # a worker asks this often whether its session still runs
-MAX_LIFE_S = 1800.0             # an older worker hands what is left to a fresh process
 _SESSION_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
 UNLIMITED = ("selfdebug",)   # an agent fixing code, for many minutes by design (median 906 s)
 LATEST_ONLY = ("tidy",)      # reads every question, answer and request when it runs
@@ -93,14 +92,13 @@ def _limited(end: float | None) -> Iterator[None]:
 # ---- when a worker leaves (report-f27227a7) -------------------------------------------------
 
 class _Leave:
-    """A worker stops between jobs and only a timed-out worker hands off its queue."""
+    """A worker stops between jobs once its session has ended; it never renews itself."""
 
     def __init__(self, root: Path, session: str) -> None:
         self.root = root
         self.session = session
         self.why = ""
-        self._born = time.monotonic()
-        self._looked = self._born - ENDED_LOOK_S
+        self._looked = time.monotonic() - ENDED_LOOK_S
         self._seen_in_claude = False
 
     @property
@@ -126,8 +124,6 @@ class _Leave:
                 if self._seen_in_claude and not present:
                     self.why = "ended"
                 self._seen_in_claude |= present
-        if not self.why and now - self._born >= MAX_LIFE_S:
-            self.why = "old"
         return bool(self.why)
 
 
@@ -439,9 +435,8 @@ def _signs(root: Path, session: str) -> tuple[Any, ...]:
 def _wait_for_work(root: Path, session: str, signs: tuple[Any, ...], here: _Present,
                    leave: _Leave, children: list[Any]) -> bool:
     """Wait, holding no lock, until the session's work differs from ``signs`` (True). False
-    when the worker is to go: its session ended, it is old, another worker took its place, the
-    session's folder is gone, or it cannot tell that the session still runs and nothing came
-    for ``linger_s()``."""
+    when the worker is to go: its session ended, another worker took its place, the
+    session's folder is gone, or nothing came for ``linger_s()`` (SR-530)."""
     began = time.monotonic()
     while True:
         _reap(children)
@@ -450,24 +445,9 @@ def _wait_for_work(root: Path, session: str, signs: tuple[Any, ...], here: _Pres
             return True
         if here.lost or leave() or not files.session_dir(root, session).is_dir():
             return False
-        if not children and not leave.seen and time.monotonic() - began >= linger_s():
+        if not children and time.monotonic() - began >= linger_s():
             return False
         time.sleep(WAIT_LOOK_S)
-
-
-def _renew(root: Path, session: str, here: _Present | None, children: list[Any]) -> None:
-    """An old worker's place is taken by a fresh process. A waiting worker becomes it in place
-    where the system can, keeping its process id, so no ended process is left behind; else a
-    detached one is started."""
-    if here is not None:
-        _reap(children, CHILD_WAIT_S)
-        if os.name != "nt" and not children and "pytest" not in sys.modules:
-            with contextlib.suppress(OSError):
-                for name in ("IASO_WORKER", "IASO_JOB"):
-                    os.environ.pop(name, None)
-                os.execv(sys.executable, background.worker_argv(root, session))
-        here.drop()
-    start_detached(root, session)
 
 
 # ---- running jobs ---------------------------------------------------------------------------
@@ -1095,11 +1075,7 @@ def _loop(core: Any, session: str, here: _Present | None, children: list[Any]) -
                     or _asked(root, session))
         staying = here is not None and not here.lost
         if leave():
-            # report-f27227a7: an ended session's worker goes and leaves its queue; an old one
-            # goes too, and a fresh process (the lock is free now) works on what is left, or
-            # waits on for a session known to run
-            if leave.why == "old" and (left or (staying and leave.seen)):
-                _renew(root, session, here, children)
+            # report-f27227a7: an ended session's worker goes and leaves its queue
             return None
         if ran:
             idle_looks = 0
@@ -1117,8 +1093,6 @@ def _loop(core: Any, session: str, here: _Present | None, children: list[Any]) -
             time.sleep(0.2)
         else:
             if not _wait_for_work(root, session, signs, here, leave, children):
-                if leave.why == "old" and leave.seen and not here.lost:
-                    _renew(root, session, here, children)
                 return None
             idle_looks = 0
             core = _reopened(core)

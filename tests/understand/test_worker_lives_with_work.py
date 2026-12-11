@@ -132,7 +132,7 @@ def test_ex5_a_worker_running_a_job_past_its_life_is_neither_renewed_nor_stopped
         repo: Path, monkeypatch: pytest.MonkeyPatch, quick: FakeDispatcher) -> None:
     session = _session(repo)
     _listed(monkeypatch, session)
-    monkeypatch.setattr(worker, "MAX_LIFE_S", 0.3)
+    monkeypatch.setattr(worker, "MAX_LIFE_S", 0.3, raising=False)
     applied: list[str] = []
 
     def slow(core, job):
