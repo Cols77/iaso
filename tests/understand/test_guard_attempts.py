@@ -5,12 +5,11 @@ and the guard; a "dropped" claim always reaches the owner as one question."""
 
 from __future__ import annotations
 
-from pathlib import Path
-from types import SimpleNamespace
-
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
