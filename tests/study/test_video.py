@@ -5,8 +5,10 @@ reviewer's frame check."""
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sys
+import types
 from pathlib import Path
 from typing import Any
 
@@ -85,6 +87,7 @@ def popen(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
         if "render-job" not in cmd:     # manim's own run goes through
             return real(cmd, *a, **k)
         calls.append(cmd)
+        return types.SimpleNamespace(pid=os.getpid())
 
     monkeypatch.setattr(video.subprocess, "Popen", popen)
     return calls

@@ -88,7 +88,8 @@ def sweep(free_memory_mb: float | None = None) -> None:  # noqa: ARG001 - memory
             now = _started(pid)
             if now is None or (raw.get("started") is not None and abs(now - raw["started"]) > 1):
                 path.unlink(missing_ok=True)        # gone, or the number is another program's
-            elif not raw.get("job") and time.time() - float(raw.get("heartbeat") or 0) > STALE_S:
+            elif (not raw.get("job") and raw.get("kind") != "room"      # a room keeps its own life
+                  and time.time() - float(raw.get("heartbeat") or 0) > STALE_S):
                 _stop(pid)
                 path.unlink(missing_ok=True)
         except (OSError, ValueError, KeyError, TypeError):

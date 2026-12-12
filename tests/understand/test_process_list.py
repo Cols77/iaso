@@ -119,3 +119,23 @@ def test_ex5_a_reused_pid_is_never_stopped(plist, procs) -> None:
     plist.sweep()
     assert unrelated.poll() is None
     assert not _entry(plist, unrelated.pid).exists()
+
+
+def test_a_silent_room_server_is_not_swept(plist, procs) -> None:
+    proc = procs()
+    plist.register(proc.pid, kind="room")
+    _stale(plist, proc.pid)
+    plist.sweep()
+    assert proc.poll() is None and _entry(plist, proc.pid).exists()
+
+
+def test_the_launch_helper_lists_what_it_starts(plist) -> None:
+    from iaso import background
+
+    proc = background.launch(SLEEP, root=Path.cwd(), kind="map", job="map")
+    try:
+        assert json.loads(_entry(plist, proc.pid).read_text())["kind"] == "map"
+    finally:
+        proc.kill()
+        proc.wait()
+

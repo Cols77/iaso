@@ -50,12 +50,15 @@ def popen_options(cwd: Path | str, drop: tuple[str, ...] = ()) -> dict[str, Any]
 
 
 def launch(argv: list[str], *, root: Path | str, session: str = "", host: str = "",
-           kind: str = "", drop: tuple[str, ...] = ()) -> subprocess.Popen:
-    """Start ``argv`` as a background process and write it in the machine-wide list (SR-531)."""
+           kind: str = "", job: str = "", drop: tuple[str, ...] = (),
+           **options: Any) -> subprocess.Popen:
+    """Start ``argv`` as a background process and write it in the machine-wide list (SR-531).
+    ``options`` override the quiet defaults (a pipe the caller talks through, an environment);
+    ``job`` marks a finite task, which the sweep leaves to finish."""
     from iaso import proclist
 
-    proc = subprocess.Popen(argv, **popen_options(root, drop=drop))
-    proclist.register(proc.pid, host=host, session=session, repo=str(root), kind=kind)
+    proc = subprocess.Popen(argv, **{**popen_options(root, drop=drop), **options})
+    proclist.register(proc.pid, host=host, session=session, repo=str(root), kind=kind, job=job)
     return proc
 
 

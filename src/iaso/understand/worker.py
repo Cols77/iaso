@@ -20,7 +20,6 @@ import os
 import re
 import secrets
 import signal
-import subprocess
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
@@ -391,16 +390,16 @@ def do_asked(root: Path, session: str, children: list[Any]) -> None:
             elif what == "backlog":
                 from iaso.understand import backlog
 
-                children.append(subprocess.Popen(
-                    backlog.spawn_argv(root, session),
-                    **background.popen_options(root, drop=("IASO_WORKER", "IASO_JOB"))))
+                children.append(background.launch(
+                    backlog.spawn_argv(root, session), root=root, session=session,
+                    kind="backlog", job="backlog", drop=("IASO_WORKER", "IASO_JOB")))
             elif what == "map":
                 from iaso.verify.api import map_build_argv
 
                 where = str(raw.get("map_root") or root)
-                children.append(subprocess.Popen(
-                    map_build_argv(where),
-                    **background.popen_options(where, drop=("IASO_WORKER", "IASO_JOB"))))
+                children.append(background.launch(
+                    map_build_argv(where), root=where, session=session, kind="map",
+                    job="map", drop=("IASO_WORKER", "IASO_JOB")))
         except Exception as exc:  # noqa: BLE001 - the worker goes on; the hooks' log says why
             from iaso.hosts.claude_code.hookio import log_error
 
