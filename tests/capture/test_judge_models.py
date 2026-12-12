@@ -24,6 +24,24 @@ def test_ex1_heygen_with_credits_is_asked_and_its_verdict_used(repo: Path, monke
     stub.close()
 
 
+def test_ex1_a_judge_model_the_owner_picked_is_asked_first_and_perplexity_stays_the_fallback(
+        repo: Path, monkeypatch) -> None:
+    import os
+
+    picked = "some/decider-model"
+    stub = DecisionsStub(lambda m: "credits" if m == picked else "ok")
+    use_judge(repo, stub, monkeypatch)
+    home = Path(os.environ["IASO_HOME"])
+    home.mkdir(parents=True, exist_ok=True)
+    (home / "config.yaml").write_text(
+        f"understand:\n  parts:\n    judge: {{provider: openrouter, model: {picked}}}\n",
+        encoding="utf-8")
+    judgment = judge_once(repo)
+    assert stub.models == [picked, PERPLEXITY]      # the pick replaces HeyGen, not Perplexity
+    assert judgment.verdict == "entailed"
+    stub.close()
+
+
 @pytest.mark.parametrize("failure", ["credits", "down"])
 def test_ex2_credits_out_or_unreachable_goes_to_perplexity(
         repo: Path, monkeypatch, failure: str) -> None:

@@ -1423,29 +1423,28 @@ def commit_later(root: Path | str | None = None, session: str | None = None) -> 
             print(f"iaso: what iaso wrote in {key} stays uncommitted: {exc}", file=sys.stderr)
 
 
-def commit_asked(key: str, records: Mapping[str, bool], names: Sequence[str]) -> None:
-    """The session's worker, asked by ``commit_later``: commit what a hook wrote in ``key``. A
-    line saying what stays uncommitted goes to the hooks' error log, since nobody reads the
-    worker's output."""
+def commit_asked(key: str, records: Mapping[str, bool], names: Sequence[str]) -> list[str]:
+    """The session's worker, asked by ``commit_later``: commit what a hook wrote in ``key``.
+    Returns the lines saying what stays uncommitted; the worker logs them or, when another git
+    command held the index (``busy_index``), asks again."""
     mine, mine_records = _WRITTEN.get(key), _RECORDS.get(key)
     _RECORDS[key] = {**records, **(mine_records or {})}
     _WRITTEN[key] = [*(mine or []), *names]
     try:
-        for _ in range(40):     # another git command holds the index for a moment
-            if not (Path(key) / ".git" / "index.lock").exists():
-                break
-            time.sleep(0.25)
-        from iaso.hosts.claude_code.hookio import log_error
-
         with live_only():   # SR-287 EX-4: part of a hook, so no archive segment is opened
-            for line in commit_written(key):
-                log_error(Path(key), "records-commit", line)
+            return commit_written(key)
     finally:    # committed or noted as waiting: the hook's entries are no longer this worker's
         for held, was in ((_WRITTEN, mine), (_RECORDS, mine_records)):
             if was is None:
                 held.pop(key, None)
             else:
                 held[key] = was     # type: ignore[assignment]
+
+
+def busy_index(lines: Iterable[str]) -> bool:
+    """True when a commit failed only because another git command held the index for a moment
+    (git's "Unable to create '.../index.lock': File exists"): worth asking again."""
+    return any("index.lock" in line for line in lines)
 
 
 def _commit_in(root: Path) -> str:

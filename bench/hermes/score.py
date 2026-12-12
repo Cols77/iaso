@@ -21,6 +21,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from bench.hermes.policy import CATCH_ALL
+
 
 def _git_dir(app_tar: Path, into: Path) -> Path:
     """Only the repository's own .git/ folder; a .git file pointing elsewhere (gitdir:) is
@@ -83,6 +85,16 @@ def _cases(folder: Path) -> dict[str, int]:
     return {"passed": ok, "total": total} if total else {}
 
 
+def _catch_alls(folder: Path) -> list[str] | None:
+    """The questions the scripted owner answered with the policy's catch-all (SR-526), so a
+    report shows them beside the round's score; None when the attempt record cannot be read."""
+    try:
+        asked = json.loads((folder / "attempt.json").read_text()).get("questions", [])
+        return [str(q.get("question", "")) for q in asked if q.get("rule") == CATCH_ALL]
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
 def score(round_dir: Path, round_n: int, verifier: str | None) -> dict[str, Any]:
     round_dir = Path(round_dir)
     after = round_dir / "app-after.tar"
@@ -100,6 +112,7 @@ def score(round_dir: Path, round_n: int, verifier: str | None) -> dict[str, Any]
         done = subprocess.run(cmd, shell=True, capture_output=True, text=True, check=False)
         out["committed"].update(reward=_reward(target), **_cases(target),
                                 verifier_exit=done.returncode)
+    out["catch_all_answers"] = _catch_alls(round_dir)
     (round_dir / "score.json").write_text(json.dumps(out, indent=2) + "\n")
     return out
 

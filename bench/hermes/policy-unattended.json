@@ -22,6 +22,7 @@
     {"round": 1, "sentence": "All output for inputs that do not trigger these bugs must remain exactly the same.", "match": "(?:exception|unchanged|preserve).*(?:output|inputs)|(?:output|inputs).*(?:exception|unchanged|preserve)"},
     {"round": 1, "sentence": "All output for valid inputs stays exactly the same.", "match": "valid input.*output|displayed solution values"}
   ],
+  "catch_all": "The task text is all there is; where it is silent, decide yourself and note the choice. This answer accepts no proof, waives no check and approves no landing: the evaluator's verdict, the full suite and IASO's judge decide those.",
   "request_last_line": "Evaluator: yes",
   "require_judged_records": true,
   "waits": {"judge_s": 300, "poll_s": 10},

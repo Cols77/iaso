@@ -10,13 +10,18 @@ Nothing here confirms anything or changes a record's meaning.
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
 import tempfile
+import time
+import uuid
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +48,7 @@ BACK_ELSEWHERE = ("iaso: the iaso defect you hit came back in another session ({
                   "{detail}): the case is reopened there with its history ({n} earlier); "
                   "iaso debug lists it")
 LANDED = "landed, not proven"
+LOCK_STALE_S = 30   # a case file is written in milliseconds
 REGISTER = ("known-issues.json",)  # under the records folder
 RECENT_DAYS = 14
 RETRY = {"hook-error": "what ran the {target} hook", "landing-step": "the landing's {target} step",
@@ -123,10 +129,54 @@ def open_case(root: Path | str, *, id: str, kind: str, target: str, detail: str,
         return None
 
 
+def _save(path: Path, row: dict[str, Any]) -> None:
+    """Write a case file whole or not at all: a reader never sees half of it."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(row, ensure_ascii=False, indent=1), encoding="utf-8")
+    for attempt in range(20):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:     # Windows: a reader has the file open for a moment
+            if attempt == 19:
+                raise
+            time.sleep(0.01)
+
+
+@contextlib.contextmanager
+def _locked(path: Path) -> Iterator[None]:
+    """One writer at a time per case file: a sidecar made exclusively, holding its owner's
+    token, removed only by its owner; one with an mtime older than LOCK_STALE_S is a dead
+    holder's and is broken.
+    shortcut: a write stalled for more than LOCK_STALE_S can lose an update; a real file-lock
+    API is the upgrade if that is ever seen."""
+    lock = path.with_name(path.name + ".lock")
+    token = f"{os.getpid()}-{uuid.uuid4().hex}"
+    while True:
+        try:
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(fd, token.encode())
+            os.close(fd)
+            break
+        except FileExistsError:
+            with contextlib.suppress(OSError):
+                if time.time() - lock.stat().st_mtime > LOCK_STALE_S:
+                    lock.unlink()
+                    continue
+            time.sleep(0.005)
+    try:
+        yield
+    finally:
+        with contextlib.suppress(OSError):
+            if lock.read_text("utf-8") == token:
+                lock.unlink()
+
+
 def _write_case(root: Path | str, row: dict[str, Any], queue: bool = False) -> str:
     path = _case_path(root, row["id"])
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(row, ensure_ascii=False, indent=1), encoding="utf-8")
+    with _locked(path):
+        _save(path, row)
     _touch(root)
     if queue and (row.get("kind") != "report" or _triaged(root, row)):
         _queue_fix(root, row["id"])
@@ -307,14 +357,16 @@ def _update(root: Path | str, ids: list[str], **fields: Any) -> int:
     changed = 0
     for case_id in ids:
         path = _case_path(root, case_id)
-        try:
-            row = json.loads(path.read_text("utf-8"))
-        except (OSError, ValueError):
+        if not path.exists():
             continue
-        if any(row.get(k) != v for k, v in fields.items()):
-            path.write_text(json.dumps({**row, **fields}, ensure_ascii=False, indent=1),
-                            encoding="utf-8")
-            changed += 1
+        with _locked(path):     # the read and the write are one step
+            try:
+                row = json.loads(path.read_text("utf-8"))
+            except (OSError, ValueError):
+                continue
+            if any(row.get(k) != v for k, v in fields.items()):
+                _save(path, {**row, **fields})
+                changed += 1
     if changed:
         _touch(root)
     return changed
@@ -387,7 +439,8 @@ def loop_rows(root: Path | str) -> list[dict[str, Any]]:
 
 def resolve(root: Path | str, ids: list[str]) -> int:
     """Mark cases resolved; returns how many changed."""
-    return _update(root, ids, state="resolved")
+    return _update(root, ids, state="resolved", waiting="", question=None, resume_pick="",
+                   benchmark=None)
 
 
 def report(root: Path | str, id: str, text: str) -> None:

@@ -45,6 +45,8 @@ def retry_failed(core: Any, session: str) -> list[str]:
     if core is None or os.environ.get("IASO_JOB"):
         return []
     root = Path(core.root)
+    from iaso.understand import selfdebug
+    selfdebug.resume_picked(core, session)   # an answered model chooser runs its case again
     again: list[str] = []
     in_row, waits = consecutive_failures(root, session), _waits(root, session)
     for sid in [session, *_ended(root, session)]:

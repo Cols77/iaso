@@ -181,3 +181,35 @@ def test_a_role_setting_moves_only_that_role(world, monkeypatch, tmp_path) -> No
     core = Core(world)
     assert providers.provider_of(core, role="judge") == ["claude-code"]
     assert providers.provider_of(core, role="evaluator") == ["codex"]
+
+
+def _pick(tmp_path: Path, part: str, provider: str, model: str, **understand) -> None:
+    _owner(tmp_path, parts={part: {"provider": provider, "model": model}}, **understand)
+
+
+@pytest.mark.sr("SR-465")
+def test_ex1_a_menu_pick_leads_but_the_owners_own_order_and_the_project_stay_below(
+        world, monkeypatch, tmp_path) -> None:
+    _path(monkeypatch, fake_commands(tmp_path / "bin"))
+    _project(world, dispatch="codex")
+    _pick(tmp_path, "evaluator", "claude-code", "opus")
+    core = Core(world)
+    # the owner's pick outranks the project's provider, and keeps it as the fallback
+    assert providers.provider_of(core, role="evaluator") == ["claude-code", "codex"]
+    assert providers.provider_of(core, role="judge") == ["codex"]   # every other job: codex
+
+
+@pytest.mark.sr("SR-465")
+def test_ex3_a_menu_pick_keeps_the_owners_ordered_fallback(
+        world, monkeypatch, tmp_path) -> None:
+    bin_dir = fake_commands(tmp_path / "bin")
+    claude = bin_dir / "claude"                         # claude says its quota is used up
+    claude.write_text("#!/bin/sh\necho 'usage limit reached' >&2\nexit 1\n", encoding="utf-8")
+    _path(monkeypatch, bin_dir)
+    _pick(tmp_path, "evaluator", "claude-code", "opus", dispatch="claude-code,codex")
+    core = Core(world)
+    assert providers.provider_of(core, role="evaluator") == ["claude-code", "codex"]
+    steps = _run(core, session="sc", model="haiku", role="evaluator")
+    assert started(bin_dir, "codex")
+    assert all("opus" not in argv for argv in started(bin_dir, "codex"))   # its own model
+    assert any("claude-code" in s and "codex" in s for s in steps)

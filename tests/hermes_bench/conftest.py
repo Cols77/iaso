@@ -113,6 +113,7 @@ class Rig:
         if merge is not None:
             self.merge.write_text(json.dumps(merge))
         data = json.loads(POLICY.read_text())
+        data.pop("catch_all", None)        # the older tests stop on an uncovered question
         data.update(policy_edit or {})
         source = self.out.parent / "policy-under-test.json"
         source.write_text(json.dumps(data))

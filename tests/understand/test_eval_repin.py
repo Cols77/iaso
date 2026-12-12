@@ -187,7 +187,7 @@ def test_unreachable_or_unknown_judge_is_an_error(repo: Path,
                                                   monkeypatch: pytest.MonkeyPatch) -> None:
     from iaso.understand import dispatch
 
-    def none(core, *, model=None):
+    def none(core, *, model=None, **kw):
         raise NoModel("nothing configured")
 
     monkeypatch.setattr(dispatch, "configured", none)

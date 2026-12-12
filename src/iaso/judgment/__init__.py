@@ -360,7 +360,7 @@ def _recheck_model(core: Any, now: float, dispatcher: Any) -> None:
 
     model = str(core.config.understand.judge_model)
     try:
-        dispatcher = dispatcher or dispatch.configured(core, model=model)
+        dispatcher = dispatcher or dispatch.configured(core, model=model, role="verdict")
         gap = dispatcher.available() or ""
     except NoModel as exc:
         gap = str(exc)

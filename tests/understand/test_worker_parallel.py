@@ -50,7 +50,7 @@ def _setup(repo: Path, monkeypatch: pytest.MonkeyPatch, limit: int, **kind: Any)
     (repo / ".iaso" / "config.yaml").write_text(
         f"understand:\n  parallel_calls: {limit}\n", encoding="utf-8")
     dispatcher = Recording()
-    monkeypatch.setattr(dispatch, "configured", lambda core: dispatcher)
+    monkeypatch.setattr(dispatch, "configured", lambda core, **kw: dispatcher)
     monkeypatch.setattr(worker, "start_detached", lambda root, session: None)
     applied: list[str] = []
     fake_kinds(monkeypatch, {"a": FakeKind("a", apply=lambda core, job, answer: (

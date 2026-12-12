@@ -14,6 +14,7 @@ from iaso import debug
 from iaso.selfdebug import FixerDispatcher
 from iaso.understand import agents
 from iaso.understand.repin import Meaning
+from tests.debug.test_larger_model import BENCH, claude_only  # noqa: F401
 from tests.debug.test_selffix import (  # noqa: F401 - fixtures and helpers
     CASE,
     Fixer,
@@ -42,41 +43,39 @@ def test_ex1_every_stage_runs_from_iasos_own_definition_and_nothing_of_another_p
 
 
 def test_ex2_the_smallest_model_gathers_evidence_the_middle_one_fixes_the_largest_retries(
-        iaso_repo: Path,  # noqa: F811
+        iaso_repo: Path, claude_only,  # noqa: F811
 ) -> None:
+    # SR-514: the retry one size up runs on the owner's pick
     fixer = Fixer(fixes_nothing, fixes_add)
     out, _, _ = _fix(iaso_repo, fixer, Meaning(True, "wording only", 0.9))
+    assert out.state == "waiting"
+    after = Fixer(fixes_add)
+    out, _, _ = _fix(iaso_repo, after, Meaning(True, "wording only", 0.9), pick="claude-code:opus")
     assert out.state == "fixed", out.detail
-    assert fixer.models == ["sonnet", "opus"]
+    assert fixer.models == ["sonnet"] and after.models == ["opus"]
     row = next(c for c in debug.all_cases(iaso_repo) if c["id"] == CASE)
     # SR-388: each round is three stages, all at the round's level
     assert row["models"] == [{"stage": "evidence", "model": "haiku"}] + [
-        {"stage": f"round {n} {s}", "level": m, "model": m}
-        for n, m in ((1, "sonnet"), (2, "opus")) for s in ("diagnosis", "fix", "review")]
+        {"stage": f"round 2 {s}", "level": "opus", "model": "opus"}
+        for s in ("diagnosis", "fix", "review")]
 
 
 @pytest.mark.sr("SR-389")
 def test_ex3_the_sonnet_like_level_set_to_another_model_runs_the_first_round(
-        iaso_repo: Path,  # noqa: F811
+        iaso_repo: Path, claude_only,  # noqa: F811
 ) -> None:
     (iaso_repo / ".iaso" / "config.yaml").write_text(
         "understand:\n  levels:\n    sonnet: other-model\n", encoding="utf-8")
     fixer = Fixer(fixes_nothing, fixes_add)
-    out, _, _ = _fix(iaso_repo, fixer, Meaning(True, "wording only", 0.9))
+    out, _, _ = _fix(iaso_repo, fixer, Meaning(True, "wording only", 0.9), benchmark=BENCH)
+    assert out.state == "waiting" and fixer.models == ["other-model"]
+    after = Fixer(fixes_add)
+    out, _, _ = _fix(iaso_repo, after, Meaning(True, "wording only", 0.9), pick="claude-code:opus")
     assert out.state == "fixed", out.detail
-    assert fixer.models == ["other-model", "opus"]
+    assert fixer.models == ["other-model"] and after.models == ["opus"]
     row = next(c for c in debug.all_cases(iaso_repo) if c["id"] == CASE)
-    assert row["models"][1:4] == [{"stage": f"round 1 {s}", "level": "sonnet",
-                                   "model": "other-model"} for s in ("diagnosis", "fix", "review")]
-
-
-@pytest.mark.sr("SR-389")
-def test_a_failed_round_is_retried_one_level_up_never_past_fable(
-        iaso_repo: Path,  # noqa: F811
-) -> None:
-    fixer = Fixer(fixes_nothing, fixes_nothing, fixes_nothing, fixes_nothing)
-    _fix(iaso_repo, fixer, Meaning(True, "wording only", 0.9), rounds=4)
-    assert fixer.models == ["sonnet", "opus", "fable", "fable"]
+    assert row["models"][1:4] == [{"stage": f"round 2 {s}", "level": "opus", "model": "opus"}
+                                  for s in ("diagnosis", "fix", "review")]
 
 
 @pytest.mark.sr("SR-389")

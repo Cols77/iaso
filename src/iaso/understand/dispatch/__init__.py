@@ -208,7 +208,14 @@ def configured(core: Any, *, model: str | None = None, session: str | None = Non
     timeout_s = float(settings.timeout_s) * max(1, budget_scale.get())
     config = core.config if core is not None else Config()
     choices, notice = providers.resolve(core, session, role)
-    hosts = [_host(core, config, choice, level, timeout_s) for choice in choices]
+    from iaso.understand import modelmenu
+
+    named = modelmenu.pick(role)            # SR-481: the owner's model for this part
+    # SR-465: the pick's model runs on the pick's provider; a fallback runs the level's model
+    hosts = [_host(core, config, choice, named[1] if named and choice == named[0] else level,
+                   timeout_s) for choice in choices]
+    if named:
+        level = named[1]
     for host in hosts:
         host.root = getattr(core, "root", None)     # its calls' token use is recorded there
     out = hosts[0] if len(hosts) == 1 else FallbackDispatcher(hosts)

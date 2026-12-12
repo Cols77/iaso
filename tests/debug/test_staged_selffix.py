@@ -45,7 +45,8 @@ def _run(repo: Path, fixer: Fixer, diag: Stage, review: Stage, rounds: int = 3):
     case = next(c for c in debug.open_cases(repo) if c["id"] == CASE)
     runner = Runner(fixer)
     out = selfdebug.fix(core, case, rounds=rounds, fixer=fixer, diagnoser=diag,
-                        reviewer=review, runner=runner, judge=Judge(Meaning(True, "same", 0.9)))
+                        reviewer=review, runner=runner,
+                        judge=Judge(Meaning(True, "same", 0.9)))
     return out, runner
 
 
@@ -120,15 +121,11 @@ def test_ex2_a_review_that_says_not_ok_fails_the_round_and_the_next_is_given_the
     out_runner.append(runner)
     out = selfdebug.fix(core, case, fixer=fixer, diagnoser=diag, reviewer=review,
                         runner=runner, judge=Judge(Meaning(True, "same", 0.9)))
-    assert out.state == "fixed" and len(out.rounds) == 1
+    # SR-514: the failed round waits for the owner's pick; no round 2 runs by itself
+    assert out.state == "waiting" and len(out.rounds) == 1
     assert out.rounds[0].startswith("round 1:") and FINDING in out.rounds[0]
-    assert runs_at == [0, 0]            # no test ran for a round whose review said not ok
-    for stage in (diag, fixer, review):  # round 2: all three stages are given round 1
-        assert FINDING in (stage.seen[1] if stage is not fixer else fixer.seen[1])
-    assert diag.models == [fixer.models[0], fixer.models[1]] and len(diag.models) == 2
-    assert diag.models[0] != diag.models[1]           # one level up after the failed round
-    assert trail == [("diagnosis", 1), ("fix", 1), ("review", 1),
-                     ("diagnosis", 2), ("fix", 2), ("review", 2)]
+    assert runs_at == [0]               # no test ran for a round whose review said not ok
+    assert trail == [("diagnosis", 1), ("fix", 1), ("review", 1)]
 
 
 def test_ex2_a_not_ok_review_commits_nothing(iaso_repo: Path) -> None:
@@ -141,28 +138,25 @@ def test_ex2_a_not_ok_review_commits_nothing(iaso_repo: Path) -> None:
     assert runner.calls == []
 
 
-def test_ex4_three_rounds_failed_by_the_review_or_the_checks_end_as_a_report(
+def test_ex4_a_round_failed_by_the_review_waits_and_the_owners_pick_runs_the_next(
         iaso_repo: Path) -> None:
     trail: list = []
-    fixer = Fixer(trail, fixes_add, fixes_nothing, fixes_add)
+    fixer = Fixer(trail, fixes_add)
     diag = Stage("diagnosis", [diagnosis()], trail)
-    review = Stage("review", [not_ok(FINDING), OK, not_ok("third finding")], trail)
+    review = Stage("review", [not_ok(FINDING), OK], trail)
     out, _ = _run(iaso_repo, fixer, diag, review)
-    assert out.state == "reported" and len(out.rounds) == 3
-    assert FINDING in out.rounds[0] and "third finding" in out.rounds[2]
-    for stage in (diag, review):
-        assert len(stage.models) == 3
-    assert fixer.models == diag.models == review.models == ["sonnet", "opus", "fable"]
-    assert len(diag.kws[2]["previous"]) == 2
-    (row,) = [c for c in debug.open_cases(iaso_repo) if c["id"] == CASE]
-    for n in (1, 2, 3):
-        assert f"round {n}" in row["report"]
-    assert "Nothing was committed" in row["report"]
-    assert [m["stage"] for m in row["models"]][-3:] == [
-        "round 3 diagnosis", "round 3 fix", "round 3 review"]
+    assert out.state == "waiting" and FINDING in out.rounds[0]
+    assert fixer.models == diag.models == review.models == ["sonnet"]
     assert _commits(iaso_repo) == "0" and _state(iaso_repo) == "open"
-    wt = iaso_repo / ".iaso" / "wt" / "debug-hook-stop-1"
-    assert _git(wt, "status", "--porcelain").strip()    # the last try stays in the worktree
+    core = open_core(iaso_repo)
+    case = next(c for c in debug.open_cases(iaso_repo) if c["id"] == CASE)
+    after = Fixer(trail, fixes_add)
+    diag2, review2 = Stage("diagnosis", [diagnosis()], trail), Stage("review", [OK], trail)
+    out = selfdebug.fix(core, case, fixer=after, diagnoser=diag2, reviewer=review2,
+                        runner=Runner(after), judge=Judge(Meaning(True, "same", 0.9)),
+                        pick="claude-code:opus")
+    assert out.state == "fixed", out.detail
+    assert after.models == ["opus"] and diag2.models == ["opus"]
 
 
 # --- side by side -----------------------------------------------------------------------

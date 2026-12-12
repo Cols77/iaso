@@ -24,7 +24,27 @@ schema: dict[str, Any] = {"id": SCHEMA_ID, "type": "object", "required": ["state
 
 def build(core: Any, session: str, **context: Any) -> Job | None:
     case = context.get("case")
-    return files.make_job(kind, session, SCHEMA_ID, {"case": case}) if case else None
+    if not case:
+        return None
+    given = {"case": case, **({"pick": context["pick"], "answer": context.get("answer", "")}
+                              if context.get("pick") else {})}
+    return files.make_job(kind, session, SCHEMA_ID, given)
+
+
+def resume_picked(core: Any, session: str) -> list[str]:
+    """SR-514: a case waiting at the model chooser whose question the owner answered in their
+    session runs again, from the round it waited at, on the model they picked (``pick``). The
+    next job is a new one (its inputs name the pick); a case nobody answered stays as it is."""
+    from iaso.understand import queue
+
+    out: list[str] = []
+    for case in debug.open_cases(core.root):
+        pick, digest = selfdebug.picked(core, case)
+        if case.get("question") and pick:
+            job = build(core, session, case=case["id"], pick=pick, answer=digest)
+            queue.enqueue(core, job)
+            out.append(job.id)
+    return out
 
 
 def recompute(core: Any, job: Job) -> dict[str, Any] | None:
@@ -38,11 +58,25 @@ def describe(job: Job) -> str:
 
 
 def cascade(core: Any, job: Job, guard: Any = None, **context: Any) -> Cascaded:
-    case = next(c for c in debug.open_cases(core.root) if c["id"] == job.inputs["case"])
-    out = selfdebug.fix(core, case, guard=guard)
+    case = next((c for c in debug.open_cases(core.root) if c["id"] == job.inputs["case"]), None)
+    if case is None or (job.inputs.get("pick") and not (
+            case.get("question") or case.get("resume_pick"))):
+        # settled meanwhile, or an earlier answer already resumed it: nothing to run
+        return Cascaded({"state": "closed", "branch": "", "detail": "nothing waits for this pick"},
+                        "selfdebug")
+    if job.inputs.get("answer"):    # this answer is taken: it never answers a later wait
+        debug._update(core.root, [case["id"]], consumed=[
+            *(case.get("consumed") or ()), job.inputs["answer"]])
+    out = selfdebug.fix(core, case, guard=guard, **(
+        {"pick": job.inputs["pick"]} if job.inputs.get("pick") else {}))
     # report-5777d805: "waiting" (a usage limit, no claude) is no finished job either. Saved as
     # an ok result it never ran again; as a wait it is an uncounted failure that
     # ``queue.retry_failed`` runs again after the host wait (``queue.due``)
+    if out.state == "waiting" and out.question:
+        # SR-514: the model chooser waits for the owner's pick, not for the host: a rerun with
+        # no pick would spend the same model again, so it is a finished job, never retried
+        return Cascaded({"state": "waiting", "branch": out.branch, "detail": out.detail[:500]},
+                        "selfdebug")
     if out.state in ("held", "waiting"):
         raise Waiting(out.detail, out.line)
     return Cascaded({"state": out.state, "branch": out.branch, "detail": out.detail[:500]},

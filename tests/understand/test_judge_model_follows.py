@@ -33,7 +33,7 @@ def test_ex1_the_evaluation_run_is_judged_by_the_judge_model_and_logs_it(
     asked: dict[str, str | None] = {}
     seen: list[str | None] = []
 
-    def configured(core: Any, *, model: str | None = None) -> Recorder:
+    def configured(core: Any, *, model: str | None = None, **kw: Any) -> Recorder:
         seen.append(model)
         return Recorder(model)
 
