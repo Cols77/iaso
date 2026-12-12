@@ -92,8 +92,9 @@ records and integrity:
   relink       point a link at a new target (--note why), keeping its number and example
   repin        refresh link pins (never confirms); --after-tests: only when the linked tests
                pass and a model judges the meaning unchanged
-  debug        the debug workflow: rerun each stale link once through tests and the
-               meaning cascade, say what it did and what is missing (--dry-run)
+  debug        the debug cases, listed and counted (runs nothing); debug run: rerun each
+               once through tests and the meaning cascade, say what it did and what is
+               missing (--dry-run)
   validate     check records, links and logs (--merge BASE: the merge boundary); alias check
   heavy        run a command under the one-heavy-job lock: iaso heavy -- <command...>
   landing      the landing queue and board: add|wait|ready|next|done <branch>

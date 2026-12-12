@@ -237,3 +237,75 @@ def test_sr401_an_idle_copy_holding_ignored_work_is_kept_and_one_holding_caches_
     assert [t.name for t, _, _ in idle] == ["debug-case-b"]
     assert kept == ["debug work copy debug-case-a is idle but kept: ignored files that may be "
                     "work (notes/)"]
+
+
+def _resolved(root: Path, case: str, **extra: str) -> None:
+    debug._write_case(root, {"id": case, "kind": "report", "target": "flagged",
+                             "detail": f"{case} went wrong", "state": "resolved", **extra})
+
+
+def _ahead(root: Path, branch: str) -> int:
+    return int(run_git(root, "rev-list", "--count", f"main..{branch}").stdout)
+
+
+@pytest.mark.sr("SR-517")
+def test_sr517_ex7_prune_saves_a_resolved_case_attempt_on_its_branch_and_removes_the_copy(
+        main: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    tree = copy(main, "case-a")
+    _resolved(main, "case-a", proven="2026-12-01")
+    (tree / "README.md").write_text("an attempt\n", encoding="utf-8")
+    (tree / "fix.py").write_text("x = 1\n", encoding="utf-8")
+    before = run_git(main, "rev-parse", "main").stdout
+    assert cli.main(["debug", "prune", "--root", str(main)]) == 0
+    assert not tree.exists() and _ahead(main, "debug/case-a") == 1
+    saved = run_git(main, "show", "--name-only", "--format=", "debug/case-a").stdout.split()
+    assert sorted(saved) == ["README.md", "fix.py"]
+    assert run_git(main, "rev-parse", "main").stdout == before          # nothing reaches main
+    out = capsys.readouterr().out
+    assert "debug/case-a" in out and "landing coordinator" in out
+
+
+@pytest.mark.sr("SR-517")
+def test_sr517_ex8_a_landed_unproven_case_copy_and_its_changes_are_untouched(main: Path) -> None:
+    tree = copy(main, "case-a")
+    _resolved(main, "case-a", landed="abc123")
+    (tree / "README.md").write_text("edited\n", encoding="utf-8")
+    sha, before = land_branch(main, lambda r: docs(r, "x.md"))
+    landing.land(main, sha, before)
+    assert tree.exists() and (tree / "README.md").read_text(encoding="utf-8") == "edited\n"
+
+
+@pytest.mark.sr("SR-517")
+def test_sr517_ex9_a_resolved_case_copy_with_an_unmerged_commit_goes_and_its_branch_is_named(
+        main: Path) -> None:
+    tree = copy(main, "case-a")
+    _resolved(main, "case-a", proven="2026-12-01")
+    docs(tree, "fix.md")
+    commit_all(tree, "fix")
+    sha, before = land_branch(main, lambda r: docs(r, "x.md"))
+    line = landing.land(main, sha, before)["line"]
+    assert not tree.exists() and _ahead(main, "debug/case-a") == 1
+    assert not (main / "fix.md").exists()                                # nothing merged
+    assert "debug/case-a" in line and "landing coordinator" in line
+
+
+@pytest.mark.sr("SR-517")
+def test_sr517_a_resolved_copy_holding_an_open_case_of_its_own_is_kept(main: Path) -> None:
+    tree = copy(main, "case-a")
+    _resolved(main, "case-a", proven="2026-12-01")
+    debug.open_case(tree, id="inner", kind="report", target="x", detail="a fixer started here")
+    (tree / "README.md").write_text("an attempt\n", encoding="utf-8")
+    sha, before = land_branch(main, lambda r: docs(r, "x.md"))
+    line = landing.land(main, sha, before)["line"]
+    assert tree.exists() and (tree / "README.md").read_text(encoding="utf-8") == "an attempt\n"
+    assert "case-a" in line and _ahead(main, "debug/case-a") == 0
+
+
+@pytest.mark.sr("SR-517")
+def test_sr517_a_resolved_copy_with_only_its_own_log_files_dirty_is_removed_once(
+        main: Path) -> None:
+    tree = copy(main, "case-a")
+    _resolved(main, "case-a", proven="2026-12-01")
+    put(tree, "test-run", {"n": 99})            # an untracked log file of its own
+    assert cli.main(["debug", "prune", "--root", str(main)]) == 0
+    assert not tree.exists() and _ahead(main, "debug/case-a") == 0

@@ -1,4 +1,5 @@
-"""The debug workflow (SR-220, SR-221, SR-300), standalone: ``iaso debug [ID ...] [--dry-run]``.
+"""The debug workflow (SR-220, SR-221, SR-300, SR-519), standalone: ``iaso debug`` lists the
+cases; ``iaso debug run [ID ...] [--dry-run]`` reruns them.
 
 The cases iaso could not settle on its own (today: stale and dangling links) are rerun once
 through the step the turn end runs, ``links.repin_after_tests`` (tests, then the meaning
@@ -104,7 +105,7 @@ def open_case(root: Path | str, *, id: str, kind: str, target: str, detail: str,
         fixed = bool(issue) and issue.get("state") == "fixed"
         row = old or {"id": id, "kind": kind, "target": target, "detail": detail,
                       "state": "open", "log": log, "session": where, "symptom": symptom,
-                      "filed_by": by,
+                      "filed_by": by, "opened": round(time.time(), 3),
                       **({"issue": issue["id"]} if issue else {})}
         if old is None and not fixed:
             return _write_case(root, row, queue=True)
@@ -116,11 +117,12 @@ def open_case(root: Path | str, *, id: str, kind: str, target: str, detail: str,
             return _write_case(root, {**row, "state": "resolved", "landed": str(landed),
                                       "session": where})
         prior = old or {"state": "fixed"}   # a known issue fixed before any case of it here
-        was = {**{k: prior.get(k) for k in ("state", "proven", "session", "detail", "report")},
+        was = {**{k: prior.get(k) for k in ("state", "proven", "closed", "session", "detail",
+                                            "report")},
                "landed": landed}
         was = {k: str(v) for k, v in was.items() if v}
         kept = {k: v for k, v in row.items() if k not in (
-            "branch", "landed", "proven", "report", "stage", "round", "pid")}
+            "branch", "landed", "proven", "closed", "report", "stage", "round", "pid")}
         return _write_case(root, {**kept, "state": "open", "session": where, "detail": detail,
                                   "came_back": where,
                                   "history": [*prior.get("history", []), was]},
@@ -347,9 +349,11 @@ def open_cases(root: Path | str) -> list[dict[str, Any]]:
 
 def state(row: dict[str, Any]) -> str:
     """SR-356: ``open``, ``landed, not proven`` (its fix is in main, not yet checked live in a
-    session running that build) or ``resolved``."""
+    session running that build) or ``resolved``; SR-520: a closed one is resolved, never proven."""
     if row.get("state") == "open":
         return "open"
+    if row.get("closed"):
+        return "resolved"
     return LANDED if row.get("landed") and not row.get("proven") else "resolved"
 
 
@@ -487,6 +491,38 @@ def landed(root: Path | str, head: str) -> None:
             _update(root, [row["id"]], landed=head)
 
 
+def merge_duplicates(root: Path | str) -> list[str]:
+    """SR-518: at a landing, every open case whose symptom matches an older open case is
+    linked to the oldest one (``duplicate_of``; the oldest lists them in ``duplicates``).
+    Nothing is closed: closing is ``iaso debug done --reason``. Resolved cases are never
+    linked. Returns the ids newly linked."""
+    def age(row: dict[str, Any]) -> float:
+        if row.get("opened"):      # stored when the case is filed; older cases fall back to the file
+            return float(row["opened"])
+        try:
+            return _case_path(root, row["id"]).stat().st_mtime
+        except OSError:
+            return 0.0
+
+    keepers: dict[str, dict[str, Any]] = {}
+    linked: list[str] = []
+    for row in sorted(open_cases(root), key=age):
+        symptom = _symptom_of(row)
+        keeper = keepers.setdefault(symptom, row) if symptom else row
+        if keeper is row:
+            continue
+        if row.get("duplicate_of") != keeper["id"]:
+            _update(root, [row["id"]], duplicate_of=keeper["id"])
+            linked.append(str(row["id"]))
+        keeper["duplicates"] = [*keeper.get("duplicates", []), str(row["id"])]
+    for keeper in keepers.values():
+        if keeper.get("duplicates"):
+            known = _case_path(root, keeper["id"]).stat().st_mtime
+            _update(root, [keeper["id"]], duplicates=sorted(set(keeper["duplicates"])))
+            os.utime(_case_path(root, keeper["id"]), (known, known))   # it stays the oldest
+    return linked
+
+
 def lines(root: Path | str, session: str) -> list[tuple[str, str]]:
     """``(key, text)`` for the agent's next prompt: each committed, reviewed self-fix not yet
     in main is ready to land (DEC-317: iaso never merges it); a case this session detected
@@ -558,6 +594,13 @@ def cases(core: Any, selectors: list[str], *, dry_run: bool = False,
     return out
 
 
+def what(row: dict[str, Any]) -> str:
+    """A case's listing words; SR-520: a closed one shows ``closed: <reason>``."""
+    if row.get("closed") and row.get("state") != "open":
+        return f"closed: {row['closed']}"
+    return str(row.get("report") or row.get("detail") or row.get("kind"))
+
+
 def _store_cases(root: Path | str, found: list[dict[str, str]],
                  dry_run: bool) -> list[dict[str, str]]:
     """The store's cases beside the links: a refused link whose rerun resolved it (or that is
@@ -572,8 +615,7 @@ def _store_cases(root: Path | str, found: list[dict[str, str]],
                 row["state"] = "resolved"
             if mine:
                 continue  # listed with the links
-        out.append({"case": row["id"], "state": state(row),
-                    "what": str(row.get("report") or row.get("detail") or row.get("kind")),
+        out.append({"case": row["id"], "state": state(row), "what": what(row),
                     "filed_by": str(row.get("filed_by") or "unknown")})  # SR-507: old cases
     return out
 
@@ -591,10 +633,44 @@ def _elsewhere(core: Any, still_open: set[str]) -> None:
                 print(line)
 
 
-def _done(root: Path | str, ids: list[str]) -> int:
+def _list(root: Path | str, as_json: bool) -> int:
+    """SR-519: plain ``iaso debug`` lists the stored cases and counts them; it runs no test,
+    no test-map rebuild and no model (the rerun pass is ``iaso debug run``)."""
+    found = [{"case": r["id"], "state": state(r),
+              "what": what(r), "filed_by": str(r.get("filed_by") or "unknown")}  # SR-507
+             for r in all_cases(root)]
+    still = sum(c["state"] == "open" for c in found)
+    resolved = sum(c["state"] == "resolved" for c in found)
+    if as_json:
+        from iaso.cliutil import emit
+
+        emit({"cases": found, "open": still, "resolved": resolved}, True)
+        return 0
+    print(f"iaso: debug: {len(found)} cases, {still} open, {resolved} resolved"
+          + ("; iaso debug run reruns the open ones" if still else ""))
+    for c in found:
+        print(f"  {c['case']}: {c['state']}: {c['what']} (filed by {c['filed_by']})")
+    return 0
+
+
+def _done(root: Path | str, ids: list[str], reason: str = "") -> int:
     """``iaso debug done <id>...``: cases settled by hand are resolved. SR-356 EX-1: a landed
-    case is proven only from a session running main's build (where it was checked live)."""
+    case is proven only from a session running main's build (where it was checked live).
+    SR-520: with ``--reason`` the cases are closed (stale or duplicate): the reason is kept and
+    no proven date is set, so no build check applies."""
     from iaso import build
+
+    if reason:
+        from iaso.progress import _alive
+
+        busy = [str(r["id"]) for r in all_cases(root) if r["id"] in ids and state(r) == "open"
+                and _alive(r.get("pid"))]
+        for case_id in busy:
+            print(f"iaso: debug: {case_id} is not closed: its fixer is running (pid "
+                  f"{next(r['pid'] for r in all_cases(root) if r['id'] == case_id)}); close it after it ends")
+        done = _update(root, [i for i in ids if i not in busy], state="resolved", closed=reason)
+        print(f"iaso: debug: {done} cases closed: {reason}")
+        return 0
 
     late, built = build.outdated(root)
     held = [r["id"] for r in all_cases(root)
@@ -609,7 +685,8 @@ def _done(root: Path | str, ids: list[str]) -> int:
 
 
 def _prune(root: Path | str, slim: bool = False) -> int:
-    """SR-401: ``iaso debug prune`` removes every idle debug work copy now; branches stay.
+    """SR-401/SR-517: ``iaso debug prune`` removes every idle or resolved debug work copy now;
+    branches stay.
     SR-400: with ``--slim`` it instead strips the log and cache from the older copies."""
     from iaso.boundary import landing
 
@@ -759,17 +836,24 @@ def run(command: str, argv: list[str]) -> int:
 
     parser = argparse.ArgumentParser(
         prog=f"iaso {command}",
-        description="Run the debug cases once (stale links through tests and the meaning "
-                    "cascade) and say what each did and what it still needs. Never confirms.",
+        description="List the debug cases and count them open and resolved, running nothing. "
+                    "iaso debug run [<ID>...] reruns the cases once (stale links through "
+                    "tests and the meaning cascade) and says what each did and what it still "
+                    "needs. Never confirms.",
         epilog="also: iaso debug fix [<case id>...] runs the self-debug workflow on open "
                "cases; iaso debug usage totals the tokens of the model calls; iaso debug prune "
                "removes the idle work copies; iaso debug done <case id>... "
-               "closes cases settled by hand; iaso debug "
+               "[--reason <words>] closes cases settled by hand (with a reason: stale or "
+               "duplicate, never proven); iaso debug "
                "report <words> opens a case from a description")
     add_common(parser)
     parser.add_argument("selector", nargs="*", help="record IDs or link ids; default: all")
     parser.add_argument("--dry-run", action="store_true",
-                        help="ask the models only: no tests, no repin, no owner question")
+                        help="iaso debug run: ask the models only: no tests, no repin, "
+                             "no owner question")
+    parser.add_argument("--reason", default="",
+                        help="iaso debug done --reason <words>: close stale or duplicate cases "
+                             "with that reason, never counted as proven")
     parser.add_argument("--slim", action="store_true",
                         help="iaso debug prune --slim: strip the log and cache from older "
                              "work copies")
@@ -785,7 +869,7 @@ def run(command: str, argv: list[str]) -> int:
     if args.selector[:1] == ["verify"]:
         return _verify(core, args.selector[1:], args.worktree, args.test)
     if args.selector[:1] == ["done"]:
-        return _done(core.root, args.selector[1:])
+        return _done(core.root, args.selector[1:], args.reason.strip())
     if args.selector[:1] == ["prune"]:
         return _prune(core.root, args.slim)
     if args.selector[:1] == ["usage"]:
@@ -820,6 +904,10 @@ def run(command: str, argv: list[str]) -> int:
                   + (f"its defect report is filed as {issue}" if issue
                      else selfdebug.route(core)))
         return 0
+    if not args.selector and not args.dry_run:
+        return _list(core.root, args.as_json)
+    if args.selector[:1] == ["run"]:   # SR-519: the rerun pass is iaso debug run
+        args.selector = args.selector[1:]
     found = _pass(core, args.selector, args.dry_run)
     if not args.selector:
         found += _store_cases(core.root, found, args.dry_run)
