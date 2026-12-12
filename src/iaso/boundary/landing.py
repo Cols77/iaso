@@ -136,10 +136,10 @@ def spawn(root: Path, head: str, before: str) -> bool:
     if marker(root, head).exists():
         return False
     try:
-        from iaso.background import popen_options
+        from iaso.background import launch
 
-        subprocess.Popen([sys.executable, "-m", "iaso.boundary.landing", "--head", head,
-                          "--before", before], **popen_options(root))
+        launch([sys.executable, "-m", "iaso.boundary.landing", "--head", head,
+                "--before", before], root=root, kind="landing", job="landing")
     except Exception:  # noqa: BLE001 - a hook calls this
         return False
     return True
