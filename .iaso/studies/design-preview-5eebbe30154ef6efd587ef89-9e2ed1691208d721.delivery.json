@@ -1,0 +1,8 @@
+{
+ "body": "# INT-159 delivery\n\nOpening example: on Claude Code, Codex and Hermes, a guard that is meant to hold (clarify gate, records per change, untraced line, owner-only commands, merge hold, session end) is attempted once per host, and a missing or got-through attempt is refused.\n\nDelivered:\n- The guard audit (src/iaso/guards.py) reads each attempt's result from a run of its test, so a stale hand-kept string cannot pass.\n- Hermes: all attempts pass, including the per-turn, process-exit and child-session hook attempt, after merging fix/hermes-session-end.\n- Codex: the clarify gate now refuses shell writes through the shared rule (DEC-788), and its audit entry is refused; the other Codex attempts pass.\n\nDiffers from the example: none known; the live-session proof on Hermes 0.23.6 is checked by the evaluator, local Hermes is 0.21.0.",
+ "commit": "95ce9a2f84e8da0c4c5032e71ef7713df6a908c0",
+ "paths": {
+  "src/iaso/guards.py": "0fdc980e92337725a4ad4686ee342d33eae4c86f"
+ },
+ "revision": "9e2ed1691208d7218daca948d8bb7b74b8395195d6ef8b7643e97d76765e100a"
+}
