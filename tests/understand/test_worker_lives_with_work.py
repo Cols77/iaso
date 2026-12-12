@@ -26,7 +26,7 @@ LIMIT = 15.0        # a worker still alive after this long never leaves
 @pytest.fixture(autouse=True)
 def quick(monkeypatch: pytest.MonkeyPatch) -> FakeDispatcher:
     dispatcher = FakeDispatcher()
-    monkeypatch.setattr(dispatch, "configured", lambda core: dispatcher)
+    monkeypatch.setattr(dispatch, "configured", lambda core, **kw: dispatcher)
     monkeypatch.setattr(worker, "LINGER_S", QUIET)
     monkeypatch.setattr(worker, "WAIT_LOOK_S", 0.05)
     monkeypatch.setattr(worker, "ENDED_LOOK_S", 0.0)
