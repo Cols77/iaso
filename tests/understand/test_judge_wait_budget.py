@@ -1,4 +1,4 @@
-"""SR-325 EX-5, SR-185: a judge job that only waits (no judge can be reached, nothing was asked)
+"""SR-519 EX-5, SR-185: a judge job that only waits (no judge can be reached, nothing was asked)
 is not a failure of the job and opens no case; a judge job whose model was asked and failed
 counts, and its retry really runs with the larger budget."""
 
@@ -22,7 +22,7 @@ from understand.test_judge_job import build_job
 
 world = test_judge_cascade.world   # the shared fixture
 
-pytestmark = pytest.mark.sr("SR-325")
+pytestmark = pytest.mark.sr("SR-519")
 
 
 def _kind(seen: list[int], asked: bool) -> Any:

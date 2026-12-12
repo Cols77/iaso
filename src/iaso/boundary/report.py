@@ -24,6 +24,7 @@ from typing import Any
 
 from iaso.boundary.fullrun import Runner
 from iaso.boundary.landed import Coverage
+from iaso.present.owner_text import capped_join
 
 CAP = 10
 MORE = "+{n} more (iaso merge-check --json)"
@@ -523,7 +524,8 @@ def _names(items: Sequence[str]) -> str:
 
 
 def _full_run_line(run: Mapping[str, Any], verification: Mapping[str, Any]) -> str:
-    reasons = ", ".join(run.get("reasons") or []) or "touched acceptance tests unverified"
+    reasons = (capped_join(run.get("reasons"), more=MORE)
+               or "touched acceptance tests unverified")
     if run.get("verdict") == "unavailable":
         return "full run: unavailable"
     if run.get("reused") and run.get("verdict") == "failed":
@@ -719,7 +721,7 @@ def _verification_lines(report: MergeReport, failing_line: Any) -> list[str]:
                      "rerun iaso merge-check)")
         return out
     if verification.get("full_pending"):
-        reasons = ", ".join(verification.get("full_pending_reasons") or [])
+        reasons = capped_join(verification.get("full_pending_reasons"), more=MORE)
         if verification.get("full_waived"):
             out.append(f"verification: full verification pending ({reasons}); waived by the "
                        "owner for this exact change")

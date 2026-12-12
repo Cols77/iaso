@@ -48,12 +48,12 @@ CONFIDENCE_RANK = {"low": 0, "medium": 1, "high": 2}
 CLAIM_KIND = {"intent": "intent-readback", "requirement": "example-restatement"}
 
 
-def owner_config(entries: Sequence[LogEntry]) -> Mapping[str, Any] | None:
+def owner_config(entries: Sequence[LogEntry], root: Any = None) -> Mapping[str, Any] | None:
     """The ``auto_approve`` settings of the latest owner ``config`` event (from the owner's
     terminal, or their typed ``/iaso auto-approve``: ``ownerconfig``), or None."""
     from iaso.capture.ownerconfig import latest
 
-    entry = latest(entries)
+    entry = latest(entries, root)
     return entry.payload["auto_approve"] if entry is not None else None
 
 
@@ -89,7 +89,7 @@ def auto_approve_state(core: Core, *, with_model: bool = False) -> AutoApproveSt
     from iaso.capture.calibrate import calibrations_by_model
     from iaso.capture.ownerconfig import latest, source_of
 
-    switch = latest(words.events_of(core, ("prompt", "owner-words", "config")))
+    switch = latest(words.events_of(core, ("prompt", "owner-words", "config")), core.root)
     settings = switch.payload["auto_approve"] if switch is not None else None
     configured = bool(settings and settings.get("enabled"))
     mirror = bool(core.config.auto_approve.enabled)

@@ -16,6 +16,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from iaso import ownerstore
 from iaso.contracts import LogEntry
 from iaso.understand.typed import PREFIX
 
@@ -28,7 +29,8 @@ TYPED_VIA = "typed"
 TYPED = re.compile(r"^" + PREFIX + r"[ \t]+evaluator[ \t]+(always|ask)$")
 
 
-def _valid(entry: LogEntry, prompts: set[str], said: dict[str, str]) -> bool:
+def _valid(entry: LogEntry, prompts: set[str], said: dict[str, str],
+           root: Path | str | None = None) -> bool:
     from iaso.approvals import prompt_digest
     from iaso.normalize import sha256_text
 
@@ -37,7 +39,8 @@ def _valid(entry: LogEntry, prompts: set[str], said: dict[str, str]) -> bool:
                                                                                           ASK):
         return False
     if payload.get("via") != TYPED_VIA:
-        return entry.marker == "none"             # the owner's terminal
+        # the owner's terminal, when a hook wrote it (SR-537: the owner store)
+        return entry.marker == "none" and (root is None or ownerstore.holds(root, entry))
     quote, digest = payload.get("quote"), payload.get("prompt_digest")
     if quote is None:
         quote = said.get(str(payload.get("quote_digest")))
@@ -50,7 +53,7 @@ def _valid(entry: LogEntry, prompts: set[str], said: dict[str, str]) -> bool:
         and found is not None and found.group(1) == payload[KEY]
 
 
-def latest(entries: Sequence[LogEntry]) -> str | None:
+def latest(entries: Sequence[LogEntry], root: Path | str | None = None) -> str | None:
     """The owner's latest valid choice, ``always`` or ``ask``, or None when they never switched."""
     prompts: set[str] = set()
     said: dict[str, str] = {}
@@ -60,7 +63,7 @@ def latest(entries: Sequence[LogEntry]) -> str | None:
             prompts.add(entry.payload["digest"])
         elif entry.kind == "owner-words" and isinstance(entry.payload.get("text"), str):
             said[str(entry.payload.get("digest"))] = entry.payload["text"]
-        elif _valid(entry, prompts, said):
+        elif _valid(entry, prompts, said, root):
             state = str(entry.payload[KEY])
     return state
 
@@ -69,13 +72,13 @@ def always(core: Core) -> bool:
     """The owner's choice here, else in the main checkout of a linked worktree: the typed
     words that validate it stay in main (DEC-116), so a worktree's own log cannot show it
     (report-f0c5d74b). A choice made here wins over main's."""
-    state = latest(core.events())
+    state = latest(core.events(), core.root)
     if state is None:
         from iaso.api import open_core
         from iaso.understand.cmd_intent import _checkouts
 
         for checkout in _checkouts(Path(core.root))[1:]:
-            state = latest(open_core(checkout).events())
+            state = latest(open_core(checkout).events(), checkout)
     return state == ALWAYS
 
 

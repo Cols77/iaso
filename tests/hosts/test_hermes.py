@@ -397,7 +397,10 @@ def test_uninstall_removes_only_iaso(project: Path) -> None:
     before = snapshot(project)
     hermes.install(project)
     hermes.uninstall(project)
-    assert snapshot(project) == before
+    after = snapshot(project)
+    for files in (before, after):   # SR-552: the install's git side stays, as on Claude Code
+        files.pop(".iaso/.gitattributes", None)
+    assert after == before
 
 
 def test_uninstall_keeps_block_another_host_reads(project: Path) -> None:

@@ -9,7 +9,22 @@ surface's output passes. Each lane's constants sit under its own heading.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
+
+# -- shared: a list in one text line (SR-260 EX-2)
+JOIN_CAP = 10
+JOIN_MORE = "+{n} more"
+
+
+def capped_join(items: Iterable[str] | None, *, sep: str = ", ", more: str = JOIN_MORE) -> str:
+    """A list in one text line: the first ``JOIN_CAP`` items, then how many more there are, so
+    a line naming one reason per path stays short. The JSON forms keep the whole list."""
+    rows = list(items or ())
+    shown = sep.join(rows[:JOIN_CAP])
+    if len(rows) > JOIN_CAP:
+        shown += " " + more.format(n=len(rows) - JOIN_CAP)
+    return shown
+
 
 # -- LOGS (sp6 6)
 # 6.5, 10: the warning in iaso validate and in the merge report while legacy lines remain

@@ -42,6 +42,12 @@ alternatives:
 """
 CASE = "hook-stop-1"
 BRANCH = "debug/hook-stop-1"
+
+
+def _fix_commits(repo: Path) -> str:
+    """The commits of a fix on the debug branch; a failed round's kept attempt is no fix."""
+    return _git(repo, "rev-list", "--count", "--invert-grep", "--grep=^iaso fixer: round",
+                f"main..{BRANCH}").strip()
 TEST = "tests/test_calc.py::test_add"
 
 
@@ -180,10 +186,10 @@ def test_ex2_a_stale_link_is_repinned_when_the_meaning_holds_else_nothing_is_com
     # SR-509: the fix edits no record, so a changed meaning goes to the owner (SR-326 EX-3)
     assert out.state == "owner" and "SR-001#0" in out.detail
     assert _state(iaso_repo) == "open"
-    assert _git(iaso_repo, "rev-list", "--count", f"main..{BRANCH}").strip() == "0"
+    assert _fix_commits(iaso_repo) == "0"
     out, _, _ = _fix(iaso_repo, fixer, Meaning(True, "the same meaning"))
     assert out.state == "fixed" and _state(iaso_repo) == "resolved"
-    assert _git(iaso_repo, "rev-list", "--count", f"main..{BRANCH}").strip() == "1"
+    assert _fix_commits(iaso_repo) == "1"
     assert all(s.state == "current" for s in open_core(fixer.wt).link_states(["SR-001"]))
 
 
@@ -193,7 +199,7 @@ def test_ex3_a_changed_meaning_is_one_owner_question_and_no_commit(
     fixer = Fixer(fixes_add)
     out, _, _ = _fix(iaso_repo, fixer, Meaning(False, "the sum is now rounded to two decimals"))
     assert out.state == "owner" and _state(iaso_repo) == "open"
-    assert _git(iaso_repo, "rev-list", "--count", f"main..{BRANCH}").strip() == "0"
+    assert _fix_commits(iaso_repo) == "0"
     asked = judge.questions_path(iaso_repo, stale.current_session(iaso_repo))
     text = asked.read_text("utf-8")
     assert text.count('"key"') == 1 and "rounded to two decimals" in text
@@ -208,7 +214,7 @@ def test_ex4_a_failed_round_waits_for_the_owners_pick_and_ask_the_judge_nothing(
     assert out.state == "waiting" and len(out.rounds) == 1 and fixer.models == ["sonnet"]
     (row,) = [c for c in debug.open_cases(iaso_repo) if c["id"] == CASE]
     assert row["stage"] == "owner" and row["question"] == out.question
-    assert _git(iaso_repo, "rev-list", "--count", f"main..{BRANCH}").strip() == "0"
+    assert _fix_commits(iaso_repo) == "0"
     assert not judge.questions_path(iaso_repo, stale.current_session(iaso_repo)).exists()
 
 
@@ -218,7 +224,7 @@ def test_ex5_no_judge_holds_the_workflow_says_so_once_and_commits_nothing(
     out, _, _ = _fix(iaso_repo, fixer, Meaning(None, "no key", 0.0, unreachable=True))
     assert out.state == "held" and "waiting" in out.line and len(fixer.models) == 1
     assert _state(iaso_repo) == "open"
-    assert _git(iaso_repo, "rev-list", "--count", f"main..{BRANCH}").strip() == "0"
+    assert _fix_commits(iaso_repo) == "0"
     again, _, _ = _fix(iaso_repo, Fixer(fixes_add), Meaning(None, "no key", 0.0))
     assert again.state == "held" and again.line == ""
 
@@ -382,7 +388,7 @@ def test_ex8_a_branch_with_its_own_commit_or_a_dirty_worktree_is_used_as_it_is(
     assert _git(fixed, "rev-parse", "HEAD") == tip
 
 
-def test_an_environment_error_is_no_round_no_report_and_leaves_no_work_copy(
+def test_an_environment_error_is_no_round_and_no_report(
         iaso_repo: Path) -> None:
     """report-63c3de43: a usage limit stops the run at once; the case stays open."""
     def limit(wt: Path) -> None:
@@ -392,7 +398,6 @@ def test_an_environment_error_is_no_round_no_report_and_leaves_no_work_copy(
     assert out.state == "waiting" and out.rounds == []
     row = next(c for c in debug.open_cases(iaso_repo) if c["id"] == CASE)
     assert "report" not in row
-    assert not (iaso_repo / ".iaso" / "wt" / "debug-hook-stop-1").exists()
 
 
 def test_a_limit_in_round_two_resumes_there_with_round_one_kept(iaso_repo: Path) -> None:

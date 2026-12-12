@@ -404,3 +404,185 @@ def test_a_decisions_own_answers_are_found_in_the_one_scan_of_the_log() -> None:
         decision = NS(kind="decision", fields=fields)
         assert [e.digest for e in premise.decided_by(core, decision)] == [f"sha256:{n}"]
     assert Counted.scans == 1
+
+
+@pytest.mark.sr("SR-372")
+def test_a_quiet_set_at_the_accept_bar_is_approved_whole_from_the_request(
+        escalated: Path) -> None:
+    """Owner, 2026-12-12 ("Request at 0.90, else ask"): no answer on file, every record of the
+    set supported and clear at 0.90 or more: one approval of the whole set, citing no answer."""
+    ids = ["INT-001", "SR-001", "SR-002"]
+    _, _, applied = judged(open_core(escalated), ids, None, model_says(
+        ("INT-001", 0.92, True), ("SR-001", 0.9, True), ("SR-002", 0.95, True)))
+    [approval] = approvals(applied)
+    assert {r["id"] for r in approval["records"]} == set(ids)
+    assert approval["by"] == "auto-model" and approval["auto"]["confidence"] == 0.9
+    assert approval["set"]["anchor"] == "INT-001" and "answers" not in approval
+    assert approval["prompt_digest"]
+    write(escalated, applied)
+    assert problems(escalated) == []
+    assert {state(escalated, i) for i in ids} == {("confirmed", "auto-model")}
+
+
+@pytest.mark.sr("SR-372")
+def test_a_quiet_set_record_below_the_bar_goes_back_to_the_agent_first(
+        escalated: Path) -> None:
+    """Owner, 2026-12-12 ("Agent investigates first"): 0.80 is too low to approve without an
+    answer; the first time, the record goes back to the agent to reread the request, and no
+    question reaches the owner."""
+    ids = ["INT-001", "SR-001", "SR-002"]
+    _, _, applied = judged(open_core(escalated), ids, None, model_says(
+        ("INT-001", 0.92, True), ("SR-001", 0.8, True), ("SR-002", 0.95, True)))
+    assert approvals(applied) == []
+    assert judge.open_questions(open_core(escalated), SESSION) == []
+    assert any("cannot approve SR-001" in n and "reword, narrow or split" in n
+               for n in applied.notes)
+    # never silent: the job's waiting note names it and why (the job-note the worker logs)
+    assert any("SR-001: waits for the agent to reword it: the judge's confidence 0.80 is "
+               "below 0.90" in n for n in applied.notes)
+
+
+@pytest.mark.sr("SR-372")
+def test_a_reworded_set_record_still_below_the_bar_asks_the_owner(
+        escalated: Path, write_record: Any) -> None:
+    """Owner, 2026-12-12: once the agent changed the record and the judge still reads it
+    below the bar, one question names it; nothing is approved."""
+    ids = ["INT-001", "SR-001", "SR-002"]
+    _, _, applied = judged(open_core(escalated), ids, None, model_says(
+        ("INT-001", 0.92, True), ("SR-001", 0.8, True), ("SR-002", 0.95, True)))
+    write(escalated, applied)
+    write_record(escalated, requirement_text(
+        1, "Pages rule 1", "Public pages follow rule 1 on every request", intent=1,
+        examples=(("page 1", "it is requested", "rule 1 holds"),)))
+    _, _, again = judged(open_core(escalated), ["SR-001"], None,
+                         model_says(("SR-001", 0.85, True)))
+    assert approvals(again) == []
+    [question] = judge.open_questions(open_core(escalated), SESSION)
+    assert [r["id"] for r in question["records"]] == ["SR-001"]
+    assert not any("cannot approve" in n for n in again.notes)
+
+
+NO_ROUND = "auto-model approval without a question round (it cites no answer)"
+
+
+def _logged(repo: Path, *entries: dict[str, Any]) -> None:
+    from types import SimpleNamespace
+
+    write(repo, SimpleNamespace(entries=list(entries)))
+
+
+@pytest.mark.sr("SR-372")
+def test_an_approval_citing_no_answer_with_an_empty_set_is_refused(escalated: Path) -> None:
+    """A hand-made auto-model approval with ``set: {}`` and its own high confidence confirms
+    nothing: the set must be a real escalated set named whole."""
+    ids = ["INT-001", "SR-001", "SR-002"]
+    _, _, applied = judged(open_core(escalated), ids, None, model_says(
+        ("INT-001", 0.95, True), ("SR-001", 0.95, True), ("SR-002", 0.95, True)))
+    verdicts = [e for e in applied.entries if e["kind"] == "verdict"]
+    [approval] = approvals(applied)
+    _logged(escalated, *verdicts, {"kind": "approval", "payload": {**approval, "set": {}}})
+    assert problems(escalated) == [NO_ROUND]
+    assert {state(escalated, i)[0] for i in ids} == {"proposed"}
+
+
+@pytest.mark.sr("SR-372")
+def test_an_approval_citing_no_answer_over_a_below_bar_verdict_is_refused(
+        escalated: Path) -> None:
+    """The approval's own confidence is never trusted: the logged verdict of SR-001 at 0.80
+    refuses an approval of the set that claims 0.95."""
+    ids = ["INT-001", "SR-001", "SR-002"]
+    _, _, high = judged(open_core(escalated), ids, None, model_says(
+        ("INT-001", 0.95, True), ("SR-001", 0.95, True), ("SR-002", 0.95, True)))
+    [approval] = approvals(high)
+    _, _, low = judged(open_core(escalated), ids, None, model_says(
+        ("INT-001", 0.95, True), ("SR-001", 0.8, True), ("SR-002", 0.95, True)))
+    assert approvals(low) == []
+    write(escalated, low)
+    _logged(escalated, {"kind": "approval", "payload": approval})
+    assert problems(escalated) == [NO_ROUND]
+    assert {state(escalated, i)[0] for i in ids} == {"proposed"}
+
+
+@pytest.mark.sr("SR-372")
+def test_a_high_score_that_contradicts_or_is_unclear_is_never_approved_from_the_request(
+        escalated: Path) -> None:
+    """A set record at 0.95 that carries ``contradicts``, or that the judge does not read as
+    clear, is not approved from the request; the agent is told why, not "below the bar"."""
+    ids = ["INT-001", "SR-001", "SR-002"]
+    model = FakeDispatcher({"judge": {"verdicts": [
+        {"id": "INT-001", "verdict": "supported", "confidence": 0.95, "beyond": [],
+         "contradicts": [], "clear": True},
+        {"id": "SR-001", "verdict": "supported", "confidence": 0.95, "beyond": [],
+         "contradicts": ["the owner wants every page"], "clear": True},
+        {"id": "SR-002", "verdict": "supported", "confidence": 0.95, "beyond": [],
+         "contradicts": [], "clear": False}]}})
+    _, _, applied = judged(open_core(escalated), ids, None, model)
+    assert approvals(applied) == []
+    assert any("SR-001 (it contradicts the request)" in n for n in applied.notes)
+    assert any("SR-002 (the judge does not read it as clear)" in n for n in applied.notes)
+    assert not any("0.95 is below" in n for n in applied.notes)
+
+
+def _high_set(repo: Path) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """The verdict entries and the (unwritten) set approval of an all-0.95 quiet set."""
+    _, _, applied = judged(open_core(repo), ["INT-001", "SR-001", "SR-002"], None, model_says(
+        ("INT-001", 0.95, True), ("SR-001", 0.95, True), ("SR-002", 0.95, True)))
+    [approval] = approvals(applied)
+    return [e for e in applied.entries if e["kind"] == "verdict"], approval
+
+
+def _refused(repo: Path, *entries: dict[str, Any]) -> None:
+    _logged(repo, *entries)
+    assert problems(repo) == [NO_ROUND]
+    assert {state(repo, i)[0] for i in ("INT-001", "SR-001", "SR-002")} == {"proposed"}
+
+
+@pytest.mark.sr("SR-372")
+@pytest.mark.parametrize("change", ["subset", "superset", "stale hash", "not an anchor"])
+def test_a_request_approval_naming_anything_but_the_whole_set_as_judged_is_refused(
+        escalated: Path, change: str) -> None:
+    """The re-check of an approval from the request: the anchor is a real escalated set, the
+    approval names its whole membership, each at the hash its verdict was given at."""
+    verdicts, approval = _high_set(escalated)
+    records = list(approval["records"])
+    edited = {"subset": {"records": records[:-1]},
+              "superset": {"records": [*records, {"id": "SR-099", "hash": "sha256:" + "0" * 64}]},
+              "stale hash": {"records": [*records[:-1], {**records[-1],
+                                                         "hash": "sha256:" + "0" * 64}]},
+              "not an anchor": {"set": {**approval["set"], "anchor": "SR-001"}}}[change]
+    _refused(escalated, *verdicts, {"kind": "approval", "payload": {**approval, **edited}})
+
+
+@pytest.mark.sr("SR-372")
+def test_a_request_approval_logged_before_its_verdicts_is_refused(escalated: Path) -> None:
+    verdicts, approval = _high_set(escalated)
+    _refused(escalated, {"kind": "approval", "payload": approval}, *verdicts)
+
+
+@pytest.mark.sr("SR-372")
+def test_a_verdict_is_written_by_the_judge_job_worker_only(escalated: Path) -> None:
+    """A verdict can carry a set approval from the request, so the log refuses one written
+    outside the worker."""
+    from iaso.log import LogError
+
+    verdicts, _ = _high_set(escalated)
+    with pytest.raises(LogError, match="worker only"):
+        open_core(escalated).log_append("events", "verdict", verdicts[0]["payload"])
+
+
+@pytest.mark.sr("SR-372")
+@pytest.mark.parametrize("owner", ["answer", "rejection"])
+def test_owner_words_after_the_verdict_refuse_a_request_approval(
+        escalated: Path, owner: str) -> None:
+    """The owner answered about SR-001, or rejected it, after its verdict: the approval from
+    the request text no longer stands."""
+    verdicts, approval = _high_set(escalated)
+    _logged(escalated, *verdicts)
+    if owner == "answer":
+        owner_answers(escalated, ["SR-001"])
+    else:
+        record = open_core(escalated).index()["SR-001"]
+        open_core(escalated).log_append("events", "rejection", {
+            "by": "owner-answer", "session": SESSION, "job": "judge-0000000000000000",
+            "records": [{"id": "SR-001", "hash": record.hash}], "reason": "intent-change"})
+    _refused(escalated, {"kind": "approval", "payload": approval})

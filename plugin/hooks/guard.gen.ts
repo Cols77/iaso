@@ -53,6 +53,16 @@ export const GUARD_TABLE: GuardRow[] = [
   },
   {
     "words": [
+      "workcopy",
+      "migrate"
+    ],
+    "firstOf": [],
+    "unless": null,
+    "legacy": true,
+    "why": "only the owner can do this, in their own terminal or by a button"
+  },
+  {
+    "words": [
       "config",
       "evaluator"
     ],

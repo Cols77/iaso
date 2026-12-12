@@ -178,13 +178,13 @@ def test_iaso_debug_runs_the_cases_and_counts_them(project: Path, write_record, 
     monkeypatch.setattr(repin, "open_judge", lambda core: Judge(True))
     monkeypatch.setattr(repin, "open_decider_tier", lambda core: None)
     monkeypatch.chdir(project)
-    assert main(["debug", "--dry-run"]) == 0            # it would resolve them all
+    assert main(["debug", "run", "--dry-run"]) == 0            # it would resolve them all
     out = capsys.readouterr().out
     assert "1 cases, 1 resolved, 0 still in debugging" in out and "would resolve" in out
     assert _state(project) == "stale"
-    assert main(["debug"]) == 0
+    assert main(["debug", "run"]) == 0
     assert "1 cases, 1 resolved" in capsys.readouterr().out and _state(project) == "current"
-    assert main(["debug"]) == 0 and "0 cases" in capsys.readouterr().out
+    assert main(["debug", "run"]) == 0 and "0 cases" in capsys.readouterr().out
     assert debug.cases(open_core(project), ["DEC-999"])[0]["what"] == "no record DEC-999"
 
 

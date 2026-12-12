@@ -103,8 +103,11 @@ def test_committed_log_kinds_are_accepted(repo: Path) -> None:
         "gate": {"digest": "d", "state": "closed", "by": "clarify", "reason": "r"},
         "job-note": {"kind": "ledger", "job": "j", "detail": "no ledger entry"},
     }
-    for kind, payload in payloads.items():
-        assert core.log_append("events", kind, payload).kind == kind
+    from understand.fakes import as_worker
+
+    with as_worker(repo, "s1"):     # a verdict is a worker-only kind
+        for kind, payload in payloads.items():
+            assert core.log_append("events", kind, payload).kind == kind
 
 
 @pytest.mark.sr("SR-209")

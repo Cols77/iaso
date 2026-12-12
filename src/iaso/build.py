@@ -109,11 +109,11 @@ def _refresh(url: str) -> None:
 
 
 def _spawn(url: str) -> None:
-    flags = ({"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP}
-             if os.name == "nt" else {"start_new_session": True})
+    from iaso.background import launch
+
     try:
-        subprocess.Popen([sys.executable, "-m", "iaso.build", url], stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **flags)
+        launch([sys.executable, "-m", "iaso.build", url], root=Path.cwd(), kind="build",
+               job="build")
     except OSError:
         pass
 

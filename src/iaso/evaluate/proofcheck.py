@@ -629,13 +629,14 @@ def check_fix(root: Path, case: dict[str, Any], branch: str, *, run: Any = evalu
     made = None
     if tree is None:   # report-251bc353: the case copy is gone once its fix is committed;
         # the branch is checked out for the check alone, never another tree in its place
-        made = Path(tempfile.mkdtemp(prefix="iaso-fixcheck-")) / "tree"
-        done = subprocess.run(["git", "worktree", "add", "-q", "--detach", str(made), branch],
-                              cwd=root, capture_output=True, text=True)
-        if done.returncode != 0:
-            shutil.rmtree(made.parent, ignore_errors=True)
+        from iaso import workcopy
+
+        try:
+            made = tree = workcopy.make(Path(root), "check", selfdebug._slug(str(case.get("id"))),
+                                        {"case": case.get("id"), "pid": os.getpid()},
+                                        branch=branch)
+        except (workcopy.Refused, RuntimeError):
             return f"no worktree holds {branch}: the fix could not be checked"
-        tree = made
     try:
         reported = case.get("detail") or case.get("what") or case.get("id")
         text = (f"Defect {case.get('id')}: {reported}\n\nCheck on this tree that the reported "
@@ -646,4 +647,3 @@ def check_fix(root: Path, case: dict[str, Any], branch: str, *, run: Any = evalu
         if made is not None:
             subprocess.run(["git", "worktree", "remove", "--force", str(made)], cwd=root,
                            capture_output=True)
-            shutil.rmtree(made.parent, ignore_errors=True)

@@ -181,3 +181,23 @@ def test_without_proc_a_working_process_is_asked_of_lsof(tmp_path, monkeypatch):
     assert landing._in_use(here) and not landing._in_use(here / "other")
     said = ""
     assert landing._in_use(here)
+
+
+def test_without_proc_a_folder_a_process_only_names_is_asked_of_ps(tmp_path, monkeypatch):
+    """report-46f59b26 on macOS: a folder a live process only names on its command line or in
+    its environment stays; one nobody names goes; no answer from ps keeps it."""
+    import subprocess
+    import sys
+    from types import SimpleNamespace
+
+    here = tmp_path.resolve()
+    monkeypatch.setattr(sys, "platform", "darwin")
+    out = {"lsof": "p1\nfcwd\nn/elsewhere\n",
+           "ps": f"python -c pass --basetemp={here}/cmd\n"
+                 f"python -c pass IASO_COV_DATA={here}/env/data\n"}
+    monkeypatch.setattr(subprocess, "run",
+                        lambda argv, *a, **k: SimpleNamespace(stdout=out[argv[0]]))
+    assert landing._in_use(here / "cmd") and landing._in_use(here / "env")
+    assert not landing._in_use(here / "old")
+    out["ps"] = ""
+    assert landing._in_use(here / "old")

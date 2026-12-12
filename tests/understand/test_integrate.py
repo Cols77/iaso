@@ -34,14 +34,14 @@ def test_calibration_from_logged_scores_leaves_the_generated_no_examples_out(
     core = open_core(repo)
     core.log_append("events", "prompt", {"digest": digest, "session": SESSION,
                                          "at": "2026-10-10T10:00:00Z"})
-    for n in range(1, 4):
-        record = core.index()[f"SR-00{n}"]
-        core.log_append("events", "verdict", {
-            "job": "judge-1", "id": record.id, "hash": record.hash, "verdict": "supported",
-            "beyond": [], "contradicts": [], "score": 0.9, "by": "judge",
-            "judge": "judge:test/jev-1", "model": "test/jev-1",
-            "premise_digest": "sha256:2"})
     with as_worker(repo, SESSION):
+        for n in range(1, 4):
+            record = core.index()[f"SR-00{n}"]
+            core.log_append("events", "verdict", {
+                "job": "judge-1", "id": record.id, "hash": record.hash, "verdict": "supported",
+                "beyond": [], "contradicts": [], "score": 0.9, "by": "judge",
+                "judge": "judge:test/jev-1", "model": "test/jev-1",
+                "premise_digest": "sha256:2"})
         for n in range(1, 4):
             core.log_append("events", "approval", {
                 "records": approval_items(core, [f"SR-00{n}"]), "by": "owner-words",

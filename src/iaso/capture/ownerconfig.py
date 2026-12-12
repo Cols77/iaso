@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 
+from iaso import ownerstore
 from iaso.contracts import LogEntry
 from iaso.understand.typed import PREFIX
 
@@ -72,7 +74,7 @@ def typed_proof(entry: LogEntry, said: Mapping[str, str] | None = None) -> bool:
     return found is not None and (found.group(1) == "on") == bool(settings.get("enabled"))
 
 
-def owner_entries(entries: Sequence[LogEntry]) -> list[LogEntry]:
+def owner_entries(entries: Sequence[LogEntry], root: Path | str | None = None) -> list[LogEntry]:
     """The owner's auto-approve ``config`` events in log order."""
     prompts: set[str] = set()
     said: dict[str, str] = {}
@@ -85,13 +87,13 @@ def owner_entries(entries: Sequence[LogEntry]) -> list[LogEntry]:
         elif entry.kind == "owner-words":
             if isinstance(entry.payload.get("text"), str):
                 said[str(entry.payload.get("digest"))] = entry.payload["text"]
-        elif is_owner_config(entry, prompts, said):
+        elif is_owner_config(entry, prompts, said, root):
             out.append(entry)
     return out
 
 
 def is_owner_config(entry: LogEntry, prompts: set[str],
-                    said: Mapping[str, str] | None = None) -> bool:
+                    said: Mapping[str, str] | None = None, root: Path | str | None = None) -> bool:
     """``owner_entries`` for one entry, given the prompt digests and the owner-words logged
     before it."""
     payload = entry.payload
@@ -102,12 +104,14 @@ def is_owner_config(entry: LogEntry, prompts: set[str],
         if words_absent(entry, said):   # DEC-116: not re-checked against words not here
             return typed_proof(entry, said)
         return payload.get("prompt_digest") in prompts and typed_proof(entry, said)
-    return entry.marker == "none"
+    # SR-537: the terminal's own word counts only when a hook wrote it (the owner store); a
+    # caller with no checkout (root None) has nothing to ask
+    return entry.marker == "none" and (root is None or ownerstore.holds(root, entry))
 
 
-def latest(entries: Sequence[LogEntry]) -> LogEntry | None:
+def latest(entries: Sequence[LogEntry], root: Path | str | None = None) -> LogEntry | None:
     """The owner's latest auto-approve ``config`` event, or None."""
-    found = owner_entries(entries)
+    found = owner_entries(entries, root)
     return found[-1] if found else None
 
 

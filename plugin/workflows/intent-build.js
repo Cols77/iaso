@@ -32,6 +32,7 @@ const WORKTREE = [
   'Work ONLY in the worktree ' + worktree + ': begin every shell command with cd ' + worktree + ' &&',
   'and give edit tools absolute paths under it. Run iaso as PYTHONPATH=' + worktree + '/src iaso ...',
   'and tests with PYTHONPATH=' + worktree + '/src. Never edit the main checkout.',
+  'End your step with the files you changed committed on this branch, even when it failed or is unfinished (git add only those files, git commit -F <file>, message with an SR: trailer; bypass no hook); leave no attempt as uncommitted changes.',
 ].join('\n')
 const QUESTION = [
   'You ask the owner nothing. If the work would change what a confirmed requirement means,',

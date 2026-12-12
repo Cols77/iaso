@@ -361,3 +361,56 @@ def test_renumber_entry_logged(tmp_path: Path) -> None:
     assert json.dumps(payload)  # plain JSON
     state = ids.state(IasoPaths(s.origin))
     assert state.high["SR"] == 3
+
+
+# ------------------------------------------------- ID mentions in record prose (report-35633a78)
+
+MAP2 = {"DEC-687": "DEC-715", "DEC-688": "DEC-716"}
+
+
+def test_rewrites_prose_mentions_two_ids_on_one_line() -> None:
+    """A plain mention in a statement, a rationale or a body line the incoming side wrote
+    follows the renumber, also when one line names two renumbered IDs."""
+    base = _rec("DEC-712", "d", "Intro.\n", rationale="none")
+    theirs = _rec("DEC-712", "d", "Intro.\nBuilt on DEC-687 and DEC-688.\n",
+                  statement="pinned by version and commit (DEC-687)",
+                  rationale="Replaces the assumptions DEC-688 and DEC-687.",
+                  alternatives=["keep DEC-687, drop DEC-688"])
+    merged, count = rewrite.record(theirs, base, base, theirs, MAP2)
+    data, body = rewrite.parse(merged)
+    assert data["statement"] == "pinned by version and commit (DEC-715)"
+    assert data["rationale"] == "Replaces the assumptions DEC-716 and DEC-715."
+    assert data["alternatives"] == ["keep DEC-715, drop DEC-716"]
+    assert "Built on DEC-715 and DEC-716.\n" in body
+    assert count == 7
+    assert data["id"] == "DEC-712"
+
+
+def test_prose_mentions_of_our_side_stay() -> None:
+    base = _rec("INT-001", "i", "Intro.\n\n## A\n\n## B\n", statement="one\n")
+    ours = _rec("INT-001", "i", "Intro.\n\n## A\nSee DEC-687 and DEC-688.\n\n## B\n",
+                statement="one\nours: DEC-687 and DEC-688\n", rationale="as DEC-687")
+    theirs = _rec("INT-001", "i", "Intro.\n\n## A\n\n## B\nSee DEC-687 and DEC-688.\n",
+                  statement="one\ntheirs: DEC-687 and DEC-688\n")
+    merged = _rec("INT-001", "i",
+                  "Intro.\n\n## A\nSee DEC-687 and DEC-688.\n\n## B\nSee DEC-687 and DEC-688.\n",
+                  statement="one\nours: DEC-687 and DEC-688\ntheirs: DEC-687 and DEC-688\n",
+                  rationale="as DEC-687")
+    out, count = rewrite.record(merged, base, ours, theirs, MAP2)
+    data, body = rewrite.parse(out)
+    assert "## A\nSee DEC-687 and DEC-688.\n\n## B\nSee DEC-715 and DEC-716.\n" in body
+    assert data["statement"] == \
+        "one\nours: DEC-687 and DEC-688\ntheirs: DEC-715 and DEC-716\n"
+    assert data["rationale"] == "as DEC-687"
+    assert count == 4
+
+
+def test_incoming_record_prose_mentions_follow() -> None:
+    text = _rec("DEC-688", "d", "Follows DEC-687, not DEC-6870 or XDEC-687.\n",
+                rationale="Replaces DEC-687 and restates DEC-688.")
+    out, count = rewrite.incoming_record(text, MAP2)
+    data, body = rewrite.parse(out)
+    assert data["id"] == "DEC-716"
+    assert data["rationale"] == "Replaces DEC-715 and restates DEC-716."
+    assert body == "Follows DEC-715, not DEC-6870 or XDEC-687.\n"
+    assert count == 3

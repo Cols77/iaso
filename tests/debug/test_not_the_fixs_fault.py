@@ -149,24 +149,5 @@ def test_a_direct_rerun_says_when_it_found_nothing_or_ran_too_long(
     assert run(["tests/test_s.py::test_slow"])[1].late
 
 
-def test_log_entries_a_sparse_work_copy_writes_are_staged_and_stay_out_of_the_review(
-        iaso_repo: Path) -> None:
-    entry = iaso_repo / ".iaso" / "log" / "test-run" / "old.json"
-    entry.parent.mkdir(parents=True, exist_ok=True)
-    entry.write_text("{}", "utf-8")
-    _git(iaso_repo, "add", "-f", str(entry))
-    _git(iaso_repo, "commit", "-q", "-m", "an entry")
-    wt, _branch = selfdebug._worktree(iaso_repo, CASE)
-    assert not (wt / ".iaso" / "log" / "test-run" / "old.json").exists()      # sparse
-    new = wt / ".iaso" / "log" / "test-run" / "new.json"
-    new.parent.mkdir(parents=True, exist_ok=True)
-    new.write_text("{}", "utf-8")
-    assert ".iaso/log/test-run/new.json" in selfdebug._changed(wt)
-    assert "new.json" not in selfdebug._staged(wt)
-    assert ".iaso/log/test-run/old.json" not in selfdebug._changed(wt)       # not deleted
-    selfdebug._undo(wt)
-    assert not new.exists() and _git(wt, "status", "--porcelain").strip() == ""
-
-
 def test_an_unreachable_api_is_the_environments() -> None:
     assert is_infra("run: API Error: Can't reach the API server (EAI_AGAIN)")

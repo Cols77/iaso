@@ -167,7 +167,9 @@ def test_every_route_names_a_module_path() -> None:
                 # SR-390: `iaso loops`, every loop of the project
                 "loops",
                 # SR-467: `iaso models`, which model ran each job
-                "models"}
+                "models",
+                # SR-532: `iaso workcopy`, the one command that makes a work copy
+                "workcopy"}
     assert set(cli.ROUTES) == expected
     for module in cli.ROUTES.values():
         assert re.fullmatch(r"iaso(\.[a-z_]+)+", module)

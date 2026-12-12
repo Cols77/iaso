@@ -189,6 +189,10 @@ def build(core: Any, session: str, **context: Any) -> Job | None:
     if context.get("pass"):
         inputs["pass"] = str(context["pass"])
         inputs["total"] = int(context.get("total") or len(records))
+    from iaso import questionedit  # SR-541: building waits while the judge reads these
+
+    for record in records if core.paths.question_store() is not None else ():
+        questionedit.mark_judging(core.root, str(record["id"]))
     return files.make_job(kind, session, SCHEMA_ID, inputs)
 
 
@@ -362,6 +366,42 @@ def _correction(job: Job, item: Mapping[str, Any], record: Any, index: Mapping[s
         "reason": "capture-error", "answers": list(cited)}}
 
 
+def _below_before(core: Any, record: Any, anchor: str, bar: float) -> bool:
+    """Whether an earlier version of ``record`` was already judged short of the accept ``bar``
+    with no answer as a record of the same escalated set ``anchor`` (and so sent back to the
+    agent once): a logged verdict on its id, of that set, at another hash."""
+    from iaso.understand.recheck_model import request_clear
+
+    return any(e.kind == "verdict" and e.payload.get("id") == record.id
+               and e.payload.get("set") == anchor and e.payload.get("hash") != record.hash
+               and not e.payload.get("answers") and e.payload.get("verdict") == "supported"
+               and not request_clear(e.payload, bar)
+               for e in core.events())
+
+
+def _short_of(payload: Mapping[str, Any], bar: float) -> str:
+    """Why a supported set record with no answer is not approved from the request text."""
+    if payload.get("contradicts"):
+        return "it contradicts the request"
+    if payload.get("clear") is not True:
+        return "the judge does not read it as clear"
+    if payload.get("beyond"):
+        return "it adds something beyond the request"
+    return f"the judge's confidence {_confidence(payload.get('score')):.2f} is below {bar:.2f}"
+
+
+def _low_back(core: Any, session: str, low: Mapping[str, str]) -> str:
+    """Owner, 2026-12-12 ("Agent investigates first"): a set record the judge does not approve
+    from the request text goes back to the agent once before the owner is asked."""
+    from iaso.understand import worker
+
+    line = "iaso: the judge cannot approve " + "; ".join(
+        f"{i} ({why})" for i, why in low.items()) + " from the owner's request alone: reread " \
+        "the owner's request and reword, narrow or split it; the edit goes back to the judge"
+    worker.say(core.root, session, line)
+    return line
+
+
 def _sent_back(core: Any, session: str, sent: Mapping[str, str]) -> str:
     """SR-209 EX-2: the owner's latest words contradict these records; the agent rewords each
     and the edit goes back to the judge."""
@@ -403,15 +443,19 @@ def _after_round(core: Any, record: Any, raw: Mapping[str, Any], payload: Mappin
 def _clear_before(core: Any, record: Any) -> tuple[float, list[str]] | None:
     """The confidence and cited answers of the latest verdict on ``record`` at its version
     after a round, when it is clear and cites every answer logged about it at that version;
-    else None (a set waits for its other records across jobs)."""
+    with no answer logged, the latest verdict when it is clear at the accept bar; else None
+    (a set waits for its other records across jobs)."""
+    from iaso.understand.recheck_model import accept_bar
+
     now = [e.digest for e in premise.answer_entries(core, record)]
     for e in reversed(core.events()):
         p = e.payload
         if e.kind == "verdict" and p.get("id") == record.id and p.get("hash") == record.hash \
-                and p.get("answers"):
+                and (p.get("answers") or not now):
             if p.get("verdict") == "supported" and p.get("clear") is True \
                     and not p.get("contradicts") and not p.get("beyond") \
-                    and p.get("answers") == now:
+                    and (p.get("answers") or []) == now \
+                    and (now or _confidence(p.get("score")) >= accept_bar(core)):
                 return _confidence(p.get("score")), now
             return None
     return None
@@ -735,12 +779,22 @@ def to_ask(core: Any, session: str) -> list[Mapping[str, Any]]:
     """The open questions the agent is to ask now: those a study the owner reads first holds
     back wait (SR-336 EX-2), and only those on records this checkout's branch changes (SR-361:
     the rest wait in /iaso status). One list for clarify, the stop hook and the ask gate."""
-    from iaso import study
+    from iaso import questions, study
 
     later = study.first_keys(Path(core.root), session) | _typed_unread(core)
     ours = work_ids(core)
-    return [q for q in open_questions(core, session)
-            if q.get("key") not in later and _ids_of(q) & ours]
+    shared = core.paths.question_store() is not None
+    mine = {q["key"] for q in questions.for_session(core.root, session, ours)} if shared else None
+    owner = {q["key"]: q["session"] for q in questions.open_(core.root)} if shared else {}
+    asked = [q for q in open_questions(core, session)
+             if owner.get(q.get("key"), session) == session]
+    # SR-540: what an ended session left on this branch's records, read from its own file
+    for other in sorted(mine or ()):
+        if not any(q.get("key") == other for q in asked):
+            asked += [q for s in (state_dir(Path(core.root)) / "session").glob("*")
+                      if s.name != session
+                      for q in open_questions(core, s.name) if q.get("key") == other]
+    return [q for q in asked if q.get("key") not in later and _ids_of(q) & ours]
 
 
 def _typed_unread(core: Any) -> set[str]:
@@ -1066,6 +1120,21 @@ def _questions(core: Any, job: Job, answer: Mapping[str, Any], judged: Mapping[s
     return shaped, why
 
 
+def _share(core: Any, session: str, asked: Sequence[Mapping[str, Any]]) -> None:
+    """SR-540: list the questions in the one store in git's shared folder, so a session that
+    ended, or a command-line run, leaves them to the session that must ask them."""
+    from iaso import questions
+
+    if core.paths.question_store() is None:     # no git checkout: nothing to share
+        return
+    if session == files.CLI_SESSION:    # a command-line run belongs to the session that ran it
+        from iaso.stale import current_session
+        session = current_session(core.root)
+    for q in asked:
+        questions.raise_(core.root, session, str(q["key"]), sorted(_ids_of(q)),
+                         at=str(q.get("at") or "") or None)
+
+
 def _write_questions(core: Any, job: Job, judged: set[str], new: list[dict[str, Any]]) -> None:
     """The open questions file with this job's questions: the same question asked again
     gathers the records of both; a question whose every record this job judged again goes."""
@@ -1080,6 +1149,7 @@ def _write_questions(core: Any, job: Job, judged: set[str], new: list[dict[str, 
     kept = [q for q in old if q.get("key") not in by_key and not _ids_of(q) <= judged]
     if new or len(kept) != len(old):
         files.write_json_atomic(questions_path(core.root, job.session), [*kept, *new])
+    _share(core, job.session, new)
 
 
 def add_question(core: Any, session: str, question: Mapping[str, Any]) -> None:
@@ -1090,6 +1160,7 @@ def add_question(core: Any, session: str, question: Mapping[str, Any]) -> None:
             if q.get("job") != question.get("job")]
     files.write_json_atomic(questions_path(core.root, session),
                             [*kept, _stamp(dict(question), _branch_of(core.root))])
+    _share(core, session, [question])
 
 
 def reworded(root: Any, session: str) -> list[Mapping[str, Any]]:
@@ -1256,6 +1327,21 @@ def _narrowing_question(record_id: str, text: str) -> dict[str, Any]:
                          "consequence": "The limit stays, and the work covers only that."}]}
 
 
+def _weak_set_question(ids: Sequence[str]) -> dict[str, Any]:
+    """Owner, 2026-12-12: the records of a large request the judge reads below the accept bar
+    with no answer on file, asked in one question instead of waiting silently."""
+    names = ", ".join(ids)
+    return {"question": f"Your request does not say clearly enough on its own that {names} "
+                        "is what you want. Is it?",
+            "header": "Unsure reading", "records": list(ids),
+            "principle": "unsure reading of a large request",
+            "recommended_reason": "the reading follows your request",
+            "options": [{"label": "Yes, as written",
+                         "consequence": "The request is approved with this reading."},
+                        {"label": "No, I will say what I mean",
+                         "consequence": "The reading is changed to your words first."}]}
+
+
 def _drop_question(record_id: str, dropped: Sequence[str]) -> dict[str, Any]:
     """SR-496 EX-3: the judge's own question about a dropped guard."""
     names = ", ".join(guards.say(g) for g in dropped)
@@ -1280,6 +1366,10 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
     asked = {str(r.get("id")): r for r in job.inputs.get("records") or ()
              if isinstance(r, Mapping)}
     index = core.index()
+    from iaso import questionedit
+
+    for rid in asked if core.paths.question_store() is not None else ():
+        questionedit.done_judging(core.root, rid)
     from iaso.config import model_of
 
     model = str(answer.get("model")
@@ -1294,9 +1384,14 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
     rounds: dict[str, tuple[Any, ...]] = {}  # clear set records: (by, auto, answers)
     sent: dict[str, str] = {}               # contradicted by the owner's answer: reworded
     quiet: set[str] = set()                 # nothing contradicted, nothing new: never asked
-    from iaso.capture.spec import escalated_ids
+    from iaso.capture.spec import escalated_ids, escalated_sets
+    from iaso.understand.recheck_model import accept_bar, request_clear
 
+    set_of = escalated_sets(core)[1]
     in_sets = escalated_ids(core)
+    bar = accept_bar(core) if in_sets else 1.0
+    weak: list[str] = []                    # set records below the bar with no answer: asked
+    low: dict[str, str] = {}                # ... the first time: back to the agent instead
     asks: list[dict[str, Any]] = []         # SR-497: questions the judge's own reading adds
     dropped: dict[str, list[str]] = {}      # SR-496: record id -> guards a new path drops
     for raw in answer.get("verdicts") or ():
@@ -1324,6 +1419,8 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
                    "score": confidence if verdict == "supported" else 0,
                    "model": str(raw.get("model") or model), "premise_digest": digest}
         payload.update({k: bool(raw[k]) for k in ("clear", "answer_corrects") if k in raw})
+        if item["id"] in in_sets:   # the set it was judged in: a send-back counts in that set
+            payload["set"] = set_of.get(item["id"], item["id"])
         if verdict == "waiting":
             payload["reason"] = _flat(raw.get("reason"))
         given = item.get("premise") or {}
@@ -1364,7 +1461,18 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
                          "again")
             continue
         judged[record.id] = record.hash
-        if not cited and verdict == "supported":    # SR-372: only a contradiction or new
+        if not cited and verdict == "supported" and record.id in in_sets:
+            # owner, 2026-12-12: no answer on file, the request text approves its set at the bar
+            if request_clear(payload, bar):
+                quiet.add(record.id)
+                rounds[record.id] = ("auto-model", {
+                    "model": payload["model"], "confidence": confidence, "clear": True,
+                    "model_version": str(raw.get("judge") or payload["model"])}, [])
+            elif _below_before(core, record, payload["set"], bar):  # reworded, still short:
+                weak.append(record.id)                                # the owner is asked
+            else:                                   # first time: the agent investigates
+                low[record.id] = _short_of(payload, bar)
+        elif not cited and verdict == "supported":  # SR-372: only a contradiction or new
             quiet.add(record.id)                    # intent asks the owner
         if cited and payload.get("answer_corrects"):   # SR-252 EX-4: a real 'no' label
             corrections.append(_correction(job, item, record, index, decider, cited))
@@ -1393,14 +1501,15 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
     approved = {str(i.get("id")) for e in confirmed if e["kind"] == "approval"
                 for i in e["payload"]["records"]}
     askable = {i: h for i, h in judged.items()
-               if i not in approved | quiet | set(waits) | set(held) | set(sent)}
+               if i not in approved | quiet | set(waits) | set(held) | set(sent) | set(low)}
     answer = {**answer, "questions": [*(answer.get("questions") or ()),
                                       *(_drop_question(i, g) for i, g in dropped.items()
                                         # SR-496: one question per drop, the judge's own if any
                                         if not any(i in {str(r.get("id") if isinstance(
                                             r, Mapping) else r) for r in q.get("records") or ()}
                                                    for q in answer.get("questions") or ())),
-                                      *asks]}
+                                      *asks,
+                                      *([_weak_set_question(weak)] if weak else [])]}
     shaped, refused = _questions(core, job, answer, askable, index) if askable else ([], [])
     _write_questions(core, job, set(judged), shaped)
     from iaso.judgment import set_aside
@@ -1408,6 +1517,7 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
     set_aside(core.root, refused)
     covered = {i for q in [*shaped, *open_questions(core, job.session)] for i in _ids_of(q)}
     covered |= set(held) | set(sent)
+    waits.update({i: f"waits for the agent to reword it: {why}" for i, why in low.items()})
     waits.update({i: "it contradicts nothing the owner said; no question is asked"
                   for i in quiet if i not in approved | covered | set(waits)})
     why = "; ".join(w for _, w in refused) or "the judge asked no question about it"
@@ -1416,6 +1526,8 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
         notes.append(_say_waiting(core, job.session, waits))
     if sent:
         notes.append(_sent_back(core, job.session, sent))
+    if low:
+        notes.append(_low_back(core, job.session, low))
     if job.inputs.get("pass") == backlog.PASS:
         notes.extend(backlog.after_job(core, job, verdicts=[
             e["payload"] for e in entries if e["kind"] == "verdict"]).notes)

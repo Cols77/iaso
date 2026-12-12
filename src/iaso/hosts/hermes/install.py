@@ -28,6 +28,7 @@ from iaso.hosts.common import (
     NO_MARKER_LINE,
     InstallError,
     InstallReport,
+    adopt_git_hooks,
     command_line,
     context_file,
     has_block,
@@ -94,7 +95,7 @@ _INTENT_PHASES = (
     "into main). A phase starts only when the one before exited 0 on its gate command.")
 _DEBUG_PHASES = (
     "0. Cases given as text (a \"iaso:\" line listing open debug cases) are fixed one at a time,\n"
-    "   each by a Hermes `delegate_task` sub-agent: fix, then check with `iaso debug`; a case\n"
+    "   each by a Hermes `delegate_task` sub-agent: fix, then check with `iaso debug run`; a case\n"
     "   still open goes to a second sub-agent once. Its result lists resolved, open and\n"
     "   questions.")
 
@@ -297,6 +298,7 @@ def install(root: Path, *, launcher: str = "auto", dry_run: bool = False) -> Ins
         "`hermes plugins enable iaso`); restart Hermes and verify callbacks. Installation "
         "does not prove runtime activation; the context-file fallback remains available."
     )
+    adopt_git_hooks(root, report, dry_run)
     report.lines.append(
         "Support: project-bound event bridge; delegated children are excluded when "
         "parent metadata is supplied. Desktop/cron provenance is not yet certified."

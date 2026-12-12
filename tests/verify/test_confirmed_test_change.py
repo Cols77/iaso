@@ -246,6 +246,8 @@ def test_a_hidden_regression_queues_a_background_judge_and_the_flag_stays_until_
     root, base = confirmed
     monkeypatch.setenv("IASO_SESSION_ID", "s1")
     monkeypatch.setattr(judgment, "get_backend", lambda *a, **k: pytest.fail("a hook asked"))
+    # the fake dispatch would let queueing start a real detached worker that races run_once
+    monkeypatch.setattr(worker, "start_detached", lambda *a, **k: None)
     _rewrite_test_to_pass(root)
 
     [item] = open_verify(open_core(root)).masked_regressions()

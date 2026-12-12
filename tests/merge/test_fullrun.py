@@ -54,9 +54,11 @@ def test_pending_cleared_by_one_green_run(confirmed) -> None:
 
 def test_infra_change_runs_once_and_clears(confirmed) -> None:
     """SR-048 EX-1: uv.lock changed since the last full run."""
+    from merge_helpers import git
+
     root, _ = confirmed
-    open_verify(open_core(root)).run(full=True)
-    sha = commit(root, "evidence")
+    open_verify(open_core(root)).run(full=True)     # SR-536: the run is no tracked file
+    sha = git(root, "rev-parse", "HEAD").strip()
     write(root, "uv.lock", "version = 1\n")
     assert open_verify(open_core(root)).full_pending().pending
     runner = Counting()
@@ -187,6 +189,8 @@ def test_hook_many_bases_runs_once(red, monkeypatch: pytest.MonkeyPatch, capsys)
     write(root, "notes.md", "n\n")
     head = commit(root, "notes")
     first = git(root, "rev-list", "--max-parents=0", "HEAD").strip()
+    for name in ("x", "y"):      # SR-539: only a pushed ref that is HEAD gets the full report
+        git(root, "branch", name, head)
     stdin = (f"refs/heads/x {head} refs/heads/x {sha}\n"
              f"refs/heads/y {head} refs/heads/y {first}\n")
     monkeypatch.setattr("sys.stdin", io.StringIO(stdin))

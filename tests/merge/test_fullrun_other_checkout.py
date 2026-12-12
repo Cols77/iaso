@@ -104,15 +104,15 @@ def test_without_a_run_of_this_tree_it_stays_pending(landing) -> None:
 def test_a_run_of_another_tree_does_not_count(landing) -> None:
     repo, wt, before = landing
     open_verify(open_core(wt)).run(full=True)
-    write(wt, "src/pkg/mod.py", "def add(a, b):\n    return b + a\n")
-    commit(wt, "later code")
+    write(wt, "pyproject.toml", "# later\n" + (wt / "pyproject.toml").read_text(encoding="utf-8"))
+    commit(wt, "later infra")     # SR-536: runs are shared, so what differs is the infra's hash
     git(repo, "merge", "-q", "--ff-only", "fix")
     assert _pending(repo, before)["full_pending"]
 
 
 def test_a_run_on_a_dirty_tree_does_not_count(landing) -> None:
     repo, wt, before = landing
-    write(wt, "src/pkg/mod.py", "def add(a, b):\n    return b + a\n")
+    write(wt, "pyproject.toml", "# dirty\n" + (wt / "pyproject.toml").read_text(encoding="utf-8"))
     open_verify(open_core(wt)).run(full=True)
     git(repo, "merge", "-q", "--ff-only", "fix")
     assert _pending(repo, before)["full_pending"]

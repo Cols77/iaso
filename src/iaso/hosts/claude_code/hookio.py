@@ -374,10 +374,15 @@ def run_hook(name: str, handler: Callable[[HookContext], HookOutput | None], *,
         lane.HOOK_PROCESS = True
     from iaso import log as iaso_log
 
+    was_owner = iaso_log.OWNER_HOOK
+    iaso_log.OWNER_HOOK = name in ("prompt", "question-answer")   # SR-537
     was_live = iaso_log.LIVE_ONLY
     iaso_log.LIVE_ONLY = True  # SR-287 EX-4: a hook never opens an archive segment
     try:
         data = read_input(stdin)
+        from iaso import proclist
+
+        proclist.sweep()  # SR-531: any hook, any repository, clears silent background processes
         found = find_hook_root(data, root)
         if found is None:
             return 0  # repository not adopted by iaso: nothing to do
@@ -441,6 +446,7 @@ def run_hook(name: str, handler: Callable[[HookContext], HookOutput | None], *,
         # starts no process of its own that nothing would collect (report-1619d3a3)
         iaso_log.commit_later(found, ctx.session_id if ctx is not None else None)
         iaso_log.LIVE_ONLY = was_live
+        iaso_log.OWNER_HOOK = was_owner
     return 0
 
 

@@ -29,7 +29,10 @@ from typing import Any
 IASO: list[str] = ["iaso"]  # iaso:argv (set by iaso hosts install hermes)
 SKILL_DIGESTS: dict[str, str] = {}  # iaso:skill-digests (set by installer)
 MARKER = "IASO_AGENT_SESSION"
-TIMEOUT_S = 5.0
+# SR-551: a limit per event from what it does; the heavy ones at the Claude Code values (SR-310).
+EVENT_LIMITS_S: dict[str, float] = {"session-start": 60.0, "prompt": 60.0, "stop": 60.0,
+                                    "subagent-stop": 60.0, "pre-tool": 10.0}
+DEFAULT_LIMIT_S = 10.0
 EDIT_TOOLS = {"write_file", "patch"}
 ROOT: str = ""  # iaso:root (set by iaso hosts install hermes)
 _ctx: Any = None   # the ctx register(ctx) received: it knows the calling session's cwd
@@ -108,9 +111,15 @@ def _run(event: str, payload: dict[str, Any], *flags: str,
             child.stdin.write(data)
             child.stdin.close()
             return dict(EMPTY)
-        result = subprocess.run(_argv(event, *flags), input=data, capture_output=True,
-                                text=True, encoding="utf-8", errors="replace",
-                                timeout=TIMEOUT_S, cwd=cwd)
+        limit = EVENT_LIMITS_S.get(event, DEFAULT_LIMIT_S)
+        try:
+            result = subprocess.run(_argv(event, *flags), input=data, capture_output=True,
+                                    text=True, encoding="utf-8", errors="replace",
+                                    timeout=limit, cwd=cwd)
+        except subprocess.TimeoutExpired:  # never fail open silently: name the event and limit
+            line = f"iaso: the {event} event was cut after {limit:g} s"
+            print(line, flush=True)
+            return {**EMPTY, "owner_lines": [line], "cut": line}
     except (OSError, subprocess.SubprocessError):
         return dict(EMPTY)  # iaso never blocks the agent's work on its own failure
     return _parse(result.stdout)
@@ -261,6 +270,18 @@ def _claude_call(tool: str, args: dict[str, Any]) -> tuple[str, dict[str, Any]] 
     return None
 
 
+# SR-551: the short copy of iaso's shell rule the plugin keeps for a cut check (iaso is not
+# reachable then): a terminal command is blocked only when it looks like a write.
+# shortcut: a coarse word match, stricter than iaso's own rule; a harmless command that names one of
+# these words is blocked too, and the message says to try again.
+_WRITEISH = re.compile(
+    r"(^|[\s;&|(`{])(rm|mv|cp|tee|touch|mkdir|rmdir|unlink|truncate|chmod|ln|install|rsync|patch"
+    r"|dd|ed|shred|sed\s+-\S*i|perl\s+-\S*i|find\s.*(-delete|-exec)|xargs"
+    r"|git\s+(-\S+\s+)*(add|commit|apply|checkout|restore|reset|clean|stash|merge|rebase"
+    r"|cherry-pick|rm|mv|am|pull|revert|switch|push|tag|branch))\b"
+    r"|>>?\s*(?!/dev/null|&)\S|--fix\b|--write\b|\bwget\b.*-O|\bcurl\b.*-o")
+
+
 def pre_tool_call(**kwargs: Any) -> dict[str, str] | None:
     """The write guard: iaso's pre-tool answer before a write, a shell command or a delegation.
     Every agent is checked (a child's write is refused like the owner's); iaso failing allows."""
@@ -273,6 +294,12 @@ def pre_tool_call(**kwargs: Any) -> dict[str, str] | None:
     out = _run("pre-tool", {"session_id": _session(kwargs), "tool_name": name,
                             "tool_input": tool_input, "tool_use_id": kwargs.get("tool_call_id")},
                workdir=str(workdir) if workdir else None)
+    if out.get("cut") and tool == "terminal" \
+            and not _WRITEISH.search(str(tool_input.get("command"))):
+        return None   # SR-551: a cut check lets a terminal command through unless it writes
+    if out.get("cut"):   # SR-551: a cut check never lets a write-class tool through
+        return {"action": "block", "message": f"{out['cut']}: the check was cut, so this change "
+                                              "was not allowed; try again."}
     shown = out.get("hookSpecificOutput")
     shown = shown if isinstance(shown, dict) else {}
     reason = out.get("block") or (shown.get("permissionDecisionReason")
