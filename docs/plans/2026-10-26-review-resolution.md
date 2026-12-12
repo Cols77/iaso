@@ -1,3 +1,5 @@
+Status: internal, historical: plan resolving the 2026-10-26 design review.
+
 # Plan: resolve the critical and high findings of the 2026-10-26 review
 
 Intent: INT-114. Requirements: SR-372 to SR-380 (each example below is an acceptance test).

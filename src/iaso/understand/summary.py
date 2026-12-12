@@ -387,7 +387,7 @@ def after_stop(core: Any, session: str) -> None:
             worker.say(core.root, session, line)
         from iaso.hosts.claude_code.snapshot import refresh_counts
 
-        refresh_counts(core, if_moved=True)   # the status line's record-wide counts the stop hook left as is
+        refresh_counts(core, if_moved=True)   # the status line counts the stop hook left
     finally:
         claimed.unlink(missing_ok=True)
 

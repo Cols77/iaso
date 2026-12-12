@@ -1,3 +1,5 @@
+Status: internal, historical: Hermes Release A evidence; runtime activation is unverified.
+
 # Hermes compatibility Release A implementation evidence
 
 Status: bounded Release A implementation evidence; runtime activation and Release B surfaces remain unverified and out of scope.

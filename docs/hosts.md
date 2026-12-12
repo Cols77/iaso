@@ -1,3 +1,5 @@
+Status: current, partly: capability tables per host; Hermes runtime activation is unverified.
+
 # iaso on other hosts: capability tables
 
 Sub-project 4 (`docs/specs/sp4-hosts-mcp.md`, SR-053 to SR-057; SR-380: the Pi adapter and the MCP

@@ -5,7 +5,6 @@ records. Usage: python scripts/measure_turn_end.py [repo]   (Linux; workers via 
 from __future__ import annotations
 
 import os
-import resource
 import subprocess
 import sys
 import tempfile
@@ -49,7 +48,7 @@ def main() -> None:
         env = {**os.environ, "PYTHONPATH": str(repo / "src")}
         out = subprocess.run([sys.executable, "-c", CHILD, str(copy)], env=env, check=True,
                              capture_output=True, text=True)
-    print(f"after_stop peak: {int(out.stdout.split()[-1]) // 1024} MB (ru_maxrss, {resource.getpagesize()} B pages)")
+    print(f"after_stop peak: {int(out.stdout.split()[-1]) // 1024} MB (ru_maxrss)")
 
 
 if __name__ == "__main__":

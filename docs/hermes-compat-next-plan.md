@@ -1,3 +1,5 @@
+Status: internal, historical: follow-up Hermes plan; the Hermes host is experimental.
+
 # Hermes compatibility next plan
 
 Status: proposed follow-up plan from the bounded runtime investigation. The namespaced skill slice below is implemented offline; this document is not approval to enable Hermes, change Hermes core/security contracts, run live models, install MCP, merge, or push.

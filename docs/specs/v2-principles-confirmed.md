@@ -1,3 +1,5 @@
+Status: internal, historical: the owner's confirmed version 2 principles.
+
 # iaso version 2: the owner's principles, as answered on 2026-10-16
 
 The owner answered each draft principle through the question tool (session 99dc7575, iaso-b1). Confirmed as written, or reworded from the owner's own answer; the answer is quoted where it changed the principle. These fourteen govern the 41 clusters of `v2-clusters.json`; every v2 record derives from one of them.

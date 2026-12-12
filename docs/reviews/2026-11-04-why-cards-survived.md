@@ -1,3 +1,5 @@
+Status: internal, historical: defect report on retired cards.
+
 # Why retired cards stayed in the band's count (case report-ec092f5e, 2026-11-04)
 
 ## What the owner saw

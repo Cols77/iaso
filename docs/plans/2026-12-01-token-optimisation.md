@@ -1,3 +1,5 @@
+Status: internal, historical: findings of the 2026-12-01 token optimisation trials.
+
 # IASO token optimisation findings and roadmap
 
 No runtime change qualified for landing. In paired trials with Claude Haiku 5.5, compact JSON saved judge input. The candidate returned a supported verdict for an unauthorised addition that the baseline flagged. A mature question-consolidation replay consumed more aggregate input and output with compact JSON. Skipping reply extraction risks losing a discoverable question. Pooling repeated judge evidence showed potential on large intents and still needs a semantic comparison.

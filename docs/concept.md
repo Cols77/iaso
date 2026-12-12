@@ -1,3 +1,5 @@
+Status: historical: the original design spec, partly superseded; the cards, settle, relay and confirm passages are history.
+
 # iaso concept spec
 
 Confirmation today (INT-036, INT-037, INT-041): a card is a read-back of a request, a choice

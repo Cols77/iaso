@@ -1,3 +1,5 @@
+Status: internal, historical: review of the Claude plugin against Codex as of 2026-11-09.
+
 # Claude plugin / Codex parity review
 
 Review date: 2026-11-09. Source baseline: 6381c04be. Local Codex: 0.166.0.
