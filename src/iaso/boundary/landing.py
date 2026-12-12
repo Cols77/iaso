@@ -822,6 +822,9 @@ def _remove_resolved(root: Path) -> tuple[list[tuple[str, int]], list[str]]:
         try:
             if _loop_reason(root, tree, branch):
                 continue
+            if held := _held(root, tree):   # report-8ffde2d0: a nested copy or a live fixer
+                lines.append(f"debug work copy {tree.name} is resolved but kept: {held}")
+                continue
             dirty = [x for x in _git(tree, "status", "--porcelain", "--untracked-files=all"
                                      ).splitlines() if not log.untracked_own(tree, x)]
             work = ignored_work(tree)
@@ -835,9 +838,10 @@ def _remove_resolved(root: Path) -> tuple[list[tuple[str, int]], list[str]]:
                 skip = [f":(exclude){p.relative_to(tree).as_posix()}"
                         for p in (own.log_dir, own.cache)]
                 _git(tree, "add", "-A", "--", ".", *skip)
-                _git(tree, "commit", "-q", "--no-verify", "-m",
-                     f"iaso: attempt saved from {tree.name} (its case is resolved)")
-                saved = True
+                if _git(tree, "diff", "--cached", "--name-only").strip():   # else only own files
+                    _git(tree, "commit", "-q", "--no-verify", "-m",
+                         f"iaso: attempt saved from {tree.name} (its case is resolved)")
+                    saved = True
             ahead = int(_git(root, "rev-list", "--count", f"HEAD..refs/heads/{branch}").strip())
             mb = _size_mb(tree)
             carry_local_entries(root, tree)

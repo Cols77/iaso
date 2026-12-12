@@ -105,7 +105,7 @@ def open_case(root: Path | str, *, id: str, kind: str, target: str, detail: str,
         fixed = bool(issue) and issue.get("state") == "fixed"
         row = old or {"id": id, "kind": kind, "target": target, "detail": detail,
                       "state": "open", "log": log, "session": where, "symptom": symptom,
-                      "filed_by": by,
+                      "filed_by": by, "opened": round(time.time(), 3),
                       **({"issue": issue["id"]} if issue else {})}
         if old is None and not fixed:
             return _write_case(root, row, queue=True)
@@ -497,6 +497,8 @@ def merge_duplicates(root: Path | str) -> list[str]:
     Nothing is closed: closing is ``iaso debug done --reason``. Resolved cases are never
     linked. Returns the ids newly linked."""
     def age(row: dict[str, Any]) -> float:
+        if row.get("opened"):      # stored when the case is filed; older cases fall back to the file
+            return float(row["opened"])
         try:
             return _case_path(root, row["id"]).stat().st_mtime
         except OSError:
@@ -659,7 +661,14 @@ def _done(root: Path | str, ids: list[str], reason: str = "") -> int:
     from iaso import build
 
     if reason:
-        done = _update(root, ids, state="resolved", closed=reason)
+        from iaso.progress import _alive
+
+        busy = [str(r["id"]) for r in all_cases(root) if r["id"] in ids and state(r) == "open"
+                and _alive(r.get("pid"))]
+        for case_id in busy:
+            print(f"iaso: debug: {case_id} is not closed: its fixer is running (pid "
+                  f"{next(r['pid'] for r in all_cases(root) if r['id'] == case_id)}); close it after it ends")
+        done = _update(root, [i for i in ids if i not in busy], state="resolved", closed=reason)
         print(f"iaso: debug: {done} cases closed: {reason}")
         return 0
 

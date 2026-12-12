@@ -121,3 +121,24 @@ def test_sr520_ex2_a_closed_case_seen_again_reopens_with_its_history(repo: Path)
                     detail="the merge check said nothing", session="s2")
     row = rows(repo)["report-x"]
     assert row["state"] == "open" and REASON in json.dumps(row.get("history", []))
+
+
+@pytest.mark.sr("SR-520")
+def test_sr520_a_case_with_a_running_fixer_is_not_closed(
+        repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    put_case(repo, "busy", 1, kind="report", target="flagged", detail="a fault")
+    debug._update(repo, ["busy"], stage="fix", pid=os.getpid())
+    debug.run("debug", ["--root", str(repo), "done", "busy", "--reason", REASON])
+    assert rows(repo)["busy"]["state"] == "open"
+    assert "fixer is running" in capsys.readouterr().out
+
+
+@pytest.mark.sr("SR-518")
+def test_sr518_the_stored_opening_time_decides_the_oldest_not_the_file_time(repo: Path) -> None:
+    for case_id, opened in (("early", 100.0), ("late", 200.0)):
+        put_case(repo, case_id, 1, kind="hook-error", target="stop", detail="the same break",
+                 opened=opened)
+    os.utime(debug._case_path(repo, "early"), (1_800_000_000, 1_800_000_000))   # touched last
+    debug.merge_duplicates(repo)
+    found = rows(repo)
+    assert found["late"]["duplicate_of"] == "early" and "duplicate_of" not in found["early"]

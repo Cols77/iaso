@@ -287,3 +287,25 @@ def test_sr517_ex9_a_resolved_case_copy_with_an_unmerged_commit_goes_and_its_bra
     assert not tree.exists() and _ahead(main, "debug/case-a") == 1
     assert not (main / "fix.md").exists()                                # nothing merged
     assert "debug/case-a" in line and "landing coordinator" in line
+
+
+@pytest.mark.sr("SR-517")
+def test_sr517_a_resolved_copy_holding_an_open_case_of_its_own_is_kept(main: Path) -> None:
+    tree = copy(main, "case-a")
+    _resolved(main, "case-a", proven="2026-12-01")
+    debug.open_case(tree, id="inner", kind="report", target="x", detail="a fixer started here")
+    (tree / "README.md").write_text("an attempt\n", encoding="utf-8")
+    sha, before = land_branch(main, lambda r: docs(r, "x.md"))
+    line = landing.land(main, sha, before)["line"]
+    assert tree.exists() and (tree / "README.md").read_text(encoding="utf-8") == "an attempt\n"
+    assert "case-a" in line and _ahead(main, "debug/case-a") == 0
+
+
+@pytest.mark.sr("SR-517")
+def test_sr517_a_resolved_copy_with_only_its_own_log_files_dirty_is_removed_once(
+        main: Path) -> None:
+    tree = copy(main, "case-a")
+    _resolved(main, "case-a", proven="2026-12-01")
+    put(tree, "test-run", {"n": 99})            # an untracked log file of its own
+    assert cli.main(["debug", "prune", "--root", str(main)]) == 0
+    assert not tree.exists() and _ahead(main, "debug/case-a") == 0
