@@ -64,3 +64,16 @@ def test_the_three_installs_share_one_helper() -> None:
     from iaso.hosts import common
 
     assert callable(common.adopt_git_hooks)
+
+
+@pytest.mark.sr("SR-283")
+@pytest.mark.parametrize("host, project", [(codex, "codex_project"), (hermes, "hermes_project")])
+def test_uninstalling_a_host_leaves_the_git_hooks_for_any_other_agent(
+        host, project: str, request: pytest.FixtureRequest) -> None:
+    """SR-283 EX-18: git hooks are shared project files; no host's uninstall removes them."""
+    root = request.getfixturevalue(project)
+    host.install(root, launcher="path")
+    hook = _hook(root, "pre-merge-commit")
+    assert hook.exists() and "iaso" in hook.read_text("utf-8")
+    host.uninstall(root)
+    assert hook.exists() and "iaso" in hook.read_text("utf-8")

@@ -65,8 +65,10 @@ _WRITE_ANY = frozenset({"rm", "truncate", "touch", "mkdir", "chmod", "ln", "tee"
                         "unlink", "rmdir", "ed"})
 _WRITE_DEST = frozenset({"cp", "mv", "rsync", "install"})   # judged by the destination (last word)
 _IN_PLACE = frozenset({"sed", "awk", "gawk", "perl"})
-_GIT_WRITES = frozenset({"add", "commit", "apply", "restore", "clean", "stash", "merge", "rebase",
+_GIT_WRITES = frozenset({"add", "commit", "apply", "restore", "clean", "merge", "rebase",
                          "cherry-pick", "rm", "mv", "am", "pull", "revert", "switch", "push"})
+_STASH_WRITES = frozenset({"push", "pop", "drop", "apply", "clear", "save", "create", "store",
+                          "branch"})
 _WRAPPERS = frozenset({"env", "sudo", "nohup", "time", "command", "exec", "nice"})
 _KEYWORDS = frozenset({"then", "do", "else", "elif", "!", "if", "while", "until"})
 _WRAP_ARG = frozenset({"-u", "-g", "-n", "-C"})   # a wrapper option that takes a value
@@ -118,6 +120,8 @@ def _unwrap(words: list[str]) -> list[str]:
     return words
 
 
+# shortcut: a `>` inside a comment and an escaped quote inside quotes can still read as a redirect
+# (rare false blocks); not chased, a wait costs little.
 def shell_writes(command: str, root: Path | str = ".") -> str:
     """SR-553 (DEC-810): the command that changes the work, or "" for a harmless one. A blocklist,
     widened on a miss, not an allowlist: a redirect or tee target inside the repository or holding
@@ -200,7 +204,9 @@ def shell_writes(command: str, root: Path | str = ".") -> str:
             sub = rest[i] if i < len(rest) else ""
             tail = rest[i + 1:]
             pos = [w for w in tail if not w.startswith("-")]
+            # git stash writes except `stash list` and `stash show`; bare `git stash` is a push
             if sub in _GIT_WRITES or (sub == "checkout" and pos) \
+                    or (sub == "stash" and (not pos or pos[0] in _STASH_WRITES)) \
                     or (sub == "reset" and "--hard" in rest) \
                     or (sub == "tag" and pos and not {"-l", "--list"} & set(tail)) \
                     or (sub == "branch" and pos and not {"-l", "--list", "-a", "--all", "-r",

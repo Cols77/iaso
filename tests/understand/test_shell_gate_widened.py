@@ -15,6 +15,8 @@ pytestmark = pytest.mark.sr("SR-553")
 SESSION = "7f3a9c52-1d4e-4b6a-9a10-2c5d8e0f1b34"
 
 BLOCKED = [
+    "git stash push", "git stash pop", "git stash drop", "git stash apply", "git stash clear",
+    "git stash -u",
     "echo x>f.py", "echo x > $HOME/f.py", "echo x | tee $OUT", "echo x | tee src/a.py",
     "rm src/a.py", "mv src/a.py src/b.py", "truncate -s 0 src/a.py", "rsync -a x/ src/",
     "install -m 644 x src/a.py", "curl -o src/a.py http://x", "wget -O src/a.py http://x",
@@ -33,6 +35,7 @@ BLOCKED = [
     "find . -execdir rm {} ;", "find . -ok rm {} ;", "unlink a", "rmdir d", "ed a.py",
 ]
 ALLOWED = [
+    "git stash list", "git stash show", "git stash show -p",
     "echo x > /tmp/f", "cp src/a.py /tmp/scratch/", "cp src/a.py ../outside/",
     "mv src/a.py /tmp/scratch/", "sed -i s/a/b/ /tmp/x.txt", "cd /tmp && echo x > f",
     "cd /tmp && rm f", "python -c 'print(1)'", "pytest -q", "grep -r x src", "git status",
