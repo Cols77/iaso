@@ -17,8 +17,8 @@ from iaso.paths import state_dir
 
 REPO = Path(__file__).resolve().parents[2]
 PLUGIN = REPO / "plugin"
-HOOK = PLUGIN / "bin" / "iaso-hook"
-LAUNCHER = PLUGIN / "bin" / "iaso"
+HOOK = PLUGIN / "scripts" / "iaso-hook"
+LAUNCHER = PLUGIN / "scripts" / "iaso"
 SH = shutil.which("sh")
 needs_sh = pytest.mark.skipif(SH is None, reason="no POSIX sh on this machine")
 EVENTS = ("session-start", "prompt", "pre-tool", "post-edit", "edit-check", "stop")

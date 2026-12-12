@@ -1,6 +1,6 @@
 """How git reaches iaso: the only place that spells it (SP7 4.6, SR-083, DEC-023).
 
-Under the Claude Code plugin (``IASO_PLUGIN_ROOT`` set by the plugin's ``bin/iaso``) git's
+Under the Claude Code plugin (``IASO_PLUGIN_ROOT`` set by the plugin's ``scripts/iaso``) git's
 hooks and the record merge driver call the user-level launcher ``IASO_HOME/bin/iaso``, so
 they follow plugin updates without being rewritten, and each hook script starts with a guard:
 on a machine without the plugin (a teammate, a build server) it prints one line and lets git

@@ -390,7 +390,8 @@ _IASO_STOP = ('iaso --version >/dev/null 2>&1 || iaso_check_stop '
 PYTHON_PRELUDE = GUIDED_PRELUDE.replace(_IASO_STOP, "")
 _RUNS_IASO = re.compile(r"(?m)(?:^|[\s;&|(`])iaso\s+[a-z-]")
 _RUNS_PYTHON = re.compile(r"(?m)(?:^|[\s;&|(`])(?:python3?|pytest)\s")
-_OWN_WRAPPER = re.compile(r"-m\s+iaso\b|\bbin/iaso\b")   # any python, any installed copy
+# any python, any installed copy
+_OWN_WRAPPER = re.compile(r"-m\s+iaso\b|\b(?:bin|scripts)/iaso\b")
 _HOOKS_INSTALL = re.compile(r"\bhooks\s+install\b")
 _LANDING_HOOK_GONE = re.compile(r"\brm\s+(-f\s+)?\S*hooks/post-commit")
 

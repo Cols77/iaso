@@ -424,7 +424,7 @@ def test_iaso_cmd_finds_git_sh(tmp_path: Path) -> None:
     system32 = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
     env = dict(os.environ, PATH=os.pathsep.join([str(git_cmd), str(system32)]),
                IASO_HOME=str(home))
-    result = subprocess.run(["cmd.exe", "/c", str(PLUGIN / "bin" / "iaso.cmd"), "status"],
+    result = subprocess.run(["cmd.exe", "/c", str(PLUGIN / "scripts" / "iaso.cmd"), "status"],
                             env=env, capture_output=True, text=True, timeout=60, input="")
     assert result.returncode == 0, (result.stdout, result.stderr)
     assert "argv:-m iaso status" in log.read_text(encoding="utf-8")

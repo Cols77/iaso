@@ -16,7 +16,8 @@ command re-checks that digest) and the owner's relayed words. Without the proof 
 denied; with it they reach the command, which re-checks it. ``mod hello|press|typed`` are
 the mod's alone (the key never leaves it).
 Every launcher spelling counts: ``iaso``, ``iaso.exe``, ``iaso.cmd``, ``<path>/bin/iaso``,
-``uv run [--no-sync] iaso``, ``python -m iaso`` and ``<path>/python(.exe) -m iaso``, also
+``<path>/scripts/iaso``, ``uv run [--no-sync] iaso``, ``python -m iaso``
+and ``<path>/python(.exe) -m iaso``, also
 inside ``sh -c``/``bash -c`` strings, ``$( )``, backquotes and after ``env``/``exec``.
 
 Standard library only: the hook imports it on every guarded tool call."""
