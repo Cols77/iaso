@@ -378,6 +378,9 @@ def run_hook(name: str, handler: Callable[[HookContext], HookOutput | None], *,
     iaso_log.LIVE_ONLY = True  # SR-287 EX-4: a hook never opens an archive segment
     try:
         data = read_input(stdin)
+        from iaso import proclist
+
+        proclist.sweep()  # SR-531: any hook, any repository, clears silent background processes
         found = find_hook_root(data, root)
         if found is None:
             return 0  # repository not adopted by iaso: nothing to do

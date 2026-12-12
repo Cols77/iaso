@@ -151,10 +151,10 @@ def render(root: Path, slug: str, clip: str, scene: Path) -> None:
     study._write(path(root, slug, clip, ".py"), source)
     path(root, slug, clip, ".check.json").unlink(missing_ok=True)
     _set(root, slug, clip, "rendering", "", revisions)
-    from iaso.background import popen_options
+    from iaso.background import launch
 
-    subprocess.Popen([sys.executable, "-m", "iaso", "study", "render-job", slug,
-                      "--clip", clip, "--root", str(root)], **popen_options(root))
+    launch([sys.executable, "-m", "iaso", "study", "render-job", slug, "--clip", clip,
+            "--root", str(root)], root=root, kind="render", job="render")
 
 
 def run_manim(scene: Path, media: Path) -> Path:
