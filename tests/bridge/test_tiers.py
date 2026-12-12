@@ -121,5 +121,7 @@ def test_normalize_version_drops_an_openrouter_variant_suffix() -> None:
     assert same_version("perplexity/pplx-decider-v1.3:free",
                         "perplexity/pplx-decider-v1.3-20261112")
     assert same_version("vendor/model-2:nitro", "model-2")
+    assert not same_version("llama3:8b", "llama3:70b")
+    assert not same_version("model:thinking", "model:extended")
     assert route(0.95, resolved_version="perplexity/pplx-decider-v1.3-20261112",
                  validated_against="perplexity/pplx-decider-v1.3:free") == "accept"

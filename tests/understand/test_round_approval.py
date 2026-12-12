@@ -435,8 +435,11 @@ def test_a_quiet_set_record_below_the_bar_goes_back_to_the_agent_first(
         ("INT-001", 0.92, True), ("SR-001", 0.8, True), ("SR-002", 0.95, True)))
     assert approvals(applied) == []
     assert judge.open_questions(open_core(escalated), SESSION) == []
-    assert any("not confident enough that SR-001" in n and "reword, narrow or split" in n
+    assert any("cannot approve SR-001" in n and "reword, narrow or split" in n
                for n in applied.notes)
+    # never silent: the job's waiting note names it and why (the job-note the worker logs)
+    assert any("SR-001: waits for the agent to reword it: the judge's confidence 0.80 is "
+               "below 0.90" in n for n in applied.notes)
 
 
 @pytest.mark.sr("SR-372")
@@ -456,4 +459,65 @@ def test_a_reworded_set_record_still_below_the_bar_asks_the_owner(
     assert approvals(again) == []
     [question] = judge.open_questions(open_core(escalated), SESSION)
     assert [r["id"] for r in question["records"]] == ["SR-001"]
-    assert not any("not confident enough" in n for n in again.notes)
+    assert not any("cannot approve" in n for n in again.notes)
+
+
+NO_ROUND = "auto-model approval without a question round (it cites no answer)"
+
+
+def _logged(repo: Path, *entries: dict[str, Any]) -> None:
+    from types import SimpleNamespace
+
+    write(repo, SimpleNamespace(entries=list(entries)))
+
+
+@pytest.mark.sr("SR-372")
+def test_an_approval_citing_no_answer_with_an_empty_set_is_refused(escalated: Path) -> None:
+    """A hand-made auto-model approval with ``set: {}`` and its own high confidence confirms
+    nothing: the set must be a real escalated set named whole."""
+    ids = ["INT-001", "SR-001", "SR-002"]
+    _, _, applied = judged(open_core(escalated), ids, None, model_says(
+        ("INT-001", 0.95, True), ("SR-001", 0.95, True), ("SR-002", 0.95, True)))
+    verdicts = [e for e in applied.entries if e["kind"] == "verdict"]
+    [approval] = approvals(applied)
+    _logged(escalated, *verdicts, {"kind": "approval", "payload": {**approval, "set": {}}})
+    assert problems(escalated) == [NO_ROUND]
+    assert {state(escalated, i)[0] for i in ids} == {"proposed"}
+
+
+@pytest.mark.sr("SR-372")
+def test_an_approval_citing_no_answer_over_a_below_bar_verdict_is_refused(
+        escalated: Path) -> None:
+    """The approval's own confidence is never trusted: the logged verdict of SR-001 at 0.80
+    refuses an approval of the set that claims 0.95."""
+    ids = ["INT-001", "SR-001", "SR-002"]
+    _, _, high = judged(open_core(escalated), ids, None, model_says(
+        ("INT-001", 0.95, True), ("SR-001", 0.95, True), ("SR-002", 0.95, True)))
+    [approval] = approvals(high)
+    _, _, low = judged(open_core(escalated), ids, None, model_says(
+        ("INT-001", 0.95, True), ("SR-001", 0.8, True), ("SR-002", 0.95, True)))
+    assert approvals(low) == []
+    write(escalated, low)
+    _logged(escalated, {"kind": "approval", "payload": approval})
+    assert problems(escalated) == [NO_ROUND]
+    assert {state(escalated, i)[0] for i in ids} == {"proposed"}
+
+
+@pytest.mark.sr("SR-372")
+def test_a_high_score_that_contradicts_or_is_unclear_is_never_approved_from_the_request(
+        escalated: Path) -> None:
+    """A set record at 0.95 that carries ``contradicts``, or that the judge does not read as
+    clear, is not approved from the request; the agent is told why, not "below the bar"."""
+    ids = ["INT-001", "SR-001", "SR-002"]
+    model = FakeDispatcher({"judge": {"verdicts": [
+        {"id": "INT-001", "verdict": "supported", "confidence": 0.95, "beyond": [],
+         "contradicts": [], "clear": True},
+        {"id": "SR-001", "verdict": "supported", "confidence": 0.95, "beyond": [],
+         "contradicts": ["the owner wants every page"], "clear": True},
+        {"id": "SR-002", "verdict": "supported", "confidence": 0.95, "beyond": [],
+         "contradicts": [], "clear": False}]}})
+    _, _, applied = judged(open_core(escalated), ids, None, model)
+    assert approvals(applied) == []
+    assert any("SR-001 (it contradicts the request)" in n for n in applied.notes)
+    assert any("SR-002 (the judge does not read it as clear)" in n for n in applied.notes)
+    assert not any("0.95 is below" in n for n in applied.notes)

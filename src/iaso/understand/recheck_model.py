@@ -32,24 +32,61 @@ def problem(entry: LogEntry, core: Any) -> str | None:
         return "auto-model approval carries no model or confidence"
     if auto.get("clear") is not True:
         return "auto-model approval without the judge model saying the intent is clear"
-    if not payload.get("answers") and not from_request(payload, core):
+    if not payload.get("answers") and not from_request(entry, core):
         return "auto-model approval without a question round (it cites no answer)"
     return None
 
 
-def from_request(payload: Mapping[str, Any], core: Any) -> bool:
-    """Owner, 2026-12-12 ("Request at 0.90, else ask"): an auto-model approval of an escalated
-    set that cites no answer rests on the request text alone, only when its confidence (the
-    lowest of the set) reaches the configured accept bar (``Thresholds.accept``)."""
+def accept_bar(core: Any) -> float:
+    """The configured accept bar (``Thresholds.accept``, 0.90 by default)."""
     from iaso.judgment.tiers import Thresholds
 
-    auto, bar = payload.get("auto"), Thresholds().accept
-    if core is not None:
-        bar = Thresholds.from_config(core.config.judgment.judge).accept
-    confidence = auto.get("confidence") if isinstance(auto, Mapping) else None
-    return isinstance(payload.get("set"), Mapping) and not payload.get("answers") \
-        and isinstance(confidence, (int, float)) and not isinstance(confidence, bool) \
-        and confidence >= bar
+    return Thresholds.from_config(core.config.judgment.judge).accept
+
+
+def request_clear(verdict: Mapping[str, Any], bar: float) -> bool:
+    """Owner, 2026-12-12: a logged judge verdict that approves its record from the request
+    text alone: supported, clear, nothing beyond or contradicting, no answer cited, scored at
+    or above the accept ``bar``."""
+    score = verdict.get("score")
+    return verdict.get("verdict") == "supported" and verdict.get("clear") is True \
+        and not verdict.get("beyond") and not verdict.get("contradicts") \
+        and not verdict.get("answers") and isinstance(score, (int, float)) \
+        and not isinstance(score, bool) and score >= bar
+
+
+def from_request(entry: LogEntry, core: Any) -> bool:
+    """Owner, 2026-12-12 ("Request at 0.90, else ask"): an auto-model approval that cites no
+    answer rests on the request text alone only when it names a real escalated set whole and,
+    for each record at the hash it names, the latest verdict logged before it is
+    ``request_clear``. The approval's own confidence is never trusted."""
+    payload = entry.payload
+    named_set = payload.get("set")
+    if core is None or payload.get("answers") or not isinstance(named_set, Mapping) \
+            or not named_set.get("anchor"):
+        return False
+    from iaso.capture.spec import SpecError, escalated_sets, set_ids
+
+    anchor = str(named_set["anchor"])
+    if anchor not in escalated_sets(core)[0]:
+        return False
+    try:
+        whole = set_ids(core, anchor)
+    except SpecError:
+        return False
+    named = {(str(r.get("id")), str(r.get("hash"))) for r in payload.get("records") or ()
+             if isinstance(r, Mapping)}
+    if {i for i, _ in named} != set(whole) or len(named) != len(whole):
+        return False
+    latest: dict[str, Mapping[str, Any]] = {}
+    for e in core.events():
+        if e.digest == entry.digest:
+            break
+        if e.kind == "verdict" and (str(e.payload.get("id")), str(e.payload.get("hash"))) \
+                in named:
+            latest[str(e.payload["id"])] = e.payload
+    bar = accept_bar(core)
+    return all(i in latest and request_clear(latest[i], bar) for i, _ in named)
 
 
 def cited_answers_problem(payload: Mapping[str, Any], logged: Mapping[str, Mapping[str, Any]],

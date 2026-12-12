@@ -362,26 +362,38 @@ def _correction(job: Job, item: Mapping[str, Any], record: Any, index: Mapping[s
         "reason": "capture-error", "answers": list(cited)}}
 
 
-def _below_before(core: Any, record: Any, bar: float) -> bool:
-    """Whether an earlier version of ``record`` was already judged below the accept ``bar``
-    with no answer (and so sent back to the agent once): a logged verdict on its id at
-    another hash that cites no answer and does not clear the bar."""
+def _below_before(core: Any, record: Any, anchor: str, bar: float) -> bool:
+    """Whether an earlier version of ``record`` was already judged short of the accept ``bar``
+    with no answer as a record of the same escalated set ``anchor`` (and so sent back to the
+    agent once): a logged verdict on its id, of that set, at another hash."""
+    from iaso.understand.recheck_model import request_clear
+
     return any(e.kind == "verdict" and e.payload.get("id") == record.id
-               and e.payload.get("hash") != record.hash and not e.payload.get("answers")
-               and e.payload.get("verdict") == "supported"
-               and not (e.payload.get("clear") is True and not e.payload.get("beyond")
-                        and _confidence(e.payload.get("score")) >= bar)
+               and e.payload.get("set") == anchor and e.payload.get("hash") != record.hash
+               and not e.payload.get("answers") and e.payload.get("verdict") == "supported"
+               and not request_clear(e.payload, bar)
                for e in core.events())
 
 
+def _short_of(payload: Mapping[str, Any], bar: float) -> str:
+    """Why a supported set record with no answer is not approved from the request text."""
+    if payload.get("contradicts"):
+        return "it contradicts the request"
+    if payload.get("clear") is not True:
+        return "the judge does not read it as clear"
+    if payload.get("beyond"):
+        return "it adds something beyond the request"
+    return f"the judge's confidence {_confidence(payload.get('score')):.2f} is below {bar:.2f}"
+
+
 def _low_back(core: Any, session: str, low: Mapping[str, str]) -> str:
-    """Owner, 2026-12-12 ("Agent investigates first"): a set record the judge reads below the
-    accept bar goes back to the agent once before the owner is asked."""
+    """Owner, 2026-12-12 ("Agent investigates first"): a set record the judge does not approve
+    from the request text goes back to the agent once before the owner is asked."""
     from iaso.understand import worker
 
-    line = "iaso: the judge is not confident enough that " + "; ".join(
-        f"{i} ({why})" for i, why in low.items()) + " says what the owner asked: reread the " \
-        "owner's request and reword, narrow or split it; the edit goes back to the judge"
+    line = "iaso: the judge cannot approve " + "; ".join(
+        f"{i} ({why})" for i, why in low.items()) + " from the owner's request alone: reread " \
+        "the owner's request and reword, narrow or split it; the edit goes back to the judge"
     worker.say(core.root, session, line)
     return line
 
@@ -424,19 +436,13 @@ def _after_round(core: Any, record: Any, raw: Mapping[str, Any], payload: Mappin
     return None
 
 
-def _accept_bar(core: Any) -> float:
-    """The configured accept bar (``Thresholds.accept``): a set record with no owner answer on
-    file approves from the request text only at or above it (owner, 2026-12-12)."""
-    from iaso.judgment.tiers import Thresholds
-
-    return Thresholds.from_config(core.config.judgment.judge).accept
-
-
 def _clear_before(core: Any, record: Any) -> tuple[float, list[str]] | None:
     """The confidence and cited answers of the latest verdict on ``record`` at its version
     after a round, when it is clear and cites every answer logged about it at that version;
     with no answer logged, the latest verdict when it is clear at the accept bar; else None
     (a set waits for its other records across jobs)."""
+    from iaso.understand.recheck_model import accept_bar
+
     now = [e.digest for e in premise.answer_entries(core, record)]
     for e in reversed(core.events()):
         p = e.payload
@@ -445,7 +451,7 @@ def _clear_before(core: Any, record: Any) -> tuple[float, list[str]] | None:
             if p.get("verdict") == "supported" and p.get("clear") is True \
                     and not p.get("contradicts") and not p.get("beyond") \
                     and (p.get("answers") or []) == now \
-                    and (now or _confidence(p.get("score")) >= _accept_bar(core)):
+                    and (now or _confidence(p.get("score")) >= accept_bar(core)):
                 return _confidence(p.get("score")), now
             return None
     return None
@@ -1343,10 +1349,12 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
     rounds: dict[str, tuple[Any, ...]] = {}  # clear set records: (by, auto, answers)
     sent: dict[str, str] = {}               # contradicted by the owner's answer: reworded
     quiet: set[str] = set()                 # nothing contradicted, nothing new: never asked
-    from iaso.capture.spec import escalated_ids
+    from iaso.capture.spec import escalated_ids, escalated_sets
+    from iaso.understand.recheck_model import accept_bar, request_clear
 
+    set_of = escalated_sets(core)[1]
     in_sets = escalated_ids(core)
-    bar = _accept_bar(core) if in_sets else 1.0
+    bar = accept_bar(core) if in_sets else 1.0
     weak: list[str] = []                    # set records below the bar with no answer: asked
     low: dict[str, str] = {}                # ... the first time: back to the agent instead
     asks: list[dict[str, Any]] = []         # SR-497: questions the judge's own reading adds
@@ -1376,6 +1384,8 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
                    "score": confidence if verdict == "supported" else 0,
                    "model": str(raw.get("model") or model), "premise_digest": digest}
         payload.update({k: bool(raw[k]) for k in ("clear", "answer_corrects") if k in raw})
+        if item["id"] in in_sets:   # the set it was judged in: a send-back counts in that set
+            payload["set"] = set_of.get(item["id"], item["id"])
         if verdict == "waiting":
             payload["reason"] = _flat(raw.get("reason"))
         given = item.get("premise") or {}
@@ -1418,15 +1428,15 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
         judged[record.id] = record.hash
         if not cited and verdict == "supported" and record.id in in_sets:
             # owner, 2026-12-12: no answer on file, the request text approves its set at the bar
-            if raw.get("clear") is True and confidence >= bar and not beyond and not contradicts:
+            if request_clear(payload, bar):
                 quiet.add(record.id)
                 rounds[record.id] = ("auto-model", {
                     "model": payload["model"], "confidence": confidence, "clear": True,
                     "model_version": str(raw.get("judge") or payload["model"])}, [])
-            elif _below_before(core, record, bar):  # reworded and still below: the owner
-                weak.append(record.id)
+            elif _below_before(core, record, payload["set"], bar):  # reworded, still short:
+                weak.append(record.id)                                # the owner is asked
             else:                                   # first time: the agent investigates
-                low[record.id] = f"confidence {confidence:.2f}, below {bar:.2f}"
+                low[record.id] = _short_of(payload, bar)
         elif not cited and verdict == "supported":  # SR-372: only a contradiction or new
             quiet.add(record.id)                    # intent asks the owner
         if cited and payload.get("answer_corrects"):   # SR-252 EX-4: a real 'no' label
@@ -1471,7 +1481,8 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
 
     set_aside(core.root, refused)
     covered = {i for q in [*shaped, *open_questions(core, job.session)] for i in _ids_of(q)}
-    covered |= set(held) | set(sent) | set(low)
+    covered |= set(held) | set(sent)
+    waits.update({i: f"waits for the agent to reword it: {why}" for i, why in low.items()})
     waits.update({i: "it contradicts nothing the owner said; no question is asked"
                   for i in quiet if i not in approved | covered | set(waits)})
     why = "; ".join(w for _, w in refused) or "the judge asked no question about it"

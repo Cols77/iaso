@@ -239,7 +239,7 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
                 problem = recheck(entry, config, calibrations, prompts, approved, escalated,
                                   cited)
             if problem is None and by == "auto-model" and entry.kind == "approval" \
-                    and not from_request(entry.payload, core):
+                    and not from_request(entry, core):
                 problem = cited_answers_problem(entry.payload, cited, "auto-model",
                                                 confirmed)
             if problem is None and by in ("auto-judge", "auto-model"):

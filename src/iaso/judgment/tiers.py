@@ -36,14 +36,16 @@ class Thresholds:
 
 _DEFAULT = Thresholds()
 _SNAPSHOT = re.compile(r"-\d{8}$")
-_VARIANT = re.compile(r":[a-z0-9_.-]+$")   # an OpenRouter variant: model:free, model:nitro
+# an OpenRouter routing variant of the same weights; never a size or mode (``:8b``, ``:thinking``)
+_VARIANT = re.compile(r":(?:free|nitro|floor|online)$")
 _ZERO_PATCH = re.compile(r"(\d+\.\d+)(?:\.0+)+$")
 
 
 def normalize_version(version: str | None) -> str | None:
     """The one model-version normalizer: lower case, no leading ``~`` (a gateway alias
     marker), no vendor prefix (``vendor/``), no trailing ``-YYYYMMDD`` snapshot date and no
-    zero patch and no trailing ``:variant`` (``:free``, ``:nitro``), so ``model-1.3``,
+    zero patch and no trailing routing variant (``:free``, ``:nitro``,
+    ``:floor``, ``:online``), so ``model-1.3``,
     ``model-1.3.0``, ``model-1.3:free`` and ``vendor/model-1.3-20260917`` are one version.
     None for an empty version."""
     if version is None:
