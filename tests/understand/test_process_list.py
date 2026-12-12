@@ -139,3 +139,15 @@ def test_the_launch_helper_lists_what_it_starts(plist) -> None:
         proc.kill()
         proc.wait()
 
+
+def test_an_iaso_command_sweeps(plist, procs, tmp_path: Path,
+                                monkeypatch: pytest.MonkeyPatch) -> None:
+    from iaso import cli
+
+    proc = procs()
+    _register(plist, proc.pid)
+    _stale(plist, proc.pid)
+    assert cli.main(["--version"]) == 0 and proc.poll() is None   # no step, no sweep
+    monkeypatch.chdir(tmp_path)
+    cli.main(["brief", "--root", str(tmp_path)])
+    assert _stopped(proc) and not _entry(plist, proc.pid).exists()

@@ -265,7 +265,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     import importlib
 
+    from iaso import proclist
     from iaso.convert import convert_if_old
+
+    proclist.sweep()   # SR-531: any iaso step that starts Python clears silent processes
 
     root = args[args.index("--root") + 1] if "--root" in args[:-1] else "."
     convert_if_old(Path(root))   # an old-name project is converted first (SR-432)
