@@ -181,7 +181,11 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
     confirms only whole; callers holding a Core use ``checked``/``remaining``."""
     from iaso.capture.autoapprove import recheck
     from iaso.understand.premise import ANSWER_VIA
-    from iaso.understand.recheck_model import cited_answers_problem, resolved_answers
+    from iaso.understand.recheck_model import (
+        cited_answers_problem,
+        from_request,
+        resolved_answers,
+    )
 
     answers: dict[str, Mapping[str, Any]] = {}   # the owner's question-tool answers so far
     bound: dict[str, Mapping[str, Any]] = {}     # SR-362: answer digest -> its bound 'asked'
@@ -243,7 +247,8 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
             if problem is None and by == "auto-judge":
                 problem = recheck(entry, config, calibrations, prompts, approved, escalated,
                                   cited)
-            if problem is None and by == "auto-model" and entry.kind == "approval":
+            if problem is None and by == "auto-model" and entry.kind == "approval" \
+                    and not from_request(entry, core):
                 problem = cited_answers_problem(entry.payload, cited, "auto-model",
                                                 confirmed)
             if problem is None and by in ("auto-judge", "auto-model"):
