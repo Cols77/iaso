@@ -1072,7 +1072,7 @@ def report_elsewhere(core: Any, case: dict[str, Any]) -> Outcome:
 
     root, cfg = Path(core.root), core.config.debug
     missing = applies(core) or "the fix did not run"
-    repro = "iaso debug" + (f" {case['target']}" if case.get("kind") == "stale-refused" else "")
+    repro = "iaso debug run" + (f" {case['target']}" if case.get("kind") == "stale-refused" else "")
     text = (f"Defect in iaso, case {case['id']} ({case['kind']}): {case.get('detail', '')}\n"
             f"Log entry: {case.get('log') or '(none)'}\nRepro: {repro}\n")
     debug.report(root, case["id"], text + f"Missing: {missing}")
@@ -1084,7 +1084,7 @@ def report_elsewhere(core: Any, case: dict[str, Any]) -> Outcome:
         case_file = debug._case_path(root, case["id"]).name
         public_report = (f"IASO defect ({case['kind']}).\n"
                          f"Local case reference: {case_file}\n"
-                         "Repro: iaso debug\n")
+                         "Repro: iaso debug run\n")
         done = subprocess.run(
             [gh, "issue", "create", "-R", cfg.issues_repo or ISSUES_REPO, "--title",
              f"iaso defect: {case['kind']}", "--body-file", "-"],
