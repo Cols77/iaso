@@ -27,6 +27,7 @@ from iaso.hosts.common import (
     MARKER_NAME,
     InstallError,
     InstallReport,
+    adopt_git_hooks,
     context_file,
     has_block,
     instruction_block,
@@ -206,6 +207,7 @@ def install(root: Path, *, launcher: str = "auto", dry_run: bool = False) -> Ins
     if config_text.strip():
         write_file(root, config_path, config_text, report, dry_run)
     report.lines.extend(lines)
+    adopt_git_hooks(root, report, dry_run)
     report.lines.append("trust iaso's hooks once in Codex (it keeps a hash per hook) so "
                         "they run; until then the AGENTS.md fallback applies")
     return report

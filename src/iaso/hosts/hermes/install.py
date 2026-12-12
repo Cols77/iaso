@@ -28,6 +28,7 @@ from iaso.hosts.common import (
     NO_MARKER_LINE,
     InstallError,
     InstallReport,
+    adopt_git_hooks,
     command_line,
     context_file,
     has_block,
@@ -297,6 +298,7 @@ def install(root: Path, *, launcher: str = "auto", dry_run: bool = False) -> Ins
         "`hermes plugins enable iaso`); restart Hermes and verify callbacks. Installation "
         "does not prove runtime activation; the context-file fallback remains available."
     )
+    adopt_git_hooks(root, report, dry_run)
     report.lines.append(
         "Support: project-bound event bridge; delegated children are excluded when "
         "parent metadata is supplied. Desktop/cron provenance is not yet certified."

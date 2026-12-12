@@ -65,6 +65,11 @@ agent going, fires when the turn edited code), `transform_llm_output` (a returne
 replaces the reply), `post_llm_call` (`assistant_response`). Hermes runs its own
 interpreter, so the plugin calls the iaso CLI (`--format json`) rather than importing iaso.
 
+Each event has its own limit (`EVENT_LIMITS_S` in the plugin, SR-551): 60 s for session start,
+prompt, stop and subagent stop (the Claude Code values, SR-310), 10 s for the pre-tool check and
+the other events. An event that is cut is never failed open silently: the plugin prints and
+returns a line naming the event and the limit.
+
 | iaso event | Hermes mechanism | Installed | Fallback |
 |---|---|---|---|
 | session-start | `on_session_start` only records a pending session; after ancestry filtering, the brief rides on the first `pre_llm_call` | yes | selected root-local context block |

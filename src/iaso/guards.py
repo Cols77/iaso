@@ -115,3 +115,94 @@ def drop_questions(record, host: str) -> list[dict]:
     return [{"question": f"{host} drops the {say(g)} guard ({why}). Do you agree it cannot "
                          "hold there?", "options": ["Yes, drop it", "No, keep it and close the gap"]}  # noqa: E501
             for g, (state, why) in table(record).items() if state == "dropped"]
+
+
+@dataclass(frozen=True)
+class GuardRow:
+    """SR-549: how a host carries one guard: a real ``hook``, an ``instruction`` the agent
+    follows, or ``absent``; ``carrier`` is the hook event or the instruction text."""
+
+    kind: str
+    carrier: str
+
+
+def _rows(**by_guard: tuple[str, str]) -> dict[str, GuardRow]:
+    return {g.replace("_", "-"): GuardRow(*row) for g, row in by_guard.items()}
+
+
+_GIT = ("hook", "git pre-merge-commit hook")   # the merge check, installed by iaso's git hooks
+# the hook command that carries a guard where the host names its hooks (Claude Code, Codex)
+HOOK_NAMES = {"clarify-gate": "pre-tool", "records-per-change": "stop",
+              "untraced-line": "post-edit", "judge": "pre-tool", "proofs": "question-answer",
+              "per-edit-check": "edit-check"}
+HOST_TABLE: dict[str, dict[str, GuardRow]] = {
+    "claude-code": _rows(clarify_gate=("hook", "PreToolUse"), records_per_change=("hook", "Stop"),
+                         untraced_line=("hook", "PostToolUse"), judge=("hook", "PreToolUse"),
+                         proofs=("hook", "PostToolUse"), merge_hold=_GIT,
+                         per_edit_check=("hook", "PostToolUse")),
+    # Codex installs no PostToolUse hook for edits (only request_user_input): no per-edit check
+    "codex": _rows(clarify_gate=("hook", "PreToolUse"), records_per_change=("hook", "Stop"),
+                   untraced_line=("absent", "PostToolUse"), judge=("hook", "PreToolUse"),
+                   proofs=("hook", "PostToolUse"), merge_hold=_GIT,
+                   per_edit_check=("absent", "PostToolUse")),
+    "hermes": _rows(clarify_gate=("hook", "pre_tool_call"),
+                    records_per_change=("hook", "pre_verify"),
+                    untraced_line=("hook", "post_tool_call"), judge=("hook", "pre_tool_call"),
+                    proofs=("hook", "post_tool_call"), merge_hold=_GIT,
+                    per_edit_check=("hook", "post_tool_call")),
+}
+
+
+def _installed(host: str, root) -> tuple[set[tuple[str, str | None]], str]:
+    """The (event, hook name) pairs the host really has (name None: the host does not name
+    them) and the instruction text it is given."""
+    import json
+    import re
+    from pathlib import Path
+
+    from iaso.hosts import common
+
+    text = common.instruction_block(["iaso"], host, hooks=True)
+    pairs: set[tuple[str, str | None]] = set()
+    if host == "hermes":
+        from iaso.hosts.hermes import install as hermes
+
+        plugin = (hermes.TEMPLATES / "plugin.py").read_text("utf-8")
+        block = plugin[plugin.index("\nHOOKS = ("):plugin.index("\n\n\ndef register")]
+        pairs = {(e, None) for e in re.findall(r'\("(\w+)", \w+\)', block)}
+        return pairs, text + plugin
+    if host == "codex":
+        path = Path(root) / ".codex" / "hooks.json"
+        data = json.loads(path.read_text("utf-8")) if path.is_file() else {}
+        agents = Path(root) / "AGENTS.md"
+        text += agents.read_text("utf-8") if agents.is_file() else ""
+    else:   # claude-code: the plugin's hooks file (shortcut: a wheel without plugin/ falls back)
+        path = Path(__file__).resolve().parents[2] / "plugin" / "hooks" / "hooks.json"
+        data = json.loads(path.read_text("utf-8")) if path.is_file() else {}
+    for event, groups in (data.get("hooks") or {}).items():
+        for group in groups:
+            for hook in group.get("hooks") or []:
+                found = re.search(r"(?:iaso-hook\"?|\bhook)\s+([a-z-]+)", str(hook.get("command")))
+                if found and (host != "codex" or common.is_iaso_command(hook.get("command"))):
+                    pairs.add((event, found.group(1)))
+    return pairs, text
+
+
+def false_rows(host: str, root, rows: dict[str, GuardRow] | None = None) -> list[str]:
+    """SR-549: the rows of a host's table that are untrue of what the host really installs."""
+    pairs, text = _installed(host, root)
+    out = []
+    for guard, row in (HOST_TABLE[host] if rows is None else rows).items():
+        name = HOOK_NAMES.get(guard)
+        if row.kind == "instruction":
+            present = row.carrier in text
+        elif row.carrier.startswith("git "):
+            continue
+        else:
+            present = any(e == row.carrier and (n is None or n == name) for e, n in pairs)
+        if row.kind == "absent" and present:
+            out.append(f"{host}: {say(guard)} is marked absent but {row.carrier} carries it")
+        elif row.kind != "absent" and not present:
+            out.append(f"{host}: {say(guard)} is marked {row.kind} ({row.carrier}) but the "
+                       "host does not have it")
+    return out

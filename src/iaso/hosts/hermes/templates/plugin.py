@@ -29,7 +29,10 @@ from typing import Any
 IASO: list[str] = ["iaso"]  # iaso:argv (set by iaso hosts install hermes)
 SKILL_DIGESTS: dict[str, str] = {}  # iaso:skill-digests (set by installer)
 MARKER = "IASO_AGENT_SESSION"
-TIMEOUT_S = 5.0
+# SR-551: a limit per event from what it does; the heavy ones at the Claude Code values (SR-310).
+EVENT_LIMITS_S: dict[str, float] = {"session-start": 60.0, "prompt": 60.0, "stop": 60.0,
+                                    "subagent-stop": 60.0, "pre-tool": 10.0}
+DEFAULT_LIMIT_S = 10.0
 EDIT_TOOLS = {"write_file", "patch"}
 ROOT: str = ""  # iaso:root (set by iaso hosts install hermes)
 _ctx: Any = None   # the ctx register(ctx) received: it knows the calling session's cwd
@@ -108,9 +111,15 @@ def _run(event: str, payload: dict[str, Any], *flags: str,
             child.stdin.write(data)
             child.stdin.close()
             return dict(EMPTY)
-        result = subprocess.run(_argv(event, *flags), input=data, capture_output=True,
-                                text=True, encoding="utf-8", errors="replace",
-                                timeout=TIMEOUT_S, cwd=cwd)
+        limit = EVENT_LIMITS_S.get(event, DEFAULT_LIMIT_S)
+        try:
+            result = subprocess.run(_argv(event, *flags), input=data, capture_output=True,
+                                    text=True, encoding="utf-8", errors="replace",
+                                    timeout=limit, cwd=cwd)
+        except subprocess.TimeoutExpired:  # never fail open silently: name the event and limit
+            line = f"iaso: the {event} event was cut after {limit:g} s"
+            print(line, flush=True)
+            return {**EMPTY, "owner_lines": [line]}
     except (OSError, subprocess.SubprocessError):
         return dict(EMPTY)  # iaso never blocks the agent's work on its own failure
     return _parse(result.stdout)

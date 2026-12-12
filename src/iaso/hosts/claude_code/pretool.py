@@ -61,21 +61,52 @@ def incomplete_question(tool_input: dict[str, Any]) -> str:
 
 
 _SHELL_WRITERS = frozenset({"tee", "cp", "mv", "rm", "touch", "mkdir", "chmod", "ln", "dd"})
+_CODE_CHANGERS = frozenset({"patch"})
+SHELL_REASON = ("iaso: a question to the owner is waiting, so changes to the work and commits "
+                "wait for the answer ({reason}). Reading, searching and running tests still "
+                "work. Run iaso clarify --wait, show the owner what it returns, and make "
+                "this change only after they have answered.")
 
 
-def shell_writes(command: str) -> bool:
-    """A shell command that writes a file: a redirect (not to /dev/null or a descriptor), or tee,
-    cp, mv and the like, or sed -i. shortcut: a word scan, not a shell parse; widen on a miss."""
+def shell_writes(command: str, root: Path | str = ".") -> bool:
+    """SR-553: a shell command that changes the work: a write to a path inside the repository
+    (redirect, tee, cp, mv, rm, touch, mkdir, chmod, ln, dd, sed -i), or git add, commit or
+    apply, patch, a formatter in write mode. Harmless commands and writes outside the repository
+    (/tmp, a scratch folder) go through. shortcut: a word scan, relative paths resolve against
+    the repository root, not the shell's cwd; widen on a miss."""
     from iaso.guard import _base, commands
     from iaso.main_guard import _REDIRECT
 
+    top = Path(root).resolve()
+
+    def inside(arg: str) -> bool:
+        if not arg or arg.startswith("&") or arg == "/dev/null" or "$" in arg:
+            return False
+        try:
+            return (top / Path(arg).expanduser()).resolve().is_relative_to(top)
+        except (OSError, RuntimeError):
+            return True    # a path that cannot be resolved is held, not trusted
+
     for words in commands(command):
-        for w in words:
+        for i, w in enumerate(words):
             m = _REDIRECT.match(w)
-            if m and m.group(2) not in ("/dev/null",) and not m.group(2).startswith("&"):
+            if m and inside(m.group(2) or (words[i + 1] if i + 1 < len(words) else "")):
                 return True
-        if _base(words[0]).lower() in _SHELL_WRITERS or (
-                words[0] == "sed" and any(re.fullmatch(r"-[A-Za-z]*i.*", w) for w in words[1:])):
+        name = _base(words[0]).lower()
+        args = [w for w in words[1:] if not w.startswith("-")]
+        if name == "dd":
+            args = [w[3:] for w in words[1:] if w.startswith("of=")]
+        if name in _SHELL_WRITERS and any(inside(a) for a in args):
+            return True
+        if name == "sed" and any(re.fullmatch(r"-[A-Za-z]*i.*", w) or w == "--in-place"
+                                 for w in words[1:]) and any(inside(a) for a in args):
+            return True
+        if name in _CODE_CHANGERS or (name == "git" and args[:1] in (["add"], ["commit"],
+                                                                     ["apply"])):
+            return True
+        if name == "ruff" and (("--fix" in words and "--no-fix" not in words)
+                               or (args[:1] == ["format"] and "--check" not in words
+                                   and "--diff" not in words)):
             return True
     return False
 
@@ -114,7 +145,7 @@ def decide(root: Path | str, session: str, tool: str,
         from iaso.hosts.claude_code import ask_gate
 
         ask_gate.decide(root, session, tool, tool_input or {}, data)
-    shell = tool == "Bash" and shell_writes(str((tool_input or {}).get("command") or ""))
+    shell = tool == "Bash" and shell_writes(str((tool_input or {}).get("command") or ""), root)
     if not (tool in EDIT_TOOLS or shell) or not session:
         return {}
     path = str((tool_input or {}).get("file_path") or "").replace("\\", "/")
@@ -132,7 +163,7 @@ def decide(root: Path | str, session: str, tool: str,
     if _unrelated_to_hold(root, session, state, path):
         return {}   # SR-378: only an edit that touches the held record waits
     reason = state.reason if state.reason and "\\" not in state.reason else FALLBACK_REASON
-    return _deny(REASON.format(reason=reason))
+    return _deny((SHELL_REASON if shell else REASON).format(reason=reason))
 
 
 def _unrelated_to_hold(root: Path | str, session: str, held: Any, path: str) -> bool:
