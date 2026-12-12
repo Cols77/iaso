@@ -226,3 +226,30 @@ def test_sr397_a_later_overrule_in_the_worktree_wins_in_main(branch) -> None:
     proof.overrule(open_core(wt), "SR-001")
     _land(root, wt)
     assert not proof.evaluator_confirmed(open_core(root), "SR-001")
+
+
+def test_a_verdict_for_earlier_words_sends_the_agent_to_the_evaluator_not_the_owner(
+        core) -> None:
+    """DEC-812 reword: the evaluator's verdict is pinned to the old hash; the hold line tells the
+    agent to rerun the evaluator and never to ask the owner."""
+    from types import SimpleNamespace
+
+    from iaso.boundary import premerge
+    from iaso.present import owner_text
+
+    proof.set_evidence(core, "SR-001", "run/out.txt", "by hand", passed=True)
+    assert proof.unconfirmed_proofs(open_core(core.root), ["SR-001"])[0]["why"] == \
+        "not verified by the evaluator yet"
+    _verdict(core)
+    core = open_core(core.root)
+    record = core.index()["SR-001"]
+    fields = record_fields(record)
+    fields["statement"] = "The thing works differently."
+    core.write_record("requirement", fields, record.body, record_id="SR-001")
+    rows = proof.unconfirmed_proofs(open_core(core.root), ["SR-001"])
+    assert [(r["why"], r["evaluate"]) for r in rows] == [
+        ("the evaluator's verdict is for an earlier wording", "INT-001")]
+    lines = premerge.hold_lines(SimpleNamespace(proofs=rows), "main")
+    assert any("iaso evaluate proof INT-001 again" in line for line in lines)
+    assert not any("proof question" in line or "you have not said" in line for line in lines)
+    assert owner_text.PREMERGE_PROOF_NOT_CONFIRMED not in "".join(lines)
