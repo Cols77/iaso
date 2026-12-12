@@ -1,0 +1,8 @@
+{
+ "body": "# INT-162 delivery comparison\n\nOpening example: iaso's settings live in a pane in the band, beside the chat, with tabs for models, self-fix, default agent and evaluator mode.\n\nDelivered: the pane opens from the band and stays beside the chat (SR-543). The models tab is the INT-150 menu, saving as the typed models command does (SR-544, SR-547). The self-fix tab sets wait, stay or up, saved in the owner's own settings (SR-545). The default agent tab sets one default per coding agent and the evaluator mode tab sets the mode (SR-548, which supersedes SR-546). Covered by tests/mod/test_settings_pane.py, 16 passed.\n\nNot shown yet: the live-session proofs (open the pane, change a setting, see it take effect) are for the owner after the merge.",
+ "commit": "da935a25c609ab4767a6b59463c9a4a45203fd8c",
+ "paths": {
+  "src/iaso/mod/cli.py": "98eb665b7d933368d6296688b47279868834d1b1"
+ },
+ "revision": "445780488112725598591048d6a172520a70930c79024b9d1f37b67e7e0afda9"
+}
