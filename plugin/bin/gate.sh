@@ -2,7 +2,8 @@
 # iaso: the check before an edit tool runs (SR-103). Shell only: no interpreter, no other program,
 # so it answers fast. It reads the hook's JSON on stdin and the one small gate file of the
 # session; while that file says closed it refuses Edit, Write, MultiEdit and NotebookEdit.
-# Edits made through the shell (redirects, in-place editors) are not checked by this guard.
+# Legacy install: this script gates only the edit tools, not Bash. Edits made through the
+# shell (redirects, in-place editors) are not checked by it; the plugin's hook checks them.
 input=
 while IFS= read -r line || [ -n "$line" ]; do input="$input$line"; done
 tool=${input#*\"tool_name\"}

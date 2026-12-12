@@ -141,6 +141,8 @@ it; when it fails the job fails and nothing is confirmed (there is no second rou
 The gate that refuses edits while a request's check is open is **Claude Code only**: it is a
 `PreToolUse` hook on the edit tools (Edit, Write, NotebookEdit), a shell script that reads one
 small state file. Edits made through a shell command are not checked, and the hook says so.
+The legacy per-repository install (`gate.sh`) gates only the edit tools, not Bash: a shell
+command that changes the work is held back only by the plugin's Python hook (SR-553).
 Other hosts get the skill's instruction to run `iaso clarify --wait` first and the visible
 card, but no refusal. The end-of-turn summary of the understanding layer (what the owner's words
 confirmed, the cards) is written by the same stop hook on every host that has one.

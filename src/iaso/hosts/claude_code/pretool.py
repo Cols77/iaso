@@ -60,55 +60,100 @@ def incomplete_question(tool_input: dict[str, Any]) -> str:
             "one.")
 
 
-_SHELL_WRITERS = frozenset({"tee", "cp", "mv", "rm", "touch", "mkdir", "chmod", "ln", "dd"})
-_CODE_CHANGERS = frozenset({"patch"})
+_WRITE_ANY = frozenset({"rm", "truncate", "touch", "mkdir", "chmod", "ln", "tee", "shred"})
+_WRITE_DEST = frozenset({"cp", "mv", "rsync", "install"})   # judged by the destination (last word)
+_IN_PLACE = frozenset({"sed", "awk", "gawk", "perl"})
+_GIT_WRITES = frozenset({"add", "commit", "apply", "restore", "clean", "stash", "merge", "rebase",
+                         "cherry-pick"})
 SHELL_REASON = ("iaso: a question to the owner is waiting, so changes to the work and commits "
-                "wait for the answer ({reason}). Reading, searching and running tests still "
-                "work. Run iaso clarify --wait, show the owner what it returns, and make "
-                "this change only after they have answered.")
+                "wait for the answer (matched `{command}`; {reason}). Reading, searching and "
+                "running tests still work. Run iaso clarify --wait, show the owner what it "
+                "returns, and make this change only after they have answered. Do not look for "
+                "another way or an unconventional one (python -c, a script) to change files "
+                "while the question is pending.")
 
 
-def shell_writes(command: str, root: Path | str = ".") -> bool:
-    """SR-553: a shell command that changes the work: a write to a path inside the repository
-    (redirect, tee, cp, mv, rm, touch, mkdir, chmod, ln, dd, sed -i), or git add, commit or
-    apply, patch, a formatter in write mode. Harmless commands and writes outside the repository
-    (/tmp, a scratch folder) go through. shortcut: a word scan, relative paths resolve against
-    the repository root, not the shell's cwd; widen on a miss."""
+def shell_writes(command: str, root: Path | str = ".") -> str:
+    """SR-553 (DEC-810): the command that changes the work, or "" for a harmless one. A blocklist,
+    widened on a miss, not an allowlist: a redirect or tee target inside the repository or holding
+    a ``$``, rm, mv, truncate, rsync, install, curl -o, wget -O, find -delete, xargs rm, in-place
+    sed/awk/perl, git add/commit/apply/checkout --/restore/reset --hard/clean/stash/merge/rebase/
+    cherry-pick, patch, formatters in write mode. cp, mv, rsync and install are judged by their
+    destination, and a ``cd`` in the chain moves the place relative paths resolve against.
+    shortcut: a word scan; python -c and scripts stay unseen, the refusal tells the agent not to."""
     from iaso.guard import _base, commands
-    from iaso.main_guard import _REDIRECT
 
     top = Path(root).resolve()
+    cwd = Path.cwd()
 
     def inside(arg: str) -> bool:
-        if not arg or arg.startswith("&") or arg == "/dev/null" or "$" in arg:
+        if not arg or arg.startswith("&") or arg == "/dev/null":
             return False
+        if "$" in arg:
+            return True    # unknown target: held
         try:
-            return (top / Path(arg).expanduser()).resolve().is_relative_to(top)
+            return (cwd / Path(arg).expanduser()).resolve().is_relative_to(top)
         except (OSError, RuntimeError):
             return True    # a path that cannot be resolved is held, not trusted
 
     for words in commands(command):
         for i, w in enumerate(words):
-            m = _REDIRECT.match(w)
+            m = re.match(r"^(?:[0-9]*|&)(>>?)(.*)$", w) or re.match(r"^.+?[0-9]*(>>?)([^>].*)$", w)
             if m and inside(m.group(2) or (words[i + 1] if i + 1 < len(words) else "")):
-                return True
+                return "redirect"
         name = _base(words[0]).lower()
-        args = [w for w in words[1:] if not w.startswith("-")]
-        if name == "dd":
-            args = [w[3:] for w in words[1:] if w.startswith("of=")]
-        if name in _SHELL_WRITERS and any(inside(a) for a in args):
-            return True
-        if name == "sed" and any(re.fullmatch(r"-[A-Za-z]*i.*", w) or w == "--in-place"
-                                 for w in words[1:]) and any(inside(a) for a in args):
-            return True
-        if name in _CODE_CHANGERS or (name == "git" and args[:1] in (["add"], ["commit"],
-                                                                     ["apply"])):
-            return True
-        if name == "ruff" and (("--fix" in words and "--no-fix" not in words)
-                               or (args[:1] == ["format"] and "--check" not in words
-                                   and "--diff" not in words)):
-            return True
-    return False
+        rest = words[1:]
+        if name == "xargs":
+            rest = [w for w in rest if not w.startswith("-")]
+            name, rest = (_base(rest[0]).lower(), rest[1:]) if rest else ("", [])
+            if name in _WRITE_ANY | _WRITE_DEST | {"patch"}:
+                return name
+        args = [w for w in rest if not w.startswith("-")]
+        last = args[-1] if args else ""
+        if name == "cd":
+            cwd = (cwd / Path(args[0]).expanduser()).resolve() if args and "$" not in args[0] \
+                else top
+        elif name == "dd" and any(inside(w[3:]) for w in rest if w.startswith("of=")):
+            return name
+        elif name in _WRITE_ANY and (any(inside(a) for a in args) or not args and name == "rm"):
+            return name
+        elif name in _WRITE_DEST and inside(last):
+            return name
+        elif name == "find" and "-delete" in rest and inside(args[0] if args else "."):
+            return "find -delete"
+        elif name in ("curl", "wget"):
+            for j, w in enumerate(rest):
+                if w in ("-o", "-O", "--output", "--output-document") and j + 1 < len(rest):
+                    target = rest[j + 1]
+                else:
+                    target = re.sub(r"^(--output(-document)?=|-[oO])", "", w) \
+                        if re.match(r"^(--output(-document)?=|-[oO].)", w) else ""
+                if inside(target):
+                    return f"{name} -o"
+        elif name in _IN_PLACE and inside(last) and (
+                (name == "sed" and any(re.fullmatch(r"-[A-Za-z]*i.*", w) for w in rest)
+                 or "--in-place" in rest)
+                or (name == "perl" and any(re.fullmatch(r"-[A-Za-z]*i.*", w) for w in rest))
+                or (name != "sed" and name != "perl" and "inplace" in rest)):
+            return f"{name} in place"
+        elif name == "git":
+            i = 0
+            while i < len(rest) and rest[i].startswith("-"):
+                i += 2 if rest[i] in ("-C", "-c") else 1
+            sub = rest[i] if i < len(rest) else ""
+            if sub in _GIT_WRITES or (sub == "checkout" and "--" in rest) \
+                    or (sub == "reset" and "--hard" in rest):
+                return f"git {sub}"
+        elif name == "patch":
+            return name
+        elif (name == "ruff" and (("--fix" in rest and "--no-fix" not in rest)
+                                  or (args[:1] == ["format"] and "--check" not in rest
+                                      and "--diff" not in rest))) \
+                or (name in ("black", "isort")
+                    and not {"--check", "--diff", "--check-only"} & set(rest)) \
+                or (name == "prettier" and ("--write" in rest or "-w" in rest)):
+            return name
+    return ""
 
 
 def decide(root: Path | str, session: str, tool: str,
@@ -163,7 +208,8 @@ def decide(root: Path | str, session: str, tool: str,
     if _unrelated_to_hold(root, session, state, path):
         return {}   # SR-378: only an edit that touches the held record waits
     reason = state.reason if state.reason and "\\" not in state.reason else FALLBACK_REASON
-    return _deny((SHELL_REASON if shell else REASON).format(reason=reason))
+    return _deny(SHELL_REASON.format(command=shell, reason=reason) if shell
+                 else REASON.format(reason=reason))
 
 
 def _unrelated_to_hold(root: Path | str, session: str, held: Any, path: str) -> bool:

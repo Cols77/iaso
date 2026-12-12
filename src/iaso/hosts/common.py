@@ -404,6 +404,7 @@ def missing_git_hooks(root: Path) -> list[str] | None:
     import subprocess
 
     from iaso.boundary import premerge as pm
+    from iaso.boundary import prepush
 
     try:
         path = subprocess.run(["git", "rev-parse", "--git-path", "hooks"], cwd=root, text=True,
@@ -411,7 +412,7 @@ def missing_git_hooks(root: Path) -> list[str] | None:
     except (OSError, subprocess.CalledProcessError):
         return None
     hooks = Path(path) if Path(path).is_absolute() else Path(root) / path
-    return [n for n, m in pm.MARKERS.items()
+    return [n for n, m in {**pm.MARKERS, "pre-push": prepush.HOOK_MARKER}.items()
             if not (hooks / n).is_file() or m not in (hooks / n).read_text("utf-8", "replace")]
 
 

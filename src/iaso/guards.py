@@ -169,7 +169,14 @@ def _installed(host: str, root) -> tuple[set[tuple[str, str | None]], str]:
 
         plugin = (hermes.TEMPLATES / "plugin.py").read_text("utf-8")
         block = plugin[plugin.index("\nHOOKS = ("):plugin.index("\n\n\ndef register")]
-        pairs = {(e, None) for e in re.findall(r'\("(\w+)", \w+\)', block)}
+        for event, fn in re.findall(r'\("(\w+)", (\w+)\)', block):   # the hook names it runs
+            def source(name: str) -> str:
+                found = re.search(rf"\ndef {name}\(.*?(?=\n\n\n|\Z)", plugin, re.S)
+                return found.group(0) if found else ""
+
+            body = source(fn)
+            body += "".join(source(h) for h in set(re.findall(r"\b(_\w+)\(", body)))  # one level
+            pairs |= {(event, n) for n in re.findall(r'_run\("([a-z-]+)"', body)}
         return pairs, text + plugin
     if host == "codex":
         path = Path(root) / ".codex" / "hooks.json"
@@ -197,7 +204,10 @@ def false_rows(host: str, root, rows: dict[str, GuardRow] | None = None) -> list
         if row.kind == "instruction":
             present = row.carrier in text
         elif row.carrier.startswith("git "):
-            continue
+            from iaso.hosts import common
+
+            hook = row.carrier.split()[1]   # "git pre-merge-commit hook"
+            present = hook not in (common.missing_git_hooks(root) or [])
         else:
             present = any(e == row.carrier and (n is None or n == name) for e, n in pairs)
         if row.kind == "absent" and present:

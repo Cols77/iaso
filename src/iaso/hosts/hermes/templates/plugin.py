@@ -119,7 +119,7 @@ def _run(event: str, payload: dict[str, Any], *flags: str,
         except subprocess.TimeoutExpired:  # never fail open silently: name the event and limit
             line = f"iaso: the {event} event was cut after {limit:g} s"
             print(line, flush=True)
-            return {**EMPTY, "owner_lines": [line]}
+            return {**EMPTY, "owner_lines": [line], "cut": line}
     except (OSError, subprocess.SubprocessError):
         return dict(EMPTY)  # iaso never blocks the agent's work on its own failure
     return _parse(result.stdout)
@@ -282,6 +282,9 @@ def pre_tool_call(**kwargs: Any) -> dict[str, str] | None:
     out = _run("pre-tool", {"session_id": _session(kwargs), "tool_name": name,
                             "tool_input": tool_input, "tool_use_id": kwargs.get("tool_call_id")},
                workdir=str(workdir) if workdir else None)
+    if out.get("cut"):   # SR-551: a cut check never lets a write-class tool through
+        return {"action": "block", "message": f"{out['cut']}: the check was cut, so this change "
+                                              "was not allowed; try again."}
     shown = out.get("hookSpecificOutput")
     shown = shown if isinstance(shown, dict) else {}
     reason = out.get("block") or (shown.get("permissionDecisionReason")

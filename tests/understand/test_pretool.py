@@ -152,8 +152,9 @@ def test_script_answers_inside_50_ms_min_of_5(repo: Path) -> None:
     assert added < 0.050 * 0.9, f"the script adds {added * 1000:.0f} ms"
 
 
-def test_bash_write_gated_while_closed(repo: Path) -> None:
+def test_bash_write_gated_while_closed(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """SR-528 EX-1: a shell redirect waits like an edit; a read-only command does not."""
+    monkeypatch.chdir(repo)   # SR-553: relative paths resolve against the real cwd
     _closed(repo)
     assert pretool.decide(repo, SESSION, "Bash") == {}
     assert pretool.decide(repo, SESSION, "Bash", {"command": "ls src"}) == {}
