@@ -397,3 +397,35 @@ def remove_shared_block(root: Path, host: str, report: InstallReport, dry_run: b
                             + ", ".join(others))
         return
     remove_block(root, path, report, dry_run)
+
+
+def missing_git_hooks(root: Path) -> list[str] | None:
+    """SR-552: the iaso git hooks not installed in the repository (None: no git repository)."""
+    import subprocess
+
+    from iaso.boundary import premerge as pm
+    from iaso.boundary import prepush
+
+    try:
+        path = subprocess.run(["git", "rev-parse", "--git-path", "hooks"], cwd=root, text=True,
+                              capture_output=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    hooks = Path(path) if Path(path).is_absolute() else Path(root) / path
+    return [n for n, m in {**pm.MARKERS, "pre-push": prepush.HOOK_MARKER}.items()
+            if not (hooks / n).is_file() or m not in (hooks / n).read_text("utf-8", "replace")]
+
+
+def adopt_git_hooks(root: Path, report: InstallReport, dry_run: bool) -> None:
+    """SR-552: the one git-hook step of every host install: install iaso's hooks (a foreign
+    hook is kept and reported), then say plainly which are still missing."""
+    import sys
+
+    from iaso.hosts.claude_code.install import git_adoption
+
+    git_adoption(root, sys.executable, report.lines, dry_run)
+    missing = None if dry_run else missing_git_hooks(root)
+    if missing:
+        report.lines.append("git hooks missing or not iaso's: " + ", ".join(missing))
+    elif missing is None and not dry_run:
+        report.lines.append("git hooks missing: no git repository here")

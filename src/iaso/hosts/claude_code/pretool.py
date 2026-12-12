@@ -12,22 +12,21 @@ The gate (SHOW S4, SR-103): while the gate of the session is closed an edit is r
 ``templates/gate.sh`` is the fast route the installer registers (shell only, no Python, within
 the hook's 50 ms); this module is the Python route of the same decision, for tests and for
 launchers that cannot run the script (``iaso hook pre-tool``). The gate covers the edit tools
-only: edits made through the shell are out of scope, and the reason says so. Standard library
+and a shell command that writes a file (SR-528 EX-1). Standard library
 and ``iaso.understand.files`` only."""
 
 from __future__ import annotations
 
 import json
 import re
+import shlex
 import sys
 from pathlib import Path
 from typing import Any, TextIO
 
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 REASON = ("iaso: edits are on hold until the owner has answered: {reason}. Run iaso clarify "
-          "--wait, show the owner what it returns, and do not build until they have answered. "
-          "This guard covers the edit tools only; edits made through the shell are not "
-          "checked.")
+          "--wait, show the owner what it returns, and do not build until they have answered.")
 FALLBACK_REASON = "your request is still being checked"
 
 
@@ -60,6 +59,187 @@ def incomplete_question(tool_input: dict[str, Any]) -> str:
     return ("iaso: this question is incomplete: " + "; ".join(missing) + ". Ask it again with "
             "each option's consequence in its description and the reason for the recommended "
             "one.")
+
+
+_WRITE_ANY = frozenset({"rm", "truncate", "touch", "mkdir", "chmod", "ln", "tee", "shred",
+                        "unlink", "rmdir", "ed"})
+_WRITE_DEST = frozenset({"cp", "mv", "rsync", "install"})   # judged by the destination (last word)
+_IN_PLACE = frozenset({"sed", "awk", "gawk", "perl"})
+_GIT_WRITES = frozenset({"add", "commit", "apply", "restore", "clean", "merge", "rebase",
+                         "cherry-pick", "rm", "mv", "am", "pull", "revert", "switch", "push"})
+_STASH_WRITES = frozenset({"push", "pop", "drop", "apply", "clear", "save", "create", "store",
+                          "branch"})
+_WRAPPERS = frozenset({"env", "sudo", "nohup", "time", "command", "exec", "nice"})
+_KEYWORDS = frozenset({"then", "do", "else", "elif", "!", "if", "while", "until"})
+_WRAP_ARG = frozenset({"-u", "-g", "-n", "-C"})   # a wrapper option that takes a value
+_QUOTED = r"\"[^\"]*\"|'[^']*'"
+_REDIR = re.compile(r"^(?:[0-9]*|&)?(>>?)(.*)$|^.+?[0-9]*(>>?)([^>].*)$", re.S)
+SHELL_REASON = ("iaso: a question to the owner is waiting, so changes to the work and commits "
+                "wait for the answer (matched `{command}`; {reason}). Reading, searching and "
+                "running tests still work. Run iaso clarify --wait, show the owner what it "
+                "returns, and make this change only after they have answered. Do not look for "
+                "another way or an unconventional one (python -c, a script) to change files "
+                "while the question is pending.")
+
+
+def _redirects(seg: str) -> list[str]:
+    """The target of every unquoted ``>``, ``>>``, ``>|`` and ``>&file`` redirect in the simple
+    command ``seg`` (``2>&1`` and ``>&2`` name no file)."""
+    from iaso.guard import _words
+
+    found: list[str] = []
+    try:
+        toks = shlex.split(seg, posix=False)
+    except ValueError:
+        toks = seg.split()
+    for i, tok in enumerate(toks):
+        m = _REDIR.match(re.sub(_QUOTED, "Q", tok))
+        if m:
+            target = (m.group(2) if m.group(1) else m.group(4)) or \
+                (toks[i + 1] if i + 1 < len(toks) else "")
+            found.append((_words(target) or [""])[0])
+    return found
+
+
+def _unwrap(words: list[str]) -> list[str]:
+    """The command a wrapper (env, sudo, nohup, time, ...) or a shell keyword (then, do, ...)
+    runs: its own words, without the wrapper's options and ``A=b`` assignments."""
+    from iaso.guard import _base
+
+    while words:
+        w = _base(words[0]).lower()
+        if w in _KEYWORDS or re.match(r"^[A-Za-z_]\w*=", words[0]):
+            words = words[1:]
+        elif w in _WRAPPERS and not (w == "command" and {"-v", "-V"} & set(words)):
+            words, skip = words[1:], False
+            while words and (skip or words[0].startswith("-") or re.match(r"^\w+=", words[0])):
+                skip = not skip and words[0] in _WRAP_ARG
+                words = words[1:]
+        else:
+            break
+    return words
+
+
+# shortcut: a `>` inside a comment and an escaped quote inside quotes can still read as a redirect
+# (rare false blocks); not chased, a wait costs little.
+def shell_writes(command: str, root: Path | str = ".") -> str:
+    """SR-553 (DEC-810): the command that changes the work, or "" for a harmless one. A blocklist,
+    widened on a miss, not an allowlist: a redirect or tee target inside the repository or holding
+    a ``$``, rm, mv, truncate, rsync, install, curl -o, wget -O, find -delete and -exec, xargs and
+    wrappers (env, sudo, nohup, time) of those, in-place sed/awk/perl, git add/commit/apply/
+    checkout/restore/reset --hard/clean/stash/merge/rebase/cherry-pick/rm/mv/am/pull/revert/
+    switch/push and tag or branch with a name, patch, formatters in write mode. cp, mv, rsync and
+    install are judged by their destination, and a ``cd`` in the chain moves the place relative
+    paths resolve against.
+    shortcut: a word scan; python -c and scripts stay unseen, the refusal tells the agent not to."""
+    from iaso.guard import _base, _inner_scripts, _segments, _without_heredocs, _words
+
+    top = Path(root).resolve()
+    cwd = Path.cwd()
+
+    def inside(arg: str) -> bool:
+        if not arg or arg.startswith("&") or arg == "/dev/null":
+            return False
+        if "$" in arg:
+            return True    # unknown target: held
+        try:
+            return (cwd / Path(arg).expanduser()).resolve().is_relative_to(top)
+        except (OSError, RuntimeError):
+            return True    # a path that cannot be resolved is held, not trusted
+
+    def judge(words: list[str]) -> str:
+        nonlocal cwd
+        words = _unwrap(words)
+        if not words:
+            return ""
+        name = _base(words[0]).lower()
+        rest = words[1:]
+        if name == "xargs":
+            rest = [w for w in rest if not w.startswith("-")]
+            return judge(rest) if rest else ""
+        args = [w for w in rest if not w.startswith("-")]
+        last = args[-1] if args else ""
+        if name == "cd":
+            cwd = (cwd / Path(args[0]).expanduser()).resolve() if args and "$" not in args[0] \
+                else top
+        elif name == "dd" and any(inside(w[3:]) for w in rest if w.startswith("of=")):
+            return name
+        elif name in _WRITE_ANY and (any(inside(a) for a in args) or not args and name == "rm"):
+            return name
+        elif name in _WRITE_DEST and inside(last):
+            return name
+        elif name == "find":
+            start = args[0] if args else "."
+            if "-delete" in rest and inside(start):
+                return "find -delete"
+            for j, w in enumerate(rest):
+                if w in ("-exec", "-execdir", "-ok", "-okdir"):
+                    sub = []
+                    for x in rest[j + 1:]:
+                        if x in (";", "+"):
+                            break
+                        sub.append(start if x == "{}" else x)
+                    sub.append(start)   # the word-splitter drops a bare {}: name the start path
+                    if judge(sub):
+                        return f"find {w} {_base(sub[0])}"
+        elif name in ("curl", "wget"):
+            for j, w in enumerate(rest):
+                if w in ("-o", "-O", "--output", "--output-document") and j + 1 < len(rest):
+                    target = rest[j + 1]
+                else:
+                    target = re.sub(r"^(--output(-document)?=|-[oO])", "", w) \
+                        if re.match(r"^(--output(-document)?=|-[oO].)", w) else ""
+                if inside(target):
+                    return f"{name} -o"
+        elif name in _IN_PLACE and inside(last) and (
+                (name == "sed" and any(re.fullmatch(r"-[A-Za-z]*i.*", w) for w in rest)
+                 or "--in-place" in rest)
+                or (name == "perl" and any(re.fullmatch(r"-[A-Za-z]*i.*", w) for w in rest))
+                or (name != "sed" and name != "perl" and "inplace" in rest)):
+            return f"{name} in place"
+        elif name == "git":
+            i = 0
+            while i < len(rest) and rest[i].startswith("-"):
+                i += 2 if rest[i] in ("-C", "-c") else 1
+            sub = rest[i] if i < len(rest) else ""
+            tail = rest[i + 1:]
+            pos = [w for w in tail if not w.startswith("-")]
+            # git stash writes except `stash list` and `stash show`; bare `git stash` is a push
+            if sub in _GIT_WRITES or (sub == "checkout" and pos) \
+                    or (sub == "stash" and (not pos or pos[0] in _STASH_WRITES)) \
+                    or (sub == "reset" and "--hard" in rest) \
+                    or (sub == "tag" and pos and not {"-l", "--list"} & set(tail)) \
+                    or (sub == "branch" and pos and not {"-l", "--list", "-a", "--all", "-r",
+                                                         "--remotes", "-v", "-vv"} & set(tail)):
+                return f"git {sub}"
+        elif name == "patch":
+            return name
+        elif (name == "ruff" and (("--fix" in rest and "--no-fix" not in rest)
+                                  or (args[:1] == ["format"] and "--check" not in rest
+                                      and "--diff" not in rest))) \
+                or (name in ("black", "isort")
+                    and not {"--check", "--diff", "--check-only"} & set(rest)) \
+                or (name == "prettier" and ("--write" in rest or "-w" in rest)):
+            return name
+        return ""
+
+    def walk(text: str, depth: int = 0) -> str:
+        for seg in _segments(_without_heredocs(text)):
+            if any(inside(t) for t in _redirects(seg)):
+                return "redirect"
+            words = _words(seg)
+            hit = judge(words) if words else ""
+            if hit:
+                return hit
+            for script in _inner_scripts(words) if depth < 3 else []:
+                hit = walk(script, depth + 1)
+                if hit:
+                    return hit
+        return ""
+
+    # a ``>|`` or ``>&file`` would be cut at its ``|`` or ``&``: read it as a plain ``>``
+    return walk(re.sub(_QUOTED + r"|>\||>&(?=\s*[^\s0-9&-])",
+                       lambda m: m.group(0) if m.group(0)[0] in "\"'" else ">", command))
 
 
 def decide(root: Path | str, session: str, tool: str,
@@ -112,7 +292,8 @@ def decide(root: Path | str, session: str, tool: str,
         from iaso.hosts.claude_code import ask_gate
 
         ask_gate.decide(root, session, tool, tool_input or {}, data)
-    if tool not in EDIT_TOOLS or not session:
+    shell = tool == "Bash" and shell_writes(str((tool_input or {}).get("command") or ""), root)
+    if not (tool in EDIT_TOOLS or shell) or not session:
         return {}
     path = str((tool_input or {}).get("file_path") or "").replace("\\", "/")
     if ".." not in path and re.search(r"\.iaso/session/[^/]+/diagrams/", path):
@@ -123,12 +304,14 @@ def decide(root: Path | str, session: str, tool: str,
     if state.state != "closed":
         from iaso.awareness.edit_conflict import refusal
 
-        conflict = refusal(Path(root).resolve(), session, tool, tool_input or {})
+        conflict = refusal(Path(root).resolve(), session, tool, tool_input or {}) \
+            if tool in EDIT_TOOLS else ""
         return _deny(conflict) if conflict else {}
     if _unrelated_to_hold(root, session, state, path):
         return {}   # SR-378: only an edit that touches the held record waits
     reason = state.reason if state.reason and "\\" not in state.reason else FALLBACK_REASON
-    return _deny(REASON.format(reason=reason))
+    return _deny(SHELL_REASON.format(command=shell, reason=reason) if shell
+                 else REASON.format(reason=reason))
 
 
 def _edit_path(tool_input: dict[str, Any]) -> str:
