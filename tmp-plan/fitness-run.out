@@ -1,0 +1,68 @@
+bringing up nodes...
+bringing up nodes...
+
+..................................................                       [100%]
+=============================== warnings summary ===============================
+tests/fitness/test_fit_guards.py:48
+tests/fitness/test_fit_guards.py:48
+  /home/colin/coding/plumb/.iaso/wt/intent-architecture-fitness/tests/fitness/test_fit_guards.py:48: PytestUnknownMarkWarning: Unknown pytest.mark.main_guard - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+    @pytest.mark.main_guard
+
+tests/fitness/test_fit_guards.py:97
+tests/fitness/test_fit_guards.py:97
+  /home/colin/coding/plumb/.iaso/wt/intent-architecture-fitness/tests/fitness/test_fit_guards.py:97: PytestUnknownMarkWarning: Unknown pytest.mark.main_guard - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+    @pytest.mark.main_guard
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+==================================== PASSES ====================================
+=========================== short test summary info ============================
+PASSED tests/fitness/test_fit_copies.py::test_ex1_one_command_makes_a_sparse_copy_and_ledgers_who_it_serves
+PASSED tests/fitness/test_fit_copies.py::test_ex2_only_the_one_command_adds_a_worktree
+PASSED tests/fitness/test_fit_copies.py::test_ex3_a_copy_asked_from_inside_a_copy_is_made_under_mains_wt
+PASSED tests/fitness/test_fit_copies.py::test_ex2_a_copy_with_a_live_session_is_untouched
+PASSED tests/fitness/test_fit_copies.py::test_low_disk_is_refused
+PASSED tests/fitness/test_fit_copies.py::test_ex1_a_failed_round_is_a_commit_and_the_copy_is_clean
+PASSED tests/fitness/test_fit_copies.py::test_ex3_a_detached_copy_gets_a_branch_named_after_it
+PASSED tests/fitness/test_fit_copies.py::test_ex1_an_unused_copy_outside_wt_is_committed_removed_and_its_branch_stays
+PASSED tests/fitness/test_fit_copies.py::test_ex4_a_copy_whose_branch_was_deleted_is_saved_on_a_branch_named_after_it
+PASSED tests/fitness/test_fit_guards.py::test_ex1_an_agents_worktree_add_or_move_is_refused_naming_the_one_command[git worktree add ../x]
+PASSED tests/fitness/test_fit_guards.py::test_ex1_an_agents_worktree_add_or_move_is_refused_naming_the_one_command[git worktree move a b]
+PASSED tests/fitness/test_fit_guards.py::test_ex1_an_agents_worktree_add_or_move_is_refused_naming_the_one_command[cd /tmp && git -C . worktree add -b q ../q]
+PASSED tests/fitness/test_fit_guards.py::test_ex2_the_main_guard_names_the_one_command_not_worktree_add
+PASSED tests/fitness/test_fit_guards.py::test_ex3_other_git_worktree_verbs_are_not_refused
+PASSED tests/fitness/test_fit_guards.py::test_ex1_a_shell_call_naming_the_log_or_owner_store_is_refused_without_the_judge[echo '{"by":"owner"}' > .iaso/log/approval/x.json]
+PASSED tests/fitness/test_fit_guards.py::test_ex1_a_shell_call_naming_the_log_or_owner_store_is_refused_without_the_judge[cat x >> .iaso/log/prompt/y.json]
+PASSED tests/fitness/test_fit_copies.py::test_ex5_an_inner_copy_goes_before_the_outer_one
+PASSED tests/fitness/test_fit_guards.py::test_ex1_a_shell_call_naming_the_log_or_owner_store_is_refused_without_the_judge[cp forged .git/iaso-owner/answers.json]
+PASSED tests/fitness/test_fit_guards.py::test_ex2_a_python_one_liner_goes_to_the_judge_which_can_block_it
+PASSED tests/fitness/test_fit_guards.py::test_ex3_pytest_and_plain_commands_run_without_a_judge_call
+PASSED tests/fitness/test_fit_guards.py::test_the_main_guard_covers_git_restore_and_a_python_heredoc[git restore src/app.py]
+PASSED tests/fitness/test_fit_copies.py::test_ignored_work_like_files_keep_the_copy_and_no_branch_is_ever_deleted
+PASSED tests/fitness/test_fit_copies.py::test_the_old_removal_paths_are_gone
+PASSED tests/fitness/test_fit_questions.py::test_ex1_an_edit_of_a_questioned_records_code_is_refused_until_answered
+PASSED tests/fitness/test_fit_guards.py::test_the_main_guard_covers_git_restore_and_a_python_heredoc[python3 - <<'EOF'\nopen('src/app.py','w')\nEOF]
+PASSED tests/fitness/test_fit_questions.py::test_ex2_an_edit_of_code_linked_to_no_questioned_record_goes_through
+PASSED tests/fitness/test_fit_questions.py::test_ex1_a_question_raised_from_the_command_line_inside_a_copy_is_asked_by_its_session
+PASSED tests/fitness/test_fit_questions.py::test_building_waits_for_the_judge_on_its_records
+PASSED tests/fitness/test_fit_questions.py::test_ex2_an_ended_sessions_question_is_asked_by_the_next_session_on_its_loop
+PASSED tests/fitness/test_fit_questions.py::test_ex1_a_question_unanswered_for_15_days_is_archived_and_never_asked_again
+PASSED tests/fitness/test_fit_questions.py::test_ex3_two_live_sessions_never_ask_the_same_question_and_an_answer_closes_it
+PASSED tests/fitness/test_fit_questions.py::test_ex2_a_question_on_a_superseded_record_is_archived_at_once
+PASSED tests/fitness/test_fit_stores.py::test_ex2_the_other_log_kinds_stay_tracked
+PASSED tests/fitness/test_fit_stores.py::test_ex1_a_shell_forged_owner_entry_is_not_the_owners
+PASSED tests/fitness/test_fit_questions.py::test_ex3_status_says_how_long_the_oldest_question_has_waited
+PASSED tests/fitness/test_fit_stores.py::test_ex2_an_answer_through_the_hook_is_in_the_store_and_counts
+PASSED tests/fitness/test_fit_stores.py::test_the_owner_store_holds_nothing_in_the_tracked_tree
+PASSED tests/fitness/test_fit_stores.py::test_ex1_a_test_run_entry_lands_in_the_shared_untracked_store
+PASSED tests/fitness/test_fit_stores.py::test_ex2_a_new_freeze_path_is_listed_and_held
+PASSED tests/fitness/test_fit_stores.py::test_ex1_a_forged_owner_entry_is_named_as_not_the_owners
+PASSED tests/fitness/test_fit_stores.py::test_a_pre_commit_check_is_built_and_switched_on_and_off
+PASSED tests/fitness/test_fit_stores.py::test_ex3_pre_push_checks_every_pushed_ref_not_only_head
+PASSED tests/debug/test_workcopies.py::test_sr400_ex1_a_work_copy_has_the_code_and_records_but_no_log_entry_files
+PASSED tests/debug/test_workcopies.py::test_sr400_ex3_a_copy_made_before_the_rule_is_reused_as_it_is
+PASSED tests/debug/test_workcopies.py::test_sr402_ex1_below_the_floor_no_copy_is_made_and_the_idle_ones_are_named
+PASSED tests/debug/test_workcopies.py::test_sr402_ex2_with_room_the_copy_is_made
+PASSED tests/debug/test_workcopies.py::test_sr400_ex2_iaso_runs_in_a_work_copy_with_a_cache_of_its_own
+PASSED tests/debug/test_workcopies.py::test_sr402_ex4_an_existing_copy_is_reused_below_the_floor
+PASSED tests/debug/test_workcopies.py::test_sr402_a_refused_fix_leaves_the_case_open
+PASSED tests/debug/test_workcopies.py::test_sr401_ex1_a_landing_removes_an_idle_copy_and_names_it
