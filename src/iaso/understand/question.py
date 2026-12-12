@@ -8,6 +8,7 @@ is read as the answer to a judge question. A question that names no record files
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -33,21 +34,38 @@ def _load_schema() -> Mapping[str, Any]:
 schema: Mapping[str, Any] = _load_schema()
 
 
+# Merging, landing and where to confirm are iaso's own procedure (its hold lines, FF_UNDONE,
+# PREMERGE_QUESTION), never a question about what a record means.
+# shortcut: a reply question on a record about merges is not filed either; the owner answers it
+# in their own words, read as any message
+_PROCEDURE = re.compile(r"\b(?:merg\w*|fast-forward\w*|landing|land it)\b", re.I)
+# an action outside the question tool, not an answer the owner picks in it
+_ELSEWHERE = re.compile(r"\b(?:in|at) (?:iaso'?s |the |a )?(?:room|terminal)\b|\btell me\b"
+                        r"|\bsay\s+[\"“']", re.I)
+
+
+def _procedure(text: str) -> bool:
+    return bool(_PROCEDURE.search(text) or _ELSEWHERE.search(text))
+
+
 def asked_question(core: Any, asked: Mapping[str, Any], job: Job) -> dict[str, Any] | None:
-    """A question ``{question, options: [{label, effect, consequence}], records}`` the model read
-    from a reply, as an open judge question; None without a question, two options or a named
-    record that exists (the question is about no record then). The same question is always the
-    same one."""
+    """A question ``{question, options: [{label, effect, consequence}], records, topic}`` the
+    model read from a reply, as an open judge question (its topic as the principle); None without
+    a question, two options or a named record that exists (the question is about no record then),
+    and None for a question about merging, landing or confirming elsewhere, or with an option
+    that is an action outside the question tool. The same question is always the same one."""
     question = str(asked.get("question") or "").strip()
     options = [o for o in asked.get("options") or () if isinstance(o, Mapping)
                and str(o.get("label") or "").strip() and o.get("effect") in EFFECTS]
     index = core.index()
     named = [str(r) for r in asked.get("records") or () if str(r) in index]
-    if not question or len(options) < 2 or not named:
+    if not question or len(options) < 2 or not named or _procedure(question) \
+            or any(_procedure(str(o["label"])) for o in options):
         return None
     key = judge.question_key(question)
     return {"key": key, "job": f"reply:{key}", "records": [
-        {"id": i, "hash": index[i].hash} for i in named], "principle": "", "blocking": False,
+        {"id": i, "hash": index[i].hash} for i in named],
+        "principle": str(asked.get("topic") or "").strip(), "blocking": False,
         "diagram": False, "reword": False, "question": question, "header": "Question",
         "options": [{"label": str(o["label"]).strip(),
                      "description": str(o.get("consequence") or "")} for o in options]}
@@ -90,17 +108,20 @@ def enqueue(core: Any, session: str, transcript: Any) -> None:
 def already_known(core: Any, made: Mapping[str, Any]) -> bool:
     """Case report-9316d1a2: the reply only quotes or reports a question the owner already
     has or already answered, so reading it files nothing. That is: the same question was
-    answered; a question waiting in any session about one of the same records holds these
-    words or is held in them (a note added or dropped changes the key); or it is the proof
-    question of records whose proof is confirmed."""
+    answered; a question waiting in any session about one of the same records is on the same
+    topic (in other words) or holds these words or is held in them (a note added or dropped
+    changes the key); or it is the proof question of records whose proof is confirmed."""
     from iaso.capture import proof
 
     key, ids = str(made["key"]), {str(r["id"]) for r in made["records"]}
+    topic = judge.question_key(made.get("principle") or "")
     if key in judge._answered_keys(core):
         return True
     for q in judge.unanswered_anywhere(core):
         other = str(q.get("key") or "")
-        if other and (other in key or key in other) and ids & judge._ids_of(q):
+        same_topic = bool(topic) and judge.question_key(q.get("principle") or "") == topic
+        if (same_topic or (other and (other in key or key in other))) \
+                and ids & judge._ids_of(q):
             return True
     labels = {str(o["label"]) for o in made["options"]}
     return (proof.YES in labels or key.startswith("did you see")) and all(
