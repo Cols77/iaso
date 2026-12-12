@@ -66,6 +66,7 @@ TABLE: tuple[Row, ...] = (
     Row(("revoke",), _OWNER, legacy=True),
     Row(("tests", "waive"), _OWNER, legacy=True),
     Row(("config", "auto-approve"), _OWNER, legacy=True),
+    Row(("workcopy", "migrate"), _OWNER, legacy=True),   # SR-535: the owner's clean-up
     Row(("config", "evaluator"), _OWNER, legacy=True),   # SR-434
     Row(("config", "show"), _OWNER, legacy=True),
     Row(("turn", "start"), _LOG, legacy=True),

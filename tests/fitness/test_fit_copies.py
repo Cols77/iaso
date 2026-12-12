@@ -8,6 +8,7 @@ free_gb=None) -> Path``, ``ledger(root) -> list[dict]`` (each ``{"path", "serves
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -98,11 +99,15 @@ def test_ex1_a_failed_round_is_a_commit_and_the_copy_is_clean(main: Path) -> Non
     assert "failed attempt" in git(path, "show", "HEAD:README.md")
 
 
-def _unused(main: Path, name: str, *, detached: bool = False) -> Path:
+def _unused(main: Path, name: str, *, detached: bool = False, ledgered: bool = True,
+            serves: dict | None = None) -> Path:
     path = main.parent / "sibling-wt" / name
     git(main, "worktree", "add", "-q", *(["--detach", str(path)] if detached
                                          else ["-b", name, str(path)]))
     (path / "work.txt").write_text(f"work of {name}\n", encoding="utf-8")
+    if ledgered:     # as if `iaso workcopy` made it
+        with (main / ".git" / "iaso-copies").open("a", encoding="utf-8") as out:
+            out.write(json.dumps({"path": str(path), "serves": serves or {}}) + "\n")
     return path
 
 
@@ -159,6 +164,8 @@ def test_ex5_an_inner_copy_goes_before_the_outer_one(main: Path) -> None:
     outer = _unused(main, "outer-d")
     inner = outer / "inner-d"
     git(outer, "worktree", "add", "-q", "-b", "inner-d", str(inner))
+    with (main / ".git" / "iaso-copies").open("a", encoding="utf-8") as out:
+        out.write(json.dumps({"path": str(inner), "serves": {}}) + "\n")
     (inner / "i.txt").write_text("inner work\n", encoding="utf-8")
     workcopy.sweep(main)
     assert not inner.exists() and not outer.exists()
@@ -202,3 +209,94 @@ def test_a_copy_made_by_the_command_for_a_live_pid_is_not_swept(
     assert Path(entry["path"]).exists()
     with pytest.raises(SystemExit):
         workcopy.run("workcopy", ["intent", "bad", "--serves", "pid=abc"])
+
+
+@pytest.mark.sr("SR-535")
+def test_a_copy_the_command_did_not_make_is_listed_and_never_touched(main: Path) -> None:
+    from iaso import workcopy
+
+    fresh = _unused(main, "hand-f", ledgered=False)
+    git(fresh, "add", "-A")
+    git(fresh, "commit", "-q", "-m", "w")
+    unmerged = _unused(main, "hand-g", ledgered=False)
+    empty = main.parent / "sibling-wt" / "hand-h"
+    git(main, "worktree", "add", "-q", "-b", "hand-h", str(empty))   # fresh, no commits, clean
+    before = git(unmerged, "status", "--porcelain")
+    result = workcopy.sweep(main)
+    assert fresh.exists() and unmerged.exists() and empty.exists() and result["removed"] == []
+    assert len(result["kept"]) == 3 and git(unmerged, "status", "--porcelain") == before
+    assert "hand-g" not in git(main, "log", "-1", "--format=%s", "hand-g")
+
+
+@pytest.mark.sr("SR-535")
+def test_the_owners_migration_is_a_dry_run_first_then_saves_and_removes(
+        main: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    from iaso import workcopy
+
+    old = _unused(main, "hand-i", ledgered=False)
+    monkeypatch.chdir(main)
+    assert workcopy.run("workcopy", ["migrate"]) == 0
+    assert old.exists() and "would commit 1 changed files" in capsys.readouterr().out
+    assert workcopy.run("workcopy", ["migrate", "--apply"]) == 0
+    assert not old.exists() and "work of hand-i" in git(main, "show", "hand-i:work.txt")
+
+
+@pytest.mark.sr("SR-535")
+def test_migration_is_owner_only_for_agents() -> None:
+    from iaso import guard
+
+    assert any(r.words == ("workcopy", "migrate") for r in guard.TABLE)
+
+
+@pytest.mark.sr("SR-535")
+def test_a_job_keeps_its_copy_until_marked_finished(
+        main: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from iaso import workcopy
+
+    path = _unused(main, "job-j", serves={"job": "vm-1"})
+    workcopy.sweep(main)
+    assert path.exists()
+    monkeypatch.chdir(main)
+    assert workcopy.run("workcopy", ["--done-job", "vm-1"]) == 0
+    workcopy.sweep(main)
+    assert not path.exists() and "job-j" in branches(main)
+
+
+@pytest.mark.sr("SR-535")
+def test_a_session_keeps_its_copy_until_its_folder_is_marked_ended(main: Path) -> None:
+    from iaso import workcopy
+    from iaso.paths import state_dir
+
+    folder = state_dir(main) / "session" / "s1"
+    folder.mkdir(parents=True)
+    path = _unused(main, "sess-k", serves={"session": "s1"})
+    workcopy.sweep(main)
+    assert path.exists()
+    (folder / "ended.json").write_text("{}", encoding="utf-8")
+    workcopy.sweep(main)
+    assert not path.exists()
+
+
+@pytest.mark.sr("SR-535")
+def test_a_copy_with_a_merge_in_progress_is_kept_and_listed(main: Path) -> None:
+    from iaso import workcopy
+
+    path = _unused(main, "merge-l")
+    git(path, "add", "-A")
+    git(path, "commit", "-q", "-m", "w")
+    (main / "other.txt").write_text("x\n", encoding="utf-8")
+    git(main, "add", "-A")
+    git(main, "commit", "-q", "-m", "main moves")
+    git(path, "merge", "-q", "--no-commit", "--no-ff", "main")
+    assert (path / git(path, "rev-parse", "--git-path", "MERGE_HEAD").strip()).exists()
+    result = workcopy.sweep(main)
+    assert path.exists() and "MERGE_HEAD" in " ".join(result["kept"])
+
+
+@pytest.mark.sr("SR-535")
+def test_a_finished_cases_copy_is_removed_once_its_work_is_on_its_branch(main: Path) -> None:
+    from iaso import workcopy
+
+    path = _unused(main, "case-m", serves={"case": "report-gone", "pid": _dead_pid()})
+    workcopy.sweep(main)
+    assert not path.exists() and "work of case-m" in git(main, "show", "case-m:work.txt")

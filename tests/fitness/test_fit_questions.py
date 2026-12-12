@@ -138,3 +138,17 @@ def test_an_edit_by_absolute_path_inside_a_work_copy_is_refused_like_one_in_main
     assert questions.blocks_edit(repo, "A", str(copy / "src" / "app.py"), linked=linked)
     assert questions.blocks_edit(repo, "A", str(repo / "src" / "app.py"), linked=linked)
     assert questions.blocks_edit(repo, "A", str(copy / ".iaso" / "x.md"), linked=linked) == ""
+
+
+@pytest.mark.sr("SR-542")
+def test_a_question_whose_records_the_judge_is_still_reading_stays_out_of_the_archive(
+        repo: Path) -> None:
+    from iaso import questions
+
+    questions.raise_(repo, "A", "old-k", ["SR-001"], at=at(20))
+    questions.mark_judging(repo, "SR-001")      # the owner answered; the closing is pending
+    questions.archive_old(repo, NOW)
+    assert [q["key"] for q in questions.open_(repo)] == ["old-k"]
+    questions.done_judging(repo, "SR-001")
+    questions.archive_old(repo, NOW)
+    assert questions.open_(repo) == []

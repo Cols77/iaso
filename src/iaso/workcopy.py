@@ -78,12 +78,20 @@ def make(root: Path, kind: str, slug: str, serves: dict[str, Any], *,
 def run(command: str, argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="iaso workcopy",
                                      description="Make a work copy under .iaso/wt (SR-532).")
-    parser.add_argument("kind")
-    parser.add_argument("slug")
+    parser.add_argument("kind", nargs="?", default="", help="or: migrate [--apply]")
+    parser.add_argument("slug", nargs="?", default="")
+    parser.add_argument("--apply", action="store_true", help="migrate: do it (default: dry run)")
+    parser.add_argument("--done-job", metavar="NAME", help="mark the job's copies finished")
     parser.add_argument("--serves", action="append", default=[], metavar="KEY=VALUE",
                         help="who the copy serves: session, loop, case, job (repeatable)")
     parser.add_argument("--branch", default=None)
     args = parser.parse_args(argv)
+    if args.kind == "migrate":      # the owner's clean-up of copies this command did not make
+        return _migrate(args.apply)
+    if args.done_job:   # the job a copy serves has ended: the sweep may take the copy
+        return done_job(Path.cwd(), args.done_job)
+    if not args.kind or not args.slug:
+        parser.error("kind and slug are required")
     serves = dict(s.split("=", 1) for s in args.serves)
     if "pid" in serves:     # the sweep tests liveness of an int pid
         if not serves["pid"].isdigit():
@@ -97,15 +105,51 @@ def run(command: str, argv: list[str]) -> int:
     return 0
 
 
+def done_job(root: Path, name: str) -> int:
+    """Mark ``name``'s job finished: its copies stop being in use. Later ledger rows win."""
+    for row in ledger(root):
+        if row["serves"].get("job") == name:
+            with _ledger_file(root).open("a", encoding="utf-8") as out:
+                out.write(json.dumps({"path": row["path"],
+                                      "serves": {**row["serves"], "done": True}}) + "\n")
+    return 0
+
+
+def _migrate(apply: bool) -> int:
+    found = sweep(Path.cwd(), migrate=True, apply=apply)
+    for line in found["kept"]:
+        print(f"iaso: workcopy: {line}")
+    verb = "removed" if apply else "would save and remove"
+    print(f"iaso: workcopy: {verb} {len(found['removed'])} copies"
+          + (": " + ", ".join(found["removed"]) if found["removed"] else "")
+          + ("" if apply else " (dry run; --apply does it)"))
+    return 0
+
+
+def _in_progress(tree: Path) -> str:
+    """A merge, rebase, cherry-pick or revert under way in this copy."""
+    for name in ("MERGE_HEAD", "rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD", "REVERT_HEAD"):
+        if (tree / _git(tree, "rev-parse", "--git-path", name).strip()).exists():
+            return name
+    return ""
+
+
 def _busy(tree: Path, serves: dict[str, Any]) -> str:
-    """Why a copy is in use: a live process (the ledger's pid, or any process working inside
-    it; shortcut: /proc is Linux only), an open debug case, or an open intent loop."""
+    """Why a copy is in use: a live session (its folder has no ``ended.json``) or process, a
+    job not marked finished, an open debug case or loop, or any process working inside it."""
     from iaso import debug, progress, selfdebug
     from iaso.boundary.landing import _loop_reason
 
     main = main_root(tree)
     if progress._alive(serves.get("pid")):
         return "its session is running"
+    if serves.get("job") and not serves.get("done"):
+        return "its job has not finished"
+    if (sid := serves.get("session")) and (state_dir(main) / "session" / str(sid)).is_dir() \
+            and not (state_dir(main) / "session" / str(sid) / "ended.json").exists():
+        return "its session has not ended"
+    if why := _in_progress(tree):
+        return f"a {why} is in progress"
     for proc in Path("/proc").glob("[0-9]*/cwd"):
         try:
             if proc.resolve().is_relative_to(tree):
@@ -119,11 +163,13 @@ def _busy(tree: Path, serves: dict[str, Any]) -> str:
     return _loop_reason(main, tree, branch) if branch else ""
 
 
-def sweep(root: Path) -> dict[str, list[str]]:
-    """SR-535: remove every unused work copy (deepest first): its uncommitted work is committed
-    on its branch (a detached or branchless copy gets one named after the copy), then it goes.
-    A branch is never deleted; a copy holding ignored work-like files, or one that a nested
-    or case-holding copy keeps, is kept and listed. ``{"removed": [names], "kept": [lines]}``."""
+def sweep(root: Path, *, migrate: bool = False, apply: bool = True) -> dict[str, list[str]]:
+    """SR-535: remove every unused work copy the one command made (deepest first): its
+    uncommitted work is committed on its branch (a detached or branchless copy gets one named
+    after the copy), then it goes. Other copies are only listed, unless ``migrate`` (the owner's
+    clean-up) takes those instead; without ``apply`` that changes nothing. A branch is never
+    deleted; a copy holding ignored work-like files, or one that a nested or case-holding copy
+    keeps, is kept and listed. ``{"removed": [names], "kept": [lines]}``."""
     from iaso import log
     from iaso.boundary import landing
     from iaso.understand.recover import forget_sessions_under
@@ -135,6 +181,11 @@ def sweep(root: Path) -> dict[str, list[str]]:
     removed: list[str] = []
     kept: list[str] = []
     for tree in sorted((t for t in trees if t != main), key=lambda t: -len(t.parts)):
+        if (str(tree) in serving) == migrate:
+            if not migrate:
+                kept.append(f"work copy {tree.name} kept: not made by iaso workcopy "
+                            "(the owner's `iaso workcopy migrate` moves it in)")
+            continue
         try:
             if why := _busy(tree, serving.get(str(tree), {})) or landing._held(main, tree):
                 kept.append(f"work copy {tree.name} kept: {why}")
@@ -147,19 +198,24 @@ def sweep(root: Path) -> dict[str, list[str]]:
             dirty = [x[3:].strip('"') for x in _git(
                 tree, "status", "--porcelain", "--untracked-files=all").splitlines()
                 if not log.untracked_own(tree, x)]    # iaso's own log files are carried, not work
-            if not branch and (dirty or not _git(tree, "branch", "--contains", "HEAD").strip()):
-                branch = tree.name
-                if subprocess.run(["git", "rev-parse", "-q", "--verify", f"refs/heads/{branch}"],
-                                  cwd=main, capture_output=True).returncode == 0:
-                    branch += "-" + _git(tree, "rev-parse", "--short", "HEAD").strip()
-                _git(tree, "switch", "-q", "-c", branch)
-            if dirty:
-                _git(tree, "add", "-A", "--", *dirty)
-                _git(tree, "commit", "-q", "--no-verify", "-m",
-                     f"iaso sweep: work left in {tree.name}")
-            landing.carry_local_entries(main, tree)   # DEC-116: the owner's words stay here
-            _git(main, "worktree", "remove", "--force", str(tree))
-            forget_sessions_under(tree)
+            if apply:
+                if not branch and (dirty or not _git(tree, "branch", "--contains", "HEAD").strip()):
+                    branch = tree.name
+                    if subprocess.run(["git", "rev-parse", "-q", "--verify",
+                                       f"refs/heads/{branch}"], cwd=main,
+                                      capture_output=True).returncode == 0:
+                        branch += "-" + _git(tree, "rev-parse", "--short", "HEAD").strip()
+                    _git(tree, "switch", "-q", "-c", branch)
+                if dirty:
+                    _git(tree, "add", "-A", "--", *dirty)
+                    _git(tree, "commit", "-q", "--no-verify", "-m",
+                         f"iaso sweep: work left in {tree.name}")
+                landing.carry_local_entries(main, tree)   # DEC-116: the owner's words stay here
+                _git(main, "worktree", "remove", "--force", str(tree))
+                forget_sessions_under(tree)
+            else:
+                kept.append(f"work copy {tree.name}: would commit {len(dirty)} changed files on "
+                            f"{branch or 'a new branch'} and remove it")
             removed.append(tree.name)
         except (OSError, RuntimeError, subprocess.CalledProcessError) as exc:
             kept.append(f"work copy {tree.name} kept: {str(exc).strip().splitlines()[-1][:120]}")
