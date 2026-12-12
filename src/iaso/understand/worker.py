@@ -1017,11 +1017,14 @@ def run_loop(core: Any, session: str, *, stay: bool = False) -> None:
         if not here.claim():
             return None         # the session has its waiting worker
     children: list[Any] = []
+    leave = _Leave(root, session)
     try:
-        _loop(core, session, here, children)
+        _loop(core, session, here, children, leave)
     finally:
         if here is not None:
             here.drop()     # a hook now starts a new worker: no request waits on the reaping
+            if not leave.why and jobs.pending(root, session):
+                start_detached(root, session)   # SR-530: queued while this worker's mark stood
         do_asked(root, session, children)   # what a hook asked as this worker was leaving
         _reap(children, CHILD_WAIT_S)
     return None
@@ -1037,12 +1040,13 @@ def _reopened(core: Any) -> Any:
         return core
 
 
-def _loop(core: Any, session: str, here: _Present | None, children: list[Any]) -> None:
+def _loop(core: Any, session: str, here: _Present | None, children: list[Any],
+          leave: _Leave | None = None) -> None:
     root = Path(core.root)
     from iaso.understand.summary import AFTER_STOP, after_stop
 
     idle_looks = 0
-    leave = _Leave(root, session)
+    leave = leave or _Leave(root, session)
     while True:
         signs = _signs(root, session)       # before the look: work that comes during it shows
         do_asked(root, session, children)

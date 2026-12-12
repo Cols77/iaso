@@ -153,3 +153,23 @@ def test_ex5_a_worker_running_a_job_past_its_life_is_neither_renewed_nor_stopped
     assert result is not None and result.status == "ok" and applied == [job.id]
     assert not renewed, "the worker renewed itself"
     assert exited
+
+
+def test_ex6_a_job_queued_as_the_worker_drops_its_mark_starts_a_worker(
+        repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    session = _session(repo)
+    _listed(monkeypatch, session)
+    started: list[str] = []
+    monkeypatch.setattr(worker, "start_detached",
+                        lambda root, s: started.append(s) if started or dropped else None)
+    dropped: list[bool] = []
+    real_drop = worker._Present.drop
+
+    def queue_then_drop(self) -> None:       # the window: the last queue look is behind us
+        queue.enqueue(Core(repo), jobs.new_job("a", session, "a.v1", {"n": 1}))
+        real_drop(self)
+        dropped.append(True)    # a request made before this found the mark and started none
+
+    monkeypatch.setattr(worker._Present, "drop", queue_then_drop)
+    assert _exits(repo, _run(repo, session), session)
+    assert started, "the job was left in the queue with no worker started"
