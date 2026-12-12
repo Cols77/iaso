@@ -20,7 +20,8 @@ for (const surface of SURFACES) {
       expect((await ui.find({ type: 'Text', text: /^iaso / }))?.text).toBe('iaso ✓ aligned')
       expect(await ui.find({ type: 'Text', text: 'invoices · late fees' })).toBeDefined()
       expect(await ui.find({ key: 'hide' })).toBeDefined()
-      expect(await ui.findAll({ type: 'Button' })).toHaveLength(1)
+      expect(await ui.find({ key: 'chip:settings' })).toBeDefined() // SR-543: the way into the settings pane
+      expect(await ui.findAll({ type: 'Button' })).toHaveLength(2)
       await ui.unmount()
     })
 
