@@ -121,3 +121,20 @@ def test_ex3_status_says_how_long_the_oldest_question_has_waited(repo: Path) -> 
     questions.raise_(repo, "A", "q1", ["SR-002"], at=at(1))
     assert questions.oldest_wait_days(repo, NOW) == 3
     git(repo, "status")
+
+
+@pytest.mark.sr("SR-541")
+def test_an_edit_by_absolute_path_inside_a_work_copy_is_refused_like_one_in_main(
+        repo: Path) -> None:
+    from iaso import questions, workcopy
+
+    (repo / "src").mkdir()
+    (repo / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "app")
+    copy = workcopy.make(repo, "debug", "e1", {}, free_gb=99)
+    questions.raise_(repo, "A", "k9", ["SR-001"], at=at(1))
+    linked = {"SR-001": ["src/app.py"]}
+    assert questions.blocks_edit(repo, "A", str(copy / "src" / "app.py"), linked=linked)
+    assert questions.blocks_edit(repo, "A", str(repo / "src" / "app.py"), linked=linked)
+    assert questions.blocks_edit(repo, "A", str(copy / ".iaso" / "x.md"), linked=linked) == ""

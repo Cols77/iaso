@@ -187,3 +187,18 @@ def test_the_old_removal_paths_are_gone() -> None:
 
     for name in ("finished_worktrees", "idle_debug_copies", "remove_idle", "slim_copies"):
         assert not hasattr(landing, name)
+
+
+@pytest.mark.sr("SR-535")
+def test_a_copy_made_by_the_command_for_a_live_pid_is_not_swept(
+        main: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from iaso import workcopy
+
+    monkeypatch.chdir(main)
+    assert workcopy.run("workcopy", ["intent", "cmd", "--serves", f"pid={os.getpid()}"]) == 0
+    (entry,) = workcopy.ledger(main)
+    assert entry["serves"]["pid"] == os.getpid()
+    workcopy.sweep(main)
+    assert Path(entry["path"]).exists()
+    with pytest.raises(SystemExit):
+        workcopy.run("workcopy", ["intent", "bad", "--serves", "pid=abc"])

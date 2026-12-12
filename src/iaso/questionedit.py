@@ -5,6 +5,7 @@ a record refuses edits of the code linked to it until the owner answers. Re-expo
 
 from __future__ import annotations
 
+import subprocess
 import time
 from collections.abc import Mapping
 from pathlib import Path
@@ -51,17 +52,21 @@ def blocks_edit(root: Path | str, session: str, path: str,
     by default the records the path is linked to."""
     from iaso import questions
 
-    if "/.iaso/" in "/" + path.replace("\\", "/"):
+    rel = path.replace("\\", "/")
+    if Path(path).is_absolute():     # the checkout holding the path: main or a work copy under it
+        near = next(q for q in Path(path).parents if q.is_dir())
+        top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=near, text=True,
+                             capture_output=True).stdout.strip()
+        if top:
+            root, rel = Path(top), Path(path).resolve().relative_to(Path(top).resolve()).as_posix()
+    if rel.startswith(".iaso/"):
         return ""          # the records themselves are how the owner's answer is written
     if linked is None:
         from iaso.api import open_core
 
-        core = open_core(Path(root))
-        rel = str(Path(path).resolve().relative_to(Path(root).resolve())) if Path(
-            path).is_absolute() else path
-        mine = set(core.records_for_paths([rel]).get(rel, ()))
+        mine = set(open_core(Path(root)).records_for_paths([rel]).get(rel, ()))
     else:
-        mine = {r for r, paths in linked.items() if path in paths}
+        mine = {r for r, paths in linked.items() if rel in paths}
     asked = {str(r.get("id") if isinstance(r, Mapping) else r)
              for q in questions.open_(root) for r in q.get("records") or ()} & mine
     waiting = asked or {r for r in mine if judge_pending(root, [r])}

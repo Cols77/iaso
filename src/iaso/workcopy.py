@@ -85,6 +85,10 @@ def run(command: str, argv: list[str]) -> int:
     parser.add_argument("--branch", default=None)
     args = parser.parse_args(argv)
     serves = dict(s.split("=", 1) for s in args.serves)
+    if "pid" in serves:     # the sweep tests liveness of an int pid
+        if not serves["pid"].isdigit():
+            parser.error(f"pid must be a number, not {serves['pid']!r}")
+        serves["pid"] = int(serves["pid"])
     try:
         print(make(Path.cwd(), args.kind, args.slug, serves, branch=args.branch))
     except Refused as exc:
