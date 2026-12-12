@@ -217,7 +217,8 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
         elif entry.kind == "config":
             from iaso.capture.ownerconfig import is_owner_config
 
-            if is_owner_config(entry, prompts, said, root=core.root):
+            if is_owner_config(entry, prompts, said,
+                                root=core.root if core is not None else None):
                 config = entry.payload["auto_approve"]
         elif entry.kind == "calibration":
             calibrations[entry.digest] = entry
