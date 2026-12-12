@@ -24,10 +24,10 @@ from debug.test_selffix import (  # noqa: F401 - fixtures and helpers
     iaso_repo,
     no_real_models,
 )
-from mod.helpers import run_mod
 from understand.providers_helpers import machine
 
 from iaso.understand.repin import Meaning
+from mod.helpers import run_mod
 
 SAME = Meaning(True, "wording only", 0.9)
 TABS = ["models", "self-fix", "default agent", "evaluator mode"]
@@ -144,7 +144,8 @@ def test_sr547_ex1_a_typed_pick_shows_as_current_in_the_tab(
     from iaso import modelruns
 
     machine(tmp_path, monkeypatch, "claude", "codex")
-    assert modelruns.run("models", ["--root", str(repo), "set", "fixer", "codex:gpt-6.2-astra"]) == 0
+    args = ["--root", str(repo), "set", "fixer", "codex:gpt-6.2-astra"]
+    assert modelruns.run("models", args) == 0
     fixer = next(r for r in pane.read(repo)["models"] if r["part"] == "fixer")
     assert fixer["current"] == {"provider": "codex", "model": "gpt-6.2-astra"}
 
@@ -167,7 +168,7 @@ def test_sr547_ex2_a_pane_pick_shows_as_current_in_the_typed_command(
 
 @pytest.mark.sr("SR-545")
 def test_sr545_ex1_up_set_in_the_tab_moves_an_unattended_failed_round_up_and_logs_it(
-        iaso_repo: Path, pane: Any, tmp_path: Path,
+        iaso_repo: Path, pane: Any, tmp_path: Path,  # noqa: F811
         monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     from debug.test_larger_model import _pre_picked
 
@@ -183,7 +184,7 @@ def test_sr545_ex1_up_set_in_the_tab_moves_an_unattended_failed_round_up_and_log
 
 @pytest.mark.sr("SR-545")
 def test_sr545_ex2_stay_set_in_the_tab_runs_the_same_model_and_the_log_says_it_stayed(
-        iaso_repo: Path, pane: Any, tmp_path: Path,
+        iaso_repo: Path, pane: Any, tmp_path: Path,  # noqa: F811
         monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     from debug.test_larger_model import _pre_picked
 
@@ -197,7 +198,7 @@ def test_sr545_ex2_stay_set_in_the_tab_runs_the_same_model_and_the_log_says_it_s
 
 @pytest.mark.sr("SR-545")
 def test_sr545_ex3_wait_ends_an_unattended_failed_round_as_waiting_for_the_pick(
-        iaso_repo: Path, pane: Any, tmp_path: Path,
+        iaso_repo: Path, pane: Any, tmp_path: Path,  # noqa: F811
         monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     machine(tmp_path, monkeypatch, "claude")
     assert pane.save(iaso_repo, "self-fix", value="up") is None
@@ -209,7 +210,7 @@ def test_sr545_ex3_wait_ends_an_unattended_failed_round_as_waiting_for_the_pick(
 
 @pytest.mark.sr("SR-545")
 def test_sr545_the_run_own_next_model_wins_over_the_tab_and_a_bad_value_is_refused(
-        iaso_repo: Path, pane: Any, tmp_path: Path,
+        iaso_repo: Path, pane: Any, tmp_path: Path,  # noqa: F811
         monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     machine(tmp_path, monkeypatch, "claude")
     assert pane.save(iaso_repo, "self-fix", value="up") is None

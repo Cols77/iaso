@@ -20,7 +20,8 @@ def read(root: str | Path) -> dict[str, Any]:
     mode = evaluatorpref.ALWAYS if evaluatorpref.always(open_core(root)) else evaluatorpref.ASK
     from iaso.understand import modelmenu
 
-    return {"tabs": TABS, "models": modelmenu.menu(root), "evaluator_mode": mode, "self_fix": self_fix(),
+    return {"tabs": TABS, "models": modelmenu.menu(root), "evaluator_mode": mode,
+            "self_fix": self_fix(),
             "default_agent": agent_defaults()}
 
 
@@ -90,7 +91,8 @@ def _save_models(root: Path, part: str = "", choice: str = "", **_: Any) -> str 
     return modelmenu.save(part, choice, root)
 
 
-_SAVERS = {"models": _save_models, "evaluator mode": _save_evaluator_mode, "self-fix": _save_self_fix,
+_SAVERS = {"models": _save_models, "evaluator mode": _save_evaluator_mode,
+           "self-fix": _save_self_fix,
            "default agent": _save_default_agent}
 
 
