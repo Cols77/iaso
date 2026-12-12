@@ -25,7 +25,7 @@ SCHEMA = {"type": "object", "properties": {"items": {"type": "array"}}, "require
 @pytest.fixture
 def fake(monkeypatch: pytest.MonkeyPatch) -> FakeDispatcher:
     dispatcher = FakeDispatcher()
-    monkeypatch.setattr(dispatch, "configured", lambda core: dispatcher)
+    monkeypatch.setattr(dispatch, "configured", lambda core, **kw: dispatcher)
     monkeypatch.setattr(worker, "start_detached", lambda root, session: None)
     return dispatcher
 
@@ -121,7 +121,7 @@ def test_no_second_route(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
             asked.append("second route")
             return {}
 
-    monkeypatch.setattr(dispatch, "configured", lambda core: Failing(name="claude-code"))
+    monkeypatch.setattr(dispatch, "configured", lambda core, **kw: Failing(name="claude-code"))
     monkeypatch.setattr(worker, "start_detached", lambda root, session: None)
     for path in ("iaso.understand.dispatch.hermes", "iaso.understand.dispatch.openrouter"):
         try:
@@ -140,7 +140,7 @@ def test_no_second_route(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_no_model_configured_is_an_error_result(repo: Path,
                                                 monkeypatch: pytest.MonkeyPatch) -> None:
-    def none(core):
+    def none(core, **kw):
         raise NoModel("no model configured")
 
     monkeypatch.setattr(dispatch, "configured", none)

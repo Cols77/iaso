@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -81,8 +82,31 @@ def run(command: str, argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="iaso models",
         description="Show the provider and model of every model run, and the jobs waiting.")
+    parser.add_argument("action", nargs="*", help="menu, or set <part> <provider>:<model> "
+                        "(SR-481: the owner's pick, saved in their own settings)")
     add_common(parser)
     args = parser.parse_args(argv)
+    if args.action:
+        return _menu(resolve_root(args.root), args.action, args.as_json)
     rows = read(resolve_root(args.root))
     emit(rows if args.as_json else lines(rows), args.as_json)
     return 0
+
+
+def _menu(root: Path, action: list[str], as_json: bool) -> int:
+    from iaso.understand import modelmenu
+
+    if action == ["menu"]:
+        rows = modelmenu.menu(root)
+        emit(rows if as_json else [f"{r['part']}: {r['current']['provider']}:"
+                                   f"{r['current']['model']}" for r in rows], as_json)
+        return 0
+    if action[0] == "set" and len(action) == 3:
+        refused = modelmenu.save(action[1], action[2], root)
+        if refused:
+            sys.stderr.write(f"iaso models: {refused}\n")
+            return 3
+        emit([f"iaso models: {action[1]} now runs {action[2]}"], False)
+        return 0
+    sys.stderr.write("iaso models: use `menu` or `set <part> <provider>:<model>`\n")
+    return 2

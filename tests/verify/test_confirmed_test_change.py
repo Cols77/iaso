@@ -341,7 +341,7 @@ def test_a_test_change_flag_is_decided_by_the_judge_cascade_and_never_asked_of_t
             asked.append(self.model)
             return answers[self.model]
 
-    monkeypatch.setattr(dispatch, "configured", lambda core, model=None: Level(model))
+    monkeypatch.setattr(dispatch, "configured", lambda core, model=None, **kw: Level(model))
 
     [item] = open_verify(open_core(root)).masked_regressions()
     assert item["judge"]["pending"]

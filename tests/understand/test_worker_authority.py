@@ -22,7 +22,7 @@ pytestmark = pytest.mark.sr("SR-273", "SR-214")
 @pytest.fixture
 def fake(monkeypatch: pytest.MonkeyPatch) -> FakeDispatcher:
     dispatcher = FakeDispatcher()
-    monkeypatch.setattr(dispatch, "configured", lambda core: dispatcher)
+    monkeypatch.setattr(dispatch, "configured", lambda core, **kw: dispatcher)
     monkeypatch.setattr(worker, "start_detached", lambda root, session: None)
     return dispatcher
 
@@ -115,7 +115,7 @@ def test_dispatcher_child_environment_has_no_worker_token(
 
     claude: FakeClaude = fake_claude(tmp_path / "bin", json.dumps(
         {"type": "result", "is_error": False, "structured_output": {"ok": True}}))
-    monkeypatch.setattr(dispatch, "configured", lambda core: ClaudeCodeDispatcher(
+    monkeypatch.setattr(dispatch, "configured", lambda core, **kw: ClaudeCodeDispatcher(
         model="haiku", timeout_s=30, env=claude.env({**os.environ, "IASO_WORKER": "x"})))
     monkeypatch.setattr(worker, "start_detached", lambda root, session: None)
     fake_kinds(monkeypatch, {"a": FakeKind("a")})
