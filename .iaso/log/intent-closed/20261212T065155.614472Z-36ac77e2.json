@@ -1,0 +1,1 @@
+{"at":"2026-12-12T06:51:55Z","digest":"sha256:aba620fcb5bc4896f4e299558fdc290bb1b812cd7548bdff02bd55ed6e503081","kind":"intent-closed","marker":"claude-code","payload":{"branch":"intent/architecture-fitness","head":"aeccd91732a4469882dd316a54e2ba5ba2c2b060","intent":"INT-161"},"prev":"sha256:d91520164169bc0bc3a1fb4735a822dbbdcaa87f362edc3790efb00b5215e0d5","v":1}
