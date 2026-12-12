@@ -218,6 +218,42 @@ def _write_branch_cache(root: Path, data: Mapping[str, Any]) -> None:
         pass
 
 
+DROPPED = "iaso-dropped-branches.json"  # in the common git directory: every worktree's
+
+
+def dropped_branches(root: Path) -> dict[str, str]:
+    """``{branch: tip}`` of the branches the owner dropped (``iaso inflight drop``): settled,
+    kept branches that the branch scan leaves out for as long as their tip stays there."""
+    common = gitfiles.common_dir(Path(root))
+    if common is None:
+        return {}
+    try:
+        data = json.loads((common / DROPPED).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {str(b): str(t) for b, t in data.items()}
+
+
+def drop_branch(root: Path, branch: str) -> bool:
+    """Record that the owner dropped the local branch ``branch`` at its present tip. False
+    when no such local branch exists. A branch that moves on is in flight again."""
+    common = gitfiles.common_dir(Path(root))
+    if common is None:
+        return False
+    tips = gitfiles.branch_tips(common)
+    if branch not in tips:
+        return False
+    data = {b: t for b, t in dropped_branches(root).items() if tips.get(b) == t}
+    data[branch] = tips[branch]
+    path = common / DROPPED
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+    os.replace(tmp, path)
+    return True
+
+
 COLD_SCAN_S = 0.15  # with no branch cache yet, one session start scans no longer than this
 
 
@@ -248,8 +284,10 @@ def refresh_branches(core: Any, *, deadline: Any = None, skip: Iterable[str] = (
         return cache
     config = _config(core)
     default = default_branch(core)
+    dropped = dropped_branches(root)  # the owner dropped these at that tip (inflight drop)
     skipped_names = set(skip) | {default}
-    tips = {b: t for b, t in gitfiles.branch_tips(common).items() if b not in skipped_names}
+    tips = {b: t for b, t in gitfiles.branch_tips(common).items()
+            if b not in skipped_names and dropped.get(b) != t}
     branches: dict[str, Any] = {b: e for b, e in cache["branches"].items()
                                 if b in tips and isinstance(e, dict)}
     moved = sorted((b for b in tips if branches.get(b, {}).get("tip") != tips[b]),
@@ -290,12 +328,15 @@ def _from_branches(core: Any, cache: Mapping[str, Any], mine: set[str],
                    skip: set[str], held: set[str] | None = None) -> list[Overlap]:
     index = core.index()
     out: list[Overlap] = []
+    dropped = dropped_branches(Path(core.root))  # the owner dropped these (inflight drop)
     for branch, entry in sorted((cache.get("branches") or {}).items()):
         if branch in skip or not isinstance(entry, Mapping):
             continue
         if held and str(entry.get("tip") or "") in held:
             # report-994b4d2d: the default branch holds this branch's tip (a merge moves the
             # default tip, never the branch's, so the cached list outlives it): not in flight
+            continue
+        if branch in dropped and dropped[branch] == str(entry.get("tip") or ""):
             continue
         paths = [str(p) for p in entry.get("paths") or []]
         found: dict[str, str] = {}

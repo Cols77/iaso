@@ -734,7 +734,7 @@ def verification_lines(verification: Mapping[str, Any], merging: str = "") -> li
     out = []
     if verification.get("full_pending") and not verification.get("full_waived"):
         out.append(owner_text.PREMERGE_FULL_PENDING.format(
-            reasons=", ".join(verification.get("full_pending_reasons") or ())))
+            reasons=owner_text.capped_join(verification.get("full_pending_reasons"))))
         if verification.get("full_run_not_counted"):
             out.append(owner_text.PREMERGE_FULL_WHY.format(
                 why=verification["full_run_not_counted"]))
