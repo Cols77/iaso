@@ -297,13 +297,12 @@ def test_slash_command_routes_plain_language_explain(repo: Path, no_claims) -> N
 
 
 @pytest.mark.sr("SR-200")
-def test_claude_md_block_formalizes_each_request_and_asks_no_read_back(repo: Path,
-                                                                       no_claims) -> None:
-    """EX-12: the always-loaded block turns each request into proposed records for the judge
-    and asks the owner to read nothing back."""
+def test_claude_md_block_writes_requests_down_only_when_asked(repo: Path, no_claims) -> None:
+    """EX-12: the always-loaded block records proposed records only when the owner asks, sends
+    new behaviour to the owner as a question or an intent, and asks nothing read back."""
     _install(repo)
     text = " ".join((repo / "CLAUDE.md").read_text(encoding="utf-8").split())
-    assert ("Formalize each request that changes the system into proposed records linked to "
-            "the code it changes, for the judge to validate") in text
+    assert ("only when the owner asks you to, never unprompted") in text
+    assert "a question or an intent" in text and "Formalize each request" not in text
     assert "implemented_by" in text and "read nothing back" in text
     assert "read back each request" not in text.lower()
