@@ -191,6 +191,16 @@ def test_ex8_compacting_again_changes_nothing(repo: Path, write_record) -> None:
     assert len(live(repo, "judgment")) == 1
 
 
+def test_ex9_test_run_evidence_is_a_local_kind_and_compaction_leaves_it(repo: Path) -> None:
+    """SR-536: test-run entries are kept local, so a newer run replacing an older one moves nothing."""
+    _file(repo, "tests/test_a.py")
+    put(repo, "test-run", _run("tests/test_a.py::test_a", "r1"))
+    put(repo, "test-run", _run("tests/test_a.py::test_a", "r2"), at="2026-10-02T10:00:00Z")
+    assert "test-run" in log.LOCAL_KINDS
+    assert compact(repo) == [] or not any("test-run" in p for p in compact(repo))
+    assert len(live(repo, "test-run")) == 2 and segment(repo, "test-run") == []
+
+
 def test_ex10_old_merge_evidence_naming_no_record_moves(repo: Path) -> None:
     put(repo, "merge-evidence", {"branch": "feat-x", "head": "abc"})
     put(repo, "merge-evidence", {"branch": "feat-y", "head": "def"}, at="2026-10-25T00:00:00Z")
@@ -230,6 +240,27 @@ def test_ex12_an_approval_of_a_superseded_record_moves_and_explain_still_names_i
     assert record_chain(core, "SR-001", core.status()) == said
     approval = [e for e in core.events() if e.kind == "approval"]
     assert approval and approval[0].at and approval[0].payload["by"] == "agent-relayed"
+
+
+def test_ex15_a_new_segment_is_staged_with_the_removals_of_the_moved_entries(
+        repo: Path, write_record) -> None:
+    """report-937394d2: a new segment of a shared kind is this process's own, so staging the
+    log takes it together with the deletion of the tracked entry it now holds."""
+    from logutil import legacy_relay
+
+    write_record(repo, record("SR-001", "old rule", statement="s", examples=[ex(1)]))
+    legacy_relay(repo, ["SR-001"], "sha256:" + "b" * 64, "yes, that")
+    write_record(repo, record("SR-002", "new rule", statement="s", examples=[ex(1)],
+                              links=[{"kind": "supersedes", "to": "SR-001"}]))
+    run_git(repo, "add", "-A")
+    run_git(repo, "commit", "-q", "-m", "entries")
+    moved = [p for p in compact(repo, since=OLD) if p.endswith(".json")]
+    seg = f".iaso/log/approval/{log.SEGMENT}"
+    assert len(moved) == 1 and (repo / seg).is_file()
+    assert seg in log.written_here(repo)
+    assert seg in log.stage_written(repo)
+    staged = run_git(repo, "diff", "--cached", "--name-only", "--no-renames").stdout.split("\n")
+    assert seg in staged and moved[0] in staged
 
 
 def test_ex13_calibration_counts_the_same_labelled_set_before_and_after(
