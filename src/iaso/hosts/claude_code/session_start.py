@@ -119,7 +119,7 @@ def auto_approve_off(core: Any) -> str | None:
     snapshot defaults to; the stop hook writes the full state again)."""
     from iaso.capture.ownerconfig import latest
 
-    if latest(core.events()) is None and not core.config.auto_approve.enabled:
+    if latest(core.events(), core.root) is None and not core.config.auto_approve.enabled:
         return "off"
     last = read_json(state_dir(Path(core.root)) / "session" / "status.json")
     known = last.get("auto_approve") if isinstance(last, dict) else None

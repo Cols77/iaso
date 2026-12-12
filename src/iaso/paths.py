@@ -112,7 +112,42 @@ class IasoPaths:
     # SP6 6.1: one file per entry under .iaso/log/<kind>/ (SR-073); the head pointer and
     # the per-stream pack caches are gitignored and rebuilt by a scan when missing.
     def log_kind_dir(self, kind: str) -> Path:
+        if kind == "test-run" and (store := self.test_run_store()) is not None:
+            return store
         return self.log_dir / kind
+
+    def log_entry(self, name: str) -> Path:
+        """The file of an entry named ``kind/file``."""
+        kind, _, file_name = name.partition("/")
+        return self.log_kind_dir(kind) / file_name
+
+    def _common_dir(self) -> Path | None:
+        git = self.root / ".git"
+        try:
+            if git.is_file():
+                git = self.root / git.read_text(encoding="utf-8").split(":", 1)[1].strip()
+                git = git / (git / "commondir").read_text(encoding="utf-8").strip() \
+                    if (git / "commondir").is_file() else git
+            return git.resolve() if git.is_dir() else None
+        except (OSError, IndexError):
+            return None
+
+    def test_run_store(self) -> Path | None:
+        """SR-536: the one local, untracked folder of test-run entries, in git's common
+        folder so every work copy shares it; None outside a git checkout."""
+        common = self._common_dir()
+        return common / "iaso-test-runs" if common else None
+
+    def owner_store(self) -> Path | None:
+        """SR-537: the folder of the entries the owner hooks wrote (``ownerstore``)."""
+        common = self._common_dir()
+        return common / "iaso-owner" if common else None
+
+    def question_store(self) -> Path | None:
+        """SR-540: the one folder of the judge's questions, one JSON file each; the archive
+        (SR-542) is its ``archive`` subfolder."""
+        common = self._common_dir()
+        return common / "iaso-questions" if common else None
 
     @property
     def log_head(self) -> Path:

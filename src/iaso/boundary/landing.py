@@ -24,6 +24,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Collection, Iterable, Mapping
+from datetime import UTC
 from pathlib import Path
 from typing import Any
 
@@ -256,11 +257,24 @@ def sweep_eval_scratch(root: Path, older_than_s: float = 86400, *,
     return gone
 
 
+def _archive_questions(root: Path) -> None:
+    """SR-542: a landing closes the questions waiting over 14 days into the archive."""
+    from datetime import datetime
+
+    from iaso import questions
+
+    try:
+        questions.archive_old(root, datetime.now(UTC))
+    except RuntimeError:   # no git checkout: no question store
+        pass
+
+
 def tidy(core: Any, before: str, head: str) -> tuple[list[str], list[str], list[dict]]:
     """``(repository paths removed, folders outside removed, cases)``: the paths the landed
     decision records list under ``tidy:``. A path a current record cites stays and becomes
     a case; a path an in-flight branch changed stays until that branch lands."""
     root = Path(core.root)
+    _archive_questions(root)
     decisions = _landed_decisions(core, before, head)
     if not decisions:
         return [], [], []
@@ -643,167 +657,6 @@ def ignored_work(tree: Path) -> list[str]:
             and not REGENERATED & set(p.rstrip("/").split("/"))]
 
 
-def finished_worktrees(root: Path, before: str, head: str) -> tuple[list[str], list[str]]:
-    """``(removed, kept)`` worktree names: every other worktree whose branch has a commit of its
-    own and is merged into ``head`` (this landing's or an earlier one's) is removed with its
-    branch, unless it has uncommitted work, an open intent loop names it, or it holds a nested
-    worktree or an open debug case; then it is named in ``kept`` with the reason. The main
-    checkout and ``root`` itself are never touched.
-    shortcut: ``before`` is unused now; drop it from the signature when callers change."""
-    from iaso import log
-
-    removed: list[str] = []
-    kept: list[str] = []
-    listing = _git(root, "worktree", "list", "--porcelain").split(chr(10) * 2)
-    main = Path(listing[0].splitlines()[0][len("worktree "):]).resolve()
-    for block in listing[1:]:
-        fields = dict(line.partition(" ")[::2] for line in block.splitlines())
-        tree = Path(fields.get("worktree", "")).resolve()
-        branch = fields.get("branch", "").removeprefix("refs/heads/")
-        if not branch or tree in (main, Path(root).resolve()):
-            continue
-        merged = subprocess.run(
-            ["git", "merge-base", "--is-ancestor", f"refs/heads/{branch}", head], cwd=root,
-            capture_output=True).returncode == 0
-        # a fork's tip is an ancestor of main too, even after a fast-forward merge puts its own
-        # commits there; only the branch reflog tells them apart: a real commit entry (a reset
-        # or rebase alone is no work of its own)
-        own = any(x.startswith("commit") for x in _git(
-            root, "reflog", "show", "--format=%gs", f"refs/heads/{branch}").splitlines())
-        if not merged or not own:
-            continue
-        try:
-            dirty = [x for x in _git(tree, "status", "--porcelain", "--untracked-files=all"
-                                     ).splitlines() if not log.untracked_own(tree, x)]
-            work = [] if dirty else ignored_work(tree)
-            reason = ("uncommitted changes" if dirty else
-                      f"ignored files that may be work ({', '.join(work[:3])})" if work else
-                      _loop_reason(root, tree, branch) or _held(root, tree))
-            if not reason:
-                try:
-                    carry_local_entries(root, tree)   # DEC-116: the owner's words stay here
-                except OSError as exc:
-                    kept.append(f"worktree {tree.name} finished but kept: {carry_failed(exc)}")
-                    continue
-                _git(root, "worktree", "remove", "--force", str(tree))   # the branch stays
-                removed.append(tree.name)
-                continue
-        except (OSError, subprocess.CalledProcessError) as exc:
-            reason = ((getattr(exc, "stderr", "") or str(exc)).strip().splitlines()
-                      or ["?"])[-1][:120]
-        kept.append(f"worktree {tree.name} finished but kept: {reason}")
-    return removed, kept
-
-
-def _size_mb(tree: Path) -> int:
-    total = 0
-    for base, _dirs, names in os.walk(tree):
-        for name in names:
-            try:
-                total += os.lstat(os.path.join(base, name)).st_size
-            except OSError:
-                pass
-    return total // 1_000_000
-
-
-def idle_debug_copies(root: Path) -> tuple[list[tuple[Path, str, int]], list[str]]:
-    """SR-401: ``(idle, kept)``: the debug work copies under ``root``'s ``.iaso/wt`` whose branch
-    has no commit of its own and sits in HEAD, with no uncommitted work and no open problem
-    naming them, as ``(tree, branch, MB)``, largest first; ``kept`` names those that would be
-    idle but for uncommitted work. Any other worktree is never listed."""
-    from iaso import debug, log, selfdebug
-
-    root = Path(root).resolve()
-    wt_dir = state_dir(root) / "wt"
-    open_slugs = {selfdebug._slug(c["id"]) for c in debug.open_cases(root)}
-    idle: list[tuple[Path, str, int]] = []
-    kept: list[str] = []
-    for block in _git(root, "worktree", "list", "--porcelain").split(chr(10) * 2):
-        fields = dict(line.partition(" ")[::2] for line in block.splitlines())
-        tree = Path(fields.get("worktree", "")).resolve()
-        branch = fields.get("branch", "").removeprefix("refs/heads/")
-        if tree.parent != wt_dir or not tree.name.startswith("debug-") or not branch \
-                or tree.name.removeprefix("debug-") in open_slugs:
-            continue
-        own = any(x.startswith("commit") for x in _git(
-            root, "reflog", "show", "--format=%gs", f"refs/heads/{branch}").splitlines())
-        in_head = subprocess.run(["git", "merge-base", "--is-ancestor", f"refs/heads/{branch}",
-                                  "HEAD"], cwd=root, capture_output=True).returncode == 0
-        if own or not in_head or _loop_reason(root, tree, branch):
-            continue
-        try:
-            dirty = [x for x in _git(tree, "status", "--porcelain", "--untracked-files=all"
-                                     ).splitlines() if not log.untracked_own(tree, x)]
-            work = [] if dirty else ignored_work(tree)
-        except (OSError, subprocess.CalledProcessError):
-            continue  # a gone or unreadable copy is skipped, as in inflight_paths
-        if dirty:
-            kept.append(f"debug work copy {tree.name} is idle but kept: uncommitted changes")
-        elif work:
-            kept.append(f"debug work copy {tree.name} is idle but kept: ignored files that may "
-                        f"be work ({', '.join(work[:3])})")
-        elif why := _held(root, tree):
-            kept.append(f"debug work copy {tree.name} is idle but kept: {why}")
-        else:
-            idle.append((tree, branch, _size_mb(tree)))
-    return sorted(idle, key=lambda i: -i[2]), kept
-
-
-def slim_copies(root: Path) -> tuple[list[tuple[str, int]], list[str]]:
-    """SR-400: ``iaso debug prune --slim``: a debug work copy made before the rule loses its
-    log folder (a sparse checkout, as a new copy has) and its own cache, so it is about the
-    size of the code. ``([(name, MB freed)], skipped lines)``. Only a copy with no uncommitted
-    change and no fixer running on its case; git keeps every removed file it can restore."""
-    import shutil
-
-    from iaso import debug, progress, selfdebug
-
-    root = Path(root).resolve()
-    wt_dir = state_dir(root) / "wt"
-    busy = {selfdebug._slug(c["id"]) for c in debug.open_cases(root)
-            if progress._alive(c.get("pid"))}
-    done: list[tuple[str, int]] = []
-    skipped: list[str] = []
-    for block in _git(root, "worktree", "list", "--porcelain").split(chr(10) * 2):
-        fields = dict(line.partition(" ")[::2] for line in block.splitlines())
-        tree = Path(fields.get("worktree", "")).resolve()
-        if tree.parent != wt_dir or not tree.name.startswith("debug-"):
-            continue
-        name = ".iaso" if (tree / ".iaso" / "log").is_dir() else ""
-        if not name:
-            continue                      # already slim
-        if tree.name.removeprefix("debug-") in busy:
-            skipped.append(f"{tree.name}: a fixer is running on it")
-        elif _git(tree, "status", "--porcelain", "--untracked-files=all").strip():
-            skipped.append(f"{tree.name}: uncommitted changes")
-        else:
-            before = _size_mb(tree)
-            subprocess.run(["git", "sparse-checkout", "set", "--no-cone", "--stdin"], cwd=tree,
-                           input=f"/*\n!/{name}/log/\n", text=True, check=True,
-                           capture_output=True)
-            cache = tree / name / "cache"
-            if cache.is_dir() and not cache.is_symlink():   # its own, rebuilt on the next command
-                shutil.rmtree(cache, ignore_errors=True)
-            done.append((tree.name, before - _size_mb(tree)))
-    return done, skipped
-
-
-def remove_idle(root: Path) -> tuple[list[tuple[str, int]], list[str]]:
-    """SR-401: remove every idle debug work copy (its branch stays): ``([(name, MB)], kept
-    lines)``."""
-    idle, kept = idle_debug_copies(root)
-    removed: list[tuple[str, int]] = []
-    for tree, _branch, mb in idle:
-        try:
-            carry_local_entries(root, tree)
-            _git(root, "worktree", "remove", "--force", str(tree))
-            removed.append((tree.name, mb))
-        except (OSError, subprocess.CalledProcessError) as exc:
-            why = ((getattr(exc, "stderr", "") or str(exc)).strip().splitlines() or ["?"])[-1]
-            kept.append(f"debug work copy {tree.name} is idle but kept: {why[:120]}")
-    return removed, kept
-
-
 def ended_sessions(root: Path, session: str) -> list[str]:
     """Remove each ``.iaso/session/<id>/`` the SessionEnd hook marked (``ended.json``), never
     ``session``'s own and never an unmarked one (owner, 2026-10-20: no age-based deletion).
@@ -882,16 +735,14 @@ def land(root: Path, head: str, before: str, session: str | None = None) -> dict
         if removed or built or archived or shared:
             _commit(root, [*removed, *built], [*archived, *shared], head)
 
-    idle: list[tuple[str, int]] = []
     swept: list[str] = []
 
     def do_worktrees() -> None:
-        found = finished_worktrees(root, before, head)
-        gone.extend(found[0])
-        kept.extend(found[1])
-        removed_idle, kept_idle = remove_idle(root)   # SR-401
-        idle.extend(removed_idle)
-        kept.extend(kept_idle)
+        from iaso import workcopy
+
+        found = workcopy.sweep(root)   # SR-535: the one removal of unused work copies
+        gone.extend(found["removed"])
+        kept.extend(found["kept"])
 
     step("owner-words", lambda: words_back.extend(restore_owner_words(root, before, head)))
     step("proofs", lambda: proofs.extend(post_merge_proofs(open_core(root), before, head)))
@@ -914,9 +765,7 @@ def land(root: Path, head: str, before: str, session: str | None = None) -> dict
              f"compacted {moved} log entries" if moved else "",
              f"the configured build changed {len(built)} file(s), in the tidy commit" if built
              else "",
-             f"removed finished worktrees {', '.join(gone)}" if gone else "",
-             f"removed idle debug work copies {', '.join(n for n, _ in idle)} "
-             f"({sum(m for _, m in idle)} MB freed)" if idle else "",
+             f"removed unused work copies {', '.join(gone)}" if gone else "",
              *kept,
              f"removed {len(ended)} ended session folders" if ended else "",
              f"removed {len(swept)} old evaluator scratch folders" if swept else "",

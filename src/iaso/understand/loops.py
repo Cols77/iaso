@@ -23,6 +23,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from iaso import workcopy
 from iaso.cliutil import EXIT_FINDINGS, EXIT_USAGE, add_common, emit, resolve_root
 from iaso.paths import state_dir
 
@@ -450,9 +451,10 @@ def _git(root: Path, *args: str) -> str:
                           encoding="utf-8", check=True).stdout
 
 
-def _checkout_for(root: Path, row: Mapping[str, Any]) -> tuple[Path, list[list[str]],
+def _checkout_for(root: Path, row: Mapping[str, Any]) -> tuple[Path, list[tuple[Any, ...]],
                                                                list[list[str]]]:
-    """Where the reopened loop works: ``(directory, git steps that make it, steps that undo)``.
+    """Where the reopened loop works: ``(directory, workcopy.make arguments that make it, git steps
+    that undo)`` (SR-532: the one command makes it).
     A linked worktree is the loop's own; a loop of the main checkout (which refuses edits)
     goes to the branch already carrying its intent, else to a new branch, each in a worktree
     under ``.iaso/wt``."""
@@ -480,8 +482,8 @@ def _checkout_for(root: Path, row: Mapping[str, Any]) -> tuple[Path, list[list[s
     path = state_dir(here.path) / "wt" / f"intent-{slug}"
     known = subprocess.run(["git", "rev-parse", "--verify", "-q", branch], cwd=here.path,
                            capture_output=True).returncode == 0
-    make = ["worktree", "add", *([str(path), branch] if known else ["-b", branch, str(path)])]
-    return path, [make], [["worktree", "remove", "--force", str(path)],
+    make = [("intent", slug, branch, {"loop": row["id"], "session": row["session"]})]
+    return path, make, [["worktree", "remove", "--force", str(path)],
                           *([] if known else [["branch", "-D", branch]])]
 
 
@@ -595,8 +597,8 @@ def reopen(root: Path, *, words: str = "", loop: str = "", asker: str | None = N
 
     def prepare() -> Any:
         _exclude_worktrees(main)
-        for step in make:
-            _git(main, *step)
+        for kind, slug, branch, serves in make:
+            workcopy.make(main, kind, slug, serves, branch=branch)
         return lambda: [subprocess.run(["git", *s], cwd=main, capture_output=True) for s in undo]
 
     try:
@@ -608,7 +610,8 @@ def reopen(root: Path, *, words: str = "", loop: str = "", asker: str | None = N
         marker.write_text(json.dumps({"at": datetime.now(UTC).isoformat()}), "utf-8")
         return {"opened": True, "command": command,
                 "line": f"opened a new session for {row['goal']}"}
-    by_hand = [_quote(["git", *s]) for s in make] + [_quote(["cd", str(cwd)]), _quote(command)]
+    by_hand = [_quote(["iaso", "workcopy", k, n, "--branch", b,
+                       *(f"--serves={a}={v}" for a, v in who.items())]) for k, n, b, who in make] + [_quote(["cd", str(cwd)]), _quote(command)]
     return {"opened": False, "command": command,
             "line": "no terminal window could be opened here; open the session by hand:\n"
                     + "\n".join(by_hand)}

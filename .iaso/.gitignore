@@ -27,6 +27,7 @@ log/premise/
 log/prompt/
 log/question-answer/
 log/read-entry/
+log/test-run/
 log/relink/
 log/repin/
 log/triage/

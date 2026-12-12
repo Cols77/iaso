@@ -81,6 +81,22 @@ def decide(root: Path | str, session: str, tool: str,
         reason = main_guard.refusal(root, tool, tool_input, data)  # SR-384
         if reason:
             return _deny(reason)
+    if tool == "Bash" and tool_input is not None:   # SR-538: inline or script code, judged
+        from iaso import scriptjudge
+
+        command = str(tool_input.get("command") or "")
+        reason = scriptjudge.ask(root, command) if scriptjudge.runs_code(command) else None
+        if reason:
+            return _deny(reason)
+    if tool in EDIT_TOOLS and tool_input is not None and session:   # SR-541
+        from iaso import questionedit
+
+        try:
+            reason = questionedit.blocks_edit(root, session, _edit_path(tool_input))
+        except Exception:  # noqa: BLE001 - a hook never blocks on its own failure
+            reason = ""
+        if reason:
+            return _deny(reason)
     if tool == "AskUserQuestion" and tool_input:
         reason = incomplete_question(tool_input)
         if reason:
@@ -113,6 +129,10 @@ def decide(root: Path | str, session: str, tool: str,
         return {}   # SR-378: only an edit that touches the held record waits
     reason = state.reason if state.reason and "\\" not in state.reason else FALLBACK_REASON
     return _deny(REASON.format(reason=reason))
+
+
+def _edit_path(tool_input: dict[str, Any]) -> str:
+    return str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
 
 
 def _unrelated_to_hold(root: Path | str, session: str, held: Any, path: str) -> bool:

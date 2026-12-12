@@ -106,6 +106,11 @@ def entry_problem(entry: LogEntry, prompt_digests: set[str],
         if entry.marker != "none":
             return (f"owner {entry.kind} written under the agent session marker "
                     f"({entry.marker})")
+        if core is not None:
+            from iaso import ownerstore
+
+            if not ownerstore.holds(core.root, entry):   # SR-537
+                return f"owner {entry.kind} the owner store lacks: no hook of theirs wrote it"
         if entry.kind == "approval" and payload.get("via") == "button":
             return "button approvals no longer exist (SR-380): the card-press surface is removed"
         if entry.kind == "approval" and (payload.get("quote") or payload.get("quote_digest")):
@@ -209,7 +214,7 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
         elif entry.kind == "config":
             from iaso.capture.ownerconfig import is_owner_config
 
-            if is_owner_config(entry, prompts, said):
+            if is_owner_config(entry, prompts, said, root=core.root):
                 config = entry.payload["auto_approve"]
         elif entry.kind == "calibration":
             calibrations[entry.digest] = entry

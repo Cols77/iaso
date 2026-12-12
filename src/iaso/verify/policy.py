@@ -151,6 +151,7 @@ def waived(core: Any, *digests: str | None) -> bool:
     answer to the question ``ask_waiver`` filed (SR-254 EX-11, as a proof's yes is: DEC-257).
     A waiver logged in another checkout of this repository counts (report-bfc940e8): the owner
     answers in the branch's worktree and the merge is checked in the main checkout."""
+    from iaso import ownerstore
     from iaso.log import waivers_of_other_checkouts
 
     wanted = {d for d in digests if d}
@@ -160,6 +161,7 @@ def waived(core: Any, *digests: str | None) -> bool:
         if (entry.kind == "waiver"
                 and (entry.marker == "none" or entry.payload.get("via") == "question-tool")
                 and entry.payload.get("by") == "owner"
+                and ownerstore.holds(core.paths.root, entry)    # SR-537
                 and wanted & {entry.payload.get("diff_digest"),
                               *(entry.payload.get("also") or ())}):
             return True

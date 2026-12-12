@@ -124,9 +124,12 @@ def _hook_pre_push(core: Any, run_full: bool) -> int:
     bases = hook_bases(Path(core.root), sys.stdin.read().splitlines(),
                        str(settings["default_base"]))
     if not bases:
-        print("iaso pre-push: no pushed ref is the checked-out HEAD with a known base; "
-              "merge-check skipped")
+        print("iaso pre-push: no pushed ref with a known base; merge-check skipped")
         return 0
+    from iaso.boundary.premerge import owner_holds
+
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=core.root, capture_output=True,
+                          text=True, encoding="utf-8").stdout.strip()
     worst = 0
     seen: set[str] = set()
     # One merge-check invocation starts at most ONE full-suite run, whatever its result
@@ -134,10 +137,18 @@ def _hook_pre_push(core: Any, run_full: bool) -> int:
     may_run = run_full and bool(settings["prepush_run_full"])
     default_ref = f"refs/heads/{default_branch_of(core.root)}"
     for ref, base in bases:
-        if base in seen:
+        print(f"iaso pre-push: {ref}")
+        # SR-539: every pushed ref is checked for owner words the owner store lacks
+        held = owner_holds(Path(core.root), base, ref)
+        for line in held:
+            print(line)
+        worst = max(worst, 1 if held else 0)
+        # the full report reads the working tree: only the ref that is HEAD gets it
+        tip = subprocess.run(["git", "rev-parse", ref], cwd=core.root, capture_output=True,
+                             text=True, encoding="utf-8").stdout.strip()
+        if tip != head or base in seen:
             continue
         seen.add(base)
-        print(f"iaso pre-push: {ref}")
         coverage = landed(Path(core.root), base) if ref == default_ref else None
         if coverage and coverage.covered:
             print(f"iaso pre-push: {len(coverage.covered)} commit(s) already checked at their "
@@ -250,7 +261,8 @@ def run(command: str, argv: list[str]) -> int:
                              "record the merge evidence on green (without it the check is "
                              "quick: it reads the recorded evidence and runs no test)")
     parser.add_argument("--hook", choices=["pre-push", "pre-merge-commit",
-                                           "prepare-commit-msg", "post-merge", "post-commit"],
+                                           "prepare-commit-msg", "post-merge", "post-commit",
+                                           "pre-commit"],
                         default=None,
                         help="git hook mode: pre-push reads the pushed refs on stdin; "
                              "pre-merge-commit is the quick check of the merge in progress "
@@ -308,6 +320,10 @@ def run(command: str, argv: list[str]) -> int:
         from iaso.boundary.premerge import run_post_commit
 
         return run_post_commit(root)
+    if args.hook == "pre-commit":
+        from iaso.boundary.premerge import run_pre_commit
+
+        return run_pre_commit(open_core(root))
     if args.hook == "prepare-commit-msg":
         from iaso.boundary.premerge import commit_hook_skips
 

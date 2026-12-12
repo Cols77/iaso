@@ -107,12 +107,22 @@ def handle(ctx: HookContext) -> HookOutput | None:
         skipped: list[str] = []
         lines: list[str] = []
         matched = _log_answers(ctx, entries, skipped, lines) if entries else []
+        _step(ctx, skipped, "close-shared", lambda: _close_shared(ctx, matched))
         _step(ctx, skipped, "note-asked", lambda: _note_asked(ctx, matched))
         if skipped:
             lines.append(owner_text.STEPS_SKIPPED.format(steps=", ".join(skipped)))
             log_error(ctx.root, ctx.name, "no time left under the hard limit; steps not "
                                           "started: " + ", ".join(skipped))
     return HookOutput(additional_context="\n".join(lines)) if lines else None
+
+
+def _close_shared(ctx: HookContext, keys: list[str]) -> None:
+    """SR-540: an answer given here closes the question in the shared store, for every session."""
+    from iaso import questions
+    from iaso.paths import IasoPaths
+
+    for key in keys if IasoPaths(Path(ctx.root)).question_store() else ():
+        questions.answer(ctx.root, key)
 
 
 HARD_RESERVE_S = 10.0  # kept under the watchdog's hard limit: the log write and the judge job

@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from iaso import debug, usage
+from iaso import debug, usage, workcopy
 from iaso.contracts import DispatchError, is_infra
 from iaso.heavy import heavy
 from iaso.paths import state_dir
@@ -168,38 +168,6 @@ def landed(root: Path, branch: str) -> bool:
 FLOOR_GB = 5   # SR-402: refuse a new work copy below this free space (fixed; a setting if asked)
 
 
-class DiskShort(RuntimeError):
-    """SR-402: too little free disk for a new work copy; the message says what could go."""
-
-
-def _refuse_if_short(root: Path, case_id: str) -> None:
-    import shutil
-
-    from iaso.boundary import landing
-
-    free = shutil.disk_usage(root).free / 1e9
-    if free >= FLOOR_GB:
-        return
-    idle = landing.idle_debug_copies(root)[0]
-    names = ", ".join(f"{t.name} ({mb} MB)" for t, _b, mb in idle)
-    raise DiskShort(
-        f"only {free:.1f} GB free (the floor is {FLOOR_GB} GB): no work copy made for {case_id}, "
-        "the case stays open; " + (f"these idle copies could go: {names}; remove them with "
-                                    "iaso debug prune" if idle else
-                                    "no idle copy could be removed automatically"))
-
-
-def _add_copy(root: Path, path: Path, branch: str, known: bool) -> None:
-    """SR-400: the copy holds the code and records but none of the tracked log entry files
-    (a sparse checkout: git still counts them present, so nothing shows as deleted)."""
-    _git(root, "worktree", "add", "--no-checkout", *([str(path), branch] if known
-                                                      else ["-b", branch, str(path)]))
-    subprocess.run(["git", "sparse-checkout", "set", "--no-cone", "--stdin"], cwd=path,
-                   input=f"/*\n!/{state_dir(root).name}/log/\n", text=True, check=True,
-                   capture_output=True)
-    _git(path, "checkout", "-q")
-
-
 def _worktree(root: Path, case_id: str) -> tuple[Path, str]:
     slug = _slug(case_id)
     path, branch = state_dir(root) / "wt" / f"debug-{slug}", f"debug/{slug}"
@@ -211,10 +179,7 @@ def _worktree(root: Path, case_id: str) -> tuple[Path, str]:
                  check=False)                   # current code for the fix
         return there, branch
     if not path.exists():
-        _refuse_if_short(root, case_id)
-        known = subprocess.run(["git", "rev-parse", "--verify", "-q", branch], cwd=root,
-                               capture_output=True).returncode == 0
-        _add_copy(root, path, branch, known)
+        return workcopy.make(root, "debug", slug, {"case": case_id, "pid": os.getpid()}), branch
     return path, branch
 
 
@@ -420,21 +385,6 @@ def _runner(wt_core: Any) -> Runner:
     return run
 
 
-def _carried(root: Path, wt: Path) -> bool:
-    """DEC-116 (report-48c5faa0): the copy's local log entries of the owner's words and its
-    live telemetry are in the main checkout's log, so the copy may go; False keeps it, as does
-    a nested worktree or an open debug case in the copy (report-8ffde2d0)."""
-    from iaso.boundary.landing import _held, carry_local_entries
-
-    try:
-        if _held(root, wt):
-            return False
-        carry_local_entries(root, wt)
-    except (OSError, subprocess.CalledProcessError):
-        return False
-    return True
-
-
 def _changed(wt: Path) -> list[str]:
     # --sparse: the work copy leaves the log out (SR-400), yet its test runs write entries there
     _git(wt, "add", "-A", "--sparse")
@@ -450,6 +400,13 @@ def _staged(wt: Path) -> str:
 def _undo(wt: Path) -> None:
     _git(wt, "reset", "-q", "--hard", "HEAD")
     _git(wt, "clean", "-fdq")
+
+
+def keep_round(wt: Path, label: str) -> None:
+    """SR-534: a round's changes end as a commit on the copy's branch, so none is lost."""
+    _git(wt, "add", "-A")
+    if _git(wt, "diff", "--cached", "--name-only").strip():
+        _git(wt, "commit", "-q", "-m", f"iaso fixer: {label}"[:200])
 
 
 def _touched(wt_core: Any, wt: Path) -> dict[str, str]:
@@ -757,30 +714,6 @@ def _meaning_questions(wt_core: Any, left: list[dict[str, Any]],
                                  "decide it. Leaves undone: the fault stays until then."}]}]
 
 
-def drop_copy(root: Path, wt: Path, branch: str) -> bool:
-    """report-251bc353: remove a finished case's work copy in ``.iaso/wt`` once its attempt is
-    kept elsewhere (committed on ``branch``, nothing left uncommitted), and the host session
-    folder its fixer runs left; any other checkout is never touched. Whether it was removed."""
-    wt, root = Path(wt), Path(root)
-    try:
-        inside = wt.resolve().parent == (state_dir(root) / "wt").resolve()
-    except OSError:
-        return False
-    if not inside or not wt.is_dir() or _changed(wt):
-        return False
-    head = _git(wt, "rev-parse", "HEAD", check=False).strip()
-    if not head or head != _git(root, "rev-parse", "--verify", "-q", branch,
-                                check=False).strip():
-        return False
-    if not _carried(root, wt):
-        return False
-    _git(root, "worktree", "remove", "--force", str(wt), check=False)
-    from iaso.understand.recover import forget_sessions_under
-
-    forget_sessions_under(wt)
-    return not wt.exists()
-
-
 def _coauthor(model: str) -> str:
     """The commit trailer naming the model that ran the round: a level or a Claude model id
     reads as Claude's name; another vendor's model is not Anthropic's, so it gets no trailer."""
@@ -841,10 +774,9 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
     if saved.get("question") and not pick:    # no pick: nothing runs
         return Outcome("waiting", branch, saved.get("waiting") or "waiting for the owner's pick",
                        rounds=list(saved.get("tried") or []), question=saved["question"])
-    made = not (state_dir(root) / "wt" / f"debug-{_slug(case['id'])}").exists()
     try:
         wt, branch = _worktree(root, case["id"])
-    except DiskShort as exc:
+    except workcopy.Refused as exc:
         return Outcome("refused", branch, str(exc), line=f"iaso: debug: {exc}")
     wt_core = open_core(wt)
     session = stale.current_session(root)
@@ -939,8 +871,8 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                         nxt = None if last else LEVELS[LEVELS.index(level) + 1]
                         if not up:      # SR-514 EX-3: say so and stop; no defect report
                             end, why = "owner", (f"the round on {model} failed and no larger "
-                                                 "model is reachable here; the case stops, "
-                                                 f"nothing was committed (branch {branch})")
+                                                 "model is reachable here; the case stops; "
+                                                 f"the attempts are commits on {branch}")
                             debug._update(root, [case["id"]], waiting=why, question=None,
                                           tried=[], next_round=0, resume_pick="",
                                           benchmark=None)
@@ -992,9 +924,6 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                     # findings of a round) says the host cannot serve
                     if (isinstance(exc, DispatchError) and is_infra(str(exc))) \
                             or getattr(exc, "errno", 0) == 28:
-                        if made and not _own_commits(root, branch) and not _changed(wt) \
-                                and _carried(root, wt):
-                            _git(root, "worktree", "remove", "--force", str(wt), check=False)
                         return Outcome("waiting", branch, f"{exc}; not counted as a round, "
                                        "the case stays open and runs again when it is gone",
                                        rounds=tried)
@@ -1011,19 +940,17 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                     debug._update(root, [case["id"]], branch=branch, waiting="", question=None,
                                   tried=[], next_round=0, resume_pick="", benchmark=None)
                     debug.resolve(root, [case["id"]])
-                    drop_copy(root, wt, branch)   # report-251bc353: the branch keeps it
                     return Outcome("fixed", branch, _noted(f"fixed on {branch}", why),
                                    rounds=tried)
                 if state == "late":     # the environment's: no failed round, no level up
                     break
                 tried.append(f"round {n}: {why}")
                 debug._update(root, [case["id"]], tried=tried)
-                if n < rounds:      # the next round starts from HEAD; the last try stays
-                    _undo(wt)
+                keep_round(wt, f"round {n} failed: {why}")   # SR-534: a failed round is a commit
         finally:
             debug._update(root, [case["id"]], stage=end, round=0, pid=0)
     said = [*tried, f"not counted as a round: {why}"] if state == "late" else tried
-    text = "; ".join(said) + f". Missing: {why}. Nothing was committed (branch {branch})."
+    text = "; ".join(said) + f". Missing: {why}. The attempts are commits on {branch}."
     debug.report(root, case["id"], text)
     # the resume (if any) is over: a later plain fix() starts fresh, not at the old round
     debug._update(root, [case["id"]], resume_pick="", next_round=0, tried=[], benchmark=None)

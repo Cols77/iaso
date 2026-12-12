@@ -5,7 +5,6 @@ disk is nearly full (SR-402). Git is real; the free space is stubbed."""
 from __future__ import annotations
 
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -17,7 +16,7 @@ from boundary.test_landing import docs, land_branch
 from core.test_log_compaction import put
 from mergedriver.mdhelpers import commit_all, run_git
 
-from iaso import cli, debug, selfdebug
+from iaso import debug, selfdebug
 from iaso.boundary import landing
 
 LOW = SimpleNamespace(total=100 * 10**9, used=98 * 10**9, free=2 * 10**9)
@@ -88,56 +87,16 @@ def test_sr401_ex1_a_landing_removes_an_idle_copy_and_names_it(main: Path) -> No
     assert "removed idle debug work copies debug-case-a" in str(line)
 
 
-@pytest.mark.sr("SR-401")
-def test_sr401_ex2_a_copy_for_an_open_problem_stays(main: Path) -> None:
-    debug.open_case(main, id="case-a", kind="hook-error", target="stop", detail="boom")
-    tree = copy(main, "case-a")
-    assert landing.remove_idle(main) == ([], []) and tree.exists()
 
 
-@pytest.mark.sr("SR-401")
-def test_sr401_ex3_a_copy_with_uncommitted_changes_stays_and_is_named(main: Path) -> None:
-    tree = copy(main, "case-a")
-    (tree / "README.md").write_text("edited\n", encoding="utf-8")
-    removed, kept = landing.remove_idle(main)
-    assert removed == [] and tree.exists()
-    assert kept == ["debug work copy debug-case-a is idle but kept: uncommitted changes"]
 
 
-@pytest.mark.sr("SR-401")
-def test_sr401_a_gone_copy_is_skipped_not_raised(main: Path) -> None:
-    tree = copy(main, "case-a")
-    shutil.rmtree(tree)
-    assert landing.idle_debug_copies(main) == ([], [])
 
 
-@pytest.mark.sr("SR-401")
-def test_sr401_ex4_a_copy_with_an_unmerged_fix_is_untouched(main: Path) -> None:
-    tree = copy(main, "case-a")
-    docs(tree, "fix.md")
-    commit_all(tree, "fix")
-    assert landing.remove_idle(main) == ([], []) and tree.exists()
-    assert cli.main(["debug", "prune", "--root", str(main)]) == 0 and tree.exists()
 
 
-@pytest.mark.sr("SR-401")
-def test_sr401_ex5_prune_removes_every_idle_copy_and_says_how_many(
-        main: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    trees = [copy(main, c) for c in ("case-a", "case-b", "case-c")]
-    assert cli.main(["debug", "prune", "--root", str(main)]) == 0
-    assert not any(t.exists() for t in trees)
-    out = capsys.readouterr().out
-    assert "removed 3 idle work copies" in out and re.search(r"\(\d+ MB freed\)", out)
 
 
-@pytest.mark.sr("SR-401")
-def test_sr401_ex6_a_worktree_outside_the_debug_folder_is_untouched(main: Path,
-                                                                     tmp_path: Path) -> None:
-    other = tmp_path / "wt-feat"
-    run_git(main, "worktree", "add", "-q", "-b", "feat", str(other))
-    odd = main / ".iaso" / "wt" / "notes"
-    run_git(main, "worktree", "add", "-q", "-b", "notes", str(odd))
-    assert landing.remove_idle(main) == ([], []) and other.exists() and odd.exists()
 
 
 @pytest.mark.sr("SR-402")
@@ -193,47 +152,7 @@ def test_sr402_a_refused_fix_leaves_the_case_open(main: Path,
     assert [c["id"] for c in debug.open_cases(main)] == ["case-a"]
 
 
-@pytest.mark.sr("SR-400")
-def test_sr400_slim_strips_the_log_and_cache_of_a_clean_older_copy_and_skips_a_dirty_one(
-        main: Path) -> None:
-    clean, edited = (main / ".iaso" / "wt" / f"debug-case-{c}" for c in "ab")
-    for tree, case in ((clean, "a"), (edited, "b")):
-        run_git(main, "worktree", "add", "-q", "-b", f"debug/case-{case}", str(tree))
-        (tree / ".iaso" / "cache").mkdir(exist_ok=True)
-        (tree / ".iaso" / "cache" / "x").write_text("x" * 1000, encoding="utf-8")
-    (edited / "README.md").write_text("edited\n", encoding="utf-8")
-    done, skipped = landing.slim_copies(main)
-    assert [n for n, _ in done] == ["debug-case-a"]
-    assert skipped == ["debug-case-b: uncommitted changes"]
-    assert log_files(clean) == [] and not (clean / ".iaso" / "cache").exists()
-    assert dirty(clean) == "" and log_files(edited)          # git restores it, nothing shows
 
 
-@pytest.mark.sr("SR-400")
-def test_sr400_slim_runs_while_a_case_is_open(main: Path) -> None:
-    # report-426bb621: the landing's slim step raised on a missing name once any case was open
-    debug.open_case(main, id="case-a", kind="hook-error", target="stop", detail="boom")
-    tree = main / ".iaso" / "wt" / "debug-case-a"
-    run_git(main, "worktree", "add", "-q", "-b", "debug/case-a", str(tree))
-    done, _ = landing.slim_copies(main)
-    assert [n for n, _ in done] == ["debug-case-a"]      # no fixer runs on it: slimmed
 
 
-@pytest.mark.sr("SR-401")
-def test_sr401_an_idle_copy_holding_ignored_work_is_kept_and_one_holding_caches_goes(
-        main: Path) -> None:
-    # owner 2026-11-27: known caches and build output aside, ignored files keep an idle copy
-    for case in "ab":
-        tree = main / ".iaso" / "wt" / f"debug-case-{case}"
-        run_git(main, "worktree", "add", "-q", "-b", f"debug/case-{case}", str(tree))
-    exclude = main / ".git" / "info" / "exclude"
-    exclude.write_text(exclude.read_text() + "notes/\n__pycache__/\n")
-    work, cache = (main / ".iaso" / "wt" / f"debug-case-{c}" for c in "ab")
-    (work / "notes").mkdir()
-    (work / "notes" / "trial.txt").write_text("the only copy\n", encoding="utf-8")
-    (cache / "__pycache__").mkdir()
-    (cache / "__pycache__" / "x.pyc").write_bytes(b"")
-    idle, kept = landing.idle_debug_copies(main)
-    assert [t.name for t, _, _ in idle] == ["debug-case-b"]
-    assert kept == ["debug work copy debug-case-a is idle but kept: ignored files that may be "
-                    "work (notes/)"]

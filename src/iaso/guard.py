@@ -297,11 +297,36 @@ def _row_for(args: Sequence[str]) -> Row | None:
     return None
 
 
+WORKTREE_REASON = ("iaso: refused: an agent never runs `git worktree add` or `git worktree "
+                   "move`; make a work copy with `iaso copy make`, the one command that "
+                   "places it under .iaso/wt and records who it serves.")
+
+
+def _worktree_make(words: Sequence[str]) -> bool:
+    """SR-533: ``words`` is git's ``worktree add`` or ``worktree move`` (options ahead of the
+    verb, like ``-C dir``, skipped)."""
+    if _base(words[0]).lower() != "git":
+        return False
+    rest = list(words[1:])
+    while rest and rest[0].startswith("-"):
+        rest = rest[2:] if rest[0] in ("-C", "-c") else rest[1:]
+    return rest[:1] == ["worktree"] and rest[1:2] in (["add"], ["move"])
+
+
+_OWNER_PATHS = re.compile(r"\.iaso/log\b|iaso-owner")
+STORE_REASON = ("iaso: refused: a shell command naming iaso's log (.iaso/log) or the owner "
+                "store is the owner's and iaso's alone; the agent never runs one.")
+
+
 def denied_command(text: str) -> str | None:
     """The plain reason the shell command ``text`` is refused, or ``None``."""
     if MARKER_NAME in (text or ""):
         return MARKER_REASON
+    if _OWNER_PATHS.search(_without_heredocs(text or "").replace("\\", "/")):   # SR-538
+        return STORE_REASON
     for words in commands(text):
+        if _worktree_make(words):
+            return WORKTREE_REASON
         args = iaso_args(words)
         if args is None:
             continue

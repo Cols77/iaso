@@ -19,6 +19,11 @@ def handle(ctx: HookContext) -> HookOutput | None:
         write_json_atomic(folder / MARKER, {"ended": time.strftime("%Y-%m-%dT%H:%M:%SZ",
                                                                   time.gmtime()),
                                             "reason": str(ctx.data.get("reason") or "")})
+        from iaso import questions
+        from iaso.paths import IasoPaths
+
+        if IasoPaths(Path(ctx.root)).question_store():
+            questions.end_session(ctx.root, ctx.session_id)   # SR-540: its questions pass on
     return None
 
 

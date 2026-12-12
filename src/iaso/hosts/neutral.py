@@ -180,7 +180,14 @@ def handle_event(event: TurnEvent, *, deadline: Deadline | None = None,
                       extra={"via": via(event), "host": event.host, "display": display})
     if kept is not None:
         ctx.kept = kept
-    out = _handler(event.kind, verify, backend, unjudged)(ctx)
+    from iaso import log as iaso_log
+
+    was_owner = iaso_log.OWNER_HOOK
+    iaso_log.OWNER_HOOK = event.kind == "prompt"   # SR-537: the prompt hook writes the owner's word
+    try:
+        out = _handler(event.kind, verify, backend, unjudged)(ctx)
+    finally:
+        iaso_log.OWNER_HOOK = was_owner
     output = to_turn_output(event, out)
     if event.kind == "prompt":  # SR-296, SR-300, DEC-194: every host shows the landing
         try:

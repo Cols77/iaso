@@ -608,22 +608,15 @@ def _done(root: Path | str, ids: list[str]) -> int:
     return 1 if held else 0
 
 
-def _prune(root: Path | str, slim: bool = False) -> int:
-    """SR-401: ``iaso debug prune`` removes every idle debug work copy now; branches stay.
-    SR-400: with ``--slim`` it instead strips the log and cache from the older copies."""
-    from iaso.boundary import landing
+def _prune(root: Path | str) -> int:
+    """SR-535: ``iaso debug prune`` runs the sweep now; branches stay."""
+    from iaso import workcopy
 
-    if slim:
-        done, skipped = landing.slim_copies(Path(root))
-        for line in skipped:
-            print(f"iaso: debug: {line}")
-        print(f"iaso: debug: slimmed {len(done)} work copies ({sum(m for _, m in done)} MB freed)")
-        return 0
-    removed, kept = landing.remove_idle(Path(root))
-    for line in kept:
+    found = workcopy.sweep(Path(root))
+    for line in found["kept"]:
         print(f"iaso: debug: {line}")
-    print(f"iaso: debug: removed {len(removed)} idle work copies ({sum(m for _, m in removed)} MB "
-          f"freed)" + (": " + ", ".join(n for n, _ in removed) if removed else ""))
+    print(f"iaso: debug: removed {len(found['removed'])} unused work copies"
+          + (": " + ", ".join(found["removed"]) if found["removed"] else ""))
     return 0
 
 
@@ -763,16 +756,13 @@ def run(command: str, argv: list[str]) -> int:
                     "cascade) and say what each did and what it still needs. Never confirms.",
         epilog="also: iaso debug fix [<case id>...] runs the self-debug workflow on open "
                "cases; iaso debug usage totals the tokens of the model calls; iaso debug prune "
-               "removes the idle work copies; iaso debug done <case id>... "
+               "removes the unused work copies; iaso debug done <case id>... "
                "closes cases settled by hand; iaso debug "
                "report <words> opens a case from a description")
     add_common(parser)
     parser.add_argument("selector", nargs="*", help="record IDs or link ids; default: all")
     parser.add_argument("--dry-run", action="store_true",
                         help="ask the models only: no tests, no repin, no owner question")
-    parser.add_argument("--slim", action="store_true",
-                        help="iaso debug prune --slim: strip the log and cache from older "
-                             "work copies")
     parser.add_argument("--proof-evaluator", action="store_true",
                         help="iaso debug fix: the owner picked the independent evaluator for "
                              "this run's fixes at launch")
@@ -787,7 +777,7 @@ def run(command: str, argv: list[str]) -> int:
     if args.selector[:1] == ["done"]:
         return _done(core.root, args.selector[1:])
     if args.selector[:1] == ["prune"]:
-        return _prune(core.root, args.slim)
+        return _prune(core.root)
     if args.selector[:1] == ["usage"]:
         from iaso import usage
 

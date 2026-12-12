@@ -1,0 +1,163 @@
+"""SR-532: the one place a work copy is made. Every copy sits under the main checkout's
+``.iaso/wt/<kind>-<slug>`` on a named branch, sparse (no tracked log entries), and has an
+entry in a ledger in git's shared folder naming who it serves."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+from iaso.paths import state_dir
+
+
+
+class Refused(RuntimeError):
+    """No copy is made (low disk); the message says why."""
+
+
+def _git(cwd: Path, *args: str, check: bool = True) -> str:
+    done = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True,
+                          encoding="utf-8")
+    if check and done.returncode:
+        raise RuntimeError(f"git {args[0]} failed: {(done.stderr or done.stdout).strip()}")
+    return done.stdout
+
+
+def main_root(root: Path) -> Path:
+    """The main checkout, whichever copy ``root`` is in."""
+    common = _git(Path(root), "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+    return Path(common).parent
+
+
+def _ledger_file(root: Path) -> Path:
+    return Path(_git(Path(root), "rev-parse", "--path-format=absolute",
+                     "--git-common-dir").strip()) / "iaso-copies"
+
+
+def ledger(root: Path) -> list[dict[str, Any]]:
+    """Every copy made, newest entry per path: ``{"path", "serves"}``."""
+    file = _ledger_file(root)
+    rows = [json.loads(x) for x in file.read_text("utf-8").splitlines() if x] \
+        if file.exists() else []
+    return list({r["path"]: r for r in rows}.values())
+
+
+def make(root: Path, kind: str, slug: str, serves: dict[str, Any], *,
+         free_gb: float | None = None, branch: str | None = None) -> Path:
+    """``<main>/.iaso/wt/<kind>-<slug>``, made when missing, always under the main checkout
+    (never inside another copy). ``branch`` defaults to ``<kind>/<slug>``; an existing
+    branch is checked out, else created."""
+    from iaso import selfdebug  # the disk floor of SR-402, one number (DEC-495)
+
+    main = main_root(root)
+    path = state_dir(main) / "wt" / f"{kind}-{slug}"
+    if not path.exists():
+        free = shutil.disk_usage(main).free / 1e9 if free_gb is None else free_gb
+        if free < selfdebug.FLOOR_GB:
+            raise Refused(f"only {free:.1f} GB free (the floor is {selfdebug.FLOOR_GB} GB): "
+                          f"no work copy made for {kind}-{slug}")
+        branch = branch or f"{kind}/{slug}"
+        known = subprocess.run(["git", "rev-parse", "--verify", "-q", branch], cwd=main,
+                               capture_output=True).returncode == 0
+        _git(main, "worktree", "add", "--no-checkout",
+             *([str(path), branch] if known else ["-b", branch, str(path)]))
+        # SR-400: the log's tracked entry files stay out (git still counts them present)
+        subprocess.run(["git", "sparse-checkout", "set", "--no-cone", "--stdin"], cwd=path,
+                       input=f"/*\n!/{state_dir(main).name}/log/\n", text=True, check=True,
+                       capture_output=True)
+        _git(path, "checkout", "-q")
+    with _ledger_file(main).open("a", encoding="utf-8") as out:
+        out.write(json.dumps({"path": str(path), "serves": serves}) + "\n")
+    return path
+
+
+def run(command: str, argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="iaso workcopy",
+                                     description="Make a work copy under .iaso/wt (SR-532).")
+    parser.add_argument("kind")
+    parser.add_argument("slug")
+    parser.add_argument("--serves", action="append", default=[], metavar="KEY=VALUE",
+                        help="who the copy serves: session, loop, case, job (repeatable)")
+    parser.add_argument("--branch", default=None)
+    args = parser.parse_args(argv)
+    serves = dict(s.split("=", 1) for s in args.serves)
+    try:
+        print(make(Path.cwd(), args.kind, args.slug, serves, branch=args.branch))
+    except Refused as exc:
+        print(f"iaso: workcopy: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _busy(tree: Path, serves: dict[str, Any]) -> str:
+    """Why a copy is in use: a live process (the ledger's pid, or any process working inside
+    it; shortcut: /proc is Linux only), an open debug case, or an open intent loop."""
+    from iaso import debug, progress, selfdebug
+    from iaso.boundary.landing import _loop_reason
+
+    main = main_root(tree)
+    if progress._alive(serves.get("pid")):
+        return "its session is running"
+    for proc in Path("/proc").glob("[0-9]*/cwd"):
+        try:
+            if proc.resolve().is_relative_to(tree):
+                return "a process works in it"
+        except OSError:
+            pass
+    for case in debug.open_cases(main):
+        if case["id"] == serves.get("case") or tree.name == f"debug-{selfdebug._slug(case['id'])}":
+            return "an open debug case needs it"
+    branch = _git(tree, "branch", "--show-current").strip()
+    return _loop_reason(main, tree, branch) if branch else ""
+
+
+def sweep(root: Path) -> dict[str, list[str]]:
+    """SR-535: remove every unused work copy (deepest first): its uncommitted work is committed
+    on its branch (a detached or branchless copy gets one named after the copy), then it goes.
+    A branch is never deleted; a copy holding ignored work-like files, or one that a nested
+    or case-holding copy keeps, is kept and listed. ``{"removed": [names], "kept": [lines]}``."""
+    from iaso import log
+    from iaso.boundary import landing
+    from iaso.understand.recover import forget_sessions_under
+
+    main = main_root(root)
+    serving = {str(Path(r["path"]).resolve()): r["serves"] for r in ledger(main)}
+    listing = _git(main, "worktree", "list", "--porcelain").split("\n\n")
+    trees = [Path(b.splitlines()[0][len("worktree "):]).resolve() for b in listing if b.strip()]
+    removed: list[str] = []
+    kept: list[str] = []
+    for tree in sorted((t for t in trees if t != main), key=lambda t: -len(t.parts)):
+        try:
+            if why := _busy(tree, serving.get(str(tree), {})) or landing._held(main, tree):
+                kept.append(f"work copy {tree.name} kept: {why}")
+                continue
+            if work := landing.ignored_work(tree):
+                kept.append(f"work copy {tree.name} kept: ignored files that may be work "
+                            f"({', '.join(work[:3])})")
+                continue
+            branch = _git(tree, "branch", "--show-current").strip()
+            dirty = [x[3:].strip('"') for x in _git(
+                tree, "status", "--porcelain", "--untracked-files=all").splitlines()
+                if not log.untracked_own(tree, x)]    # iaso's own log files are carried, not work
+            if not branch and (dirty or not _git(tree, "branch", "--contains", "HEAD").strip()):
+                branch = tree.name
+                if subprocess.run(["git", "rev-parse", "-q", "--verify", f"refs/heads/{branch}"],
+                                  cwd=main, capture_output=True).returncode == 0:
+                    branch += "-" + _git(tree, "rev-parse", "--short", "HEAD").strip()
+                _git(tree, "switch", "-q", "-c", branch)
+            if dirty:
+                _git(tree, "add", "-A", "--", *dirty)
+                _git(tree, "commit", "-q", "--no-verify", "-m",
+                     f"iaso sweep: work left in {tree.name}")
+            landing.carry_local_entries(main, tree)   # DEC-116: the owner's words stay here
+            _git(main, "worktree", "remove", "--force", str(tree))
+            forget_sessions_under(tree)
+            removed.append(tree.name)
+        except (OSError, RuntimeError, subprocess.CalledProcessError) as exc:
+            kept.append(f"work copy {tree.name} kept: {str(exc).strip().splitlines()[-1][:120]}")
+    return {"removed": removed, "kept": kept}

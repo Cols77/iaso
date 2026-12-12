@@ -17,10 +17,10 @@ EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 # report-bc8932e2: the refusal is the one place the agent learns the flow, so it carries the
 # duties too: say where the work went, one branch per request, commit, offer the merge.
 REASON = ("iaso: edits in main's checkout are refused; do this work on a branch in a worktree "
-          "(git worktree add) and land it by merge. Use one branch per request: go on in the "
-          "worktree you already made for this request, and make a new one only for a different "
-          "request. Commit the work there. In your reply, tell the user that the change is not "
-          "in main yet and name the worktree's folder and branch, and when the work is done "
+          "(make it with iaso copy make) and land it by merge. Use one branch per request: go on "
+          "in the worktree you already made for this request, and make a new one only for a "
+          "different request. Commit the work there. In your reply, tell the user that the change "
+          "is not in main yet and name the worktree's folder and branch, and when the work is done "
           "offer to merge it into main. A loop opened here is taken over in the worktree with "
           "iaso intent adopt.")
 IASO_WRITES = frozenset({"capture", "decide", "link", "unlink", "relink", "repin", "proof"})
@@ -115,7 +115,7 @@ def _targets(name: str, words: list[str]) -> list[str]:
 
 
 def _bash_refuses(top: Path, base: Path, words: list[str]) -> bool:
-    from iaso.guard import _ASSIGN, _PREFIX_WORDS, _base, iaso_args
+    from iaso.guard import _ASSIGN, _PREFIX_WORDS, _PY, _base, iaso_args
 
     words = list(words)
     for i, word in enumerate(words):                 # a redirect, wherever it stands
@@ -139,6 +139,8 @@ def _bash_refuses(top: Path, base: Path, words: list[str]) -> bool:
         return sub in IASO_WRITES or (
             sub == "intent" and any(a == "--quote" or a.startswith("--quote=") for a in args))
     name = _base(words[0]).lower()
+    if _PY.match(name):                              # SR-538: inline code (-c, a heredoc) can write
+        return any(w in ("-", "-c") for w in words[1:])
     if name in PATH_COMMANDS or name in ("sed", "tee"):
         return any(_counts(top, base, t) for t in _targets(name, words))
     if name != "git":
@@ -155,6 +157,8 @@ def _bash_refuses(top: Path, base: Path, words: list[str]) -> bool:
         return not _merging(top)
     if sub == "reset":
         return "--hard" in flags
+    if sub == "restore":
+        return True
     if sub in ("add", "rm", "mv", "apply"):          # resolving a merge stages files
         return not (sub != "apply" and _merging(top))
     if sub in ("cherry-pick", "revert", "rebase"):

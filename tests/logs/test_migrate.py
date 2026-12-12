@@ -62,7 +62,7 @@ def test_digests_and_prev_unchanged(root: Path, capsys: pytest.CaptureFixture[st
              for s in ("events", "evidence")}
     assert after == before
     for name in entry_files(root):
-        raw = json.loads((paths.log_dir / name).read_text(encoding="utf-8"))
+        raw = json.loads(paths.log_entry(name).read_text(encoding="utf-8"))
         assert raw == next(r for r in events + runs if r["digest"] == raw["digest"])
         assert log.is_migrated_name(name.split("/", 1)[1])
     for stream in ("events", "evidence"):
@@ -75,10 +75,10 @@ def test_second_run_writes_nothing(root: Path, capsys: pytest.CaptureFixture[str
     """SR-074 EX-2."""
     write_legacy(root, "events", _chain(5))
     assert log.migrate(IasoPaths(root), dry_run=False).written
-    before = {n: (IasoPaths(root).log_dir / n).stat().st_mtime_ns for n in entry_files(root)}
+    before = {n: IasoPaths(root).log_entry(n).stat().st_mtime_ns for n in entry_files(root)}
     again = log.migrate(IasoPaths(root), dry_run=False)
     assert again.written == () and again.lines == 0 and again.truncated == ()
-    after = {n: (IasoPaths(root).log_dir / n).stat().st_mtime_ns for n in entry_files(root)}
+    after = {n: IasoPaths(root).log_entry(n).stat().st_mtime_ns for n in entry_files(root)}
     assert after == before
 
 
@@ -155,11 +155,11 @@ def test_approvals_and_confirmations_unchanged(root: Path) -> None:
     approvals.approve(open_core(root), ["SR-001"])
     # put the same entries back as legacy lines, as an unmigrated repository has them
     paths = IasoPaths(root)
-    raws = [json.loads((paths.log_dir / n).read_text(encoding="utf-8"))
+    raws = [json.loads(paths.log_entry(n).read_text(encoding="utf-8"))
             for n in entry_files(root)]
     raws.sort(key=lambda r: (r["prev"] is not None, r["at"]))
     for name in entry_files(root):
-        (paths.log_dir / name).unlink()
+        paths.log_entry(name).unlink()
     paths.log_head.unlink()
     write_legacy(root, "events", raws)
     before = open_core(root).status(["SR-001"])["SR-001"]

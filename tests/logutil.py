@@ -100,8 +100,12 @@ def legacy_entry(kind: str, payload: dict[str, Any], prev: str | None,
 
 def entry_files(root: Path) -> list[str]:
     """``kind/file`` of every entry file under ``.iaso/log/``."""
-    base = IasoPaths(root).log_dir
-    return sorted(p.relative_to(base).as_posix() for p in base.glob("*/*.json"))
+    paths = IasoPaths(root)
+    base = paths.log_dir
+    names = {p.relative_to(base).as_posix() for p in base.glob("*/*.json")}
+    if store := paths.test_run_store():  # SR-536: test-run entries live in the shared store
+        names |= {f"test-run/{p.name}" for p in store.glob("*.json")}
+    return sorted(names)
 
 
 def dump(raw: dict[str, Any]) -> str:

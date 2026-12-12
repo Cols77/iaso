@@ -76,6 +76,7 @@ ROUTES: dict[str, str] = {
     "study": "iaso.study.cli",
     "evaluate": "iaso.evaluate.cli",   # INT-105: the benchmark
     "heavy": "iaso.heavy", "landing": "iaso.landing",   # SR-386: sessions
+    "workcopy": "iaso.workcopy",   # SR-532: the one command that makes a work copy
 }
 
 _HELP = """usage: iaso <command> [options]

@@ -91,27 +91,25 @@ def _git(root: Path, *args: str) -> str | None:
 
 
 def hook_bases(root: Path, lines: Iterable[str], default_base: str) -> list[tuple[str, str]]:
-    """``[(local ref, base)]`` for the pushed refs that point at the checked-out HEAD.
+    """``[(local ref, base)]`` for every pushed ref (SR-539), HEAD or not.
 
     git gives ``<local ref> <local sha> <remote ref> <remote sha>`` per line. The base is the
     remote sha when this repository knows it, else (a new branch, or a remote ahead) the
-    merge base of HEAD with ``default_base``. A deleted ref, or a ref that is not HEAD (the
-    report covers the working tree only), is skipped."""
-    head = _git(root, "rev-parse", "HEAD")
+    merge base of the pushed sha with ``default_base``. A deleted ref is skipped."""
     out: list[tuple[str, str]] = []
     for line in lines:
         parts = line.split()
         if len(parts) < 4:
             continue
         local_ref, local_sha, _remote_ref, remote_sha = parts[:4]
-        if local_sha == ZERO or local_sha != head:
+        if local_sha == ZERO:
             continue
         base = None
         if remote_sha != ZERO and _git(root, "cat-file", "-e", f"{remote_sha}^{{commit}}") \
                 is not None:
             base = remote_sha
         elif _git(root, "rev-parse", "--verify", "--quiet", default_base) is not None:
-            base = _git(root, "merge-base", default_base, "HEAD")
+            base = _git(root, "merge-base", default_base, local_sha)
         if base:
             out.append((local_ref, base))
     return out

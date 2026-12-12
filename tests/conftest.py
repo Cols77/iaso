@@ -63,6 +63,10 @@ def owner_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
     from iaso import approvals
 
     monkeypatch.setattr(approvals, "owner_terminal_answer", lambda question: "y")
+    from iaso import log
+
+    monkeypatch.setattr(log, "OWNER_HOOK", True)   # SR-537: fixtures stand in for the hooks
+
     # The agent's session marker, set by the host for every command an agent runs, must not
     # leak in: a test that needs it sets it itself.
     monkeypatch.delenv("IASO_AGENT_SESSION", raising=False)

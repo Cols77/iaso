@@ -62,7 +62,7 @@ STREAM_OF_KIND: dict[str, LogStream] = {"test-run": "evidence", "merge-evidence"
 # test (tests/logs/test_kinds.py).
 SHARED_KINDS = frozenset({
     "approval", "config", "calibration",
-    "judgment", "test-run",
+    "judgment",
     "revocation", "escalation-declined", "renumber", "import", "claims-ingest",
     "conflict-resolution", "waiver",
     "merge-override",     # the owner's bypass of a held merge is never silent (premerge)
@@ -111,6 +111,7 @@ LOCAL_KINDS = frozenset({
     "job-note", "triage", "merge-evidence", "repin", "relink", "unlink", "eval-run", "judge-setup",
     "intent-gate", "intent-done", "card-unsettled", "answer-unbound",
     "question-withdrawn", "answer-read",
+    "test-run",         # SR-536: written to the store in git's common folder (paths.test_run_store)
     "study-choice",     # the owner's press on a study idea; the studies stay on the machine too
     # DEC-605, DEC-607: machine-local; a debug case's review, a mod's and the browser's hello
     "selfdebug-review", "selfdebug-guard", "mod-hello", "browser-hello",
@@ -434,16 +435,18 @@ def _write_new(paths: IasoPaths, directory: Path, data: bytes,
 
 def _kind_dirs(paths: IasoPaths, stream: LogStream) -> list[tuple[str, str]]:
     """``(kind, directory path)`` of every kind directory of ``stream``."""
-    out: list[tuple[str, str]] = []
+    out: dict[str, str] = {}
     try:
         with os.scandir(paths.log_dir) as it:
             for item in it:
                 if (item.is_dir() and _KIND_RE.match(item.name)
                         and stream_of(item.name) == stream):
-                    out.append((item.name, item.path))
+                    out[item.name] = item.path
     except OSError:
-        return []
-    return sorted(out)
+        pass
+    if stream_of("test-run") == stream and paths.log_kind_dir("test-run").is_dir():
+        out["test-run"] = str(paths.log_kind_dir("test-run"))   # SR-536: the shared store
+    return sorted(out.items())
 
 
 def _entry_files(directory: str) -> Iterator[os.DirEntry[str]]:
@@ -1131,7 +1134,7 @@ def read_kinds(paths: IasoPaths, stream: LogStream, kinds: Iterable[str],
             folders.add(folder)
         else:                             # a wanted entry in another kind's folder
             try:
-                raws[name] = _parse_entry(_read_file(str(paths.log_dir / name)))
+                raws[name] = _parse_entry(_read_file(str(paths.log_entry(name))))
             except OSError:
                 pass
     for folder in sorted(folders):
@@ -1174,7 +1177,7 @@ def last_of(paths: IasoPaths, stream: LogStream, kinds: Collection[str],
                 lines = archives[folder, part]
                 raw = _parse_entry(lines[number - 1]) if 0 < number <= len(lines) else None
             else:
-                raw = _parse_entry(_read_file(str(paths.log_dir / name)))
+                raw = _parse_entry(_read_file(str(paths.log_entry(name))))
         except (OSError, ValueError):
             continue
         if raw is not None:
@@ -1195,7 +1198,7 @@ def _head(paths: IasoPaths, stream: LogStream, data: dict[str, Any]) -> str | No
         name = str(head.get("name", ""))
         digest = head.get("digest")
         if (isinstance(digest, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", digest)
-                and "/" in name and (paths.log_dir / name).is_file()):
+                and "/" in name and paths.log_entry(name).is_file()):
             return digest
     entries = _all_entries(paths, stream)
     if not entries:
@@ -1609,6 +1612,9 @@ def split_owner_words(kind: str, payload: Mapping[str, Any]
     return kept, list(held.values())
 
 
+OWNER_HOOK = False   # SR-537: true while the prompt or answer hook runs
+
+
 def append_many(paths: IasoPaths, stream: LogStream,
                 entries: Sequence[tuple[str, Mapping[str, Any]]]) -> list[LogEntry]:
     """Append separate entries, with one lock and head publication per bounded chunk.
@@ -1659,6 +1665,10 @@ def append_many(paths: IasoPaths, stream: LogStream,
                 _WRITTEN.setdefault(os.path.realpath(paths.root), []).append(name)
                 prev = entry["digest"]
                 data[stream] = {"digest": prev, "name": name}
+                if OWNER_HOOK:
+                    from iaso import ownerstore
+
+                    ownerstore.record(paths.root, entry)
                 if position in asked:
                     result.append(_to_entry(stream, entry, -1, name))
             _write_json_atomic(paths.log_head, data)
