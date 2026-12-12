@@ -86,8 +86,11 @@ POST_HOOK = "post-merge"
 POST_HOOK_MARKER = "# iaso post-merge hook"
 LAND_HOOK = "post-commit"          # a merge finished by `git commit` fires no post-merge (SR-296)
 LAND_HOOK_MARKER = "# iaso post-commit hook"
+PRE_COMMIT = "pre-commit"          # SR-539: off until switched on
+PRE_COMMIT_MARKER = "# iaso pre-commit hook"
+PRE_COMMIT_KEY = "iaso.preCommitCheck"
 MARKERS = {HOOK: HOOK_MARKER, COMMIT_HOOK: COMMIT_HOOK_MARKER, POST_HOOK: POST_HOOK_MARKER,
-           LAND_HOOK: LAND_HOOK_MARKER}
+           LAND_HOOK: LAND_HOOK_MARKER, PRE_COMMIT: PRE_COMMIT_MARKER}
 HOLD_KEY = "iaso.mergeHold"
 NL = "\n"
 NO_FF = "--no-ff"
@@ -173,6 +176,37 @@ def land_hook_text(interpreter: str) -> str:
             + launcher.git_hook_line(interpreter, LAND_HOOK, f"merge-check --hook {LAND_HOOK}"))
 
 
+def pre_commit_hook_text(interpreter: str) -> str:
+    """pre-commit: its shell line exits at once unless the owner switched the check on."""
+    return (f"#!/bin/sh{NL}{PRE_COMMIT_MARKER} (written by iaso; holds a commit that adds an "
+            f"owner entry the owner store lacks; switched in iaso's config menu){NL}"
+            f'[ "$(git config --bool {PRE_COMMIT_KEY})" = true ] || exit 0{NL}'
+            + launcher.git_hook_line(interpreter, PRE_COMMIT, f"merge-check --hook {PRE_COMMIT}"))
+
+
+def pre_commit_check_on(root: Path) -> bool:
+    return (_git(Path(root), "config", "--bool", PRE_COMMIT_KEY) or "").strip() == "true"
+
+
+def set_pre_commit_check(root: Path | str, on: bool) -> None:
+    """The owner's switch (``iaso config pre-commit on|off``); on also writes the hook."""
+    import sys
+
+    if on:
+        install_pre_commit_hook(root, sys.executable)
+    _git(Path(root), "config", "--bool", PRE_COMMIT_KEY, "true" if on else "false", check=True)
+
+
+def run_pre_commit(core: Any) -> int:
+    """``--hook pre-commit``: the owner entries the staged tree adds against HEAD."""
+    root = Path(core.root)
+    tree = (_git(root, "write-tree") or "").strip()
+    held = owner_holds(root, "HEAD", tree) if tree else []
+    for line in held:
+        print(line)
+    return 1 if held else 0
+
+
 def refresh_post_hook(root: Path) -> None:
     """An older post-merge hook exits before Python for a merge commit and with mergeHold
     false; drop those lines so every merge reaches the withdrawal (SR-132)."""
@@ -202,7 +236,8 @@ def _install(root: Path, interpreter: str, hook: str) -> Path:
                                else owner_text.FOREIGN_COMMIT_HOOK)
     path.parent.mkdir(parents=True, exist_ok=True)
     text = {HOOK: hook_text, COMMIT_HOOK: commit_hook_text,
-            POST_HOOK: post_hook_text, LAND_HOOK: land_hook_text}[hook](interpreter)
+            POST_HOOK: post_hook_text, LAND_HOOK: land_hook_text,
+            PRE_COMMIT: pre_commit_hook_text}[hook](interpreter)
     path.write_bytes(text.encode("utf-8"))
     try:
         path.chmod(0o755)
@@ -234,6 +269,10 @@ def install_post_hook(root: Path, interpreter: str) -> Path:
 def install_land_hook(root: Path, interpreter: str) -> Path:
     """Write iaso's post-commit hook (idempotent); a foreign hook raises ``ForeignHookError``."""
     return _install(root, interpreter, LAND_HOOK)
+
+
+def install_pre_commit_hook(root: Path, interpreter: str) -> Path:
+    return _install(root, interpreter, PRE_COMMIT)
 
 
 def land_hook_path(root: Path) -> Path:
@@ -355,6 +394,7 @@ class PremergeReport:
     untested_links: tuple[str, ...] = ()  # SR-166: links the merge adds to files no test covers
     validate_errors: tuple[str, ...] = ()  # SR-306: every validate error of the result
     untraced: tuple[str, ...] = ()       # SR-200 EX-13: source no requirement owns (holds, 1)
+    owner_holds: tuple[str, ...] = ()    # SR-539: not the owner's word (holds)
     contradictions: tuple[str, ...] = ()  # SR-165: new requirements against live ones
     contradiction_notes: tuple[str, ...] = ()  # unsure verdicts: shown, never held on
     judge_note: str = ""                 # set when the contradiction check could not judge
@@ -617,7 +657,9 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     # test (``failing_tests_of``) with the work the judge cascade left
     # a settled conflict holds once: git wrote this commit's tree before its hook ran, so
     # the commit that finishes it ("finish the merge") records the settled version
-    held = bool(collisions or unstaged or unreadable or settled
+    tip = heads[0][0] if operation == "fast-forward" else (_git(root, "write-tree") or "").strip()
+    owner = owner_holds(root, base, tip) if tip else []
+    held = bool(collisions or unstaged or unreadable or settled or owner
                 or stale_links or untested_links or validate_errors or untraced
                 or (main and any(map(_record_file, outside))))
     code = 1 if held else 5 if main and (verification_holds(verification) or proofs) else \
@@ -633,11 +675,49 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
                             settled=settled, stale_links=tuple(stale_links),
                             untested_links=tuple(untested_links),
                             validate_errors=tuple(validate_errors), untraced=tuple(untraced),
+                            owner_holds=tuple(owner),
                             contradictions=tuple(contradictions),
                             contradiction_notes=tuple(contradiction_notes),
                             judge_note=judge_note, into_default=main,
                             operation=operation, exit=code)
     return _with_lines(report)
+
+
+def owner_holds(root: Path, base: str, tip: str = "HEAD") -> list[str]:
+    """SR-539: what ``base..tip`` adds that the owner store lacks, one line each: a log entry
+    that claims ``by: owner`` (an approval, a setting, a waiver) and a new ``freeze`` path.
+    ``tip`` is a commit or a tree."""
+    import json
+
+    import yaml
+
+    from iaso import ownerstore
+
+    root = Path(root)
+    out: list[str] = []
+    added = (_git(root, "diff", "--name-only", "-z", "--diff-filter=A", base, tip,
+                  "--", ".iaso/log") or "").split("\0")
+    for path in sorted(p for p in added if p.endswith(".json")):
+        try:
+            entry = json.loads(_git(root, "show", f"{tip}:{path}") or "")
+        except ValueError:
+            continue
+        payload = entry.get("payload") if isinstance(entry, dict) else None
+        if isinstance(payload, dict) and payload.get("by") == "owner" \
+                and not ownerstore.holds(root, entry):
+            out.append(f"  {entry.get('kind')} entry {path} says it is the owner's; the owner "
+                       "store does not hold it")
+
+    def frozen(rev: str) -> set[str]:
+        try:
+            data = yaml.safe_load(_git(root, "show", f"{rev}:.iaso/config.yaml") or "") or {}
+        except yaml.YAMLError:
+            return set()
+        return {str(g) for g in data.get("freeze") or ()} if isinstance(data, dict) else set()
+
+    out += [f"  new freeze path {g}: the owner's word does not cover it"
+            for g in sorted(frozen(tip) - frozen(base))]
+    return out
 
 
 def _untraced(core: Any, base: str, paths: Sequence[str], tips: Sequence[str],
@@ -1123,6 +1203,9 @@ def render(report: PremergeReport) -> list[str]:
                             "closed this branch; record a requirement linked implemented_by "
                             "it, or list it under trace.exempt in .iaso/config.yaml"
                             for p in report.untraced]))
+    if report.owner_holds:
+        out.append("not the owner's word, held until the owner's own entry covers it:")
+        out.extend(_capped(list(report.owner_holds)))
     if report.collisions:
         out.append("two different records hold one ID:")
         out.extend(_capped([owner_text.PREMERGE_COLLISION.format(record=r["id"])

@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Callable
+from datetime import UTC
 from pathlib import Path
 from typing import Any
 
@@ -535,6 +536,21 @@ def _awareness_section(args: argparse.Namespace) -> list[str]:
         return []
 
 
+def _oldest_question_line(root: Path) -> list[str]:
+    """SR-542: archive what is over due, then say how long the oldest waiting question waited."""
+    from datetime import datetime
+
+    from iaso import questions
+
+    now = datetime.now(UTC)
+    try:
+        questions.archive_old(root, now)
+        days = questions.oldest_wait_days(root, now)
+    except RuntimeError:   # no git checkout: no question store
+        return []
+    return [] if days is None else [f"the oldest question has waited {days} days"]
+
+
 def cmd_status(command: str, argv: list[str]) -> int:
     parser = _parser(command, "Counts, drift, what awaits you and the judge's approvals.")
     args = parser.parse_args(argv)
@@ -593,6 +609,7 @@ def cmd_status(command: str, argv: list[str]) -> int:
         lines.append("verification: no full verification pending")
     if data["auto_approve"]:
         lines.append(data["auto_approve"])
+    lines += _oldest_question_line(Path(_core(args).root))
     lines += _awareness_section(args)
     from iaso.landing import board_lines
 

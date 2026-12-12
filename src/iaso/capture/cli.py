@@ -415,7 +415,8 @@ def cmd_config(command: str, argv: list[str]) -> int:
 
     parser = _parser(command, "Owner settings: auto-approve on|off and show run in your own "
                      "terminal only (logged in the event log); card is retired.")
-    parser.add_argument("setting", choices=["auto-approve", "evaluator", "show", "card"])
+    parser.add_argument("setting", choices=["auto-approve", "evaluator", "pre-commit", "show",
+                                                        "card"])
     parser.add_argument("value", nargs="?", default=None)
     parser.add_argument("--backend", default="judge")
     parser.add_argument("--min-probability", type=float, default=0.9)
@@ -431,6 +432,14 @@ def cmd_config(command: str, argv: list[str]) -> int:
             from iaso.config import CARD_RETIRED
 
             print(CARD_RETIRED)  # SR-173: the setting is retired and changes nothing
+            return 0
+        if args.setting == "pre-commit":    # SR-539: the owner-entry check of each commit
+            from iaso.boundary import premerge
+
+            if args.value not in ("on", "off"):
+                parser.error("pre-commit takes on or off")
+            premerge.set_pre_commit_check(core.root, args.value == "on")
+            print(f"iaso: pre-commit check {args.value}")
             return 0
         if args.setting == "evaluator":     # SR-434
             from iaso.capture import evaluatorpref

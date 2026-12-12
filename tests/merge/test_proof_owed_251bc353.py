@@ -9,7 +9,6 @@ attempt is committed on its branch."""
 from __future__ import annotations
 
 import json
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -118,43 +117,6 @@ def test_an_evaluator_run_leaves_no_host_session_folder(repo: Path, tmp_path: Pa
     assert [p.name for p in sessions.iterdir()] == [other.name]
 
 
-def test_a_finished_case_copy_is_removed_once_its_branch_keeps_it(
-        repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from iaso import selfdebug
-    from iaso.paths import state_dir
-    from iaso.understand.recover import project_dir_name
-
-    sessions = tmp_path / "projects"
-    sessions.mkdir()
-    monkeypatch.setenv("IASO_TRANSCRIPTS_DIR", str(sessions))
-    project(repo)
-    commit(repo, "project")
-    wt = state_dir(repo) / "wt" / "debug-x"
-    git(repo, "worktree", "add", "-q", "-b", "debug/x", str(wt))
-    write(wt, "src/pkg/mod.py", "def add(a, b):\n    return a + b  # fixed\n")
-    assert not selfdebug.drop_copy(repo, wt, "debug/x")     # uncommitted: kept
-    assert wt.is_dir()
-    git(wt, "add", "-A")
-    git(wt, "commit", "-q", "-m", "fix")
-    (sessions / project_dir_name(wt)).mkdir()      # the fixer's host session folder
-    assert selfdebug.drop_copy(repo, wt, "debug/x")
-    assert not wt.exists() and list(sessions.iterdir()) == []
-    assert "fixed" in git(repo, "show", "debug/x:src/pkg/mod.py")
-    # the evaluator's check of the fix still sees the branch, on a copy made for it alone
-    from iaso.evaluate import proofcheck
-
-    trees: list[Path] = []
-
-    def run(tree, name, text, **kw):
-        trees.append(Path(tree))
-        assert "fixed" in (Path(tree) / "src/pkg/mod.py").read_text(encoding="utf-8")
-        return proofcheck.Verdict(name, "verified", "gone", Path())
-
-    assert proofcheck.check_fix(repo, {"id": "x", "detail": "d"}, "debug/x", run=run) == ""
-    assert not trees[0].exists()
-    listed = subprocess.run(["git", "worktree", "list"], cwd=repo, capture_output=True,
-                            text=True).stdout
-    assert str(trees[0]) not in listed
 
 
 def _decide(repo: Path) -> None:

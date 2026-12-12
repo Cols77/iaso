@@ -412,7 +412,10 @@ def missing_git_hooks(root: Path) -> list[str] | None:
     except (OSError, subprocess.CalledProcessError):
         return None
     hooks = Path(path) if Path(path).is_absolute() else Path(root) / path
-    return [n for n, m in {**pm.MARKERS, "pre-push": prepush.HOOK_MARKER}.items()
+    wanted = {**pm.MARKERS, "pre-push": prepush.HOOK_MARKER}
+    if not pm.pre_commit_check_on(root):    # SR-539: the pre-commit check is off until switched on
+        wanted.pop(pm.PRE_COMMIT)
+    return [n for n, m in wanted.items()
             if not (hooks / n).is_file() or m not in (hooks / n).read_text("utf-8", "replace")]
 
 

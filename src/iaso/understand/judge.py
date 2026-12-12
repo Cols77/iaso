@@ -189,6 +189,10 @@ def build(core: Any, session: str, **context: Any) -> Job | None:
     if context.get("pass"):
         inputs["pass"] = str(context["pass"])
         inputs["total"] = int(context.get("total") or len(records))
+    from iaso import questionedit  # SR-541: building waits while the judge reads these
+
+    for record in records if core.paths.question_store() is not None else ():
+        questionedit.mark_judging(core.root, str(record["id"]))
     return files.make_job(kind, session, SCHEMA_ID, inputs)
 
 
@@ -775,12 +779,22 @@ def to_ask(core: Any, session: str) -> list[Mapping[str, Any]]:
     """The open questions the agent is to ask now: those a study the owner reads first holds
     back wait (SR-336 EX-2), and only those on records this checkout's branch changes (SR-361:
     the rest wait in /iaso status). One list for clarify, the stop hook and the ask gate."""
-    from iaso import study
+    from iaso import questions, study
 
     later = study.first_keys(Path(core.root), session) | _typed_unread(core)
     ours = work_ids(core)
-    return [q for q in open_questions(core, session)
-            if q.get("key") not in later and _ids_of(q) & ours]
+    shared = core.paths.question_store() is not None
+    mine = {q["key"] for q in questions.for_session(core.root, session, ours)} if shared else None
+    owner = {q["key"]: q["session"] for q in questions.open_(core.root)} if shared else {}
+    asked = [q for q in open_questions(core, session)
+             if owner.get(q.get("key"), session) == session]
+    # SR-540: what an ended session left on this branch's records, read from its own file
+    for other in sorted(mine or ()):
+        if not any(q.get("key") == other for q in asked):
+            asked += [q for s in (state_dir(Path(core.root)) / "session").glob("*")
+                      if s.name != session
+                      for q in open_questions(core, s.name) if q.get("key") == other]
+    return [q for q in asked if q.get("key") not in later and _ids_of(q) & ours]
 
 
 def _typed_unread(core: Any) -> set[str]:
@@ -1106,6 +1120,21 @@ def _questions(core: Any, job: Job, answer: Mapping[str, Any], judged: Mapping[s
     return shaped, why
 
 
+def _share(core: Any, session: str, asked: Sequence[Mapping[str, Any]]) -> None:
+    """SR-540: list the questions in the one store in git's shared folder, so a session that
+    ended, or a command-line run, leaves them to the session that must ask them."""
+    from iaso import questions
+
+    if core.paths.question_store() is None:     # no git checkout: nothing to share
+        return
+    if session == files.CLI_SESSION:    # a command-line run belongs to the session that ran it
+        from iaso.stale import current_session
+        session = current_session(core.root)
+    for q in asked:
+        questions.raise_(core.root, session, str(q["key"]), sorted(_ids_of(q)),
+                         at=str(q.get("at") or "") or None)
+
+
 def _write_questions(core: Any, job: Job, judged: set[str], new: list[dict[str, Any]]) -> None:
     """The open questions file with this job's questions: the same question asked again
     gathers the records of both; a question whose every record this job judged again goes."""
@@ -1120,6 +1149,7 @@ def _write_questions(core: Any, job: Job, judged: set[str], new: list[dict[str, 
     kept = [q for q in old if q.get("key") not in by_key and not _ids_of(q) <= judged]
     if new or len(kept) != len(old):
         files.write_json_atomic(questions_path(core.root, job.session), [*kept, *new])
+    _share(core, job.session, new)
 
 
 def add_question(core: Any, session: str, question: Mapping[str, Any]) -> None:
@@ -1130,6 +1160,7 @@ def add_question(core: Any, session: str, question: Mapping[str, Any]) -> None:
             if q.get("job") != question.get("job")]
     files.write_json_atomic(questions_path(core.root, session),
                             [*kept, _stamp(dict(question), _branch_of(core.root))])
+    _share(core, session, [question])
 
 
 def reworded(root: Any, session: str) -> list[Mapping[str, Any]]:
@@ -1335,6 +1366,10 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
     asked = {str(r.get("id")): r for r in job.inputs.get("records") or ()
              if isinstance(r, Mapping)}
     index = core.index()
+    from iaso import questionedit
+
+    for rid in asked if core.paths.question_store() is not None else ():
+        questionedit.done_judging(core.root, rid)
     from iaso.config import model_of
 
     model = str(answer.get("model")

@@ -11,8 +11,8 @@ from .conftest_helpers import REPO
 
 pytestmark = pytest.mark.sr("SR-453")
 
-UNTRACKED_KINDS = ("browser-hello", "mod-hello", "selfdebug-review")
-TRACKED_KINDS = ("test-run", "approval", "rejection", "proof-verified", "proof-confirmed",
+UNTRACKED_KINDS = ("browser-hello", "mod-hello", "selfdebug-review", "test-run")  # SR-536
+TRACKED_KINDS = ("approval", "rejection", "proof-verified", "proof-confirmed",
                  "proof-not-verified", "config")
 
 

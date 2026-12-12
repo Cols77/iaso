@@ -31,3 +31,16 @@ def test_status_says_the_git_hooks_are_missing_when_only_pre_push_is_gone(
     assert main(["hosts", "status", "codex"]) == 0
     out = capsys.readouterr().out.splitlines()
     assert _says_hooks(out, "missing") and any("pre-push" in line for line in out), out
+
+
+def test_the_pre_commit_hook_counts_only_once_the_owner_switched_it_on(project: Path) -> None:
+    """SR-539: the pre-commit check is off until switched on, so a fresh install lacks nothing;
+    once it is on, a removed pre-commit hook is named."""
+    from iaso.boundary import premerge
+
+    codex.install(project, launcher="path")
+    assert common.missing_git_hooks(project) == []
+    premerge.set_pre_commit_check(project, True)
+    assert common.missing_git_hooks(project) == []
+    _hook(project, "pre-commit").unlink()
+    assert common.missing_git_hooks(project) == ["pre-commit"]
