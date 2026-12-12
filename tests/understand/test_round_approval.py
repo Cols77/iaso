@@ -425,19 +425,35 @@ def test_a_quiet_set_at_the_accept_bar_is_approved_whole_from_the_request(
 
 
 @pytest.mark.sr("SR-372")
-def test_a_quiet_set_record_below_the_bar_is_asked_and_nothing_approved(
+def test_a_quiet_set_record_below_the_bar_goes_back_to_the_agent_first(
         escalated: Path) -> None:
-    """Owner, 2026-12-12: 0.80 is too low to approve without an answer; the set waits and one
-    question names the weaker record instead of waiting silently."""
+    """Owner, 2026-12-12 ("Agent investigates first"): 0.80 is too low to approve without an
+    answer; the first time, the record goes back to the agent to reread the request, and no
+    question reaches the owner."""
     ids = ["INT-001", "SR-001", "SR-002"]
-    core = open_core(escalated)
-    _, _, applied = judged(core, ids, None, model_says(
+    _, _, applied = judged(open_core(escalated), ids, None, model_says(
         ("INT-001", 0.92, True), ("SR-001", 0.8, True), ("SR-002", 0.95, True)))
     assert approvals(applied) == []
+    assert judge.open_questions(open_core(escalated), SESSION) == []
+    assert any("not confident enough that SR-001" in n and "reword, narrow or split" in n
+               for n in applied.notes)
+
+
+@pytest.mark.sr("SR-372")
+def test_a_reworded_set_record_still_below_the_bar_asks_the_owner(
+        escalated: Path, write_record: Any) -> None:
+    """Owner, 2026-12-12: once the agent changed the record and the judge still reads it
+    below the bar, one question names it; nothing is approved."""
+    ids = ["INT-001", "SR-001", "SR-002"]
+    _, _, applied = judged(open_core(escalated), ids, None, model_says(
+        ("INT-001", 0.92, True), ("SR-001", 0.8, True), ("SR-002", 0.95, True)))
+    write(escalated, applied)
+    write_record(escalated, requirement_text(
+        1, "Pages rule 1", "Public pages follow rule 1 on every request", intent=1,
+        examples=(("page 1", "it is requested", "rule 1 holds"),)))
+    _, _, again = judged(open_core(escalated), ["SR-001"], None,
+                         model_says(("SR-001", 0.85, True)))
+    assert approvals(again) == []
     [question] = judge.open_questions(open_core(escalated), SESSION)
     assert [r["id"] for r in question["records"]] == ["SR-001"]
-    # the next job of the other records still waits: SR-001 is not clear at the bar
-    write(escalated, applied)
-    _, _, again = judged(open_core(escalated), ["SR-002"], None,
-                         model_says(("SR-002", 0.95, True)))
-    assert approvals(again) == []
+    assert not any("not confident enough" in n for n in again.notes)

@@ -362,6 +362,30 @@ def _correction(job: Job, item: Mapping[str, Any], record: Any, index: Mapping[s
         "reason": "capture-error", "answers": list(cited)}}
 
 
+def _below_before(core: Any, record: Any, bar: float) -> bool:
+    """Whether an earlier version of ``record`` was already judged below the accept ``bar``
+    with no answer (and so sent back to the agent once): a logged verdict on its id at
+    another hash that cites no answer and does not clear the bar."""
+    return any(e.kind == "verdict" and e.payload.get("id") == record.id
+               and e.payload.get("hash") != record.hash and not e.payload.get("answers")
+               and e.payload.get("verdict") == "supported"
+               and not (e.payload.get("clear") is True and not e.payload.get("beyond")
+                        and _confidence(e.payload.get("score")) >= bar)
+               for e in core.events())
+
+
+def _low_back(core: Any, session: str, low: Mapping[str, str]) -> str:
+    """Owner, 2026-12-12 ("Agent investigates first"): a set record the judge reads below the
+    accept bar goes back to the agent once before the owner is asked."""
+    from iaso.understand import worker
+
+    line = "iaso: the judge is not confident enough that " + "; ".join(
+        f"{i} ({why})" for i, why in low.items()) + " says what the owner asked: reread the " \
+        "owner's request and reword, narrow or split it; the edit goes back to the judge"
+    worker.say(core.root, session, line)
+    return line
+
+
 def _sent_back(core: Any, session: str, sent: Mapping[str, str]) -> str:
     """SR-209 EX-2: the owner's latest words contradict these records; the agent rewords each
     and the edit goes back to the judge."""
@@ -1324,6 +1348,7 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
     in_sets = escalated_ids(core)
     bar = _accept_bar(core) if in_sets else 1.0
     weak: list[str] = []                    # set records below the bar with no answer: asked
+    low: dict[str, str] = {}                # ... the first time: back to the agent instead
     asks: list[dict[str, Any]] = []         # SR-497: questions the judge's own reading adds
     dropped: dict[str, list[str]] = {}      # SR-496: record id -> guards a new path drops
     for raw in answer.get("verdicts") or ():
@@ -1398,8 +1423,10 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
                 rounds[record.id] = ("auto-model", {
                     "model": payload["model"], "confidence": confidence, "clear": True,
                     "model_version": str(raw.get("judge") or payload["model"])}, [])
-            else:
+            elif _below_before(core, record, bar):  # reworded and still below: the owner
                 weak.append(record.id)
+            else:                                   # first time: the agent investigates
+                low[record.id] = f"confidence {confidence:.2f}, below {bar:.2f}"
         elif not cited and verdict == "supported":  # SR-372: only a contradiction or new
             quiet.add(record.id)                    # intent asks the owner
         if cited and payload.get("answer_corrects"):   # SR-252 EX-4: a real 'no' label
@@ -1429,7 +1456,7 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
     approved = {str(i.get("id")) for e in confirmed if e["kind"] == "approval"
                 for i in e["payload"]["records"]}
     askable = {i: h for i, h in judged.items()
-               if i not in approved | quiet | set(waits) | set(held) | set(sent)}
+               if i not in approved | quiet | set(waits) | set(held) | set(sent) | set(low)}
     answer = {**answer, "questions": [*(answer.get("questions") or ()),
                                       *(_drop_question(i, g) for i, g in dropped.items()
                                         # SR-496: one question per drop, the judge's own if any
@@ -1444,7 +1471,7 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
 
     set_aside(core.root, refused)
     covered = {i for q in [*shaped, *open_questions(core, job.session)] for i in _ids_of(q)}
-    covered |= set(held) | set(sent)
+    covered |= set(held) | set(sent) | set(low)
     waits.update({i: "it contradicts nothing the owner said; no question is asked"
                   for i in quiet if i not in approved | covered | set(waits)})
     why = "; ".join(w for _, w in refused) or "the judge asked no question about it"
@@ -1453,6 +1480,8 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
         notes.append(_say_waiting(core, job.session, waits))
     if sent:
         notes.append(_sent_back(core, job.session, sent))
+    if low:
+        notes.append(_low_back(core, job.session, low))
     if job.inputs.get("pass") == backlog.PASS:
         notes.extend(backlog.after_job(core, job, verdicts=[
             e["payload"] for e in entries if e["kind"] == "verdict"]).notes)
