@@ -10,10 +10,10 @@ confirmed, a decision that matters, or a test that passed before and now fails.
 ## Install
 
 In Claude Code, add iaso's repository as a plugin marketplace (its GitHub `owner/repo`, a git
-URL, or a local clone's path) and install iaso from it:
+URL, or a local clone's path) and install iaso from it. For the public repository:
 
 ```
-/plugin marketplace add <iaso's repository>
+/plugin marketplace add Cols77/iaso
 /plugin install iaso@iaso
 ```
 
@@ -36,8 +36,7 @@ per session and nothing else.
 - Skills that ground the agent's work in your records and clarify your intent before it builds.
 - Background checks on session start, each prompt, each edit and each turn's end, each bounded
   by a timeout so iaso never holds your session.
-- On Claude Code builds that load mods, a panel above the prompt with iaso's status and each
-  card that waits for you, with buttons to confirm, ask for a change or leave it open.
-  A card is either a read-back of what iaso understood or a choice between options.
+- On Claude Code builds that load mods, a panel above the prompt with iaso's status and the
+  questions that wait for you.
 
 iaso is MIT licensed (see `LICENSE`).

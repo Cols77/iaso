@@ -1,3 +1,5 @@
+Status: internal, historical: an implementation plan from October 2026; the feature it plans has since been built or reworked.
+
 # INT-110: every question asked on the spot, through the agent
 
 Records: INT-110, SR-361 (asked when raised, supersedes SR-334), SR-362 (the agent rewords,
