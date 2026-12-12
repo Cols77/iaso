@@ -32,9 +32,24 @@ def problem(entry: LogEntry, core: Any) -> str | None:
         return "auto-model approval carries no model or confidence"
     if auto.get("clear") is not True:
         return "auto-model approval without the judge model saying the intent is clear"
-    if not payload.get("answers"):
+    if not payload.get("answers") and not from_request(payload, core):
         return "auto-model approval without a question round (it cites no answer)"
     return None
+
+
+def from_request(payload: Mapping[str, Any], core: Any) -> bool:
+    """Owner, 2026-12-12 ("Request at 0.90, else ask"): an auto-model approval of an escalated
+    set that cites no answer rests on the request text alone, only when its confidence (the
+    lowest of the set) reaches the configured accept bar (``Thresholds.accept``)."""
+    from iaso.judgment.tiers import Thresholds
+
+    auto, bar = payload.get("auto"), Thresholds().accept
+    if core is not None:
+        bar = Thresholds.from_config(core.config.judgment.judge).accept
+    confidence = auto.get("confidence") if isinstance(auto, Mapping) else None
+    return isinstance(payload.get("set"), Mapping) and not payload.get("answers") \
+        and isinstance(confidence, (int, float)) and not isinstance(confidence, bool) \
+        and confidence >= bar
 
 
 def cited_answers_problem(payload: Mapping[str, Any], logged: Mapping[str, Mapping[str, Any]],

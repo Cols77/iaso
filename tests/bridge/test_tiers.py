@@ -111,3 +111,15 @@ def test_context_limits_follow_the_normalized_version(monkeypatch) -> None:
     monkeypatch.setattr(state, "VERSION_LIMITS", {"jev-1.13.0": big, "jev-0.9.0": small})
     assert state.context_limits("typesafe/jev-1.13-20260917") == big
     assert state.context_limits("jev-2.0") == small
+
+
+def test_normalize_version_drops_an_openrouter_variant_suffix() -> None:
+    """A ``:free`` (or ``:nitro``) variant names the same version as its dated snapshot, so a
+    confident answer is not routed escalate-llm for drift."""
+    from iaso.judgment.tiers import route, same_version
+
+    assert same_version("perplexity/pplx-decider-v1.3:free",
+                        "perplexity/pplx-decider-v1.3-20261112")
+    assert same_version("vendor/model-2:nitro", "model-2")
+    assert route(0.95, resolved_version="perplexity/pplx-decider-v1.3-20261112",
+                 validated_against="perplexity/pplx-decider-v1.3:free") == "accept"

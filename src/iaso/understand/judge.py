@@ -400,18 +400,28 @@ def _after_round(core: Any, record: Any, raw: Mapping[str, Any], payload: Mappin
     return None
 
 
+def _accept_bar(core: Any) -> float:
+    """The configured accept bar (``Thresholds.accept``): a set record with no owner answer on
+    file approves from the request text only at or above it (owner, 2026-12-12)."""
+    from iaso.judgment.tiers import Thresholds
+
+    return Thresholds.from_config(core.config.judgment.judge).accept
+
+
 def _clear_before(core: Any, record: Any) -> tuple[float, list[str]] | None:
     """The confidence and cited answers of the latest verdict on ``record`` at its version
     after a round, when it is clear and cites every answer logged about it at that version;
-    else None (a set waits for its other records across jobs)."""
+    with no answer logged, the latest verdict when it is clear at the accept bar; else None
+    (a set waits for its other records across jobs)."""
     now = [e.digest for e in premise.answer_entries(core, record)]
     for e in reversed(core.events()):
         p = e.payload
         if e.kind == "verdict" and p.get("id") == record.id and p.get("hash") == record.hash \
-                and p.get("answers"):
+                and (p.get("answers") or not now):
             if p.get("verdict") == "supported" and p.get("clear") is True \
                     and not p.get("contradicts") and not p.get("beyond") \
-                    and p.get("answers") == now:
+                    and (p.get("answers") or []) == now \
+                    and (now or _confidence(p.get("score")) >= _accept_bar(core)):
                 return _confidence(p.get("score")), now
             return None
     return None
@@ -1256,6 +1266,21 @@ def _narrowing_question(record_id: str, text: str) -> dict[str, Any]:
                          "consequence": "The limit stays, and the work covers only that."}]}
 
 
+def _weak_set_question(ids: Sequence[str]) -> dict[str, Any]:
+    """Owner, 2026-12-12: the records of a large request the judge reads below the accept bar
+    with no answer on file, asked in one question instead of waiting silently."""
+    names = ", ".join(ids)
+    return {"question": f"Your request does not say clearly enough on its own that {names} "
+                        "is what you want. Is it?",
+            "header": "Unsure reading", "records": list(ids),
+            "principle": "unsure reading of a large request",
+            "recommended_reason": "the reading follows your request",
+            "options": [{"label": "Yes, as written",
+                         "consequence": "The request is approved with this reading."},
+                        {"label": "No, I will say what I mean",
+                         "consequence": "The reading is changed to your words first."}]}
+
+
 def _drop_question(record_id: str, dropped: Sequence[str]) -> dict[str, Any]:
     """SR-496 EX-3: the judge's own question about a dropped guard."""
     names = ", ".join(guards.say(g) for g in dropped)
@@ -1297,6 +1322,8 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
     from iaso.capture.spec import escalated_ids
 
     in_sets = escalated_ids(core)
+    bar = _accept_bar(core) if in_sets else 1.0
+    weak: list[str] = []                    # set records below the bar with no answer: asked
     asks: list[dict[str, Any]] = []         # SR-497: questions the judge's own reading adds
     dropped: dict[str, list[str]] = {}      # SR-496: record id -> guards a new path drops
     for raw in answer.get("verdicts") or ():
@@ -1364,7 +1391,16 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
                          "again")
             continue
         judged[record.id] = record.hash
-        if not cited and verdict == "supported":    # SR-372: only a contradiction or new
+        if not cited and verdict == "supported" and record.id in in_sets:
+            # owner, 2026-12-12: no answer on file, the request text approves its set at the bar
+            if raw.get("clear") is True and confidence >= bar and not beyond and not contradicts:
+                quiet.add(record.id)
+                rounds[record.id] = ("auto-model", {
+                    "model": payload["model"], "confidence": confidence, "clear": True,
+                    "model_version": str(raw.get("judge") or payload["model"])}, [])
+            else:
+                weak.append(record.id)
+        elif not cited and verdict == "supported":  # SR-372: only a contradiction or new
             quiet.add(record.id)                    # intent asks the owner
         if cited and payload.get("answer_corrects"):   # SR-252 EX-4: a real 'no' label
             corrections.append(_correction(job, item, record, index, decider, cited))
@@ -1400,7 +1436,8 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
                                         if not any(i in {str(r.get("id") if isinstance(
                                             r, Mapping) else r) for r in q.get("records") or ()}
                                                    for q in answer.get("questions") or ())),
-                                      *asks]}
+                                      *asks,
+                                      *([_weak_set_question(weak)] if weak else [])]}
     shaped, refused = _questions(core, job, answer, askable, index) if askable else ([], [])
     _write_questions(core, job, set(judged), shaped)
     from iaso.judgment import set_aside

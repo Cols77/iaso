@@ -404,3 +404,40 @@ def test_a_decisions_own_answers_are_found_in_the_one_scan_of_the_log() -> None:
         decision = NS(kind="decision", fields=fields)
         assert [e.digest for e in premise.decided_by(core, decision)] == [f"sha256:{n}"]
     assert Counted.scans == 1
+
+
+@pytest.mark.sr("SR-372")
+def test_a_quiet_set_at_the_accept_bar_is_approved_whole_from_the_request(
+        escalated: Path) -> None:
+    """Owner, 2026-12-12 ("Request at 0.90, else ask"): no answer on file, every record of the
+    set supported and clear at 0.90 or more: one approval of the whole set, citing no answer."""
+    ids = ["INT-001", "SR-001", "SR-002"]
+    _, _, applied = judged(open_core(escalated), ids, None, model_says(
+        ("INT-001", 0.92, True), ("SR-001", 0.9, True), ("SR-002", 0.95, True)))
+    [approval] = approvals(applied)
+    assert {r["id"] for r in approval["records"]} == set(ids)
+    assert approval["by"] == "auto-model" and approval["auto"]["confidence"] == 0.9
+    assert approval["set"]["anchor"] == "INT-001" and "answers" not in approval
+    assert approval["prompt_digest"]
+    write(escalated, applied)
+    assert problems(escalated) == []
+    assert {state(escalated, i) for i in ids} == {("confirmed", "auto-model")}
+
+
+@pytest.mark.sr("SR-372")
+def test_a_quiet_set_record_below_the_bar_is_asked_and_nothing_approved(
+        escalated: Path) -> None:
+    """Owner, 2026-12-12: 0.80 is too low to approve without an answer; the set waits and one
+    question names the weaker record instead of waiting silently."""
+    ids = ["INT-001", "SR-001", "SR-002"]
+    core = open_core(escalated)
+    _, _, applied = judged(core, ids, None, model_says(
+        ("INT-001", 0.92, True), ("SR-001", 0.8, True), ("SR-002", 0.95, True)))
+    assert approvals(applied) == []
+    [question] = judge.open_questions(open_core(escalated), SESSION)
+    assert [r["id"] for r in question["records"]] == ["SR-001"]
+    # the next job of the other records still waits: SR-001 is not clear at the bar
+    write(escalated, applied)
+    _, _, again = judged(open_core(escalated), ["SR-002"], None,
+                         model_says(("SR-002", 0.95, True)))
+    assert approvals(again) == []
