@@ -23,7 +23,7 @@ def test_staging_during_a_merge_leaves_other_sessions_entries_untracked(repo: Pa
     core = open_core(repo)
     # entries of another session, lying untracked in the checkout before the merge
     left = [core.log_append("events", "rejection", {"reason": "left by another session"}),
-            core.log_append("evidence", "test-run", {"full": False, "passed": True})]
+            core.log_append("evidence", "merge-evidence", {"branch": "x", "head": "abc"})]
     log._WRITTEN.clear()                      # ... written by another process
     git(repo, "checkout", "-q", "-b", "work")
     (repo / "notes.txt").write_text("work\n", encoding="utf-8")

@@ -406,7 +406,8 @@ def keep_round(wt: Path, label: str) -> None:
     """SR-534: a round's changes end as a commit on the copy's branch, so none is lost."""
     _git(wt, "add", "-A")
     if _git(wt, "diff", "--cached", "--name-only").strip():
-        _git(wt, "commit", "-q", "-m", f"iaso fixer: {label}"[:200])
+        # an attempt kept, not a landing: no hook may refuse it
+        _git(wt, "commit", "-q", "--no-verify", "-m", f"iaso fixer: {label}"[:200])
 
 
 def _touched(wt_core: Any, wt: Path) -> dict[str, str]:
@@ -418,6 +419,13 @@ def _touched(wt_core: Any, wt: Path) -> dict[str, str]:
             if any((link.target.path or "") in changed for link in getattr(r, "links", ()))}
 
 
+def _base(wt: Path) -> str:
+    """The newest commit that is no kept attempt (SR-534): what the fix is measured against,
+    so a later round still sees the whole change of the rounds before it."""
+    return _git(wt, "rev-list", "-1", "--invert-grep", "--grep=^iaso fixer: round",
+                "HEAD").strip() or "HEAD"
+
+
 def _without(wt: Path, test: str, runner: Runner, *spec: str) -> tuple[bool, str] | None:
     """``test`` run with the change to ``spec`` taken out, and the change back after; None when
     there is no such change."""
@@ -425,7 +433,7 @@ def _without(wt: Path, test: str, runner: Runner, *spec: str) -> tuple[bool, str
         patch = Path(tmp) / "fix.patch"
         _changed(wt)
         patch.write_bytes(subprocess.run(
-            ["git", "diff", "--cached", "--binary", "HEAD", "--", *spec], cwd=wt,
+            ["git", "diff", "--cached", "--binary", _base(wt), "--", *spec], cwd=wt,
             capture_output=True, check=True).stdout)
         if not patch.stat().st_size:
             return None

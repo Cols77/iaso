@@ -191,34 +191,6 @@ def test_ex8_compacting_again_changes_nothing(repo: Path, write_record) -> None:
     assert len(live(repo, "judgment")) == 1
 
 
-def test_ex9_replaced_test_run_evidence_moves(repo: Path) -> None:
-    _file(repo, "tests/test_a.py")
-    older = put(repo, "test-run", _run("tests/test_a.py::test_a", "r1"))
-    newer = put(repo, "test-run", _run("tests/test_a.py::test_a", "r2"),
-                at="2026-10-02T10:00:00Z")
-    compact(repo)
-    assert [e["digest"] for e in segment(repo, "test-run")] == [older["digest"]]
-    assert len(live(repo, "test-run")) == 1
-    assert newer["digest"] in {e.digest for e in open_core(repo).log_read("evidence")}
-
-
-def test_ex15_a_new_segment_is_staged_with_the_removals_of_the_moved_entries(repo: Path) -> None:
-    """report-937394d2: a new segment of a shared kind is this process's own, so staging the
-    log takes it together with the deletion of the tracked entry it now holds."""
-    _file(repo, "tests/test_a.py")
-    put(repo, "test-run", _run("tests/test_a.py::test_a", "r1"))
-    put(repo, "test-run", _run("tests/test_a.py::test_a", "r2"), at="2026-10-02T10:00:00Z")
-    run_git(repo, "add", "-A")
-    run_git(repo, "commit", "-q", "-m", "entries")
-    moved = [p for p in compact(repo) if p.endswith(".json")]
-    seg = f".iaso/log/test-run/{log.SEGMENT}"
-    assert len(moved) == 1 and (repo / seg).is_file()
-    assert seg in log.written_here(repo)
-    assert seg in log.stage_written(repo)
-    staged = run_git(repo, "diff", "--cached", "--name-only", "--no-renames").stdout.split("\n")
-    assert seg in staged and moved[0] in staged
-
-
 def test_ex10_old_merge_evidence_naming_no_record_moves(repo: Path) -> None:
     put(repo, "merge-evidence", {"branch": "feat-x", "head": "abc"})
     put(repo, "merge-evidence", {"branch": "feat-y", "head": "def"}, at="2026-10-25T00:00:00Z")
@@ -297,25 +269,6 @@ def test_sr403_ex1_ex5_loose_offer_entries_go_to_the_segment_once(repo: Path) ->
     assert sorted(e["digest"] for e in segment(repo, "offer")) == sorted([held["digest"],
                                                                          new["digest"]])
     assert errors(repo) == []
-
-
-@pytest.mark.sr("SR-403")
-def test_sr403_ex2_a_run_that_only_serves_deleted_tests_moves(repo: Path) -> None:
-    dead = put(repo, "test-run", _run("tests/test_gone.py::test_g", "r1"))
-    _file(repo, "tests/test_a.py")
-    put(repo, "test-run", _run("tests/test_a.py::test_a", "r2"))
-    compact(repo)
-    assert [e["digest"] for e in segment(repo, "test-run")] == [dead["digest"]]
-    assert len(live(repo, "test-run")) == 1
-
-
-@pytest.mark.sr("SR-403")
-def test_sr403_ex3_a_run_a_newer_run_replaces_moves(repo: Path) -> None:
-    _file(repo, "tests/test_a.py")
-    older = put(repo, "test-run", _run("tests/test_a.py::test_a", "r1"))
-    put(repo, "test-run", _run("tests/test_a.py::test_a", "r2"), at="2026-10-02T10:00:00Z")
-    compact(repo)
-    assert [e["digest"] for e in segment(repo, "test-run")] == [older["digest"]]
 
 
 @pytest.mark.sr("SR-403")

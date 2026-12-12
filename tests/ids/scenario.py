@@ -71,6 +71,14 @@ def build(tmp_path: Path, *, approve: bool = True, merge: bool = True,
     open_core(other).add_link("SR-002", "verified_by", Target(path="tests/test_export.py"))
     third = commit_all(other, "link the export tests\n\nSR: SR-002")
     clone_log = run_git(other, "log", "--format=%H %B", "main")
+    # the clone's owner is the origin's owner: the hooks of both write one owner store (SR-537)
+    from iaso.paths import IasoPaths
+
+    mine, theirs = IasoPaths(other).owner_store(), IasoPaths(origin).owner_store()
+    if mine and mine.is_dir():
+        theirs.mkdir(parents=True, exist_ok=True)
+        for entry in mine.iterdir():
+            (theirs / entry.name).touch()
 
     sr = _requirement(origin, "relay checks", "relays are checked")
     assert sr == "SR-002"

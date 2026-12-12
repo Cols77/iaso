@@ -55,7 +55,9 @@ def _models(repo: Path) -> list[dict]:
 
 
 def _commits(repo: Path) -> str:
-    return _git(repo, "rev-list", "--count", f"main..{BRANCH}").strip()
+    # a failed round's kept attempt (SR-534) is no fix
+    return _git(repo, "rev-list", "--count", "--invert-grep", "--grep=^iaso fixer: round",
+                f"main..{BRANCH}").strip()
 
 
 def test_ex1_the_case_names_three_stages_with_their_models_and_the_review_is_its_own_run(

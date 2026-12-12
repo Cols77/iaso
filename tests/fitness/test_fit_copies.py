@@ -99,7 +99,7 @@ def test_ex1_a_failed_round_is_a_commit_and_the_copy_is_clean(main: Path) -> Non
 
 
 def _unused(main: Path, name: str, *, detached: bool = False) -> Path:
-    path = main.parent / "plumb-wt" / name
+    path = main.parent / "sibling-wt" / name
     git(main, "worktree", "add", "-q", *(["--detach", str(path)] if detached
                                          else ["-b", name, str(path)]))
     (path / "work.txt").write_text(f"work of {name}\n", encoding="utf-8")

@@ -16,6 +16,7 @@ from debug.test_selffix import (  # noqa: F401
     Judge,
     Runner,
     _fix,
+    _fix_commits,
     _git,
     _state,
     fixes_add,
@@ -97,13 +98,13 @@ def test_ex1_without_the_record_the_case_stays_open(iaso_repo: Path, monkeypatch
         RuntimeError("no judge can read the record")), raising=False)
     out, _, _ = _gfix(iaso_repo, Fixer(adds_helper), GuardJudge(), rounds=1)
     assert out.state != "fixed" and _state(iaso_repo) == "open"
-    assert _git(iaso_repo, "rev-list", "--count", f"main..{BRANCH}").strip() == "0"
+    assert _fix_commits(iaso_repo) == "0"
 
 
 def test_ex1_a_new_record_the_judge_refuses_commits_nothing(iaso_repo: Path) -> None:
     out, _, _ = _gfix(iaso_repo, Fixer(adds_helper), GuardJudge(within=False), rounds=1)
     assert out.state != "fixed"
-    assert _git(iaso_repo, "rev-list", "--count", f"main..{BRANCH}").strip() == "0"
+    assert _fix_commits(iaso_repo) == "0"
 
 
 def test_ex2_a_fix_inside_linked_code_keeping_its_meaning_commits_as_before(
@@ -123,7 +124,7 @@ def test_ex4_code_added_to_a_linked_file_is_checked_against_its_requirement(
     assert judge.within_asked, "the judge was never asked whether the added code is in SR-001"
     assert "rounded" in str(judge.within_asked[0])
     assert out.state in ("owner", "reported") and _state(iaso_repo) == "open"
-    assert _git(iaso_repo, "rev-list", "--count", f"main..{BRANCH}").strip() == "0"
+    assert _fix_commits(iaso_repo) == "0"
 
 
 def test_ex4_added_code_within_the_requirement_passes(iaso_repo: Path) -> None:
@@ -163,7 +164,7 @@ def test_ex3_a_fixer_editing_a_record_itself_asks_and_commits_nothing(
         iaso_repo: Path, step) -> None:
     out, _, _ = _gfix(iaso_repo, Fixer(step), GuardJudge(), rounds=1)
     assert out.state == "owner" and _state(iaso_repo) == "open"
-    assert _git(iaso_repo, "rev-list", "--count", f"main..{BRANCH}").strip() == "0"
+    assert _fix_commits(iaso_repo) == "0"
     from iaso import stale
     from iaso.understand import judge as judges
 
@@ -198,4 +199,4 @@ def test_ex1_no_reachable_judge_holds_the_case_and_commits_nothing(
     out, _, _ = _gfix(iaso_repo, Fixer(adds_helper), PlainJudge(Meaning(True, "same", 0.9)),
                       rounds=1)
     assert out.state != "fixed" and "no judge" in out.detail
-    assert _git(iaso_repo, "rev-list", "--count", f"main..{BRANCH}").strip() == "0"
+    assert _fix_commits(iaso_repo) == "0"

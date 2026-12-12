@@ -30,7 +30,9 @@ pytestmark = pytest.mark.sr("SR-509")
 
 
 def _commits(repo: Path) -> str:
-    return _git(repo, "rev-list", "--count", f"main..{BRANCH}").strip()
+    # a failed round's kept attempt (SR-534) is no fix
+    return _git(repo, "rev-list", "--count", "--invert-grep", "--grep=^iaso fixer: round",
+                f"main..{BRANCH}").strip()
 
 
 def _dec(wt: Path) -> Path:
