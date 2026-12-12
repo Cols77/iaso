@@ -109,6 +109,9 @@ export type IasoKnown = {
     state: string; history: string[] }[]
 }
 
+/** The settings pane's tabs and the values `iaso mod settings --json` gives (SR-543). */
+export type IasoSettings = { tabs: string[]; evaluator_mode: string }
+
 /** One loop of the project as `iaso mod loops --json` gives it (SR-393): an intent loop, a
  * problem being fixed or an evaluate run, live or idle. */
 export type IasoLoopRow = {
@@ -180,6 +183,7 @@ declare module 'claude-code' {
       /** the loop the pane shows (SR-305); `known`: the known problems pane was opened (SR-367); `loops`: the loops pane's state (SR-393) */
       pane: IasoPane
       known: IasoKnown
+      settings: IasoSettings
       loops: IasoLoops
     }
   }

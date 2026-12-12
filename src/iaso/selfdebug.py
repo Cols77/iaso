@@ -921,6 +921,10 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                 else:
                     up = _larger(level, model, benchmark)
                     pre = (benchmark or {}).get("next")     # an unattended run's pre-pick
+                    if pre is None and benchmark is not None:   # SR-545: else the settings pane's
+                        from iaso.settingspane import self_fix
+
+                        pre = self_fix()
                     moved = ""
                     if pre == "stay" or (pre == "up" and up):
                         # SR-514: the owner's pick made up front; the run goes on and logs it

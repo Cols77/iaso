@@ -19,6 +19,8 @@ All of them take ``--session <id>`` and read one JSON object on stdin; none take
   only. Answer ``{open, issues: [{id, title, symptom, cause, fix, fixed, state, history}]}``.
 - ``loops``  stdin ``{}``: the loops of the project the band counts and its pane lists (SR-393),
   read only: what ``iaso loops --json`` answers, with the one change stamp's path.
+- ``settings`` stdin ``{}`` or ``{"tab": ..., <change>}``: the settings pane (SR-543): saves the
+  change when one is given (refused, exit 3, when it is not valid), answers ``iaso.settingspane.read``.
 - ``reopen`` ``--loop <id>``, stdin ``{"key": "<64 hex>"}``: the owner pressed reopen on an idle
   loop's row: a new session opens on it in its own window (SR-394). Answer ``{opened, command,
   line}``; on a live loop its window is brought forward instead (SR-414, answer ``{opened: false,
@@ -51,7 +53,7 @@ def _answer(data: Any, as_json: bool) -> None:
 def run(command: str, argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="iaso mod")
     parser.add_argument("action",
-                        choices=("hello", "room", "study", "known", "loops", "reopen", "send"))
+                        choices=("hello", "room", "study", "known", "loops", "reopen", "send", "settings"))
     add_common(parser)
     parser.add_argument("--session", required=True)
     parser.add_argument("--study", default=None)
@@ -80,6 +82,17 @@ def run(command: str, argv: list[str]) -> int:
             from iaso.understand import loops
 
             _answer(loops.listing(root), args.as_json)
+            return EXIT_OK
+        if args.action == "settings":
+            from iaso import settingspane
+
+            if payload.get("tab"):
+                refusal = settingspane.save(root, str(payload["tab"]),
+                                            **{k: v for k, v in payload.items() if k != "tab"})
+                if refusal:
+                    print(f"iaso mod settings: {refusal}", file=sys.stderr)
+                    return EXIT_REFUSED
+            _answer(settingspane.read(root), args.as_json)
             return EXIT_OK
         if args.action == "reopen":
             from iaso.understand import loops

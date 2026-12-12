@@ -101,6 +101,14 @@ def resolve(core: Any, session: str | None = None,
         # provider setting: it leads, and the ordered list the settings name stays its fallback
         first = _checked([named_pick[0]], f"understand.parts.{role}")[0]
         return [first, *[n for n in named if n != first]], None
+    agent = process_agent()
+    defaults = owner_settings().get("agent_defaults")
+    if agent and isinstance(defaults, dict) and defaults:   # SR-548: one default per agent
+        if agent in defaults:
+            where = f"understand.agent_defaults.{agent}"
+            return _checked([str(defaults[agent]).strip().lower()], where), None
+        if named:
+            return named, f"no default is set for {agent}: using the settings order"
     if named:
         return named, None
     installed = _installed()
