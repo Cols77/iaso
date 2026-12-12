@@ -132,6 +132,16 @@ def _run_case(args: Any, task: Any, stand_in: Any, extra: dict[str, Any]) -> int
     return 0
 
 
+# SR-344: the cap an evaluate run has when no flag changes it (--no-limits removes it)
+DEFAULT_CAP = {"exchanges": 6, "turns": 30, "minutes": 30}
+
+
+def capped(limits: dict[str, Any], no_limits: bool) -> dict[str, Any]:
+    """SR-344: each part not named takes the default cap; --no-limits keeps none."""
+    return limits if no_limits else {k: DEFAULT_CAP[k] if v is None else v
+                                     for k, v in limits.items()}
+
+
 def run(command: str, argv: list[str]) -> int:
     import argparse
 
@@ -176,14 +186,9 @@ def run(command: str, argv: list[str]) -> int:
                              "logs it (without it the run ends as waiting for the pick)")
     parser.add_argument("--root", default=None)
     args = parser.parse_args(argv)
-    named = {"exchanges": args.max_exchanges, "turns": args.max_turns,
-             "minutes": args.max_minutes}
-    if not args.no_limits and all(v is None for v in named.values()):
-        # the owner chooses: the agent asks with the question tool, never picks for them
-        print("iaso: evaluate: the run's limits are the owner's choice; ask them with the "
-              "question tool, then pass --max-exchanges N --max-turns N --max-minutes N "
-              "(any of them) or --no-limits")
-        return 2
+    limits = {"exchanges": args.max_exchanges, "turns": args.max_turns,
+              "minutes": args.max_minutes}
+    limits = capped(limits, args.no_limits)
     root = resolve_root(args.root)
     if args.host == "hermes":
         import functools
@@ -238,7 +243,7 @@ def run(command: str, argv: list[str]) -> int:
         args.owner_model = args.owner_model or "haiku"
         stand_in, extra = owner.ScriptedOwner(args.owner_model, root=root), {}
     kw = {"model": args.model, "binary": binary, "owner": stand_in, **extra,
-          "runs_dir": Path(args.runs_dir) if args.runs_dir else None, "limits": named}
+          "runs_dir": Path(args.runs_dir) if args.runs_dir else None, "limits": limits}
     task = tasks.load(args.task)
     if args.host == "hermes":
         # DEC-712: the run uses a throwaway Hermes profile holding the key in its own
