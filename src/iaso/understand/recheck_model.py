@@ -58,8 +58,11 @@ def request_clear(verdict: Mapping[str, Any], bar: float) -> bool:
 def from_request(entry: LogEntry, core: Any) -> bool:
     """Owner, 2026-12-12 ("Request at 0.90, else ask"): an auto-model approval that cites no
     answer rests on the request text alone only when it names a real escalated set whole and,
-    for each record at the hash it names, the latest verdict logged before it is
-    ``request_clear``. The approval's own confidence is never trusted."""
+    for each record at the hash it names, the latest verdict logged before it (a worker-only
+    kind) was given in that set and is ``request_clear``, no owner answer about the record is
+    logged between that verdict and the approval, and no rejection or revocation of it at
+    that version before the approval. The approval's own confidence is never
+    trusted. A new owner message changes the record through capture: a new hash."""
     payload = entry.payload
     named_set = payload.get("set")
     if core is None or payload.get("answers") or not isinstance(named_set, Mapping) \
@@ -78,15 +81,28 @@ def from_request(entry: LogEntry, core: Any) -> bool:
              if isinstance(r, Mapping)}
     if {i for i, _ in named} != set(whole) or len(named) != len(whole):
         return False
+    ids = {i for i, _ in named}
     latest: dict[str, Mapping[str, Any]] = {}
+    answered: set[str] = set()   # the owner answered about it after its verdict
+    undone: set[str] = set()     # the owner rejected it or took it back at that version
     for e in core.events():
         if e.digest == entry.digest:
             break
-        if e.kind == "verdict" and (str(e.payload.get("id")), str(e.payload.get("hash"))) \
-                in named:
-            latest[str(e.payload["id"])] = e.payload
+        p = e.payload
+        if e.kind == "verdict" and (str(p.get("id")), str(p.get("hash"))) in named:
+            latest[str(p["id"])] = p
+            answered.discard(str(p["id"]))
+        elif e.kind in ("question-answer", "answer-bound"):
+            asked = p.get("asked") if isinstance(p.get("asked"), Mapping) else {}
+            answered |= ids & {str(r.get("id")) for r in asked.get("records") or ()
+                             if isinstance(r, Mapping)}
+        elif e.kind in ("rejection", "revocation"):
+            undone |= {str(r.get("id")) for r in p.get("records") or ()
+                       if isinstance(r, Mapping)
+                       and (str(r.get("id")), str(r.get("hash"))) in named}
     bar = accept_bar(core)
-    return all(i in latest and request_clear(latest[i], bar) for i, _ in named)
+    return all(i in latest and i not in answered | undone and latest[i].get("set") == anchor
+               and request_clear(latest[i], bar) for i in ids)
 
 
 def cited_answers_problem(payload: Mapping[str, Any], logged: Mapping[str, Mapping[str, Any]],

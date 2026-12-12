@@ -18,8 +18,12 @@ pytestmark = pytest.mark.sr("SR-461")
 
 
 def log_verdict(core: Any, record: str, digest: str, score: float, **marks: Any) -> None:
-    core.log_append("events", "verdict", {"id": record, "hash": digest, "verdict": "supported",
-                                          "score": score, "model": "haiku", **marks})
+    from understand.fakes import as_worker
+
+    with as_worker(core.root, "s1"):    # a verdict is a worker-only kind
+        core.log_append("events", "verdict", {"id": record, "hash": digest,
+                                              "verdict": "supported", "score": score,
+                                              "model": "haiku", **marks})
 
 
 def one_labelled(repo: Path, write_record, monkeypatch) -> tuple[JevStub, Any, Any]:
