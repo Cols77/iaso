@@ -7,6 +7,7 @@ import sys
 from typing import Any
 
 from iaso.cliutil import EXIT_FINDINGS, EXIT_OK, EXIT_USAGE, add_common, emit, resolve_root
+from iaso.present.owner_text import capped_join
 
 
 def _verify(args: argparse.Namespace) -> Any:
@@ -133,7 +134,7 @@ def report_lines(report: Any, core: Any = None) -> list[str]:
                  else ["iaso: no covering tests to run"])
         if report.full_pending is not None and report.full_pending.pending:
             lines.append("iaso: full verification pending ("
-                         + "; ".join(report.full_pending.reasons) + ")")
+                         + capped_join(report.full_pending.reasons, sep="; ") + ")")
         return lines
     counts: dict[str, int] = {}
     for outcome in report.outcomes.values():
@@ -197,7 +198,7 @@ def report_lines(report: Any, core: Any = None) -> list[str]:
         from iaso.launcher import runnable
 
         lines.append("iaso: full verification pending ("
-                     + "; ".join(report.full_pending.reasons)
+                     + capped_join(report.full_pending.reasons, sep="; ")
                      + runnable("); satisfied by iaso tests run --full at the merge boundary"))
     return lines
 
