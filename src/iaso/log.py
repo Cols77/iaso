@@ -166,8 +166,9 @@ class LogError(RuntimeError):
 
 # approvals written from the owner's words or a judge's verdict come from the worker (SR-210)
 WORKER_ONLY_BY = frozenset({"owner-words", "auto-model", "auto-judge"})
-# entry kinds only the worker writes
-WORKER_ONLY_KINDS = frozenset({"pre-intent"})
+# entry kinds only the worker writes; a judge verdict can carry a set approval from the
+# request text (owner, 2026-12-12), so only the judge job's worker writes one
+WORKER_ONLY_KINDS = frozenset({"pre-intent", "verdict"})
 
 
 def worker_token_problem(root: Path | str, session: str | None, by: str) -> str | None:

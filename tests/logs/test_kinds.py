@@ -8,6 +8,8 @@ import sys
 from pathlib import Path
 from unittest.mock import patch
 
+from understand.fakes import as_worker
+
 from iaso import log
 from iaso.api import open_core
 
@@ -27,7 +29,8 @@ def _scratch(tmp_path: Path) -> Path:
 def test_ex1_status_lists_only_shared_entries(tmp_path: Path) -> None:
     root = _scratch(tmp_path)
     core = open_core(root)
-    core.log_append("events", "verdict", {"record": "SR-001"})
+    with as_worker(root, "s1"):     # a verdict is a worker-only kind
+        core.log_append("events", "verdict", {"record": "SR-001"})
     core.log_append("events", "approval", {"record": "SR-001"})
     status = run_git(root, "status", "--porcelain", "-uall").stdout
     assert ".iaso/log/approval/" in status
@@ -41,7 +44,8 @@ def test_ex2_status_reads_a_clone_without_local_kinds(repo: Path, write_record) 
     core = open_core(repo)
     approve(core, sr)
     core.log_append("events", "judgment", {"record": sr, "verdict": "agrees"})
-    core.log_append("events", "verdict", {"record": sr})
+    with as_worker(repo, "s1"):
+        core.log_append("events", "verdict", {"record": sr})
 
     def status() -> str:
         return subprocess.run([sys.executable, "-m", "iaso", "status"], cwd=repo,

@@ -32,9 +32,77 @@ def problem(entry: LogEntry, core: Any) -> str | None:
         return "auto-model approval carries no model or confidence"
     if auto.get("clear") is not True:
         return "auto-model approval without the judge model saying the intent is clear"
-    if not payload.get("answers"):
+    if not payload.get("answers") and not from_request(entry, core):
         return "auto-model approval without a question round (it cites no answer)"
     return None
+
+
+def accept_bar(core: Any) -> float:
+    """The configured accept bar (``Thresholds.accept``, 0.90 by default)."""
+    from iaso.judgment.tiers import Thresholds
+
+    return Thresholds.from_config(core.config.judgment.judge).accept
+
+
+def request_clear(verdict: Mapping[str, Any], bar: float) -> bool:
+    """Owner, 2026-12-12: a logged judge verdict that approves its record from the request
+    text alone: supported, clear, nothing beyond or contradicting, no answer cited, scored at
+    or above the accept ``bar``."""
+    score = verdict.get("score")
+    return verdict.get("verdict") == "supported" and verdict.get("clear") is True \
+        and not verdict.get("beyond") and not verdict.get("contradicts") \
+        and not verdict.get("answers") and isinstance(score, (int, float)) \
+        and not isinstance(score, bool) and score >= bar
+
+
+def from_request(entry: LogEntry, core: Any) -> bool:
+    """Owner, 2026-12-12 ("Request at 0.90, else ask"): an auto-model approval that cites no
+    answer rests on the request text alone only when it names a real escalated set whole and,
+    for each record at the hash it names, the latest verdict logged before it (a worker-only
+    kind) was given in that set and is ``request_clear``, no owner answer about the record is
+    logged between that verdict and the approval, and no rejection or revocation of it at
+    that version before the approval. The approval's own confidence is never
+    trusted. A new owner message changes the record through capture: a new hash."""
+    payload = entry.payload
+    named_set = payload.get("set")
+    if core is None or payload.get("answers") or not isinstance(named_set, Mapping) \
+            or not named_set.get("anchor"):
+        return False
+    from iaso.capture.spec import SpecError, escalated_sets, set_ids
+
+    anchor = str(named_set["anchor"])
+    if anchor not in escalated_sets(core)[0]:
+        return False
+    try:
+        whole = set_ids(core, anchor)
+    except SpecError:
+        return False
+    named = {(str(r.get("id")), str(r.get("hash"))) for r in payload.get("records") or ()
+             if isinstance(r, Mapping)}
+    if {i for i, _ in named} != set(whole) or len(named) != len(whole):
+        return False
+    ids = {i for i, _ in named}
+    latest: dict[str, Mapping[str, Any]] = {}
+    answered: set[str] = set()   # the owner answered about it after its verdict
+    undone: set[str] = set()     # the owner rejected it or took it back at that version
+    for e in core.events():
+        if e.digest == entry.digest:
+            break
+        p = e.payload
+        if e.kind == "verdict" and (str(p.get("id")), str(p.get("hash"))) in named:
+            latest[str(p["id"])] = p
+            answered.discard(str(p["id"]))
+        elif e.kind in ("question-answer", "answer-bound"):
+            asked = p.get("asked") if isinstance(p.get("asked"), Mapping) else {}
+            answered |= ids & {str(r.get("id")) for r in asked.get("records") or ()
+                             if isinstance(r, Mapping)}
+        elif e.kind in ("rejection", "revocation"):
+            undone |= {str(r.get("id")) for r in p.get("records") or ()
+                       if isinstance(r, Mapping)
+                       and (str(r.get("id")), str(r.get("hash"))) in named}
+    bar = accept_bar(core)
+    return all(i in latest and i not in answered | undone and latest[i].get("set") == anchor
+               and request_clear(latest[i], bar) for i in ids)
 
 
 def cited_answers_problem(payload: Mapping[str, Any], logged: Mapping[str, Mapping[str, Any]],
