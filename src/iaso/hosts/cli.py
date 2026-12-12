@@ -38,6 +38,26 @@ CLAUDE_EVENT = {"session-start": "SessionStart", "prompt": "UserPromptSubmit",
 ADAPTERS = {"codex": "iaso.hosts.codex.install",
             "hermes": "iaso.hosts.hermes.install"}
 
+STATUS_HOSTS = (*ADAPTERS, "claude-code")
+
+
+def _guard_lines(host: str, root) -> list[str]:
+    """SR-550: what the host lacks, read from the one guard table (guards.HOST_TABLE), and
+    whether iaso's git hooks are installed."""
+    from iaso import guards
+    from iaso.hosts import common
+
+    lacking = [f"{guards.say(g)} is absent on {host} ({row.carrier})" if row.kind == "absent"
+               else f"{guards.say(g)} is an instruction, not a hook ({row.carrier})"
+               for g, row in guards.HOST_TABLE[host].items() if row.kind != "hook"]
+    out = lacking or ["nothing is lacking: every guard is a real hook"]
+    missing = common.missing_git_hooks(root)
+    if missing is None:
+        return [*out, "git hooks: no git repository here"]
+    return [*out, "git hooks: " + ("installed" if not missing
+                                   else "missing or not iaso's: " + ", ".join(missing))]
+
+
 _HOOK_USAGE = ("usage: iaso hook {session-start|prompt|post-edit|stop|pre-tool|question-answer} "
                "--host HOST [--format claude|json|text] [--notify] [--unseen] [--root PATH]\n")
 _TURN_USAGE = ("usage: iaso turn {start|end} [--session ID] [--prompt-file F] "
@@ -275,7 +295,7 @@ def hosts_main(argv: list[str]) -> int:
         "Thin adapters for Codex and Hermes over the host-neutral turn API, each with "
         "the CLI-only fallback (iaso turn start/end)."))
     parser.add_argument("action", choices=("install", "uninstall", "status"))
-    parser.add_argument("host", nargs="?", choices=tuple(ADAPTERS))
+    parser.add_argument("host", nargs="?", choices=STATUS_HOSTS)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--launcher", default="auto", choices=("auto", "path", "venv", "uv"))
     parser.add_argument("--root", default=None)
@@ -296,12 +316,14 @@ def hosts_main(argv: list[str]) -> int:
         return 2
     if args.action != "status" and args.host is None:
         parser.error(f"{args.action} needs a host: codex or hermes")
+    if args.host == "claude-code" and args.action != "status":
+        parser.error("claude-code installs with iaso install")
     hosts = [args.host] if args.host else list(ADAPTERS)
     try:
         for host in hosts:
-            module = importlib.import_module(ADAPTERS[host])
+            module = importlib.import_module(ADAPTERS.get(host, "iaso.hosts.claude_code.install"))
             if args.action == "status":
-                for line in module.status(root):
+                for line in [*module.status(root), *_guard_lines(host, root)]:
                     print(f"{host}: {line}")
                 continue
             if args.action == "install":
