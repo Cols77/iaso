@@ -17,7 +17,7 @@ EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 # report-bc8932e2: the refusal is the one place the agent learns the flow, so it carries the
 # duties too: say where the work went, one branch per request, commit, offer the merge.
 REASON = ("iaso: edits in main's checkout are refused; do this work on a branch in a worktree "
-          "(make it with iaso copy make) and land it by merge. Use one branch per request: go on "
+          "(make it with iaso workcopy) and land it by merge. Use one branch per request: go on "
           "in the worktree you already made for this request, and make a new one only for a "
           "different request. Commit the work there. In your reply, tell the user that the change "
           "is not in main yet and name the worktree's folder and branch, and when the work is done "

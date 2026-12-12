@@ -59,6 +59,16 @@ def at_session_start(core: Any, deadline: Any = None) -> list[Any]:
         learn_landed(core, deadline=deadline)
     except Exception as exc:  # noqa: BLE001
         _log(core, "merged worktrees", exc)
+    try:  # SR-542: close the questions waiting over 14 days (no store without a git checkout)
+        from datetime import datetime, timezone
+
+        from iaso import questions
+
+        questions.archive_old(core.root, datetime.now(timezone.utc))
+    except RuntimeError:
+        pass
+    except Exception as exc:  # noqa: BLE001
+        _log(core, "question archive", exc)
     try:
         return brief_entries(core, deadline)
     except Exception as exc:  # noqa: BLE001

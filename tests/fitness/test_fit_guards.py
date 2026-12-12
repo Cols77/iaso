@@ -41,14 +41,14 @@ def denied(answer: dict) -> str:
 def test_ex1_an_agents_worktree_add_or_move_is_refused_naming_the_one_command(
         repo: Path, command: str) -> None:
     reason = denied(decide(repo, command))   # every host's hook decides through pretool.decide
-    assert "iaso copy make" in reason
+    assert "iaso workcopy" in reason
     assert guard.denied("Bash", {"command": command})
 
 
 @pytest.mark.sr("SR-533")
 @pytest.mark.main_guard
 def test_ex2_the_main_guard_names_the_one_command_not_worktree_add(main: Path) -> None:
-    assert "iaso copy make" in main_guard.REASON
+    assert "iaso workcopy" in main_guard.REASON
     assert "git worktree add" not in main_guard.REASON
 
 
@@ -99,4 +99,4 @@ def test_ex3_pytest_and_plain_commands_run_without_a_judge_call(
 @pytest.mark.parametrize("command", ["git restore src/app.py", "python3 - <<'EOF'\nopen('src/app.py','w')\nEOF"])
 def test_the_main_guard_covers_git_restore_and_a_python_heredoc(main: Path,
                                                                 command: str) -> None:
-    assert "iaso copy make" in denied(decide(main, command))
+    assert "iaso workcopy" in denied(decide(main, command))

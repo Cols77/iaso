@@ -191,7 +191,7 @@ def build(core: Any, session: str, **context: Any) -> Job | None:
         inputs["total"] = int(context.get("total") or len(records))
     from iaso import questionedit   # SR-541: building waits while the judge reads these
 
-    for record in records:
+    for record in records if core.paths.question_store() is not None else ():
         questionedit.mark_judging(core.root, str(record["id"]))
     return files.make_job(kind, session, SCHEMA_ID, inputs)
 
@@ -1088,6 +1088,9 @@ def _share(core: Any, session: str, asked: Sequence[Mapping[str, Any]]) -> None:
 
     if core.paths.question_store() is None:     # no git checkout: nothing to share
         return
+    if session == files.CLI_SESSION:    # a command-line run belongs to the session that ran it
+        from iaso.stale import current_session
+        session = current_session(core.root)
     for q in asked:
         questions.raise_(core.root, session, str(q["key"]), sorted(_ids_of(q)),
                          at=str(q.get("at") or "") or None)
@@ -1311,7 +1314,7 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
     index = core.index()
     from iaso import questionedit
 
-    for rid in asked:
+    for rid in asked if core.paths.question_store() is not None else ():
         questionedit.done_judging(core.root, rid)
     from iaso.config import model_of
 

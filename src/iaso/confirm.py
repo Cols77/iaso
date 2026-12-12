@@ -49,6 +49,9 @@ def affirmation_in(quote: str, affirmations: Sequence[str]) -> str | None:
     return None
 
 
+NOT_IN_STORE = "the owner store lacks: no hook of theirs wrote it"
+
+
 def entry_problem(entry: LogEntry, prompt_digests: set[str],
                   affirmations: Sequence[str], core: Any = None) -> str | None:
     """Why an approval or revocation entry fails its re-check, or None (spec 5.6)."""
@@ -110,7 +113,7 @@ def entry_problem(entry: LogEntry, prompt_digests: set[str],
             from iaso import ownerstore
 
             if not ownerstore.holds(core.root, entry):   # SR-537
-                return f"owner {entry.kind} the owner store lacks: no hook of theirs wrote it"
+                return f"owner {entry.kind} {NOT_IN_STORE}"
         if entry.kind == "approval" and payload.get("via") == "button":
             return "button approvals no longer exist (SR-380): the card-press surface is removed"
         if entry.kind == "approval" and (payload.get("quote") or payload.get("quote_digest")):

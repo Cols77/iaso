@@ -296,11 +296,13 @@ def _repin(core: Any, before: Mapping[str, str],
 
 def _approvals(core: Any, old: str, old_hash: str) -> list[str]:
     """The valid approvals of ``old`` at the incoming content (its pinned hash)."""
-    from iaso.confirm import checked
+    from iaso.confirm import NOT_IN_STORE, checked
 
     out = []
     for entry, problem in checked(core):
-        if problem is not None or entry.kind != "approval":
+        # an approval arriving in the merge is in the other clone's store, not this one's;
+        # the merge check (SR-539) holds it if no store ever had it
+        if (problem and not problem.endswith(NOT_IN_STORE)) or entry.kind != "approval":
             continue
         for item in entry.payload.get("records") or []:
             if isinstance(item, Mapping) and item.get("id") == old and \

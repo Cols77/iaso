@@ -298,7 +298,7 @@ def _row_for(args: Sequence[str]) -> Row | None:
 
 
 WORKTREE_REASON = ("iaso: refused: an agent never runs `git worktree add` or `git worktree "
-                   "move`; make a work copy with `iaso copy make`, the one command that "
+                   "move`; make a work copy with `iaso workcopy`, the one command that "
                    "places it under .iaso/wt and records who it serves.")
 
 
