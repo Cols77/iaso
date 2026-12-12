@@ -8,7 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -38,7 +38,7 @@ def raise_(root: Path | str, session: str, key: str, records: list[str],
            at: str | None = None) -> None:
     store = _store(root)
     store.mkdir(parents=True, exist_ok=True)
-    when = at or datetime.now(timezone.utc).strftime(_TIME)
+    when = at or datetime.now(UTC).strftime(_TIME)
     path = store / _name(key)
     if path.exists():
         return          # asked already: the first session to raise it keeps it, no double asking
@@ -84,7 +84,7 @@ def archived(root: Path | str) -> list[dict[str, Any]]:
 
 
 def _age(q: dict[str, Any], now: datetime) -> timedelta:
-    return now - datetime.strptime(q["at"], _TIME).replace(tzinfo=timezone.utc)
+    return now - datetime.strptime(q["at"], _TIME).replace(tzinfo=UTC)
 
 
 def archive_old(root: Path | str, now: datetime) -> None:
@@ -108,4 +108,9 @@ def oldest_wait_days(root: Path | str, now: datetime) -> int | None:
     waiting = open_(root)
     return max(_age(q, now).days for q in waiting) if waiting else None
 
-from iaso.questionedit import blocks_edit, done_judging, judge_pending, mark_judging  # noqa: E402,F401  SR-541
+from iaso.questionedit import (  # noqa: E402,F401  SR-541
+    blocks_edit,
+    done_judging,
+    judge_pending,
+    mark_judging,
+)

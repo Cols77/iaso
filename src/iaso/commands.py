@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Callable
+from datetime import UTC
 from pathlib import Path
 from typing import Any
 
@@ -536,11 +537,11 @@ def _awareness_section(args: argparse.Namespace) -> list[str]:
 
 def _oldest_question_line(root: Path) -> list[str]:
     """SR-542: archive what is over due, then say how long the oldest waiting question waited."""
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from iaso import questions
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     try:
         questions.archive_old(root, now)
         days = questions.oldest_wait_days(root, now)

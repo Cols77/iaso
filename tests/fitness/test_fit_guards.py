@@ -9,7 +9,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-
 from conftest import git
 
 from iaso import guard, main_guard
@@ -96,7 +95,8 @@ def test_ex3_pytest_and_plain_commands_run_without_a_judge_call(
 
 @pytest.mark.sr("SR-538")
 @pytest.mark.main_guard
-@pytest.mark.parametrize("command", ["git restore src/app.py", "python3 - <<'EOF'\nopen('src/app.py','w')\nEOF"])
+@pytest.mark.parametrize("command", ["git restore src/app.py",
+                                     "python3 - <<'EOF'\nopen('src/app.py','w')\nEOF"])
 def test_the_main_guard_covers_git_restore_and_a_python_heredoc(main: Path,
                                                                 command: str) -> None:
     assert "iaso workcopy" in denied(decide(main, command))

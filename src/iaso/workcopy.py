@@ -15,7 +15,6 @@ from typing import Any
 from iaso.paths import state_dir
 
 
-
 class Refused(RuntimeError):
     """No copy is made (low disk); the message says why."""
 

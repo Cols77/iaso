@@ -611,7 +611,8 @@ def reopen(root: Path, *, words: str = "", loop: str = "", asker: str | None = N
         return {"opened": True, "command": command,
                 "line": f"opened a new session for {row['goal']}"}
     by_hand = [_quote(["iaso", "workcopy", k, n, "--branch", b,
-                       *(f"--serves={a}={v}" for a, v in who.items())]) for k, n, b, who in make] + [_quote(["cd", str(cwd)]), _quote(command)]
+                       *(f"--serves={a}={v}" for a, v in who.items())]) for k, n, b, who in make] \
+        + [_quote(["cd", str(cwd)]), _quote(command)]
     return {"opened": False, "command": command,
             "line": "no terminal window could be opened here; open the session by hand:\n"
                     + "\n".join(by_hand)}

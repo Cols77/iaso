@@ -189,7 +189,7 @@ def build(core: Any, session: str, **context: Any) -> Job | None:
     if context.get("pass"):
         inputs["pass"] = str(context["pass"])
         inputs["total"] = int(context.get("total") or len(records))
-    from iaso import questionedit   # SR-541: building waits while the judge reads these
+    from iaso import questionedit  # SR-541: building waits while the judge reads these
 
     for record in records if core.paths.question_store() is not None else ():
         questionedit.mark_judging(core.root, str(record["id"]))
@@ -739,16 +739,15 @@ def to_ask(core: Any, session: str) -> list[Mapping[str, Any]]:
     """The open questions the agent is to ask now: those a study the owner reads first holds
     back wait (SR-336 EX-2), and only those on records this checkout's branch changes (SR-361:
     the rest wait in /iaso status). One list for clarify, the stop hook and the ask gate."""
-    from iaso import study
-
-    from iaso import questions
+    from iaso import questions, study
 
     later = study.first_keys(Path(core.root), session) | _typed_unread(core)
     ours = work_ids(core)
     shared = core.paths.question_store() is not None
     mine = {q["key"] for q in questions.for_session(core.root, session, ours)} if shared else None
     owner = {q["key"]: q["session"] for q in questions.open_(core.root)} if shared else {}
-    asked = [q for q in open_questions(core, session) if owner.get(q.get("key"), session) == session]
+    asked = [q for q in open_questions(core, session)
+             if owner.get(q.get("key"), session) == session]
     # SR-540: what an ended session left on this branch's records, read from its own file
     for other in sorted(mine or ()):
         if not any(q.get("key") == other for q in asked):

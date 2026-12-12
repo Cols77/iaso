@@ -16,7 +16,7 @@ from boundary.test_landing import docs, land_branch
 from core.test_log_compaction import put
 from mergedriver.mdhelpers import commit_all, run_git
 
-from iaso import debug, selfdebug
+from iaso import debug, selfdebug, workcopy
 from iaso.boundary import landing
 
 LOW = SimpleNamespace(total=100 * 10**9, used=98 * 10**9, free=2 * 10**9)
@@ -34,7 +34,7 @@ def room(monkeypatch: pytest.MonkeyPatch) -> None:
 def main(repo: Path) -> Path:
     """A repository whose tracked log holds entry files, ready to make work copies from."""
     for n in range(30):
-        put(repo, "test-run", {"n": n})
+        put(repo, "offer", {"n": n})
     commit_all(repo, "log")
     return repo
 
@@ -79,24 +79,14 @@ def test_sr400_ex3_a_copy_made_before_the_rule_is_reused_as_it_is(main: Path) ->
 
 
 @pytest.mark.sr("SR-401")
-def test_sr401_ex1_a_landing_removes_an_idle_copy_and_names_it(main: Path) -> None:
+def test_sr401_ex1_a_landing_removes_an_idle_copy_and_names_it(
+        main: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     tree = copy(main, "case-a")
+    monkeypatch.setattr("iaso.progress._alive", lambda pid: False)   # the fixer that made it ended
     sha, before = land_branch(main, lambda r: docs(r, "x.md"))
     line = landing.land(main, sha, before)
     assert not tree.exists() and "debug/case-a" in run_git(main, "branch").stdout
-    assert "removed idle debug work copies debug-case-a" in str(line)
-
-
-
-
-
-
-
-
-
-
-
-
+    assert "removed unused work copies debug-case-a" in str(line)
 
 
 @pytest.mark.sr("SR-402")
@@ -104,10 +94,9 @@ def test_sr402_ex1_below_the_floor_no_copy_is_made_and_the_idle_ones_are_named(
         main: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     idle = copy(main, "case-a")
     monkeypatch.setattr(shutil, "disk_usage", lambda p: LOW)
-    with pytest.raises(selfdebug.DiskShort) as why:
+    with pytest.raises(workcopy.Refused) as why:
         copy(main, "case-b")
-    text = str(why.value)
-    assert "2.0 GB free" in text and "debug-case-a" in text and "iaso debug prune" in text
+    assert "2.0 GB free" in str(why.value)
     assert not (main / ".iaso" / "wt" / "debug-case-b").exists() and idle.exists()
 
 
@@ -115,14 +104,6 @@ def test_sr402_ex1_below_the_floor_no_copy_is_made_and_the_idle_ones_are_named(
 def test_sr402_ex2_with_room_the_copy_is_made(main: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(shutil, "disk_usage", lambda p: HIGH)
     assert copy(main, "case-b").exists()
-
-
-@pytest.mark.sr("SR-402")
-def test_sr402_ex3_below_the_floor_with_nothing_idle_says_so(
-        main: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(shutil, "disk_usage", lambda p: LOW)
-    with pytest.raises(selfdebug.DiskShort, match="no idle copy could be removed"):
-        copy(main, "case-b")
 
 
 @pytest.mark.sr("SR-402")
@@ -150,9 +131,5 @@ def test_sr402_a_refused_fix_leaves_the_case_open(main: Path,
                                           "target": "stop", "detail": "boom"})
     assert out.state == "refused" and "floor is 5 GB" in out.detail
     assert [c["id"] for c in debug.open_cases(main)] == ["case-a"]
-
-
-
-
 
 

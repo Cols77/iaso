@@ -10,13 +10,13 @@ that session asks), ``answer(root, key)``, ``archive_old(root, now)``, ``archive
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from conftest import git
 
-NOW = datetime(2026, 12, 12, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 12, tzinfo=UTC)
 
 
 def at(days: int) -> str:

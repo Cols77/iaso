@@ -118,7 +118,7 @@ def test_ex3_pre_push_checks_every_pushed_ref_not_only_head(repo: Path) -> None:
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "o")
     other = git(repo, "rev-parse", "HEAD").strip()
-    git(repo, "checkout", "-q", "main")        # HEAD is main: "other" is a pushed ref that is not HEAD
+    git(repo, "checkout", "-q", "main")   # HEAD is main: "other" is a pushed ref, not HEAD
     zero = "0" * 40
     lines = [f"refs/heads/main {head} refs/heads/main {zero}",
              f"refs/heads/other {other} refs/heads/other {zero}"]
