@@ -50,3 +50,10 @@ plugin/.claude-plugin/types/
 
 # iaso's picture of what the owner understands: local to each machine
 /.iaso/understanding.md
+
+# secrets and local host settings
+.env*
+*.pem
+*.key
+credentials*
+.claude/
