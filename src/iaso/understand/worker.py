@@ -11,6 +11,7 @@ The worker makes the token of ``worker.lock`` and holds it in its own environmen
 
 from __future__ import annotations
 
+import _thread
 import calendar
 import concurrent.futures
 import contextlib
@@ -70,7 +71,10 @@ def _limited(end: float | None) -> Iterator[None]:
     left = end - time.monotonic()
     if left <= 0:
         raise _Overtime()
-    armed = hasattr(signal, "setitimer") and threading.current_thread() is threading.main_thread()
+    main = threading.current_thread() is threading.main_thread()
+    armed = hasattr(signal, "setitimer") and main
+    fired = threading.Event()
+    timer = None
     if armed:
         def ring(signum: int, frame: Any) -> None:
             raise _Overtime()
@@ -78,10 +82,26 @@ def _limited(end: float | None) -> Iterator[None]:
         before = signal.signal(signal.SIGALRM, ring)
         # a moment after the model call's own timeout, so the host says why it timed out
         signal.setitimer(signal.ITIMER_REAL, left + ALARM_GRACE_S)
+    elif main:
+        # Windows has no timer signal: a timer thread interrupts the main thread, which also
+        # wakes a sleeping ``time.sleep``, and the interrupt is read back as the time running out
+        def interrupt() -> None:
+            fired.set()
+            _thread.interrupt_main()
+
+        timer = threading.Timer(left + ALARM_GRACE_S, interrupt)
+        timer.daemon = True
+        timer.start()
     try:
         with timebox.until(left):
             yield
+    except KeyboardInterrupt:
+        if fired.is_set():
+            raise _Overtime() from None
+        raise
     finally:
+        if timer is not None:
+            timer.cancel()
         if armed:
             signal.setitimer(signal.ITIMER_REAL, 0)
             signal.signal(signal.SIGALRM, signal.SIG_DFL if before is None else before)

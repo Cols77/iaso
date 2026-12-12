@@ -468,6 +468,21 @@ def record_use(root: Path, kind: str, model: str, seconds: float, got: dict[str,
                      raw=got["raw"], result="error" if got.get("error") else "ok")
 
 
+def _rmtree(path: Path) -> None:
+    """Remove ``path`` and say nothing when it cannot be. Git writes its pack files read-only,
+    which Windows refuses to delete: such a file is made writable and removed again."""
+    import stat
+
+    def writable(function, name, error):
+        try:
+            os.chmod(name, stat.S_IWRITE)
+            function(name)
+        except OSError:
+            pass
+
+    shutil.rmtree(path, onexc=writable)
+
+
 def _prune_runs(parent: Path, name: str) -> None:
     """report-d5a411ff: a new run folder replaces the older ones of its series (the name after
     the 16-character timestamp), keeping the newest ``KEEP_RUNS - 1``. shortcut: a record's
@@ -475,7 +490,7 @@ def _prune_runs(parent: Path, name: str) -> None:
     series = name[16:]
     old = sorted(d for d in parent.iterdir() if d.is_dir() and d.name[16:] == series)
     for d in old[:max(0, len(old) - (KEEP_RUNS - 1))]:
-        shutil.rmtree(d, ignore_errors=True)
+        _rmtree(d)
 
 
 def _new_run_dir(parent: Path, name: str) -> Path:
@@ -521,7 +536,7 @@ def run_task(root: Path, task: Any, *, model: str, owner: Any, runs_dir: Path | 
         from iaso.understand.recover import forget_sessions_under
 
         forget_sessions_under(home)   # report-251bc353: nor the host's session folders
-        shutil.rmtree(home, ignore_errors=True)
+        _rmtree(home)
 
 
 def _log_turn(roots: tuple[Path, Path], job: str, provider: str, model: str,

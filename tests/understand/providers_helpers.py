@@ -17,6 +17,22 @@ JOB = Job(id="read-0123456789abcdef", kind="read", session="s1", schema="read.v1
 SCHEMA = {"type": "object", "properties": {"n": {"type": "integer"}}, "required": ["n"]}
 
 
+def write_command(path: Path, source: str) -> Path:
+    """A fake command ``path`` running the Python ``source``: a shebang script where POSIX runs
+    one, a ``.cmd`` calling the interpreter on a ``.py`` on Windows (which finds only
+    ``<name>.cmd`` through PATHEXT). Returns the file a lookup of ``path.name`` finds."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "win32":
+        script = path.with_name(path.name + ".py")
+        script.write_text(source, encoding="utf-8")
+        launcher = path.with_name(path.name + ".cmd")
+        launcher.write_text(f'@"{sys.executable}" "{script}" %*\r\n', encoding="utf-8")
+        return launcher
+    path.write_text(f"#!{sys.executable}\n{source}", encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+    return path
+
+
 def fake_commands(bin_dir: Path, *, codex: bool = True, claude: bool = True,
                   codex_fail: str = "", codex_reject_model: str = "") -> Path:
     """``bin_dir`` with the commands asked for. Each start adds a line to ``<name>.log`` (its
@@ -27,7 +43,7 @@ def fake_commands(bin_dir: Path, *, codex: bool = True, claude: bool = True,
     for name, wanted in (("codex", codex), ("claude", claude)):
         if not wanted:
             continue
-        body = (f"#!{sys.executable}\nimport json, sys\n"
+        body = ("import json, sys\n"
                 f"open({str(bin_dir / (name + '.log'))!r}, 'a').write("
                 "json.dumps(sys.argv[1:]) + '\\n')\n")
         if name == "codex":
@@ -42,9 +58,7 @@ def fake_commands(bin_dir: Path, *, codex: bool = True, claude: bool = True,
                 "open(argv[argv.index('-o') + 1], 'w').write('{\"n\": 1}')\n")
         else:
             body += "sys.stderr.write('claude must not start in this test')\nsys.exit(1)\n"
-        script = bin_dir / name
-        script.write_text(body, encoding="utf-8")
-        script.chmod(script.stat().st_mode | stat.S_IEXEC)
+        write_command(bin_dir / name, body)
     return bin_dir
 
 

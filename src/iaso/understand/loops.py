@@ -56,7 +56,12 @@ def touch(root: Path) -> None:
     try:
         common = gitfiles.common_dir(Path(root))
         if common is not None:
-            (common / STAMP).write_text(f"{time.time_ns()} {os.getpid()}\n", encoding="utf-8")
+            now = time.time_ns()
+            try:   # the Windows clock ticks too slowly to tell two writes apart
+                now = max(now, int((common / STAMP).read_text("utf-8").split()[0]) + 1)
+            except (OSError, ValueError, IndexError):
+                pass
+            (common / STAMP).write_text(f"{now} {os.getpid()}\n", encoding="utf-8")
     except OSError:
         pass
 

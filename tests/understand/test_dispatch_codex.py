@@ -4,14 +4,13 @@ owner who works in Codex (report-6fb712c4). The command is a fake script."""
 from __future__ import annotations
 
 import json
-import stat
-import sys
 from pathlib import Path
 
 import pytest
 
 from iaso.contracts import DispatchError, Job
 from iaso.understand.dispatch import codex
+from understand.providers_helpers import write_command
 
 pytestmark = pytest.mark.sr("SR-273")
 
@@ -23,16 +22,14 @@ SCHEMA = {"type": "object", "properties": {"n": {"type": "integer"}, "note": {"t
 def _fake(bin_dir: Path, answer: str, code: int = 0, stderr: str = "") -> dict[str, str]:
     """A ``codex`` that records its argv, stdin and cwd and writes ``answer`` to the -o file."""
     bin_dir.mkdir()
-    script = bin_dir / "codex"
-    script.write_text(
-        f"#!{sys.executable}\nimport json, os, sys\n"
+    write_command(bin_dir / "codex",
+        "import json, os, sys\n"
         "argv = sys.argv[1:]\n"
         f"open({str(bin_dir / 'call.json')!r}, 'w').write(json.dumps({{'argv': argv, "
         "'stdin': sys.stdin.read(), 'cwd': os.getcwd(), "
         "'schema': json.load(open(argv[argv.index('--output-schema') + 1]))}))\n"
         f"open(argv[argv.index('-o') + 1], 'w').write({answer!r})\n"
-        f"sys.stderr.write({stderr!r})\nsys.exit({code})\n", encoding="utf-8")
-    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+        f"sys.stderr.write({stderr!r})\nsys.exit({code})\n")
     return {"PATH": str(bin_dir)}
 
 

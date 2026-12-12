@@ -3,15 +3,14 @@ session opened in a new terminal window carries the desktop's PATH)."""
 
 from pathlib import Path
 
+from understand.providers_helpers import write_command
+
 from iaso import paths
 
 
 def _install(folder: Path) -> Path:
     folder.mkdir(parents=True)
-    binary = folder / "claude"
-    binary.write_text("#!/bin/sh\n")
-    binary.chmod(0o755)
-    return binary
+    return write_command(folder / "claude", "")
 
 
 def test_found_on_path_first(tmp_path, monkeypatch):

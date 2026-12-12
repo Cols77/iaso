@@ -103,15 +103,15 @@ def write_key(home: Path, value: str, *, dry_run: bool = False) -> str:
         kept[-1] += "\n"
     new = "".join(kept) + entry
     old = "".join(lines)
-    private = path.exists() and stat.S_IMODE(path.stat().st_mode) & 0o077 == 0
+    # Windows has no owner-only mode bits to check
+    private = path.exists() and (os.name == "nt" or stat.S_IMODE(path.stat().st_mode) & 0o077 == 0)
     if new == old and private:
         return "already set"
     if dry_run:
         return "would change"
     home.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=".env.", dir=home)
+    fd, tmp = tempfile.mkstemp(prefix=".env.", dir=home)   # created 0600 where modes exist
     try:
-        os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(new)
         os.replace(tmp, path)

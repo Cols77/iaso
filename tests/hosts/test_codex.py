@@ -69,7 +69,7 @@ def test_install_idempotent_preserves_foreign(project: Path) -> None:
     assert hooks["PostToolUse"][-1]["matcher"] == "^request_user_input$"
     for event in ("SessionStart", "UserPromptSubmit", "Stop"):
         ours = [h["command"] for g in hooks[event] for h in g["hooks"] if "--host" in h["command"]]
-        program = shlex.split(ours[0])[0]
+        program = shlex.split(ours[0], posix=os.name != "nt")[0]   # keeps Windows backslashes
         if program != "uv" or shutil.which("uv"):    # report-a6fd219a: no uv, nothing to resolve
             assert Path(program).is_absolute()       # no PATH lookup by the host
 

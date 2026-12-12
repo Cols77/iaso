@@ -189,7 +189,8 @@ def test_ex7_no_window_gives_the_command_and_changes_nothing(
     assert _reopen(repo, "--loop", ID) == 1
     out = capsys.readouterr().out
     assert "no terminal window could be opened here" in out
-    assert "claude --session-id" in out and "-n 'iaso: Builds the card-store.'" in out
+    assert "claude --session-id" in out
+    assert loops._quote(["-n", "iaso: Builds the card-store."]) in out
     assert "git worktree add" in out
     assert not (repo / ".iaso" / "wt").exists()
     assert (path.read_bytes(), _snapshot(repo)) == before
@@ -317,7 +318,8 @@ def test_launch_hands_the_new_window_no_session_identity() -> None:
                        spawn=lambda argv, **kw: seen.append({"argv": argv, **kw}), env=have,
                        platform="linux") is True
     (call,) = seen
-    assert call["argv"] == ["kitty", "-d", "/w", "claude"] and call["cwd"] == "/w"
+    where = str(Path("/w"))
+    assert call["argv"] == ["kitty", "-d", where, "claude"] and call["cwd"] == where
     assert call["env"] == {"DISPLAY": ":0", "PATH": "/bin", "HOME": "/home/x"}
 
 
@@ -326,9 +328,9 @@ def test_launch_table_per_platform() -> None:
     spawn = lambda argv, **kw: seen.append(argv)  # noqa: E731
     assert REAL_LAUNCH(["claude", "a b"], Path("/w d"), spawn=spawn, env={}, platform="win32")
     assert REAL_LAUNCH(["claude", 'say "hi"'], Path("/w d"), spawn=spawn, env={}, platform="darwin")
-    assert seen[0] == ["wt", "-d", "/w d", "claude", "a b"]
+    assert seen[0] == ["wt", "-d", str(Path("/w d")), "claude", "a b"]
     assert seen[1][:2] == ["osascript", "-e"]
-    assert """cd '/w d' && claude 'say \\"hi\\"'""" in seen[1][2]
+    assert f"""cd '{Path("/w d")}' && claude 'say \\"hi\\"'""" in seen[1][2]
     assert REAL_LAUNCH(["c"], Path("/w"), which=lambda p: None, env={"DISPLAY": ":0"},
                        platform="linux") is False
 
@@ -449,6 +451,6 @@ def test_windows_terminal_keeps_a_semicolon_of_the_brief_and_the_hand_command_is
     seen: list[list[str]] = []
     assert REAL_LAUNCH(["claude", "INT-001 x; SR-001 y"], Path("/w"), env={}, platform="win32",
                        spawn=lambda argv, **kw: seen.append(argv))
-    assert seen[0] == ["wt", "-d", "/w", "claude", "INT-001 x\\; SR-001 y"]
+    assert seen[0] == ["wt", "-d", str(Path("/w")), "claude", "INT-001 x\\; SR-001 y"]
     assert loops._quote(["claude", 'a "b" c'], "win32") == 'claude "a \\"b\\" c"'
     assert loops._quote(["claude", "a b"], "linux") == "claude 'a b'"

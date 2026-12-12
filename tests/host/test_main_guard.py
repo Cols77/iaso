@@ -143,7 +143,7 @@ def test_ex5_reads_tests_merges_and_scratch_files_go_ahead(main: Path, tmp_path:
                     "uv run --no-sync iaso status", "uv run --no-sync iaso tests run",
                     "git merge feature", "git merge --abort", "git checkout -- src/app.py",
                     "git worktree list", "git branch -a", "grep -n x src/app.py 2>/dev/null",
-                    "rm -rf scratch/x", f"echo y > {tmp_path}/out.txt",
+                    "rm -rf scratch/x", f"echo y > {tmp_path.as_posix()}/out.txt",
                     "echo y > scratch/out.txt", "echo y > /dev/null 2>&1", "mkdir -p /tmp/zz-sr384",
                     "iaso show SR-001"):
         assert bash(main, command) == {}, command

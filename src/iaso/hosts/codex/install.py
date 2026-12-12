@@ -63,7 +63,7 @@ def host_argv(root: Path, argv: Sequence[str], *,
     so a bare ``uv`` that works from the owner's shell exits 127 there; a root-relative
     venv path would depend on the hook's working directory."""
     out = list(argv)
-    if out and not Path(out[0]).is_absolute():
+    if out and not (Path(out[0]).is_absolute() or out[0].startswith("/")):
         if "/" in out[0]:
             out[0] = (Path(root).resolve() / out[0]).as_posix()
         else:

@@ -1248,7 +1248,7 @@ def test_a_foreign_iaso_skill_is_kept_and_install_refuses_naming_it(project: Pat
     from iaso.hosts.common import InstallError
     _iaso_skill().parent.mkdir(parents=True)
     _iaso_skill().write_text("---\nname: iaso\n---\nmine\n", "utf-8")
-    with pytest.raises(InstallError, match="skills/iaso/SKILL.md"):
+    with pytest.raises(InstallError, match=r"skills[/\\]iaso[/\\]SKILL.md"):
         hermes.install(project, launcher="path")
     assert _iaso_skill().read_text("utf-8") == "---\nname: iaso\n---\nmine\n"
     hermes.uninstall(project)

@@ -192,10 +192,30 @@ def _landed_decisions(core: Any, before: str, head: str) -> list[Any]:
             if r.kind == "decision" and r.path in changed and r.fields.get("tidy")]
 
 
+def _command_lines() -> str | None:
+    """The command lines of the running processes, with their environment where ``ps`` shows it
+    (macOS ``ps -E``); None where this platform has no way to ask."""
+    if sys.platform == "darwin":
+        argv = ["ps", "-axEww", "-o", "command="]
+    elif sys.platform == "win32":
+        argv = ["powershell", "-NoProfile", "-Command",
+                "Get-CimInstance Win32_Process | ForEach-Object { $_.CommandLine }"]
+    else:
+        return None
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, errors="replace",
+                              timeout=60).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 def _in_use(path: Path) -> bool:
     """A running process works inside ``path`` (an evaluator's agent or its checks), or names
     it in its command line or environment (a pytest run's ``--basetemp``, a coverage run's
-    ``IASO_COV_DATA``; report-52fb1885; Linux only)."""
+    ``IASO_COV_DATA``; report-52fb1885). Linux reads /proc; macOS asks lsof for each working
+    folder and ``ps`` for command lines and environments; Windows asks for command lines
+    (shortcut: it cannot read another process's environment, and it refuses to remove a held
+    working folder anyway)."""
     needle = str(path).encode()
     if sys.platform == "darwin":                    # no /proc: lsof lists each cwd
         try:
@@ -206,7 +226,9 @@ def _in_use(path: Path) -> bool:
         cwds = [Path(line[1:]) for line in listed.splitlines() if line.startswith("n")]
         if not cwds:
             return True
-    else:                       # shortcut: Windows sees none (it refuses to remove a held cwd)
+    elif sys.platform == "win32":
+        cwds = []
+    else:
         cwds = Path("/proc").glob("[0-9]*/cwd")
     for proc in cwds:
         try:
@@ -221,7 +243,8 @@ def _in_use(path: Path) -> bool:
                     return True
             except OSError:
                 continue
-    return False
+    text = _command_lines()
+    return text is not None and str(path) in text
 
 
 def sweep_eval_scratch(root: Path, older_than_s: float = 86400, *,
