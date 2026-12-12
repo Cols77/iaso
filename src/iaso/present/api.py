@@ -12,6 +12,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from iaso.contracts import Resolution
+from iaso.present.owner_text import capped_join
 
 __all__ = ["brief", "drift", "explain", "impact", "relevant", "resolve", "show"]
 
@@ -40,8 +41,8 @@ def brief(core: Any, *, full: bool = False, max_lines: int | None = None) -> lis
     if verification == "unavailable":
         tests = "tests: verification unavailable in this build"
     elif isinstance(verification, dict) and verification.get("full_pending"):
-        tests = "tests: full verification pending (" + ", ".join(
-            verification.get("full_pending_reasons") or []) + ")"
+        tests = "tests: full verification pending (" + capped_join(
+            verification.get("full_pending_reasons")) + ")"
     else:
         tests = None
     if tests:
