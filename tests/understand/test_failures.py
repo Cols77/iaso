@@ -154,6 +154,29 @@ def test_no_model_configured_is_an_error_result(repo: Path,
     assert result.status == "error" and result.error.step == "dispatch"
 
 
+def test_no_model_configured_counts_for_nothing_and_opens_no_case(
+        repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A missing model setup is no failure of the job: three in a row open no case."""
+    from iaso import debug
+
+    def none(core, **kw):
+        raise NoModel("no model configured: this is neither Claude Code nor Hermes, so set "
+                      "which one to use (understand.dispatch)")
+
+    opened: list[dict] = []
+    monkeypatch.setattr(debug, "open_case", lambda root, **kw: opened.append(kw))
+    monkeypatch.setattr(dispatch, "configured", none)
+    monkeypatch.setattr(worker, "start_detached", lambda root, session: None)
+    fake_kinds(monkeypatch, {"a": FakeKind("a")})
+    core = Core(repo)
+    for n in (1, 2, 3):
+        queue.enqueue(core, _job("a", n))
+        worker.run_once(core, "s1")
+        assert jobs.result(repo, "s1", _job("a", n).id).status == "error"
+    assert queue.consecutive_failures(repo, "s1") == 0
+    assert opened == []
+
+
 def test_three_failures_flagged(repo: Path, fake: FakeDispatcher,
                                 monkeypatch: pytest.MonkeyPatch) -> None:
     fake_kinds(monkeypatch, {"a": FakeKind("a")})

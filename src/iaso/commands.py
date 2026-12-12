@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from iaso.cliutil import EXIT_REFUSED, EXIT_USAGE, add_common, emit, resolve_root
+from iaso.present.owner_text import capped_join
 
 CONFIG_TEMPLATE = """\
 # iaso configuration. Every key is optional; the defaults are shown commented out.
@@ -587,7 +588,7 @@ def cmd_status(command: str, argv: list[str]) -> int:
         lines.append("verification: unavailable")
     elif verification.get("full_pending"):
         lines.append("verification: full verification pending ("
-                     + ", ".join(verification["full_pending_reasons"]) + ")")
+                     + capped_join(verification["full_pending_reasons"]) + ")")
     else:
         lines.append("verification: no full verification pending")
     if data["auto_approve"]:
@@ -616,8 +617,8 @@ def cmd_brief(command: str, argv: list[str]) -> int:
     if verification == "unavailable":
         tests = "tests: verification unavailable in this build"
     elif verification.get("full_pending"):
-        tests = "tests: full verification pending (" + ", ".join(
-            verification.get("full_pending_reasons") or []) + ")"
+        tests = "tests: full verification pending (" + capped_join(
+            verification.get("full_pending_reasons")) + ")"
     else:
         tests = None
     if tests and (args.show_all or len(lines) < min(max_lines, HARD_CAP)):
