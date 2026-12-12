@@ -5,9 +5,11 @@ from __future__ import annotations
 import io
 import json
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
+from loadbound import assert_within
 
 from iaso import log, study
 from iaso.api import open_core
@@ -246,26 +248,100 @@ def test_a_hook_commits_what_it_wrote(repo, monkeypatch):
     assert dirty(repo) == []
 
 
-def test_a_hook_hands_its_commit_to_a_background_process(repo, monkeypatch):
-    monkeypatch.setenv("IASO_FAKE_DISPATCH", "1")
-    monkeypatch.setenv("PYTHONPATH", str(Path(log.__file__).parents[1]))
-    write(repo, ".iaso/decisions/DEC-001.md", "mine\n")
-    head = git(repo, "rev-parse", "HEAD")
+def _clean_within(root, seconds):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        try:
+            if dirty(root) == []:
+                return True
+        except subprocess.CalledProcessError:
+            pass    # the worker's commit holds the index for a moment
+        time.sleep(0.2)
+    return False
+
+
+def _committed_in_budget(root, budget=40.0, give_up=300.0, what="the worker's commit"):
+    """A worker that never commits fails as usual; one that commits late is a budget miss,
+    reported load-bound (SR-307) rather than failed."""
+    begun = time.monotonic()
+    assert _clean_within(root, give_up), f"{what} never came"
+    assert_within(time.monotonic() - begun, budget, what)
+
+
+@pytest.fixture
+def started(monkeypatch):
+    """Every iaso process this test process starts (git calls are not recorded), each ended
+    and collected at the test's end."""
+    import sys
+
     started = []
     popen = subprocess.Popen
 
     def spy(argv, **options):
-        if argv[1:2] == ["-c"]:
-            started.append(popen(argv, **options))
-            return started[-1]
-        return popen(argv, **options)
+        child = popen(argv, **options)
+        if isinstance(argv, (list, tuple)) and argv[:1] == [sys.executable]:
+            started.append((argv, child))
+        return child
 
     monkeypatch.setattr(subprocess, "Popen", spy)
-    log.commit_later()
-    [child] = started
-    assert child.wait(timeout=30) == 0
-    assert dirty(repo) == []
+    yield started
+    for _, child in started:
+        if child.poll() is None:
+            child.kill()
+        child.wait(timeout=30)
+
+
+def _end_session(root, session):
+    folder = root / ".iaso" / "session" / session
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "ended.json").write_text("{}", encoding="utf-8")
+
+
+@pytest.mark.load_bound
+def test_a_hook_hands_its_commit_to_a_background_process(repo, monkeypatch, started):
+    monkeypatch.setenv("IASO_FAKE_DISPATCH", "1")
+    monkeypatch.setenv("PYTHONPATH", str(Path(log.__file__).parents[1]))
+    write(repo, ".iaso/decisions/DEC-001.md", "mine\n")
+    head = git(repo, "rev-parse", "HEAD")
+    log.commit_later(repo, "s")
+    assert dirty(repo) != []    # the hook itself commits nothing and waits for no commit
+    [(argv, _)] = started
+    assert "worker" in argv and "--stay" in argv     # the session's worker makes it
+    _committed_in_budget(repo)
     assert git(repo, "rev-parse", "HEAD") != head
+    _end_session(repo, "s")
+
+
+@pytest.mark.load_bound
+def test_hooks_in_a_row_start_one_process_and_it_ends_with_the_session(
+        repo, monkeypatch, started):
+    """report-1619d3a3: each hook that wrote a record started a process of its own for the
+    commit and ended before it; with nothing left to collect them, every one stayed in the
+    process table as a defunct entry. Now a session's hooks start one process, the session's
+    worker, which makes each commit, waits for the next, and ends when the session ends."""
+    monkeypatch.setenv("IASO_FAKE_DISPATCH", "1")
+    monkeypatch.setenv("IASO_WORKER_LINGER_S", "600")
+    monkeypatch.setenv("PYTHONPATH", str(Path(log.__file__).parents[1]))
+    session = "s1"
+    def handler(ctx):
+        log.append(IasoPaths(ctx.root), "events", "approval", {"by": "judge"})
+
+    for n in range(3):
+
+        monkeypatch.setattr(log, "_WRITTEN", {})    # each hook is a process of its own
+        monkeypatch.setattr(log, "_RECORDS", {})
+        monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"cwd": str(repo),
+                                                                 "session_id": session})))
+        head = git(repo, "rev-parse", "HEAD")
+        assert run_hook("stop", handler, root=repo, watchdog=False) == 0
+        _committed_in_budget(repo, what=f"hook {n}'s commit")
+        assert git(repo, "rev-parse", "HEAD") != head, n   # this hook's own commit is made
+    assert len(started) == 1, [argv for argv, _ in started]   # not one process for each hook
+    argv, worker = started[0]
+    assert "worker" in argv and "--stay" in argv
+    assert worker.poll() is None    # it lives and waits: the next hook's commit is its work
+    _end_session(repo, session)
+    assert worker.wait(timeout=90) == 0     # and goes with the session, leaving no process
 
 
 def test_a_claim_of_main_drops_what_the_commit_holds_and_keeps_its_answers(repo):
@@ -291,3 +367,34 @@ def test_a_command_git_runs_never_commits(monkeypatch, argv):
     monkeypatch.setattr("iaso.cli.commit_records", lambda *_: ran.append(1))
     main(argv)   # refused for its arguments or not: nothing is committed either way
     assert ran == []
+
+
+def test_a_commit_another_git_keeps_from_the_index_is_asked_again(repo):
+    """The worker's commit met another git's index.lock (a `git status` refreshing the index):
+    it was logged and dropped, and with no later hook the records stayed uncommitted."""
+    from iaso import background
+    from iaso.understand import worker
+
+    log.append(IasoPaths(repo), "events", "approval", {"by": "judge"})
+    key = str(repo.resolve())
+    assert background.ask(repo, "s", "commit", key=key, records={},
+                          written=log._WRITTEN.pop(key))   # the hook ends
+    (repo / ".git" / "index.lock").write_text("")
+    worker.do_asked(repo, "s", [])
+    assert worker._asked(repo, "s")     # kept for the next look, not dropped
+    (repo / ".git" / "index.lock").unlink()
+    worker.do_asked(repo, "s", [])
+    assert dirty(repo) == [] and not worker._asked(repo, "s")
+
+
+def test_a_waiting_worker_sees_a_request_its_folder_time_missed(repo, monkeypatch):
+    """A request written in the same clock tick as the look before it leaves the folder's time
+    unchanged: the waiting worker looks at the request files themselves."""
+    from iaso import background
+    from iaso.understand import worker
+
+    monkeypatch.setenv("IASO_WORKER_LINGER_S", "0")
+    background.ask(repo, "s", "commit", key=str(repo), records={}, written=[])
+    signs = worker._signs(repo, "s")    # taken after the write, as when the tick hid it
+    here, leave = worker._Present(repo, "s"), worker._Leave(repo, "s")
+    assert worker._wait_for_work(repo, "s", signs, here, leave, []) is True

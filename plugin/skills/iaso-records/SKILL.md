@@ -1,12 +1,12 @@
 ---
 name: iaso-records
-description: Grounds work in this repository's iaso records (the owner's intent, requirements with examples, decisions, tests). Use on every owner request, before changing code or tests, when the owner states or changes intent, or when a "iaso:" hook line appears. Not for answering the owner's typed /iaso command (the command does that) or for choosing the depth and questions of a request that changes intent (iaso-clarify).
+description: Grounds work in this repository's iaso records (the owner's intent, requirements with examples, decisions, tests). Use when the owner asks for a change or asks about the records, before changing code or tests, when the owner states or changes intent, or when a "iaso:" hook line appears. Not for a question only about the code (answer it, no iaso command), for answering the owner's typed /iaso command (the command does that) or for choosing the depth and questions of a request that changes intent (iaso-clarify).
 ---
 Run iaso as `iaso`. The owner's intent lives in files; read it before acting.
-- Every message, after `capture`: run `iaso clarify --wait --json` and act on its answer
-  (`ask` with iaso's judge's questions, or `ready`; every state:
-  ../iaso-clarify/references/clarify-states.md). After `/iaso clarify <words>`, also run it
-  before reading code: it collects the request's check. Terms: references/glossary.md.
+- A request that changes or records something (terms: references/glossary.md), after
+  `capture`: run `iaso clarify --wait --json` and act on its answer (`ask`, `ready`; every
+  state: ../iaso-clarify/references/clarify-states.md); after `/iaso clarify <words>` also
+  before reading code. Asked only about the code, no hook line: answer it, no iaso command.
 - `.iaso/` holds INT (the owner's words), SR (given/when/then
   examples), DEC, FEAT and NC: `iaso brief` (intent now), `show <ID>` (examples, tests),
   `explain <words>` (why it is). To the owner: plain words, never a command or your steps.

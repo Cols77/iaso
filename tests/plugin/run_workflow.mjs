@@ -7,7 +7,7 @@ const [file, json] = process.argv.slice(2)
 const { args, answers } = JSON.parse(json)
 const calls = []
 const agent = async (prompt, opts = {}) => {
-  calls.push({ label: opts.label, model: opts.model, phase: opts.phase })
+  calls.push({ label: opts.label, model: opts.model, phase: opts.phase, prompt })
   const list = answers[opts.label] || [null]
   const n = calls.filter((c) => c.label === opts.label).length
   return list[Math.min(n, list.length) - 1]

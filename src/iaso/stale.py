@@ -708,7 +708,7 @@ def settle_drift(core: Core, session: str, rows: Sequence[Row],
             if (not theirs and not why.startswith(NO_MODEL) and why != OUT_OF_TIME
                     and link not in getattr(step, "asked", ())):
                 debug.open_case(core.root, id=link, kind="stale-refused", target=link,
-                                detail=why)
+                                detail=why, by="hook")
         handed = {d["link"] for d in getattr(step, "diagnoses", ()) if d.get("handed")}
         said += [f"iaso: {link}: {why}" for link, why in step.refused if link in handed]
         if cause and waiting is not None:

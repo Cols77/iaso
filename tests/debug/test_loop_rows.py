@@ -130,10 +130,10 @@ def test_selfdebug_stamps_tests_stage_before_verify(iaso_repo: Path) -> None:
     assert seen[0]["stage"] == "tests" and seen[0]["round"] == 1 and seen[0]["pid"] == os.getpid()
 
 
-def _after(iaso_repo: Path, fixer: Fixer, answer: Meaning) -> dict[str, Any]:
+def _after(iaso_repo: Path, fixer: Fixer, answer: Meaning, **kw: Any) -> dict[str, Any]:
     case = next(c for c in debug.open_cases(iaso_repo) if c["id"] == CASE)
     selfdebug.fix(open_core(iaso_repo), case, fixer=fixer, runner=Runner(fixer),
-                  judge=Judge(answer), **ok_stages())
+                  judge=Judge(answer), **kw, **ok_stages())
     return next(c for c in debug.all_cases(iaso_repo) if c["id"] == CASE)
 
 
@@ -143,19 +143,14 @@ def test_fix_end_clears_the_stage(iaso_repo: Path) -> None:
 
 
 def test_a_reported_fix_clears_the_stage_and_waits_for_the_owner(iaso_repo: Path) -> None:
-    case = _after(iaso_repo, Fixer(fixes_nothing), Meaning(True, "same"))
+    case = _after(iaso_repo, Fixer(fixes_nothing), Meaning(True, "same"), rounds=1)
     assert case["stage"] == "" and case["pid"] == 0
     assert debug.loop_rows(iaso_repo)[0]["waits"] == "the owner"
 
 
 def test_an_owner_outcome_leaves_stage_owner(iaso_repo: Path) -> None:
-    def rewords(wt: Path) -> None:
-        fixes_add(wt)
-        (wt / ".iaso" / "requirements" / "SR-001.md").write_text(
-            "---\nid: SR-001\ntitle: Adds numbers\nfeature: FEAT-001\n"
-            "statement: add returns the sum, rounded.\n---\n", "utf-8")
-
-    case = _after(iaso_repo, Fixer(rewords), Meaning(False, "rounded now"))
+    # SR-509: a fix edits no record; its code changing the meaning reaches the owner
+    case = _after(iaso_repo, Fixer(fixes_add), Meaning(False, "rounded now"))
     assert case["stage"] == "owner" and case["pid"] == 0
 
 

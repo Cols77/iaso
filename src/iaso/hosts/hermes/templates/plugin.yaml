@@ -11,4 +11,4 @@ provides_hooks:
   - post_llm_call
   - pre_tool_call
   - subagent_stop
-  - on_session_end
+  - on_session_finalize

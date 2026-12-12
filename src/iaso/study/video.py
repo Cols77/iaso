@@ -8,8 +8,10 @@ committed)."""
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
+import math
 import os
 import re
 import shutil
@@ -21,6 +23,8 @@ from typing import Any
 
 from iaso import study
 from iaso.paths import state_dir
+from iaso.study import preview
+from iaso.understand import files
 
 CLIP = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 _FENCE = re.compile(r"^```video[ \t]*\n(.*?)\n```", re.M | re.S)
@@ -60,7 +64,8 @@ def problems(sb: Any) -> list[str]:
             out.append(f"beat {n} says nothing of what it shows")
         try:
             need = max(1.5, _words(b.get("subtitle", "")) / 3)
-            if float(b.get("seconds")) < need:
+            seconds = float(b.get("seconds"))
+            if not math.isfinite(seconds) or seconds < need:
                 out.append(f"beat {n} needs at least {need:g} seconds for its subtitle")
         except (TypeError, ValueError):
             out.append(f"beat {n} has no seconds")
@@ -84,15 +89,21 @@ def _clip(found: dict[str, Any], clip: str) -> dict[str, Any]:
 
 def storyboard(root: Path, slug: str, clip: str, raw: str) -> None:
     """Keep a valid storyboard beside the study (SR-364 EX-1); a refusal names what is missing."""
-    _clip(study.get(root, slug), clip)
+    found = study.get(root, slug)
+    held = _clip(found, clip)
+    if found.get("preview_of") and held["state"] == "rendering":
+        raise ValueError("wait for the current render before replacing its storyboard")
     try:
         sb = json.loads(raw)
     except ValueError as exc:
         raise ValueError(f"the storyboard is not JSON: {exc}") from exc
-    if found := problems(sb):
-        raise ValueError("; ".join(found))
-    study._write(path(root, slug, clip, ".storyboard.json"),
-                 json.dumps(sb, indent=2, ensure_ascii=False) + "\n")
+    if issues := problems(sb):
+        raise ValueError("; ".join(issues))
+    output = path(root, slug, clip, ".storyboard.json")
+    body = json.dumps(sb, indent=2, ensure_ascii=False) + "\n"
+    if found.get("preview_of") and output.is_file() and output.read_text(encoding="utf-8") != body:
+        _set(root, slug, clip, "", "The storyboard changed and needs to be rendered again.")
+    study._write(output, body)
 
 
 def _load(root: Path, slug: str, clip: str) -> dict[str, Any]:
@@ -100,8 +111,8 @@ def _load(root: Path, slug: str, clip: str) -> dict[str, Any]:
     if not file.is_file():
         raise ValueError("no storyboard yet: iaso study storyboard first (SR-364)")
     sb = json.loads(file.read_text(encoding="utf-8"))
-    if found := problems(sb):
-        raise ValueError("; ".join(found))
+    if issues := problems(sb):
+        raise ValueError("; ".join(issues))
     return sb
 
 
@@ -121,6 +132,8 @@ def render(root: Path, slug: str, clip: str, scene: Path) -> None:
     found = study.get(root, slug)
     if found.get("depth") != "video":
         raise ValueError(f"the study {found['title']} was not chosen at depth video: no render")
+    if found.get("preview_of") and not preview.current(root, found):
+        raise ValueError("this walkthrough belongs to a previous plan revision")
     held = _clip(found, clip)
     _load(root, slug, clip)
     source = Path(scene).read_text(encoding="utf-8")
@@ -215,10 +228,13 @@ def job(root: Path, slug: str, clip: str) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             media = Path(tmp)
             mp4 = run_manim(path(root, slug, clip, ".py"), media)
-            if study.get(root, slug).get("design_preview") == "yes":
+            found = study.get(root, slug)
+            if found.get("design_preview") == "yes" or found.get("preview_of"):
                 from iaso.study import narration
 
                 mp4 = narration.add_to_video(mp4, cues(sb), media)
+                if found.get("preview_of"):
+                    _check_tracks(mp4, cues(sb)[-1]["end"])
             shutil.move(mp4, path(root, slug, clip, ".mp4"))   # replaces an older one (SR-318 EX-3)
         study._write(path(root, slug, clip, ".vtt"), vtt(sb))
         extract_frames(path(root, slug, clip, ".mp4"), sb, frames_dir(root, slug, clip))
@@ -228,17 +244,76 @@ def job(root: Path, slug: str, clip: str) -> None:
     _set(root, slug, clip, "checking")
 
 
+def _check_tracks(mp4: Path, end: float) -> None:
+    import av
+
+    with av.open(str(mp4)) as media:
+        video = next(iter(media.streams.video), None)
+        audio = next(iter(media.streams.audio), None)
+        if not video or video.duration is None or (
+                float(video.duration * video.time_base) < end - .1):
+            raise RuntimeError("the video ends before its caption cues")
+        if not audio or not audio.duration or not audio.time_base:
+            raise RuntimeError("the voice track is missing")
+        if float(audio.duration * audio.time_base) < end - .25:
+            raise RuntimeError("the voice track ends before its caption cues")
+
+
+def _clip_revision(root: Path, slug: str, clip: str) -> str:
+    digests = []
+    for suffix in (".mp4", ".vtt", ".storyboard.json"):
+        try:
+            with path(root, slug, clip, suffix).open("rb") as stream:
+                digests.append(hashlib.file_digest(stream, "sha256").hexdigest())
+        except OSError as exc:
+            raise ValueError(f"the clip's review input {suffix} is unavailable") from exc
+    return preview.digest(digests)
+
+
+def is_reviewed(root: Path, slug: str, clip: str) -> bool:
+    """The checked audio, pictures and captions still identify what the reviewer saw."""
+    review = files.read_json(path(root, slug, clip, ".check.json"))
+    if (not isinstance(review, dict) or review.get("verdict") != "pass"
+            or review.get("heard") is not True):
+        return False
+    try:
+        return review.get("revision") == _clip_revision(root, slug, clip)
+    except ValueError:
+        return False
+
+
+def transcript(root: Path, found: dict[str, Any]) -> str:
+    lines = []
+    for clip in clips_in(found["body"]):
+        try:
+            board = _load(root, found["slug"], clip)
+        except (LookupError, ValueError):
+            continue
+        lines.extend([f"### {board['question']}", ""])
+        for beat, cue in zip(board["beats"], cues(board), strict=True):
+            lines.append(f"- **{_stamp(cue['start'])}** — {beat['shows']} {cue['text']}")
+        lines.append("")
+    return "\n".join(["## Transcript", "", *lines]) if lines else ""
+
+
 def frames(root: Path, slug: str, clip: str) -> dict[str, Any]:
     """What the independent reviewer sees (SR-366 EX-3): storyboard, subtitle cues, frames."""
     sb = _load(root, slug, clip)
     shots = sorted(frames_dir(root, slug, clip).glob("*.png"))
     if not shots:
         raise LookupError(f"no frames for {slug} {clip}: the render has not ended")
-    return {"storyboard": sb, "cues": cues(sb), "frames": [str(p) for p in shots]}
+    found = study.get(root, slug)
+    hearing = {}
+    if found.get("preview_of"):
+        hearing = {"revision": _clip_revision(root, slug, clip),
+                   "audio_video": str(path(root, slug, clip, ".mp4")),
+                   "captions": str(path(root, slug, clip, ".vtt"))}
+    return {"storyboard": sb, "cues": cues(sb), "frames": [str(p) for p in shots], **hearing}
 
 
 def check(root: Path, slug: str, clip: str, ok: bool, reason: str, reviewer: str,
-          findings: tuple[str, ...] | list[str] = ()) -> None:
+          findings: tuple[str, ...] | list[str] = (), *, revision: str = "",
+          heard: bool = False) -> None:
     """The reviewer's verdict, kept beside the study (SR-366 EX-1, EX-2, EX-4). A fail carries
     findings "<severity>: <text>" (--reason is one medium finding); a clip whose findings are
     all low is accepted as ready with them kept as notes."""
@@ -258,10 +333,26 @@ def check(root: Path, slug: str, clip: str, ok: bool, reason: str, reviewer: str
                              f"of {', '.join(SEVERITIES)}")
         parsed.append((sev.strip().lower(), text.strip()))
     ok = ok or all(sev == "low" for sev, _ in parsed)     # only low findings: ready, with notes
+    review = {}
+    if found.get("preview_of"):
+        if not preview.current(root, found):
+            raise ValueError("this walkthrough belongs to a previous plan revision")
+        if not revision or _clip_revision(root, slug, clip) != revision:
+            raise ValueError("the review belongs to a different render")
+        if ok and not heard:
+            raise ValueError("a passing review requires listening to this render")
+        sb = _load(root, slug, clip)
+        try:
+            _check_tracks(path(root, slug, clip, ".mp4"), cues(sb)[-1]["end"])
+        except (RuntimeError, OSError) as exc:
+            raise ValueError(str(exc)) from exc
+        if path(root, slug, clip, ".vtt").read_text(encoding="utf-8") != vtt(sb):
+            raise ValueError("the rendered captions do not match this storyboard")
+        review = {"revision": revision, "heard": heard}
     text = "; ".join(f"{sev}: {t}" for sev, t in parsed)
     study._write(path(root, slug, clip, ".check.json"), json.dumps(
         {"verdict": "pass" if ok else "fail", "reason": text, "reviewer": reviewer.strip(),
-         "findings": [{"severity": s, "text": t} for s, t in parsed]},
+         "findings": [{"severity": s, "text": t} for s, t in parsed], **review},
         indent=2, ensure_ascii=False) + "\n")
     _set(root, slug, clip, "ready" if ok else "failed", text)
     after = study.get(root, slug)

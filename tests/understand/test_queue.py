@@ -33,7 +33,7 @@ def test_ex4_same_inputs_queued_twice_run_once(repo: Path, spawned,
     from understand.fakes import FakeDispatcher, FakeKind, fake_kinds
 
     fake = FakeDispatcher({"read": {"ok": True}})
-    monkeypatch.setattr(dispatch, "configured", lambda core: fake)
+    monkeypatch.setattr(dispatch, "configured", lambda core, **kw: fake)
     fake_kinds(monkeypatch, {"read": FakeKind("read")})
     core = Core(repo)
     one = jobs.new_job("read", "s1", "read.v1", {"n": 1})
@@ -104,7 +104,7 @@ def test_ex1_prompt_hook_returns_within_budget_without_waiting(
     from understand.fakes import FakeDispatcher, FakeKind, fake_kinds
 
     blocked = FakeDispatcher({"read": {}}, block=threading.Event())
-    monkeypatch.setattr(dispatch, "configured", lambda core: blocked)
+    monkeypatch.setattr(dispatch, "configured", lambda core, **kw: blocked)
     fake_kinds(monkeypatch, {"read": FakeKind("read")})
     started: list[str] = []
     monkeypatch.setattr(worker, "start_detached",

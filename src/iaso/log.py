@@ -72,6 +72,7 @@ SHARED_KINDS = frozenset({
     "proof-unchecked",    # SR-472: could not check, so a guided check may be offered
     "test-change-verdict",   # SR-207: a judge's reading of a test edit that hid a regression
     "question-pushback", "question-ruling",   # SR-362: past send-backs (the step is gone)
+    "intent-closed",      # SR-506: the merge into main reads which branches a loop closed
 })
 # DEC-116 (owner, 2026-11-01): nothing the owner writes goes into the tracked log. Their words
 # stay on the machine that heard them: the entries are LOCAL kinds, and a reader finds the ones
@@ -112,7 +113,7 @@ LOCAL_KINDS = frozenset({
     "question-withdrawn", "answer-read",
     "study-choice",     # the owner's press on a study idea; the studies stay on the machine too
     # DEC-605, DEC-607: machine-local; a debug case's review, a mod's and the browser's hello
-    "selfdebug-review", "mod-hello", "browser-hello",
+    "selfdebug-review", "selfdebug-guard", "mod-hello", "browser-hello",
     OLD_SETUP_KIND,   # old setup entries still on disk stay ignored by git
 }) | OWNER_WORDS_KINDS
 
@@ -315,8 +316,8 @@ def _holder_dead(path: Path) -> bool:
 class _Lock:
     """The per-worktree log lock (``.iaso/cache/log.lock``); nothing spans worktrees."""
 
-    def __init__(self, paths: IasoPaths) -> None:
-        self.path = paths.lock
+    def __init__(self, paths: IasoPaths, *, path: Path | None = None) -> None:
+        self.path = path if path is not None else paths.lock
         self.mark = f"{os.getpid()} {uuid.uuid4().hex}"
 
     def __enter__(self) -> _Lock:
@@ -1382,9 +1383,12 @@ def commit_written(root: Path | str | None = None) -> list[str]:
     return lines
 
 
-def commit_later(root: Path | str | None = None) -> None:
+def commit_later(root: Path | str | None = None, session: str | None = None) -> None:
     """A hook's end: its commit is not work the reader waits for, so a background process makes
-    it (SR-375, SR-310). Under pytest it runs here, unless IASO_FAKE_DISPATCH."""
+    it (SR-375, SR-310): the session's worker, asked through a request file. The hook starts
+    no process of its own for it, since nothing would be left to collect that process when it
+    ends (report-1619d3a3: one defunct process per hook). With no session to ask, the commit
+    is made here. Under pytest it runs here, unless IASO_FAKE_DISPATCH."""
     if os.environ.get("PYTEST_CURRENT_TEST") and not os.environ.get("IASO_FAKE_DISPATCH"):
         with live_only():
             for line in commit_written(root):
@@ -1396,39 +1400,51 @@ def commit_later(root: Path | str | None = None) -> None:
             if not (records or written_here(key) or _waiting(Path(key))) \
                     or not _on_default(Path(key)):
                 continue    # only local files: no process
-            if any((Path(key) / ".git" / n).exists() for n in _IN_PROGRESS if n != "index.lock"):
-                line = _commit_in(Path(key))   # a held merge or rebase: only noted, no process
-                if line:
-                    from iaso.hosts.claude_code.hookio import log_error
+            held = any((Path(key) / ".git" / n).exists()
+                       for n in _IN_PROGRESS if n != "index.lock")
+            if not held and root and session:
+                # here: the post-edit fast path imports none (SR-011)
+                from iaso import background
 
-                    log_error(Path(key), "records-commit", line)
-                continue
-            import subprocess  # here: the post-edit fast path imports none (SR-011)
+                own = sorted({*(p for p, clean in records.items() if clean),
+                              *written_here(key)})
+                if own:     # should no worker ever come, the next commit here takes them
+                    _keep_pending(Path(key), own)
+                if background.ask(root, session, "commit", key=key, records=records,
+                                  written=_WRITTEN.get(key, [])):
+                    continue
+            # a held merge or rebase (only noted), or nobody to ask: here, no process
+            line = _commit_in(Path(key))
+            if line:
+                from iaso.hosts.claude_code.hookio import log_error
 
-            from iaso.background import popen_options
-
-            job = json.dumps([key, records, _WRITTEN.get(key, [])])
-            subprocess.Popen([sys.executable, "-c", "from iaso.log import commit_job; commit_job()",
-                              job], **popen_options(key))
+                log_error(Path(key), "records-commit", line)
         except Exception as exc:  # noqa: BLE001 - a commit never fails the unit of work
             print(f"iaso: what iaso wrote in {key} stays uncommitted: {exc}", file=sys.stderr)
 
 
-def commit_job() -> None:
-    """The process ``commit_later`` starts: commit what the hook wrote. A line saying what
-    stays uncommitted goes to the hooks' error log, since nobody reads this process's output."""
-    global LIVE_ONLY
-    LIVE_ONLY = True    # SR-287 EX-4: part of a hook, so no archive segment is opened
-    key, records, names = json.loads(sys.argv[1])
-    _RECORDS[key], _WRITTEN[key] = records, names
-    for _ in range(40):     # another git command holds the index for a moment
-        if not (Path(key) / ".git" / "index.lock").exists():
-            break
-        time.sleep(0.25)
-    from iaso.hosts.claude_code.hookio import log_error
+def commit_asked(key: str, records: Mapping[str, bool], names: Sequence[str]) -> list[str]:
+    """The session's worker, asked by ``commit_later``: commit what a hook wrote in ``key``.
+    Returns the lines saying what stays uncommitted; the worker logs them or, when another git
+    command held the index (``busy_index``), asks again."""
+    mine, mine_records = _WRITTEN.get(key), _RECORDS.get(key)
+    _RECORDS[key] = {**records, **(mine_records or {})}
+    _WRITTEN[key] = [*(mine or []), *names]
+    try:
+        with live_only():   # SR-287 EX-4: part of a hook, so no archive segment is opened
+            return commit_written(key)
+    finally:    # committed or noted as waiting: the hook's entries are no longer this worker's
+        for held, was in ((_WRITTEN, mine), (_RECORDS, mine_records)):
+            if was is None:
+                held.pop(key, None)
+            else:
+                held[key] = was     # type: ignore[assignment]
 
-    for line in commit_written(key):
-        log_error(Path(key), "records-commit", line)
+
+def busy_index(lines: Iterable[str]) -> bool:
+    """True when a commit failed only because another git command held the index for a moment
+    (git's "Unable to create '.../index.lock': File exists"): worth asking again."""
+    return any("index.lock" in line for line in lines)
 
 
 def _commit_in(root: Path) -> str:

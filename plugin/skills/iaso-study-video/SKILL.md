@@ -90,3 +90,12 @@ reviewer check) and call it at the start of each, the first with `--done 0`. `st
 the bar when the study has clips. It ends by itself when the last clip passes its check; end it
 yourself with `iaso study progress <slug> --finish` when you stop for any other reason (a
 clip that failed for good, no clip to render).
+
+
+For a walkthrough attached to a reviewed design, use the shared design presentation guide
+from iaso-intent at storyboard and review time. Check that the text serves as a self-paced
+comparison. Give the independent reviewer the MP4, captions, frames and revision returned
+by `iaso study frames`. The reviewer listens to the actual render and checks intelligibility
+and cue alignment against the visible transitions. Submit `study check --revision <revision>
+--heard` only if the reviewer could listen. Leave it awaiting review if playback or review
+is unavailable. A missing local voice leaves the written study and transcript available.

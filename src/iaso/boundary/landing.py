@@ -563,6 +563,38 @@ def _loop_reason(root: Path, tree: Path, branch: str) -> str:
     return "an open intent loop names it" if named else ""
 
 
+def _held(root: Path, tree: Path) -> str:
+    """report-8ffde2d0, SR-320: why removing ``tree`` would lose a fixer's work, and what
+    resolves it (the owner: nested worktrees should not exist; resolve first, then remove):
+    another worktree sits inside it (move it out), or a debug case recorded in it is still
+    open (let its fixer finish). A later landing removes it once resolved."""
+    from iaso import debug
+
+    tree = Path(tree).resolve()
+    for line in _git(root, "worktree", "list", "--porcelain").splitlines():
+        if not line.startswith("worktree "):
+            continue
+        other = Path(line[len("worktree "):]).resolve()
+        if other != tree and other.is_relative_to(tree) and other.exists():
+            return (f"another worktree sits inside it ({other.name}): move it out "
+                    f"(git worktree move); a later landing removes this one")
+    ids = [str(c["id"]) for c in debug.open_cases(tree)]
+    return (f"it holds open debug cases ({', '.join(ids[:3])}): let their fixer finish; "
+            "a later landing copies their records into main and removes it") if ids else ""
+
+
+def _carry_cases(main: Path, tree: Path) -> None:
+    """report-8ffde2d0: the debug case records of ``tree`` that the main checkout lacks are
+    copied there; one it already has under that name is left as it is."""
+    from iaso import debug
+
+    target = state_dir(main).joinpath(*debug.STORE)
+    for path in sorted(state_dir(tree).joinpath(*debug.STORE).glob("*.json")):
+        if not (target / path.name).exists():
+            target.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, target / path.name)
+
+
 def carry_local_entries(root: Path, tree: Path) -> list[str]:
     """DEC-116 (report-48c5faa0): before a worktree is removed, the log code copies its local
     entries into the main checkout's log (``log.carry_local_entries``). ``OSError`` or a git
@@ -571,7 +603,9 @@ def carry_local_entries(root: Path, tree: Path) -> list[str]:
 
     main = Path(_git(root, "worktree", "list", "--porcelain"
                      ).splitlines()[0][len("worktree "):])
-    return log.carry_local_entries(main, tree)
+    carried = log.carry_local_entries(main, tree)
+    _carry_cases(main, tree)
+    return carried
 
 
 def carry_failed(exc: OSError) -> str:
@@ -612,8 +646,9 @@ def ignored_work(tree: Path) -> list[str]:
 def finished_worktrees(root: Path, before: str, head: str) -> tuple[list[str], list[str]]:
     """``(removed, kept)`` worktree names: every other worktree whose branch has a commit of its
     own and is merged into ``head`` (this landing's or an earlier one's) is removed with its
-    branch, unless it has uncommitted work or an open intent loop names it; then it is named in
-    ``kept`` with the reason. The main checkout and ``root`` itself are never touched.
+    branch, unless it has uncommitted work, an open intent loop names it, or it holds a nested
+    worktree or an open debug case; then it is named in ``kept`` with the reason. The main
+    checkout and ``root`` itself are never touched.
     shortcut: ``before`` is unused now; drop it from the signature when callers change."""
     from iaso import log
 
@@ -643,7 +678,7 @@ def finished_worktrees(root: Path, before: str, head: str) -> tuple[list[str], l
             work = [] if dirty else ignored_work(tree)
             reason = ("uncommitted changes" if dirty else
                       f"ignored files that may be work ({', '.join(work[:3])})" if work else
-                      _loop_reason(root, tree, branch))
+                      _loop_reason(root, tree, branch) or _held(root, tree))
             if not reason:
                 try:
                     carry_local_entries(root, tree)   # DEC-116: the owner's words stay here
@@ -708,6 +743,8 @@ def idle_debug_copies(root: Path) -> tuple[list[tuple[Path, str, int]], list[str
         elif work:
             kept.append(f"debug work copy {tree.name} is idle but kept: ignored files that may "
                         f"be work ({', '.join(work[:3])})")
+        elif why := _held(root, tree):
+            kept.append(f"debug work copy {tree.name} is idle but kept: {why}")
         else:
             idle.append((tree, branch, _size_mb(tree)))
     return sorted(idle, key=lambda i: -i[2]), kept
@@ -969,8 +1006,22 @@ def land(root: Path, head: str, before: str, session: str | None = None) -> dict
 def _level_models(root: Path) -> dict[str, str]:
     """SR-389: the levels whose model is not their own name, to pass to the workflow."""
     from iaso.config import load_config
+    from iaso.understand import modelmenu
 
-    return {k: v for k, v in load_config(root).understand.levels.items() if k != v}
+    out = {k: v for k, v in load_config(root).understand.levels.items() if k != v}
+    if (owned := modelmenu.pick("workflow")):     # SR-481: the menu's pick runs the stages
+        out["sonnet"] = owned[1]
+    return out
+
+
+def _picked(root: Path, case: dict[str, Any]) -> str:
+    from iaso import selfdebug
+    from iaso.api import open_core
+
+    try:
+        return selfdebug.picked(open_core(Path(root)), case)[0]
+    except Exception:  # noqa: BLE001 - a line about a question is never worth a failed turn
+        return ""
 
 
 def lines(root: Path, workflow: str = "") -> list[tuple[str, str]]:
@@ -988,6 +1039,18 @@ def lines(root: Path, workflow: str = "") -> list[tuple[str, str]]:
         out.extend(proof_lines(Path(root), data.get("post_merge") or ()))
     except (OSError, ValueError, AttributeError):
         pass
+    from iaso import debug
+
+    for case in debug.open_cases(root):     # SR-514: a model chooser waits for the owner
+        ask = case.get("question")
+        if isinstance(ask, dict) and ask.get("question") and case.get("waiting") \
+                and not _picked(root, case):
+            labels = "; ".join(f"{o['label']} ({o['description']})" for o in ask["options"])
+            out.append((f"model-pick:{case['id']}:{len(labels)}",
+                        f"iaso: {case['id']} waits for the owner's model pick. Ask it once with "
+                        f"the question tool, the question text exactly as: {ask['question']} "
+                        f"Options (label exactly, with its description): {labels}. Nothing else "
+                        "to do: iaso runs the case again on the answer."))
     open_rows, resolved = summary.open_cases(root)
     if open_rows:
         out.append((f"cases:{len(open_rows)}:{resolved}",

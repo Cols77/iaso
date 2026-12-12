@@ -1,6 +1,6 @@
 export const meta = {
   name: 'debug-cases',
-  description: "Fix iaso's open debug cases, one pipeline per case: fix, then verify, then one more round one level up if the case is not resolved",
+  description: "Fix iaso's open debug cases, one pipeline per case: fix, then verify, then, if the case is not resolved, the model chooser asks the owner for a larger model",
   whenToUse: "Run when a 'iaso:' line lists open debug cases. args: {cases: [{id, kind, target, detail}], worktree, models}. models (optional) sets the model of a level: {haiku, sonnet, opus, fable}. Not for a case that needs an owner choice: those come back as questions.",
   phases: [
     { title: 'Fix', detail: 'one agent per case repins, relinks or reruns' },
@@ -56,6 +56,7 @@ const fixPrompt = (c, earlier) => [
   caseText(c), '',
   'Fix it: repin after its tests pass (iaso repin --after-tests), relink when the code moved,',
   'rerun a test that failed (or fix the test or code it exposes), rerun a failed judge job.',
+  'Write the failing test first (it must fail without your source change), then the fix.',
   'When the case is resolved run iaso understand debug done ' + c.id + '.',
   earlier ? '\nThe earlier round did not resolve it. Its finding: ' + earlier + '\nDo not repeat what it tried.' : '',
   'Return resolved (true only if you ran done) and finding (what you did and what is left, plainly).',
@@ -65,13 +66,18 @@ const verifyPrompt = (c, fix) => [
   STATE, 'You verify; you do not fix.', '', WORKTREE, '', HEAVY, '',
   caseText(c), '',
   'The fixing agent says: ' + fix.finding, '',
-  'Rerun the case check (iaso debug run, or the failing step the case names) and say whether the case is resolved now, with why.',
+  'Verify with one command, never by hand: PYTHONPATH=' + worktree + '/src iaso debug verify ' + c.id + ' --worktree ' + worktree + ' --test <the fix\'s test id>.',
+  'Exit 0 means resolved. Exit 1: not resolved, the finding is its output. If the judge asked an owner question, return it as the question.',
   'Return resolved and finding.',
 ].join('\n')
 
+// SR-514: a failed stage never reruns on a larger model by itself, in a benchmark run too; the main session opens the model chooser
+const FREE = !!input.free_only
+const chooser = (finding) => ({
+  question: 'The round on the smaller model failed (' + finding + '). Which larger model should the next round use? The model chooser lists the next size up among the usable providers' + (FREE ? ', free models only' : '') + '.',
+  options: ['the next size up, recommended (the chooser names it)', 'stop and leave it open'],
+})
 const FIRST = { model: LEVEL.sonnet }
-// retry path: the first round did not resolve the case, so the fix agent runs one level up
-const RETRY = { model: LEVEL.opus }
 
 const round = async (c, earlier, tier) => {
   const fix = await agent(fixPrompt(c, earlier), { label: 'fix ' + c.id, phase: 'Fix', ...tier, schema: RESULT })
@@ -84,9 +90,8 @@ const round = async (c, earlier, tier) => {
 const results = await pipeline(cases, async (c) => {
   const first = await round(c, '', FIRST)
   if (first.resolved || first.question) return { c, out: first }
-  // the case is not resolved: one more round one level up, told why the first failed
-  const again = await round(c, first.finding, RETRY)
-  return { c, out: again }
+  // the case is not resolved: the owner picks the model of the next round, whatever the run
+  return { c, out: { question: chooser(first.finding) } }
 })
 
 const resolved = [], open = [], questions = []

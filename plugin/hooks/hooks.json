@@ -67,8 +67,7 @@
           {
             "type": "command",
             "command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/iaso-hook\" question-answer",
-            "timeout": 120,
-            "async": true
+            "timeout": 120
           }
         ]
       }

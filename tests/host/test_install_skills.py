@@ -122,14 +122,34 @@ def test_records_skill_runs_clarify_wait_first_and_names_the_guarded_commands(
         repo: Path) -> None:
     skill = (_installed(repo) / "skills" / "iaso-records" / "SKILL.md").read_text(
         encoding="utf-8")
-    first = _body(skill).strip().split("\n- ")[1]
-    assert first.startswith(
-        "Every message, after `capture`: run `iaso clarify --wait --json` and act on its "
-        "answer")
+    first = " ".join(_body(skill).strip().split("\n- ")[1].split())
+    # report-1619d3a3: not on every message; a question only about the code runs no command
+    assert first.startswith("A request that changes or records something")
+    assert "after `capture`: run `iaso clarify --wait --json` and act on its answer" in first
+    assert "Asked only about the code, no hook line: answer it, no iaso command." in first
+
     assert "message_digest" in skill and "sha256" in skill
     assert "iaso tests map" in skill  # what to run when the test map is missing
     for row in TABLE:
         assert f"`{row.words[0]}" in skill or f"iaso {row.words[0]}" in skill, row.name
+
+
+def test_a_question_only_about_the_code_costs_no_skill_load_and_no_command() -> None:
+    """report-1619d3a3: "Use on every owner request" and "Every message ... run clarify" made a
+    plain question about the code cost a skill load and a command (3-4 model turns for 2).
+    The skill, as installed and as the plugin ships it, exempts only that question: a
+    question about the records, a hook line and the judge's waiting questions still use it."""
+    plugin = Path(__file__).parents[2] / "plugin" / "skills" / "iaso-records" / "SKILL.md"
+    for path in (TEMPLATES / "skills" / "iaso-records" / "SKILL.md", plugin):
+        text = path.read_text(encoding="utf-8")
+        description = text.split("---", 2)[1]
+        assert "every owner request" not in description, path
+        assert "Not for a question only about the code" in description, path
+        assert "asks about the records" in description, path
+        assert 'when a "iaso:" hook line appears' in description, path
+        assert "Every message" not in text.split("Questions to the owner")[0], path
+        assert "Asked only about the code, no hook line: answer it, no iaso command." in text
+        assert "every judge question is asked at the next chance" in text, path
 
 
 @pytest.mark.sr("SR-202")
@@ -170,7 +190,8 @@ def test_command_allows_exactly_what_it_runs_and_no_owner_command() -> None:
             first in {"brief", "why", "show", "align", "question"}), rule
     for row in TABLE:
         if row.unless is None:
-            assert not any(r.startswith(f"{{iaso}} {' '.join(row.words)}") for r in allowed)
+            words = re.escape(" ".join(row.words))     # a whole word: "mod" is not "models"
+            assert not any(re.match(rf"\{{iaso\}} {words}(?![\w-])", r) for r in allowed)
     assert not any(r.startswith("{iaso} go") for r in allowed)  # the prompt hook does it
     git = [r for r in allowed if r.startswith("git ")]
     for rule in git:

@@ -35,10 +35,12 @@ def test_undeclared_path_is_named_and_does_not_hold(confirmed) -> None:
     commit(root, "extra\n\nSR: SR-002")
     report = merge_report(open_core(root), sha, run_full=False)
     assert [u["path"] for u in report.claims["undeclared"]] == ["src/pkg/extra.py"]
-    # only the full run no one recorded yet holds it (SR-254), never the claim
-    assert report.exit == 5, _text(report)
+    # the claim never holds; the path no requirement owns does, on a branch no loop closed
+    # (SR-200 EX-13), and the full run no one recorded yet (SR-254)
+    assert report.exit == 1, _text(report)
     assert report.verification.get("full_pending")
     text = _text(report)
+    assert "untraced source holds the merge:" in text and "log integrity: ok" in text
     assert "undeclared path src/pkg/extra.py" in text
     assert "iaso link SR-002 implemented_by src/pkg/extra.py" in text
 

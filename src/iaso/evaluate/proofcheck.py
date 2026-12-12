@@ -42,8 +42,11 @@ the skills its agent follows) and set it up in the case. A case that never reach
 shows nothing either way: that is "could not check", never "not verified".
 
 Your shell runs only plain commands that start with python, python3, iaso, git, pytest, ls, \
-cat or echo: no cd, no &&, no pipes, no variables in front. Name folders by absolute path and \
-with each tool's own option (git -C, iaso's --root, a path given to pytest).
+cat, echo, make, cc, gcc, g++, cmake, cargo, go, node or npm (sh -c and bash -c too): these \
+build and test a project that is not Python, and they run only on your copy of the tree in \
+your workspace, never on the built tree. No cd, no &&, no pipes, no variables in front. \
+Name folders by absolute path and with each tool's own option (git -C, iaso's --root, a path \
+given to pytest).
 
 Be strict: verified only when you saw what the proof states. End by writing verdict.json in \
 your working folder: {"verdict": "verified" | "not verified" | "could not check", \
@@ -223,7 +226,40 @@ def _read_check(workspace: Path) -> tuple[str, str, str]:
     return (script, expect, failure) if script.strip() and expect and failure else ("", "", "")
 
 
-def evaluate(root: Path, name: str, subject: str, *, model: str = "sonnet", minutes: int = 30,
+def _project_hermes(root: Path) -> bool:
+    """SR-477: only the project's own settings (understand.dispatch starting with hermes) put
+    the evaluator on Hermes; a Hermes named anywhere else refuses (SR-466)."""
+    from iaso.config import load_config
+
+    first = str(load_config(root).understand.dispatch or "").split(",")[0].strip().lower()
+    return first == "hermes"
+
+
+def _runs_on(root: Path) -> str:
+    """The provider the evaluator runs on: hermes by the project's settings, else the first of
+    DEC-745's order (the owner's pick, roles and dispatch, then the project's), "" when none is
+    named (the claude path then says what is missing)."""
+    from iaso.contracts import NoModel
+    from iaso.understand.dispatch import providers
+
+    if _project_hermes(root):
+        return "hermes"
+    try:
+        return providers.provider_of(root, role="evaluator")[0]
+    except NoModel:
+        return ""
+
+
+def owner_model(provider: str) -> str | None:
+    """SR-481: the model the owner picked for the evaluator (iaso models set evaluator), when
+    the provider it names is ``provider``, the one that runs; else None."""
+    from iaso.understand import modelmenu
+
+    picked = modelmenu.pick("evaluator")
+    return picked[1] if picked and picked[0] == provider else None
+
+
+def evaluate(root: Path, name: str, subject: str, *, model: str | None = None, minutes: int = 30,
              claude: Any = runmod._claude_call, binary: str | None = None,
              runs_dir: Path | None = None, host: str | None = None) -> Verdict:
     """SR-397 EX-7: one fresh session (no ``--resume``) in a folder outside the repository.
@@ -231,10 +267,9 @@ def evaluate(root: Path, name: str, subject: str, *, model: str = "sonnet", minu
     session and its case runs go through ``hermes -z`` on an OpenRouter model, no Claude."""
     root = Path(root)
     if host is None:
-        from iaso.config import load_config
-
-        first = str(load_config(root).understand.dispatch or "").split(",")[0].strip().lower()
-        host = "hermes" if first == "hermes" else "claude-code"
+        host = "hermes" if _project_hermes(root) else "claude-code"
+    runs = "hermes" if host == "hermes" else _runs_on(root)
+    model = model or owner_model(runs) or "sonnet"     # an explicit model wins
     if host == "hermes":
         import functools
 
@@ -254,8 +289,11 @@ def evaluate(root: Path, name: str, subject: str, *, model: str = "sonnet", minu
         if claude is runmod._claude_call:
             claude = functools.partial(_hermes_session, log=hermes_host.ModelLog(),
                                        paid_fallback=paid)
-        # the profile lives in this run's env only (groups run in threads), never os.environ
-        with hermes_models.throwaway_profile(binary, paid_fallback=paid) as home:
+        # the profile lives in this run's env only (groups run in threads), never os.environ;
+        # registered with Hermes (no plugin goes in it), or its gateway stays parked and
+        # refuses the session (report-ad5490b7)
+        with hermes_models.throwaway_profile(binary, paid_fallback=paid,
+                                             register=True) as home:
             return _evaluate(root, name, subject, model, minutes, claude, binary, "hermes",
                              {"HERMES_HOME": str(home)})
     from iaso.hosts.claude_code import claude_binary, claude_missing
@@ -437,18 +475,24 @@ def _intent_of(index: Any, record: Any) -> str:
     return ""
 
 
-def _log_run(core: Any, name: str, got: Verdict, level: str) -> None:
+def _log_run(core: Any, name: str, got: Verdict, level: str | None) -> None:
     """SR-467: the evaluator's run in the model-run log, with its provider and model; a run
     its provider could not serve is waiting, with the cause."""
     from iaso import modelruns
     from iaso.config import model_of
     from iaso.contracts import host_unavailable
-    from iaso.understand.dispatch import providers
+    from iaso.hosts.hermes import models as hermes_models
 
     try:
-        provider = providers.provider_of(core, None, "evaluator")[0]
-        model = model_of(core.config, level, provider)
+        provider = _runs_on(Path(core.root))     # the provider evaluate() ran on
+        level = level or owner_model(provider) or "sonnet"
+        if provider == "hermes":   # as evaluate(): a Claude level is no OpenRouter id
+            model = level if "/" in level else hermes_models.DEFAULT_MODEL
+        else:
+            model = model_of(core.config, level, provider)
     except Exception:  # noqa: BLE001 - no provider to name: nothing to log
+        return
+    if not provider:
         return
     waiting = got.verdict == "could not check" and host_unavailable(got.summary)
     modelruns.record(core.root, f"evaluator-{name}", "evaluator", provider, model,
@@ -499,7 +543,7 @@ def evaluate_proofs(core: Any, ids: list[str], *, run: Any = evaluate,
         except Exception as exc:  # noqa: BLE001 - one evaluator's crash keeps the others' verdicts
             got = Verdict(name, "could not check",
                           f"the evaluator's run failed: {type(exc).__name__}: {exc}", Path())
-        _log_run(core, name, got, kw.get("model", "sonnet"))
+        _log_run(core, name, got, kw.get("model"))
         return got
 
     with ThreadPoolExecutor(max_workers=len(groups) or 1) as pool:

@@ -136,3 +136,26 @@ def test_live_hermes_answers_the_schema() -> None:
         JOB, system="Answer with the schema only.", user="n is 3", schema=SCHEMA,
         on_step=lambda step: None)
     assert isinstance(answer["n"], int)
+
+
+def test_a_field_iaso_never_reads_is_dropped_not_a_failure() -> None:
+    """hermes-forge5 round 1: the free model's clarify readback carried an extra "topic"; the
+    closed schema refused the whole answer here, before the worker saw it."""
+    from pathlib import Path
+
+    from iaso.understand import schema as schema_check
+
+    clarify = json.loads((Path(schema_check.__file__).parent / "schemas/clarify.json").read_text())
+    readback = {"topic": "nlsolve", "proposal": "Build it", "will": [], "wont": [],
+                "assumptions": [], "examples": []}
+    answer = {"intent": "yes", "gap": False, "gaps": [], "readback": readback}
+    got = hermes.HermesDispatcher(delegate=RecordingDelegate(json.dumps(answer)), model="haiku",
+                                  timeout_s=30).run(JOB, system="s", user="u", schema=clarify,
+                                                    on_step=lambda step: None)
+    assert "topic" not in got["readback"] and got["readback"]["proposal"] == "Build it"
+    wrong = {**answer, "readback": {"topic": "nlsolve", "summary": "Build it"}}   # no known field
+    with pytest.raises(DispatchError) as caught:
+        hermes.HermesDispatcher(delegate=RecordingDelegate(json.dumps(wrong)), model="haiku",
+                                timeout_s=30).run(JOB, system="s", user="u", schema=clarify,
+                                                  on_step=lambda step: None)
+    assert caught.value.step == "schema" and "unexpected" in caught.value.message

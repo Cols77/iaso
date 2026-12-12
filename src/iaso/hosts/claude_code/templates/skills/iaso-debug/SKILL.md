@@ -13,7 +13,9 @@ nothing else is needed.
    It fixes and checks each case at the Sonnet-like level and goes a level up only after
    a failed round; `models` in its args sets the model of a level (haiku, sonnet, opus,
    fable). Its result lists resolved, open and questions. You write no workflow script.
-1. Run `iaso debug`: it lists the cases and counts them open and resolved in seconds,
+1. A fault the owner tells you about in iaso is filed in their words with
+   `iaso debug report --owner <their words>`; a fault you found yourself, without `--owner`.
+   Run `iaso debug`: it lists the cases and counts them open and resolved in seconds,
    running nothing. `iaso debug run` reruns each open case once and says which are resolved,
    open, or landed, not proven (the fix is in main, not yet seen working where it failed).
    A case that came back is reopened with its history; a known issue is matched by its

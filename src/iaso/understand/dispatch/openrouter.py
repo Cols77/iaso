@@ -99,6 +99,7 @@ class OpenRouterDispatcher:
             raise DispatchError("answer", "the answer was not JSON") from exc
         if not isinstance(answer, Mapping):
             raise DispatchError("answer", "the answer was not a JSON object")
+        answer = schema_check.prune(answer, schema)   # a field iaso never reads is no failure
         found = schema_check.problems(answer, schema)
         if found:
             raise DispatchError("schema", "; ".join(found[:3]))

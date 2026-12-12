@@ -281,6 +281,12 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     others = _share_proofs(core, live, elsewhere)
     judge.rejudge(core, ctx.session_id, [
         entry for entry, e in zip(logged, entries, strict=False) if any(e is x for x in live)])
+    try:    # SR-514: an answered model chooser queues its case to run again on the pick
+        from iaso.understand import selfdebug
+
+        selfdebug.resume_picked(core, ctx.session_id)
+    except Exception:  # noqa: BLE001 - the answer is logged; the next prompt tries again
+        pass
     ctx.mark("log")
 
     def open_gate() -> None:
@@ -579,6 +585,9 @@ def _say_uncounted(entries: list[dict], lines: list[str]) -> None:
 
 NOT_APPLIED = ("iaso: your answer on {ic} was not applied ({why}): the conflict stays open; "
                "its question is closed, ask it again with iaso conflict ask {ic}")
+WITHOUT_VERSIONS = ("iaso: no answer was applied to {ic}: the question was asked without the two "
+                    "versions iaso puts under your words; the conflict stays open, ask it again "
+                    "exactly as iaso conflict ask printed it, the versions included")
 NOT_FILED = ("iaso: no answer was applied to {ic}: that question was not filed with iaso; the "
              "conflict stays open, file its question with iaso conflict ask {ic} and ask it")
 
@@ -631,6 +640,9 @@ def _apply_conflicts(core, session: str, entries: list[dict], key_of,
         if not hits:
             if entry.get("asked") or entry.get("proof") or key_of(asked) in proofs:
                 continue
+            bare = {str(q.get("ic")) for _r, _p, q in pending if q.get("words") == key_of(asked)}
+            for ic in bare:
+                refused.setdefault((None, ic), WITHOUT_VERSIONS.format(ic=ic))
             for ic, title in named.items():
                 if re.search(rf"\b{re.escape(ic)}\b", asked, re.IGNORECASE) \
                         or title and title.casefold() in asked.casefold():
