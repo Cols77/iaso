@@ -378,8 +378,9 @@ def landed(root: Path | str, head: str) -> None:
 
 def merge_duplicates(root: Path | str) -> list[str]:
     """SR-518: at a landing, every open case whose symptom matches an older open case is
-    closed as its duplicate (a reason, no proven date); its detail and history go to the
-    oldest one, which stays open. Resolved cases are never merged. Returns the closed ids."""
+    linked to the oldest one (``duplicate_of``; the oldest lists them in ``duplicates``).
+    Nothing is closed: closing is ``iaso debug done --reason``. Resolved cases are never
+    linked. Returns the ids newly linked."""
     def age(row: dict[str, Any]) -> float:
         try:
             return _case_path(root, row["id"]).stat().st_mtime
@@ -387,26 +388,22 @@ def merge_duplicates(root: Path | str) -> list[str]:
             return 0.0
 
     keepers: dict[str, dict[str, Any]] = {}
-    grown: set[str] = set()
-    closed: list[str] = []
+    linked: list[str] = []
     for row in sorted(open_cases(root), key=age):
         symptom = _symptom_of(row)
         keeper = keepers.setdefault(symptom, row) if symptom else row
         if keeper is row:
             continue
-        reason = f"duplicate of {keeper['id']}"
-        was = {k: str(row[k]) for k in ("id", "state", "session", "detail") if row.get(k)}
-        keeper["history"] = [*keeper.get("history", []), *row.get("history", []),
-                             {**was, "closed": reason}]
-        grown.add(symptom)
-        _update(root, [row["id"]], state="resolved", closed=reason)
-        closed.append(str(row["id"]))
-    for symptom in grown:
-        keeper = keepers[symptom]
-        stamp = age(keeper)   # it stays the oldest for the next landing's pass
-        _update(root, [keeper["id"]], history=keeper["history"])
-        os.utime(_case_path(root, keeper["id"]), (stamp, stamp))
-    return closed
+        if row.get("duplicate_of") != keeper["id"]:
+            _update(root, [row["id"]], duplicate_of=keeper["id"])
+            linked.append(str(row["id"]))
+        keeper["duplicates"] = [*keeper.get("duplicates", []), str(row["id"])]
+    for keeper in keepers.values():
+        if keeper.get("duplicates"):
+            known = _case_path(root, keeper["id"]).stat().st_mtime
+            _update(root, [keeper["id"]], duplicates=sorted(set(keeper["duplicates"])))
+            os.utime(_case_path(root, keeper["id"]), (known, known))   # it stays the oldest
+    return linked
 
 
 def lines(root: Path | str, session: str) -> list[tuple[str, str]]:

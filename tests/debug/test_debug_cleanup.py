@@ -1,4 +1,4 @@
-"""INT-157: open cases sharing a symptom merge into one at a landing (SR-518), plain iaso debug
+"""INT-157: open cases sharing a symptom are linked to the oldest at a landing, none closed (SR-518), plain iaso debug
 lists the cases fast and runs nothing (SR-519 EX-6), and iaso debug done --reason closes a
 stale or duplicate case without counting it proven (SR-520). Git is real; models are absent."""
 
@@ -38,20 +38,17 @@ def landing_runs(root: Path) -> None:
 
 
 @pytest.mark.sr("SR-518")
-def test_sr518_ex1_24_failed_judge_jobs_merge_into_the_oldest_open_case(repo: Path) -> None:
+def test_sr518_ex1_24_failed_judge_jobs_link_to_the_oldest_open_case(repo: Path) -> None:
     ids = [f"job-failed-{chr(97 + n // 10)}{chr(97 + n % 10)}" for n in range(24)]
     for n, case_id in enumerate(ids):      # each with its own job id, filed before the rule
         put_case(repo, case_id, n, kind="job-failed", target=f"judge-{case_id[-2:]}", detail=JOB,
                  symptom=debug._same(f"job-failed:judge-{case_id[-2:]}:{JOB}"))
     landing_runs(repo)
     found = rows(repo)
-    assert [i for i, r in found.items() if r["state"] == "open"] == [ids[0]]
-    history = json.dumps(found[ids[0]].get("history", []))
-    assert all(i in history for i in ids[1:])
-    for case_id in ids[1:]:
-        closed = found[case_id]
-        assert debug.state(closed) == "resolved" and ids[0] in str(closed.get("closed"))
-        assert "proven" not in closed
+    assert all(r["state"] == "open" for r in found.values())      # nothing is closed
+    assert sorted(found[ids[0]]["duplicates"]) == sorted(ids[1:])
+    assert all(found[i]["duplicate_of"] == ids[0] for i in ids[1:])
+    assert "duplicate_of" not in found[ids[0]]
 
 
 @pytest.mark.sr("SR-518")
@@ -70,7 +67,7 @@ def test_sr518_ex3_a_resolved_case_is_never_merged(repo: Path) -> None:
     landing_runs(repo)
     found = rows(repo)
     assert found["job-old"]["state"] == "resolved" and "closed" not in found["job-old"]
-    assert found["job-new"]["state"] == "open" and not found["job-new"].get("history")
+    assert found["job-new"]["state"] == "open" and "duplicate_of" not in found["job-new"]
 
 
 @pytest.mark.sr("SR-519")
