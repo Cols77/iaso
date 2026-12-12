@@ -24,12 +24,23 @@ BLOCKED = [
     "git reset --hard", "git clean -fd", "git stash", "git merge other", "git rebase main",
     "git cherry-pick abc", "patch -p1 < p.diff", "ruff check --fix .", "ruff format .",
     "black .", "isort .", "prettier --write .", "cd src && rm a.py",
+    "git checkout .", "git checkout main", "git checkout -b x", "git switch main", "git pull",
+    "git revert HEAD", "git rm a.py", "git mv a b", "git am p.patch", "git tag x",
+    "git branch x", "git push", "echo x >| a.py", "echo x >& a.py", "env rm a", "sudo rm a",
+    "nohup rm a", "time rm a", "command rm a", "exec rm a", "nice rm a", "nice -n 5 rm a",
+    "if true; then rm a; fi", "for f in a; do rm $f; done",
+    "find . -name x -exec rm {} +", "find . -exec sed -i s/a/b/ {} +",
+    "find . -execdir rm {} ;", "find . -ok rm {} ;", "unlink a", "rmdir d", "ed a.py",
 ]
 ALLOWED = [
     "echo x > /tmp/f", "cp src/a.py /tmp/scratch/", "cp src/a.py ../outside/",
     "mv src/a.py /tmp/scratch/", "sed -i s/a/b/ /tmp/x.txt", "cd /tmp && echo x > f",
     "cd /tmp && rm f", "python -c 'print(1)'", "pytest -q", "grep -r x src", "git status",
-    "git diff", "ruff check .", "ruff format --check .", "ls src", "mkdir -p /tmp/iaso-x",
+    "git diff", "git branch --list", "git branch -a", "git branch", "git tag", "git tag -l",
+    "git checkout", "echo x 2>&1", "echo x >&2", "echo x 2>/dev/null", "echo \"a > b\"",
+    "echo 'a > b'", "find /tmp/x -exec rm {} +", "env FOO=1 ls", "time pytest -q",
+    "ruff check .", "ruff format --check .", "ls src",
+    "mkdir -p /tmp/iaso-x",
 ]
 
 

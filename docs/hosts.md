@@ -68,7 +68,7 @@ interpreter, so the plugin calls the iaso CLI (`--format json`) rather than impo
 Each event has its own limit (`EVENT_LIMITS_S` in the plugin, SR-551): 60 s for session start,
 prompt, stop and subagent stop (the Claude Code values, SR-310), 10 s for the pre-tool check and
 the other events. An event that is cut is never failed open silently: the plugin prints and
-returns a line naming the event and the limit.
+returns a line naming the event and the limit. A cut pre-tool check blocks `write_file`, `patch` and `delegate_task`; a `terminal` command is blocked only when the plugin's short write-word pattern (`_WRITEISH`, coarser than iaso's own shell rule) matches it, so plain reads go through.
 
 | iaso event | Hermes mechanism | Installed | Fallback |
 |---|---|---|---|

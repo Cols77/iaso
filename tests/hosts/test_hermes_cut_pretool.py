@@ -40,3 +40,17 @@ def test_a_write_class_tool_is_blocked_when_the_check_is_cut(cut, tool: str, arg
 @pytest.mark.parametrize("tool, args", READS)
 def test_a_read_class_tool_goes_through_when_the_check_is_cut(cut, tool: str, args: dict) -> None:
     assert cut.pre_tool_call(session_id="s", tool_name=tool, args=args) is None
+
+
+@pytest.mark.parametrize("command", ["ls src", "git status", "pytest -q", "grep -r x src",
+                                     "echo x 2>&1", "cat a.py 2>/dev/null"])
+def test_a_plain_terminal_read_goes_through_when_the_check_is_cut(cut, command: str) -> None:
+    assert cut.pre_tool_call(session_id="s", tool_name="terminal",
+                             args={"command": command}) is None
+
+
+@pytest.mark.parametrize("command", ["git commit -m x", "echo x > a.py", "sed -i s/a/b/ a.py",
+                                     "env rm a", "find . -exec rm {} +"])
+def test_a_terminal_write_is_blocked_when_the_check_is_cut(cut, command: str) -> None:
+    result = cut.pre_tool_call(session_id="s", tool_name="terminal", args={"command": command})
+    assert (result or {}).get("action") == "block", command
