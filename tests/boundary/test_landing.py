@@ -276,6 +276,8 @@ def test_ex14_a_fast_forward_merged_branch_with_its_own_commit_is_removed(
     tree = tmp_path / "wt-ff"
     before = head(repo)
     run_git(repo, "worktree", "add", "-q", "-b", "ff", str(tree))
+    (repo / ".git" / "iaso-copies").write_text(   # as if `iaso workcopy` made it
+        json.dumps({"path": str(tree), "serves": {}}) + "\n", encoding="utf-8")
     docs(tree, "work.md")
     commit_all(tree, "work")
     run_git(repo, "merge", "-q", "--ff-only", "--no-verify", "ff")
