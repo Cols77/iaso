@@ -802,7 +802,8 @@ class _Pass:
         try:
             dispatcher = dispatch.configured(self.core, role="reader")
         except NoModel as exc:
-            return "err", "dispatch", str(exc), "", ""
+            # no model is set up: a larger budget cannot help, so it is no failure of the job
+            return "wait", "dispatch", str(exc), "", ""
         finally:
             dispatch.budget_scale.reset(scale)
         reason = dispatcher.available()

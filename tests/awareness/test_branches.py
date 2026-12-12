@@ -114,3 +114,27 @@ def test_default_branch_skipped(tmp_path: Path) -> None:
     run_git(main, "checkout", "-q", "-b", "work")
     cache = scan.refresh_branches(open_core(main), skip=["work"])
     assert "main" not in cache["branches"]
+
+
+@pytest.mark.sr("SR-258")
+def test_dropped_branch_leaves_the_scan_until_it_moves(tmp_path: Path) -> None:
+    """report-91a04a59: ``iaso inflight drop <branch>`` silences a kept branch that has no
+    claim, at its present tip; once the branch moves it shows again."""
+    from iaso.cli import main as cli_main
+
+    main = _repo(tmp_path)
+    _branch(main, "feat-y", "SR-007", "feat-y's version")
+    _branch(main, "later", "SR-007", "feat-y's later version")
+    later = run_git(main, "rev-parse", "later").strip()
+    run_git(main, "branch", "-q", "-D", "later")
+    _working_on(main, "SR-007")
+    shown = ['iaso: SR-007 "thing 7" is also being changed on branch feat-y']
+    assert awareness.brief_lines(open_core(main)) == shown
+    assert cli_main(["inflight", "drop", "no-such-branch", "--root", str(main)]) == 0
+    assert awareness.brief_lines(open_core(main)) == shown
+    assert cli_main(["inflight", "drop", "feat-y", "--root", str(main)]) == 0
+    assert scan.dropped_branches(main) != {}
+    assert scan.overlaps(open_core(main), ["SR-007"]) == ()   # the cached entry is left out
+    assert awareness.brief_lines(open_core(main)) == []       # and it is not scanned again
+    run_git(main, "branch", "-f", "feat-y", later)
+    assert awareness.brief_lines(open_core(main)) == shown

@@ -196,9 +196,10 @@ def _landed_decisions(core: Any, before: str, head: str) -> list[Any]:
 def _in_use(path: Path) -> bool:
     """A running process works inside ``path`` (an evaluator's agent or its checks), or names
     it in its command line or environment (a pytest run's ``--basetemp``, a coverage run's
-    ``IASO_COV_DATA``; report-52fb1885; Linux only)."""
+    ``IASO_COV_DATA``; report-52fb1885; report-46f59b26: on macOS ``ps`` is asked for them)."""
     needle = str(path).encode()
-    if sys.platform == "darwin":                    # no /proc: lsof lists each cwd
+    darwin = sys.platform == "darwin"
+    if darwin:                                      # no /proc: lsof lists each cwd
         try:
             listed = subprocess.run(["lsof", "-d", "cwd", "-Fn"], capture_output=True,
                                     text=True, errors="replace", timeout=60).stdout
@@ -216,12 +217,19 @@ def _in_use(path: Path) -> bool:
             continue
         if here == path or path in here.parents:
             return True
-        for name in ("cmdline", "environ"):
+        for name in () if darwin else ("cmdline", "environ"):
             try:
                 if needle in (proc.parent / name).read_bytes():
                     return True
             except OSError:
                 continue
+    if darwin:                  # no /proc: ps prints each command line with its environment
+        try:
+            named = subprocess.run(["ps", "-axEww", "-o", "command="], capture_output=True,
+                                   text=True, errors="replace", timeout=60).stdout
+        except (OSError, subprocess.SubprocessError):
+            return True                             # cannot tell: the folder stays
+        return not named.strip() or str(path) in named
     return False
 
 
