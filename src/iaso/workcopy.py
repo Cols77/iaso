@@ -156,7 +156,7 @@ def _busy(tree: Path, serves: dict[str, Any]) -> str:
                 return "a process works in it"
         except OSError:
             pass
-    for case in debug.open_cases(main):
+    for case in (c for c in debug.all_cases(main) if debug.state(c) != "resolved"):
         if case["id"] == serves.get("case") or tree.name == f"debug-{selfdebug._slug(case['id'])}":
             return "an open debug case needs it"
     branch = _git(tree, "branch", "--show-current").strip()
@@ -211,9 +211,13 @@ def sweep(root: Path, *, migrate: bool = False, apply: bool = True) -> dict[str,
                     _git(tree, "add", "-A", "--", *dirty)
                     _git(tree, "commit", "-q", "--no-verify", "-m",
                          f"iaso sweep: work left in {tree.name}")
+                ahead = int(_git(main, "rev-list", "--count", f"HEAD..refs/heads/{branch}").strip())
                 landing.carry_local_entries(main, tree)   # DEC-116: the owner's words stay here
                 _git(main, "worktree", "remove", "--force", str(tree))
                 forget_sessions_under(tree)
+                if ahead:    # SR-517: nothing is merged; the coordinator lands the saved work
+                    kept.append(f"work copy {tree.name} saved on branch {branch}, waiting for "
+                                "the landing coordinator")
             else:
                 kept.append(f"work copy {tree.name}: would commit {len(dirty)} changed files on "
                             f"{branch or 'a new branch'} and remove it")

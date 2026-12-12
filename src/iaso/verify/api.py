@@ -24,7 +24,6 @@ def spawn_map_build(root: Path) -> bool:
     budget (R5; at most one start per ``MAP_BUILD_LOCK_S``). Never raises; False when not started
     (``IASO_NO_BACKGROUND_MAP`` set, a recent start, or no process could start)."""
     import os
-    import subprocess
     import time
 
     if os.environ.get("IASO_NO_BACKGROUND_MAP"):
@@ -37,7 +36,6 @@ def spawn_map_build(root: Path) -> bool:
         pass
     from iaso import background, verify
 
-    options = background.popen_options(root)   # no console window for it, its git and pytest
     try:
         lock.parent.mkdir(parents=True, exist_ok=True)
         lock.write_text(str(os.getpid()), encoding="utf-8")
@@ -46,7 +44,7 @@ def spawn_map_build(root: Path) -> bool:
         # process the hook started would have nothing left to collect it (report-1619d3a3)
         if hook is not None and background.ask(hook[0], hook[1], "map", map_root=str(root)):
             return True
-        subprocess.Popen(map_build_argv(root), **options)
+        background.launch(map_build_argv(root), root=root, kind="map", job="map")
     except OSError:
         return False
     return True

@@ -62,7 +62,8 @@ checks nothing of the request and answers `ask` with iaso's judge's questions, o
   approves on their behalf, from their answers. Run `{iaso} status --card` and say in one
   line what waits for their answers or for the judge. You approve nothing yourself.
 - `debug` (also "what is stuck?", "what went wrong in iaso?", "is iaso fixing itself?"):
-  run `{iaso} debug` (add `--dry-run` when they only want to know what it would do) and tell
+  run `{iaso} debug` (it lists the cases, running nothing; `{iaso} debug run` reruns them, with
+  `--dry-run` when they only want to know what it would do) and tell
   them in their terms what iaso could not settle on its own and what still needs them; the
   routine fixes iaso made quietly stay out unless they ask for them. Never a record number,
   a link or a command: those are yours, in the iaso-debug skill. A behaviour that changed

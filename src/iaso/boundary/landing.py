@@ -137,10 +137,10 @@ def spawn(root: Path, head: str, before: str) -> bool:
     if marker(root, head).exists():
         return False
     try:
-        from iaso.background import popen_options
+        from iaso.background import launch
 
-        subprocess.Popen([sys.executable, "-m", "iaso.boundary.landing", "--head", head,
-                          "--before", before], **popen_options(root))
+        launch([sys.executable, "-m", "iaso.boundary.landing", "--head", head,
+                "--before", before], root=root, kind="landing", job="landing")
     except Exception:  # noqa: BLE001 - a hook calls this
         return False
     return True
@@ -747,6 +747,7 @@ def land(root: Path, head: str, before: str, session: str | None = None) -> dict
     step("owner-words", lambda: words_back.extend(restore_owner_words(root, before, head)))
     step("proofs", lambda: proofs.extend(post_merge_proofs(open_core(root), before, head)))
     step("fixes", lambda: debug.landed(root, head))  # before the worktrees step drops branches
+    step("duplicates", lambda: debug.merge_duplicates(root))   # SR-518
     step("tidy", do_tidy)
     step("eval-scratch", lambda: swept.extend(sweep_eval_scratch(root)))
     step("compaction", do_compact)

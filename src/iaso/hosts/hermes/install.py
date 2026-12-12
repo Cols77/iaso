@@ -94,7 +94,7 @@ _INTENT_PHASES = (
     "into main). A phase starts only when the one before exited 0 on its gate command.")
 _DEBUG_PHASES = (
     "0. Cases given as text (a \"iaso:\" line listing open debug cases) are fixed one at a time,\n"
-    "   each by a Hermes `delegate_task` sub-agent: fix, then check with `iaso debug`; a case\n"
+    "   each by a Hermes `delegate_task` sub-agent: fix, then check with `iaso debug run`; a case\n"
     "   still open goes to a second sub-agent once. Its result lists resolved, open and\n"
     "   questions.")
 
