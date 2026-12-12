@@ -192,7 +192,7 @@ def test_ex8_compacting_again_changes_nothing(repo: Path, write_record) -> None:
 
 
 def test_ex9_test_run_evidence_is_a_local_kind_and_compaction_leaves_it(repo: Path) -> None:
-    """SR-536: test-run entries are kept local, so a newer run replacing an older one moves nothing."""
+    """SR-536: test-run entries are kept local; a newer run replacing an older one moves nothing."""
     _file(repo, "tests/test_a.py")
     put(repo, "test-run", _run("tests/test_a.py::test_a", "r1"))
     put(repo, "test-run", _run("tests/test_a.py::test_a", "r2"), at="2026-10-02T10:00:00Z")
