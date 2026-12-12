@@ -635,7 +635,7 @@ def _list(root: Path | str, as_json: bool) -> int:
     """SR-519: plain ``iaso debug`` lists the stored cases and counts them; it runs no test,
     no test-map rebuild and no model (the rerun pass is ``iaso debug run``)."""
     found = [{"case": r["id"], "state": state(r),
-              "what": what(r)}
+              "what": what(r), "filed_by": str(r.get("filed_by") or "unknown")}  # SR-507
              for r in all_cases(root)]
     still = sum(c["state"] == "open" for c in found)
     resolved = sum(c["state"] == "resolved" for c in found)
@@ -647,7 +647,7 @@ def _list(root: Path | str, as_json: bool) -> int:
     print(f"iaso: debug: {len(found)} cases, {still} open, {resolved} resolved"
           + ("; iaso debug run reruns the open ones" if still else ""))
     for c in found:
-        print(f"  {c['case']}: {c['state']}: {c['what']}")
+        print(f"  {c['case']}: {c['state']}: {c['what']} (filed by {c['filed_by']})")
     return 0
 
 
