@@ -31,7 +31,8 @@ def refusal(out: dict) -> str:
 
 
 @pytest.fixture
-def waiting(repo: Path) -> Path:
+def waiting(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.chdir(repo)  # a relative path is judged against the real cwd
     gate.close(repo, SESSION, "sha256:" + "ab" * 32, "Which database should it use?")
     return repo
 
