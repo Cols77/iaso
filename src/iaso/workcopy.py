@@ -199,7 +199,8 @@ def sweep(root: Path, *, migrate: bool = False, apply: bool = True) -> dict[str,
                 tree, "status", "--porcelain", "--untracked-files=all").splitlines()
                 if not log.untracked_own(tree, x)]    # iaso's own log files are carried, not work
             if apply:
-                if not branch and (dirty or not _git(tree, "for-each-ref", "--contains", "HEAD", "refs/heads").strip()):
+                saved = _git(tree, "for-each-ref", "--contains", "HEAD", "refs/heads").strip()
+                if not branch and (dirty or not saved):
                     branch = tree.name
                     if subprocess.run(["git", "rev-parse", "-q", "--verify",
                                        f"refs/heads/{branch}"], cwd=main,
