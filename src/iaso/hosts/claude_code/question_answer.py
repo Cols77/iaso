@@ -281,6 +281,12 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     others = _share_proofs(core, live, elsewhere)
     judge.rejudge(core, ctx.session_id, [
         entry for entry, e in zip(logged, entries, strict=False) if any(e is x for x in live)])
+    try:    # SR-514: an answered model chooser queues its case to run again on the pick
+        from iaso.understand import selfdebug
+
+        selfdebug.resume_picked(core, ctx.session_id)
+    except Exception:  # noqa: BLE001 - the answer is logged; the next prompt tries again
+        pass
     ctx.mark("log")
 
     def open_gate() -> None:

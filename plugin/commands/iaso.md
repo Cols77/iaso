@@ -1,7 +1,7 @@
 ---
 description: iaso in plain words - status, intent, explain, review, debug, impact, study, loops, go, undo, conflicts, merges, the judge
-argument-hint: "status | intent <words> | clarify <words> | debug | explain <anything> | review [<anything>] | impact <anything> | study <topic> | loops | init | go | undo <ID> | conflicts | merge-check | inflight | judge status | judge setup | judge calibrate"
-allowed-tools: Bash(iaso status:*), Bash(iaso brief:*), Bash(iaso explain:*), Bash(iaso why:*), Bash(iaso review:*), Bash(iaso impact:*), Bash(iaso debug:*), Bash(iaso study propose:*), Bash(iaso study gather:*), Bash(iaso study add:*), Bash(iaso study storyboard:*), Bash(iaso study render:*), Bash(iaso study frames:*), Bash(iaso study check:*), Bash(iaso show:*), Bash(iaso resolve:*), Bash(iaso align:*), Bash(iaso init:*), Bash(iaso plugin migrate:*), Bash(iaso clarify --wait:*), Bash(iaso question:*), Bash(iaso intent:*), Bash(iaso validate:*), Bash(iaso conflicts:*), Bash(iaso conflict propose:*), Bash(iaso merge-check:*), Bash(iaso tests ask-waiver:*), Bash(iaso inflight:*), Bash(iaso loops:*), Bash(iaso judge status:*), Bash(iaso judge setup:*), Bash(iaso judge calibrate:*), Bash(git add .iaso:*), Bash(git reset --keep ORIG_HEAD), Bash(git rebase --continue), Bash(git cherry-pick --continue), Bash(git revert --continue)
+argument-hint: "status | intent <words> | clarify <words> | debug | explain <anything> | review [<anything>] | impact <anything> | study <topic> | loops | init | go | undo <ID> | conflicts | merge-check | inflight | judge status | judge setup | judge calibrate | models"
+allowed-tools: Bash(iaso status:*), Bash(iaso brief:*), Bash(iaso explain:*), Bash(iaso why:*), Bash(iaso review:*), Bash(iaso impact:*), Bash(iaso debug:*), Bash(iaso study propose:*), Bash(iaso study gather:*), Bash(iaso study add:*), Bash(iaso study storyboard:*), Bash(iaso study render:*), Bash(iaso study frames:*), Bash(iaso study check:*), Bash(iaso show:*), Bash(iaso resolve:*), Bash(iaso align:*), Bash(iaso init:*), Bash(iaso plugin migrate:*), Bash(iaso clarify --wait:*), Bash(iaso question:*), Bash(iaso intent:*), Bash(iaso validate:*), Bash(iaso conflicts:*), Bash(iaso conflict propose:*), Bash(iaso merge-check:*), Bash(iaso tests ask-waiver:*), Bash(iaso inflight:*), Bash(iaso loops:*), Bash(iaso judge status:*), Bash(iaso judge setup:*), Bash(iaso judge calibrate:*), Bash(iaso models:*), Bash(git add .iaso:*), Bash(git reset --keep ORIG_HEAD), Bash(git rebase --continue), Bash(git cherry-pick --continue), Bash(git revert --continue)
 ---
 The owner asked: `/iaso $ARGUMENTS`.
 
@@ -104,6 +104,15 @@ checks nothing of the request and answers `ask` with iaso's judge's questions, o
 - `merge-check`, or "finish the merge", "merge <branch>", "continue the rebase", "undo the
   merge", "keep mine" on a record file, installing iaso's git hooks: follow
   ${CLAUDE_PLUGIN_ROOT}/skills/iaso-records/references/merge.md.
+- `models` (also "which model runs what?", "change a model"): run `iaso models menu --json`.
+  It lists each part of iaso that runs a model, with its current model and provider, the
+  eligible models (the recommended one first, with its reason) and the providers not offered
+  with the reason. Ask the owner one question per part through the question tool (at most 4
+  per call, several calls if needed): name the current model in the question, put the
+  recommended option first with its reason in the description, then the other eligible
+  models. Save each answered part with `iaso models set <part> <provider>:<model>`. An
+  unanswered part is left as is. Report in plain words what changed and what stayed. The pick
+  is saved in the owner's own settings on this machine, never in the project.
 - `judge status`: run `iaso judge status --probe` and say whether the judge is set
   up: the models (HeyGen Decision Turbo first, Perplexity Decider V1.3 when HeyGen has no
   credits), the endpoint, where the key comes from (a label: the environment, an env

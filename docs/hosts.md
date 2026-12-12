@@ -60,7 +60,7 @@ Hermes plugins are directories with `plugin.yaml` and an `__init__.py` exposing
 lists them; the gateway that runs every turn (including `hermes -z`) loads no project
 `.hermes/plugins` (DEC-713). Hooks: `on_session_start` (return ignored),
 `pre_llm_call` (returns `{"context": ...}`, appended to the turn's user message),
-`pre_tool_call` (returns `{"action": "block", "message": ...}` to refuse a tool call), `post_tool_call`, `subagent_stop` (`parent_session_id`, `child_session_id`), `on_session_end`, `pre_verify` (accepts `{"decision": "block", "reason": ...}` to keep the
+`pre_tool_call` (returns `{"action": "block", "message": ...}` to refuse a tool call), `post_tool_call`, `subagent_stop` (`parent_session_id`, `child_session_id`), `on_session_finalize`, `pre_verify` (accepts `{"decision": "block", "reason": ...}` to keep the
 agent going, fires when the turn edited code), `transform_llm_output` (a returned string
 replaces the reply), `post_llm_call` (`assistant_response`). Hermes runs its own
 interpreter, so the plugin calls the iaso CLI (`--format json`) rather than importing iaso.
@@ -73,7 +73,7 @@ interpreter, so the plugin calls the iaso CLI (`--format json`) rather than impo
 | write guard | `pre_tool_call` for `write_file`, `patch`, `terminal` and `delegate_task`: `iaso hook pre-tool --host hermes`, with the Claude names the guard expects (`Write`, `Edit`, `Bash`, `Agent`); a refusal returns `{"action": "block", "message": ...}` before the tool runs, so a write waits while a question waits | yes | owner-terminal guard |
 | owner's answer | `post_tool_call` for `clarify`: its questions and `user_response` become an AskUserQuestion payload for `iaso hook question-answer`, logged as the owner's (`via: question-tool`); a cancelled or unanswered question records nothing | yes | `iaso confirm` |
 | subagent stop | `subagent_stop` (carries the parent's session id): `iaso hook subagent-stop` | yes | n/a |
-| session end | `on_session_end` (fires after each turn and at shutdown): `iaso hook session-end` | yes | n/a |
+| session end | `on_session_finalize` when the session itself ends (`/new`, `/reset`, a gateway session closed): `iaso hook session-end`. Not `on_session_end` (Hermes fires it after every turn) and not a process exit (reason `shutdown`): a Hermes session is resumed later, and an ended mark would make the worker leave its queue | yes | n/a |
 | stop | `pre_verify` (edited turns): the stop event, `block` returned once (`attempt == 0`); `transform_llm_output` (other turns): the stop event, never a block | yes | `iaso turn end` |
 | stop (owner summary) | `transform_llm_output` appends `owner_lines` to the reply the owner reads; `post_llm_call` checks the reply carries them, else (interrupted turn, empty reply, another plugin's transform won, an older Hermes) reruns the stop event `--unseen`, so no stated record stays marked shown | yes | `iaso status` |
 | child agents | sessions with `parent_session_id` are skipped (including startup deferred until after filtering); this does not certify provenance for parentless synthetic or scheduled turns | yes | n/a |

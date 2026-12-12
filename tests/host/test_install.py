@@ -289,7 +289,8 @@ def test_slash_command_routes_plain_language_explain(repo: Path, no_claims) -> N
                           "judge", "debug",   # SR-328, DEC-254: the owner asks for debug
                           "init", "go", "undo", "conflicts",   # approve: gone (SR-208)
                           "merge-check", "inflight",
-                          "study", "loops"}   # SR-355: a study; SR-390, SR-394: the loops
+                          "study", "loops",   # SR-355: a study; SR-390, SR-394: the loops
+                          "models"}   # SR-481: the model menu
     for name in (advertised - {"go", "undo"}) | {"why", "show"}:       # go, undo: typed only
         assert name in cli.ROUTES, name
     assert "not available in this build" not in cli._HELP

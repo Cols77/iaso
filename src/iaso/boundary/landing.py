@@ -938,8 +938,22 @@ def land(root: Path, head: str, before: str, session: str | None = None) -> dict
 def _level_models(root: Path) -> dict[str, str]:
     """SR-389: the levels whose model is not their own name, to pass to the workflow."""
     from iaso.config import load_config
+    from iaso.understand import modelmenu
 
-    return {k: v for k, v in load_config(root).understand.levels.items() if k != v}
+    out = {k: v for k, v in load_config(root).understand.levels.items() if k != v}
+    if (owned := modelmenu.pick("workflow")):     # SR-481: the menu's pick runs the stages
+        out["sonnet"] = owned[1]
+    return out
+
+
+def _picked(root: Path, case: dict[str, Any]) -> str:
+    from iaso import selfdebug
+    from iaso.api import open_core
+
+    try:
+        return selfdebug.picked(open_core(Path(root)), case)[0]
+    except Exception:  # noqa: BLE001 - a line about a question is never worth a failed turn
+        return ""
 
 
 def lines(root: Path, workflow: str = "") -> list[tuple[str, str]]:
@@ -957,6 +971,18 @@ def lines(root: Path, workflow: str = "") -> list[tuple[str, str]]:
         out.extend(proof_lines(Path(root), data.get("post_merge") or ()))
     except (OSError, ValueError, AttributeError):
         pass
+    from iaso import debug
+
+    for case in debug.open_cases(root):     # SR-514: a model chooser waits for the owner
+        ask = case.get("question")
+        if isinstance(ask, dict) and ask.get("question") and case.get("waiting") \
+                and not _picked(root, case):
+            labels = "; ".join(f"{o['label']} ({o['description']})" for o in ask["options"])
+            out.append((f"model-pick:{case['id']}:{len(labels)}",
+                        f"iaso: {case['id']} waits for the owner's model pick. Ask it once with "
+                        f"the question tool, the question text exactly as: {ask['question']} "
+                        f"Options (label exactly, with its description): {labels}. Nothing else "
+                        "to do: iaso runs the case again on the answer."))
     open_rows, resolved = summary.open_cases(root)
     if open_rows:
         out.append((f"cases:{len(open_rows)}:{resolved}",

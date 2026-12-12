@@ -73,6 +73,9 @@ def test_ex4_a_failing_round_names_the_put_back_record_for_the_next_fixer(
 
     fixer = Fixer(edits_and_breaks)
     out, _, _ = _fix(iaso_repo, fixer, Meaning(True, "same", 0.9), rounds=2)
+    assert out.state == "waiting"           # SR-514: the second round waits for the pick
+    out, _, _ = _fix(iaso_repo, fixer, Meaning(True, "same", 0.9), rounds=2,
+                     pick="claude-code:opus")
     assert out.state == "reported" and _commits(iaso_repo) == "0"
     first = out.rounds[0]
     assert "DEC-001" in first and RECORD_RULE in first and "does not pass" in first
