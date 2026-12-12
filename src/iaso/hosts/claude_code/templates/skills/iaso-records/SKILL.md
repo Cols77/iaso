@@ -14,9 +14,8 @@ Run iaso as `{iaso}`. The owner's intent lives in files; read it before acting.
   the tests listed cover it. Never rewrite a confirmed example's acceptance test to make it
   pass. When the stop hook asks, run the command it names (`{iaso} tests run --changed`).
   A workflow agent's stop is held on each stale link its work made: repin, reword or ask it.
-- Write a request down only when the owner asks you to, never unprompted; new behaviour reaches
-  the owner as a question or an intent. Then record it as proposed records linked to its code,
-  for the judge: `{iaso} capture --prompt <digest> --file <doc.json>` (references/capture-doc.md).
+- Write a request down only when the owner asks, else it reaches them as a question or an
+  intent: `{iaso} capture --prompt <digest> --file <doc.json>` (references/capture-doc.md).
   No read-back. Two readings: `{iaso} decide --question Q --chosen A --alt B`. `<digest>`
   (sha256 of the message) is `message_digest` of `{iaso} clarify --wait --json`. A requirement
   is one durable, observable behaviour with examples and a proof, naming what it supersedes; a
