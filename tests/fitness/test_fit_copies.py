@@ -300,3 +300,15 @@ def test_a_finished_cases_copy_is_removed_once_its_work_is_on_its_branch(main: P
     path = _unused(main, "case-m", serves={"case": "report-gone", "pid": _dead_pid()})
     workcopy.sweep(main)
     assert not path.exists() and "work of case-m" in git(main, "show", "case-m:work.txt")
+
+
+@pytest.mark.sr("SR-535")
+def test_ex4_a_clean_detached_copy_with_a_commit_on_no_branch_is_saved_on_a_branch(
+        main: Path) -> None:
+    from iaso import workcopy
+
+    path = _unused(main, "lost-n", detached=True)
+    git(path, "add", "-A")
+    git(path, "commit", "-q", "-m", "only here")     # clean now, the commit is on no branch
+    workcopy.sweep(main)
+    assert not path.exists() and "work of lost-n" in git(main, "show", "lost-n:work.txt")
