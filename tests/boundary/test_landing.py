@@ -205,6 +205,23 @@ def test_ex6_a_failing_step_is_a_case_and_the_rest_still_run(
 
 
 @pytest.mark.sr("SR-301")
+def test_ex1_another_worktrees_loop_gate_and_leftover_cards_are_unchanged(repo: Path,
+                                                                  tmp_path: Path) -> None:
+    other = tmp_path / "other"
+    run_git(repo, "worktree", "add", "-q", "-b", "other", str(other))
+    session = other / ".iaso" / "session" / "s2"
+    session.mkdir(parents=True)
+    (session / "gate.json").write_text('{"state": "closed"}', encoding="utf-8")
+    (session / "intent.json").write_text('{"stage": "build"}', encoding="utf-8")
+    seen = {p: p.read_bytes() for p in session.rglob("*") if p.is_file()}
+    docs(repo, "docs/a.md")
+    commit_all(repo, "doc")
+    sha, before = land_branch(repo, decision("docs/a.md"))
+    landing.land(repo, sha, before)
+    assert {p: p.read_bytes() for p in session.rglob("*") if p.is_file()} == seen
+
+
+@pytest.mark.sr("SR-301")
 def test_ex2_a_document_an_inflight_branch_changed_stays(repo: Path) -> None:
     docs(repo, "docs/a.md", "docs/b.md")
     commit_all(repo, "docs")
@@ -236,6 +253,19 @@ def test_ex3_an_inflight_branch_merges_the_compacted_main_cleanly(repo: Path) ->
                      check=False)
     assert merged.returncode == 0, merged.stdout + merged.stderr
     assert [f.line() for f in validate(open_core(repo)) if f.severity == "error"] == []
+
+
+@pytest.mark.sr("SR-301")
+def test_ex1_a_worktree_named_for_the_tidy_is_never_removed(repo: Path, tmp_path: Path) -> None:
+    """SR-301 EX-1: a landing's tidy list names another worktree's folder (or one holding it):
+    the folder stays and the landing writes a case instead."""
+    holder = tmp_path / "trees"
+    other = holder / "other"
+    run_git(repo, "worktree", "add", "-q", "-b", "other", str(other))
+    sha, before = land_branch(repo, decision(str(holder), str(other)))
+    result = landing.land(repo, sha, before)
+    assert other.exists() and result["outside"] == []
+    assert {r["kind"] for r in debug_cases(repo, sha)} >= {"tidy-worktree"}
 
 
 @pytest.mark.sr("SR-301")

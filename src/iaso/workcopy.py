@@ -27,6 +27,10 @@ def _git(cwd: Path, *args: str, check: bool = True) -> str:
     return done.stdout
 
 
+def _mb(path: Path) -> int:
+    return sum(f.stat().st_size for f in path.rglob("*") if f.is_file()) // 10**6
+
+
 def main_root(root: Path) -> Path:
     """The main checkout, whichever copy ``root`` is in."""
     common = _git(Path(root), "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
@@ -58,8 +62,13 @@ def make(root: Path, kind: str, slug: str, serves: dict[str, Any], *,
     if not path.exists():
         free = shutil.disk_usage(main).free / 1e9 if free_gb is None else free_gb
         if free < selfdebug.FLOOR_GB:
+            gone = sweep(main, apply=False)["removed"]    # SR-402: the copies a sweep would take
+            sizes = ", ".join(f"{n} ({_mb(state_dir(main) / 'wt' / n)} MB)" for n in gone)
             raise Refused(f"only {free:.1f} GB free (the floor is {selfdebug.FLOOR_GB} GB): "
-                          f"no work copy made for {kind}-{slug}")
+                          f"no work copy made for {kind}-{slug}, the case stays open; "
+                          + (f"these unused copies could go: {sizes}; remove them with "
+                             "iaso debug prune" if gone
+                             else "no unused copy could be removed automatically"))
         branch = branch or f"{kind}/{slug}"
         known = subprocess.run(["git", "rev-parse", "--verify", "-q", branch], cwd=main,
                                capture_output=True).returncode == 0

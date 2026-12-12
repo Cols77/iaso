@@ -94,10 +94,12 @@ def test_sr401_ex1_a_landing_removes_an_idle_copy_and_names_it(
 def test_sr402_ex1_below_the_floor_no_copy_is_made_and_the_idle_ones_are_named(
         main: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     idle = copy(main, "case-a")
+    monkeypatch.setattr("iaso.progress._alive", lambda pid: False)
     monkeypatch.setattr(shutil, "disk_usage", lambda p: LOW)
     with pytest.raises(workcopy.Refused) as why:
         copy(main, "case-b")
-    assert "2.0 GB free" in str(why.value)
+    text = str(why.value)
+    assert "2.0 GB free" in text and "debug-case-a" in text and "iaso debug prune" in text
     assert not (main / ".iaso" / "wt" / "debug-case-b").exists() and idle.exists()
 
 
