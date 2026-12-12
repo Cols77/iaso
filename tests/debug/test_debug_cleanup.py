@@ -1,5 +1,5 @@
-"""INT-157: open cases sharing a symptom are linked to the oldest at a landing, none closed (SR-518), plain iaso debug
-lists the cases fast and runs nothing (SR-519 EX-6), and iaso debug done --reason closes a
+"""INT-157: open cases sharing a symptom are linked to the oldest at a landing, none closed (SR-518),
+plain iaso debug lists the cases fast and runs nothing (SR-519 EX-6), and iaso debug done --reason closes a
 stale or duplicate case without counting it proven (SR-520). Git is real; models are absent."""
 
 from __future__ import annotations

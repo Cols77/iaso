@@ -497,7 +497,7 @@ def merge_duplicates(root: Path | str) -> list[str]:
     Nothing is closed: closing is ``iaso debug done --reason``. Resolved cases are never
     linked. Returns the ids newly linked."""
     def age(row: dict[str, Any]) -> float:
-        if row.get("opened"):      # stored when the case is filed; older cases fall back to the file
+        if row.get("opened"):   # stored at filing; older cases fall back to the file time
             return float(row["opened"])
         try:
             return _case_path(root, row["id"]).stat().st_mtime
@@ -667,7 +667,8 @@ def _done(root: Path | str, ids: list[str], reason: str = "") -> int:
                 and _alive(r.get("pid"))]
         for case_id in busy:
             print(f"iaso: debug: {case_id} is not closed: its fixer is running (pid "
-                  f"{next(r['pid'] for r in all_cases(root) if r['id'] == case_id)}); close it after it ends")
+                  f"{next(r['pid'] for r in all_cases(root) if r['id'] == case_id)}); "
+                  "close it after it ends")
         done = _update(root, [i for i in ids if i not in busy], state="resolved", closed=reason)
         print(f"iaso: debug: {done} cases closed: {reason}")
         return 0
