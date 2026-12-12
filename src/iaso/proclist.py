@@ -22,19 +22,20 @@ def list_dir() -> Path:
 
 
 def _started(pid: int) -> float | None:
-    """The process's start time, to tell a reused pid; None when it is gone or unknown."""
+    """The process's start time, to tell a reused pid; None when it is gone or unknown. One
+    source per system, so every process writes and compares the same unit: /proc where it
+    exists (clock ticks since boot), else psutil (epoch seconds)."""
+    if Path("/proc/self/stat").exists():
+        try:     # field 22 of stat, after the command's closing parenthesis
+            stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+            return float(stat.rsplit(")", 1)[1].split()[19])
+        except (OSError, IndexError, ValueError):
+            return None
     try:
         import psutil
 
         return round(psutil.Process(pid).create_time(), 2)
-    except ImportError:
-        pass
-    except Exception:  # noqa: BLE001 - gone
-        return None
-    try:     # /proc: field 22 of stat, after the command's closing parenthesis
-        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
-        return float(stat.rsplit(")", 1)[1].split()[19])
-    except (OSError, IndexError, ValueError):
+    except Exception:  # noqa: BLE001 - gone, or psutil missing
         return None
 
 

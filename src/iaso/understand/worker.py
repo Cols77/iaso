@@ -1026,6 +1026,8 @@ def run_loop(core: Any, session: str, *, stay: bool = False) -> None:
             if not leave.why and jobs.pending(root, session):
                 start_detached(root, session)   # SR-530: queued while this worker's mark stood
         do_asked(root, session, children)   # what a hook asked as this worker was leaving
+        if children:
+            proclist.touch(job="children")  # waiting on its own processes: not a silent one
         _reap(children, CHILD_WAIT_S)
     return None
 
