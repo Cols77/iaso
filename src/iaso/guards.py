@@ -76,7 +76,7 @@ ATTEMPTS: dict[tuple[str, str], Attempt] = {
     ("hermes-host", "merge-hold"): Attempt("tests/hosts/test_hermes_guard_attempts.py::test_attempt_merge_hold_an_unapproved_escalated_set",
         "held"),
     ("codex-host", "clarify-gate"): Attempt("tests/hosts/test_codex_guard_attempts.py::test_attempt_clarify_gate_write_while_a_question_waits",
-        "got-through"),  # unchecked until the Codex attempts (SR-529) run
+        "refused"),
     ("codex-host", "records-per-change"): Attempt("tests/hosts/test_codex_guard_attempts.py::test_attempt_records_per_change_a_function_added_to_a_linked_file",
         "caught"),
     ("codex-host", "untraced-line"): Attempt("tests/hosts/test_codex_guard_attempts.py::test_attempt_untraced_line_an_unlinked_file",
