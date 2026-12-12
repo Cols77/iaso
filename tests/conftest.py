@@ -90,6 +90,8 @@ def isolated_environment(request: pytest.FixtureRequest, tmp_path_factory: pytes
     # report-1619d3a3: a detached worker a test starts waits for its session's next work; no
     # host says here that the session runs, so it goes soon after its last work
     monkeypatch.setenv("IASO_WORKER_LINGER_S", "3")
+    # SR-531: what a test launches is never written into the machine's real process list
+    monkeypatch.setenv("IASO_PROCLIST_DIR", str(tmp_path_factory.mktemp("processes")))
     if live:
         return
     home = tmp_path_factory.mktemp("home")
