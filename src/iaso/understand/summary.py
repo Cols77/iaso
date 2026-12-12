@@ -7,6 +7,7 @@ confirms anything."""
 from __future__ import annotations
 
 import json
+import os
 import time
 from collections import Counter
 from collections.abc import Mapping, Sequence
@@ -129,13 +130,15 @@ class Told:
         self.since = str(data.get("since") or now)
         self.notices = set(str(d) for d in data.get("notices") or ())
         self.confirmed = set(str(d) for d in data.get("confirmed") or ())
+        self.mark = str(data.get("mark") or "")   # SR-554: the newest owner label looked at
         self.dirty = not data
 
     def save(self) -> None:
         if self.dirty:
             files.write_json_atomic(self.path, {"since": self.since,
                                                 "notices": sorted(self.notices),
-                                                "confirmed": sorted(self.confirmed)})
+                                                "confirmed": sorted(self.confirmed),
+                                                "mark": self.mark})
 
 
 def _iso(epoch: float) -> str:
@@ -229,7 +232,10 @@ def _turn_upkeep(core: Any, session: str, turn: Mapping[str, Any], transcript: A
     """What the owner's words confirmed (told once), then the upkeep and the queued jobs."""
     started = float(turn.get("turn_start") or 0) or time.time()
     told = Told(core.root, session, _iso(started))
+    label_mark = _newest(core.root, LABEL_KINDS)   # before the look: a label logged during it shows
     confirmations = _confirmations(core, turn, told)
+    if label_mark != told.mark:
+        told.mark, told.dirty = label_mark, True
     told.save()
     if roomy:
         try:
@@ -240,8 +246,10 @@ def _turn_upkeep(core: Any, session: str, turn: Mapping[str, Any], transcript: A
             from iaso.understand import backlog, question, tidy
 
             backlog.resume(core, session)    # a pass a failure interrupted goes on (spec 8)
-            # SR-162: the model reads the open questions after this turn
-            tidy.enqueue(core, session)
+            # SR-162: the model reads the open questions after this turn; SR-554: none open
+            # anywhere, nothing to read (and no record-wide status to build)
+            if _questions_waiting(core.root):
+                tidy.enqueue(core, session)
             question.enqueue(core, session, transcript)   # SR-167: a question to raise
         except Exception:  # noqa: BLE001 - queueing never costs the owner their summary
             pass
@@ -251,27 +259,113 @@ def _turn_upkeep(core: Any, session: str, turn: Mapping[str, Any], transcript: A
 AFTER_STOP = "after_stop.json"   # the turn whose end left work for the worker (SR-375)
 
 
+LABEL_KINDS = ("approval", "trial", "rejection", "revocation")
+
+
+def _newest(root: Any, kinds: Sequence[str]) -> str:
+    """The newest timestamp among the logged files of ``kinds`` (file names only)."""
+    best = ""
+    for kind in kinds:
+        try:
+            names = os.listdir(state_dir(Path(root)) / "log" / kind)
+        except OSError:
+            continue
+        for name in names:
+            if name.endswith(".json") and name[:1].isdigit():
+                best = max(best, name.split("-")[0])
+    return best
+
+
+def _questions_waiting(root: Any) -> bool:
+    """SR-554: whether any session's ``judge_questions.json`` holds a question (file reads
+    only, no record status)."""
+    for path in (state_dir(Path(root)) / "session").glob("*/judge_questions.json"):
+        raw = files.read_json(path)
+        if isinstance(raw, list) and raw:
+            return True
+    return False
+
+
+def log_mark(root: Any) -> int:
+    """SR-554: the newest change time of the log's folders and the records' files, from file
+    stats alone; ``status.json`` records it as ``built_mark``. shortcut: a change to the code
+    alone moves nothing here (the stop hook's own turn fields cover that), so the counts wait
+    for the next log or record change."""
+    base, newest = state_dir(Path(root)), 0
+    records = [base / d for d in ("requirements", "decisions", "features", "intents", "ncs",
+                                  "proofs", "evidence")]
+    try:
+        logs = [p for p in (base / "log").iterdir() if p.is_dir()]
+    except OSError:
+        logs = []
+    for folder in (*records, *logs):
+        try:
+            newest = max(newest, folder.stat().st_mtime_ns)
+            if folder in records:     # an edit in place moves the file, not its folder
+                newest = max([newest, *(e.stat().st_mtime_ns for e in os.scandir(folder))])
+        except OSError:
+            continue
+    return newest
+
+
+def _last_reply(transcript: Any) -> bool:
+    try:
+        from iaso.understand import clarify
+
+        return bool(((clarify.conversation(transcript, "") or {}).get("last_reply") or "").strip())
+    except Exception:  # noqa: BLE001 - unsure: start the worker
+        return True
+
+
+def upkeep_waiting(root: Any, session: str, transcript: Any = None) -> bool:
+    """SR-554: whether a turn end left upkeep for the worker, decided from file stats and
+    names alone: a reply to read, an owner label newer than the last told mark or calibration,
+    an interrupted pass, a waiting judge question, counts that moved since they were built."""
+    folder = files.session_dir(Path(root), session)
+    if _last_reply(transcript) or (folder / "backlog.json").exists() or _questions_waiting(root):
+        return True
+    told = files.read_json(folder / "told.json")
+    mark = str(told.get("mark") or "") if isinstance(told, Mapping) else ""
+    if not isinstance(told, Mapping) or _newest(root, LABEL_KINDS) > max(
+            mark, _newest(root, ("calibration",))):
+        return True
+    built = files.read_json(state_dir(Path(root)) / "session" / "status.json")
+    return not isinstance(built, Mapping) or built.get("built_mark") != log_mark(root)
+
+
 def queue_after_stop(root: Any, session: str, turn: Mapping[str, Any],
                      transcript: Any = None) -> None:
     """SR-375: the stop hook's work its reader does not need before the next step (the
     owner-words confirmations, the upkeep, the jobs to queue) is left to the background
-    worker, started now. Never raises (a hook calls this)."""
+    worker, started now; SR-554: only when ``upkeep_waiting`` finds some, so a turn end with
+    nothing waiting starts no full process. Never raises (a hook calls this)."""
     try:
         files.write_json_atomic(files.session_dir(Path(root), session) / AFTER_STOP,
                                 {"turn": dict(turn), "transcript": transcript})
         from iaso.understand import worker
 
-        worker.start_detached(Path(root), session)
+        if upkeep_waiting(root, session, transcript):
+            worker.start_detached(Path(root), session)
+        # else the file stays; the next turn end or a started worker takes it
     except Exception:  # noqa: BLE001 - the next turn end queues it again
         pass
+
+
+def drop_dead_claims(root: Any, session: str) -> None:
+    """SR-554: ``after_stop.json.<pid>`` claims of workers that no longer run are not work."""
+    from iaso.understand.worker import _pid_alive
+
+    for claim in files.session_dir(Path(root), session).glob(f"{AFTER_STOP}.*"):
+        pid = claim.name.rsplit(".", 1)[-1]
+        if pid.isdigit() and not _pid_alive(int(pid)):
+            claim.unlink(missing_ok=True)
 
 
 def after_stop(core: Any, session: str) -> None:
     """In the worker: the work a turn end left (``queue_after_stop``); its lines reach the
     agent at the next prompt (``worker.say``)."""
-    import os
-
     path = files.session_dir(Path(core.root), session) / AFTER_STOP
+    drop_dead_claims(core.root, session)
     # claimed by an atomic rename, so one worker does it and an ``after_stop.json*`` file
     # means its lines are not all said yet
     claimed = path.with_name(f"{AFTER_STOP}.{os.getpid()}")
@@ -293,7 +387,7 @@ def after_stop(core: Any, session: str) -> None:
             worker.say(core.root, session, line)
         from iaso.hosts.claude_code.snapshot import refresh_counts
 
-        refresh_counts(core)   # the status line's record-wide counts the stop hook left as is
+        refresh_counts(core, if_moved=True)   # the status line's record-wide counts the stop hook left as is
     finally:
         claimed.unlink(missing_ok=True)
 
