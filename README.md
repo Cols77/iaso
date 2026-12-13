@@ -80,7 +80,8 @@ downloads Python 3.12 if needed). On Windows, install Git for Windows.
 4. Optional, for the judge: set `OPENROUTER_API_KEY` in your environment, then say "set up the
    judge" (or run `iaso judge setup`). Without a key the judge is off: IASO sends no request,
    and what it writes down waits for confirmation.
-5. Try `/iaso intent <your idea>`, then `/iaso status` and `/iaso explain <anything>`.
+5. Try `/iaso intent <your idea>`, then `/iaso status` and `/iaso explain <anything>`. When IASO holds an edit for a question
+   you have not answered and you want the work to go on anyway, type `/iaso go` on its own.
 
 From a terminal, run `iaso --help` and `iaso <command> --help`. The step-by-step guide is
 [docs/getting-started.md](docs/getting-started.md).
