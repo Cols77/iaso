@@ -907,8 +907,11 @@ def cmd_drop(core: Any, args: argparse.Namespace) -> int:
 def cmd_reopen(core: Any, args: argparse.Namespace) -> int:
     from iaso import stages
 
-    got = stages.reopen(Path(core.root), args.intent, args.to, args.reason)
+    root = Path(core.root)
+    got = stages.reopen(root, args.intent, args.to, args.reason, session=_session(args, root))
     print(f"iaso: {got.intent} reopened at {got.to}; reason recorded; built work is kept")
+    if got.changed:
+        print("iaso: frozen files changed by other means: " + ", ".join(got.changed[:8]))
     print(f"question for the owner: {got.questions[0]}")
     return 0
 
