@@ -6,6 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from understand.providers_helpers import write_command
 
 from iaso.hosts.claude_code import claude_binary, claude_missing
 from iaso.understand.dispatch.claude_code import ClaudeCodeDispatcher
@@ -14,11 +15,7 @@ pytestmark = pytest.mark.sr("SR-397")
 
 
 def _claude(folder: Path) -> Path:
-    folder.mkdir(parents=True, exist_ok=True)
-    binary = folder / "claude"
-    binary.write_text("#!/bin/sh\n", encoding="utf-8")
-    binary.chmod(0o755)
-    return binary
+    return write_command(folder / "claude", "")
 
 
 @pytest.fixture
@@ -26,6 +23,7 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))   # Path.home() on Windows
     monkeypatch.delenv("APPDATA", raising=False)
     monkeypatch.setenv("PATH", "/usr/bin:/bin")   # the launching PATH lost claude's folder
     return home
@@ -52,7 +50,7 @@ def test_an_update_caught_halfway_says_so_not_missing(home: Path) -> None:
     was: the evaluator, the fixer and the dispatcher say it is being updated, not missing."""
     folder = home / ".npm-global" / "bin"
     folder.mkdir(parents=True)
-    (folder / "codex").write_text("#!/bin/sh\n", encoding="utf-8")
+    write_command(folder / "codex", "")
     assert claude_missing() == "the claude command was not found on this machine"
     (folder / ".claude-Xq3k9a").write_text("", encoding="utf-8")
     assert claude_binary() is None

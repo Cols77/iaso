@@ -2,6 +2,7 @@
 
 The old name is spelled in pieces so that this file itself names nothing (SR-430)."""
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -248,7 +249,7 @@ def test_a_merge_into_a_checkout_with_untracked_state_is_finished_by_the_convert
     assert (repo / ".iaso" / "session" / "s1" / "state.json").is_file()
     assert (repo / ".iaso" / "cache" / "c.json").is_file()
     assert OLD not in (repo / ".iaso" / "decisions" / "DEC-900.md").read_text().lower()
-    assert str(repo / ".iaso" / "wt" / "w1") in _git(repo, "worktree", "list")
+    assert (repo / ".iaso" / "wt" / "w1").as_posix() in _git(repo, "worktree", "list")
     assert (repo / ".iaso" / "wt" / "w1" / ".git").exists() and base
 
 
@@ -286,7 +287,8 @@ def test_the_user_level_settings_are_carried_over_untouched(tmp_path: Path, monk
     (tmp_path / OLD / "kept").write_text("old", encoding="utf-8")
     lines = _carry_user_config()
     assert (tmp_path / "iaso" / "judge").read_text() == "secret"
-    assert (tmp_path / "iaso" / "judge").stat().st_mode & 0o777 == 0o600
+    # Windows has no mode bits
+    assert os.name == "nt" or (tmp_path / "iaso" / "judge").stat().st_mode & 0o777 == 0o600
     assert (tmp_path / "iaso" / "kept").read_text() == "mine"   # one that exists is kept
     assert all("secret" not in line for line in lines) and lines
 

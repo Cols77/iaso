@@ -156,14 +156,12 @@ def test_sr397_ex10_the_sandbox_finds_claude_and_reaches_the_judge(core, tmp_pat
     import subprocess
     import sys
 
+    from understand.providers_helpers import write_command
+
     from iaso.capture.configfile import update_section
     from iaso.judgment import decider as jev
 
-    installed = tmp_path / "npm" / "bin"
-    installed.mkdir(parents=True)
-    claude = installed / "claude"
-    claude.write_text("#!/bin/sh\n", encoding="utf-8")
-    claude.chmod(0o755)
+    claude = write_command(tmp_path / "npm" / "bin" / "claude", "")
     home = tmp_path / "home"
     (home / ".config" / "iaso").mkdir(parents=True)
     key = "sk-evaluator-live-test-key"
@@ -171,6 +169,7 @@ def test_sr397_ex10_the_sandbox_finds_claude_and_reaches_the_judge(core, tmp_pat
     store.write_text(key, encoding="utf-8")
     monkeypatch.setattr(jev, "user_store_path", lambda: store)
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     for name in ("OPENROUTER_API_KEY", "OPENROUTER_API_KEY"):
         monkeypatch.delenv(name, raising=False)

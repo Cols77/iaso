@@ -89,7 +89,7 @@ def test_ex1_model_setup_writes_the_free_chain_and_the_key_only_in_hermes_secret
     assert KEY not in out
     secrets_file = hermes_home / ".env"
     assert f"{KEY_NAME}={KEY}" in secrets_file.read_text("utf-8").splitlines()
-    assert stat.S_IMODE(secrets_file.stat().st_mode) == 0o600
+    assert os.name == "nt" or stat.S_IMODE(secrets_file.stat().st_mode) == 0o600
     for path in _everywhere(hermes_home, project):
         if path != secrets_file:
             assert KEY.encode() not in path.read_bytes(), path
@@ -226,7 +226,7 @@ def test_ex1_live_hermes_answers_from_a_free_model_and_no_file_holds_the_key(
         assert "PONG" in done.stdout.upper()
         assert json.loads(usage.read_text("utf-8"))["model"].endswith(":free")
         secrets_file = home / ".env"
-        assert stat.S_IMODE(secrets_file.stat().st_mode) == 0o600
+        assert os.name == "nt" or stat.S_IMODE(secrets_file.stat().st_mode) == 0o600
         for path in _everywhere(home, project):
             if path != secrets_file:
                 assert _REAL_ENV[KEY_NAME].encode() not in path.read_bytes(), path
@@ -254,7 +254,7 @@ def test_ex4_an_evaluation_profile_holds_the_key_and_is_deleted_after(
         assert home.parent == tmp_path / "profiles"
         secrets_file = home / ".env"
         assert f"{KEY_NAME}={KEY}" in secrets_file.read_text("utf-8").splitlines()
-        assert stat.S_IMODE(secrets_file.stat().st_mode) == 0o600
+        assert os.name == "nt" or stat.S_IMODE(secrets_file.stat().st_mode) == 0o600
         config = yaml.safe_load((home / "config.yaml").read_text("utf-8"))
         assert config["model"]["default"] == DEFAULT
     assert not home.exists()

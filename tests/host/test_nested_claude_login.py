@@ -20,6 +20,7 @@ def _env_file(home: Path, monkeypatch: pytest.MonkeyPatch, text: str | None) -> 
     from iaso.judgment import decider
 
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))   # Path.home() on Windows
     # the helper runs in a child process: it reads the real place under this HOME
     config = home / ".config" / "iaso" / "judge.json"
     monkeypatch.setattr(decider, "user_config_path", lambda: config)
@@ -38,7 +39,7 @@ def test_a_child_without_its_login_variable_reads_it_from_the_env_file(
     assert args[0] == "--settings" and TOKEN not in " ".join(args)
     helper = json.loads(args[1])["apiKeyHelper"]
     out = subprocess.run(helper, shell=True, capture_output=True, text=True, check=True,
-                         env={**os.environ, "HOME": str(tmp_path)})
+                         env={**os.environ, "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)})
     assert out.stdout == TOKEN
 
 
@@ -68,7 +69,7 @@ def test_the_helper_works_from_folders_with_spaces(
     monkeypatch.setattr(sys, "executable", str(python))
     helper = json.loads(login_args({})[1])["apiKeyHelper"]
     out = subprocess.run(helper, shell=True, capture_output=True, text=True, check=True,
-                         env={**os.environ, "HOME": str(home)})
+                         env={**os.environ, "HOME": str(home), "USERPROFILE": str(home)})
     assert out.stdout == TOKEN
 
 

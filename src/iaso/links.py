@@ -579,6 +579,7 @@ def _texts_at(root: Path, sha: str, at: str, rel: str) -> list[str]:
     for path in dict.fromkeys((at, rel, restore_old(rel))):
         text = _git_text(root, ["show", f"{sha}:{path}"])
         if text is not None:
+            text = text.replace("\r\n", "\n")   # a Windows checkout commits CRLF
             return [text] if path == rel else [text, rewrite_text(text)]
     return []
 

@@ -150,7 +150,9 @@ def pytest_runtest_setup(item):
 
 
 @pytest.mark.sr("SR-254")
-@pytest.mark.parametrize("how", ["os._exit(1)", "os.kill(os.getpid(), signal.SIGKILL)"],
+@pytest.mark.parametrize("how", [
+    "os._exit(1)",   # Windows has no SIGKILL: SIGTERM there is TerminateProcess, as hard
+    "os.kill(os.getpid(), getattr(signal, 'SIGKILL', signal.SIGTERM))"],
                          ids=["exit-1", "sigkill"])
 def test_killed_session_records_no_failures_for_tests_it_never_ran(project: Path,
                                                                    how: str) -> None:
