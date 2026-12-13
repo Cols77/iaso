@@ -561,8 +561,8 @@ def cmd_done(core: Any, args: argparse.Namespace) -> int:
     if not required:     # SR-197 EX-2: nothing captured is no proof shown
         missing.append(f"no requirement derives from {args.intent}: no proof to show")
     untraced = _untraced_source(core, root)
-    missing += [f"{rel}: untraced source, no requirement owns it (link a requirement or "
-                f"add it to trace.exempt)" for rel in untraced]
+    missing += [f"{rel}: untraced source, no requirement owns it "
+                f"(link a requirement)" for rel in untraced]
     missing += [f"{row['id']} ({row['title']}): proof {row['why']}"
                 for row in _owed(core, required)]
     missing += [f"{row['id']} ({row['title']}): proof {row['why']} "

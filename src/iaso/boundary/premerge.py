@@ -723,7 +723,7 @@ def owner_holds(root: Path, base: str, tip: str = "HEAD") -> list[str]:
 def _untraced(core: Any, base: str, paths: Sequence[str], tips: Sequence[str],
               main: bool) -> list[str]:
     """SR-200 EX-13, DEC-756: the source paths that hold this merge into the default branch
-    (no requirement owns them, no exemption covers them, no intent loop closed the branch)."""
+    (no requirement owns them, no intent loop closed the branch)."""
     from iaso.boundary.report import _not_copies_of_owned, _untraced_holds
     from iaso.merge import base_config
     from iaso.trace import untraced_paths
@@ -732,8 +732,7 @@ def _untraced(core: Any, base: str, paths: Sequence[str], tips: Sequence[str],
         return []
     before = base_config(core, base)
     found = _not_copies_of_owned(core, untraced_paths(
-        core, paths, configs=[core.config, before],
-        exempt=[str(g) for g in core.config.trace.exempt]))
+        core, paths, configs=[core.config, before]))
     return found if _untraced_holds(core, base, found, tips=tips, into_default=True) else []
 
 
@@ -1202,7 +1201,7 @@ def render(report: PremergeReport) -> list[str]:
         out.append("untraced source holds the merge:")
         out.extend(_capped([f"  {UNTRACED_HOLD}{p}: no requirement owns it and no intent loop "
                             "closed this branch; record a requirement linked implemented_by "
-                            "it, or list it under trace.exempt in .iaso/config.yaml"
+                            "it"
                             for p in report.untraced]))
     if report.owner_holds:
         out.append("not the owner's word, held until the owner's own entry covers it:")

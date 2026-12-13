@@ -49,7 +49,7 @@ def test_ex13_a_branch_no_loop_closed_holds_the_merge_naming_the_path(tmp_path: 
     text = "\n".join(render(report))
     assert report.exit == 1, text
     assert "src/mul.py" in text and "untraced" in text
-    assert "requirement" in text and "trace.exempt" in text      # the way to resolve it
+    assert "requirement" in text and "trace.exempt" not in text      # the way to resolve it
 
 
 def test_ex8_flat_layout_paths_hold_and_a_note_is_not_named(tmp_path: Path) -> None:
@@ -71,11 +71,12 @@ def test_ex14_a_branch_a_loop_closed_only_lists_the_untraced_path(tmp_path: Path
     assert "src/mul.py" in report.untraced      # still listed, never held
 
 
-def test_ex7_a_path_under_trace_exempt_is_not_untraced_and_not_held(tmp_path: Path) -> None:
+def test_ex7_a_path_under_trace_exempt_is_untraced_and_held(tmp_path: Path) -> None:
     root, _ = _lanes(tmp_path, {"src/mul.py": MUL}, config='trace:\n  exempt: ["src/mul.py"]\n')
     report = _merge(root)
-    assert report.exit != 1, "\n".join(render(report))
-    assert "src/mul.py" not in report.untraced
+    assert report.exit == 1, "\n".join(render(report))
+    assert "src/mul.py" in report.untraced
+    assert "trace.exempt is retired" in "\n".join(render(report))
 
 
 def test_ex15_a_merge_into_a_work_branch_is_not_held_on_untraced_source(tmp_path: Path) -> None:

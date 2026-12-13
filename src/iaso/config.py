@@ -151,7 +151,7 @@ class HintsConfig:
 
 @dataclass(frozen=True)
 class TraceConfig:
-    # source paths (fnmatch globs, ``*`` crosses ``/``) the owner says need no requirement
+    # retired (SR-200): read so an old config.yaml loads, never honoured
     exempt: tuple[str, ...] = ()
 
 
