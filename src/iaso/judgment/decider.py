@@ -41,6 +41,9 @@ from iaso.judgment.tiers import Thresholds, route, same_version
 API_KEY_ENV = "OPENROUTER_API_KEY"
 DECISIONS_PATH = "/api/alpha/decisions"
 CLI_TIMEOUT_S = 10.0
+# a request flags a confirmed record only when the judge is sure it asks for different behaviour;
+# 0.5 flagged messages that only named a topic (report-4075e815)
+INTENT_CHANGE_BAR = 0.8
 FIDELITY_LEVELS = ("drifts", "unsure", "fits")
 
 # SR-183: the entailment question in its two forms (``judgment.judge.output``): one yes/no, or one
@@ -420,14 +423,16 @@ class DeciderBackend:
         if not records:
             return []
         questions = [(r.id, JudgmentQuestion.noul(
-            f"Does the user's request change, contradict or extend the confirmed "
-            f"requirement {r.id}?", "the request changes, contradicts or extends it",
-            "the request leaves it as it is")) for r in records]
+            f"Does the user's request ask for new or different behaviour than the confirmed "
+            f"requirement {r.id} states (a change, contradiction or extension)? Merely naming "
+            "its topic, asking for status, or asking to run, push, relay or report does not.",
+            "the request asks for different behaviour", "the request leaves it as it is"))
+            for r in records]
         prefix = "Request:\n" + prompt + "\n\n" + "\n".join(
             f"{r.id}: {record_text(r)}" for r in records) + "\n"
         record = self._ask(questions, prefix)
         return [self._judgment(record, r.id, "intent-change", r.id,
-                               "change" if float(record.answers[r.id].value) >= 0.5
+                               "change" if float(record.answers[r.id].value) >= INTENT_CHANGE_BAR
                                else "no-change") for r in records]
 
     def drift_triage(self, states: Sequence[LinkState],

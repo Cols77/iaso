@@ -56,8 +56,9 @@ UNMATCHED = "Ask these questions as given; the last answer matched none of them.
 JUDGING = ("iaso's judge is still reading the records in the background; go on with the "
            "work: its questions reach you as text.")
 APPROVED = "approved on your behalf: {title} (judge-approved, {by}, {score})"
-HELD = ("iaso: edits are held ({reason}): this request changes a confirmed record and no "
-        "intent loop ran for it. /iaso intent opens the loop; the owner's /iaso go releases.")
+HELD = ("iaso: edits are held ({reason}) because your message \"{fragment}\" may change a "
+        "confirmed record and no intent loop ran for it. Reading, searching, tests and cloud "
+        "runs still work. /iaso intent opens the loop; the owner's /iaso go releases.")
 
 
 @dataclasses.dataclass
@@ -74,6 +75,23 @@ class Outcome:
 
 
 _BARE_COMMAND = re.compile(r"/\S+")
+
+
+def prompt_fragment(root: Any, session: str, digest: str, width: int = 60) -> str:
+    """The start of the owner message a hold was made for, to name it in the hold's text."""
+    import json
+
+    from iaso.api import open_core
+
+    try:
+        for line in open_core(Path(root)).paths.prompt_lines():
+            entry = json.loads(line)
+            if entry.get("digest") == digest and entry.get("session") == session:
+                text = " ".join(str(entry.get("text") or "").split())
+                return text if len(text) <= width else text[:width].rstrip() + "..."
+    except Exception:  # noqa: BLE001 - the text only names the message
+        pass
+    return "your last message"
 
 
 def latest_prompt(core: Any, session: str | None) -> Mapping[str, Any] | None:
@@ -271,7 +289,8 @@ def _outcome_from_state(core: Any, session: str, digest: str) -> Outcome:
         return Outcome("ready", digest, [READY])
     reason = gate.state(root, session).reason
     if reason.startswith(gate.INTENT_CHANGE):   # SR-225: the check found a request that changes
-        return Outcome("held", digest, [HELD.format(reason=reason)])   # a confirmed record
+        return Outcome("held", digest, [HELD.format(
+            reason=reason, fragment=prompt_fragment(core.root, session, digest))])
     return Outcome("waiting", digest, [WAITING])
 
 
