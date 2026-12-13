@@ -250,6 +250,6 @@ def test_a_verdict_for_earlier_words_sends_the_agent_to_the_evaluator_not_the_ow
     assert [(r["why"], r["evaluate"]) for r in rows] == [
         ("the evaluator's verdict is for an earlier wording", "INT-001")]
     lines = premerge.hold_lines(SimpleNamespace(proofs=rows), "main")
-    assert any("iaso evaluate proof INT-001 again" in line for line in lines)
+    assert any("runs the evaluator on INT-001 again" in line for line in lines)
     assert not any("proof question" in line or "you have not said" in line for line in lines)
     assert owner_text.PREMERGE_PROOF_NOT_CONFIRMED not in "".join(lines)
