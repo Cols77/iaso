@@ -52,7 +52,7 @@ def test_iaso_records_skill_names_capture_helpers(installed: Path) -> None:
         assert words in skill, words
     body = skill.split("---", 2)[2].strip().splitlines()
     # context, not procedure, and the question rules written once (SR-379)
-    assert len(body) <= 55
+    assert len(body) <= 56  # 56: the pointer to the intent loop's exploring rule (SR-567)
     for owner_only in ("iaso approve",
                        "config auto-approve"):
         assert owner_only in skill
