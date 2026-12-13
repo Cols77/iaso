@@ -42,10 +42,14 @@ def _started(pid: int) -> float | None:
         return None
 
 
-def _started_by_libproc(pid: int) -> float | None:
+_NO_LIBPROC = object()      # libproc could not be used here: ask ps
+
+
+def _started_by_libproc(pid: int) -> Any:
     """macOS: the start time from libproc's proc_bsdinfo, with no process spawned. The layout
     (136 bytes; pbi_pid at 12, pbi_start_tvsec/tvusec at 120/128) is checked against the size and
-    the pid it returns; any mismatch answers None and the caller asks ps."""
+    the pid it returns; any mismatch answers ``_NO_LIBPROC`` and the caller asks ps. A process
+    that is gone answers None."""
     try:
         import ctypes
         import ctypes.util
@@ -53,20 +57,21 @@ def _started_by_libproc(pid: int) -> float | None:
 
         libproc = ctypes.CDLL(ctypes.util.find_library("proc"), use_errno=True)
         buf = ctypes.create_string_buffer(136)
-        if libproc.proc_pidinfo(pid, 3, 0, buf, 136) != 136:     # PROC_PIDTBSDINFO
-            return None
-        if struct.unpack_from("=I", buf.raw, 12)[0] != pid:
-            return None
+        got = libproc.proc_pidinfo(pid, 3, 0, buf, 136)         # PROC_PIDTBSDINFO
+        if got == 0:
+            return None                                          # no such process
+        if got != 136 or struct.unpack_from("=I", buf.raw, 12)[0] != pid:
+            return _NO_LIBPROC
         sec, usec = struct.unpack_from("=QQ", buf.raw, 120)
-        return round(sec + usec / 1e6, 2) if sec else None
+        return round(sec + usec / 1e6, 2) if sec else _NO_LIBPROC
     except Exception:  # noqa: BLE001 - not macOS, or libproc unreadable
-        return None
+        return _NO_LIBPROC
 
 
 def _started_by_system(pid: int) -> float | None:
     """macOS and Windows have no /proc: the start time from ps, or from GetProcessTimes."""
-    if sys.platform == "darwin" and (started := _started_by_libproc(pid)) is not None:
-        return started
+    if sys.platform == "darwin" and (started := _started_by_libproc(pid)) is not _NO_LIBPROC:
+        return started          # a number, or None for a process that is gone: no ps either way
     import subprocess  # here, not at the top: the hooks' fast path imports no subprocess
 
     try:
