@@ -378,6 +378,7 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
         return EXIT_FINDINGS
     if args.stage == "clarify" and _coverage(core, args, path, data):
         return EXIT_FINDINGS
+    _critic(core, args, path, data)
     preview = None
     previous = data.get("presentation")
     if candidate:
@@ -463,6 +464,28 @@ def _coverage(core: Any, args: argparse.Namespace, path: Path, data: dict[str, A
         print(f"  [{f.get('kind')}] {f.get('what')}: {f.get('question')} "
               f"options: {' | '.join(map(str, f.get('options') or []))}", file=sys.stderr)
     return True
+
+
+def _critic(core: Any, args: argparse.Namespace, path: Path, data: dict[str, Any]) -> None:
+    """SR-570: the critic's suggestions are printed as questions; they never hold the gate and a
+    point already raised in this loop is not raised again."""
+    from iaso.understand import critic
+
+    plan = None
+    if args.stage == "plan":
+        try:
+            plan = args.plan_file.read_text(encoding="utf-8") if args.plan_file else None
+        except (OSError, UnicodeError):
+            plan = None
+    raised = data.setdefault("critic_raised", [])
+    fresh = critic.suggest(core, path.parent.parent.name, args.intent,
+                           requirements_of(core, args.intent), str(data.get("opened_at") or ""),
+                           plan, raised)
+    for s in fresh:
+        raised.append(s.get("point"))
+        options = [*map(str, s.get("options") or []), critic.KEEP]
+        print(f"iaso: suggestion (does not hold the gate; ask the owner, keep-my-choice is an "
+              f"option): {s.get('question')} options: {' | '.join(options)}")
 
 
 def _open_preview(root: Path, slug: str) -> None:

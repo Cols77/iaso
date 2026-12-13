@@ -1,0 +1,20 @@
+{
+  "id": "critic.v1",
+  "title": "Suggestions worth the owner's time on an intent or its plan",
+  "type": "object",
+  "required": ["suggestions"],
+  "properties": {
+    "suggestions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["point", "question", "options"],
+        "properties": {
+          "point": {"type": "string"},
+          "question": {"type": "string"},
+          "options": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    }
+  }
+}
