@@ -14,7 +14,7 @@ PYTHONPATH="$PWD/src" "$py" -m pytest -o addopts="" -p no:warnings -p no:randoml
 cat <<'EOF'
 
 What each group shows (a vague request: "let me pick models in the settings pane"):
-  sr567  the skills make the agent ask its own questions one at a time, recommendation first,
+  sr567  the question rules (in one skill, the others pointing to it) make the agent ask its own questions one at a time, recommendation first,
          even when the automatic check says nothing needs asking; "go" stops them
   sr568  the clarify gate refuses and names a part your words left under-specified
          ("how a model is picked on screen") and anything beyond what you asked

@@ -26,9 +26,11 @@ from understand.test_read_job import int_text, record_text
 SESSION = "s1"
 WORDS = "let me pick models in the settings pane"
 ROOT = Path(__file__).resolve().parents[2]
-SKILLS = [ROOT / base / name / "SKILL.md"
-          for base in ("plugin/skills", "src/iaso/hosts/claude_code/templates/skills")
-          for name in ("iaso-intent", "iaso-clarify")]
+BASES = ("plugin/skills", "src/iaso/hosts/claude_code/templates/skills")
+# the question rules live in iaso-records only (SR-379); the loop's skills point there
+SKILLS = [ROOT / base / "iaso-records" / "references" / "exploring.md" for base in BASES]
+POINTING = [ROOT / base / name / "SKILL.md" for base in BASES
+            for name in ("iaso-intent", "iaso-clarify")]
 
 
 def _run(repo: Path, *argv: str) -> int:
@@ -91,6 +93,16 @@ def test_sr567_the_skills_have_the_agent_explore_one_question_at_a_time(path: Pa
         assert words in text, words
     # the old rule asked nothing that had a recommendable answer; EX-3 reverses it
     assert "a question with a recommendable answer is not asked" not in text
+
+
+@pytest.mark.parametrize("path", POINTING,
+                         ids=lambda p: f"{p.parent.parent.parent.name}/{p.parent.name}")
+def test_sr567_the_loop_skills_point_to_the_rules(path: Path) -> None:
+    """EX-1: iaso-intent and iaso-clarify send the agent to the rules instead of restating them."""
+    text = " ".join(path.read_text(encoding="utf-8").split())
+    assert "iaso-records" in text
+    assert "one per question-tool call" not in text
+    assert "a question with a recommendable answer is not asked" not in text.lower()
 
 
 # SR-568: coverage and scope -------------------------------------------------------------------
