@@ -1,0 +1,294 @@
+"""INT-170 round four, plan items P6..P8: the stage lives in the loop's own work copy and the
+loop's gates move it (SR-589), a judge question holds the next stage change and never an edit
+(SR-594), and ``clarify --wait`` answers at once in a work copy (SR-592). Acceptance tests: they
+fail until the gates call ``iaso.stages``."""
+
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+from conftest import git
+from understand.test_question_scope import (  # noqa: F401  two_records is a fixture
+    ASK_1,
+    _asks,
+    _branch_changing_sr001,
+    two_records,
+)
+from understand.test_read_job import int_text, record_text
+
+from iaso.api import open_core
+from iaso.capture import proof
+from iaso.contracts import Target
+from iaso.understand import cmd_intent, files, judge
+
+INTENT = "INT-170"
+SESSION = "s1"
+DIGEST = "sha256:" + "b" * 64
+QUESTION = "Should SR-040 round totals up or to the nearest cent?"
+
+
+def _work_copy(repo: Path, tmp_path: Path, name: str = "wt") -> Path:
+    wt = tmp_path / name
+    git(repo, "worktree", "add", "-q", "-b", name, str(wt))
+    return wt
+
+
+def _proven(root: Path, intent: str = INTENT) -> None:
+    from iaso import stages
+
+    stages.set_stage(root, intent, "clarify")
+    for _ in range(3):
+        stages.advance(root, intent)
+    assert stages.current(root, intent) == "proven"
+
+
+def _edit(root: Path, path: str) -> dict:
+    from iaso.hosts.claude_code import pretool
+
+    return pretool.decide(root, SESSION, "Edit", {"file_path": str(root / path)})
+
+
+def _denied(got: dict) -> str:
+    out = got.get("hookSpecificOutput", got)
+    return str(out.get("permissionDecisionReason") or out.get("reason") or "")
+
+
+def _run(root: Path, *argv: str) -> int:
+    return cmd_intent.run("intent", [*argv, "--root", str(root), "--session", SESSION])
+
+
+def _low(tmp_path: Path) -> str:
+    path = tmp_path / "findings.json"
+    path.write_text(json.dumps([{"level": "low", "what": "a low finding"}]), encoding="utf-8")
+    return str(path)
+
+
+@pytest.fixture
+def loop(repo: Path, write_record: Any, tmp_path: Path) -> Path:
+    """A work copy holding INT-001 with SR-040 deriving from it, and an intent loop opened there."""
+    wt = _work_copy(repo, tmp_path)
+    write_record(wt, int_text(1))
+    write_record(wt, record_text(40))
+    open_core(wt).add_link("SR-040", "derives_from", Target(record="INT-001"))
+    cmd_intent.open_loop(wt, SESSION, DIGEST)
+    return wt
+
+
+# --------------------------------------------------------------------------- P6, SR-589
+
+
+@pytest.mark.sr("SR-589")
+def test_589_ex4_a_stage_never_reaches_main_or_another_work_copy(repo: Path,
+                                                                tmp_path: Path) -> None:
+    from iaso import stages
+
+    wt, other = _work_copy(repo, tmp_path), _work_copy(repo, tmp_path, "other")
+    stages.set_stage(wt, INTENT, "clarify")
+    stages.advance(wt, INTENT)
+    stages.advance(wt, INTENT)                       # wt at build: its records frozen
+    stages.set_stage(other, "INT-171", "clarify")    # moved last, in another work copy
+    assert stages.active(wt) == (INTENT, "build"), "the latest loop repo-wide, not this copy's"
+    assert stages.active(other) == ("INT-171", "clarify")
+    assert stages.active(repo) is None, "a work copy's stage reached main's checkout"
+    record = ".iaso/requirements/SR-001.md"
+    assert stages.frozen(wt, record)
+    assert stages.frozen(repo, record) == "" and stages.frozen(other, record) == ""
+    assert (repo / "README.md").stat().st_mode & 0o200          # main's files never chmodded
+    cmd_intent.open_loop(repo, SESSION, DIGEST)
+    assert stages.active(repo) is None, "a loop opened in main froze main"
+
+
+@pytest.mark.sr("SR-589")
+def test_589_ex6_the_gates_move_the_stage_and_verified_proofs_make_it_proven(
+        loop: Path, tmp_path: Path) -> None:
+    from iaso import stages
+
+    assert stages.active(loop) is not None and stages.active(loop)[1] == "clarify", \
+        "intent open set no stage"
+    assert _run(loop, "gate", "clarify", "--intent", "INT-001", "--findings", _low(tmp_path)) == 0
+    assert stages.active(loop) == ("INT-001", "plan")
+    assert _edit(loop, "src/x.py"), "code is not frozen at plan"
+    assert _run(loop, "gate", "plan", "--intent", "INT-001", "--findings", _low(tmp_path)) == 0
+    assert stages.active(loop) == ("INT-001", "build")
+    assert _edit(loop, "src/x.py") == {}
+    (loop / "out.txt").write_text("it worked\n", encoding="utf-8")
+    proof.set_evidence(open_core(loop), "SR-040", "out.txt", "the command printed it", True)
+    assert _run(loop, "done", "--intent", "INT-001") == 0
+    assert stages.active(loop) == ("INT-001", "proven")
+    assert _denied(_edit(loop, "src/x.py")) and _denied(_edit(loop, "tests/test_x.py"))
+    assert _denied(_edit(loop, ".iaso/requirements/SR-040.md"))
+
+
+@pytest.mark.sr("SR-589")
+def test_589_ex5_landing_the_branch_closes_the_loop_and_lifts_every_lock(
+        repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from iaso import stages
+    from iaso.boundary import landing, premerge
+
+    wt = _work_copy(repo, tmp_path)
+    (wt / "src").mkdir()
+    (wt / "src" / "a.py").write_text("a = 1\n", encoding="utf-8")
+    git(wt, "add", "-A")
+    git(wt, "commit", "-q", "-m", "a")
+    _proven(wt)
+    assert not (wt / "src" / "a.py").stat().st_mode & 0o222
+    monkeypatch.setattr(landing, "spawn", lambda *a, **k: None)   # no detached landing job
+    git(repo, "merge", "-q", "--no-ff", "-m", "land wt", "wt")
+    premerge.run_post_merge(repo)                                  # git's post-merge hook
+    assert stages.active(wt) is None, "the landing left the loop open"
+    assert (wt / "src" / "a.py").stat().st_mode & 0o200, "the landing left the code locked"
+    assert _edit(wt, "src/a.py") == {}
+
+
+@pytest.mark.sr("SR-589")
+@pytest.mark.sr("SR-590")
+def test_589_a_fix_asked_at_landing_first_reopens_build(repo: Path, tmp_path: Path) -> None:
+    from iaso import stages
+
+    wt = _work_copy(repo, tmp_path)
+    _proven(wt)
+    stages.reopen(wt, INTENT, to="build", reason="a fix asked at landing")
+    assert stages.active(wt) == (INTENT, "build")
+    assert _edit(wt, "src/a.py") == {}
+    assert _denied(_edit(wt, ".iaso/requirements/SR-001.md"))
+
+
+@pytest.mark.sr("SR-589")
+@pytest.mark.sr("SR-591")
+def test_591_a_sed_refusal_names_the_target_file_not_the_script(repo: Path) -> None:
+    from iaso import stages
+    from iaso.hosts.claude_code import pretool
+
+    stages.set_stage(repo, INTENT, "clarify")
+    got = pretool.decide(repo, SESSION, "Bash", {"command": "sed -i s/a/b/ tests/t.py"})
+    reason = _denied(got)
+    assert "tests/t.py is frozen" in reason
+    assert "s/a/b" not in reason, f"the refusal names the sed script: {reason}"
+
+
+@pytest.mark.sr("SR-589")
+@pytest.mark.sr("SR-593")
+def test_589_the_stage_and_access_sources_are_traced_to_their_requirements() -> None:
+    from iaso.trace import untraced_paths
+
+    root = Path(__file__).resolve().parents[2]
+    assert untraced_paths(open_core(root), ["src/iaso/access.py", "src/iaso/stages.py"]) == []
+
+
+# --------------------------------------------------------------------------- P7, SR-594
+
+
+@pytest.mark.sr("SR-594")
+def test_594_ex1_an_open_question_holds_moving_to_proven_never_the_edit(
+        loop: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from iaso import questions, stages
+
+    assert _run(loop, "gate", "clarify", "--intent", "INT-001", "--findings", _low(tmp_path)) == 0
+    assert _run(loop, "gate", "plan", "--intent", "INT-001", "--findings", _low(tmp_path)) == 0
+    (loop / "out.txt").write_text("it worked\n", encoding="utf-8")
+    proof.set_evidence(open_core(loop), "SR-040", "out.txt", "the command printed it", True)
+    questions.raise_(loop, SESSION, QUESTION, ["SR-040"])
+    assert _edit(loop, "src/x.py") == {}, "a judge question held an edit"
+    capsys.readouterr()
+    assert _run(loop, "done", "--intent", "INT-001") == 1, "proven with a question open"
+    assert QUESTION in capsys.readouterr().err
+    assert stages.active(loop) == ("INT-001", "build")
+
+
+@pytest.mark.sr("SR-594")
+def test_594_clarify_to_plan_waits_for_every_question_on_the_intents_records(
+        loop: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from iaso import questions, stages
+
+    questions.raise_(loop, SESSION, QUESTION, ["SR-040"])
+    capsys.readouterr()
+    assert _run(loop, "gate", "clarify", "--intent", "INT-001", "--findings", _low(tmp_path)) == 1
+    assert QUESTION in capsys.readouterr().err
+    assert stages.active(loop)[1] == "clarify"
+    questions.answer(loop, QUESTION)
+    assert _run(loop, "gate", "clarify", "--intent", "INT-001", "--findings", _low(tmp_path)) == 0
+    assert stages.active(loop) == ("INT-001", "plan")
+
+
+@pytest.mark.sr("SR-594")
+def test_594_plan_to_build_waits_for_the_questions_on_the_plan(
+        loop: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from iaso import questions, stages
+
+    assert _run(loop, "gate", "clarify", "--intent", "INT-001", "--findings", _low(tmp_path)) == 0
+    asked = "Should the plan build the gate wiring before the stall fix?"
+    questions.raise_(loop, SESSION, asked, ["INT-001"])
+    capsys.readouterr()
+    assert _run(loop, "gate", "plan", "--intent", "INT-001", "--findings", _low(tmp_path)) == 1
+    assert asked in capsys.readouterr().err
+    assert stages.active(loop) == ("INT-001", "plan")
+    assert _edit(loop, ".iaso/requirements/SR-040.md") == {}, "a plan question held an edit"
+
+
+@pytest.mark.sr("SR-594")
+def test_594_ex2_no_judge_reachable_refuses_the_clarify_gate_at_once_naming_the_next_step(
+        loop: Path, write_record: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]) -> None:
+    from iaso import stages
+    from iaso.awareness import early
+    from iaso.judgment import JudgmentUnavailable
+
+    write_record(loop, record_text(41, "Intent body totals"))   # a live record to judge against
+
+    class Down:
+        name = "judge"
+
+        def contradiction(self, *_a: Any, **_k: Any) -> Any:
+            raise JudgmentUnavailable("judge", "connection refused")
+
+    monkeypatch.setattr(early, "_backend", lambda core, backend: Down())
+    capsys.readouterr()
+    start = time.perf_counter()
+    code = _run(loop, "gate", "clarify", "--intent", "INT-001", "--findings", _low(tmp_path))
+    assert time.perf_counter() - start < 1.0, "the gate waited on the judge"
+    err = capsys.readouterr().err
+    assert code == 1, "the clarify gate passed with no judge reachable"
+    assert "retry" in err and "/iaso go" in err
+    assert stages.active(loop)[1] == "clarify"
+    assert _edit(loop, ".iaso/requirements/SR-040.md") == {}, "an unreachable judge held an edit"
+
+
+# --------------------------------------------------------------------------- P8, SR-592
+
+
+@pytest.mark.sr("SR-592")
+def test_592_clarify_wait_in_a_work_copy_reads_the_statuses_once_and_answers_at_once(
+        two_records: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+        capsys: pytest.CaptureFixture[str]) -> None:
+    """The stall: in a work copy with its own work, ``clarify --wait`` recomputed every record's
+    status once per checkout holding landing (``cli``) questions, each a read of every
+    checkout's log (over 100 s on this repository). Nothing is queued for the session."""
+    from iaso import api
+    from iaso.understand import cmd_clarify
+
+    wt = _branch_changing_sr001(two_records, tmp_path)
+    for root in (two_records, wt):
+        index = open_core(root).index()
+        files.write_json_atomic(judge.questions_path(root, files.CLI_SESSION), [
+            {"key": judge.question_key(ASK_1), "job": "judge-0000000000000001",
+             "records": [{"id": "SR-001", "hash": index["SR-001"].hash}], "question": ASK_1,
+             "header": "Totals", "options": [{"label": "Up", "description": ""},
+                                             {"label": "Nearest", "description": ""}]}])
+    _asks(wt)
+    calls: list[int] = []
+    real = api.Core.status
+
+    def counted(self: Any, ids: Any = None) -> Any:
+        calls.append(1)
+        return real(self, ids)
+
+    monkeypatch.setattr(api.Core, "status", counted)
+    start = time.perf_counter()
+    argv = ["--wait", "--json", "--root", str(wt), "--session", "s-idle", "--timeout", "5"]
+    assert cmd_clarify.run("clarify", argv) == 0
+    assert time.perf_counter() - start < 1.0
+    assert len(calls) <= 1, f"every record's status was computed {len(calls)} times"
