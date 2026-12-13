@@ -51,11 +51,13 @@ def test_docs_records_tests_and_infra_are_never_untraced(linked: Path) -> None:
     assert untraced_paths(core, paths) == []
 
 
-def test_owner_exempt_globs_are_not_untraced(linked: Path) -> None:
+def test_former_exempt_globs_are_untraced(linked: Path) -> None:
+    """SR-200: no exemptions; a path under a leftover trace.exempt glob is untraced."""
     (linked / ".iaso" / "config.yaml").write_text(
         "trace:\n  exempt: [\"src/gen/*\"]\n", encoding="utf-8")
     core = open_core(linked)
-    assert untraced_paths(core, ["src/gen/table.py", "src/mul.py"]) == ["src/mul.py"]
+    assert untraced_paths(core, ["src/gen/table.py", "src/mul.py"]) == [
+        "src/gen/table.py", "src/mul.py"]
 
 
 def test_windows_separators_and_duplicates_are_normalized(linked: Path) -> None:

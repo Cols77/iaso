@@ -257,11 +257,12 @@ def instruction_block(argv: Sequence[str], host: str, *, hooks: bool) -> str:
         "- Records of the owner's intent live in `.iaso/` (an old records folder is kept) "
         "(INT, SR,",
         "  DEC, FEAT, NC); the test map is `.iaso/test_map.txt`.",
-        "- Formalize each request that changes the system into proposed records linked to "
-        "the code",
-        "  it changes, for the judge to validate, with `" + iaso + " capture`; ask the owner "
-        "to read",
-        "  nothing back; it never blocks the work.",
+        "- Write a request down as proposed records only when the owner asks you to, never "
+        "unprompted;",
+        "  new behaviour reaches the owner as a question or an intent. Record it, for the "
+        "judge to",
+        "  validate, with `" + iaso + " capture`; ask the owner to read nothing back; it "
+        "never blocks the work.",
         f"- `{iaso} brief` prints the current intent; `{iaso} show <ID>` prints a record's",
         f"  examples and tests; `{iaso} explain <words>` says why something exists.",
         f"- {when} `{iaso} turn start --session <id>` with the owner's message on stdin",

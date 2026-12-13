@@ -18,7 +18,7 @@ merge boundary) and the verify lane's covering-test selection share:
 
 Test directories, iaso's own state (``.iaso/``, ``.git/``, ``.claude/``) and generated files
 (``__pycache__``, ``*.pyc``, tool caches, build output) are never source. For the trace, shared
-test infrastructure (``verify.infra_globs``) and the owner's ``trace.exempt`` globs are left
+test infrastructure (``verify.infra_globs``) is left
 out too. Pure string work over the record index: cheap enough per turn.
 """
 
@@ -126,16 +126,14 @@ def is_code_path(config: Any, rel: str) -> bool:
     return PurePosixPath(rel).suffix.lower() in CODE_SUFFIXES and not _doc_or_dot(rel)
 
 
-def is_source_path(config: Any, rel: str, *, exempt: Sequence[str] | None = None) -> bool:
-    """Whether a change to ``rel`` needs a requirement under ``config``.
-
-    ``exempt`` replaces ``config.trace.exempt`` (the merge boundary honours only the
-    exemptions the owner has seen)."""
+def is_source_path(config: Any, rel: str) -> bool:
+    """Whether a change to ``rel`` needs a requirement under ``config`` (SR-200: no
+    exemptions; the retired ``trace.exempt`` key is ignored)."""
     if not is_code_path(config, rel):
         return False
     if _matches(rel, config.verify.infra_globs):
         return False
-    return not _matches(rel, config.trace.exempt if exempt is None else exempt)
+    return True
 
 
 def is_source(core: Any, rel: str) -> bool:
@@ -143,13 +141,13 @@ def is_source(core: Any, rel: str) -> bool:
     return is_source_path(core.config, rel)
 
 
-def untraced_paths(core: Any, paths: Iterable[str], *, configs: Sequence[Any] | None = None,
-                   exempt: Sequence[str] | None = None) -> list[str]:
+def untraced_paths(core: Any, paths: Iterable[str], *,
+                   configs: Sequence[Any] | None = None) -> list[str]:
     """The changed source paths of ``paths`` that no requirement owns, in input order.
 
     A path counts as source when it is source under any of ``configs`` (default: the current
     config), so a config edit that narrows the layout cannot hide a change at the merge
-    boundary; ``exempt`` replaces each config's ``trace.exempt``."""
+    boundary."""
     owned = owned_paths(core)
     configs = list(configs) if configs else [core.config]
     out: list[str] = []
@@ -157,7 +155,7 @@ def untraced_paths(core: Any, paths: Iterable[str], *, configs: Sequence[Any] | 
         rel = clean_rel_path(raw)
         if not rel or rel in out or rel in owned:
             continue
-        if any(is_source_path(c, rel, exempt=exempt) for c in configs):
+        if any(is_source_path(c, rel) for c in configs):
             out.append(rel)
     return out
 

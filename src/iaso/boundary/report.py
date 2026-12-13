@@ -43,7 +43,7 @@ class MergeReport:
     required: tuple[str, ...] = ()
     awaiting: tuple[Mapping[str, Any], ...] = ()   # {id, state, new_ends, changed_tests, set}
     untraced: tuple[str, ...] = ()
-    new_exempt: tuple[str, ...] = ()
+    exempt_ignored: tuple[str, ...] = ()   # retired trace.exempt globs still in config
     glance: tuple[Mapping[str, Any], ...] = ()
     repinned_unjudged: tuple[str, ...] = ()
     full_run: Mapping[str, Any] = field(default_factory=dict)
@@ -106,7 +106,7 @@ def exit_code(report: MergeReport) -> int:
     This is the one choke point for every entry (``merge-check``, ``validate --merge``, the
     pre-push hook): each takes its exit from here, and the quick check takes its test hold
     from ``verification_holds`` too (SR-260 EX-10). ``not_shown`` never counts (DEC-037);
-    ``awaiting``, ``untraced``, ``new_exempt`` and the claims are listed and never count
+    ``awaiting``, ``untraced``, ``exempt_ignored`` and the claims are listed and never count
     (SR-260)."""
     if report.error:
         return 2
@@ -354,13 +354,9 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     touched = touched_requirements(core, paths, messages)
     required = required_records(core, touched)
     awaiting = _awaiting(core, fork, paths, required)
-    # a glob added in the range is accepted by the judge like any record unless it contradicts
-    # the owner (SR-288, SR-372): it is honoured and listed; the base config's layout still counts
+    # the base config's layout still counts; trace.exempt is retired (SR-200) and ignored
     before = base_config(core, fork)
-    current_globs = [str(g) for g in core.config.trace.exempt]
-    new_exempt = [g for g in current_globs if g not in set(before.trace.exempt)]
-    honoured = current_globs
-    untraced = untraced_paths(core, paths, configs=[core.config, before], exempt=honoured)
+    untraced = untraced_paths(core, paths, configs=[core.config, before])
     untraced = _not_copies_of_owned(core, untraced)
 
     problems, base_digests = log_integrity(
@@ -368,8 +364,8 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     integrity = list(problems) + _validation_errors(core)
     if _untraced_holds(core, base, untraced):
         integrity += [f"{UNTRACED_HOLD}{p}: no requirement owns it and no intent loop closed "
-                      "this branch; record a requirement linked implemented_by it, or list "
-                      "it under trace.exempt in .iaso/config.yaml" for p in untraced]
+                      "this branch; record a requirement linked implemented_by it"
+                      for p in untraced]
     id_collisions = _id_collisions(core, fork)
     glance = glance_rows(core, base_digests.get("events", set()))
     claims = claims_gate(core, fork)
@@ -432,7 +428,7 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     report = MergeReport(
         base=base, fork=fork, head=head, changed=tuple(paths), touched=tuple(touched),
         required=tuple(required), awaiting=tuple(awaiting), untraced=tuple(untraced),
-        new_exempt=tuple(new_exempt), glance=tuple(glance),
+        exempt_ignored=tuple(str(g) for g in core.config.trace.exempt), glance=tuple(glance),
         repinned_unjudged=tuple(repinned), full_run=run, claims=claims, links=tuple(links),
         failing=verification.get("failing") or {},
         unverified=verification.get("unverified") or {},
@@ -561,6 +557,14 @@ def render(report: MergeReport) -> list[str]:
     return [runnable(line) for line in _render(report)]
 
 
+def exempt_lines(report: MergeReport) -> list[str]:
+    """SR-200: the retired trace.exempt key, still in config.yaml, is named once."""
+    if not report.exempt_ignored:
+        return []
+    return ["iaso: trace.exempt is retired (SR-200) and ignored; only owned source passes "
+            f"(ignored: {', '.join(report.exempt_ignored)})"]
+
+
 def _render(report: MergeReport) -> list[str]:
     from iaso.boundary.gates import claims_lines, link_line
     from iaso.boundary.glance import glance_line
@@ -590,13 +594,10 @@ def _render(report: MergeReport) -> list[str]:
                        "question tool")
         if listed:
             out.append("iaso: for the untraced changes, ask the agent to read them back and "
-                       "record a requirement linked implemented_by them; or, if they need no "
-                       "requirement, list them under trace.exempt in .iaso/config.yaml")
+                       "record a requirement linked implemented_by them")
     elif not held:
         out.append("confirmation: every touched requirement is confirmed")
-    out.extend(_capped([f"trace.exempt {g}: added in this range; it exempts paths from any "
-                        "requirement and the judge accepts it unless it contradicts you"
-                        for g in report.new_exempt]))
+    out.extend(exempt_lines(report))
     if report.glance:
         out.append("approvals in range (for a glance; to undo one you did not mean, say so "
                    "in conversation):")
