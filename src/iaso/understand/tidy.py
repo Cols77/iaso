@@ -152,7 +152,8 @@ def _close_questions(core: Any, session: str, verdicts: Any,
     from iaso.understand import judge, worker
 
     waiting = {str(q.get("key")): q for q in judge.open_anywhere(core)}
-    said = {e.digest: str(e.payload.get("answer") or "") for e in _answer_entries(core)}
+    entries = _answer_entries(core)
+    said = {e.digest: str(e.payload.get("answer") or "") for e in entries}
     requests = [(str(p.get("at") or ""), str(p.get("text") or ""))
                 for p in read._prompt_entries(core)]
     for verdict in verdicts:
@@ -175,7 +176,8 @@ def _close_questions(core: Any, session: str, verdicts: Any,
             _withdraw(core, session, asked, "replaced", QUESTION_REPLACED, quote=quote)
         else:
             source = said.get(answer) if answer else confirmed.get(record)
-            if source is None or not quote or not read.evidence_in(quote, source):
+            if source is None or not quote or not read.evidence_in(quote, source) \
+                    or (answer and _outdated(entries, answer, asked)):
                 continue
             core.log_append_many("events", [("answer-bound", {
                 "session": session, "by": "tidy", "quote": quote,
@@ -188,6 +190,20 @@ def _close_questions(core: Any, session: str, verdicts: Any,
             worker.say(core.root, session, QUESTION_CLOSED.format(
                 question=str(asked.get("question") or "").split("\n")[0][:120], quote=quote[:160]))
         del waiting[key]
+
+
+def _outdated(entries: list[Any], digest: str, asked: Mapping[str, Any]) -> bool:
+    """An answer never settles a question filed after it was given, nor one on records a later
+    answer spoke about (the owner may have changed their mind since)."""
+    from iaso.understand import judge
+
+    at = next((i for i, e in enumerate(entries) if e.digest == digest), None)
+    if at is None:
+        return True
+    since, ids = str(asked.get("at") or ""), judge._ids_of(asked)
+    return bool(since and since > entries[at].at) or any(
+        isinstance(e.payload.get("asked"), Mapping) and ids & judge._ids_of(e.payload["asked"])
+        for e in entries[at + 1:])
 
 
 def _settle(core: Any, session: str, settlements: Any, confirmed: Mapping[str, str]) -> None:

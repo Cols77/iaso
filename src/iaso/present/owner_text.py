@@ -188,6 +188,8 @@ PREMERGE_PROOF_NOT_SHOWN = ("  \"{title}\": its proof is not shown working yet; 
 PREMERGE_PROOF_NOT_CONFIRMED = ("  \"{title}\": you have not said you saw it working; the agent "
                                 "asks you with iaso's own proof question; a yes to any "
                                 "other wording is not counted")
+PREMERGE_PROOF_EVALUATOR = ("  \"{title}\": {why}; the agent runs the evaluator on {evaluate} "
+                            "again and commits its verdict")
 PREMERGE_UNDECLARED = ("  {path} changed without a requirement that declares it; ask the agent "
                        "to link it to the requirement it serves")
 PREMERGE_STALE_HEADER = ("links this merge leaves stale (repin each once its tests pass; a repin "
