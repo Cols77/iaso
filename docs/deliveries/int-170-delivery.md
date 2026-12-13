@@ -19,7 +19,12 @@ Delivered:
   their own row, owner the loop, writable at every stage and never frozen.
 - Shell commands writing frozen paths or iaso's log are refused by the hook.
 
-Differs from the example: none in behaviour. The link SR-591 -> INT-170 is still stale: the
+Differs from the example: the independent evaluator (2026-12-14) found every rule above
+working once a stage is set, but no gate sets it: `iaso intent gate` and `iaso intent done`
+never call `stages.set_stage`/`advance`, so a real loop has no stage, freezes nothing, and
+`iaso intent reopen` fails with "is at None". SR-589..592 are not shown working in a real loop;
+SR-593's table rows are. A `sed -i s/a/b/ tests/t.py` refusal names the sed script, not the
+file. The link SR-591 -> INT-170 is still stale: the
 link judge reads the intent as no longer backing SR-591's shell-freeze specifics, which needs
 the owner's answer. Files written by shell commands with computed paths are caught only by
 the fingerprint, not the hook.
