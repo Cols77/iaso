@@ -44,9 +44,16 @@ Stage A, clarify and integrate, until `iaso intent gate clarify` passes:
 
 - Every blocking question goes through Claude Code's question tool (AskUserQuestion),
   invariants first: the principle that settles several gaps is asked once and the
-  gaps are derived from it. A question with a recommendable answer is not asked: it is an
-  assumption, recorded with
+  gaps are derived from it. A choice that changes what gets built is asked with your
+  recommended answer as the first option; only a detail that does not change what gets built
+  is a labelled assumption, recorded with
   `iaso decide --question Q --chosen <it> --alt B --recommend <it>`.
+- Explore first, before any record is written: ask your own exploring questions through the
+  question tool, one per question-tool call, each building on the last answer (what the owner
+  means, what they will do with it, how they will see it working). Ask them even when the
+  automatic check says nothing needs asking. Explore until the intention is clear or the
+  owner says go; after go, ask no more and record the remaining unknowns as labelled
+  assumptions.
 - Check each candidate against every live record, confirmed or still proposed:
   `iaso brief --all` lists them, `iaso show <ID>` gives the examples it
   touches, `iaso inflight` the same intent on another branch, and capture prints "may
