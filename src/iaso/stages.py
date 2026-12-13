@@ -117,4 +117,5 @@ def frozen(root: Path | str, rel: str) -> str:
     back = {"clarify": "clarify", "plan": "clarify", "build": "plan", "done": "build"}[stage]
     what = "code and tests" if kind == "code" else "intent records"
     return (f"iaso: {rel} is frozen: {intent} is at {stage}, which freezes the {what}. Pass the "
-            f"gate to move on, or run iaso intent reopen --intent {intent} --to {back} --reason <why> to change it.")
+            f"gate to move on, or run iaso intent reopen --intent {intent} --to {back} "
+            f"--reason <why> to change it.")
