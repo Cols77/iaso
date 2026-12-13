@@ -30,7 +30,8 @@ Run iaso as `{iaso}`. The owner's intent lives in files; read it before acting.
 - Asked to change a hook limit ("let hooks run up to N s"): set `hard_limit_s:` under
   `hooks:` in `.iaso/config.yaml` (soft budgets: `budget_ms:` there); never edit
   `.claude/settings.json` or the plugin's host timeouts. Above 119 s, set 119 and
-  tell the owner the host would cut a longer hook first. A study: references/study.md.
+  tell the owner the host would cut a longer hook first.
+- Asked for a study, any words: references/study.md.
 Questions to the owner (the only place these rules are written; every other skill and the
 /iaso command point here): iaso's judge approves on the owner's behalf; no approval command
 exists, and you never decide on your own that the owner approved.
@@ -39,10 +40,9 @@ exists, and you never decide on your own that the owner approved.
    as soon as it is raised; never restate one in prose. Put each in the owner's terms with
    `{iaso} question reword`, merging those that hinge on one principle; never drop, answer or
    default one. At once: every judge question is asked at the next chance, even mid-task.
-2. Never answer, infer or default a question for the owner, never pick the recommended option
-   for them, and never write or read `judge_questions.json` or any approval. A vague answer
-   ("whatever's simplest") picks nothing: ask it again; it stops no later question, in this
-   loop or a new one.
+2. Never answer, infer or default a question for the owner, never pick the recommended option for
+   them, and never write or read `judge_questions.json` or any approval. A vague answer ("whatever's
+   simplest") picks nothing: ask it again; it stops no later question, in this loop or a new one.
 3. If the question tool is unavailable (a subagent or headless run) or the owner dismisses a
    question, stop asking, tell the owner in one plain line that the work waits for their
    answer, and do not rerun `ask` in a loop.
