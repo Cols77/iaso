@@ -527,3 +527,17 @@ def test_live_entailment(repo: Path, capsys) -> None:
               f"{not same_version(record.resolved_version, backend.validated_against)}), "
               f"latency {latency_ms:.0f} ms, usage {record.usage}, "
               f"answer {record.answers['entailment'].value}")
+
+
+@pytest.mark.parametrize("score,verdict", [(0.7, "no-change"), (0.95, "change")])
+def test_intent_change_needs_a_sure_judge(jev_repo, score, verdict) -> None:
+    """report-4075e815: a status, run or relay request scores middling; only a sure score flags."""
+    repo, state = jev_repo
+    state.noul = score
+    core = open_core(repo)
+    backend = get_backend(core, hook=True)
+    [j] = backend.intent_change("status?", [core.index()["SR-004"]])
+    assert j.verdict == verdict
+    [question] = state.requests[-1]["body"]["questions"].values()
+    text = json.dumps(question)
+    assert "asking for status" in text and "run, push, relay" in text

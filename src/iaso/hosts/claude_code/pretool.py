@@ -27,6 +27,11 @@ from typing import Any, TextIO
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 REASON = ("iaso: edits are on hold until the owner has answered: {reason}. Run iaso clarify "
           "--wait, show the owner what it returns, and do not build until they have answered.")
+INTENT_REASON = ("iaso: edits to this project's files are held ({reason}) because your message "
+                 "\"{fragment}\" may change a confirmed record and no intent loop ran for it. "
+                 "Reading, searching, tests and cloud runs still work; the owner's /iaso go "
+                 "releases the hold.")
+INTENT_CHANGE_PREFIX = "intent change:"   # gate.INTENT_CHANGE, kept here to avoid an import
 FALLBACK_REASON = "your request is still being checked"
 
 
@@ -310,6 +315,11 @@ def decide(root: Path | str, session: str, tool: str,
     if _unrelated_to_hold(root, session, state, path):
         return {}   # SR-378: only an edit that touches the held record waits
     reason = state.reason if state.reason and "\\" not in state.reason else FALLBACK_REASON
+    if not shell and reason.startswith(INTENT_CHANGE_PREFIX):
+        from iaso.understand.cmd_clarify import prompt_fragment
+
+        return _deny(INTENT_REASON.format(reason=reason, fragment=prompt_fragment(
+            root, session, state.message_digest)))
     return _deny(SHELL_REASON.format(command=shell, reason=reason) if shell
                  else REASON.format(reason=reason))
 
@@ -326,6 +336,9 @@ def _unrelated_to_hold(root: Path | str, session: str, held: Any, path: str) -> 
     reason = held.reason
     if not reason.startswith(INTENT_CHANGE) or not path:
         return False
+    base = str(Path(root).resolve()).replace("\\", "/") + "/"
+    if path.startswith("/") and not path.startswith(base):
+        return True   # not work in this repository (e.g. the owner's memory folder)
     try:
         from iaso.api import open_core
         from iaso.understand.cmd_clarify import latest_prompt
@@ -335,7 +348,6 @@ def _unrelated_to_hold(root: Path | str, session: str, held: Any, path: str) -> 
         if latest is None or str(latest.get("digest")) == held.message_digest:
             return False   # the held message is still the newest: it holds every edit
 
-        base = str(Path(root).resolve()).replace("\\", "/") + "/"
         rel = path.removeprefix(base)
         held = reason.removeprefix(INTENT_CHANGE).split()[:1]
         return not set(held) & set(core.records_for_paths([rel])[rel])
