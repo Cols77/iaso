@@ -89,7 +89,8 @@ def test_sr567_the_skills_have_the_agent_explore_one_question_at_a_time(path: Pa
     """EX-1, EX-2, EX-3, EX-4, EX-5: the skill says what to ask, when, and when to stop."""
     text = " ".join(path.read_text(encoding="utf-8").split()).lower()
     for words in ("exploring question", "even when", "one per", "first option",
-                  "labelled assumption", "says go", "details that do not change what gets built included",
+                  "labelled assumption", "says go",
+                  "details that do not change what gets built included",
                   "nothing is assumed silently"):
         assert words in text, words
     # the old rule asked nothing that had a recommendable answer; EX-3 reverses it
