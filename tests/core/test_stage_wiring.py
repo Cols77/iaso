@@ -257,6 +257,32 @@ def test_594_ex2_no_judge_reachable_refuses_the_clarify_gate_at_once_naming_the_
     assert _edit(loop, ".iaso/requirements/SR-040.md") == {}, "an unreachable judge held an edit"
 
 
+@pytest.mark.sr("SR-594")
+def test_594_the_owners_iaso_go_lets_the_clarify_gate_pass_with_no_judge_reachable(
+        loop: Path, write_record: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from capture.capture_helpers import log_prompt
+
+    from iaso import stages
+    from iaso.awareness import early
+    from iaso.judgment import JudgmentUnavailable
+
+    write_record(loop, record_text(41, "Intent body totals"))
+
+    class Down:
+        name = "judge"
+
+        def contradiction(self, *_a: Any, **_k: Any) -> Any:
+            raise JudgmentUnavailable("judge", "connection refused")
+
+    monkeypatch.setattr(early, "_backend", lambda core, backend: Down())
+    findings = _low(tmp_path)
+    assert _run(loop, "gate", "clarify", "--intent", "INT-001", "--findings", findings) == 1
+    log_prompt(loop, "/iaso go", session=SESSION, at="2099-01-01T00:00:00Z")
+    assert _run(loop, "gate", "clarify", "--intent", "INT-001", "--findings", findings) == 0, \
+        "the refusal named /iaso go, but the owner's /iaso go did not let the gate pass"
+    assert stages.active(loop) == ("INT-001", "plan")
+
+
 # --------------------------------------------------------------------------- P8, SR-592
 
 
