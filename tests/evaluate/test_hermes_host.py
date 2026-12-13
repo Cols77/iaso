@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from fakecommand import system_path
 from hosts.fake_hermes import install_fake_hermes, put_on_path
 
 from iaso import cli
@@ -40,7 +41,7 @@ def _evaluate(root: Path, runs: Path, *extra: str) -> int:
 def _without_claude(monkeypatch, fake) -> None:
     """Hermes first on PATH, no ``claude`` after it, no Claude credential in the environment."""
     put_on_path(monkeypatch, fake, keep_system=False)
-    monkeypatch.setenv("PATH", f"{fake.bin_dir}{os.pathsep}/usr/bin{os.pathsep}/bin")
+    monkeypatch.setenv("PATH", str(fake.bin_dir) + os.pathsep + system_path())
     assert shutil.which("claude") is None
     for name in ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"):
         monkeypatch.delenv(name, raising=False)

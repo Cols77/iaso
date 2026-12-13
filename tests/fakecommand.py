@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import shutil
 import stat
 import sys
 from pathlib import Path
@@ -22,3 +24,12 @@ def write_command(directory: Path, name: str, source: str) -> Path:
     path.write_text(f"#!{sys.executable}\n{source}", encoding="utf-8")
     path.chmod(path.stat().st_mode | stat.S_IEXEC)
     return path
+
+
+def system_path() -> str:
+    """A PATH with the system commands and git but no claude, codex or hermes: the system
+    folders on POSIX; on Windows the folder of git (the shell is found through %ComSpec%)."""
+    if sys.platform == "win32":
+        git = shutil.which("git")
+        return str(Path(git).parent) if git else ""
+    return os.pathsep.join(["/usr/bin", "/bin"])

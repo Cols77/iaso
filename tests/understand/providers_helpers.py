@@ -4,7 +4,9 @@ start, so a test can say which provider ran and which never started. Never a rea
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -74,12 +76,15 @@ def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *names: str,
     """A PATH holding exactly the commands ``names`` (empty executables)."""
     bin_dir = fake_commands(tmp_path / "bin", codex=False, claude=False)
     for name in names:
-        (bin_dir / name).write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-        (bin_dir / name).chmod(0o755)
+        write_command(bin_dir / name, "")
     git = shutil.which("git")   # the only real command kept on the faked PATH
-    if git and not (bin_dir / "git").exists():
-        (bin_dir / "git").symlink_to(git)
-    monkeypatch.setenv("PATH", str(bin_dir))
+    if sys.platform == "win32":   # a link or a .cmd of git is not found as "git": its folder is
+        monkeypatch.setenv("PATH", os.pathsep.join(
+            [str(bin_dir), *([str(Path(git).parent)] if git else [])]))
+    else:
+        if git and not (bin_dir / "git").exists():
+            (bin_dir / "git").symlink_to(git)
+        monkeypatch.setenv("PATH", str(bin_dir))
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     if key:
         monkeypatch.setenv("OPENROUTER_API_KEY", "k")
