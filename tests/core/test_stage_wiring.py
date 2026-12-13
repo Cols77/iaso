@@ -146,6 +146,27 @@ def test_589_ex5_landing_the_branch_closes_the_loop_and_lifts_every_lock(
 
 
 @pytest.mark.sr("SR-589")
+@pytest.mark.sr("SR-592")
+def test_592_dropping_a_loop_closes_it_and_lifts_every_lock(repo: Path, tmp_path: Path) -> None:
+    """Every stage has a way out: a loop the owner drops leaves its work copy unlocked, as a
+    landing does (no gate or reopen remains to lift a lock of a dropped loop)."""
+    from iaso import stages
+
+    wt = _work_copy(repo, tmp_path)
+    (wt / "tests").mkdir()
+    (wt / "tests" / "test_x.py").write_text("x = 1\n", encoding="utf-8")
+    git(wt, "add", "-A")
+    git(wt, "commit", "-q", "-m", "x")
+    cmd_intent.open_loop(wt, SESSION, DIGEST)
+    assert stages.active(wt) is not None and stages.active(wt)[1] == "clarify"
+    assert not (wt / "tests" / "test_x.py").stat().st_mode & 0o222
+    assert _run(wt, "drop", "--from-session", SESSION) == 0
+    assert stages.active(wt) is None, "the dropped loop left its stage in the work copy"
+    assert (wt / "tests" / "test_x.py").stat().st_mode & 0o200, "the drop left the tests locked"
+    assert _edit(wt, "tests/test_x.py") == {}
+
+
+@pytest.mark.sr("SR-589")
 @pytest.mark.sr("SR-590")
 def test_589_a_fix_asked_at_landing_first_reopens_build(repo: Path, tmp_path: Path) -> None:
     from iaso import stages
