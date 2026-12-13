@@ -58,7 +58,7 @@ def test_cold_return_after_declining_media_shows_the_reviewed_brief(plan, capsys
     assert _run(root, "status", "--json") == 0
     [state] = json.loads(capsys.readouterr().out)
     assert state["presentation"]["revision"] == candidate["revision"]
-    assert state["presentation"]["worktree"] == str(root)
+    assert Path(state["presentation"]["worktree"]) == root   # as_posix spelling is the same path
     row = {"root": str(root), "session": SESSION, "id": state["digest"],
            "goal_full": "Understand the new label", "progress": "build", "done": [], "left": [],
            "branch": "main"}
@@ -135,7 +135,7 @@ def test_two_sessions_and_coordinator_use_explicit_worktree(plan, capsys):
     assert not study.studies(root)
     [brief] = study.studies(other)
     assert body.read_text() in brief["body"]
-    assert second["worktree"] == str(other)
+    assert Path(second["worktree"]) == other   # as_posix spelling is the same path
     assert Path(findings).is_file()
 
 
