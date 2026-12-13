@@ -83,7 +83,9 @@ def unowned(paths: list[str]) -> list[str]:
 
 def _next_step(row: Row, stage: str | None) -> str:
     if row.stages and stage is not None:
-        back = next((s for s in STAGES if s in row.stages), STAGES[0])
+        back = next((s for s in STAGES[:STAGES.index(stage)] if s in row.stages), None)
+        if back is None:   # the allowed stage is ahead: only the gate goes on
+            return "iaso intent gate (passing the gate moves the loop to a stage that allows it)"
         return f"iaso intent reopen --to {back} --reason <why>"
     return "iaso status (this belongs to " + row.owner + "; ask the owner with iaso intent)"
 
