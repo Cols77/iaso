@@ -5,6 +5,7 @@ alone (``frozen``), never by a judge's reading."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
 from pathlib import Path
@@ -61,6 +62,33 @@ def advance(root: Path | str, intent: str) -> str:
     return nxt
 
 
+@dataclasses.dataclass
+class Reopened:
+    intent: str
+    to: str
+    reason: str
+    questions: list[str]
+
+
+def reopen(root: Path | str, intent: str, to: str, reason: str) -> Reopened:
+    """SR-590: the one way back. Records the reason beside the stage, moves the stage back,
+    undoes nothing built, and returns the one question the owner is asked."""
+    now = current(root, intent)
+    if to not in STAGES or now is None or STAGES.index(to) >= STAGES.index(now):
+        raise ValueError(f"{intent} is at {now}: a reopen goes back to an earlier stage, not {to}")
+    if not reason.strip():
+        raise ValueError("a reopen needs a reason: --reason <why>")
+    path = _file(root, intent)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"stage": to, "reopened": {"from": now, "reason": reason}}),
+                   encoding="utf-8")
+    tmp.replace(path)
+    ask = (f"{intent} went back from {now} to {to} because: {reason}. Built work is kept. "
+           f"Is that the change you want?")
+    return Reopened(intent, to, reason, [ask])
+
+
 def active(root: Path | str) -> tuple[str, str] | None:
     """(intent, stage) of the loop moved last, or None when no loop has a stage."""
     try:
@@ -89,4 +117,4 @@ def frozen(root: Path | str, rel: str) -> str:
     back = {"clarify": "clarify", "plan": "clarify", "build": "plan", "done": "build"}[stage]
     what = "code and tests" if kind == "code" else "intent records"
     return (f"iaso: {rel} is frozen: {intent} is at {stage}, which freezes the {what}. Pass the "
-            f"gate to move on, or run iaso intent reopen --to {back} --reason <why> to change it.")
+            f"gate to move on, or run iaso intent reopen --intent {intent} --to {back} --reason <why> to change it.")

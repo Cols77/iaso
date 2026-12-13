@@ -39,7 +39,7 @@ from iaso.study import preview as design
 from iaso.understand import files, gate
 
 LOOP_VERBS = ("open", "gate", "done", "status", "progress", "adopt", "drop",
-              "review-plan", "delivery")
+              "review-plan", "delivery", "reopen")
 STAGES = ("clarify", "plan", "build")
 LEVELS = ("high", "medium", "low")
 BLOCKING = ("high", "medium")
@@ -904,6 +904,15 @@ def cmd_drop(core: Any, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_reopen(core: Any, args: argparse.Namespace) -> int:
+    from iaso import stages
+
+    got = stages.reopen(Path(core.root), args.intent, args.to, args.reason)
+    print(f"iaso: {got.intent} reopened at {got.to}; reason recorded; built work is kept")
+    print(f"question for the owner: {got.questions[0]}")
+    return 0
+
+
 def run(command: str, argv: list[str]) -> int:
     if not argv or argv[0] not in LOOP_VERBS:
         from iaso.capture import cli as capture_cli
@@ -941,6 +950,10 @@ def run(command: str, argv: list[str]) -> int:
     delivery.add_argument("--source", action="append", required=True, metavar="PATH")
     doner = verbs.add_parser("done")
     doner.add_argument("--intent", required=True, metavar="INT-###")
+    reopener = verbs.add_parser("reopen", help="go back a stage, with a reason; undoes nothing")
+    reopener.add_argument("--intent", required=True, metavar="INT-###")
+    reopener.add_argument("--to", required=True, choices=("clarify", "plan", "build"))
+    reopener.add_argument("--reason", required=True, metavar="TEXT")
     verbs.add_parser("status")
     progress = verbs.add_parser("progress", help="the current step's task, as the band draws it")
     progress.add_argument("--task", required=True, metavar="WORDS")
@@ -967,7 +980,7 @@ def run(command: str, argv: list[str]) -> int:
     try:
         return {"open": cmd_open, "gate": cmd_gate, "done": cmd_done, "status": cmd_status,
                 "progress": cmd_progress, "adopt": cmd_adopt, "drop": cmd_drop,
-                "review-plan": cmd_review_plan, "delivery": cmd_delivery}[
+                "review-plan": cmd_review_plan, "reopen": cmd_reopen, "delivery": cmd_delivery}[
             args.verb](core, args)
     except (LookupError, ValueError) as exc:
         print(f"iaso: {exc}", file=sys.stderr)
