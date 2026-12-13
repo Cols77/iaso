@@ -280,17 +280,24 @@ EVAL_WORKSPACE = "IASO_EVAL_WORKSPACE"
 EVAL_TREE = "IASO_EVAL_TREE"
 
 
+def copy_argvs(tree: Any, home: Any) -> list[list[str]]:
+    """The two commands, as argument lists, that make the Hermes evaluator's throwaway copy of
+    ``tree`` under ``home`` with no way back to the real repository (its origin removed, no hard
+    links). Two plain commands, not one joined by ``&&``: the evaluator's shell runs only plain
+    commands (proofcheck.BRIEF)."""
+    copy = f"{home}/tree"
+    return [["git", "clone", "--quiet", "--no-hardlinks", str(tree), copy],
+            ["git", "-C", copy, "remote", "remove", "origin"]]
+
+
 def copy_commands(tree: Any, home: Any) -> list[str]:
-    """The two commands, run one after the other, that make the Hermes evaluator's throwaway
-    copy of ``tree`` under ``home`` with no way back to the real repository (its origin
-    removed, no hard links). Two plain commands, not one joined by ``&&``: the evaluator's shell
-    runs only plain commands (proofcheck.BRIEF). Paths are shell-quoted: a folder with a space
-    would split the command."""
+    """``copy_argvs`` as command lines for the evaluator's shell. Paths are shell-quoted: a
+    folder with a space would split the command. Windows' cmd.exe knows only double quotes."""
     import shlex
 
-    copy = shlex.quote(f"{home}/tree")
-    return [f"git clone --quiet --no-hardlinks {shlex.quote(str(tree))} {copy}",
-            f"git -C {copy} remote remove origin"]
+    if sys.platform == "win32":
+        return [subprocess.list2cmdline(argv) for argv in copy_argvs(tree, home)]
+    return [shlex.join(argv) for argv in copy_argvs(tree, home)]
 
 
 def copy_steps(tree: Any, home: Any) -> str:
@@ -468,6 +475,22 @@ def record_use(root: Path, kind: str, model: str, seconds: float, got: dict[str,
                      raw=got["raw"], result="error" if got.get("error") else "ok")
 
 
+def _rmtree(path: Path) -> None:
+    """Remove ``path`` and say nothing when it cannot be. Git writes its pack files read-only,
+    which Windows refuses to delete: such a file is made writable and removed again."""
+    import stat
+
+    def writable(function, name, error):
+        try:
+            os.chmod(os.path.dirname(name), stat.S_IRWXU)
+            os.chmod(name, stat.S_IWRITE | stat.S_IRWXU)
+            function(name)
+        except OSError:
+            pass
+
+    shutil.rmtree(path, onexc=writable)
+
+
 def _prune_runs(parent: Path, name: str) -> None:
     """report-d5a411ff: a new run folder replaces the older ones of its series (the name after
     the 16-character timestamp), keeping the newest ``KEEP_RUNS - 1``. shortcut: a record's
@@ -475,7 +498,7 @@ def _prune_runs(parent: Path, name: str) -> None:
     series = name[16:]
     old = sorted(d for d in parent.iterdir() if d.is_dir() and d.name[16:] == series)
     for d in old[:max(0, len(old) - (KEEP_RUNS - 1))]:
-        shutil.rmtree(d, ignore_errors=True)
+        _rmtree(d)
 
 
 def _new_run_dir(parent: Path, name: str) -> Path:
@@ -521,7 +544,7 @@ def run_task(root: Path, task: Any, *, model: str, owner: Any, runs_dir: Path | 
         from iaso.understand.recover import forget_sessions_under
 
         forget_sessions_under(home)   # report-251bc353: nor the host's session folders
-        shutil.rmtree(home, ignore_errors=True)
+        _rmtree(home)
 
 
 def _log_turn(roots: tuple[Path, Path], job: str, provider: str, model: str,

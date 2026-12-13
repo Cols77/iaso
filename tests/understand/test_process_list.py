@@ -151,3 +151,16 @@ def test_an_iaso_command_sweeps(plist, procs, tmp_path: Path,
     monkeypatch.chdir(tmp_path)
     cli.main(["brief", "--root", str(tmp_path)])
     assert _stopped(proc) and not _entry(plist, proc.pid).exists()
+
+
+def test_start_time_without_proc_is_read_from_the_system(plist, procs) -> None:
+    """macOS and Windows have no /proc and psutil is no dependency: the start time still comes
+    back, the same each time, and a process that is gone has none (else the sweep would drop
+    every entry there and never stop a stuck worker)."""
+    proc = procs()
+    first = plist._started_by_system(proc.pid)
+    assert first is not None and first <= time.time() + 2
+    assert plist._started_by_system(proc.pid) == first
+    proc.kill()
+    proc.wait()
+    assert plist._started_by_system(proc.pid) is None

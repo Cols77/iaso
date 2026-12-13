@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import threading
 import time
@@ -518,6 +519,12 @@ def test_live_entailment(repo: Path, capsys) -> None:
             "owner's words?", "it follows", "it does not follow")),), model=backend.model)
     started = time.monotonic()
     record = backend.client.judge(request)
+    out_of_credit = record.outcome != "ok" and backend.client.last_error == "HTTP 402"
+    if out_of_credit and backend.fallback_model:
+        # HeyGen has no credits: the same question to the free fallback, as the judge itself
+        # does (decider._ask), so this check never needs a paid answer
+        request = dataclasses.replace(request, model=backend.fallback_model)
+        record = backend.client.judge(request)
     latency_ms = (time.monotonic() - started) * 1000
     assert record.outcome == "ok", backend.client.last_error
     assert normalize_version(record.resolved_version)

@@ -6,12 +6,12 @@ argv, its stdin and the files of its working folder, so a test says which provid
 from __future__ import annotations
 
 import json
-import stat
-import sys
+import os
 from pathlib import Path
 
 import pytest
-from understand.providers_helpers import write_yaml
+from fakecommand import system_path
+from understand.providers_helpers import write_command, write_yaml
 
 from iaso.api import open_core
 from iaso.capture import proof
@@ -34,8 +34,7 @@ examples:
 ---
 """
 
-FAKE_CODEX = '''#!{python}
-import json, os, sys
+FAKE_CODEX = '''import json, os, sys
 argv = sys.argv[1:]
 stdin = sys.stdin.read()
 here = os.getcwd()
@@ -67,17 +66,12 @@ def install(bin_dir: Path, *, codex: bool = True, claude: bool = True,
     answers = bin_dir / "answers.json"
     answers.write_text(json.dumps({"owner": owner or []}), encoding="utf-8")
     if codex:
-        script = bin_dir / "codex"
-        script.write_text(FAKE_CODEX.format(python=sys.executable, answers=str(answers),
-                                            log=str(bin_dir / "codex.log")), encoding="utf-8")
-        script.chmod(script.stat().st_mode | stat.S_IEXEC)
+        write_command(bin_dir / "codex", FAKE_CODEX.format(
+            answers=str(answers), log=str(bin_dir / "codex.log")))
     if claude:
-        script = bin_dir / "claude"
-        script.write_text(f"#!{sys.executable}\nimport sys\n"
-                          f"open({str(bin_dir / 'claude.log')!r}, 'a').write('started\\n')\n"
-                          "sys.stderr.write('claude must not start in this test')\nsys.exit(1)\n",
-                          encoding="utf-8")
-        script.chmod(script.stat().st_mode | stat.S_IEXEC)
+        write_command(bin_dir / "claude", "import sys\n"
+                      f"open({str(bin_dir / 'claude.log')!r}, 'a').write('started\\n')\n"
+                      "sys.stderr.write('claude must not start in this test')\nsys.exit(1)\n")
     return bin_dir
 
 
@@ -100,7 +94,7 @@ def codex_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv(providers.MARKER, "codex")
     write_yaml(tmp_path / "home" / "config.yaml", {"understand": {"dispatch": "codex"}})
     bin_dir = tmp_path / "bin"
-    monkeypatch.setenv("PATH", str(bin_dir) + ":/usr/bin:/bin")
+    monkeypatch.setenv("PATH", str(bin_dir) + os.pathsep + system_path())
     return bin_dir
 
 
@@ -200,7 +194,8 @@ def test_a_provider_that_cannot_evaluate_is_not_replaced_by_claude(monkeypatch, 
 def test_the_codex_evaluators_sandbox_is_contained(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
     flags = " ".join(run.codex_contained())
-    assert "network_access=true" in flags and str(tmp_path / "codex") in flags
+    assert "network_access=true" in flags
+    assert json.dumps(str(tmp_path / "codex"))[1:-1] in flags   # as the flag escapes it
     assert "danger-full-access" not in Path(proofcheck.__file__).read_text(encoding="utf-8")
 
 
@@ -210,7 +205,9 @@ def test_the_codex_evaluators_sandbox_is_contained(monkeypatch, tmp_path) -> Non
 def test_only_a_really_held_case_session_adds_no_sandbox_of_its_own(
         monkeypatch, tmp_path, marked, refused, held) -> None:
     monkeypatch.setenv(run.EVALUATOR_SANDBOX, marked)
-    monkeypatch.setenv("HOME", str(tmp_path / ("missing" if refused else ".")))
+    home = str(tmp_path / ("missing" if refused else "."))
+    monkeypatch.setenv("HOME", home)
+    monkeypatch.setenv("USERPROFILE", home)   # Path.home() on Windows
     assert run.inside_evaluator_sandbox() is held
     assert list(tmp_path.iterdir()) == [] or not refused
 

@@ -4,17 +4,23 @@ start, so a test can say which provider ran and which never started. Never a rea
 from __future__ import annotations
 
 import json
+import os
 import shutil
-import stat
 import sys
 from pathlib import Path
 
 import pytest
+from fakecommand import write_command as _write_command
 
 from iaso.contracts import Job
 
 JOB = Job(id="read-0123456789abcdef", kind="read", session="s1", schema="read.v1")
 SCHEMA = {"type": "object", "properties": {"n": {"type": "integer"}}, "required": ["n"]}
+
+
+def write_command(path: Path, source: str) -> Path:
+    """A fake command at ``path`` (see ``fakecommand.write_command``)."""
+    return _write_command(path.parent, path.name, source)
 
 
 def fake_commands(bin_dir: Path, *, codex: bool = True, claude: bool = True,
@@ -27,7 +33,7 @@ def fake_commands(bin_dir: Path, *, codex: bool = True, claude: bool = True,
     for name, wanted in (("codex", codex), ("claude", claude)):
         if not wanted:
             continue
-        body = (f"#!{sys.executable}\nimport json, sys\n"
+        body = ("import json, sys\n"
                 f"open({str(bin_dir / (name + '.log'))!r}, 'a').write("
                 "json.dumps(sys.argv[1:]) + '\\n')\n")
         if name == "codex":
@@ -42,9 +48,7 @@ def fake_commands(bin_dir: Path, *, codex: bool = True, claude: bool = True,
                 "open(argv[argv.index('-o') + 1], 'w').write('{\"n\": 1}')\n")
         else:
             body += "sys.stderr.write('claude must not start in this test')\nsys.exit(1)\n"
-        script = bin_dir / name
-        script.write_text(body, encoding="utf-8")
-        script.chmod(script.stat().st_mode | stat.S_IEXEC)
+        write_command(bin_dir / name, body)
     return bin_dir
 
 
@@ -72,12 +76,15 @@ def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *names: str,
     """A PATH holding exactly the commands ``names`` (empty executables)."""
     bin_dir = fake_commands(tmp_path / "bin", codex=False, claude=False)
     for name in names:
-        (bin_dir / name).write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-        (bin_dir / name).chmod(0o755)
+        write_command(bin_dir / name, "")
     git = shutil.which("git")   # the only real command kept on the faked PATH
-    if git and not (bin_dir / "git").exists():
-        (bin_dir / "git").symlink_to(git)
-    monkeypatch.setenv("PATH", str(bin_dir))
+    if sys.platform == "win32":   # a link or a .cmd of git is not found as "git": its folder is
+        monkeypatch.setenv("PATH", os.pathsep.join(
+            [str(bin_dir), *([str(Path(git).parent)] if git else [])]))
+    else:
+        if git and not (bin_dir / "git").exists():
+            (bin_dir / "git").symlink_to(git)
+        monkeypatch.setenv("PATH", str(bin_dir))
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     if key:
         monkeypatch.setenv("OPENROUTER_API_KEY", "k")
