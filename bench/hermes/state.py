@@ -26,6 +26,8 @@ app = sys.argv[1]
 def git(*a, cwd=app):
     r = subprocess.run(["git", "-C", cwd, *a], capture_output=True, text=True)
     return r.stdout.strip() if r.returncode == 0 else None
+def gl(pattern):   # forward slashes on Windows too: the code below splits on "/"
+    return [p.replace(os.sep, "/") for p in glob.glob(pattern)]
 def load(path):
     try:
         with open(path) as f:
@@ -60,7 +62,7 @@ def each(root):
     out["checkouts"].append({"path": root,
                              "branch": git("rev-parse", "--abbrev-ref", "HEAD", cwd=root),
                              "head": git("rev-parse", "HEAD", cwd=root)})
-    for f in sorted(glob.glob(io + "/session/*/intent/*.json")):
+    for f in sorted(gl(io + "/session/*/intent/*.json")):
         d = obj(f)
         out["loops"].append({"checkout": root, "session": f.split("/session/")[1].split("/")[0],
                              **{k: d.get(k) for k in ("digest", "intent", "step", "opened_at",
@@ -81,16 +83,16 @@ def each(root):
                     asked.setdefault(e["digest"], []).append((e["session"], e.get("at")))
     except OSError:
         pass
-    for f in sorted(glob.glob(io + "/log/intent-done/*.json")):
+    for f in sorted(gl(io + "/log/intent-done/*.json")):
         d = obj(f)
         p = d.get("payload") if isinstance(d.get("payload"), dict) else {}
         for sid, at in asked.get(p.get("digest"), []):
             out["loops"].append({"checkout": root, "session": sid, "digest": p["digest"],
                                  "intent": p.get("intent"), "step": "done", "opened_at": at,
                                  "opened_ts": ts(at), "closed_at": d.get("at"), "closed": True})
-    for s in sorted(glob.glob(io + "/session/*/")):
+    for s in sorted(gl(io + "/session/*/")):
         sid = os.path.basename(s.rstrip("/"))
-        for j in sorted(glob.glob(s + "jobs/*.json")):
+        for j in sorted(gl(s + "jobs/*.json")):
             jid = os.path.basename(j)[:-5]
             meta, queued = obj(j), mtime(j)
             if queued is None:
@@ -112,7 +114,7 @@ def each(root):
         for line in notes if isinstance(notes, list) else []:
             out["notes"].append({"checkout": root, "session": sid, "line": str(line),
                                  "mtime": when})
-    for f in sorted(glob.glob(io + "/proofs/*-evaluator-*.md")):
+    for f in sorted(gl(io + "/proofs/*-evaluator-*.md")):
         try:
             with open(f) as fh:
                 t = fh.read()
@@ -124,7 +126,7 @@ def each(root):
                                 "name": os.path.basename(f).split("-evaluator-")[0],
                                 "verdict": v.group(1).strip() if v else None,
                                 "saw": saw.group(1)[:400] if saw else ""})
-    for p in glob.glob(io + "/intents/INT-*.md") + glob.glob(io + "/requirements/SR-*.md"):
+    for p in gl(io + "/intents/INT-*.md") + gl(io + "/requirements/SR-*.md"):
         written = mtime(p)
         if written is not None:
             out["records"].append({"checkout": root, "id": os.path.basename(p)[:-3],

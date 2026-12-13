@@ -3,9 +3,11 @@ too, and a verdict it does not settle goes to a Codex model."""
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
+from fakecommand import system_path
 
 from iaso.understand import verdict
 from iaso.understand.dispatch import providers
@@ -23,7 +25,7 @@ def test_ex5_the_decision_model_is_asked_first_and_the_rest_goes_to_codex(
     monkeypatch.delenv("IASO_FAKE_DISPATCH", raising=False)
     monkeypatch.setenv("IASO_HOME", str(tmp_path / "home"))
     bin_dir = fake_commands(tmp_path / "bin")          # both agents installed
-    monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin")
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{system_path()}")
     core = configure(world)
     fast_track_on(core, monkeypatch)
     job, decider = build_job(core, ["INT-001"]), StubJev(score)

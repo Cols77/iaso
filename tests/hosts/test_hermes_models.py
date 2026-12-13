@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from fakecommand import fake_needs_exe
 from hosts.fake_hermes import install_fake_hermes, put_on_path
 from hosts_helpers import git, make_project
 
@@ -89,7 +90,7 @@ def test_ex1_model_setup_writes_the_free_chain_and_the_key_only_in_hermes_secret
     assert KEY not in out
     secrets_file = hermes_home / ".env"
     assert f"{KEY_NAME}={KEY}" in secrets_file.read_text("utf-8").splitlines()
-    assert stat.S_IMODE(secrets_file.stat().st_mode) == 0o600
+    assert os.name == "nt" or stat.S_IMODE(secrets_file.stat().st_mode) == 0o600
     for path in _everywhere(hermes_home, project):
         if path != secrets_file:
             assert KEY.encode() not in path.read_bytes(), path
@@ -161,6 +162,7 @@ def test_ex3_a_job_without_the_key_runs_nothing_and_names_the_variable(
 
 
 @pytest.mark.sr("SR-474")
+@fake_needs_exe()
 def test_ex2_every_free_model_rate_limited_retries_once_on_the_paid_one_and_says_so(
         hermes_home: Path, tmp_path: Path, monkeypatch) -> None:
     (hermes_home / "config.yaml").write_text(
@@ -178,6 +180,7 @@ def test_ex2_every_free_model_rate_limited_retries_once_on_the_paid_one_and_says
 
 
 @pytest.mark.sr("SR-474")
+@fake_needs_exe()
 def test_ex2_a_free_answer_is_never_reported_as_paid(
         hermes_home: Path, tmp_path: Path, monkeypatch) -> None:
     (hermes_home / "config.yaml").write_text(
@@ -226,7 +229,7 @@ def test_ex1_live_hermes_answers_from_a_free_model_and_no_file_holds_the_key(
         assert "PONG" in done.stdout.upper()
         assert json.loads(usage.read_text("utf-8"))["model"].endswith(":free")
         secrets_file = home / ".env"
-        assert stat.S_IMODE(secrets_file.stat().st_mode) == 0o600
+        assert os.name == "nt" or stat.S_IMODE(secrets_file.stat().st_mode) == 0o600
         for path in _everywhere(home, project):
             if path != secrets_file:
                 assert _REAL_ENV[KEY_NAME].encode() not in path.read_bytes(), path
@@ -254,7 +257,7 @@ def test_ex4_an_evaluation_profile_holds_the_key_and_is_deleted_after(
         assert home.parent == tmp_path / "profiles"
         secrets_file = home / ".env"
         assert f"{KEY_NAME}={KEY}" in secrets_file.read_text("utf-8").splitlines()
-        assert stat.S_IMODE(secrets_file.stat().st_mode) == 0o600
+        assert os.name == "nt" or stat.S_IMODE(secrets_file.stat().st_mode) == 0o600
         config = yaml.safe_load((home / "config.yaml").read_text("utf-8"))
         assert config["model"]["default"] == DEFAULT
     assert not home.exists()

@@ -16,13 +16,12 @@ from __future__ import annotations
 
 import json
 import os
-import stat
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-SCRIPT = r'''#!{python}
-import json, os, sys
+from understand.providers_helpers import write_command
+
+SCRIPT = r'''import json, os, sys
 
 argv = sys.argv[1:]
 log = os.environ["FAKE_HERMES_LOG"]
@@ -99,9 +98,7 @@ def install_fake_hermes(folder: Path, *, fail_free: bool = False, json_answer: s
                         reply: str = "ok") -> FakeHermes:
     bin_dir = Path(folder) / "bin"
     bin_dir.mkdir(parents=True, exist_ok=True)
-    binary = bin_dir / "hermes"
-    binary.write_text(SCRIPT.replace("{python}", sys.executable), "utf-8")
-    binary.chmod(binary.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    write_command(bin_dir / "hermes", SCRIPT)
     log = Path(folder) / "calls.jsonl"
     env = {"FAKE_HERMES_LOG": str(log), "FAKE_HERMES_REPLY": reply}
     if fail_free:
