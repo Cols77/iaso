@@ -1,0 +1,1 @@
+2026-12-13T09:58:58Z: the owner used the Default agent tab after the reload ("Yes that's good"). A pick is saved as understand.agent_defaults per coding agent, and providers resolves a session's provider from its own agent's default (tests/mod/test_settings_pane.py and the providers tests). Not observed live: two sessions of different agents each using their own default.

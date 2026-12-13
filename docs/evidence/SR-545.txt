@@ -1,0 +1,1 @@
+2026-12-13T09:58:58Z: the owner set the Self-fix tab in the pane after the reload ("Yes that's good"). The pick is saved as understand.self_fix in the owner's config, and selfdebug takes it as the unattended pre-pick when no pick is given (tests/mod/test_settings_pane.py). Not observed live: an unattended failed round staying.

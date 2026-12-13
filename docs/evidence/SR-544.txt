@@ -1,0 +1,1 @@
+2026-12-13T09:58:58Z: the owner picked models in the pane's Models tab after the reload ("Yes that's good"). The tab saves through modelmenu.save, the same call the typed /iaso models command makes (SR-547 evidence: both read and write the same pick). Not done live: running the typed models command after a pane pick.
