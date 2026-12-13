@@ -6,6 +6,8 @@ from __future__ import annotations
 import json
 import os
 import signal
+import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -35,7 +37,38 @@ def _started(pid: int) -> float | None:
         import psutil
 
         return round(psutil.Process(pid).create_time(), 2)
-    except Exception:  # noqa: BLE001 - gone, or psutil missing
+    except ImportError:     # psutil is no dependency: ask the system itself
+        return _started_by_system(pid)
+    except Exception:  # noqa: BLE001 - gone
+        return None
+
+
+def _started_by_system(pid: int) -> float | None:
+    """macOS and Windows have no /proc: the start time from ps, or from GetProcessTimes."""
+    try:
+        if sys.platform == "win32":
+            import ctypes
+            from ctypes import wintypes
+
+            kernel32 = ctypes.windll.kernel32
+            kernel32.OpenProcess.restype = wintypes.HANDLE
+            handle = kernel32.OpenProcess(0x1000, False, pid)      # query limited information
+            if not handle:
+                return None
+            try:
+                created, other = (wintypes.FILETIME() for _ in range(2))
+                if not kernel32.GetProcessTimes(handle, ctypes.byref(created),
+                                                ctypes.byref(other), ctypes.byref(other),
+                                                ctypes.byref(other)):
+                    return None
+                ticks = (created.dwHighDateTime << 32) | created.dwLowDateTime
+                return round(ticks / 1e7 - 11644473600, 2)         # 1601 epoch to Unix
+            finally:
+                kernel32.CloseHandle(handle)
+        out = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True,
+                             text=True, timeout=5, env={**os.environ, "LC_ALL": "C"}).stdout
+        return float(time.mktime(time.strptime(out.strip()))) if out.strip() else None
+    except Exception:  # noqa: BLE001 - gone, or unreadable
         return None
 
 
