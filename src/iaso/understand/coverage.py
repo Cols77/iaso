@@ -40,21 +40,23 @@ def _inputs(core: Any, session: str, intent: str, requirements: list[str], since
 
 
 def judge(core: Any, session: str, intent: str, requirements: list[str],
-          since: str = "") -> list[dict[str, Any]] | None:
-    """The findings of the judge, or None when it could not run."""
+          since: str = "", kind: str = KIND,
+          extra: dict | None = None) -> list[dict[str, Any]] | None:
+    """The findings of the judge, or None when it could not run. SR-571 runs the same judge
+    as ``planscope`` with the plan in ``extra``."""
     from iaso.understand import agents, dispatch
     from iaso.understand import schema as schema_check
 
     try:
-        inputs = _inputs(core, session, intent, requirements, since)
+        inputs = {**_inputs(core, session, intent, requirements, since), **(extra or {})}
         digest = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode("utf-8")).hexdigest()
-        schema = json.loads((Path(__file__).resolve().parent / "schemas" / f"{KIND}.json")
+        schema = json.loads((Path(__file__).resolve().parent / "schemas" / f"{kind}.json")
                             .read_text(encoding="utf-8"))
         dispatcher = dispatch.configured(core)
         if dispatcher.available() is not None:
             return None
-        job = Job(id=f"{KIND}-{digest[:16]}", kind=KIND, schema=schema["id"], inputs=inputs)
-        answer = dict(dispatcher.run(job, system=agents.load(KIND),
+        job = Job(id=f"{kind}-{digest[:16]}", kind=kind, schema=schema["id"], inputs=inputs)
+        answer = dict(dispatcher.run(job, system=agents.load(kind),
                                      user=json.dumps(inputs, ensure_ascii=False, indent=1),
                                      schema=schema, on_step=lambda step: None))
     except Exception:  # noqa: BLE001 - no judge, no hold

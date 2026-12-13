@@ -378,6 +378,8 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
         return EXIT_FINDINGS
     if args.stage == "clarify" and _coverage(core, args, path, data):
         return EXIT_FINDINGS
+    if args.stage == "plan" and _plan_checks(core, args, path, data):
+        return EXIT_FINDINGS
     _critic(core, args, path, data)
     preview = None
     previous = data.get("presentation")
@@ -462,6 +464,41 @@ def _coverage(core: Any, args: argparse.Namespace, path: Path, data: dict[str, A
           "when the owner says go, run the gate with --go:", file=sys.stderr)
     for f in found:
         print(f"  [{f.get('kind')}] {f.get('what')}: {f.get('question')} "
+              f"options: {' | '.join(map(str, f.get('options') or []))}", file=sys.stderr)
+    return True
+
+
+def _plan_checks(core: Any, args: argparse.Namespace, path: Path, data: dict[str, Any]) -> bool:
+    """SR-571: whether the plan gate holds. A plain check names each example of the intent's
+    requirements the plan gives no acceptance test; then one judge run names plan items beyond
+    the records or the owner's words, each an owner question."""
+    from iaso.understand import coverage
+
+    if not args.plan_file:
+        return False
+    try:
+        plan = args.plan_file.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return False
+    index = core.index()
+    bare = [f"{rid}/{e.id}" for rid in requirements_of(core, args.intent)
+            for e in index[rid].examples if f"{rid}/{e.id}" not in plan]
+    if bare:
+        _stop(path, data, f"the plan gate: {len(bare)} example(s) without an acceptance test")
+        print("iaso: the plan gate does not pass: these examples have no acceptance test in the "
+              "plan: " + ", ".join(bare), file=sys.stderr)
+        return True
+    found = coverage.judge(core, path.parent.parent.name, args.intent,
+                           requirements_of(core, args.intent), str(data.get("opened_at") or ""),
+                           kind="planscope", extra={"plan": plan})
+    if not found:
+        return False
+    _stop(path, data, f"the plan gate: {len(found)} plan item(s) beyond the records")
+    print("iaso: the plan gate does not pass: the plan holds items beyond the records or the "
+          "owner's words. Ask the owner these in ONE question-tool call (recommendation first), "
+          "then fix the plan or the records and judge again:", file=sys.stderr)
+    for f in found:
+        print(f"  {f.get('what')}: {f.get('question')} "
               f"options: {' | '.join(map(str, f.get('options') or []))}", file=sys.stderr)
     return True
 
