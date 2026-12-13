@@ -356,8 +356,10 @@ def _paths(tool_input: Mapping[str, Any]) -> Iterable[str]:
 
 
 def _under_log(path: str) -> bool:
-    norm = "/" + path.replace("\\", "/")
-    return any(f"/{d}/log/" in norm or norm.endswith(f"/{d}/log") for d in (".iaso",))
+    from iaso import access  # SR-593: the log is a row of the access table
+
+    row = access.row_for(path)
+    return row is not None and row.name == "log"
 
 
 def denied(tool: str, tool_input: Mapping[str, Any] | None) -> str | None:
