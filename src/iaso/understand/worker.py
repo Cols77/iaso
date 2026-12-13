@@ -75,6 +75,7 @@ def _limited(end: float | None) -> Iterator[None]:
     armed = hasattr(signal, "setitimer") and main
     fired = threading.Event()
     timer = None
+    sigint = None
     if armed:
         def ring(signum: int, frame: Any) -> None:
             raise _Overtime()
@@ -89,6 +90,10 @@ def _limited(end: float | None) -> Iterator[None]:
             fired.set()
             _thread.interrupt_main()
 
+        # interrupt_main does nothing while SIGINT is ignored (a test runner's or a service's
+        # worker) or at its default: it needs a Python handler to raise KeyboardInterrupt
+        if not callable(signal.getsignal(signal.SIGINT)):
+            sigint = signal.signal(signal.SIGINT, signal.default_int_handler)
         timer = threading.Timer(left + ALARM_GRACE_S, interrupt)
         timer.daemon = True
         timer.start()
@@ -102,6 +107,8 @@ def _limited(end: float | None) -> Iterator[None]:
     finally:
         if timer is not None:
             timer.cancel()
+        if sigint is not None:
+            signal.signal(signal.SIGINT, sigint)
         if armed:
             signal.setitimer(signal.ITIMER_REAL, 0)
             signal.signal(signal.SIGALRM, signal.SIG_DFL if before is None else before)
@@ -335,7 +342,10 @@ class _Present:
         self._thread: threading.Thread | None = None
 
     def _beat(self) -> bool:
-        if background.worker_waits(self.root, self.session):
+        # on Windows a venv's python.exe is a launcher: the pid the starting hook marked is the
+        # launcher's, our parent, and the mark is ours
+        own = (os.getppid(),) if os.name == "nt" else ()
+        if background.worker_waits(self.root, self.session, own):
             self.lost = True
             return False
         try:

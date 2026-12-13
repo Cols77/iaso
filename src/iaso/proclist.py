@@ -104,7 +104,9 @@ def touch(pid: int | None = None, job: str | None = None) -> None:
 
 def _stop(pid: int) -> None:
     try:
-        os.kill(pid, signal.SIGTERM if os.name != "nt" else signal.CTRL_BREAK_EVENT)
+        # on Windows SIGTERM ends the process (TerminateProcess); a console break needs a console
+        # and a process group of its own, which a hidden worker or a plain child has not
+        os.kill(pid, signal.SIGTERM)
     except OSError:
         pass
 

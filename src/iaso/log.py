@@ -298,11 +298,13 @@ def _sort_name(name: str) -> tuple[str, str]:
 
 def _holder_dead(path: Path) -> bool:
     """The lock file names a pid that no longer runs (a crashed or killed hook)."""
+    if os.name == "nt":     # no cheap probe, and a waiter's read keeps the holder from deleting it
+        return False
     try:
         pid = int(path.read_text(encoding="utf-8").split()[0])  # "<pid> <token>"
     except (OSError, ValueError, IndexError):
         return False
-    if pid <= 0 or pid == os.getpid() or os.name == "nt":
+    if pid <= 0 or pid == os.getpid():
         return False
     try:
         os.kill(pid, 0)
@@ -349,11 +351,15 @@ class _Lock:
 
     def __exit__(self, *exc: object) -> None:
         # a holder slower than LOCK_STALE_S lost the lock to a waiter: never remove the waiter's
-        try:
-            if self.path.read_text(encoding="utf-8") == self.mark:
-                os.remove(self.path)
-        except OSError:
-            pass
+        for _ in range(200):
+            try:
+                if self.path.read_text(encoding="utf-8") == self.mark:
+                    os.remove(self.path)
+                return
+            except PermissionError:     # Windows: another process has the file open just now
+                time.sleep(0.005)
+            except OSError:
+                return
 
 
 # --------------------------------------------------------------------------- small files

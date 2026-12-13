@@ -9,6 +9,7 @@ authors = [
 requires-python = ">=3.12"
 dependencies = [
     "pyyaml>=6",
+    "tzdata; sys_platform == 'win32'",   # zoneinfo has no zone database on Windows
 ]
 
 [project.optional-dependencies]
