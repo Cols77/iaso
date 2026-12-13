@@ -69,7 +69,8 @@ class LocalBox(Box):
 
         for proc in self._procs:
             if proc.poll() is None:
-                if os.name == "nt":   # no process groups here: the leader only
-                    proc.kill()
+                if os.name == "nt":   # no process groups: kill the tree
+                    subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                                   capture_output=True, check=False)
                 else:
                     os.killpg(proc.pid, signal.SIGKILL)
