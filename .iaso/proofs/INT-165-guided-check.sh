@@ -31,6 +31,7 @@ if [ -d "$IASO_CHECK_REPO/src/iaso" ]; then
     "$IASO_CHECK_BIN/pytest"
   export PATH="$IASO_CHECK_BIN:$PATH"
 fi
+iaso --version >/dev/null 2>&1 || iaso_check_stop "the iaso command does not run here"
 # iaso guided check: end of iaso's own lines
 # Everything iaso could not see from its sandbox, shown from your machine. Run it from the
 # repository (or its worktree) with gh logged in and uv installed. It changes nothing in the
@@ -53,12 +54,11 @@ echo "== SR-558: first-time experience from a clean environment (clone, install,
 T=$WORK
 ( set -e; cd "$T"; unset PYTHONPATH   # the clean environment borrows nothing from this repository
   git clone -q --branch "$BRANCH" --depth 1 https://github.com/Cols77/iaso.git repo
-  uv venv -q --python 3.12 repo/.venv; uv pip install -q --python repo/.venv/bin/python ./repo pytest
   cp -r repo/examples/free-shipping try; cd try
   git init -q; git add -A; git commit -q -m start
-  ../repo/.venv/bin/python -m pytest -q 2>&1 | tail -1
-  IASO_HOME="$T/home" ../repo/.venv/bin/iaso init > /dev/null
-  IASO_HOME="$T/home" ../repo/.venv/bin/iaso status --card | head -1
+  uv run -q --no-dev --project ../repo --with pytest pytest -q 2>&1 | tail -1
+  IASO_HOME="$T/home" uv run -q --no-dev --project ../repo iaso init > /dev/null
+  IASO_HOME="$T/home" uv run -q --no-dev --project ../repo iaso status --card | head -1
 )
 echo "background iaso processes left in the clean folder (expect 0):"
 ps -eo args | grep "$T" | grep -c "iaso.*\(worker\|stay\)" || true
