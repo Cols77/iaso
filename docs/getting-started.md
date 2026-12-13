@@ -1,3 +1,5 @@
+Status: current: the step-by-step first use with Claude Code.
+
 # Getting started with IASO on Claude Code
 
 This guide takes you from nothing to a first intent, step by step. It tells you up front what
