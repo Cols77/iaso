@@ -11,7 +11,6 @@ The worker makes the token of ``worker.lock`` and holds it in its own environmen
 
 from __future__ import annotations
 
-import _thread
 import calendar
 import concurrent.futures
 import contextlib
@@ -88,9 +87,11 @@ def _limited(end: float | None) -> Iterator[None]:
         # wakes a sleeping ``time.sleep``, and the interrupt is read back as the time running out
         def interrupt() -> None:
             fired.set()
-            _thread.interrupt_main()
+            # interrupt_main only flags the signal: a main thread asleep in ``time.sleep`` is
+            # woken by the C handler of a raised SIGINT (it sets the interpreter's SIGINT event)
+            signal.raise_signal(signal.SIGINT)
 
-        # interrupt_main does nothing while SIGINT is ignored (a test runner's or a service's
+        # a raised SIGINT does nothing while SIGINT is ignored (a test runner's or a service's
         # worker) or at its default: it needs a Python handler to raise KeyboardInterrupt
         if not callable(signal.getsignal(signal.SIGINT)):
             sigint = signal.signal(signal.SIGINT, signal.default_int_handler)
