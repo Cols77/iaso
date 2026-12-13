@@ -13,6 +13,7 @@ import subprocess
 from collections.abc import Iterable
 from pathlib import Path
 
+from iaso import access
 from iaso.paths import IasoPaths
 
 STAGES = ("clarify", "plan", "build", "done")
@@ -78,25 +79,35 @@ class Reopened:
     to: str
     reason: str
     questions: list[str]
+    changed: list[str] = dataclasses.field(default_factory=list)
 
 
-def reopen(root: Path | str, intent: str, to: str, reason: str) -> Reopened:
-    """SR-590: the one way back. Records the reason beside the stage, moves the stage back,
-    undoes nothing built, and returns the one question the owner is asked."""
+def reopen(root: Path | str, intent: str, to: str, reason: str,
+           session: str | None = None) -> Reopened:
+    """SR-590: the one way back. Reports the frozen files changed by other means (never
+    refuses: the way back does not stall), moves the stage back through ``_write`` (unfreezing
+    the old stage's files, fingerprinting the new), records the reason, undoes nothing built,
+    and raises the one owner question in the question store."""
     now = current(root, intent)
     if to not in STAGES or now is None or STAGES.index(to) >= STAGES.index(now):
         raise ValueError(f"{intent} is at {now}: a reopen goes back to an earlier stage, not {to}")
     if not reason.strip():
         raise ValueError("a reopen needs a reason: --reason <why>")
+    changed = check_fingerprint(root, intent)
+    _write(root, intent, to)
     path = _file(root, intent)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    state = _state(root, intent)
+    state["reopened"] = {"from": now, "reason": reason}
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"stage": to, "reopened": {"from": now, "reason": reason}}),
-                   encoding="utf-8")
+    tmp.write_text(json.dumps(state), encoding="utf-8")
     tmp.replace(path)
     ask = (f"{intent} went back from {now} to {to} because: {reason}. Built work is kept. "
            f"Is that the change you want?")
-    return Reopened(intent, to, reason, [ask])
+    if session:
+        from iaso import questions
+
+        questions.raise_(root, session, ask, [intent])
+    return Reopened(intent, to, reason, [ask], changed)
 
 
 def active(root: Path | str) -> tuple[str, str] | None:
@@ -109,6 +120,9 @@ def active(root: Path | str) -> tuple[str, str] | None:
 
 
 def _kind(rel: str) -> str:
+    row = access.row_for(rel)
+    if row is not None and row.owner == "loop":
+        return ""   # the loop's own working files: never frozen (SR-592)
     if rel.startswith(".iaso/"):
         return "" if rel.startswith(_NOT_RECORDS) else "records"
     return "code"
@@ -119,8 +133,9 @@ class FrozenChanged(RuntimeError):
 
 
 def _frozen_files(root: Path | str, stage: str) -> dict[str, str]:
-    """{path: sha1} of the tracked files ``stage`` freezes."""
-    out = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True,
+    """{path: sha1} of the tracked and untracked (not ignored) files ``stage`` freezes."""
+    out = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--cached", "--others",
+                          "--exclude-standard"], capture_output=True,
                          check=True).stdout.decode("utf-8", "replace")
     found: dict[str, str] = {}
     for rel in filter(None, out.split("\0")):

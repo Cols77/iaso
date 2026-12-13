@@ -45,13 +45,17 @@ ROWS: tuple[Row, ...] = (
     Row("session", "agent", STAGES, (r"\.iaso/(?:session|wt)/",),
         "iaso's session scratch is never frozen (SR-592: every stage keeps one allowed action)",
         ".iaso/session/note.txt"),
+    Row("loop", "loop", STAGES,
+        (r"\.(?:brief|plan|review-plan)-[^/]+$", r"\.iaso/studies/"),
+        "the loop's own working files (plan, brief, reviews, studies) are never frozen: freezing "
+        "them would stall the loop (SR-592)", ".plan-INT-170-r3.md"),
     Row("records", "intent", ("clarify", "plan"),
-        (r"\.iaso/(?:decisions|requirements|intents|features|ncs|studies|proofs|proofs-out|eval"
+        (r"\.iaso/(?:decisions|requirements|intents|features|ncs|proofs|proofs-out|eval"
          r"|evidence)/", r"\.iaso/[^/]+\.(?:json|yaml)$"),
         "the intent's records are frozen from the build stage"),
     Row("plans", "intent", ("clarify", "plan"),
-        (r"\.(?:brief|plan|findings|review-plan)-INT-[\w.-]+$",),
-        "the plan and its reviews are frozen from the build stage"),
+        (r"\.findings-INT-[\w.-]+$",),
+        "the plan's findings are frozen from the build stage"),
     Row("tests", "agent", ("build",), (r"tests/",), "tests are frozen before the build stage"),
     Row("docs", "agent", ("clarify", "plan", "build"),
         (r"docs/", *_ROOT_DOCS), "documents are frozen at the done stage"),
