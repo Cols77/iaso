@@ -201,6 +201,37 @@ def test_591_ex2_fingerprint_reports_a_frozen_file_changed_by_other_means(repo: 
     assert "src/a.py" in str(err.value)
 
 
+@pytest.mark.sr("SR-591")
+@pytest.mark.sr("SR-592")
+def test_591_the_loops_working_files_are_never_frozen(repo: Path) -> None:
+    from iaso import stages
+
+    _commit(repo, ".iaso/studies/tracked.md")
+    plan, study = repo / ".plan-INT-170-r2.md", repo / ".iaso/studies/who-may-write.md"
+    plan.write_text("plan\n", encoding="utf-8")      # untracked, not ignored
+    study.write_text("study\n", encoding="utf-8")
+    _at(repo, "clarify")
+    stages.advance(repo, INTENT)
+    stages.advance(repo, INTENT)                     # build: records frozen, studies not
+    for path in (study, repo / ".iaso/studies/tracked.md"):
+        assert path.stat().st_mode & 0o200, f"{path.name} frozen at build: study propose stalls"
+    stages.reopen(repo, INTENT, to="plan", reason="revise the plan")
+    assert plan.stat().st_mode & 0o200, "the plan file frozen after a reopen to plan: a stall"
+    fingerprint = stages._state(repo, INTENT).get("fingerprint") or {}
+    assert ".plan-INT-170-r2.md" not in fingerprint
+
+
+@pytest.mark.sr("SR-592")
+def test_592_the_loops_working_files_have_a_row_writable_at_every_stage() -> None:
+    from iaso import access
+
+    for path in (".plan-INT-170-r2.md", ".brief-INT-170-r2.md", ".review-plan-INT-170-r2.txt",
+                 ".iaso/studies/who-may-write.md"):
+        assert access.row_for(path).owner == "loop", path
+        for stage in ("clarify", "plan", "build", "done"):
+            assert access.decide(path, stage).allowed, (path, stage)
+
+
 @pytest.mark.sr("SR-592")
 def test_592_ex1_every_refusal_names_the_one_next_step_and_runs_no_model(
         repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
