@@ -191,7 +191,8 @@ def test_sr397_ex10_the_sandbox_finds_claude_and_reaches_the_judge(core, tmp_pat
         return {"text": "done", "error": ""}
 
     rows = proofcheck.evaluate_proofs(core, ["SR-001"], claude=sandbox, binary=str(claude))
-    assert seen["out"] == [str(claude), "user-store"]
+    assert [os.path.normcase(seen["out"][0]), *seen["out"][1:]] == [
+        os.path.normcase(str(claude)), "user-store"]       # Windows spells the extension .CMD
     assert str(claude) in seen["system"] and "the judge is set up" in seen["system"]
     kept = [Path(rows[0]["report"]).read_text(encoding="utf-8")]   # SR-397: only the report
     assert all(key not in text for text in (seen["system"], seen["message"], *kept))
