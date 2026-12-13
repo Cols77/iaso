@@ -1152,8 +1152,9 @@ def hold_lines(report: Any, into: str) -> list[str]:
         out.append((owner_text.PREMERGE_PROOFS_HEADER if held else
                     owner_text.PREMERGE_PROOFS_PREVIEW_HEADER).format(into=into))
         out.extend(_capped([(owner_text.PREMERGE_PROOF_NOT_SHOWN if r["why"] ==
-                             "not shown working" else owner_text.PREMERGE_PROOF_NOT_CONFIRMED)
-                            .format(title=r["title"]) for r in proofs]))
+                             "not shown working" else owner_text.PREMERGE_PROOF_EVALUATOR
+                             if r.get("evaluate") else owner_text.PREMERGE_PROOF_NOT_CONFIRMED)
+                            .format(**r) for r in proofs]))
     return out
 
 

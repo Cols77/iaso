@@ -76,3 +76,18 @@ def test_session_start_names_only_a_question_on_the_branchs_work(two_records: Pa
     assert line is not None and ASK_1 in line.text and ASK_2 not in line.text
     _asks(two_records)
     assert insights._questions_line(open_core(two_records)) is None
+
+
+def test_a_landing_question_filed_in_cli_is_asked_by_the_session_working_on_its_record(
+        two_records: Path, tmp_path: Path) -> None:
+    """A branch's question withdrawn at its merge and filed again by the landing's judge in the
+    ``cli`` session (in main's checkout) is asked by the next session working on its record."""
+    index = open_core(two_records).index()
+    files.write_json_atomic(judge.questions_path(two_records, files.CLI_SESSION), [
+        {"key": judge.question_key(ASK_1), "job": "judge-0000000000000001",
+         "records": [{"id": "SR-001", "hash": index["SR-001"].hash}], "question": ASK_1,
+         "header": "Totals",
+         "options": [{"label": "Up", "description": ""}, {"label": "Nearest", "description": ""}]}])
+    wt = _branch_changing_sr001(two_records, tmp_path)
+    assert [q["question"] for q in judge.to_ask(open_core(wt), SESSION)] == [ASK_1]
+    assert judge.to_ask(open_core(two_records), SESSION) == []   # main's checkout: no work

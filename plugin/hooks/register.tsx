@@ -215,13 +215,20 @@ function problemRows(known: IasoKnown): Row[] {
 }
 
 /** The settings class's rows (SR-543..SR-548): a row per model part, the self-fix choice, a row per
- * coding agent's default, the evaluator mode; expanded, the current value and one Select of the
- * variants. A pick arrives as `ui.select` on `sel:model:<part>`, `sel:selffix`, `sel:agent:<agent>`
- * or `sel:evaluator`. shortcut: a surface that draws no Select shows no choice (a hook cannot tell). */
+ * coding agent's default, the evaluator mode; expanded, the current value and the list of the
+ * variants, one plain Button each, the current one marked (a terminal's Select opens on no click).
+ * A pick is a press on `<element>|<value>`, the element `sel:model:<part>`, `sel:selffix`,
+ * `sel:agent:<agent>` or `sel:evaluator`. */
 function settingsRows(ui: Ui, s: IasoSettings): Row[] {
-  const { Select } = ui
-  const pick = (key: string, label: string, options: { value: string; label: string }[], value: string) =>
-    <Select key={key} label={label} options={options} value={value} onSelect={() => {}} />
+  const { Box, Button, Text } = ui
+  const pick = (key: string, _label: string, options: { value: string; label: string }[], value: string) =>
+    <Box key={`${key}:list`} flexDirection="column">
+      {options.map(o => (
+        <Button key={`${key}|${o.value}`} plain onPress={() => {}}>
+          <Text key={`${key}|${o.value}:text`} bold={o.value === value}>{`${o.value === value ? '●' : '○'} ${o.label}`}</Text>
+        </Button>
+      ))}
+    </Box>
   const rows: Row[] = []
   for (const t of s.tabs) {
     if (t === 'models') {
@@ -250,6 +257,21 @@ function settingsRows(ui: Ui, s: IasoSettings): Row[] {
     }
   }
   return rows
+}
+
+/** SR-543..SR-548: a pick in the settings pane (a press on `<element>|<value>`) is saved in the
+ * owner's settings, then the pane reads it back; a refusal is a toast. */
+async function saveSetting($: any, io: Io, link: IasoLink, element: string, value: string) {
+  const [kind, ...rest] = element.slice('sel:'.length).split(':')
+  const change: Record<string, unknown> | null = kind === 'evaluator' ? { tab: 'evaluator mode', value }
+    : kind === 'selffix' ? { tab: 'self-fix', value }
+    : kind === 'agent' ? { tab: 'default agent', agent: rest.join(':'), value }
+    : kind === 'model' ? { tab: 'models', part: rest.join(':'), choice: value } // the value is provider:model, a model name may hold ':'
+    : null
+  if (change === null) return
+  const saved = await iaso.settings(io, link, change)
+  if (typeof saved !== 'string') await update($, settingsAtom, () => saved)
+  else $.ui.toast(saved || T.settingsFailed)
 }
 
 /** The build class's rows (SR-413): each misalignment red, expanded to the fix; "could not check" in plain colour. */
@@ -756,6 +778,11 @@ export const register: Register = on => {
         USERPROFILE: await $.env.get('USERPROFILE'),
       }),
     }
+    if (key.startsWith('sel:') && key.includes('|')) {
+      const at = key.indexOf('|')
+      await saveSetting($, io, link, key.slice(0, at), key.slice(at + 1))
+      return pressed
+    }
     // the chips, the loop's strip and the old known/loops buttons all open the one pane on their class
     if (key.startsWith('step:')) {
       // SR-305: the band's step opens the pane on this session's loop at that step; iaso lists
@@ -828,42 +855,6 @@ export const register: Register = on => {
     await update($, viewAtom, () => drawn)
     return pressed
   })
-
-  // SR-543..SR-548: a pick in the settings pane's Select is saved in the owner's settings, then the pane reads it back
-  on('ui.select', async ($, e, next) => {
-    const result = await next(e)
-    if (e.plugin !== 'iaso' || !e.element.startsWith('sel:')) return result
-    const link = await read($, linkAtom)
-    if (link === null || (await read($, degradedAtom))) return result
-    const io: Io = {
-      exists: p => $.fs.exists(p),
-      read: async p => String(await $.fs.read(p)),
-      list: async p => (await $.fs.list(p)).map(f => f.name),
-      write: (p, t) => $.fs.write(p, t),
-      run: (argv, init) => $.process.run(argv, init),
-      root: () => $.session.root(),
-      id: () => $.session.id(),
-      now: () => $.clock.now(),
-      env: async () => ({
-        IASO_HOME: await $.env.get('IASO_HOME'),
-        CLAUDE_PLUGIN_DATA: await $.env.get('CLAUDE_PLUGIN_DATA'),
-        HOME: await $.env.get('HOME'),
-        USERPROFILE: await $.env.get('USERPROFILE'),
-      }),
-    }
-    const [kind, ...rest] = e.element.slice('sel:'.length).split(':')
-    const value = String(e.value)
-    const change: Record<string, unknown> | null = kind === 'evaluator' ? { tab: 'evaluator mode', value }
-      : kind === 'selffix' ? { tab: 'self-fix', value }
-      : kind === 'agent' ? { tab: 'default agent', agent: rest.join(':'), value }
-      : kind === 'model' ? { tab: 'models', part: rest.join(':'), choice: value } // the value is provider:model, a model name may hold ':'
-      : null
-    if (change === null) return result
-    const saved = await iaso.settings(io, link, change)
-    if (typeof saved !== 'string') await update($, settingsAtom, () => saved)
-    else $.ui.toast(saved || T.settingsFailed)
-    return result
-  }).catch(($, e, next) => next(e))
 
   // SR-395: the owner typed a message on a working loop's row: iaso queues it for that session
   on('ui.input', async ($, e, next) => {
