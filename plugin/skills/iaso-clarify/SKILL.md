@@ -28,8 +28,8 @@ Depth:
   changes."
 - incremental (new or partly specified intent): write back your understanding, separating
   "you said" (the owner's words) from "I assume" (yours). Propose examples, edge cases
-  included. A detail that does not change what gets built is a labelled assumption: write it
-  as an "I assume" line and record it as
+  included. Outside an intent loop, a detail that does not change what gets built is a labelled
+  assumption: write it as an "I assume" line and record it as
   `iaso decide --question Q --chosen <recommended> --alt B --matters --recommend <it>`.
   Which questions are asked, how (recommended answer first, blocking ones all at once) and
   when they stop: iaso-records.
