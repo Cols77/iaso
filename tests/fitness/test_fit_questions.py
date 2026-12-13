@@ -6,7 +6,7 @@ New interface: ``iaso.questions`` with ``raise_(root, session, key, records, at=
 ``for_session(root, session, branch=None, records_touched=()) -> list[dict]`` (the questions
 that session asks), ``answer(root, key)``, ``archive_old(root, now)``, ``archived(root)``,
 ``oldest_wait_days(root, now) -> int | None``, ``open_(root) -> list[dict]``,
-``blocks_edit(root, session, path) -> str`` (a refusal text or "")."""
+"""
 
 from __future__ import annotations
 
@@ -59,27 +59,6 @@ def test_ex3_two_live_sessions_never_ask_the_same_question_and_an_answer_closes_
 
 
 @pytest.mark.sr("SR-541")
-def test_ex1_an_edit_of_a_questioned_records_code_is_refused_until_answered(
-        repo: Path, write_record) -> None:
-    from iaso import questions
-
-    questions.raise_(repo, "A", "k4", ["SR-001"], at=at(1))
-    reason = questions.blocks_edit(repo, "A", "src/app.py", linked={"SR-001": ["src/app.py"]})
-    assert reason
-    questions.answer(repo, "k4")
-    assert questions.blocks_edit(repo, "A", "src/app.py", linked={"SR-001": ["src/app.py"]}) == ""
-
-
-@pytest.mark.sr("SR-541")
-def test_ex2_an_edit_of_code_linked_to_no_questioned_record_goes_through(repo: Path) -> None:
-    from iaso import questions
-
-    questions.raise_(repo, "A", "k5", ["SR-001"], at=at(1))
-    assert questions.blocks_edit(repo, "A", "src/other.py",
-                                 linked={"SR-001": ["src/app.py"]}) == ""
-
-
-@pytest.mark.sr("SR-541")
 def test_building_waits_for_the_judge_on_its_records(repo: Path) -> None:
     from iaso import questions
 
@@ -121,23 +100,6 @@ def test_ex3_status_says_how_long_the_oldest_question_has_waited(repo: Path) -> 
     questions.raise_(repo, "A", "q1", ["SR-002"], at=at(1))
     assert questions.oldest_wait_days(repo, NOW) == 3
     git(repo, "status")
-
-
-@pytest.mark.sr("SR-541")
-def test_an_edit_by_absolute_path_inside_a_work_copy_is_refused_like_one_in_main(
-        repo: Path) -> None:
-    from iaso import questions, workcopy
-
-    (repo / "src").mkdir()
-    (repo / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
-    git(repo, "add", "-A")
-    git(repo, "commit", "-q", "-m", "app")
-    copy = workcopy.make(repo, "debug", "e1", {}, free_gb=99)
-    questions.raise_(repo, "A", "k9", ["SR-001"], at=at(1))
-    linked = {"SR-001": ["src/app.py"]}
-    assert questions.blocks_edit(repo, "A", str(copy / "src" / "app.py"), linked=linked)
-    assert questions.blocks_edit(repo, "A", str(repo / "src" / "app.py"), linked=linked)
-    assert questions.blocks_edit(repo, "A", str(copy / ".iaso" / "x.md"), linked=linked) == ""
 
 
 @pytest.mark.sr("SR-542")

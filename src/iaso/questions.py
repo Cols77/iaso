@@ -127,7 +127,6 @@ def oldest_wait_days(root: Path | str, now: datetime) -> int | None:
     return max(_age(q, now).days for q in waiting) if waiting else None
 
 from iaso.questionedit import (  # noqa: E402,F401  SR-541
-    blocks_edit,
     done_judging,
     judge_pending,
     mark_judging,

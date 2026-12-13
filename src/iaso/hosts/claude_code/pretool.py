@@ -273,11 +273,11 @@ def decide(root: Path | str, session: str, tool: str,
         reason = scriptjudge.ask(root, command) if scriptjudge.runs_code(command) else None
         if reason:
             return _deny(reason)
-    if tool in EDIT_TOOLS and tool_input is not None and session:   # SR-541
-        from iaso import questionedit
+    if tool in EDIT_TOOLS and tool_input is not None:   # SR-589: the stage and the path only
+        from iaso import stages
 
         try:
-            reason = questionedit.blocks_edit(root, session, _edit_path(tool_input))
+            reason = stages.frozen(root, _rel(root, _edit_path(tool_input)))
         except Exception:  # noqa: BLE001 - a hook never blocks on its own failure
             reason = ""
         if reason:
@@ -322,6 +322,13 @@ def decide(root: Path | str, session: str, tool: str,
             root, session, state.message_digest)))
     return _deny(SHELL_REASON.format(command=shell, reason=reason) if shell
                  else REASON.format(reason=reason))
+
+
+def _rel(root: Path | str, path: str) -> str:
+    try:
+        return Path(path).resolve().relative_to(Path(root).resolve()).as_posix()
+    except ValueError:
+        return "" if Path(path).is_absolute() else path   # outside the checkout: not frozen
 
 
 def _edit_path(tool_input: dict[str, Any]) -> str:
