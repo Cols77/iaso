@@ -285,11 +285,13 @@ def copy_commands(tree: Any, home: Any) -> list[str]:
     copy of ``tree`` under ``home`` with no way back to the real repository (its origin
     removed, no hard links). Two plain commands, not one joined by ``&&``: the evaluator's shell
     runs only plain commands (proofcheck.BRIEF). Paths are shell-quoted: a folder with a space
-    would split the command."""
+    would split the command. Windows' cmd.exe knows only double quotes."""
     import shlex
 
-    copy = shlex.quote(f"{home}/tree")
-    return [f"git clone --quiet --no-hardlinks {shlex.quote(str(tree))} {copy}",
+    quote = (lambda text: subprocess.list2cmdline([text])) if sys.platform == "win32" \
+        else shlex.quote
+    copy = quote(f"{home}/tree")
+    return [f"git clone --quiet --no-hardlinks {quote(str(tree))} {copy}",
             f"git -C {copy} remote remove origin"]
 
 
