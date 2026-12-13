@@ -736,13 +736,35 @@ def evaluator_confirmed(core: Core, record_id: str) -> bool:
     carried = approval_aliases(core).get((record_id, record.hash))
     if carried:
         seen.add(carried)
+    # ``at`` has whole seconds; the entry file's stamp (microseconds) orders a verdict and the
+    # overrule that follows it in the same second
+    entries = sorted((*core.events_of((VERIFIED, OVERRULED)), *_sibling_verdicts(core)),
+                     key=lambda e: (e.at, e.name.rpartition("/")[2]))
     last = None
-    for entry in core.events():
+    for entry in entries:
         p = entry.payload
         if entry.kind in (VERIFIED, OVERRULED) and (p.get("record"), p.get("hash")) in seen \
                 and p.get("evidence_at") == at:
             last = entry.kind
     return last == VERIFIED
+
+
+def _sibling_verdicts(core: Core) -> list[Any]:
+    """The evaluator's verdicts (and overrules) the repository's other checkouts logged: the
+    evaluator checks a branch in its worktree, whose log stays there, and the merge is checked
+    in the main checkout. Only those the owner store holds count (SR-537), as for waivers:
+    ``record_verdict`` keeps each one there, outside every work copy, so a file written into a
+    sibling's log does not count (tamper-evident, not tamper-proof). Read once per log pass."""
+    from iaso import ownerstore
+    from iaso.log import kinds_of_other_checkouts
+
+    key = ("_sibling_verdicts", getattr(core, "_log_generation", 0))
+    cache = core.__dict__.setdefault("_sibling_verdicts_cache", {})
+    if key not in cache:
+        cache.clear()
+        cache[key] = [e for e in kinds_of_other_checkouts(core.paths, (VERIFIED, OVERRULED))
+                      if ownerstore.holds(core.paths.root, e)]
+    return cache[key]
 
 
 def confirmed(core: Core, record_id: str) -> bool:
@@ -767,8 +789,13 @@ def record_verdict(core: Core, sr_id: str, verdict: str, summary: str,
     record = set_evidence(core, sr_id, where, summary, passed=ok, by_evaluator=True)
     payload = {"record": record.id, "hash": record.hash,
                "evidence_at": _flat(evidence_of(record).get("at"))}
-    core.log_append("events", VERIFIED if ok else NOT_VERIFIED,
-                    {**payload, "where": evidence_of(record).get("where")} if ok else payload)
+    entry = core.log_append("events", VERIFIED if ok else NOT_VERIFIED,
+                            {**payload, "where": evidence_of(record).get("where")} if ok
+                            else payload)
+    if ok:      # kept outside every work copy: the merge check in main trusts it from there
+        from iaso import ownerstore
+
+        ownerstore.record(core.root, entry)
     return {"verdict": verdict} if ok else {"verdict": verdict, "retry_left": first}
 
 
@@ -788,9 +815,11 @@ def overrule(core: Core, sr_id: str) -> None:
     if not evaluator_confirmed(core, sr_id):
         raise CaptureError(f"{sr_id} has no evaluator verdict to overrule")
     record = core.index()[sr_id]
-    core.log_append("events", OVERRULED, {
+    from iaso import ownerstore
+
+    ownerstore.record(core.root, core.log_append("events", OVERRULED, {
         "record": sr_id, "hash": record.hash,
-        "evidence_at": _flat(evidence_of(record).get("at"))})
+        "evidence_at": _flat(evidence_of(record).get("at"))}))
 
 
 def unconfirmed_proofs(core: Core, ids: Sequence[str]) -> list[dict[str, Any]]:
