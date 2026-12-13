@@ -95,6 +95,11 @@ def _catch_alls(folder: Path) -> list[str] | None:
         return None
 
 
+def _quote(path: Path) -> str:
+    """One path as a shell word: cmd.exe knows no single quotes."""
+    return subprocess.list2cmdline([str(path)]) if os.name == "nt" else shlex.quote(str(path))
+
+
 def score(round_dir: Path, round_n: int, verifier: str | None) -> dict[str, Any]:
     round_dir = Path(round_dir)
     after = round_dir / "app-after.tar"
@@ -107,8 +112,7 @@ def score(round_dir: Path, round_n: int, verifier: str | None) -> dict[str, Any]
            "committed": {"commit": committed}}
     if verifier and committed:
         target = round_dir / "verifier-main"
-        cmd = verifier.format(round=round_n, tar=shlex.quote(str(clean)),
-                              out=shlex.quote(str(target)))
+        cmd = verifier.format(round=round_n, tar=_quote(clean), out=_quote(target))
         done = subprocess.run(cmd, shell=True, capture_output=True, text=True, check=False)
         out["committed"].update(reward=_reward(target), **_cases(target),
                                 verifier_exit=done.returncode)

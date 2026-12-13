@@ -10,6 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
+from fakecommand import system_path
 
 from iaso import cli
 from iaso.api import open_core
@@ -156,14 +157,12 @@ def test_sr397_ex10_the_sandbox_finds_claude_and_reaches_the_judge(core, tmp_pat
     import subprocess
     import sys
 
+    from understand.providers_helpers import write_command
+
     from iaso.capture.configfile import update_section
     from iaso.judgment import decider as jev
 
-    installed = tmp_path / "npm" / "bin"
-    installed.mkdir(parents=True)
-    claude = installed / "claude"
-    claude.write_text("#!/bin/sh\n", encoding="utf-8")
-    claude.chmod(0o755)
+    claude = write_command(tmp_path / "npm" / "bin" / "claude", "")
     home = tmp_path / "home"
     (home / ".config" / "iaso").mkdir(parents=True)
     key = "sk-evaluator-live-test-key"
@@ -171,7 +170,8 @@ def test_sr397_ex10_the_sandbox_finds_claude_and_reaches_the_judge(core, tmp_pat
     store.write_text(key, encoding="utf-8")
     monkeypatch.setattr(jev, "user_store_path", lambda: store)
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("PATH", system_path())
     for name in ("OPENROUTER_API_KEY", "OPENROUTER_API_KEY"):
         monkeypatch.delenv(name, raising=False)
     update_section(core.root, "judgment", {"backend": "judge"})
@@ -191,7 +191,8 @@ def test_sr397_ex10_the_sandbox_finds_claude_and_reaches_the_judge(core, tmp_pat
         return {"text": "done", "error": ""}
 
     rows = proofcheck.evaluate_proofs(core, ["SR-001"], claude=sandbox, binary=str(claude))
-    assert seen["out"] == [str(claude), "user-store"]
+    assert [os.path.normcase(seen["out"][0]), *seen["out"][1:]] == [
+        os.path.normcase(str(claude)), "user-store"]       # Windows spells the extension .CMD
     assert str(claude) in seen["system"] and "the judge is set up" in seen["system"]
     kept = [Path(rows[0]["report"]).read_text(encoding="utf-8")]   # SR-397: only the report
     assert all(key not in text for text in (seen["system"], seen["message"], *kept))
@@ -414,7 +415,7 @@ def test_sr477_proof_evaluator_runs_through_hermes_without_claude(core, monkeypa
 
     rows = proofcheck.evaluate_proofs(core, ["SR-001", "SR-002"], claude=turn)
     assert [r["verdict"] for r in rows] == ["verified", "verified"]
-    assert [s[1] for s in seen] == ["/tmp/profile-a"]
+    assert [Path(s[1]) for s in seen] == [Path("/tmp/profile-a")]   # \tmp\profile-a on Windows
     assert "HERMES_HOME" not in os.environ
     assert all(s[0] == "/bin/hermes" and "/" in s[2] and "--host hermes" in s[3] for s in seen)
 
@@ -822,7 +823,7 @@ def test_3f272f4d_a_wrong_built_implementation_is_not_verified_by_a_case(tmp_pat
 def test_5b54fe3b_review_the_claude_brief_is_not_the_hermes_one(tmp_path) -> None:
     text = proofcheck.hermes_brief(tmp_path / "ws", tmp_path / "app", "haiku", "claude-code")
     assert "Hermes" not in text and "--host hermes" not in text and "--model" not in text
-    assert f"--root {tmp_path}/ws/tree" in text and "--built-tree" in text
+    assert f"--root {tmp_path / 'ws'}/tree" in text and "--built-tree" in text
 
 
 @pytest.mark.sr("SR-397")

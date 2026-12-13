@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import signal
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -35,7 +36,72 @@ def _started(pid: int) -> float | None:
         import psutil
 
         return round(psutil.Process(pid).create_time(), 2)
-    except Exception:  # noqa: BLE001 - gone, or psutil missing
+    except ImportError:     # psutil is no dependency: ask the system itself
+        return _started_by_system(pid)
+    except Exception:  # noqa: BLE001 - gone
+        return None
+
+
+_NO_LIBPROC = object()      # libproc could not be used here: ask ps
+
+
+def _started_by_libproc(pid: int) -> Any:
+    """macOS: the start time from libproc's proc_bsdinfo, with no process spawned. The layout
+    (136 bytes; pbi_pid at 12, pbi_start_tvsec/tvusec at 120/128) is checked against the size and
+    the pid it returns; any mismatch answers ``_NO_LIBPROC`` and the caller asks ps. A process
+    that is gone answers None."""
+    try:
+        import ctypes
+        import ctypes.util
+        import struct
+
+        libproc = ctypes.CDLL(ctypes.util.find_library("proc"), use_errno=True)
+        buf = ctypes.create_string_buffer(136)
+        got = libproc.proc_pidinfo(pid, 3, 0, buf, 136)         # PROC_PIDTBSDINFO
+        if got == 0:
+            return None                                          # no such process
+        if got != 136 or struct.unpack_from("=I", buf.raw, 12)[0] != pid:
+            return _NO_LIBPROC
+        sec, usec = struct.unpack_from("=QQ", buf.raw, 120)
+        return round(sec + usec / 1e6, 2) if sec else _NO_LIBPROC
+    except Exception:  # noqa: BLE001 - not macOS, or libproc unreadable
+        return _NO_LIBPROC
+
+
+def _started_by_system(pid: int) -> float | None:
+    """macOS and Windows have no /proc: the start time from ps, or from GetProcessTimes."""
+    if sys.platform == "darwin" and (started := _started_by_libproc(pid)) is not _NO_LIBPROC:
+        return started          # a number, or None for a process that is gone: no ps either way
+    import subprocess  # here, not at the top: the hooks' fast path imports no subprocess
+
+    try:
+        if sys.platform == "win32":
+            import ctypes
+            from ctypes import wintypes
+
+            kernel32 = ctypes.windll.kernel32
+            kernel32.OpenProcess.restype = wintypes.HANDLE
+            handle = kernel32.OpenProcess(0x1000, False, pid)      # query limited information
+            if not handle:
+                return None
+            try:
+                code = wintypes.DWORD()     # a handle can outlive its process; a live one counts
+                if (not kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+                        or code.value != 259):      # 259 is STILL_ACTIVE
+                    return None
+                created, other = (wintypes.FILETIME() for _ in range(2))
+                if not kernel32.GetProcessTimes(handle, ctypes.byref(created),
+                                                ctypes.byref(other), ctypes.byref(other),
+                                                ctypes.byref(other)):
+                    return None
+                ticks = (created.dwHighDateTime << 32) | created.dwLowDateTime
+                return round(ticks / 1e7 - 11644473600, 2)         # 1601 epoch to Unix
+            finally:
+                kernel32.CloseHandle(handle)
+        out = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True,
+                             text=True, timeout=5, env={**os.environ, "LC_ALL": "C"}).stdout
+        return float(time.mktime(time.strptime(out.strip()))) if out.strip() else None
+    except Exception:  # noqa: BLE001 - gone, or unreadable
         return None
 
 
@@ -71,7 +137,9 @@ def touch(pid: int | None = None, job: str | None = None) -> None:
 
 def _stop(pid: int) -> None:
     try:
-        os.kill(pid, signal.SIGTERM if os.name != "nt" else signal.CTRL_BREAK_EVENT)
+        # on Windows SIGTERM ends the process (TerminateProcess); a console break needs a console
+        # and a process group of its own, which a hidden worker or a plain child has not
+        os.kill(pid, signal.SIGTERM)
     except OSError:
         pass
 

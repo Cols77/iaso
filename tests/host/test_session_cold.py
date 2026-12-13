@@ -253,6 +253,7 @@ def test_brief_kept_when_cut(repo: Path, hook_input, write_record, monkeypatch) 
 
 def test_cold_branch_scan_is_bounded_and_continues_next_start(repo: Path, monkeypatch) -> None:
     import time
+    from types import SimpleNamespace
 
     from iaso.api import open_core
     from iaso.awareness import scan
@@ -260,13 +261,16 @@ def test_cold_branch_scan_is_bounded_and_continues_next_start(repo: Path, monkey
     for n in range(8):
         _git(repo, "branch", f"topic-{n}")
     diffs: list[str] = []
+    clock = [0.0]   # each diff takes 0.1 s of a clock the test owns: no real time to flake on
 
     def slow(root, default, tip):
         diffs.append(tip)
-        time.sleep(0.1)
+        clock[0] += 0.1
         return ["README.md"]
 
     monkeypatch.setattr(scan, "_diff", slow)
+    monkeypatch.setattr(scan, "time", SimpleNamespace(
+        monotonic=lambda: clock[0], strftime=time.strftime, gmtime=time.gmtime))
     core = open_core(repo)
     first = scan.refresh_branches(core)
     assert 1 <= len(diffs) <= 3 and len(first["branches"]) == len(diffs)  # cut, not all 8
