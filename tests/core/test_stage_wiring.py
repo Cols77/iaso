@@ -205,16 +205,20 @@ def test_589_the_stage_and_access_sources_are_traced_to_their_requirements() -> 
 
 
 @pytest.mark.sr("SR-593")
-def test_593_records_are_written_through_capture_never_by_hand(loop: Path, tmp_path: Path) -> None:
-    """DEC-876: record files belong to iaso capture. At clarify a direct edit or shell write of
-    SR-040 is refused naming ``iaso capture``; capture itself writes it at clarify, and at build
-    capture leaves the frozen record as it is."""
+def test_593_records_are_written_through_capture_never_by_hand(
+        repo: Path, loop: Path, tmp_path: Path) -> None:
+    """DEC-876: record files belong to iaso capture. With no loop open (main) and at clarify a
+    direct edit or shell write of SR-040 is refused naming ``iaso capture``; capture itself
+    writes it at clarify, and at build capture leaves the frozen record as it is."""
     from capture.capture_helpers import run
 
     from iaso import stages
     from iaso.hosts.claude_code import pretool
 
     record = ".iaso/requirements/SR-040.md"
+    assert stages.active(repo) is None
+    assert "iaso capture" in _denied(_edit(repo, record)), \
+        "a direct write of a record with no loop open was allowed"
     assert stages.active(loop)[1] == "clarify"
     for got in (_edit(loop, record), pretool.decide(
             loop, SESSION, "Bash", {"command": f"echo x >> {record}"})):
