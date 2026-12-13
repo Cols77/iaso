@@ -80,6 +80,10 @@ def _started_by_system(pid: int) -> float | None:
             if not handle:
                 return None
             try:
+                code = wintypes.DWORD()     # a handle can outlive its process; a live one counts
+                if (not kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+                        or code.value != 259):      # 259 is STILL_ACTIVE
+                    return None
                 created, other = (wintypes.FILETIME() for _ in range(2))
                 if not kernel32.GetProcessTimes(handle, ctypes.byref(created),
                                                 ctypes.byref(other), ctypes.byref(other),

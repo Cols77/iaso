@@ -339,13 +339,13 @@ def _make_copy(root: Path, workspace: Path) -> str:
     """The evaluator's copy of the built tree in ``workspace``: "" when made, else why not. It
     judges committed code, so uncommitted changes to tracked files (the records in .iaso
     aside: they are given in the subject) are refused, never judged
-    stale. shortcut: shlex is POSIX, so a Windows shell is not handled; upgrade when needed."""
+    stale."""
     dirty = subprocess.run(["git", "-C", str(root), "diff", "HEAD", "--name-only", "--", ".",
                             ":!.iaso"], capture_output=True, text=True, check=False)
     if dirty.returncode == 0 and dirty.stdout.strip():
         return "the built tree has uncommitted changes; commit them, then evaluate"
-    for command in runmod.copy_commands(root, workspace):
-        done = subprocess.run(shlex.split(command), capture_output=True, text=True, check=False)
+    for argv in runmod.copy_argvs(root, workspace):
+        done = subprocess.run(argv, capture_output=True, text=True, check=False)
         if done.returncode:
             return (f"the evaluator's copy of the built tree could not be made: "
                     f"{(done.stderr or done.stdout).strip()[:200] or done.returncode}")

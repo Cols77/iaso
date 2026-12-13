@@ -280,19 +280,24 @@ EVAL_WORKSPACE = "IASO_EVAL_WORKSPACE"
 EVAL_TREE = "IASO_EVAL_TREE"
 
 
+def copy_argvs(tree: Any, home: Any) -> list[list[str]]:
+    """The two commands, as argument lists, that make the Hermes evaluator's throwaway copy of
+    ``tree`` under ``home`` with no way back to the real repository (its origin removed, no hard
+    links). Two plain commands, not one joined by ``&&``: the evaluator's shell runs only plain
+    commands (proofcheck.BRIEF)."""
+    copy = f"{home}/tree"
+    return [["git", "clone", "--quiet", "--no-hardlinks", str(tree), copy],
+            ["git", "-C", copy, "remote", "remove", "origin"]]
+
+
 def copy_commands(tree: Any, home: Any) -> list[str]:
-    """The two commands, run one after the other, that make the Hermes evaluator's throwaway
-    copy of ``tree`` under ``home`` with no way back to the real repository (its origin
-    removed, no hard links). Two plain commands, not one joined by ``&&``: the evaluator's shell
-    runs only plain commands (proofcheck.BRIEF). Paths are shell-quoted: a folder with a space
-    would split the command. Windows' cmd.exe knows only double quotes."""
+    """``copy_argvs`` as command lines for the evaluator's shell. Paths are shell-quoted: a
+    folder with a space would split the command. Windows' cmd.exe knows only double quotes."""
     import shlex
 
-    quote = (lambda text: subprocess.list2cmdline([text])) if sys.platform == "win32" \
-        else shlex.quote
-    copy = quote(f"{home}/tree")
-    return [f"git clone --quiet --no-hardlinks {quote(str(tree))} {copy}",
-            f"git -C {copy} remote remove origin"]
+    if sys.platform == "win32":
+        return [subprocess.list2cmdline(argv) for argv in copy_argvs(tree, home)]
+    return [shlex.join(argv) for argv in copy_argvs(tree, home)]
 
 
 def copy_steps(tree: Any, home: Any) -> str:
