@@ -92,6 +92,61 @@ def test_590_ex1_reopen_records_reason_asks_once_keeps_built_code(repo: Path) ->
         stages.reopen(repo, INTENT, to="clarify", reason="")   # a reason is required
 
 
+def _commit(repo: Path, *paths: str) -> None:
+    import subprocess
+
+    for rel in paths:
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(f"{rel}\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", *paths], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "files"], check=True)
+
+
+@pytest.mark.sr("SR-590")
+def test_590_ex1_reopen_unfreezes_the_records_and_takes_the_new_fingerprint(
+        repo: Path) -> None:
+    import json
+
+    from iaso import stages
+
+    _commit(repo, ".iaso/requirements/SR-001.md", "src/a.py")
+    record, code = repo / ".iaso/requirements/SR-001.md", repo / "src/a.py"
+    _at(repo, "build")
+    assert not record.stat().st_mode & 0o222                 # records frozen at build
+    stages.reopen(repo, INTENT, to="clarify", reason="SR-001 wording is wrong")
+    assert record.stat().st_mode & 0o200, "the records stay read-only after the reopen"
+    assert not code.stat().st_mode & 0o222                   # clarify freezes the code again
+    state = json.loads(stages._file(repo, INTENT).read_text(encoding="utf-8"))
+    assert state["reopened"]["reason"] == "SR-001 wording is wrong"
+    assert "src/a.py" in (state.get("fingerprint") or {}), "the reopen lost the fingerprint"
+
+
+@pytest.mark.sr("SR-590")
+def test_590_ex1_reopen_asks_the_owner_through_the_question_store(repo: Path) -> None:
+    from iaso import questions, stages
+
+    _at(repo, "build")
+    got = stages.reopen(repo, INTENT, to="clarify", reason="SR-001 wording is wrong",
+                        session="s1")
+    asked = questions.for_session(repo, "s1")
+    assert [q["key"] for q in asked] == got.questions        # the one question, stored
+    assert INTENT in asked[0]["records"]
+
+
+@pytest.mark.sr("SR-591")
+def test_591_ex2_reopen_reports_frozen_files_changed_by_other_means(repo: Path) -> None:
+    from iaso import stages
+
+    _commit(repo, ".iaso/requirements/SR-001.md")
+    record = repo / ".iaso/requirements/SR-001.md"
+    _at(repo, "build")
+    record.chmod(0o644)
+    record.write_text("changed\n", encoding="utf-8")
+    got = stages.reopen(repo, INTENT, to="clarify", reason="x")   # the way back never stalls
+    assert stages.current(repo, INTENT) == "clarify"
+    assert ".iaso/requirements/SR-001.md" in got.changed
+
+
 @pytest.mark.sr("SR-590")
 def test_590_reopen_command_exists(capsys: pytest.CaptureFixture[str]) -> None:
     from iaso import cli
