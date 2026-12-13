@@ -17,7 +17,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-import type { IasoBand, IasoSettings, IasoKnown, IasoLink, IasoLoop, IasoLoopPane, IasoLoopRow, IasoLoops, IasoLoopsPane, IasoPane, IasoStatus, IasoTold, IasoView } from '../types'
+import type { IasoBand, IasoSettings, IasoSettingsPane, IasoKnown, IasoLink, IasoLoop, IasoLoopPane, IasoLoopRow, IasoLoops, IasoLoopsPane, IasoPane, IasoStatus, IasoTold, IasoView } from '../types'
 import * as iaso from './iaso'
 import type { Hello, Io, Unlinked } from './iaso'
 import { brassColor, GLYPHS, iasoColor, RED, T } from './text'
@@ -28,6 +28,7 @@ type Ui = { Box: any; Text: any; Button: any; Input: any; Select: any }
 const uiOf = ($: any, e: any): Ui => $.ui.resolve(e)
 
 const PANE = 'iaso-pane' // the one docked pane (SR-410)
+const SETTINGS_PANE = 'iaso-settings' // the settings pane, apart from it (SR-543)
 const LOOP_TYPES = ['intent', 'debug', 'evaluate']
 const EMPTY_VIEW: IasoView = { present: null, status: null, line: '' }
 const BAND: IasoBand = { isHidden: false }
@@ -43,6 +44,7 @@ const paneAtom = atom({ plugin: 'iaso', key: 'pane' } as const,
 const loopsAtom = atom({ plugin: 'iaso', key: 'loops' } as const, iaso.NO_LOOPS)
 const settingsAtom = atom({ plugin: 'iaso', key: 'settings' } as const, iaso.NO_SETTINGS)
 const knownAtom = atom({ plugin: 'iaso', key: 'known' } as const, iaso.NO_KNOWN)
+const settingsPaneAtom = atom({ plugin: 'iaso', key: 'settingsPane' } as const, {} as IasoSettingsPane)
 
 // the width the pane asks for when it docks beside the conversation: as wide as the host allows
 // (it caps a dock at 45% of the terminal); lines are cut to the width the pane really has
@@ -189,7 +191,9 @@ function stepsOf(ui: Ui, r: IasoLoopRow, shown: string | undefined, color: strin
  * expanded, the title in bold plum, 2-4 dim detail lines and the actions row. */
 type Row = { id: string; glyph: string; title: string; state: string; live: boolean; details: string[]; actions: any[]; color?: string; extra?: any[] }
 
-const CLASSES = ['loops', 'studies', 'problems', 'judge', 'build', 'settings']
+const CLASSES = ['loops', 'studies', 'problems', 'judge', 'build']
+// SR-543: the settings pane's tabs, as iaso names them, and as the strip shows them
+const SETTINGS_TABS = [['models', 'Models'], ['self-fix', 'Self-fix'], ['default agent', 'Default agent'], ['evaluator mode', 'Evaluator']] as const
 
 /** a line cut to the pane's width with an ellipsis: nothing wraps (SR-410 EX-5) */
 const cutTo = (t: string, n = paneWidth) => (t.length > n ? `${t.slice(0, n - 1)}…` : t)
@@ -200,7 +204,6 @@ function classCounts(view: IasoView, loops: IasoLoops, known: IasoKnown): Record
   return { loops: loops.live + loops.idle,
     studies: (st?.ideas?.length ?? 0) + (st?.studies?.length ?? 0) + (st?.writing ? 1 : 0) + (st?.outdated?.length ?? 0),
     problems: known.open,
-    settings: 0,
     judge: (st?.judgeLines?.length ?? 0) + (st?.unsettledLines?.length ?? 0) + (st?.setAside?.length ?? 0), build: (st?.buildLines?.length ?? 0) + (st?.unchecked ? 1 : 0) }
 }
 
@@ -214,49 +217,76 @@ function problemRows(known: IasoKnown): Row[] {
   }))
 }
 
-/** The settings class's rows (SR-543..SR-548): a row per model part, the self-fix choice, a row per
- * coding agent's default, the evaluator mode; expanded, the current value and the list of the
- * variants, one plain Button each, the current one marked (a terminal's Select opens on no click).
- * A pick is a press on `<element>|<value>`, the element `sel:model:<part>`, `sel:selffix`,
- * `sel:agent:<agent>` or `sel:evaluator`. */
-function settingsRows(ui: Ui, s: IasoSettings): Row[] {
+/** SR-543..SR-548: the settings pane, apart from the class pane: a tab strip (models, self-fix,
+ * default agent, evaluator mode), one tab shown. A model part or a coding agent is one line (name,
+ * what it does, value, ▾); a press opens its choices under it, the recommended first with its
+ * reason, free marked, the current one ●; a press on a choice saves it (`<element>|<value>`).
+ * Self-fix and the evaluator mode show their few choices at once. */
+function settingsPane(ui: Ui, s: IasoSettings, sp: IasoSettingsPane, color: string) {
   const { Box, Button, Text } = ui
-  const pick = (key: string, _label: string, options: { value: string; label: string }[], value: string) =>
-    <Box key={`${key}:list`} flexDirection="column">
-      {options.map(o => (
-        <Button key={`${key}|${o.value}`} plain onPress={() => {}}>
-          <Text key={`${key}|${o.value}:text`} bold={o.value === value}>{`${o.value === value ? '●' : '○'} ${o.label}`}</Text>
-        </Button>
-      ))}
-    </Box>
-  const rows: Row[] = []
-  for (const t of s.tabs) {
-    if (t === 'models') {
-      for (const r of s.models) {
-        const now = `${r.current.provider}:${r.current.model}`
-        rows.push({ id: `models:${r.part}`, glyph: '○', title: r.part, state: now, live: true,
-          details: [T.settingsCurrent(now),
-            ...r.offered.filter(o => o.reason).map(o => `${o.model}: ${o.reason}`),
-            ...r.not_offered.map(n => T.settingsNotOffered(n.provider, n.reason))].map(d => d.trim()),
-          actions: [pick(`sel:model:${r.part}`, r.part, r.offered.map(o => ({ value: `${o.provider}:${o.model}`,
-            label: `${o.provider}:${o.model}${o.recommended ? ` (${T.settingsRecommended})` : ''}${o.free ? ` (${T.settingsFree})` : ''}` })), now)] })
-      }
-    } else if (t === 'self-fix') {
-      rows.push({ id: t, glyph: '○', title: t, state: s.self_fix, live: true, details: [T.settingsCurrent(s.self_fix).trim()],
-        actions: [pick('sel:selffix', t, ['wait', 'stay', 'up'].map(v => ({ value: v, label: T.settingsSelfFix[v]! })), s.self_fix)] })
-    } else if (t === 'default agent') {
-      for (const a of s.agents) {
-        const now = s.default_agent[a] ?? T.settingsUnset
-        rows.push({ id: `agent:${a}`, glyph: '○', title: T.settingsAgent(a), state: now, live: true, details: [T.settingsCurrent(now).trim()],
-          actions: [pick(`sel:agent:${a}`, a, s.providers.map(p => ({ value: p, label: p })), s.default_agent[a] ?? '')] })
-      }
-    } else {
-      rows.push({ id: t, glyph: '○', title: t, state: t === 'evaluator mode' ? s.evaluator_mode : '', live: true,
-        details: t === 'evaluator mode' ? [T.settingsMode(s.evaluator_mode).trim()] : [],
-        actions: t === 'evaluator mode' ? [pick('sel:evaluator', t, [{ value: 'always', label: T.settingsAlways }, { value: 'ask', label: T.settingsAsk }], s.evaluator_mode)] : [] })
-    }
+  const tab = sp.tab ?? SETTINGS_TABS[0]![0]
+  type Choice = { value: string; label: string; note: string }
+  const choices = (el: string, now: string, list: Choice[]) => list.map(c => (
+    <Button key={`${el}|${c.value}`} plain onPress={() => {}}>
+      <Text key={`${el}|${c.value}:text`} bold={c.value === now} color={c.value === now ? color : undefined}>
+        {cutTo(`   ${c.value === now ? '●' : '○'} ${c.label}${c.note ? `   ${c.note}` : ''}`)}
+      </Text>
+    </Button>
+  ))
+  const lines = (rows: { el: string; name: string; what: string; now: string; shown: string; list: Choice[] }[]) => {
+    const nameW = Math.max(...rows.map(r => r.name.length))
+    const whatW = Math.max(...rows.map(r => (r.what ? r.what.length + 2 : 0)))
+    return rows.map(r => {
+      const open = sp.open === r.el
+      const head = `${r.name.padEnd(nameW)}  ${(r.what ? `(${r.what})` : '').padEnd(whatW)}  ${r.shown} ${open ? '▴' : '▾'}`
+      return (
+        <Box key={`${r.el}:box`} flexDirection="column">
+          <Button key={`open:${r.el}`} plain onPress={() => {}}>
+            <Text key={`open:${r.el}:text`} bold={open}>{cutTo(head)}</Text>
+          </Button>
+          {open ? choices(r.el, r.now, r.list) : null}
+        </Box>
+      )
+    })
   }
-  return rows
+  let body: any[]
+  if (tab === 'models') {
+    const missing = [...new Map(s.models.flatMap(m => m.not_offered).map(n => [n.provider, n.reason])).entries()]
+    body = [
+      ...lines(s.models.map(m => {
+        const now = `${m.current.provider}:${m.current.model}`
+        return { el: `sel:model:${m.part}`, name: m.part, what: T.settingsPart[m.part] ?? '', now, shown: now,
+          list: m.offered.map(o => ({ value: `${o.provider}:${o.model}`, label: `${o.provider}:${o.model}`,
+            note: [o.recommended ? `${T.settingsRecommended}${o.reason ? `: ${o.reason}` : ''}` : '', o.free ? T.settingsFree : ''].filter(Boolean).join(' · ') })) }
+      })),
+      ...missing.map(([p, why]) => <Text key={`missing:${p}`} dimColor>{cutTo(T.settingsNotOffered(p, why))}</Text>),
+    ]
+  } else if (tab === 'default agent') {
+    body = [
+      <Text key="agent:why" dimColor>{cutTo(T.settingsAgentWhy)}</Text>,
+      ...lines(s.agents.map(a => ({ el: `sel:agent:${a}`, name: a, what: '', now: s.default_agent[a] ?? '',
+        shown: s.default_agent[a] ?? T.settingsUnset, list: s.providers.map(p => ({ value: p, label: p, note: '' })) }))),
+    ]
+  } else if (tab === 'self-fix') {
+    body = [<Text key="selffix:why" dimColor>{cutTo(T.settingsSelfFixWhy)}</Text>,
+      ...choices('sel:selffix', s.self_fix, ['wait', 'stay', 'up'].map(v => ({ value: v, label: T.settingsSelfFix[v]!, note: '' })))]
+  } else {
+    body = [<Text key="evaluator:why" dimColor>{cutTo(T.settingsEvaluatorWhy)}</Text>,
+      ...choices('sel:evaluator', s.evaluator_mode, [{ value: 'always', label: T.settingsAlways, note: '' }, { value: 'ask', label: T.settingsAsk, note: '' }])]
+  }
+  return (
+    <Box flexDirection="column">
+      <Box key="stab:strip" flexDirection="row" gap={2}>
+        {SETTINGS_TABS.map(([t, label]) => (
+          <Button key={`stab:${t}`} plain onPress={() => {}}>
+            <Text key={`stab:${t}:text`} bold={t === tab} color={t === tab ? color : undefined} dimColor={t !== tab}>{t === tab ? `[${label}]` : label}</Text>
+          </Button>
+        ))}
+      </Box>
+      <Text key="stab:rule" dimColor>{'─'.repeat(Math.min(paneWidth, 60))}</Text>
+      {body}
+    </Box>
+  )
 }
 
 /** SR-543..SR-548: a pick in the settings pane (a press on `<element>|<value>`) is saved in the
@@ -272,6 +302,7 @@ async function saveSetting($: any, io: Io, link: IasoLink, element: string, valu
   const saved = await iaso.settings(io, link, change)
   if (typeof saved !== 'string') await update($, settingsAtom, () => saved)
   else $.ui.toast(saved || T.settingsFailed)
+  await update($, settingsPaneAtom, p => ({ ...p, open: undefined }))
 }
 
 /** The build class's rows (SR-413): each misalignment red, expanded to the fix; "could not check" in plain colour. */
@@ -319,14 +350,14 @@ function loopRows(ui: Ui, loops: IasoLoops, state: IasoLoopsPane, session: strin
 /** The one docked pane (SR-410): the class switch with counts (the shown one bold), the loops
  * class's type switch, then the class's rows, live first, the rest dim; an Enter expands one row.
  * Never an agent or tokens. */
-function classPane(ui: Ui, view: IasoView, loops: IasoLoops, known: IasoKnown, settings: IasoSettings, pane: IasoPane, session: string, color: string,
+function classPane(ui: Ui, view: IasoView, loops: IasoLoops, known: IasoKnown, pane: IasoPane, session: string, color: string,
                    brass: string) {
   const { Box, Button, Text } = ui
   const cls = pane.cls ?? CLASSES[0]!
   const counts = classCounts(view, loops, known)
   const state = pane.loops ?? { type: LOOP_TYPES[0]!, open: [] }
   const rows = cls === 'loops' ? loopRows(ui, loops, state, session, color, pane.step) : cls === 'problems' ? problemRows(known)
-    : cls === 'settings' ? settingsRows(ui, settings) : cls === 'judge' ? judgeRows(view.status ?? undefined, color) : cls === 'build' ? buildRows(view.status ?? undefined) : []
+    : cls === 'judge' ? judgeRows(view.status ?? undefined, color) : cls === 'build' ? buildRows(view.status ?? undefined) : []
   // expanded, the title stays the row's Button: Enter on it folds the row again
   const fold = (r: Row) => {
     const line = cutTo(r.state ? `${r.glyph} ${r.title} · ${r.state}` : `${r.glyph} ${r.title}`)
@@ -737,6 +768,15 @@ export const register: Register = on => {
       await update($, bandAtom, b => ({ ...b, isHidden: false }))
       return pressed
     }
+    if (key.startsWith('stab:')) {
+      await update($, settingsPaneAtom, () => ({ tab: key.slice('stab:'.length) }))
+      return pressed
+    }
+    if (key.startsWith('open:sel:')) {
+      const el = key.slice('open:'.length)
+      await update($, settingsPaneAtom, p => ({ ...p, open: p.open === el ? undefined : el }))
+      return pressed
+    }
     if (key === 'loop:fold') {
       await update($, bandAtom, b => ({ ...b, loopFolded: !b.loopFolded }))
       return pressed
@@ -796,14 +836,16 @@ export const register: Register = on => {
       await $.ui.open({ id: PANE, title: T.paneTitle, columns: PANE_COLUMNS, closeOnEscape: true })
       return pressed
     }
+    if (key === 'chip:settings') {
+      const shown = await iaso.settings(io, link)
+      if (typeof shown !== 'string') await update($, settingsAtom, () => shown)
+      await $.ui.open({ id: SETTINGS_PANE, title: T.settingsTitle, columns: PANE_COLUMNS, closeOnEscape: true })
+      return pressed
+    }
     const opens = key.startsWith('chip:') ? key.slice('chip:'.length) : key === 'known' ? 'problems' : key
     if (CLASSES.includes(opens)) {
       await refreshLoops($, io, link, true)
       await refreshKnown($, io, link)
-      if (opens === 'settings') {
-        const shown = await iaso.settings(io, link)
-        if (typeof shown !== 'string') await update($, settingsAtom, () => shown)
-      }
       await update($, paneAtom, p => ({ ...p, known: true, cls: opens, row: undefined, loops: p.loops ?? { type: LOOP_TYPES[0]!, open: [] } }))
       await $.ui.open({ id: PANE, title: T.paneTitle, columns: PANE_COLUMNS, closeOnEscape: true })
       return pressed
@@ -908,6 +950,17 @@ export const register: Register = on => {
     return {}
   })
 
+  on('ui.render', { component: 'Pane', requestId: SETTINGS_PANE }, async ($, e) => {
+    let theme: unknown
+    try {
+      theme = (await $.config.list()).find(row => row.key === 'theme')?.value
+    } catch {
+      // a surface without the settings rows: the dark shade
+    }
+    paneWidth = Math.max(24, Number(e.props.bodyColumns) || 80)
+    return settingsPane(uiOf($, e), await read($, settingsAtom), await read($, settingsPaneAtom), iasoColor(theme))
+  })
+
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const ui = uiOf($, e)
     let theme: unknown
@@ -918,7 +971,7 @@ export const register: Register = on => {
     }
     const link = await read($, linkAtom)
     paneWidth = Math.max(24, Number(e.props.bodyColumns) || 80) // the body the host really gave
-    return classPane(ui, await read($, viewAtom), await read($, loopsAtom), await read($, knownAtom), await read($, settingsAtom), await read($, paneAtom),
+    return classPane(ui, await read($, viewAtom), await read($, loopsAtom), await read($, knownAtom), await read($, paneAtom),
       link?.session ?? '', iasoColor(theme), brassColor(theme))
   })
 }
