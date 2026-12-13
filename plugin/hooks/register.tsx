@@ -187,7 +187,7 @@ function stepsOf(ui: Ui, r: IasoLoopRow, shown: string | undefined, color: strin
 
 /** One row of the pane's class (SR-410): folded it is one line, glyph, title, short state;
  * expanded, the title in bold plum, 2-4 dim detail lines and the actions row. */
-type Row = { id: string; glyph: string; title: string; state: string; live: boolean; details: string[]; actions: any[]; color?: string; extra?: any[] }
+type Row = { id: string; glyph: string; title: string; state: string; live: boolean; details: string[]; actions: any[]; color?: string; extra?: any[]; column?: boolean }
 
 const CLASSES = ['loops', 'studies', 'problems', 'judge', 'build', 'settings']
 
@@ -214,19 +214,48 @@ function problemRows(known: IasoKnown): Row[] {
   }))
 }
 
-/** The settings class's rows (SR-543): one per tab; expanded, its value and, for the evaluator mode, the two choices. */
+/** The settings class's rows (SR-543..SR-548): a row per model part, the self-fix choice, a row per
+ * coding agent's default, the evaluator mode; expanded, the current value and one button per
+ * variant, the current one bold. */
 function settingsRows(ui: Ui, s: IasoSettings, color: string): Row[] {
   const { Button, Text } = ui
-  const pick = (v: string, label: string) => (
-    <Button key={`act:evaluator:${v}`} plain onPress={() => {}}>
-      <Text key={`act:evaluator:${v}:text`} bold={s.evaluator_mode === v} color={color}>{label}</Text>
+  const pick = (key: string, label: string, on: boolean) => (
+    <Button key={key} plain onPress={() => {}}>
+      <Text key={`${key}:text`} bold={on} color={color}>{label}</Text>
     </Button>
   )
-  return s.tabs.map(t => ({
-    id: t, glyph: '○', title: t, state: t === 'evaluator mode' ? s.evaluator_mode : '', live: true,
-    details: t === 'evaluator mode' ? [T.settingsMode(s.evaluator_mode)] : [],
-    actions: t === 'evaluator mode' ? [pick('always', T.settingsAlways), pick('ask', T.settingsAsk)] : [],
-  }))
+  const rows: Row[] = []
+  for (const t of s.tabs) {
+    if (t === 'models') {
+      for (const r of s.models) {
+        const now = `${r.current.provider}:${r.current.model}`
+        rows.push({ id: `models:${r.part}`, glyph: '○', title: r.part, state: now, live: true, column: true,
+          details: [T.settingsCurrent(now),
+            ...r.offered.filter(o => o.reason).map(o => `${o.model}: ${o.reason}`),
+            ...r.not_offered.map(n => T.settingsNotOffered(n.provider, n.reason))].map(d => d.trim()),
+          actions: r.offered.map(o => pick(`act:model:${r.part}:${o.provider}:${o.model}`,
+            `${o.provider}:${o.model}${o.recommended ? ` (${T.settingsRecommended})` : ''}${o.free ? ` (${T.settingsFree})` : ''}`,
+            o.provider === r.current.provider && o.model === r.current.model)) })
+      }
+    } else if (t === 'self-fix') {
+      rows.push({ id: t, glyph: '○', title: t, state: s.self_fix, live: true, column: true,
+        details: [T.settingsCurrent(s.self_fix).trim()],
+        actions: ['wait', 'stay', 'up'].map(v => pick(`act:selffix:${v}`, T.settingsSelfFix[v]!, s.self_fix === v)) })
+    } else if (t === 'default agent') {
+      for (const a of s.agents) {
+        const now = s.default_agent[a] ?? T.settingsUnset
+        rows.push({ id: `agent:${a}`, glyph: '○', title: T.settingsAgent(a), state: now, live: true,
+          details: [T.settingsCurrent(now).trim()],
+          actions: s.providers.map(p => pick(`act:agent:${a}:${p}`, p, s.default_agent[a] === p)) })
+      }
+    } else {
+      rows.push({ id: t, glyph: '○', title: t, state: t === 'evaluator mode' ? s.evaluator_mode : '', live: true,
+        details: t === 'evaluator mode' ? [T.settingsMode(s.evaluator_mode).trim()] : [],
+        actions: t === 'evaluator mode' ? [pick('act:evaluator:always', T.settingsAlways, s.evaluator_mode === 'always'),
+          pick('act:evaluator:ask', T.settingsAsk, s.evaluator_mode === 'ask')] : [] })
+    }
+  }
+  return rows
 }
 
 /** The build class's rows (SR-413): each misalignment red, expanded to the fix; "could not check" in plain colour. */
@@ -292,7 +321,7 @@ function classPane(ui: Ui, view: IasoView, loops: IasoLoops, known: IasoKnown, s
         </Button>
         {r.details.map((d, n) => <Text key={`row:${cls}:${r.id}:d${n}`} dimColor>{cutTo(`  ${d}`)}</Text>)}
         {r.extra}
-        <Box key={`row:${cls}:${r.id}:actions`} flexDirection="row" gap={1}>{r.actions}</Box>
+        <Box key={`row:${cls}:${r.id}:actions`} flexDirection={r.column ? 'column' : 'row'} gap={r.column ? 0 : 1}>{r.actions}</Box>
       </Box>
     ) : (
       <Button key={`row:${cls}:${r.id}`} plain onPress={() => {}}>
@@ -752,7 +781,7 @@ export const register: Register = on => {
       await refreshKnown($, io, link)
       if (opens === 'settings') {
         const shown = await iaso.settings(io, link)
-        if (shown) await update($, settingsAtom, () => shown)
+        if (typeof shown !== 'string') await update($, settingsAtom, () => shown)
       }
       await update($, paneAtom, p => ({ ...p, known: true, cls: opens, row: undefined, loops: p.loops ?? { type: LOOP_TYPES[0]!, open: [] } }))
       await $.ui.open({ id: PANE, title: T.paneTitle, columns: PANE_COLUMNS, closeOnEscape: true })
@@ -775,11 +804,19 @@ export const register: Register = on => {
         const ran = await iaso.chooseStudy(io, link, slug, act === 'notnow' ? 'none' : act === 'text' ? 'md' : act) // EX-2
         line = ran.ok ? '' : T.chooseFailed
       }
-    } else if (key.startsWith('act:evaluator:') && pane.cls === 'settings') {
-      // SR-543 EX-2: the choice is saved in the owner's settings, then the pane reads it back
-      const saved = await iaso.settings(io, link, { tab: 'evaluator mode', value: key.slice('act:evaluator:'.length) })
-      if (saved) await update($, settingsAtom, () => saved)
-      else line = T.settingsFailed
+    } else if (key.startsWith('act:') && pane.cls === 'settings') {
+      // SR-543..SR-548: the press is saved in the owner's settings, then the pane reads it back
+      const act = key.slice('act:'.length)
+      const [kind, ...rest] = act.split(':')
+      let change: Record<string, unknown> | null = null
+      if (kind === 'evaluator') change = { tab: 'evaluator mode', value: rest.join(':') }
+      else if (kind === 'selffix') change = { tab: 'self-fix', value: rest.join(':') }
+      else if (kind === 'agent') change = { tab: 'default agent', agent: rest[0], value: rest.slice(1).join(':') }
+      else if (kind === 'model') change = { tab: 'models', part: rest[0], choice: rest.slice(1).join(':') } // model names may hold ':'
+      if (change === null) return pressed
+      const saved = await iaso.settings(io, link, change)
+      if (typeof saved !== 'string') await update($, settingsAtom, () => saved)
+      else line = saved || T.settingsFailed
     } else if (key === 'act:reopen' && pane.cls === 'loops' && pane.row) {
       // SR-394: the press opens a new session on the expanded idle loop; iaso's line says it or gives the command
       const loop = pane.row
