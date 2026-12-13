@@ -141,7 +141,30 @@ def open_loop(root: Path, session: str, digest: str, at: str = "") -> Path:
             "baseline": design.commit(root, "HEAD"),
             "stages": {stage: {"state": "open"} for stage in STAGES}, "tasks": None,
             "stopped": None})
+        _set_stage(root, "", "clarify")
     return path
+
+
+def _set_stage(root: Path, intent: str, stage: str) -> str:
+    """SR-589: move the loop of this work copy to ``stage`` (never main's: its general
+    protection stands). "" when moved or no stage applies, else why the move was refused."""
+    from iaso import stages
+
+    if not stages.is_work_copy(root):
+        return ""
+    try:
+        if stage == "clarify" or stage == "proven":
+            # proven: iaso records the proofs into the frozen records during build, so no
+            # fingerprint check here (the build's other changes were checked at turn ends)
+            if stage == "clarify" or stages.current(root, intent) == "build":
+                stages.set_stage(root, intent, stage)
+        elif stages.current(root, intent) == stages.STAGES[stages.STAGES.index(stage) - 1]:
+            stages.advance(root, intent)
+    except stages.FrozenChanged as exc:
+        return str(exc)
+    except (RuntimeError, ValueError, OSError):
+        pass   # no git folder: no stage to move
+    return ""
 
 
 def loops(root: Path, session: str | None = None) -> list[tuple[Path, dict[str, Any]]]:
@@ -405,9 +428,17 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
         for finding in blocking:
             print(f"  {finding['level']}: {finding['what']}", file=sys.stderr)
         return EXIT_FINDINGS
-    if args.stage == "clarify" and _contradictions(core, args.intent):
-        _stop(path, data, "the clarify gate: a contradicted record to settle")
+    held = _questions_open(core, args.intent)
+    if held:   # SR-594: a judge question holds the next stage change, never an edit
+        _stop(path, data, f"the {args.stage} gate: {len(held)} question(s) to answer")
+        print(f"iaso: the {args.stage} gate does not pass: {len(held)} question(s) on "
+              f"{args.intent}'s records wait for the owner's answer:", file=sys.stderr)
+        for key in held:
+            print(f"  {key}", file=sys.stderr)
         return EXIT_FINDINGS
+    if args.stage == "clarify" and _contradictions(core, args.intent, path, data):
+        return EXIT_FINDINGS
+    data.pop("judge_down", None)   # an owner's /iaso go releases one refusal only
     if args.stage == "clarify" and _coverage(core, args, path, data):
         return EXIT_FINDINGS
     if args.stage == "plan" and _plan_checks(core, args, path, data):
@@ -583,11 +614,42 @@ def _open_preview(root: Path, slug: str) -> None:
               file=sys.stderr)
 
 
-def _contradictions(core: Any, intent: str) -> bool:
-    """report-0ac085dc: whether ``intent`` or one of its requirements contradicts a live intent
-    or requirement, confirmed or not, that nothing settles; each one is printed with the way
-    out. The agent's findings file does not decide this: the records are judged here. A judge
-    that cannot run is said and holds nothing (INT-029: nothing stands in for it)."""
+def _questions_open(core: Any, intent: str) -> list[str]:
+    """SR-594: the judge's open questions on ``intent`` or its requirements."""
+    from iaso import questions
+
+    own = {intent, *requirements_of(core, intent)}
+    try:
+        waiting = questions.open_(core.root)
+    except (OSError, ValueError, RuntimeError):
+        return []
+    return [q["key"] for q in waiting if own & set(q.get("records") or ())]
+
+
+def _owner_go_since(core: Any, session: str, since: str) -> bool:
+    """Whether the owner typed ``/iaso go`` in ``session`` after ``since``."""
+    from iaso.approvals import is_owner_entry
+    from iaso.understand import clarify
+
+    for line in core.paths.prompt_lines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, Mapping) and entry.get("session") == session \
+                and str(entry.get("at") or "") > since and is_owner_entry(entry) \
+                and clarify.is_typed_go(str(entry.get("text") or "")):
+            return True
+    return False
+
+
+def _contradictions(core: Any, intent: str, path: Path, data: dict[str, Any]) -> bool:
+    """report-0ac085dc: whether the clarify gate is held because ``intent`` or one of its
+    requirements contradicts a live intent or requirement, confirmed or not, that nothing
+    settles; each one is printed with the way out. The agent's findings file does not decide
+    this: the records are judged here. SR-594: a judge that cannot be reached refuses the gate
+    at once, naming the next step (retry, or the owner's /iaso go); nothing stands in for it
+    (INT-029) and no edit waits."""
     from iaso.awareness import early
 
     try:
@@ -598,8 +660,19 @@ def _contradictions(core: Any, intent: str) -> bool:
         return False
     for note in notes:
         print(note, file=sys.stderr)
+    down = [n for n in notes if early.could_not_judge(n.removeprefix("iaso: "))]
+    if down and not (data.get("judge_down")
+                     and _owner_go_since(core, path.parent.parent.name, data["judge_down"])):
+        data["judge_down"] = _now()
+        _stop(path, data, "the clarify gate: no judge reachable")
+        print(f"iaso: the clarify gate does not pass: no judge could be reached to check "
+              f"{intent} against the live records. Run the gate again (retry) when the judge "
+              "is back, or ask the owner to type /iaso go to pass it without the judge; "
+              "edits go on meanwhile.", file=sys.stderr)
+        return True
     if not found:
         return False
+    _stop(path, data, "the clarify gate: a contradicted record to settle")
     index = core.index()
     print(f"iaso: the clarify gate does not pass: {intent} overlaps or contradicts "
           f"{len(found)} live record(s) and nothing settles it. Ask the owner each one with "
@@ -694,6 +767,8 @@ def cmd_done(core: Any, args: argparse.Namespace) -> int:
     missing += [f"{row['id']} ({row['title']}): proof {row['why']} "
                 f"(iaso evaluate proof {args.intent}: one evaluator for the intent)"
                 for row in proof.unverified(core, required)]
+    missing += [f"question open on {args.intent}'s records: {key}"     # SR-594
+                for key in _questions_open(core, args.intent)]
     if missing:
         _draw_proofs(core, data)    # the task the band keeps is the real state, not stale words
         _stop(path, data, "proof shown" if _passed(data, "plan") else "the plan gate")
