@@ -115,32 +115,31 @@ def test_dead_pid_claims_are_dropped(core) -> None:
 MEASURE = textwrap.dedent("""
     import resource, sys
     from pathlib import Path
-    from iaso.api import open_core
     from iaso.understand import summary, worker
-    worker.start_detached = lambda root, session: None
-    root = Path(sys.argv[1]); mode = sys.argv[2]
-    core = open_core(root)
-    summary.queue_after_stop(root, "s-rss", {"turn_start": 1.0, "prompt_digest": "x"}, None)
-    if mode == "full":
-        from iaso.understand import judge
-        judge.open_anywhere(core)
-        core.status(sorted(core.index()))
-    summary.after_stop(core, "s-rss")
-    print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+    worker.start_detached = lambda root, session: sys.exit("a worker was started")
+    turn = {"turn_start": 1.0, "prompt_digest": "x"}
+    summary.queue_after_stop(Path(sys.argv[1]), sys.argv[2], turn, None)
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    print(peak // 1024 if sys.platform == "darwin" else peak)
 """)
 
-
-def _peak(root: Path, mode: str) -> int:
-    import os
-    env = {**os.environ, "PYTHONPATH": str(Path(summary.__file__).parents[2])}
-    out = subprocess.run([sys.executable, "-c", MEASURE, str(root), mode], env=env,
-                         capture_output=True, text=True, check=True, timeout=120)
-    return int(out.stdout.split()[-1])
+# What the quiet turn end may cost: the hook's own process, interpreter and imports. The
+# full one measured 553 MB on this repository (2026-12-12), so the bound is far below it.
+QUIET_BUDGET_KB = 120 * 1024
 
 
 def test_idle_turn_end_peak_is_far_below_the_full_one(core) -> None:
-    """SR-554 EX-1: the memory an idle turn end costs is a small fraction of the full one."""
-    summary.queue_after_stop(core.root, SESSION, TURN, None)
-    summary.after_stop(core, SESSION)
-    quiet, full = _peak(core.root, "quiet"), _peak(core.root, "full")
-    assert quiet < 0.5 * full, (quiet, full)
+    """SR-554 EX-1: when nothing waits, the turn end costs only the hook's own process.
+
+    No worker starts (the child exits if one would), so no record-wide status is built; its
+    peak stays under a budget far below the 553 MB full turn end measured on a real project.
+    A scratch repo cannot reproduce that full peak (its records are too few to weigh), so the
+    full figure is measured on the real repository by scripts/measure_turn_end.py."""
+    pytest.importorskip("resource", reason="peak memory is read with the POSIX resource module")
+    _quiet_turn_end(core)
+    import os
+    env = {**os.environ, "PYTHONPATH": str(Path(summary.__file__).parents[2])}
+    out = subprocess.run([sys.executable, "-c", MEASURE, str(core.root), SESSION], env=env,
+                         capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stderr
+    assert int(out.stdout.split()[-1]) < QUIET_BUDGET_KB
