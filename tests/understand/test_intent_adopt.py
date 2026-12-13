@@ -104,3 +104,25 @@ def test_a_worktree_gate_names_the_loop_left_in_main_and_adopt_takes_an_unclaime
     answers = [e.payload["session"] for e in open_core(wt).events()
                if e.kind == "question-answer"]
     assert answers == [OLD]   # read through the other checkouts, never copied under the new session
+
+
+@pytest.mark.sr("SR-291")
+def test_sr291_ex10_main_copy_keeps_step_with_the_worktree_once_it_is_gone(
+        repo: Path, tmp_path: Path) -> None:
+    """SR-291 EX-10 (report-abdf42aa): the loop goes on to build in the worktree it was
+    handed to; when that worktree is gone the band shows main's copy, which must carry
+    the step the loop reached, not its stale pre-handover clarify."""
+    old = _opened(repo)
+    wt = tmp_path / "wt"
+    git(repo, "worktree", "add", "-q", "-b", "impl/y", str(wt))
+    assert _adopt(wt) == 0
+    mine_path = cmd_intent.loop_path(wt, NEW, DIGEST)
+    mine = files.read_json(mine_path)
+    mine["stages"]["plan"] = {"state": "passed"}
+    mine["tasks"] = {"label": "building", "done": 1, "total": 3}
+    cmd_intent.save(mine_path, mine)
+    git(repo, "worktree", "remove", "--force", str(wt))
+    main_copy = files.read_json(old)
+    assert main_copy["step"] == "build"
+    assert main_copy["tasks"]["label"] == "building"
+    assert main_copy["handed_to"]["session"] == NEW
