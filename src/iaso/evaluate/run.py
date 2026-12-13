@@ -475,7 +475,8 @@ def _rmtree(path: Path) -> None:
 
     def writable(function, name, error):
         try:
-            os.chmod(name, stat.S_IWRITE)
+            os.chmod(os.path.dirname(name), stat.S_IRWXU)
+            os.chmod(name, stat.S_IWRITE | stat.S_IRWXU)
             function(name)
         except OSError:
             pass

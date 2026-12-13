@@ -5,11 +5,10 @@ from __future__ import annotations
 
 import json
 import shutil
-import stat
-import sys
 from pathlib import Path
 
 import pytest
+from fakecommand import write_command as _write_command
 
 from iaso.contracts import Job
 
@@ -18,19 +17,8 @@ SCHEMA = {"type": "object", "properties": {"n": {"type": "integer"}}, "required"
 
 
 def write_command(path: Path, source: str) -> Path:
-    """A fake command ``path`` running the Python ``source``: a shebang script where POSIX runs
-    one, a ``.cmd`` calling the interpreter on a ``.py`` on Windows (which finds only
-    ``<name>.cmd`` through PATHEXT). Returns the file a lookup of ``path.name`` finds."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if sys.platform == "win32":
-        script = path.with_name(path.name + ".py")
-        script.write_text(source, encoding="utf-8")
-        launcher = path.with_name(path.name + ".cmd")
-        launcher.write_text(f'@"{sys.executable}" "{script}" %*\r\n', encoding="utf-8")
-        return launcher
-    path.write_text(f"#!{sys.executable}\n{source}", encoding="utf-8")
-    path.chmod(path.stat().st_mode | stat.S_IEXEC)
-    return path
+    """A fake command at ``path`` (see ``fakecommand.write_command``)."""
+    return _write_command(path.parent, path.name, source)
 
 
 def fake_commands(bin_dir: Path, *, codex: bool = True, claude: bool = True,
