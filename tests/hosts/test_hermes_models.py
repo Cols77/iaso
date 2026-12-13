@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from fakecommand import fake_needs_exe
 from hosts.fake_hermes import install_fake_hermes, put_on_path
 from hosts_helpers import git, make_project
 
@@ -161,6 +162,7 @@ def test_ex3_a_job_without_the_key_runs_nothing_and_names_the_variable(
 
 
 @pytest.mark.sr("SR-474")
+@fake_needs_exe()
 def test_ex2_every_free_model_rate_limited_retries_once_on_the_paid_one_and_says_so(
         hermes_home: Path, tmp_path: Path, monkeypatch) -> None:
     (hermes_home / "config.yaml").write_text(
@@ -178,6 +180,7 @@ def test_ex2_every_free_model_rate_limited_retries_once_on_the_paid_one_and_says
 
 
 @pytest.mark.sr("SR-474")
+@fake_needs_exe()
 def test_ex2_a_free_answer_is_never_reported_as_paid(
         hermes_home: Path, tmp_path: Path, monkeypatch) -> None:
     (hermes_home / "config.yaml").write_text(

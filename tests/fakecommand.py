@@ -35,3 +35,16 @@ def system_path() -> str:
     if sys.platform == "win32":     # git as found at import, before a test narrows the PATH
         return str(Path(_GIT).parent) if _GIT else ""
     return os.pathsep.join(["/usr/bin", "/bin"])
+
+
+def fake_needs_exe():
+    """A skip mark for a test whose fake command must receive a multi-line argument: on
+    Windows the fake is a .cmd file and cmd.exe cuts every argument after its first line, so the
+    fake never sees the prompt's later lines (the real Hermes is an .exe and is not affected).
+    Remove the mark when the fake is a real executable."""
+    import pytest
+
+    return pytest.mark.skipif(
+        sys.platform == "win32",
+        reason="the fake command is a .cmd file and cmd.exe drops the lines after the first of "
+               "an argument; a real .exe fake is needed (the real Hermes is not affected)")
