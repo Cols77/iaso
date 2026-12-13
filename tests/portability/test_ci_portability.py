@@ -34,7 +34,8 @@ def test_hermes_key_file_is_written_without_fchmod(tmp_path: Path, monkeypatch) 
     monkeypatch.delattr(os, "fchmod", raising=False)
     assert models.write_key(tmp_path, "k-1") == "changed"
     assert "k-1" in (tmp_path / ".env").read_text("utf-8")
-    assert stat.S_IMODE((tmp_path / ".env").stat().st_mode) == 0o600
+    if sys.platform != "win32":     # Windows files have no owner-only mode: S_IMODE is always 0o666
+        assert stat.S_IMODE((tmp_path / ".env").stat().st_mode) == 0o600
 
 
 def test_old_run_folders_with_read_only_parts_are_removed(tmp_path: Path) -> None:

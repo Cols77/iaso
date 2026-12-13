@@ -330,7 +330,8 @@ def test_launch_table_per_platform() -> None:
     assert REAL_LAUNCH(["claude", 'say "hi"'], Path("/w d"), spawn=spawn, env={}, platform="darwin")
     assert seen[0] == ["wt", "-d", str(Path("/w d")), "claude", "a b"]
     assert seen[1][:2] == ["osascript", "-e"]
-    assert f"""cd '{Path("/w d")}' && claude 'say \\"hi\\"'""" in seen[1][2]
+    where = str(Path("/w d")).replace("\\", "\\\\")     # AppleScript text escapes a backslash
+    assert f"""cd '{where}' && claude 'say \\"hi\\"'""" in seen[1][2]
     assert REAL_LAUNCH(["c"], Path("/w"), which=lambda p: None, env={"DISPLAY": ":0"},
                        platform="linux") is False
 
