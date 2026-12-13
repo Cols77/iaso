@@ -14,6 +14,7 @@ import pytest
 from conftest import git
 from understand.test_question_scope import (  # noqa: F401  two_records is a fixture
     ASK_1,
+    ASK_2,
     _asks,
     _branch_changing_sr001,
     two_records,
@@ -318,3 +319,37 @@ def test_592_clarify_wait_in_a_work_copy_reads_the_statuses_once_and_answers_at_
     assert cmd_clarify.run("clarify", argv) == 0
     assert time.perf_counter() - start < 1.0
     assert len(calls) <= 1, f"every record's status was computed {len(calls)} times"
+
+
+@pytest.mark.sr("SR-592")
+def test_592_clarify_wait_never_opens_a_sibling_checkout_whose_questions_are_on_other_records(
+        two_records: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    """A sibling work copy holding a landing (``cli``) question on SR-002 cannot add a question
+    for a branch changing SR-001: ``clarify --wait`` answers within a second without opening
+    that checkout's core (each open reads every log: 60-99 s measured)."""
+    from iaso import api
+    from iaso.understand import cmd_clarify
+
+    wt = _branch_changing_sr001(two_records, tmp_path)
+    other = tmp_path / "other"
+    git(two_records, "worktree", "add", "-q", "-b", "other", str(other))
+    index = open_core(other).index()
+    files.write_json_atomic(judge.questions_path(other, files.CLI_SESSION), [
+        {"key": judge.question_key(ASK_2), "job": "judge-0000000000000002",
+         "records": [{"id": "SR-002", "hash": index["SR-002"].hash}], "question": ASK_2,
+         "header": "Receipt", "options": [{"label": "Yes", "description": ""},
+                                          {"label": "No", "description": ""}]}])
+    opened: list[Path] = []
+    real = api.open_core
+
+    def counted(root: Any, *a: Any, **k: Any) -> Any:
+        opened.append(Path(root).resolve())
+        return real(root, *a, **k)
+
+    monkeypatch.setattr(api, "open_core", counted)
+    start = time.perf_counter()
+    argv = ["--wait", "--json", "--root", str(wt), "--session", "s-idle", "--timeout", "5"]
+    assert cmd_clarify.run("clarify", argv) == 0
+    assert time.perf_counter() - start < 1.0
+    assert other.resolve() not in opened, \
+        "clarify --wait opened a checkout with no question on its work"
