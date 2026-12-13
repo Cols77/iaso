@@ -63,6 +63,17 @@ export const GUARD_TABLE: GuardRow[] = [
   },
   {
     "words": [
+      "loops",
+      "repair",
+      "--apply"
+    ],
+    "firstOf": [],
+    "unless": null,
+    "legacy": false,
+    "why": "only the owner can do this, in their own terminal or by a button"
+  },
+  {
+    "words": [
       "config",
       "evaluator"
     ],
