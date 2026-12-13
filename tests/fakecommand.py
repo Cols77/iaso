@@ -26,10 +26,12 @@ def write_command(directory: Path, name: str, source: str) -> Path:
     return path
 
 
+_GIT = shutil.which("git")
+
+
 def system_path() -> str:
     """A PATH with the system commands and git but no claude, codex or hermes: the system
     folders on POSIX; on Windows the folder of git (the shell is found through %ComSpec%)."""
-    if sys.platform == "win32":
-        git = shutil.which("git")
-        return str(Path(git).parent) if git else ""
+    if sys.platform == "win32":     # git as found at import, before a test narrows the PATH
+        return str(Path(_GIT).parent) if _GIT else ""
     return os.pathsep.join(["/usr/bin", "/bin"])
