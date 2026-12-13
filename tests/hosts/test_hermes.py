@@ -870,7 +870,7 @@ def _hook_plugin(project: Path, tmp_path: Path, monkeypatch, name: str):
         """The logged calls of ``events``; background ones are awaited until ``wait`` arrive."""
         import time
 
-        deadline = time.monotonic() + 8
+        deadline = time.monotonic() + 60     # returns once ``wait`` arrive: room for slow machines
         while True:
             found = ([json.loads(x) for x in log.read_text("utf-8").splitlines()]
                      if log.exists() else [])
