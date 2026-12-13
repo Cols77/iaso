@@ -6,8 +6,11 @@ alone (``frozen``), never by a judge's reading."""
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import re
+import subprocess
+from collections.abc import Iterable
 from pathlib import Path
 
 from iaso.paths import IasoPaths
@@ -36,8 +39,11 @@ def current(root: Path | str, intent: str) -> str | None:
 def _write(root: Path | str, intent: str, stage: str) -> None:
     path = _file(root, intent)
     path.parent.mkdir(parents=True, exist_ok=True)
+    _chmod(root, _state(root, intent).get("fingerprint") or {}, True)   # SR-591: unfreeze, then
+    fingerprint = _frozen_files(root, stage)                            # freeze this stage's
+    _chmod(root, fingerprint, False)
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"stage": stage}), encoding="utf-8")
+    tmp.write_text(json.dumps({"stage": stage, "fingerprint": fingerprint}), encoding="utf-8")
     tmp.replace(path)
 
 
@@ -57,6 +63,10 @@ def advance(root: Path | str, intent: str) -> str:
     now = current(root, intent)
     if now is None or now == "done":
         raise ValueError(f"{intent} has no stage after {now}")
+    changed = check_fingerprint(root, intent)
+    if changed:
+        raise FrozenChanged(f"iaso: frozen files changed by other means at {now}: "
+                            + ", ".join(changed[:8]))
     nxt = STAGES[STAGES.index(now) + 1]
     _write(root, intent, nxt)
     return nxt
@@ -98,6 +108,54 @@ def active(root: Path | str) -> tuple[str, str] | None:
     return (files[-1].stem, current(root, files[-1].stem) or "") if files else None
 
 
+def _kind(rel: str) -> str:
+    if rel.startswith(".iaso/"):
+        return "" if rel.startswith(_NOT_RECORDS) else "records"
+    return "code"
+
+
+class FrozenChanged(RuntimeError):
+    """A frozen file differs from its fingerprint: it changed by some other means."""
+
+
+def _frozen_files(root: Path | str, stage: str) -> dict[str, str]:
+    """{path: sha1} of the tracked files ``stage`` freezes."""
+    out = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True,
+                         check=True).stdout.decode("utf-8", "replace")
+    found: dict[str, str] = {}
+    for rel in filter(None, out.split("\0")):
+        if _kind(rel) in FROZEN.get(stage, ()):
+            try:
+                found[rel] = hashlib.sha1((Path(root) / rel).read_bytes()).hexdigest()
+            except OSError:
+                pass   # a tracked file deleted in the work tree: the fingerprint names it later
+    return found
+
+
+def _state(root: Path | str, intent: str) -> dict:
+    try:
+        return json.loads(_file(root, intent).read_text(encoding="utf-8"))
+    except (OSError, ValueError, RuntimeError):
+        return {}
+
+
+def check_fingerprint(root: Path | str, intent: str) -> list[str]:
+    """SR-591: the frozen files that differ from the fingerprint taken at the last stage change."""
+    want = _state(root, intent).get("fingerprint") or {}
+    have = _frozen_files(root, _state(root, intent).get("stage", "")) if want else {}
+    return sorted(p for p in want.keys() | have.keys() if want.get(p) != have.get(p))
+
+
+def _chmod(root: Path | str, rels: Iterable[str], writable: bool) -> None:
+    for rel in rels:
+        path = Path(root) / rel
+        try:
+            mode = path.stat().st_mode
+            path.chmod(mode | 0o200 if writable else mode & ~0o222)
+        except OSError:
+            pass
+
+
 def frozen(root: Path | str, rel: str) -> str:
     """The refusal text for a write of ``rel`` (a path in the checkout) at the active stage,
     or "". Depends on the stage and the path only."""
@@ -108,10 +166,7 @@ def frozen(root: Path | str, rel: str) -> str:
     if not rel:
         return ""   # outside this checkout
     rel = re.sub(r"^\.iaso/wt/[^/]+/", "", rel.replace("\\", "/").lstrip("/"))
-    if rel.startswith(".iaso/"):
-        kind = "" if rel.startswith(_NOT_RECORDS) else "records"
-    else:
-        kind = "code"
+    kind = _kind(rel)
     if kind not in FROZEN[stage]:
         return ""
     back = {"clarify": "clarify", "plan": "clarify", "build": "plan", "done": "build"}[stage]

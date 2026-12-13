@@ -247,6 +247,24 @@ def shell_writes(command: str, root: Path | str = ".") -> str:
                        lambda m: m.group(0) if m.group(0)[0] in "\"'" else ">", command))
 
 
+def shell_targets(root: Path | str, command: str) -> list[str]:
+    """SR-591: the checkout paths a command writes: redirect targets, and the path words of a
+    writing command (sed -i, tee, cp, mv, rm, touch ...).
+    shortcut: relative paths resolve against the checkout root, not a ``cd`` in the chain."""
+    from iaso.guard import _base, _segments, _without_heredocs, _words
+
+    found: list[str] = []
+    for seg in _segments(_without_heredocs(command)):
+        words = _unwrap(_words(seg))
+        name = _base(words[0]).lower() if words else ""
+        rest = words[1:]
+        writes = name in _WRITE_ANY or name in _WRITE_DEST or name in ("patch", "dd") or (
+            name in _IN_PLACE and any(re.fullmatch(r"-[A-Za-z]*i.*|--in-place", w) for w in rest))
+        found += _redirects(seg) + ([w.removeprefix("of=") for w in rest if not w.startswith("-")]
+                                    if writes else [])
+    return [_rel(root, str(Path(root) / w)) for w in found if w and "$" not in w]
+
+
 def decide(root: Path | str, session: str, tool: str,
            tool_input: dict[str, Any] | None = None,
            data: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -278,6 +296,16 @@ def decide(root: Path | str, session: str, tool: str,
 
         try:
             reason = stages.frozen(root, _rel(root, _edit_path(tool_input)))
+        except Exception:  # noqa: BLE001 - a hook never blocks on its own failure
+            reason = ""
+        if reason:
+            return _deny(reason)
+    if tool == "Bash" and tool_input is not None:   # SR-591: the same freeze for a shell command
+        from iaso import stages
+
+        try:
+            reason = next(filter(None, (stages.frozen(root, rel) for rel in shell_targets(
+                root, str(tool_input.get("command") or "")))), "")
         except Exception:  # noqa: BLE001 - a hook never blocks on its own failure
             reason = ""
         if reason:
