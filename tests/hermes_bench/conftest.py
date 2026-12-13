@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fakecommand import write_command
 
 from bench.hermes import attempt as A
 from bench.hermes import policy as P
@@ -24,7 +25,7 @@ MODEL = "test/model:free"
 TABLE = ("create table if not exists sessions (id text, model text, api_call_count integer, "
          "input_tokens integer, estimated_cost_usd real)")
 
-FAKE_HERMES = r'''#!PYTHON
+FAKE_HERMES = r'''
 import json, os, pathlib, sqlite3, subprocess, sys, time
 args = sys.argv[1:]
 assert args[:1] == ["chat"] and "--oneshot" in args and "-z" not in args, args
@@ -57,7 +58,7 @@ print(f"session_id: {sid}", file=sys.stderr)
 print(step.get("reply", "Done."))
 '''
 
-FAKE_IASO = r'''#!PYTHON
+FAKE_IASO = r'''
 import json, os, pathlib, sys, time
 args = sys.argv[1:]
 pathlib.Path(os.environ["FAKE_STATE"] + ".iaso").open("a").write(" ".join(args) + "\n")
@@ -92,11 +93,8 @@ class Rig:
         for d in (self.bin, self.usage):
             d.mkdir()
         for name, text in (("hermes", FAKE_HERMES), ("iaso", FAKE_IASO)):
-            path = self.bin / name
-            path.write_text(text.replace("#!PYTHON", "#!" + sys.executable)
-                            .replace('"MODEL"', json.dumps(MODEL))
-                            .replace("db.execute(TABLE)", f"db.execute({TABLE!r})"))
-            path.chmod(0o755)
+            write_command(self.bin, name, text.replace('"MODEL"', json.dumps(MODEL))
+                          .replace("db.execute(TABLE)", f"db.execute({TABLE!r})"))
         self.state, self.script = tmp / "fake.count", tmp / "fake.json"
         self.merge = tmp / "merge.json"
         self.db = tmp / "state.db"          # Hermes's session store, empty until a test fills it

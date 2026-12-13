@@ -54,7 +54,7 @@ def test_ex3_accept_approve_and_waive_are_never_granted(question) -> None:
 
 def test_the_policy_is_frozen_in_the_attempt_folder_with_its_hash(tmp_path) -> None:
     source = tmp_path / "p.json"
-    source.write_text(POLICY.read_text())
+    source.write_bytes(POLICY.read_bytes())   # text mode would write CRLF on Windows
     frozen = P.freeze(source, tmp_path.joinpath("a").mkdir() or tmp_path / "a")
     source.write_text(json.dumps({"rules": []}))                   # edited after the freeze
     assert frozen.reply(FULL_RUN).rule == "full-run"
