@@ -57,8 +57,8 @@ T=$WORK
   cp -r repo/examples/free-shipping try; cd try
   git init -q; git add -A; git commit -q -m start
   ../repo/.venv/bin/python -m pytest -q 2>&1 | tail -1
-  IASO_HOME="$T/home" ../repo/.venv/bin/python -m iaso init > /dev/null
-  IASO_HOME="$T/home" ../repo/.venv/bin/python -m iaso status --card | head -1
+  IASO_HOME="$T/home" ../repo/.venv/bin/iaso init > /dev/null
+  IASO_HOME="$T/home" ../repo/.venv/bin/iaso status --card | head -1
 )
 echo "background iaso processes left in the clean folder (expect 0):"
 ps -eo args | grep "$T" | grep -c "iaso.*\(worker\|stay\)" || true
