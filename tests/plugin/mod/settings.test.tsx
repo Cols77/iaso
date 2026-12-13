@@ -58,20 +58,28 @@ async function open($: any, on: any, surface: 'terminal' | 'desktop', row: strin
   return { w, view }
 }
 
-const shown = async (view: any, key: string) => (await view.find({ key }))?.props.value
+// a setting's list: one Button per variant keyed `<element>|<value>`, the current one bold and marked
+const VALUES: Record<string, string[]> = {
+  'sel:model:judge': ['claude-code:sonnet', 'openrouter:meta/llama:free'], 'sel:selffix': ['wait', 'stay', 'up'],
+  'sel:agent:codex': ['claude-code', 'codex', 'hermes', 'openrouter'], 'sel:evaluator': ['always', 'ask'],
+}
+const shown = async (view: any, key: string) => {
+  for (const v of VALUES[key]!) if (JSON.stringify(await view.find({ key: `${key}|${v}` }) ?? '').includes('●')) return v
+  return undefined
+}
+const offered = async (view: any, key: string, values: string[]) =>
+  (await Promise.all(values.map(async v => (await view.find({ key: `${key}|${v}` })) !== undefined))).every(Boolean)
 
 for (const surface of SURFACES) {
   describe(`the settings class on the ${surface}`, () => {
     test('SR-544: a model pick saves it for its part, the key on stdin, never argv', async ($, on) => {
       const { w, view } = await open($, on, surface, 'models:judge')
-      const sel = await view.find({ key: 'sel:model:judge' })
-      expect(sel?.props.value).toBe('claude-code:sonnet')
-      expect(sel?.props.options).toEqual([
-        { value: 'claude-code:sonnet', label: 'claude-code:sonnet (recommended)' },
-        { value: 'openrouter:meta/llama:free', label: 'openrouter:meta/llama:free (free)' }])
+      expect(await shown(view, 'sel:model:judge')).toBe('claude-code:sonnet')
+      expect(await view.find({ type: 'Text', text: '● claude-code:sonnet (recommended)' })).toBeDefined()
+      expect(await view.find({ type: 'Text', text: '○ openrouter:meta/llama:free (free)' })).toBeDefined()
       expect(await view.find({ type: 'Text', text: '  codex not offered: not installed' })).toBeDefined()
       expect(await view.find({ type: 'Text', text: 'sonnet: best value' })).toBeDefined()
-      await view.select({ key: 'sel:model:judge', value: 'openrouter:meta/llama:free' })
+      await view.press({ key: 'sel:model:judge|openrouter:meta/llama:free' })
       const sent = saves(w)
       expect(sent.length).toBe(1)
       expect(sent[0]).toMatchObject({ tab: 'models', part: 'judge', choice: 'openrouter:meta/llama:free' })
@@ -80,27 +88,27 @@ for (const surface of SURFACES) {
       expect(await shown(view, 'sel:model:judge')).toBe('openrouter:meta/llama:free')
     })
 
-    test('SR-545: the self-fix Select offers wait, stay and up and saves the pick', async ($, on) => {
+    test('SR-545: the self-fix list offers wait, stay and up and saves the pick', async ($, on) => {
       const { w, view } = await open($, on, surface, 'self-fix')
-      expect((await view.find({ key: 'sel:selffix' }))?.props.options.map((o: any) => o.value)).toEqual(['wait', 'stay', 'up'])
+      expect(await offered(view, 'sel:selffix', ['wait', 'stay', 'up'])).toBe(true)
       expect(await shown(view, 'sel:selffix')).toBe('wait')
-      await view.select({ key: 'sel:selffix', value: 'up' })
+      await view.press({ key: 'sel:selffix|up' })
       expect(saves(w)[0]).toMatchObject({ tab: 'self-fix', value: 'up' })
       expect(await shown(view, 'sel:selffix')).toBe('up')
     })
 
-    test('SR-548: a coding agent row shows its default and a Select of the four providers', async ($, on) => {
+    test('SR-548: a coding agent row shows its default and a list of the four providers', async ($, on) => {
       const { w, view } = await open($, on, surface, 'agent:codex')
-      expect((await view.find({ key: 'sel:agent:codex' }))?.props.options.map((o: any) => o.value)).toEqual(['claude-code', 'codex', 'hermes', 'openrouter'])
+      expect(await offered(view, 'sel:agent:codex', ['claude-code', 'codex', 'hermes', 'openrouter'])).toBe(true)
       expect(await shown(view, 'sel:agent:codex')).toBe('codex')
-      await view.select({ key: 'sel:agent:codex', value: 'hermes' })
+      await view.press({ key: 'sel:agent:codex|hermes' })
       expect(saves(w)[0]).toMatchObject({ tab: 'default agent', agent: 'codex', value: 'hermes' })
       expect(await shown(view, 'sel:agent:codex')).toBe('hermes')
     })
 
     test('SR-543: the evaluator pick carries the key and the pane draws the saved answer', async ($, on) => {
       const { w, view } = await open($, on, surface, 'evaluator mode')
-      await view.select({ key: 'sel:evaluator', value: 'always' })
+      await view.press({ key: 'sel:evaluator|always' })
       expect(saves(w)[0]).toMatchObject({ tab: 'evaluator mode', value: 'always' })
       expect(typeof saves(w)[0].key).toBe('string')
       expect(await shown(view, 'sel:evaluator')).toBe('always')
@@ -112,7 +120,7 @@ for (const surface of SURFACES) {
       w.answer = (action, argv) => action === 'settings' && JSON.parse(w.runs[w.runs.length - 1]!.stdin || '{}').tab
         ? { exitCode: 3, data: null, stderr: 'iaso mod settings: the model is not offered here' } : ok(action, argv)
       const { view } = await open($, on, surface, 'self-fix', w)
-      await view.select({ key: 'sel:selffix', value: 'up' })
+      await view.press({ key: 'sel:selffix|up' })
       expect(w.toasts).toContain('the model is not offered here')
       expect(await shown(view, 'sel:selffix')).toBe('wait')
     })
