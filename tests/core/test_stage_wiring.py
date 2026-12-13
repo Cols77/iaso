@@ -180,6 +180,42 @@ def test_589_the_stage_and_access_sources_are_traced_to_their_requirements() -> 
     assert untraced_paths(open_core(root), ["src/iaso/access.py", "src/iaso/stages.py"]) == []
 
 
+# --------------------------------------------------------------------------- P9, SR-593
+
+
+@pytest.mark.sr("SR-593")
+def test_593_records_are_written_through_capture_never_by_hand(loop: Path, tmp_path: Path) -> None:
+    """DEC-876: record files belong to iaso capture. At clarify a direct edit or shell write of
+    SR-040 is refused naming ``iaso capture``; capture itself writes it at clarify, and at build
+    capture leaves the frozen record as it is."""
+    from capture.capture_helpers import run
+
+    from iaso import stages
+    from iaso.hosts.claude_code import pretool
+
+    record = ".iaso/requirements/SR-040.md"
+    assert stages.active(loop)[1] == "clarify"
+    for got in (_edit(loop, record), pretool.decide(
+            loop, SESSION, "Bash", {"command": f"echo x >> {record}"})):
+        reason = _denied(got)
+        assert reason, "a direct write of a record at clarify was allowed"
+        assert "iaso capture" in reason, f"the refusal does not name capture: {reason}"
+    doc = tmp_path / "update.json"
+    doc.write_text(json.dumps({"updates": [{"id": "SR-040", "add_examples": [
+        {"given": "a total of 1.005", "when": "it is rounded", "then": "it is 1.01"}]}]}),
+        encoding="utf-8")
+    assert run(loop, "capture", "--file", str(doc)) == 0
+    assert "1.005" in (loop / record).read_text(encoding="utf-8"), "capture did not write SR-040"
+    assert _run(loop, "gate", "clarify", "--intent", "INT-001", "--findings", _low(tmp_path)) == 0
+    assert _run(loop, "gate", "plan", "--intent", "INT-001", "--findings", _low(tmp_path)) == 0
+    before = (loop / record).read_bytes()
+    doc.write_text(json.dumps({"updates": [{"id": "SR-040", "add_examples": [
+        {"given": "a total of 2.005", "when": "it is rounded", "then": "it is 2.01"}]}]}),
+        encoding="utf-8")
+    assert run(loop, "capture", "--file", str(doc)) != 0, "capture wrote a record at build"
+    assert (loop / record).read_bytes() == before
+
+
 # --------------------------------------------------------------------------- P7, SR-594
 
 
