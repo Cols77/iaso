@@ -1,0 +1,5 @@
+{"revision":"ddb7e11a45fe1092d40c54abf8bb47ade95f1b2a2f84dd54ac9edf905fab9739","findings":[
+{"level":"low","what":"Cold read: goal, old route, new route, cost and status are clear from the brief alone. Fixed in this revision: who moves a stage, what a row owner is, and that records freeze from build were missing; the shell-write blind spot (computed paths) is now stated."},
+{"level":"low","what":"Plan items without a failing test are listed in the plan as a known gap: fingerprint check at turn end, one stage store across checkouts/sessions, plan gate accepting a revision reviewed from another session. The build adds each test first."},
+{"level":"low","what":"Open: the INT-168 branch (intent/agent-carries-loop) is not in main yet; merge main before building, keeping cmd_intent, guard.iaso_args and scriptjudge.runs_code behaviour. No open conflicts or unanswered owner questions found."}
+]}
