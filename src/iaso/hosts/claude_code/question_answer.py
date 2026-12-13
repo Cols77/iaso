@@ -379,21 +379,29 @@ def _match(core: Any, ctx: HookContext, entries: list[dict]) -> list[str]:
         elif found is not None:
             # SR-362 EX-1: an answer to the agent's wording answers every question it covers
             merged = [found, *(q for q in left if q is not found and q.get("key") in covers)]
+            if str(found.get("job") or "").startswith("reply:"):
+                # a copy the reply reader filed: the answer also closes the real question it
+                # duplicates, the one the merge check reads (maybe in a work copy)
+                fk, fids = str(found.get("key")), judge._ids_of(found)
+                ftopic = key_of(found.get("principle") or "")
+                merged += [q for q in left if q is not found and q not in merged
+                           and not str(q.get("job") or "").startswith("reply:")
+                           and judge.is_twin(fk, fids, ftopic, q)]
             for q in merged:
                 left.remove(q)
                 matched.append(str(q.get("key")))
             # SR-361 EX-3: the answer to a principle reaches the records of all its questions
             group = [*merged, *(q for q in left if found.get("principle")
                                 and q.get("principle") == found.get("principle"))]
-            if id(found) in home:
-                relay[id(entry)] = home[id(found)]
+            if where := next((home[id(q)] for q in merged if id(q) in home), None):
+                relay[id(entry)] = where
             entry["asked"] = {"job": found.get("job"), "key": found.get("key"),
                               "principle": found.get("principle") or "",
                               "records": _carried(core, list({
                                   (r.get("id"), r.get("hash")): r for q in group
                                   for r in q.get("records") or () if isinstance(r, dict)
                               }.values()))}
-            if covers:
+            if covers or len(merged) > 1:
                 # every key it covers, whichever checkout's session filed it (report-307d2564)
                 entry["asked"]["keys"] = list(dict.fromkeys(
                     [*(q.get("key") for q in merged), *map(str, covers)]))

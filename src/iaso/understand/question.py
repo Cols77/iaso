@@ -117,11 +117,10 @@ def already_known(core: Any, made: Mapping[str, Any]) -> bool:
     topic = judge.question_key(made.get("principle") or "")
     if key in judge._answered_keys(core):
         return True
-    for q in judge.unanswered_anywhere(core):
-        other = str(q.get("key") or "")
-        same_topic = bool(topic) and judge.question_key(q.get("principle") or "") == topic
-        if (same_topic or (other and (other in key or key in other))) \
-                and ids & judge._ids_of(q):
+    # the repository's other checkouts too: the merge check reads a work copy's own questions
+    for q in (*judge.unanswered_anywhere(core),
+              *(q for _, q, _ in judge.unanswered_siblings(core, "") if "reworded" not in q)):
+        if judge.is_twin(key, ids, topic, q):
             return True
     labels = {str(o["label"]) for o in made["options"]}
     return (proof.YES in labels or key.startswith("did you see")) and all(
