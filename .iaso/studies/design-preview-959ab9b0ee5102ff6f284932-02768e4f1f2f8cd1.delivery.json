@@ -1,0 +1,8 @@
+{
+ "body": "Opening example: on 12 December idle open sessions each kept a 440-640 MB worker alive for 13 h by renewing it every 30 min.\nDelivered: an idle worker exits after the quiet spell (about 120 s) open session or not, never renews itself; a job queued as it exits still runs; a running job past MAX_LIFE_S is left alone. Every started process is listed per user with a heartbeat, and a sweep from hook steps stops idle stale ones, sparing job holders and reused pids.\nSame as the example's wish: idle open sessions now leave no worker. Differences: none known; sweep is a safety net only.",
+ "commit": "d4daa8bcdcdf214f302d01a2881b6c1d406c7167",
+ "paths": {
+  "src/iaso/understand/worker.py": "ce57e3c4ddc44df8a38ddf9ccde9918ae5fd6e6d"
+ },
+ "revision": "02768e4f1f2f8cd18807a47416fa20c63fef02be05337674a5220431e0c7e7e9"
+}

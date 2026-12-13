@@ -12,8 +12,11 @@ a link or list entry by count (``owed``), a test marker by the test node it deco
   is the incoming side's;
 - frontmatter references in records: ``links[].to``, ``feature``, ``requirements``,
   ``members``, ``supersedes``, ``decides`` and any other field holding an ID or a list of
-  IDs, and example references ``SR-070/EX-2`` in any string field;
-- body wikilinks ``[[SR-070]]`` and ``[[SR-070|title]]``;
+  IDs;
+- every mention of the ID as a whole token in a record's text, frontmatter strings
+  (statement, rationale, ...) and body alike: plain prose ``(SR-070)``, example references
+  ``SR-070/EX-2``, wikilinks ``[[SR-070]]`` and ``[[SR-070|title]]``. The whole mapping is
+  applied in one pass to the strings and lines found incoming in the unmodified text;
 - test markers ``@pytest.mark.sr("SR-070")`` (``markers``);
 - ``.iaso/claims.yaml`` baseline entries naming an incoming NC (``claims``);
 - ``SR:`` trailers of the pending commit message (``trailers``).
@@ -41,12 +44,16 @@ def token(record_id: str) -> re.Pattern[str]:
     return re.compile(rf"(?<![A-Za-z0-9_-]){re.escape(record_id)}(?![0-9])")
 
 
-def _example_ref(record_id: str) -> re.Pattern[str]:
-    return re.compile(rf"(?<![A-Za-z0-9_-]){re.escape(record_id)}(?=/(?:EX|AC)-\d+)")
-
-
-def _wikilink(record_id: str) -> re.Pattern[str]:
-    return re.compile(rf"\[\[{re.escape(record_id)}(?=[\]|])")
+def swap_text(text: str, mapping: Mapping[str, str]) -> tuple[str, int]:
+    """Every mention of one of ``mapping``'s old IDs in ``text`` (a whole token: a plain
+    mention in prose, an example reference, a wikilink), mapped. One pass over the text
+    for the whole mapping, so two IDs on one line both follow and a new ID is never
+    mapped again."""
+    if not mapping:
+        return text, 0
+    olds = "|".join(re.escape(old) for old in sorted(mapping, key=len, reverse=True))
+    pattern = re.compile(rf"(?<![A-Za-z0-9_-])(?:{olds})(?![0-9])")
+    return pattern.subn(lambda match: mapping[match.group(0)], text)
 
 
 def parse(text: str | None) -> tuple[dict[str, Any], str] | None:
@@ -97,15 +104,11 @@ def dump(data: Mapping[str, Any], body: str) -> str:
 
 
 def _swap_value(value: Any, mapping: Mapping[str, str]) -> tuple[Any, int]:
-    """Every ID string and every example reference inside ``value``, mapped."""
+    """Every ID string and every mention of an ID inside ``value``, mapped."""
     if isinstance(value, str):
         if value in mapping:
             return mapping[value], 1
-        count = 0
-        for old, new in mapping.items():
-            value, n = _example_ref(old).subn(new, value)
-            count += n
-        return value, count
+        return swap_text(value, mapping)
     if isinstance(value, list):
         out, total = [], 0
         for item in value:
@@ -123,19 +126,11 @@ def _swap_value(value: Any, mapping: Mapping[str, str]) -> tuple[Any, int]:
     return value, 0
 
 
-def _swap_body(body: str, mapping: Mapping[str, str]) -> tuple[str, int]:
-    count = 0
-    for old, new in mapping.items():
-        body, n = _wikilink(old).subn("[[" + new, body)
-        count += n
-    return body, count
-
-
 def swap_record(data: Mapping[str, Any], body: str,
                 mapping: Mapping[str, str]) -> tuple[dict[str, Any], str, int]:
     """The whole record with every reference mapped (its ``id`` included)."""
     new_data, count = _swap_value(dict(data), mapping)
-    new_body, n = _swap_body(body, mapping)
+    new_body, n = swap_text(body, mapping)
     return new_data, new_body, count + n
 
 
@@ -197,10 +192,9 @@ class _Sides:
         self.base, self.ours, self.theirs = base or {}, ours or {}, theirs or {}
         self.links_t = _introduced(_link_keys(theirs), _link_keys(base))
         self.links_o = _introduced(_link_keys(ours), _link_keys(base))
-        self.strings_t = _introduced(set(_strings(dict(self.theirs))),
-                                     set(_strings(dict(self.base))))
-        self.strings_o = _introduced(set(_strings(dict(self.ours))),
-                                     set(_strings(dict(self.base))))
+        self.strings_b = set(_strings(dict(self.base)))
+        self.strings_t = _introduced(set(_strings(dict(self.theirs))), self.strings_b)
+        self.strings_o = _introduced(set(_strings(dict(self.ours))), self.strings_b)
 
     def value(self, key: str, old: str) -> tuple[bool, bool]:
         """Whether theirs, ours introduced ``old`` under ``key``."""
@@ -284,29 +278,51 @@ def _rewrite_fields(data: dict[str, Any], sides: _Sides, old: str, new: str) -> 
     return count
 
 
-def _rewrite_strings(value: Any, sides: _Sides, old: str, new: str,
+def _at(data: Mapping[str, Any], path: tuple[Any, ...]) -> str | None:
+    """The string at ``path`` (keys only) of ``data``, or None."""
+    value: Any = data
+    for key in path:
+        if not isinstance(value, Mapping) or key not in value:
+            return None
+        value = value[key]
+    return value if isinstance(value, str) else None
+
+
+_ID_ONLY = re.compile(_ID)
+_NO_TEXT = {"id", "links"}
+
+
+def _rewrite_strings(value: Any, sides: _Sides, mapping: Mapping[str, str],
                      path: tuple[Any, ...] = ()) -> tuple[Any, int]:
-    pattern = _example_ref(old)
+    """Every ID mention in the frontmatter strings the incoming side introduced, mapped:
+    a string that is the incoming side's as a whole, or, where both sides changed one
+    string, its lines the incoming side inserted. Decided against the unmodified sides,
+    the whole mapping at once. A field that is an ID or a list of IDs is
+    ``_rewrite_fields``'s."""
     if isinstance(value, str):
-        if not pattern.search(value):
+        if len(path) <= 2 and _ID_ONLY.fullmatch(value):
             return value, 0
-        if (path, value) in sides.strings_t and (path, value) not in sides.strings_o:
-            return pattern.subn(new, value)
-        return value, 0
+        place = (path, value)
+        if place in sides.strings_t:
+            return (value, 0) if place in sides.strings_o else swap_text(value, mapping)
+        if "*" in path or place in sides.strings_o or place in sides.strings_b:
+            return value, 0
+        return _swap_lines(value, _at(sides.base, path), _at(sides.ours, path),
+                           _at(sides.theirs, path), mapping)
     if isinstance(value, list):
         out, total = [], 0
         for item in value:
-            item, n = _rewrite_strings(item, sides, old, new, (*path, "*"))
+            item, n = _rewrite_strings(item, sides, mapping, (*path, "*"))
             out.append(item)
             total += n
         return out, total
     if isinstance(value, dict):
         out_d, total = {}, 0
         for key, item in value.items():
-            if key in _SKIP and not path:
+            if key in _NO_TEXT and not path:
                 out_d[key] = item
                 continue
-            item, n = _rewrite_strings(item, sides, old, new, (*path, key))
+            item, n = _rewrite_strings(item, sides, mapping, (*path, key))
             out_d[key] = item
             total += n
         return out_d, total
@@ -351,17 +367,18 @@ def incoming_lines(merged: str, base: str | None, ours: str | None,
     return _aligned(lines, t, _inserted(b, t), from_ours)
 
 
-def _rewrite_body(body: str, base: str | None, ours: str | None, theirs: str | None,
-                  old: str, new: str) -> tuple[str, int]:
-    pattern = _wikilink(old)
-    if not pattern.search(body):
-        return body, 0
-    incoming = incoming_lines(body, base, ours, theirs)
+def _swap_lines(text: str, base: str | None, ours: str | None, theirs: str | None,
+                mapping: Mapping[str, str]) -> tuple[str, int]:
+    """``text`` with every ID mention mapped on the lines the incoming side inserted
+    (``incoming_lines``, decided once from the unmodified text)."""
+    if not swap_text(text, mapping)[1]:
+        return text, 0
+    incoming = incoming_lines(text, base, ours, theirs)
     out: list[str] = []
     count = 0
-    for n, line in enumerate(body.splitlines(keepends=True)):
-        if n in incoming and pattern.search(line):
-            line, k = pattern.subn("[[" + new, line)
+    for n, line in enumerate(text.splitlines(keepends=True)):
+        if n in incoming:
+            line, k = swap_text(line, mapping)
             count += k
         out.append(line)
     return "".join(out), count
@@ -379,15 +396,13 @@ def record(merged: str, base: str | None, ours: str | None, theirs: str | None,
     if t is None:
         return merged, 0
     sides = _Sides(b[0] if b else None, o[0] if o else None, t[0])
-    count = 0
+    # which strings and lines are incoming is decided once, on the unmodified text
+    data, count = _rewrite_strings(data, sides, mapping)
+    body, n = _swap_lines(body, b[1] if b else None, o[1] if o else None, t[1], mapping)
+    count += n
     for old, new in mapping.items():
         count += _rewrite_links(data, sides, old, new)
         count += _rewrite_fields(data, sides, old, new)
-        data, n = _rewrite_strings(data, sides, old, new)
-        count += n
-        body, n = _rewrite_body(body, b[1] if b else None, o[1] if o else None, t[1],
-                                old, new)
-        count += n
     if count == 0:
         return merged, 0
     return dump(data, body), count

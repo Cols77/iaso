@@ -47,13 +47,12 @@ def _start(root: Path, token: str) -> str:
     """``iaso ui`` on a free port, detached from this process (it outlives the press), the
     capability on its stdin; the origin it prints."""
     env = {**os.environ, "IASO_AGENT_SESSION": "", "PYTHONUTF8": "1"}
-    flags: dict[str, Any] = ({"creationflags": subprocess.DETACHED_PROCESS
-                              | subprocess.CREATE_NEW_PROCESS_GROUP}
-                             if sys.platform == "win32" else {"start_new_session": True})
-    child = subprocess.Popen(  # noqa: S603 - our own interpreter and module
+    from iaso.background import launch
+
+    child = launch(  # kind "room": the sweep leaves it to run as long as it lives (INT-160)
         [sys.executable, "-m", "iaso", "ui", "--root", str(root), "--port", "0",
-         "--token-stdin"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL, env=env, text=True, **flags)
+         "--token-stdin"], root=root, kind="room", stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE, env=env, text=True)
     assert child.stdin is not None and child.stdout is not None
     child.stdin.write(token + "\n")
     child.stdin.close()

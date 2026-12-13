@@ -20,7 +20,8 @@
             "label": {"type": "string", "description": "The option as the reply words it."},
             "effect": {"type": "string", "enum": ["accepted", "rejected", "change"], "description": "What choosing it does to the record: accepted confirms it as it reads, rejected drops it, change rewords or otherwise changes it."},
             "consequence": {"type": "string", "description": "One line: what choosing it means."}}}},
-          "records": {"type": "array", "items": {"type": "string"}, "description": "Ids of the records the question is about, as given in records."}
+          "records": {"type": "array", "items": {"type": "string"}, "description": "Ids of the records the question is about, as given in records."},
+          "topic": {"type": "string", "description": "Two to four words naming the point of the records the question decides, the same words whenever the same point is asked again."}
         }
       }
     }

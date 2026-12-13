@@ -637,7 +637,8 @@ def refresh(core: Any, *, default: str | None = None,
 
 def drop(core: Any, what: str) -> list[str]:
     """Remove the claims named by ``what`` (a claim ID or a branch): the owner dropped that
-    work. Returns the removed claim IDs."""
+    work. Returns the removed claim IDs. The command also takes a local branch of that
+    name out of the branch scan (``scan.drop_branch``, called by ``cli._drop``)."""
     removed: list[str] = []
 
     def mutate(data: dict[str, Any]) -> dict[str, Any]:

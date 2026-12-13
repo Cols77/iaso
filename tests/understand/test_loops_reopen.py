@@ -190,7 +190,7 @@ def test_ex7_no_window_gives_the_command_and_changes_nothing(
     out = capsys.readouterr().out
     assert "no terminal window could be opened here" in out
     assert "claude --session-id" in out and "-n 'iaso: Builds the card-store.'" in out
-    assert "git worktree add" in out
+    assert "iaso workcopy" in out
     assert not (repo / ".iaso" / "wt").exists()
     assert (path.read_bytes(), _snapshot(repo)) == before
 

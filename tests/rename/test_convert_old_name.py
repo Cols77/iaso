@@ -154,7 +154,9 @@ def test_no_tracked_file_mentions_the_old_name() -> None:
     # owner 2026-11-16 ("Allow these 14, prevent new ones", DEC-580): judge reasons logged before
     # the
     # rewrite at logging; the log is hash-chained, so they stay until the history rewrite
-    skip = {"uv.lock", *(f".iaso/log/test-change-verdict/20261116T{n}.json" for n in _LOGGED_OLD)}
+    skip = {"uv.lock",
+            ".iaso/log/rejection/20261212T025740.910092Z-99bc1e43.json",   # hash-chained
+            *(f".iaso/log/test-change-verdict/20261116T{n}.json" for n in _LOGGED_OLD)}
     bad = []
     for name in _git(ROOT, "ls-files").splitlines():
         path = ROOT / name

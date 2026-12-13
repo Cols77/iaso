@@ -49,6 +49,9 @@ def affirmation_in(quote: str, affirmations: Sequence[str]) -> str | None:
     return None
 
 
+NOT_IN_STORE = "the owner store lacks: no hook of theirs wrote it"
+
+
 def entry_problem(entry: LogEntry, prompt_digests: set[str],
                   affirmations: Sequence[str], core: Any = None) -> str | None:
     """Why an approval or revocation entry fails its re-check, or None (spec 5.6)."""
@@ -106,6 +109,11 @@ def entry_problem(entry: LogEntry, prompt_digests: set[str],
         if entry.marker != "none":
             return (f"owner {entry.kind} written under the agent session marker "
                     f"({entry.marker})")
+        if core is not None:
+            from iaso import ownerstore
+
+            if not ownerstore.holds(core.root, entry):   # SR-537
+                return f"owner {entry.kind} {NOT_IN_STORE}"
         if entry.kind == "approval" and payload.get("via") == "button":
             return "button approvals no longer exist (SR-380): the card-press surface is removed"
         if entry.kind == "approval" and (payload.get("quote") or payload.get("quote_digest")):
@@ -173,7 +181,11 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
     confirms only whole; callers holding a Core use ``checked``/``remaining``."""
     from iaso.capture.autoapprove import recheck
     from iaso.understand.premise import ANSWER_VIA
-    from iaso.understand.recheck_model import cited_answers_problem, resolved_answers
+    from iaso.understand.recheck_model import (
+        cited_answers_problem,
+        from_request,
+        resolved_answers,
+    )
 
     answers: dict[str, Mapping[str, Any]] = {}   # the owner's question-tool answers so far
     bound: dict[str, Mapping[str, Any]] = {}     # SR-362: answer digest -> its bound 'asked'
@@ -209,7 +221,8 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
         elif entry.kind == "config":
             from iaso.capture.ownerconfig import is_owner_config
 
-            if is_owner_config(entry, prompts, said):
+            if is_owner_config(entry, prompts, said,
+                                root=core.root if core is not None else None):
                 config = entry.payload["auto_approve"]
         elif entry.kind == "calibration":
             calibrations[entry.digest] = entry
@@ -234,7 +247,8 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
             if problem is None and by == "auto-judge":
                 problem = recheck(entry, config, calibrations, prompts, approved, escalated,
                                   cited)
-            if problem is None and by == "auto-model" and entry.kind == "approval":
+            if problem is None and by == "auto-model" and entry.kind == "approval" \
+                    and not from_request(entry, core):
                 problem = cited_answers_problem(entry.payload, cited, "auto-model",
                                                 confirmed)
             if problem is None and by in ("auto-judge", "auto-model"):

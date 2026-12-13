@@ -140,9 +140,11 @@ def test_the_hold_says_why_no_run_counted_and_names_commands_that_run(
     from iaso.boundary.premerge import verification_lines
 
     repo, wt, before = landing
-    write(wt, "src/pkg/mod.py", "def add(a, b):\n    return b + a\n")
+    pyproject = (wt / "pyproject.toml").read_text(encoding="utf-8")
+    write(wt, "pyproject.toml", "# dirty\n" + pyproject)
     open_verify(open_core(wt)).run(full=True)       # before the commit
-    commit(wt, "later code")
+    write(wt, "pyproject.toml", "# later\n" + pyproject)   # SR-536: runs are shared
+    commit(wt, "later infra")
     text = "\n".join(_fast_forward(repo, before))
     assert PENDING in text
     assert "uncommitted" in text and "never counts" in text, text
@@ -162,6 +164,8 @@ def test_the_hold_says_why_no_run_counted_and_names_commands_that_run(
 def test_the_hold_names_the_files_that_keep_a_run_from_counting(landing) -> None:
     repo, wt, before = landing
     open_verify(open_core(wt)).run(full=True)
+    write(wt, "pyproject.toml", "# later\n" + (wt / "pyproject.toml").read_text(encoding="utf-8"))
+    commit(wt, "later infra")       # SR-536: runs are shared, so the merged tree must differ
     write(repo, "scratch.py", "X = 1\n")
     text = "\n".join(_fast_forward(repo, before))
     assert PENDING in text and "scratch.py" in text, text

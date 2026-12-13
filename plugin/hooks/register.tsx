@@ -17,13 +17,13 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-import type { IasoBand, IasoKnown, IasoLink, IasoLoop, IasoLoopPane, IasoLoopRow, IasoLoops, IasoLoopsPane, IasoPane, IasoStatus, IasoTold, IasoView } from '../types'
+import type { IasoBand, IasoSettings, IasoKnown, IasoLink, IasoLoop, IasoLoopPane, IasoLoopRow, IasoLoops, IasoLoopsPane, IasoPane, IasoStatus, IasoTold, IasoView } from '../types'
 import * as iaso from './iaso'
 import type { Hello, Io, Unlinked } from './iaso'
 import { brassColor, GLYPHS, iasoColor, RED, T } from './text'
 
 /** The surface's element table, as `$.ui.resolve(e)` answers it. */
-type Ui = { Box: any; Text: any; Button: any; Input: any }
+type Ui = { Box: any; Text: any; Button: any; Input: any; Select: any }
 
 const uiOf = ($: any, e: any): Ui => $.ui.resolve(e)
 
@@ -41,6 +41,7 @@ const paneAtom = atom({ plugin: 'iaso', key: 'pane' } as const,
   { loop: null as IasoLoopPane | null, known: false as boolean | undefined, loops: null as IasoLoopsPane | null | undefined,
     cls: undefined as string | undefined, row: undefined as string | undefined, step: undefined as string | undefined })
 const loopsAtom = atom({ plugin: 'iaso', key: 'loops' } as const, iaso.NO_LOOPS)
+const settingsAtom = atom({ plugin: 'iaso', key: 'settings' } as const, iaso.NO_SETTINGS)
 const knownAtom = atom({ plugin: 'iaso', key: 'known' } as const, iaso.NO_KNOWN)
 
 // the width the pane asks for when it docks beside the conversation: as wide as the host allows
@@ -188,7 +189,7 @@ function stepsOf(ui: Ui, r: IasoLoopRow, shown: string | undefined, color: strin
  * expanded, the title in bold plum, 2-4 dim detail lines and the actions row. */
 type Row = { id: string; glyph: string; title: string; state: string; live: boolean; details: string[]; actions: any[]; color?: string; extra?: any[] }
 
-const CLASSES = ['loops', 'studies', 'problems', 'judge', 'build']
+const CLASSES = ['loops', 'studies', 'problems', 'judge', 'build', 'settings']
 
 /** a line cut to the pane's width with an ellipsis: nothing wraps (SR-410 EX-5) */
 const cutTo = (t: string, n = paneWidth) => (t.length > n ? `${t.slice(0, n - 1)}…` : t)
@@ -199,6 +200,7 @@ function classCounts(view: IasoView, loops: IasoLoops, known: IasoKnown): Record
   return { loops: loops.live + loops.idle,
     studies: (st?.ideas?.length ?? 0) + (st?.studies?.length ?? 0) + (st?.writing ? 1 : 0) + (st?.outdated?.length ?? 0),
     problems: known.open,
+    settings: 0,
     judge: (st?.judgeLines?.length ?? 0) + (st?.unsettledLines?.length ?? 0) + (st?.setAside?.length ?? 0), build: (st?.buildLines?.length ?? 0) + (st?.unchecked ? 1 : 0) }
 }
 
@@ -210,6 +212,66 @@ function problemRows(known: IasoKnown): Row[] {
     details: [T.knownSymptom(i.symptom), T.knownCause(i.cause), T.knownFix(i.fix), T.knownHistory(i.history.join('; '))].map(d => d.trim()),
     actions: [],
   }))
+}
+
+/** The settings class's rows (SR-543..SR-548): a row per model part, the self-fix choice, a row per
+ * coding agent's default, the evaluator mode; expanded, the current value and the list of the
+ * variants, one plain Button each, the current one marked (a terminal's Select opens on no click).
+ * A pick is a press on `<element>|<value>`, the element `sel:model:<part>`, `sel:selffix`,
+ * `sel:agent:<agent>` or `sel:evaluator`. */
+function settingsRows(ui: Ui, s: IasoSettings): Row[] {
+  const { Box, Button, Text } = ui
+  const pick = (key: string, _label: string, options: { value: string; label: string }[], value: string) =>
+    <Box key={`${key}:list`} flexDirection="column">
+      {options.map(o => (
+        <Button key={`${key}|${o.value}`} plain onPress={() => {}}>
+          <Text key={`${key}|${o.value}:text`} bold={o.value === value}>{`${o.value === value ? '●' : '○'} ${o.label}`}</Text>
+        </Button>
+      ))}
+    </Box>
+  const rows: Row[] = []
+  for (const t of s.tabs) {
+    if (t === 'models') {
+      for (const r of s.models) {
+        const now = `${r.current.provider}:${r.current.model}`
+        rows.push({ id: `models:${r.part}`, glyph: '○', title: r.part, state: now, live: true,
+          details: [T.settingsCurrent(now),
+            ...r.offered.filter(o => o.reason).map(o => `${o.model}: ${o.reason}`),
+            ...r.not_offered.map(n => T.settingsNotOffered(n.provider, n.reason))].map(d => d.trim()),
+          actions: [pick(`sel:model:${r.part}`, r.part, r.offered.map(o => ({ value: `${o.provider}:${o.model}`,
+            label: `${o.provider}:${o.model}${o.recommended ? ` (${T.settingsRecommended})` : ''}${o.free ? ` (${T.settingsFree})` : ''}` })), now)] })
+      }
+    } else if (t === 'self-fix') {
+      rows.push({ id: t, glyph: '○', title: t, state: s.self_fix, live: true, details: [T.settingsCurrent(s.self_fix).trim()],
+        actions: [pick('sel:selffix', t, ['wait', 'stay', 'up'].map(v => ({ value: v, label: T.settingsSelfFix[v]! })), s.self_fix)] })
+    } else if (t === 'default agent') {
+      for (const a of s.agents) {
+        const now = s.default_agent[a] ?? T.settingsUnset
+        rows.push({ id: `agent:${a}`, glyph: '○', title: T.settingsAgent(a), state: now, live: true, details: [T.settingsCurrent(now).trim()],
+          actions: [pick(`sel:agent:${a}`, a, s.providers.map(p => ({ value: p, label: p })), s.default_agent[a] ?? '')] })
+      }
+    } else {
+      rows.push({ id: t, glyph: '○', title: t, state: t === 'evaluator mode' ? s.evaluator_mode : '', live: true,
+        details: t === 'evaluator mode' ? [T.settingsMode(s.evaluator_mode).trim()] : [],
+        actions: t === 'evaluator mode' ? [pick('sel:evaluator', t, [{ value: 'always', label: T.settingsAlways }, { value: 'ask', label: T.settingsAsk }], s.evaluator_mode)] : [] })
+    }
+  }
+  return rows
+}
+
+/** SR-543..SR-548: a pick in the settings pane (a press on `<element>|<value>`) is saved in the
+ * owner's settings, then the pane reads it back; a refusal is a toast. */
+async function saveSetting($: any, io: Io, link: IasoLink, element: string, value: string) {
+  const [kind, ...rest] = element.slice('sel:'.length).split(':')
+  const change: Record<string, unknown> | null = kind === 'evaluator' ? { tab: 'evaluator mode', value }
+    : kind === 'selffix' ? { tab: 'self-fix', value }
+    : kind === 'agent' ? { tab: 'default agent', agent: rest.join(':'), value }
+    : kind === 'model' ? { tab: 'models', part: rest.join(':'), choice: value } // the value is provider:model, a model name may hold ':'
+    : null
+  if (change === null) return
+  const saved = await iaso.settings(io, link, change)
+  if (typeof saved !== 'string') await update($, settingsAtom, () => saved)
+  else $.ui.toast(saved || T.settingsFailed)
 }
 
 /** The build class's rows (SR-413): each misalignment red, expanded to the fix; "could not check" in plain colour. */
@@ -257,14 +319,14 @@ function loopRows(ui: Ui, loops: IasoLoops, state: IasoLoopsPane, session: strin
 /** The one docked pane (SR-410): the class switch with counts (the shown one bold), the loops
  * class's type switch, then the class's rows, live first, the rest dim; an Enter expands one row.
  * Never an agent or tokens. */
-function classPane(ui: Ui, view: IasoView, loops: IasoLoops, known: IasoKnown, pane: IasoPane, session: string, color: string,
+function classPane(ui: Ui, view: IasoView, loops: IasoLoops, known: IasoKnown, settings: IasoSettings, pane: IasoPane, session: string, color: string,
                    brass: string) {
   const { Box, Button, Text } = ui
   const cls = pane.cls ?? CLASSES[0]!
   const counts = classCounts(view, loops, known)
   const state = pane.loops ?? { type: LOOP_TYPES[0]!, open: [] }
   const rows = cls === 'loops' ? loopRows(ui, loops, state, session, color, pane.step) : cls === 'problems' ? problemRows(known)
-    : cls === 'judge' ? judgeRows(view.status ?? undefined, color) : cls === 'build' ? buildRows(view.status ?? undefined) : []
+    : cls === 'settings' ? settingsRows(ui, settings) : cls === 'judge' ? judgeRows(view.status ?? undefined, color) : cls === 'build' ? buildRows(view.status ?? undefined) : []
   // expanded, the title stays the row's Button: Enter on it folds the row again
   const fold = (r: Row) => {
     const line = cutTo(r.state ? `${r.glyph} ${r.title} · ${r.state}` : `${r.glyph} ${r.title}`)
@@ -367,6 +429,7 @@ function drawBand(ui: Ui, view: IasoView, band: IasoBand, known: number, loops: 
   const chips = [
     loops.live + loops.idle > 0 ? { key: 'loops', text: T.loopsLive(loops.live, loops.idle) + (loops.updating ? ` · ${T.loopsUpdating}` : ''), color } : null,
     waiting || st?.writing ? { key: 'studies', text: waiting ? T.studiesChip(waiting) : T.studiesWriting, color: waiting ? brass : color } : null,
+    { key: 'settings', text: T.settingsChip, color },
     known > 0 ? { key: 'problems', text: T.problemsChip(known), color } : null,
     judgeN ? { key: 'judge', text: T.judgeChip(judgeN), color: st?.judgeLines?.length ? RED : color } : null,
     buildN ? { key: 'build', text: T.buildChip(buildN), color: st?.buildLines?.length ? RED : undefined } : null,
@@ -715,6 +778,11 @@ export const register: Register = on => {
         USERPROFILE: await $.env.get('USERPROFILE'),
       }),
     }
+    if (key.startsWith('sel:') && key.includes('|')) {
+      const at = key.indexOf('|')
+      await saveSetting($, io, link, key.slice(0, at), key.slice(at + 1))
+      return pressed
+    }
     // the chips, the loop's strip and the old known/loops buttons all open the one pane on their class
     if (key.startsWith('step:')) {
       // SR-305: the band's step opens the pane on this session's loop at that step; iaso lists
@@ -732,6 +800,10 @@ export const register: Register = on => {
     if (CLASSES.includes(opens)) {
       await refreshLoops($, io, link, true)
       await refreshKnown($, io, link)
+      if (opens === 'settings') {
+        const shown = await iaso.settings(io, link)
+        if (typeof shown !== 'string') await update($, settingsAtom, () => shown)
+      }
       await update($, paneAtom, p => ({ ...p, known: true, cls: opens, row: undefined, loops: p.loops ?? { type: LOOP_TYPES[0]!, open: [] } }))
       await $.ui.open({ id: PANE, title: T.paneTitle, columns: PANE_COLUMNS, closeOnEscape: true })
       return pressed
@@ -846,7 +918,7 @@ export const register: Register = on => {
     }
     const link = await read($, linkAtom)
     paneWidth = Math.max(24, Number(e.props.bodyColumns) || 80) // the body the host really gave
-    return classPane(ui, await read($, viewAtom), await read($, loopsAtom), await read($, knownAtom), await read($, paneAtom),
+    return classPane(ui, await read($, viewAtom), await read($, loopsAtom), await read($, knownAtom), await read($, settingsAtom), await read($, paneAtom),
       link?.session ?? '', iasoColor(theme), brassColor(theme))
   })
 }

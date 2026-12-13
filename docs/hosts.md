@@ -65,6 +65,11 @@ agent going, fires when the turn edited code), `transform_llm_output` (a returne
 replaces the reply), `post_llm_call` (`assistant_response`). Hermes runs its own
 interpreter, so the plugin calls the iaso CLI (`--format json`) rather than importing iaso.
 
+Each event has its own limit (`EVENT_LIMITS_S` in the plugin, SR-551): 60 s for session start,
+prompt, stop and subagent stop (the Claude Code values, SR-310), 10 s for the pre-tool check and
+the other events. An event that is cut is never failed open silently: the plugin prints and
+returns a line naming the event and the limit. A cut pre-tool check blocks `write_file`, `patch` and `delegate_task`; a `terminal` command is blocked only when the plugin's short write-word pattern (`_WRITEISH`, coarser than iaso's own shell rule) matches it, so plain reads go through.
+
 | iaso event | Hermes mechanism | Installed | Fallback |
 |---|---|---|---|
 | session-start | `on_session_start` only records a pending session; after ancestry filtering, the brief rides on the first `pre_llm_call` | yes | selected root-local context block |
@@ -136,6 +141,8 @@ it; when it fails the job fails and nothing is confirmed (there is no second rou
 The gate that refuses edits while a request's check is open is **Claude Code only**: it is a
 `PreToolUse` hook on the edit tools (Edit, Write, NotebookEdit), a shell script that reads one
 small state file. Edits made through a shell command are not checked, and the hook says so.
+The legacy per-repository install (`gate.sh`) gates only the edit tools, not Bash: a shell
+command that changes the work is held back only by the plugin's Python hook (SR-553).
 Other hosts get the skill's instruction to run `iaso clarify --wait` first and the visible
 card, but no refusal. The end-of-turn summary of the understanding layer (what the owner's words
 confirmed, the cards) is written by the same stop hook on every host that has one.

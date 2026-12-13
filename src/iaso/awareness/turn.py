@@ -15,6 +15,7 @@ Every step is advisory: an error is logged and the hook goes on.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
+from datetime import UTC
 from pathlib import Path
 from typing import Any
 
@@ -59,6 +60,16 @@ def at_session_start(core: Any, deadline: Any = None) -> list[Any]:
         learn_landed(core, deadline=deadline)
     except Exception as exc:  # noqa: BLE001
         _log(core, "merged worktrees", exc)
+    try:  # SR-542: close the questions waiting over 14 days (no store without a git checkout)
+        from datetime import datetime
+
+        from iaso import questions
+
+        questions.archive_old(core.root, datetime.now(UTC))
+    except RuntimeError:
+        pass
+    except Exception as exc:  # noqa: BLE001
+        _log(core, "question archive", exc)
     try:
         return brief_entries(core, deadline)
     except Exception as exc:  # noqa: BLE001

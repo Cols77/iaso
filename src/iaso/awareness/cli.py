@@ -7,7 +7,8 @@ on?", "is anyone else changing the relay checks?") or ``/iaso status``.
   records) and the conflicts raised on them;
 - ``iaso inflight check <request words> [--json]``: the read-back check of iaso-clarify
   (the early conflicts and warnings); it writes nothing;
-- ``iaso inflight drop <branch or claim>``: the owner dropped that work, so its claim goes;
+- ``iaso inflight drop <branch or claim>``: the owner dropped that work, so its claim goes
+  and a local branch of that name leaves the branch scan until it moves again;
 - ``iaso inflight sync``: carry this branch's changed records and the owner's answers to
   raised conflicts into the register (the stop hook does this on its own). It shows no
   conflict: the early conflicts a claim raises reach the agent from the stop hook, both
@@ -91,7 +92,16 @@ def _drop(argv: list[str]) -> int:
     parser = _parser("Drop the claims of a branch (or one claim): the owner dropped that work.")
     parser.add_argument("what")
     args = parser.parse_args(argv)
-    removed = inflight.drop(_core(args), args.what)
+    core = _core(args)
+    removed = inflight.drop(core, args.what)
+    # a kept, settled branch with no claim still shows through the branch scan: the owner's
+    # drop takes it out of that scan too, until its tip moves (report-91a04a59)
+    from pathlib import Path
+
+    from iaso.awareness import scan
+
+    if scan.drop_branch(Path(core.root), args.what):
+        removed.append(f"branch {args.what}")
     emit({"removed": removed} if args.as_json else
          [f"iaso: no longer in flight: {', '.join(removed) or 'nothing matched'}"],
          args.as_json)

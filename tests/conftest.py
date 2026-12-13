@@ -63,6 +63,10 @@ def owner_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
     from iaso import approvals
 
     monkeypatch.setattr(approvals, "owner_terminal_answer", lambda question: "y")
+    from iaso import log
+
+    monkeypatch.setattr(log, "OWNER_HOOK", True)   # SR-537: fixtures stand in for the hooks
+
     # The agent's session marker, set by the host for every command an agent runs, must not
     # leak in: a test that needs it sets it itself.
     monkeypatch.delenv("IASO_AGENT_SESSION", raising=False)
@@ -90,6 +94,8 @@ def isolated_environment(request: pytest.FixtureRequest, tmp_path_factory: pytes
     # report-1619d3a3: a detached worker a test starts waits for its session's next work; no
     # host says here that the session runs, so it goes soon after its last work
     monkeypatch.setenv("IASO_WORKER_LINGER_S", "3")
+    # SR-531: what a test launches is never written into the machine's real process list
+    monkeypatch.setenv("IASO_PROCLIST_DIR", str(tmp_path_factory.mktemp("processes")))
     if live:
         return
     home = tmp_path_factory.mktemp("home")

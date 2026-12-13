@@ -1,4 +1,4 @@
-"""SR-325: every iaso failure leaves one debug case the moment it happens; ``iaso debug``
+"""SR-519: every iaso failure leaves one debug case the moment it happens; ``iaso debug``
 lists them beside the stale links, reruns each once and counts them. Models are stubbed."""
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from iaso.hosts.claude_code import hookio
 from iaso.links import CHANGED, NO_MODEL, AfterTests
 from iaso.understand import worker
 
-pytestmark = pytest.mark.sr("SR-325")
+pytestmark = pytest.mark.sr("SR-519")
 
 SR1 = """---
 id: SR-001
@@ -129,29 +129,30 @@ def test_a_changed_link_of_a_record_that_waits_for_the_judge_keeps_its_case(
     assert [c["target"] for c in debug.open_cases(stale_link)] == [LINK]
 
 
+@pytest.mark.sr("SR-519")
 def test_ex3_each_case_is_rerun_once_and_listed_with_the_counts(
         stale_link: Path, monkeypatch, capsys) -> None:
     debug.open_case(stale_link, id=LINK, kind="stale-refused", target=LINK, detail="refused")
     debug.open_case(stale_link, id="hook-x", kind="hook-error", target="stop", detail="boom")
     debug.open_case(stale_link, id="job-j", kind="job-failed", target="j", detail="read failed")
     calls = _repin(monkeypatch, AfterTests(refused=[(LINK, "still refused")]))
-    assert debug.run("debug", ["--root", str(stale_link)]) == 1
+    assert debug.run("debug", ["--root", str(stale_link), "run"]) == 1
     out = capsys.readouterr().out
     assert calls == ["DEC-001"] and "3 cases, 0 resolved, 3 still" in out
     assert f"{LINK}: open: still refused" in out
     assert "hook-x: open: boom" in out and "job-j: open: read failed" in out
 
 
+@pytest.mark.sr("SR-519")
 def test_ex4_a_case_whose_rerun_passes_is_resolved_and_counted_next_time(
         stale_link: Path, monkeypatch, capsys) -> None:
     debug.open_case(stale_link, id=LINK, kind="stale-refused", target=LINK, detail="refused")
     _repin(monkeypatch, AfterTests(changes=[{"link": LINK, "tier": "tests pass"}]))
-    assert debug.run("debug", ["--root", str(stale_link)]) == 0
+    assert debug.run("debug", ["--root", str(stale_link), "run"]) == 0
     assert _rows(stale_link)[LINK]["state"] == "resolved" and debug.open_cases(stale_link) == []
     capsys.readouterr()
-    _repin(monkeypatch, AfterTests())
-    debug.run("debug", ["--root", str(stale_link)])
-    assert "1 cases, 1 resolved, 0 still" in capsys.readouterr().out
+    debug.run("debug", ["--root", str(stale_link)])       # the plain listing counts it
+    assert "1 resolved" in capsys.readouterr().out
     debug.open_case(stale_link, id="hook-x", kind="hook-error", target="stop", detail="boom")
     debug.run("debug", ["--root", str(stale_link), "done", "hook-x"])
     assert debug.open_cases(stale_link) == []

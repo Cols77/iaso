@@ -36,6 +36,7 @@ plugin/.claude-plugin/types/
 .iaso/log/prompt/
 .iaso/log/question-answer/
 .iaso/log/read-entry/
+.iaso/log/test-run/
 .iaso/log/relink/
 .iaso/log/repin/
 .iaso/log/study-choice/

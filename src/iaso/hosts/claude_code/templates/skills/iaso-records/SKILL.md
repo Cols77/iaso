@@ -23,7 +23,7 @@ Run iaso as `{iaso}`. The owner's intent lives in files; read it before acting.
   is one per principle. The proof, how the owner sees it working, is shown before done:
   `{iaso} proof SR-### --plan ... --kind live-session|hook|command|other`, then `--evidence`.
 - Never run `{iaso} approve` or `revoke` (both gone), `tests waive`, `ui`,
-  `config auto-approve`, `config show`,
+  `config auto-approve`, `config show`, `workcopy migrate`,
   `conflict choose`, `turn start`, `hook prompt`, `owner` or `mod`; `undo` and `go` are typed
   by the owner and done by the hook. Merges, conflicts: references/merge.md,
   references/conflicts.md. Commits carry an `SR: SR-###` trailer naming what they serve.

@@ -46,3 +46,39 @@ def test_a_question_the_owner_never_saw_is_still_filed(world: Path) -> None:  # 
     judge_asks(world, (ASK, ["SR-001"]))
     (filed,) = read_from_reply(world, "Should the admin pages get a cache too?")
     assert filed["key"] == judge.question_key("Should the admin pages get a cache too?")
+
+
+HOLD_REPLY = ("Confirm SR-001 in iaso's room or terminal, then tell me \"merge nlsolve-errors\", "
+              "or tell me \"merge nlsolve-errors\" now and the merge waits until it is settled.")
+
+
+def _filed(repo: Path, asked: dict[str, Any]) -> list[dict[str, Any]]:
+    core = open_core(repo)
+    job = Job(id="question-0000000000000002", kind="question", session=SESSION,
+              schema=question.SCHEMA_ID, inputs={"reply": asked["question"]})
+    question.apply(core, job, {"questions": [asked]})
+    return [q for q in judge._logged_questions(repo, SESSION)
+            if str(q.get("job", "")).startswith("reply:")]
+
+
+def test_a_reply_relaying_a_merge_hold_files_no_question(world: Path) -> None:  # noqa: F811
+    """The agent's paraphrase of a hold line asks the owner to act outside the question tool."""
+    assert _filed(world, {"question": HOLD_REPLY, "records": ["SR-001"], "options": [
+        {"label": "Confirm in the room, then \"merge nlsolve-errors\"", "effect": "accepted"},
+        {"label": "Tell me \"merge nlsolve-errors\" now", "effect": "change"}]}) == []
+
+
+def test_an_option_to_act_outside_the_question_tool_files_nothing(world: Path) -> None:  # noqa: F811
+    assert _filed(world, {"question": "Should every page get a cache?", "records": ["SR-001"],
+                          "options": [{"label": "Yes", "effect": "accepted"},
+                                      {"label": "Confirm it at a terminal", "effect": "change"}]}
+                  ) == []
+
+
+def test_the_same_topic_in_other_words_is_filed_once(world: Path) -> None:  # noqa: F811
+    first = {"question": "Should the cache cover every page?", "records": ["SR-001"],
+             "topic": "pages cached", "options": OPTIONS}
+    (filed,) = _filed(world, first)
+    assert filed["principle"] == "pages cached"
+    again = {**first, "question": "Do you want caching on all pages, or only some?"}
+    assert [q["key"] for q in _filed(world, again)] == [filed["key"]]

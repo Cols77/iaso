@@ -115,3 +115,29 @@ def test_a_typed_reply_closes_the_question_and_it_is_never_asked_again(repo: Pat
     world.dispatcher.script = {"tidy": {"questions": []}}
     _tidy(repo)
     assert judge.to_ask(open_core(repo), "cli") == []
+
+
+@pytest.mark.sr("SR-218")
+def test_an_answer_never_closes_a_question_filed_after_it(repo: Path, world) -> None:
+    from iaso.understand import judge
+
+    digest = _waiting(repo)
+    path = judge.questions_path(repo, "cli")
+    files.write_json_atomic(path, [{**q, "at": "2999-01-01T00:00:00Z"}
+                                   for q in files.read_json(path)])
+    _close(world, digest, "remove the worktree but not the branch")
+    _tidy(repo)
+    assert _left(repo) == [ASKED]
+
+
+@pytest.mark.sr("SR-218")
+def test_an_answer_a_later_answer_on_the_same_records_followed_closes_nothing(
+        repo: Path, world) -> None:
+    digest = _waiting(repo)
+    open_core(repo).log_append_many("events", [("question-answer", {
+        "session": SESSION, "question": "Which branches stay?", "answer": "Only open ones",
+        "via": "question-tool", "options": [],
+        "asked": {"key": "which branches stay?", "records": [{"id": "SR-001"}]}})])
+    _close(world, digest, "remove the worktree but not the branch")
+    _tidy(repo)
+    assert _left(repo) == [ASKED]

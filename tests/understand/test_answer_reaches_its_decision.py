@@ -44,3 +44,28 @@ def test_an_answer_in_the_same_session_to_another_question_is_in_the_premise(
     core = open_core(world)
     shown = premise.premise_of(core, core.index()["DEC-001"]).answers
     assert [a["digest"] for a in shown] == [digest]
+
+
+
+def _intent_from_message(repo: Path, write_record: Any, at: str) -> Any:
+    from understand.test_judge_job import intent_text, log_prompt
+
+    digest = log_prompt(repo, "Round three: a new thing", at=at)
+    write_record(repo, intent_text(1, "Round three: a new thing", "A new thing", prompt=digest))
+    core = open_core(repo)
+    return core, core.index()["INT-001"]
+
+
+def test_an_earlier_rounds_answer_is_not_cited_for_a_later_messages_record(
+        repo: Path, write_record: Any) -> None:
+    """A round-2 answer in the session is not about round-3's new intent, spoken after it."""
+    _answer(repo)                  # logged now, before the message below
+    core, record = _intent_from_message(repo, write_record, "2999-01-01T00:00:00Z")
+    assert premise.answer_entries(core, record) == []
+
+
+def test_an_answer_given_after_the_records_message_is_cited(
+        repo: Path, write_record: Any) -> None:
+    digest = _answer(repo)         # logged now, after the message below
+    core, record = _intent_from_message(repo, write_record, "2000-01-01T00:00:00Z")
+    assert [e.digest for e in premise.answer_entries(core, record)] == [digest]
