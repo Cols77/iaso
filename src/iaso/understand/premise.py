@@ -178,10 +178,11 @@ def answer_entries(core: Any, record: Any) -> list[Any]:
         if entry.kind == "question-answer" and p.get("via") == "question-tool" \
                 and not asked and not p.get("study") and not p.get("free_text") \
                 and not p.get("non_answer") \
-                and p.get("session") in spoken:
+                and p.get("session") in spoken and entry.at >= spoken[p.get("session")]:
             # the owner's answer to the agent's own question, in the session the record's
-            # message was spoken in: it follows the loop into the worktree that captured the
-            # record, so nothing already answered is asked again
+            # message was spoken in and after it (an earlier round's answer is not about this
+            # record): it follows the loop into the worktree that captured the record, so
+            # nothing already answered is asked again
             out.append(entry)
             continue
         if entry.kind not in ANSWER_VIA or ANSWER_VIA[entry.kind] != p.get("via") \
@@ -219,13 +220,14 @@ def _answer_index(events: Sequence[Any]) -> tuple[dict[str, set[str]], dict[str,
     return _ANSWERS[2]
 
 
-def _message_sessions(core: Any, record: Any, lookup: Any = None) -> set[str]:
-    """The sessions the owner spoke the messages ``record`` cites in."""
+def _message_sessions(core: Any, record: Any, lookup: Any = None) -> dict[str, str]:
+    """The sessions the owner spoke the messages ``record`` cites in, each with the time of
+    the earliest of them there ('' when the prompt log has none)."""
     from iaso.approvals import Refused, find_prompt
 
     index = core.index()
     sources = [record] if record.kind == "intent" else [*_parents(index, record), record]
-    out: set[str] = set()
+    out: dict[str, str] = {}
     for source in sources:
         for prefix in _prompt_prefixes(source):
             wanted = _prefix(prefix)
@@ -233,11 +235,11 @@ def _message_sessions(core: Any, record: Any, lookup: Any = None) -> set[str]:
                 continue
             try:
                 entry = lookup(wanted) if lookup is not None else find_prompt(core, wanted)
-                session = entry.get("session")
+                session, at = entry.get("session"), str(entry.get("at") or "")
             except Refused:
                 continue
             if session:
-                out.add(str(session))
+                out[str(session)] = min(out.get(str(session), at), at)
     return out
 
 

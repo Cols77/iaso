@@ -13,10 +13,15 @@ which side of a conflict stands, or settle a link marked stale. Return it in `qu
   reads), `rejected` (the record is dropped) or `change` (the record is reworded or otherwise
   changed). Add a one-line `consequence` for each.
 - `records`: the ids from `records` the question is about.
+- `topic`: two to four words naming the point of those records the question decides, worded
+  the same whenever the same point is asked again in other words.
 
 Rules:
 - A question whose answer changes no record (when to run tests, which file to open, whether to
   continue) is not returned. Return `questions` empty.
+- A question about merging, landing, a held merge or where to confirm a record is not returned:
+  it is iaso's procedure, not what a record means. Nor is one with an option the person would
+  act on outside this answer (confirm in a room or terminal, tell the agent a command).
 - At most one question: the one that matters most. Never invent a question or an option the
   reply does not contain.
 
