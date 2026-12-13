@@ -477,7 +477,8 @@ def intent_conflicts(core: Any, intent_id: str, *, backend: Any = None,
                      limit: int = LIVE_LIMIT) -> tuple[list[dict[str, str]], list[str]]:
     """report-0ac085dc: the live intents and requirements, confirmed or not, that ``intent_id``
     or a requirement deriving from it contradicts and that nothing settles yet, as
-    ``{new, old, why, kind}`` (kind: contradicts or overlaps, SR-569), with the lines saying what could not be judged. Settled: the old
+    ``{new, old, why, kind}`` (kind: contradicts or
+    overlaps, SR-569), with the lines saying what could not be judged. Settled: the old
     record is superseded, or a decision of this intent decides it (the owner was asked). The
     clarify gate refuses while one is left, so a contradicting intent never passes on the
     agent's own findings alone."""
