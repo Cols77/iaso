@@ -9,6 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from iaso import ownerstore
 from iaso.capture import evaluatorpref
 
 TABS = ["models", "self-fix", "default agent", "evaluator mode"]
@@ -19,10 +20,11 @@ def read(root: str | Path) -> dict[str, Any]:
 
     mode = evaluatorpref.ALWAYS if evaluatorpref.always(open_core(root)) else evaluatorpref.ASK
     from iaso.understand import modelmenu
+    from iaso.understand.dispatch import providers
 
     return {"tabs": TABS, "models": modelmenu.menu(root), "evaluator_mode": mode,
-            "self_fix": self_fix(),
-            "default_agent": agent_defaults()}
+            "self_fix": self_fix(), "default_agent": agent_defaults(),
+            "agents": list(providers.AGENTS), "providers": list(providers.PROVIDERS)}
 
 
 def agent_defaults() -> dict[str, str]:
@@ -81,7 +83,9 @@ def _save_evaluator_mode(root: Path, value: str = "", **_: Any) -> str | None:
     if value not in (evaluatorpref.ALWAYS, evaluatorpref.ASK):
         return f"evaluator mode is always or ask, not {value!r}"
     # the log entry counts only without an agent session marker (evaluatorpref._valid)
-    open_core(root).log_append("events", "config", {evaluatorpref.KEY: value, "by": "owner"})
+    payload = {evaluatorpref.KEY: value, "by": "owner"}
+    entry = open_core(root).log_append("events", "config", payload)
+    ownerstore.record(root, entry)    # the owner's word: the store holds it (evaluatorpref._valid)
     return None
 
 
