@@ -1,5 +1,6 @@
-// SR-543..SR-548: the settings class of the pane: every variant is a button, the current one bold,
-// a press runs `iaso mod settings` with the panel's key and the pane draws the saved answer.
+// SR-543..SR-548: the settings pane, apart from the class pane: a tab strip, one tab shown; a model
+// part or a coding agent is one line that opens its choices; a press on a choice runs
+// `iaso mod settings` with the panel's key and the pane draws the saved answer.
 import { describe, expect } from 'claude-code/testing'
 
 import { ROOT, SESSION } from './fixtures'
@@ -20,7 +21,7 @@ const SETTINGS = {
 }
 
 const pane = (surface: 'terminal' | 'desktop') => ({
-  plugin: 'iaso', surface, component: 'Pane' as const, requestId: 'iaso-pane',
+  plugin: 'iaso', surface, component: 'Pane' as const, requestId: 'iaso-settings',
   props: { title: 'iaso', bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 40 } },
 }) as any
 
@@ -54,7 +55,10 @@ async function open($: any, on: any, surface: 'terminal' | 'desktop', row: strin
   const band = await $.ui.mount({ plugin: 'iaso', surface, ...BAND })
   await band.press({ key: 'chip:settings' })
   const view = await $.ui.mount(pane(surface))
-  await view.press({ key: `row:settings:${row}` })
+  // the row names the tab and, for a model part or a coding agent, the line to open
+  const [tab, open] = row === 'models:judge' ? ['models', 'sel:model:judge'] : row === 'agent:codex' ? ['default agent', 'sel:agent:codex'] : [row, '']
+  await view.press({ key: `stab:${tab}` })
+  if (open) await view.press({ key: `open:${open}` })
   return { w, view }
 }
 
@@ -75,16 +79,16 @@ for (const surface of SURFACES) {
     test('SR-544: a model pick saves it for its part, the key on stdin, never argv', async ($, on) => {
       const { w, view } = await open($, on, surface, 'models:judge')
       expect(await shown(view, 'sel:model:judge')).toBe('claude-code:sonnet')
-      expect(await view.find({ type: 'Text', text: '● claude-code:sonnet (recommended)' })).toBeDefined()
-      expect(await view.find({ type: 'Text', text: '○ openrouter:meta/llama:free (free)' })).toBeDefined()
+      expect(await view.find({ type: 'Text', text: '   ● claude-code:sonnet   recommended: best value' })).toBeDefined()
+      expect(await view.find({ type: 'Text', text: '   ○ openrouter:meta/llama:free   free' })).toBeDefined()
       expect(await view.find({ type: 'Text', text: '  codex not offered: not installed' })).toBeDefined()
-      expect(await view.find({ type: 'Text', text: 'sonnet: best value' })).toBeDefined()
       await view.press({ key: 'sel:model:judge|openrouter:meta/llama:free' })
       const sent = saves(w)
       expect(sent.length).toBe(1)
       expect(sent[0]).toMatchObject({ tab: 'models', part: 'judge', choice: 'openrouter:meta/llama:free' })
       expect(typeof sent[0].key).toBe('string')
       expect(w.runs.every(r => !r.argv.includes(sent[0].key))).toBe(true)
+      await view.press({ key: 'open:sel:model:judge' }) // a pick closes the line: open it again to see the mark
       expect(await shown(view, 'sel:model:judge')).toBe('openrouter:meta/llama:free')
     })
 
@@ -103,6 +107,7 @@ for (const surface of SURFACES) {
       expect(await shown(view, 'sel:agent:codex')).toBe('codex')
       await view.press({ key: 'sel:agent:codex|hermes' })
       expect(saves(w)[0]).toMatchObject({ tab: 'default agent', agent: 'codex', value: 'hermes' })
+      await view.press({ key: 'open:sel:agent:codex' }) // a pick closes the line: open it again to see the mark
       expect(await shown(view, 'sel:agent:codex')).toBe('hermes')
     })
 
@@ -123,6 +128,32 @@ for (const surface of SURFACES) {
       await view.press({ key: 'sel:selffix|up' })
       expect(w.toasts).toContain('the model is not offered here')
       expect(await shown(view, 'sel:selffix')).toBe('wait')
+    })
+  })
+}
+
+for (const surface of SURFACES) {
+  describe(`the settings pane's tabs on the ${surface}`, () => {
+    test('SR-543: the chip opens the tab strip on models; a tab shows only its own settings', async ($, on) => {
+      install(on, settingsWorld())
+      await $.session.start(START)
+      const band = await $.ui.mount({ plugin: 'iaso', surface, ...BAND })
+      await band.press({ key: 'chip:settings' })
+      const view = await $.ui.mount(pane(surface))
+      for (const t of ['models', 'self-fix', 'default agent', 'evaluator mode']) expect(await view.find({ key: `stab:${t}` })).toBeDefined()
+      expect(await view.find({ key: 'open:sel:model:judge' })).toBeDefined()
+      expect(await view.find({ key: 'sel:selffix|wait' })).toBeUndefined()
+      expect(await view.find({ key: 'sel:model:judge|claude-code:sonnet' })).toBeUndefined() // closed until pressed
+      await view.press({ key: 'stab:self-fix' })
+      expect(await view.find({ key: 'sel:selffix|wait' })).toBeDefined()
+      expect(await view.find({ key: 'open:sel:model:judge' })).toBeUndefined()
+    })
+
+    test('SR-544: a pick closes the model line again, its new value shown', async ($, on) => {
+      const { view } = await open($, on, surface, 'models:judge')
+      await view.press({ key: 'sel:model:judge|openrouter:meta/llama:free' })
+      expect(await view.find({ key: 'sel:model:judge|claude-code:sonnet' })).toBeUndefined()
+      expect(JSON.stringify(await view.find({ key: 'open:sel:model:judge' }))).toContain('openrouter:meta/llama:free')
     })
   })
 }
