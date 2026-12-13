@@ -376,6 +376,8 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
     if args.stage == "clarify" and _contradictions(core, args.intent):
         _stop(path, data, "the clarify gate: a contradicted record to settle")
         return EXIT_FINDINGS
+    if args.stage == "clarify" and _coverage(core, args, path, data):
+        return EXIT_FINDINGS
     preview = None
     previous = data.get("presentation")
     if candidate:
@@ -407,7 +409,9 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
         return 0
     # SR-305: the pane names the low findings left
     data["stages"][args.stage] = {"state": "passed", "at": _now(), "findings": len(findings),
-                                  "left": [f["what"] for f in findings]}
+                                  "left": [f["what"] for f in findings],
+                                  **{k: v for k, v in data["stages"][args.stage].items()
+                                     if k == "assumptions"}}
     data.update(tasks=None, stopped=None)   # the next step starts with no task drawn
     save(path, data)
     core.log_append("events", "intent-gate", {"intent": args.intent, "digest": data["digest"],
@@ -424,6 +428,41 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
         print(f"iaso: design preview: {preview}")
     _study_hint(root, path, data)
     return 0
+
+
+def _coverage(core: Any, args: argparse.Namespace, path: Path, data: dict[str, Any]) -> bool:
+    """SR-568: whether the coverage judge's findings hold the clarify gate. Each round's findings
+    are printed as questions, all at once; the owner's go lets the gate pass and the findings
+    left become labelled assumptions in the stage's summary."""
+    from iaso.understand import coverage
+
+    held = data["stages"]["clarify"].get("coverage")
+    go = getattr(args, "go", False)
+    if go and held is not None:
+        found = held
+    else:
+        found = coverage.judge(core, path.parent.parent.name, args.intent,
+                               requirements_of(core, args.intent), str(data.get("opened_at") or ""))
+        if found is None:
+            print("iaso: the coverage judge could not run; the records were not checked "
+                  "against the owner's words", file=sys.stderr)
+            return False
+    if go:
+        data["stages"]["clarify"] = {**data["stages"]["clarify"], "coverage": None,
+                                     "assumptions": [f"assumption: {f.get('what')}" for f in found]}
+        return False
+    data["stages"]["clarify"] = {**data["stages"]["clarify"], "coverage": found}
+    if not found:
+        return False
+    _stop(path, data, f"the clarify gate: {len(found)} question(s) for the owner")
+    print(f"iaso: the clarify gate does not pass: the records leave {len(found)} part(s) "
+          "uncovered, under-specified or beyond the owner's words. Ask the owner these in ONE "
+          "question-tool call (recommendation first), update the records and judge again; "
+          "when the owner says go, run the gate with --go:", file=sys.stderr)
+    for f in found:
+        print(f"  [{f.get('kind')}] {f.get('what')}: {f.get('question')} "
+              f"options: {' | '.join(map(str, f.get('options') or []))}", file=sys.stderr)
+    return True
 
 
 def _open_preview(root: Path, slug: str) -> None:
@@ -767,6 +806,8 @@ def run(command: str, argv: list[str]) -> int:
                        help="JSON list of {level: high|medium|low, what}")
     gater.add_argument("--preview-file", type=Path, metavar="MARKDOWN",
                        help="publish and open this design preview when the plan passes")
+    gater.add_argument("--go", action="store_true",
+                       help="the owner said go: the coverage findings left become assumptions")
     review = verbs.add_parser("review-plan", help="read the inputs bound to a plan review")
     review.add_argument("--intent", required=True)
     review.add_argument("--preview-file", type=Path, required=True)
