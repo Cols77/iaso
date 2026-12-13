@@ -6,7 +6,6 @@ from __future__ import annotations
 import json
 import os
 import signal
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -45,6 +44,8 @@ def _started(pid: int) -> float | None:
 
 def _started_by_system(pid: int) -> float | None:
     """macOS and Windows have no /proc: the start time from ps, or from GetProcessTimes."""
+    import subprocess  # here, not at the top: the hooks' fast path imports no subprocess
+
     try:
         if sys.platform == "win32":
             import ctypes
