@@ -537,8 +537,10 @@ class DeciderBackend:
         question = JudgmentQuestion.choice(
             f"Does the request contradict the confirmed requirement {record.id} (negate, "
             "replace or reverse a confirmed example or its statement), extend it (add "
-            "behaviour beside it), or leave it as it is?",
+            "behaviour beside it), overlap it (cover what it already covers), or leave it "
+            "as it is?",
             {"contradicts": "it negates, replaces or reverses confirmed behaviour",
+             "overlaps": "it restates or covers what the confirmed requirement already says",
              "extends": "it adds behaviour beside the confirmed behaviour",
              "benign": "a mention, a question or a tidy-up; the behaviour stays"})
         prefix = f"Request:\n{prompt}\n\n{record.id}: {record_text(record)}\n"

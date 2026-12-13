@@ -495,17 +495,30 @@ def _contradictions(core: Any, intent: str) -> bool:
     if not found:
         return False
     index = core.index()
-    print(f"iaso: the clarify gate does not pass: {intent} contradicts {len(found)} live "
-          "record(s) and nothing settles it. Ask the owner which one stands, with the "
-          "question tool, naming the earlier record; then record the answer and judge again:",
+    print(f"iaso: the clarify gate does not pass: {intent} overlaps or contradicts "
+          f"{len(found)} live record(s) and nothing settles it. Ask the owner each one with "
+          "the question tool, naming the earlier record and its example, with the options "
+          "replace, keep both and merge; then record the answer and judge again:",
           file=sys.stderr)
     for item in found:
         old = index[item["old"]]
-        print(f"  {item['new']} contradicts {old.id} ({old.title}; {item['why']}): when the "
-              f'new one replaces it, capture "supersedes": ["{old.id}"] on the new {old.kind} '
-              f"(or iaso link <new {old.kind}> supersedes {old.id}); when both stand, a "
-              f'decision of {intent} with "decides": ["{old.id}"]', file=sys.stderr)
+        what = "overlaps" if item.get("kind") == "overlaps" else "contradicts"
+        print(f"  {item['new']} {what} {old.id} ({old.title}; {item['why']}); its example: "
+              f"{_example_of(index, old)}. replace: capture \"supersedes\": [\"{old.id}\"] "
+              f"on the new {old.kind} (or iaso link <new {old.kind}> supersedes {old.id}); "
+              f'keep both: a decision of {intent} with "decides": ["{old.id}"]; merge: reword '
+              f"the new one to extend {old.id} and keep both", file=sys.stderr)
     return True
+
+
+def _example_of(index: Mapping[str, Any], record: Any) -> str:
+    """One example of ``record``, or of the first requirement derived from it (SR-569)."""
+    for rec in (record, *(r for r in index.values() if any(
+            link.kind == "derives_from" and link.target.record == record.id
+            for link in r.links))):
+        for e in rec.examples:
+            return f"given {e.given}, when {e.when}, then {e.then}"
+    return "none written"
 
 
 def _study_hint(root: Path, path: Path, data: Mapping[str, Any]) -> None:
