@@ -42,8 +42,31 @@ def _started(pid: int) -> float | None:
         return None
 
 
+def _started_by_libproc(pid: int) -> float | None:
+    """macOS: the start time from libproc's proc_bsdinfo, with no process spawned. The layout
+    (136 bytes; pbi_pid at 12, pbi_start_tvsec/tvusec at 120/128) is checked against the size and
+    the pid it returns; any mismatch answers None and the caller asks ps."""
+    try:
+        import ctypes
+        import ctypes.util
+        import struct
+
+        libproc = ctypes.CDLL(ctypes.util.find_library("proc"), use_errno=True)
+        buf = ctypes.create_string_buffer(136)
+        if libproc.proc_pidinfo(pid, 3, 0, buf, 136) != 136:     # PROC_PIDTBSDINFO
+            return None
+        if struct.unpack_from("=I", buf.raw, 12)[0] != pid:
+            return None
+        sec, usec = struct.unpack_from("=QQ", buf.raw, 120)
+        return round(sec + usec / 1e6, 2) if sec else None
+    except Exception:  # noqa: BLE001 - not macOS, or libproc unreadable
+        return None
+
+
 def _started_by_system(pid: int) -> float | None:
     """macOS and Windows have no /proc: the start time from ps, or from GetProcessTimes."""
+    if sys.platform == "darwin" and (started := _started_by_libproc(pid)) is not None:
+        return started
     import subprocess  # here, not at the top: the hooks' fast path imports no subprocess
 
     try:
