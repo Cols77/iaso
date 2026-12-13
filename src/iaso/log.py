@@ -692,20 +692,28 @@ def waivers_of_other_checkouts(paths: IasoPaths) -> list[LogEntry]:
     """The ``waiver`` entries the repository's other checkouts logged, read-only
     (report-bfc940e8): the owner waives a branch's full run in its worktree, and the merge is
     checked in the main checkout, whose own log never holds that entry before the landing."""
+    return kinds_of_other_checkouts(paths, ("waiver",))
+
+
+def kinds_of_other_checkouts(paths: IasoPaths, kinds: Collection[str]) -> list[LogEntry]:
+    """The entries of ``kinds`` the repository's other checkouts logged, read-only. A merge is
+    checked in the main checkout, whose own log never holds what a branch's worktree logged
+    before the landing: a waiver (report-bfc940e8), an evaluator's verdict on the branch."""
     out: list[LogEntry] = []
     for other in sibling_roots(paths):   # every one, as the full runs: not capped
-        folder = IasoPaths(other).log_kind_dir("waiver")
-        try:
-            names = sorted(n for n in os.listdir(folder) if n.endswith(".json"))
-        except OSError:
-            continue
-        for name in names:
+        for kind in sorted(kinds):
+            folder = IasoPaths(other).log_kind_dir(kind)
             try:
-                raw = _parse_entry(_read_file(str(folder / name)))
+                names = sorted(n for n in os.listdir(folder) if n.endswith(".json"))
             except OSError:
                 continue
-            if raw is not None and raw.get("digest") == entry_digest(raw):
-                out.append(_to_entry("events", raw, -1, f"waiver/{name}"))
+            for name in names:
+                try:
+                    raw = _parse_entry(_read_file(str(folder / name)))
+                except OSError:
+                    continue
+                if raw is not None and raw.get("digest") == entry_digest(raw):
+                    out.append(_to_entry("events", raw, -1, f"{kind}/{name}"))
     return out
 
 

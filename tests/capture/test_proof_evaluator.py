@@ -160,3 +160,26 @@ def test_a_verdict_names_its_evidence_by_repo_path_or_not_kept(core, tmp_path_fa
     assert logged == {"SR-001": "run/out.txt", "SR-002": "run-7 (not kept)"}
     assert [proof.evidence_of(core.index()[i])["where"] for i in ("SR-001", "SR-002")] == [
         "run/out.txt", "run-7 (not kept)"]
+
+
+def test_sr397_a_verdict_given_in_the_branch_worktree_counts_in_main(core, tmp_path) -> None:
+    """The evaluator checks the built branch in its worktree and logs the verdict there; that
+    log is the worktree's own, never committed. The merge is checked in the main checkout:
+    the verdict counts there too, or the merge and the verdict wait on each other."""
+    import subprocess
+
+    def git(where, *args):
+        subprocess.run(["git", "-C", str(where), *args], check=True, capture_output=True)
+
+    root = Path(core.root)
+    git(root, "add", "-A", "--", ".", ":!.iaso/log")
+    git(root, "commit", "-q", "-m", "records")
+    wt = tmp_path / "wt"
+    git(root, "worktree", "add", "-q", "-b", "intent/x", str(wt))
+    _verdict(open_core(wt))
+    git(wt, "add", "-A", "--", ".", ":!.iaso/log")
+    git(wt, "commit", "-q", "-m", "verdict")
+    git(root, "merge", "-q", "--ff-only", "intent/x")
+    main = open_core(root)
+    assert proof.evaluator_confirmed(main, "SR-001")
+    assert proof.unconfirmed_proofs(main, ["SR-001"]) == []

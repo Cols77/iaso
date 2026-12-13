@@ -736,8 +736,14 @@ def evaluator_confirmed(core: Core, record_id: str) -> bool:
     carried = approval_aliases(core).get((record_id, record.hash))
     if carried:
         seen.add(carried)
+    from iaso.log import kinds_of_other_checkouts
+
+    # a verdict given in the branch's worktree counts when the merge is checked in main
+    entries = sorted((*core.events_of((VERIFIED, OVERRULED)),
+                      *kinds_of_other_checkouts(core.paths, (VERIFIED, OVERRULED))),
+                     key=lambda e: e.at)
     last = None
-    for entry in core.events():
+    for entry in entries:
         p = entry.payload
         if entry.kind in (VERIFIED, OVERRULED) and (p.get("record"), p.get("hash")) in seen \
                 and p.get("evidence_at") == at:
