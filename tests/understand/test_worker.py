@@ -462,6 +462,6 @@ def test_a_request_left_as_the_worker_goes_finds_a_new_worker(
         background.worker_waits(repo, "s1")))
     files.session_dir(repo, "s1").mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(background, "_held_by_other",
-                        lambda path: path.exists())       # this process plays the hook
+                        lambda path, own=(): path.exists())       # this process plays the hook
     worker.run_loop(Core(repo), "s1", stay=True)
     assert seen == [False]
