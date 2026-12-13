@@ -312,7 +312,7 @@ def test_removed_verbs_are_unknown(argv: list[str], capsys) -> None:
 
 @pytest.mark.sr("SR-380")
 def test_wheel_requires_pyyaml_only() -> None:
-    """SR-380 EX-4: installing iaso pulls PyYAML only; Manim is the extra iaso[video]."""
+    """SR-380 EX-4: iaso pulls PyYAML, Windows also tzdata; Manim is the extra."""
     import zipfile
 
     [wheel] = (PLUGIN / "vendor").glob("iaso-*.whl")
@@ -320,7 +320,9 @@ def test_wheel_requires_pyyaml_only() -> None:
         meta = z.read(next(n for n in z.namelist() if n.endswith("METADATA"))).decode("utf-8")
     required = [line.split(": ", 1)[1] for line in meta.splitlines()
                 if line.startswith("Requires-Dist: ")]
-    assert [r for r in required if "extra ==" not in r] == ["pyyaml>=6"]
+    plain = sorted(r.replace(" ", "").replace('"', "'") for r in required if "extra ==" not in r)
+    # tzdata is the one deliberate platform-marked dependency: Windows has no zone database.
+    assert plain == ["pyyaml>=6", "tzdata;sys_platform=='win32'"]
     assert any(r.startswith("manim") and "extra == 'video'" in r for r in required)
 
 
