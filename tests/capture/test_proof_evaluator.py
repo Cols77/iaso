@@ -162,24 +162,67 @@ def test_a_verdict_names_its_evidence_by_repo_path_or_not_kept(core, tmp_path_fa
         "run/out.txt", "run-7 (not kept)"]
 
 
-def test_sr397_a_verdict_given_in_the_branch_worktree_counts_in_main(core, tmp_path) -> None:
+def _git(where, *args):
+    import subprocess
+
+    subprocess.run(["git", "-C", str(where), *args], check=True, capture_output=True)
+
+
+def _land(root: Path, wt: Path) -> None:
+    _git(wt, "add", "-A", "--", ".", ":!.iaso/log")
+    _git(wt, "commit", "-q", "-m", "verdict")
+    _git(root, "merge", "-q", "--ff-only", "intent/x")
+
+
+@pytest.fixture
+def branch(core, tmp_path) -> tuple[Path, Path]:
+    """main's records committed, and a worktree on intent/x where the evaluator checks."""
+    root = Path(core.root)
+    _git(root, "add", "-A", "--", ".", ":!.iaso/log")
+    _git(root, "commit", "-q", "-m", "records")
+    wt = tmp_path / "wt"
+    _git(root, "worktree", "add", "-q", "-b", "intent/x", str(wt))
+    return root, wt
+
+
+def test_sr397_a_verdict_given_in_the_branch_worktree_counts_in_main(branch) -> None:
     """The evaluator checks the built branch in its worktree and logs the verdict there; that
     log is the worktree's own, never committed. The merge is checked in the main checkout:
     the verdict counts there too, or the merge and the verdict wait on each other."""
-    import subprocess
-
-    def git(where, *args):
-        subprocess.run(["git", "-C", str(where), *args], check=True, capture_output=True)
-
-    root = Path(core.root)
-    git(root, "add", "-A", "--", ".", ":!.iaso/log")
-    git(root, "commit", "-q", "-m", "records")
-    wt = tmp_path / "wt"
-    git(root, "worktree", "add", "-q", "-b", "intent/x", str(wt))
+    root, wt = branch
     _verdict(open_core(wt))
-    git(wt, "add", "-A", "--", ".", ":!.iaso/log")
-    git(wt, "commit", "-q", "-m", "verdict")
-    git(root, "merge", "-q", "--ff-only", "intent/x")
+    _land(root, wt)
     main = open_core(root)
     assert proof.evaluator_confirmed(main, "SR-001")
     assert proof.unconfirmed_proofs(main, ["SR-001"]) == []
+
+
+def test_sr397_a_sibling_verdict_the_owner_store_lacks_does_not_count(branch) -> None:
+    """A verdict entry written straight into the worktree's log (valid digest, no store copy)
+    is not the evaluator's: main does not count it."""
+    from iaso.paths import IasoPaths
+
+    root, wt = branch
+    _verdict(open_core(wt))
+    for name in IasoPaths(root).owner_store().iterdir():   # the store copies go
+        name.unlink()
+    _land(root, wt)
+    assert not proof.evaluator_confirmed(open_core(root), "SR-001")
+
+
+def test_sr397_a_sibling_verdict_for_other_evidence_does_not_count(branch) -> None:
+    root, wt = branch
+    _verdict(open_core(wt))
+    _land(root, wt)
+    (root / "run" / "other.txt").write_text("ok\n", encoding="utf-8")
+    proof.set_evidence(open_core(root), "SR-001", "run/other.txt", "by hand", passed=True,
+                       at="2099-01-01T00:00:00Z")
+    assert not proof.evaluator_confirmed(open_core(root), "SR-001")
+
+
+def test_sr397_a_later_overrule_in_the_worktree_wins_in_main(branch) -> None:
+    root, wt = branch
+    _verdict(open_core(wt))
+    proof.overrule(open_core(wt), "SR-001")
+    _land(root, wt)
+    assert not proof.evaluator_confirmed(open_core(root), "SR-001")
