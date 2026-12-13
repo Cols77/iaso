@@ -28,12 +28,11 @@ Depth:
   changes."
 - incremental (new or partly specified intent): write back your understanding, separating
   "you said" (the owner's words) from "I assume" (yours). Propose examples, edge cases
-  included. A choice that changes what gets built is asked, the recommended answer as the
-  first option; a detail that does not is a labelled assumption: write it as an "I assume"
-  line and record it as
+  included. A detail that does not change what gets built is a labelled assumption: write it
+  as an "I assume" line and record it as
   `iaso decide --question Q --chosen <recommended> --alt B --matters --recommend <it>`.
-  The check raises blocking questions, every one at once in the same turn, with the
-  question tool, grouped by principle.
+  Which questions are asked, how (recommended answer first, blocking ones all at once) and
+  when they stop: iaso-records.
 - escalated (`clarify` names a trigger, and the owner accepted the spec session): a short
   structured session, one question per message, grill-style, each with your recommended
   answer first. Agree purpose and what
@@ -47,14 +46,10 @@ Discipline:
 - Never ask what the repository, the records or a sensible default already answers.
 - YAGNI: drop features the owner did not ask for; list them under won't.
 - Speak in the owner's terms (behaviours, examples), never in code terms.
-- Exploring questions in an intent loop (iaso-intent) go one per question-tool call, each
-  building on the last answer, even when the automatic check says nothing needs asking; the
-  check's blocking questions go all at once, the recommended answer first in each.
 - One question shape only, raised by iaso's check: a choice (one question, each option with
   what it does, the recommended one first). Your read-back is a line in your reply, never a
   question, and approves nothing.
-- Once the owner says go (they type "go" or "ok"), stop asking exploring questions:
-  remaining unknowns become labelled assumptions, which never block.
+- The owner's go (they type "go" or "ok") ends the exploring questions (iaso-records).
 - Outside an intent loop or an accepted spec session, never ask in your own words about the
   owner's intent; iaso's judge asks, through the question tool.
 - When the ponytail plugin is present, use its guidance while clarifying to push back on
