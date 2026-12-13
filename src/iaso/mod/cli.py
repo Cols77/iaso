@@ -89,7 +89,7 @@ def run(command: str, argv: list[str]) -> int:
             from iaso import settingspane
 
             if payload.get("tab"):
-                # a change is the owner's, pressed in the panel: the panel's key, never an agent's shell
+                # a change is the owner's press in the panel: its key, never an agent's shell
                 session.check_key(root, args.session, payload, "settings")
                 refusal = settingspane.save(root, str(payload["tab"]),
                                             **{k: v for k, v in payload.items()

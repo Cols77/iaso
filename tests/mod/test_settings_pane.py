@@ -101,7 +101,8 @@ def test_sr543_ex3_a_press_with_the_panels_key_is_the_owners_word_and_one_withou
     code, answer, _ = run_mod(monkeypatch, capsys, repo, "settings", stdin={**change, "key": KEY})
     assert code == 0 and answer["evaluator_mode"] == "always"
     assert evaluatorpref.always(open_core(repo)) and pane.read(repo)["evaluator_mode"] == "always"
-    assert answer["agents"] == ["claude-code", "codex", "hermes"] and "openrouter" in answer["providers"]
+    assert answer["agents"] == ["claude-code", "codex", "hermes"]
+    assert "openrouter" in answer["providers"]
 
 
 @pytest.mark.sr("SR-543")

@@ -20,7 +20,6 @@ def read(root: str | Path) -> dict[str, Any]:
 
     mode = evaluatorpref.ALWAYS if evaluatorpref.always(open_core(root)) else evaluatorpref.ASK
     from iaso.understand import modelmenu
-
     from iaso.understand.dispatch import providers
 
     return {"tabs": TABS, "models": modelmenu.menu(root), "evaluator_mode": mode,
@@ -84,7 +83,8 @@ def _save_evaluator_mode(root: Path, value: str = "", **_: Any) -> str | None:
     if value not in (evaluatorpref.ALWAYS, evaluatorpref.ASK):
         return f"evaluator mode is always or ask, not {value!r}"
     # the log entry counts only without an agent session marker (evaluatorpref._valid)
-    entry = open_core(root).log_append("events", "config", {evaluatorpref.KEY: value, "by": "owner"})
+    payload = {evaluatorpref.KEY: value, "by": "owner"}
+    entry = open_core(root).log_append("events", "config", payload)
     ownerstore.record(root, entry)    # the owner's word: the store holds it (evaluatorpref._valid)
     return None
 
