@@ -49,7 +49,9 @@ gh repo view Cols77/iaso --json description,repositoryTopics -q '.description, (
 echo "== SR-557: social preview image file (upload it by hand in Settings, General, Social preview)"
 file docs/assets/social-preview.png
 echo "== SR-554: memory of one turn end, with nothing waiting (a worker used to start at ~500 MB)"
-python scripts/measure_turn_end.py . 2>&1 | tail -3
+python scripts/measure_turn_end.py . 2>&1 | tail -3   # the worker's full upkeep: what a turn end used to start
+echo "   with nothing waiting no worker starts and the turn end stays under 120 MB (tests):"
+python -m pytest tests/understand/test_turn_end_cheap.py -q -p no:cacheprovider 2>&1 | tail -1
 echo "== SR-558: first-time experience from a clean environment (clone, install, try the example)"
 T=$WORK
 ( set -e; cd "$T"; unset PYTHONPATH   # the clean environment borrows nothing from this repository
@@ -60,6 +62,6 @@ T=$WORK
   IASO_HOME="$T/home" uv run -q --no-dev --project ../repo iaso init > /dev/null
   IASO_HOME="$T/home" uv run -q --no-dev --project ../repo iaso status --card | head -1
 )
-echo "background iaso processes left in the clean folder (expect 0):"
-ps -eo args | grep "$T" | grep -c "iaso.*\(worker\|stay\)" || true
+LEFT=$(ps -eo args | grep "$T" | grep -c "iaso.*\(worker\|stay\)" || true)
+echo "background iaso processes left in the clean folder: $LEFT (expect 0)"
 rm -rf "$WORK"
