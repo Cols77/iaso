@@ -140,6 +140,8 @@ def iaso_args(words: Sequence[str]) -> list[str] | None:
 
 
 def _words(segment: str) -> list[str]:
+    # a Windows drive path keeps its backslashes: posix shlex would read them as escapes
+    segment = re.sub(r"(?<!\w)[A-Za-z]:\\\S*", lambda m: m.group().replace("\\", "\\\\"), segment)
     try:
         return shlex.split(segment, posix=True)
     except ValueError:
