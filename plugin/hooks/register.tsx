@@ -17,7 +17,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-import type { IasoBand, IasoKnown, IasoLink, IasoLoop, IasoLoopPane, IasoLoopRow, IasoLoops, IasoLoopsPane, IasoPane, IasoStatus, IasoTold, IasoView } from '../types'
+import type { IasoBand, IasoSettings, IasoKnown, IasoLink, IasoLoop, IasoLoopPane, IasoLoopRow, IasoLoops, IasoLoopsPane, IasoPane, IasoStatus, IasoTold, IasoView } from '../types'
 import * as iaso from './iaso'
 import type { Hello, Io, Unlinked } from './iaso'
 import { brassColor, GLYPHS, iasoColor, RED, T } from './text'
@@ -41,6 +41,7 @@ const paneAtom = atom({ plugin: 'iaso', key: 'pane' } as const,
   { loop: null as IasoLoopPane | null, known: false as boolean | undefined, loops: null as IasoLoopsPane | null | undefined,
     cls: undefined as string | undefined, row: undefined as string | undefined, step: undefined as string | undefined })
 const loopsAtom = atom({ plugin: 'iaso', key: 'loops' } as const, iaso.NO_LOOPS)
+const settingsAtom = atom({ plugin: 'iaso', key: 'settings' } as const, iaso.NO_SETTINGS)
 const knownAtom = atom({ plugin: 'iaso', key: 'known' } as const, iaso.NO_KNOWN)
 
 // the width the pane asks for when it docks beside the conversation: as wide as the host allows
@@ -188,7 +189,7 @@ function stepsOf(ui: Ui, r: IasoLoopRow, shown: string | undefined, color: strin
  * expanded, the title in bold plum, 2-4 dim detail lines and the actions row. */
 type Row = { id: string; glyph: string; title: string; state: string; live: boolean; details: string[]; actions: any[]; color?: string; extra?: any[] }
 
-const CLASSES = ['loops', 'studies', 'problems', 'judge', 'build']
+const CLASSES = ['loops', 'studies', 'problems', 'judge', 'build', 'settings']
 
 /** a line cut to the pane's width with an ellipsis: nothing wraps (SR-410 EX-5) */
 const cutTo = (t: string, n = paneWidth) => (t.length > n ? `${t.slice(0, n - 1)}…` : t)
@@ -199,6 +200,7 @@ function classCounts(view: IasoView, loops: IasoLoops, known: IasoKnown): Record
   return { loops: loops.live + loops.idle,
     studies: (st?.ideas?.length ?? 0) + (st?.studies?.length ?? 0) + (st?.writing ? 1 : 0) + (st?.outdated?.length ?? 0),
     problems: known.open,
+    settings: 0,
     judge: (st?.judgeLines?.length ?? 0) + (st?.unsettledLines?.length ?? 0) + (st?.setAside?.length ?? 0), build: (st?.buildLines?.length ?? 0) + (st?.unchecked ? 1 : 0) }
 }
 
@@ -209,6 +211,21 @@ function problemRows(known: IasoKnown): Row[] {
     state: T.knownState(i.state, i.fixed),
     details: [T.knownSymptom(i.symptom), T.knownCause(i.cause), T.knownFix(i.fix), T.knownHistory(i.history.join('; '))].map(d => d.trim()),
     actions: [],
+  }))
+}
+
+/** The settings class's rows (SR-543): one per tab; expanded, its value and, for the evaluator mode, the two choices. */
+function settingsRows(ui: Ui, s: IasoSettings, color: string): Row[] {
+  const { Button, Text } = ui
+  const pick = (v: string, label: string) => (
+    <Button key={`act:evaluator:${v}`} plain onPress={() => {}}>
+      <Text key={`act:evaluator:${v}:text`} bold={s.evaluator_mode === v} color={color}>{label}</Text>
+    </Button>
+  )
+  return s.tabs.map(t => ({
+    id: t, glyph: '○', title: t, state: t === 'evaluator mode' ? s.evaluator_mode : '', live: true,
+    details: t === 'evaluator mode' ? [T.settingsMode(s.evaluator_mode)] : [],
+    actions: t === 'evaluator mode' ? [pick('always', T.settingsAlways), pick('ask', T.settingsAsk)] : [],
   }))
 }
 
@@ -257,14 +274,14 @@ function loopRows(ui: Ui, loops: IasoLoops, state: IasoLoopsPane, session: strin
 /** The one docked pane (SR-410): the class switch with counts (the shown one bold), the loops
  * class's type switch, then the class's rows, live first, the rest dim; an Enter expands one row.
  * Never an agent or tokens. */
-function classPane(ui: Ui, view: IasoView, loops: IasoLoops, known: IasoKnown, pane: IasoPane, session: string, color: string,
+function classPane(ui: Ui, view: IasoView, loops: IasoLoops, known: IasoKnown, settings: IasoSettings, pane: IasoPane, session: string, color: string,
                    brass: string) {
   const { Box, Button, Text } = ui
   const cls = pane.cls ?? CLASSES[0]!
   const counts = classCounts(view, loops, known)
   const state = pane.loops ?? { type: LOOP_TYPES[0]!, open: [] }
   const rows = cls === 'loops' ? loopRows(ui, loops, state, session, color, pane.step) : cls === 'problems' ? problemRows(known)
-    : cls === 'judge' ? judgeRows(view.status ?? undefined, color) : cls === 'build' ? buildRows(view.status ?? undefined) : []
+    : cls === 'settings' ? settingsRows(ui, settings, color) : cls === 'judge' ? judgeRows(view.status ?? undefined, color) : cls === 'build' ? buildRows(view.status ?? undefined) : []
   // expanded, the title stays the row's Button: Enter on it folds the row again
   const fold = (r: Row) => {
     const line = cutTo(r.state ? `${r.glyph} ${r.title} · ${r.state}` : `${r.glyph} ${r.title}`)
@@ -367,6 +384,7 @@ function drawBand(ui: Ui, view: IasoView, band: IasoBand, known: number, loops: 
   const chips = [
     loops.live + loops.idle > 0 ? { key: 'loops', text: T.loopsLive(loops.live, loops.idle) + (loops.updating ? ` · ${T.loopsUpdating}` : ''), color } : null,
     waiting || st?.writing ? { key: 'studies', text: waiting ? T.studiesChip(waiting) : T.studiesWriting, color: waiting ? brass : color } : null,
+    { key: 'settings', text: T.settingsChip, color },
     known > 0 ? { key: 'problems', text: T.problemsChip(known), color } : null,
     judgeN ? { key: 'judge', text: T.judgeChip(judgeN), color: st?.judgeLines?.length ? RED : color } : null,
     buildN ? { key: 'build', text: T.buildChip(buildN), color: st?.buildLines?.length ? RED : undefined } : null,
@@ -732,6 +750,10 @@ export const register: Register = on => {
     if (CLASSES.includes(opens)) {
       await refreshLoops($, io, link, true)
       await refreshKnown($, io, link)
+      if (opens === 'settings') {
+        const shown = await iaso.settings(io, link)
+        if (shown) await update($, settingsAtom, () => shown)
+      }
       await update($, paneAtom, p => ({ ...p, known: true, cls: opens, row: undefined, loops: p.loops ?? { type: LOOP_TYPES[0]!, open: [] } }))
       await $.ui.open({ id: PANE, title: T.paneTitle, columns: PANE_COLUMNS, closeOnEscape: true })
       return pressed
@@ -753,6 +775,11 @@ export const register: Register = on => {
         const ran = await iaso.chooseStudy(io, link, slug, act === 'notnow' ? 'none' : act === 'text' ? 'md' : act) // EX-2
         line = ran.ok ? '' : T.chooseFailed
       }
+    } else if (key.startsWith('act:evaluator:') && pane.cls === 'settings') {
+      // SR-543 EX-2: the choice is saved in the owner's settings, then the pane reads it back
+      const saved = await iaso.settings(io, link, { tab: 'evaluator mode', value: key.slice('act:evaluator:'.length) })
+      if (saved) await update($, settingsAtom, () => saved)
+      else line = T.settingsFailed
     } else if (key === 'act:reopen' && pane.cls === 'loops' && pane.row) {
       // SR-394: the press opens a new session on the expanded idle loop; iaso's line says it or gives the command
       const loop = pane.row
@@ -846,7 +873,7 @@ export const register: Register = on => {
     }
     const link = await read($, linkAtom)
     paneWidth = Math.max(24, Number(e.props.bodyColumns) || 80) // the body the host really gave
-    return classPane(ui, await read($, viewAtom), await read($, loopsAtom), await read($, knownAtom), await read($, paneAtom),
+    return classPane(ui, await read($, viewAtom), await read($, loopsAtom), await read($, knownAtom), await read($, settingsAtom), await read($, paneAtom),
       link?.session ?? '', iasoColor(theme), brassColor(theme))
   })
 }

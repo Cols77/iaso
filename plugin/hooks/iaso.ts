@@ -8,7 +8,7 @@
 import type { ProcessRunInit, ProcessRunResult } from 'claude-code'
 
 import { T } from './text'
-import type { IasoKnown, IasoLink, IasoLoop, IasoLoopRow, IasoLoops, IasoPresent, IasoStatus, IasoView } from '../types'
+import type { IasoSettings, IasoKnown, IasoLink, IasoLoop, IasoLoopRow, IasoLoops, IasoPresent, IasoStatus, IasoView } from '../types'
 
 export type Io = {
   exists: (path: string) => Promise<boolean>
@@ -262,6 +262,15 @@ export async function known(io: Io, link: IasoLink, seen: string): Promise<IasoK
       state: String(r?.state ?? ''), history: strings(r?.history),
     })),
   }
+}
+
+export const NO_SETTINGS: IasoSettings = { tabs: [], evaluator_mode: 'ask' }
+
+/** The settings pane's values (SR-543), from `iaso mod settings --json`; a `change` ({tab, ...})
+ * is saved first. null when iaso did not answer (a refused change answers null too). */
+export async function settings(io: Io, link: IasoLink, change: Record<string, unknown> = {}): Promise<IasoSettings | null> {
+  const ran = await iasoMod(io, link, 'settings', change)
+  return ran.ok && Array.isArray(ran.data?.tabs) ? ran.data : null
 }
 
 export const NO_LOOPS: IasoLoops = { seen: '', stamp: '', live: 0, idle: 0, counts: {}, rows: [] }
