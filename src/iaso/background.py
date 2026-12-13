@@ -103,20 +103,21 @@ def _alive(pid: int) -> bool:
     return True
 
 
-def _held_by_other(path: Path) -> bool:
+def _held_by_other(path: Path, own: tuple[int, ...] = ()) -> bool:
     """True when ``path`` (a worker's mark) names another live process heard from within
-    ``QUIET_S``."""
+    ``QUIET_S``; ``own`` are pids that count as this process."""
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
         pid, beat = int(raw.get("pid") or 0), float(raw.get("heartbeat") or 0)
     except (OSError, ValueError, TypeError, AttributeError):
         return False
-    return pid > 0 and pid != os.getpid() and time.time() - beat < QUIET_S and _alive(pid)
+    return (pid > 0 and pid != os.getpid() and pid not in own
+            and time.time() - beat < QUIET_S and _alive(pid))
 
 
-def worker_waits(root: Path | str, session: str) -> bool:
+def worker_waits(root: Path | str, session: str, own: tuple[int, ...] = ()) -> bool:
     """True when another live process is the session's waiting worker."""
-    return _held_by_other(session_dir(root, session) / PRESENT)
+    return _held_by_other(session_dir(root, session) / PRESENT, own)
 
 
 def worker_argv(root: Path | str, session: str) -> list[str]:
