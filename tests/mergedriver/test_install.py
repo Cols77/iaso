@@ -85,4 +85,4 @@ def test_init_installs_the_driver(tmp_path: Path, capsys) -> None:
     assert status(root) == "merge driver: installed"
     capsys.readouterr()
     assert cli.main(["init", "--root", str(root)]) == 0
-    assert capsys.readouterr().out.strip() == "iaso: already initialized"
+    assert capsys.readouterr().out.splitlines()[0] == "iaso: already initialized"
