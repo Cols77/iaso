@@ -27,7 +27,7 @@ from debug.test_selffix import (  # noqa: F401 - fixtures and helpers
 from understand.providers_helpers import machine
 
 from iaso.understand.repin import Meaning
-from mod.helpers import run_mod
+from mod.helpers import DIGEST, KEY, OTHER_KEY, run_mod
 
 SAME = Meaning(True, "wording only", 0.9)
 TABS = ["models", "self-fix", "default agent", "evaluator mode"]
@@ -82,6 +82,26 @@ def test_sr543_ex2_an_evaluator_mode_change_is_shown_saved_here_and_used_next(
     assert pane.save(repo, "evaluator mode", value="ask") is None
     assert pane.read(repo)["evaluator_mode"] == "ask"
     assert not evaluatorpref.always(open_core(repo))
+
+
+@pytest.mark.sr("SR-543")
+def test_sr543_ex3_a_press_with_the_panels_key_is_the_owners_word_and_one_without_is_refused(
+        repo: Path, pane: Any, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]) -> None:
+    from iaso.api import open_core
+    from iaso.capture import evaluatorpref
+
+    code, _, _ = run_mod(monkeypatch, capsys, repo, "hello", stdin={"key_digest": DIGEST})
+    assert code == 0
+    change = {"tab": "evaluator mode", "value": "always"}
+    for stdin in (change, {**change, "key": OTHER_KEY}):    # no key, another session's key
+        code, _, err = run_mod(monkeypatch, capsys, repo, "settings", stdin=stdin)
+        assert code != 0 and "refused" in err
+        assert not evaluatorpref.always(open_core(repo)) and owner_text() == ""
+    code, answer, _ = run_mod(monkeypatch, capsys, repo, "settings", stdin={**change, "key": KEY})
+    assert code == 0 and answer["evaluator_mode"] == "always"
+    assert evaluatorpref.always(open_core(repo)) and pane.read(repo)["evaluator_mode"] == "always"
+    assert answer["agents"] == ["claude-code", "codex", "hermes"] and "openrouter" in answer["providers"]
 
 
 @pytest.mark.sr("SR-543")
