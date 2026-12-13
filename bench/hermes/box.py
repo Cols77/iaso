@@ -4,6 +4,7 @@ machine (``LocalBox``). The driver only ever runs commands through a box."""
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from collections.abc import Mapping, Sequence
 
@@ -48,7 +49,10 @@ class LocalBox(Box):
         self._procs: list[subprocess.Popen[str]] = []
 
     def run(self, argv, *, cwd=None, timeout=None, stdin=None):
-        proc = subprocess.Popen(list(argv), cwd=cwd or self.app, env=self.env, text=True,
+        argv = list(argv)
+        if os.name == "nt":   # CreateProcess finds only .exe: look the command up with PATHEXT
+            argv[0] = shutil.which(argv[0], path=self.env.get("PATH")) or argv[0]
+        proc = subprocess.Popen(argv, cwd=cwd or self.app, env=self.env, text=True,
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, start_new_session=True)
         self._procs.append(proc)
@@ -65,4 +69,7 @@ class LocalBox(Box):
 
         for proc in self._procs:
             if proc.poll() is None:
-                os.killpg(proc.pid, signal.SIGKILL)
+                if os.name == "nt":   # no process groups here: the leader only
+                    proc.kill()
+                else:
+                    os.killpg(proc.pid, signal.SIGKILL)
