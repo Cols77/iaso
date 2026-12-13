@@ -119,8 +119,11 @@ MEASURE = textwrap.dedent("""
     worker.start_detached = lambda root, session: sys.exit("a worker was started")
     turn = {"turn_start": 1.0, "prompt_digest": "x"}
     summary.queue_after_stop(Path(sys.argv[1]), sys.argv[2], turn, None)
-    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    print(peak // 1024 if sys.platform == "darwin" else peak)
+    # VmHWM restarts at exec; ru_maxrss is inherited from the (large) test process that forked us
+    hwm = [l for l in open("/proc/self/status") if l.startswith("VmHWM:")] \
+        if sys.platform == "linux" else []
+    peak = int(hwm[0].split()[1]) if hwm else resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    print(peak // 1024 if sys.platform == "darwin" and not hwm else peak)
 """)
 
 # What the quiet turn end may cost: the hook's own process, interpreter and imports. The
