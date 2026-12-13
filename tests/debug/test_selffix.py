@@ -7,6 +7,7 @@ git is real."""
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -52,9 +53,16 @@ def _git(root: Path, *args: str) -> str:
 
 
 @pytest.fixture(autouse=True)
-def no_real_models(monkeypatch) -> None:
+def no_real_models(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(repin, "open_decider_tier", lambda core: None)
     monkeypatch.setattr(repin, "open_diagnoser", lambda core: None)
+    # a larger model is reachable where the owner's `claude` command exists: give the test one
+    # (an empty command, never run) so it passes on a machine that has none, such as CI's
+    from understand.providers_helpers import write_command
+    bin_dir = tmp_path / "claude-bin"
+    bin_dir.mkdir()
+    write_command(bin_dir / "claude", "")
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
 
 
 @pytest.fixture
