@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from fakecommand import system_path
+from fakecommand import fake_needs_exe, system_path
 from hosts.fake_hermes import install_fake_hermes, put_on_path
 
 from iaso import cli
@@ -57,6 +57,7 @@ def _everything_written(runs: Path, out: str) -> str:
 
 
 @pytest.mark.sr("SR-477")
+@fake_needs_exe()
 def test_ex1_hermes_works_judges_and_plays_the_owner_with_no_claude(
         repo: Path, tmp_path: Path, monkeypatch, capsys) -> None:
     fake = install_fake_hermes(tmp_path / "fake", json_answer=OWNER_SAYS_NOTHING,
@@ -158,6 +159,7 @@ def test_ex1_live_iaso_evaluate_with_hermes_and_no_claude_credentials(
 
 
 @pytest.mark.sr("SR-477")
+@fake_needs_exe()
 def test_ex1_hermes_defaults_every_role_to_the_free_model_never_haiku(
         repo: Path, tmp_path: Path, monkeypatch, capsys) -> None:
     fake = install_fake_hermes(tmp_path / "fake", json_answer=OWNER_SAYS_NOTHING,
