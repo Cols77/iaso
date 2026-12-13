@@ -49,7 +49,7 @@ def test_ex1_a_record_edit_is_put_back_and_the_code_fix_is_committed(iaso_repo: 
     assert out.state == "fixed", out.detail
     assert "DEC-001" in out.detail and RECORD_RULE in out.detail
     assert _commits(iaso_repo) == "1"
-    shown = _git(iaso_repo, "show", f"{BRANCH}:{_dec(iaso_repo).relative_to(iaso_repo)}")
+    shown = _git(iaso_repo, "show", f"{BRANCH}:{_dec(iaso_repo).relative_to(iaso_repo).as_posix()}")
     assert shown == before                                   # the edit never reached the branch
 
 

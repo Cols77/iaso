@@ -6,9 +6,11 @@ argv, its stdin and the files of its working folder, so a test says which provid
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
+from fakecommand import system_path
 from understand.providers_helpers import write_command, write_yaml
 
 from iaso.api import open_core
@@ -92,7 +94,7 @@ def codex_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv(providers.MARKER, "codex")
     write_yaml(tmp_path / "home" / "config.yaml", {"understand": {"dispatch": "codex"}})
     bin_dir = tmp_path / "bin"
-    monkeypatch.setenv("PATH", str(bin_dir) + ":/usr/bin:/bin")
+    monkeypatch.setenv("PATH", str(bin_dir) + os.pathsep + system_path())
     return bin_dir
 
 

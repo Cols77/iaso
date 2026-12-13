@@ -5,9 +5,11 @@ default (said once)."""
 from __future__ import annotations
 
 import contextlib
+import os
 from pathlib import Path
 
 import pytest
+from fakecommand import system_path
 
 from iaso.api import Core
 from iaso.config import config_from_mapping, model_of
@@ -114,7 +116,7 @@ def test_a_model_chosen_for_claude_is_the_one_every_claude_run_starts_with(
     monkeypatch.setenv("IASO_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "cli")
     bin_dir = fake_commands(tmp_path / "bin", codex=False)
-    monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin")
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{system_path()}")
     write_yaml(repo / ".iaso" / "config.yaml",
                {"understand": {"models": {"claude-code": {"sonnet": "haiku", "haiku": "m-own"}}}})
     with contextlib.suppress(Exception):   # the fake claude gives no answer; its argv counts

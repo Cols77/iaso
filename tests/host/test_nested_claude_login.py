@@ -65,7 +65,11 @@ def test_the_helper_works_from_folders_with_spaces(
     _env_file(home, monkeypatch, f"CLAUDE_CODE_OAUTH_TOKEN={TOKEN}\n")
     python = tmp_path / "a python" / "python"
     python.parent.mkdir()
-    python.symlink_to(sys.executable)
+    if sys.platform == "win32":   # a venv python.exe cannot run from a link; a launcher can
+        python = python.with_suffix(".cmd")
+        python.write_text(f'@"{sys.executable}" %*\r\n', encoding="utf-8")
+    else:
+        python.symlink_to(sys.executable)
     monkeypatch.setattr(sys, "executable", str(python))
     helper = json.loads(login_args({})[1])["apiKeyHelper"]
     out = subprocess.run(helper, shell=True, capture_output=True, text=True, check=True,

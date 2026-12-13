@@ -48,7 +48,8 @@ def test_a_reopened_loop_opens_on_the_agent_the_settings_name(codex_session, mon
     seen: list[list[str]] = []
     monkeypatch.setattr(loops, "launch",
                         lambda argv, cwd, prepare=None, **kw: seen.append(argv) or True)
-    assert loops.agent_command(codex_session, "sc")[0].endswith("codex")
+    command = loops.agent_command(codex_session, "sc")[0]
+    assert Path(command).stem == "codex"   # codex.cmd on Windows
     assert seen == [] or "claude" not in seen[0][0]
 
 
