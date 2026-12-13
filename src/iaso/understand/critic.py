@@ -29,7 +29,7 @@ def suggest(core: Any, session: str, intent: str, requirements: list[str], since
         mine = {intent, *requirements}
         inputs["live_records"] = [{"id": rid, "title": rec.title} for rid, rec in index.items()
                                   if rid[:3] in ("INT", "SR-") and rid not in mine][:200]
-        inputs["already_raised"] = raised
+        inputs["already_raised"] = list(raised)
         if plan is not None:
             inputs["plan"] = plan
         digest = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode("utf-8")).hexdigest()

@@ -433,6 +433,20 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
     return 0
 
 
+def _since(core: Any, data: dict[str, Any]) -> str:
+    """Where the owner's words of the loop start: its opening message, logged before the loop
+    opened, else the loop's opening time."""
+    opened = str(data.get("opened_at") or "")
+    for line in core.paths.prompt_lines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict) and entry.get("digest") == data.get("digest"):
+            return min(opened, str(entry.get("at") or opened))
+    return opened
+
+
 def _coverage(core: Any, args: argparse.Namespace, path: Path, data: dict[str, Any]) -> bool:
     """SR-568: whether the coverage judge's findings hold the clarify gate. Each round's findings
     are printed as questions, all at once; the owner's go lets the gate pass and the findings
@@ -445,7 +459,7 @@ def _coverage(core: Any, args: argparse.Namespace, path: Path, data: dict[str, A
         found = held
     else:
         found = coverage.judge(core, path.parent.parent.name, args.intent,
-                               requirements_of(core, args.intent), str(data.get("opened_at") or ""))
+                               requirements_of(core, args.intent), _since(core, data))
         if found is None:
             print("iaso: the coverage judge could not run; the records were not checked "
                   "against the owner's words", file=sys.stderr)
@@ -489,7 +503,7 @@ def _plan_checks(core: Any, args: argparse.Namespace, path: Path, data: dict[str
               "plan: " + ", ".join(bare), file=sys.stderr)
         return True
     found = coverage.judge(core, path.parent.parent.name, args.intent,
-                           requirements_of(core, args.intent), str(data.get("opened_at") or ""),
+                           requirements_of(core, args.intent), _since(core, data),
                            kind="planscope", extra={"plan": plan})
     if not found:
         return False
@@ -516,7 +530,7 @@ def _critic(core: Any, args: argparse.Namespace, path: Path, data: dict[str, Any
             plan = None
     raised = data.setdefault("critic_raised", [])
     fresh = critic.suggest(core, path.parent.parent.name, args.intent,
-                           requirements_of(core, args.intent), str(data.get("opened_at") or ""),
+                           requirements_of(core, args.intent), _since(core, data),
                            plan, raised)
     for s in fresh:
         raised.append(s.get("point"))

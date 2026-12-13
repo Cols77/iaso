@@ -365,4 +365,4 @@ def test_sr570_ex2_the_critic_suggests_at_the_plan_gate_and_never_blocks(
     assert _run(intent, *gate) == 0
     out = capsys.readouterr()
     assert "Reuse the existing Picker?" in out.out + out.err
-    assert "new Selector component" in json.dumps(models.ran("critic")[0].inputs)
+    assert "new Selector component" in json.dumps(models.ran("critic")[-1].inputs)
