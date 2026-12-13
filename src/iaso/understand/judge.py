@@ -581,6 +581,15 @@ def unanswered_anywhere(core: Any) -> list[Mapping[str, Any]]:
     return list(out.values())
 
 
+def is_twin(key: str, ids: set[str], topic: str, q: Mapping[str, Any]) -> bool:
+    """``q`` asks the same as a question with this key, record ids and topic key: its topic in
+    other words, or its words held in the other's (a note added or dropped changes the key)."""
+    other = str(q.get("key") or "")
+    same_topic = bool(topic) and question_key(q.get("principle") or "") == topic
+    return (same_topic or bool(other and (other in key or key in other))) \
+        and bool(ids & _ids_of(q))
+
+
 def unanswered_siblings(core: Any, session: str) -> list[tuple[Any, Mapping[str, Any], bool]]:
     """``(sibling core, question, its own session's)`` for the judge questions of the
     repository's other checkouts their log does not answer, and the session's wordings of
