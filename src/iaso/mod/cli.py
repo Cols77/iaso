@@ -89,8 +89,11 @@ def run(command: str, argv: list[str]) -> int:
             from iaso import settingspane
 
             if payload.get("tab"):
+                # a change is the owner's press in the panel: its key, never an agent's shell
+                session.check_key(root, args.session, payload, "settings")
                 refusal = settingspane.save(root, str(payload["tab"]),
-                                            **{k: v for k, v in payload.items() if k != "tab"})
+                                            **{k: v for k, v in payload.items()
+                                               if k not in ("tab", "key")})
                 if refusal:
                     print(f"iaso mod settings: {refusal}", file=sys.stderr)
                     return EXIT_REFUSED

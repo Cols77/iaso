@@ -264,13 +264,14 @@ export async function known(io: Io, link: IasoLink, seen: string): Promise<IasoK
   }
 }
 
-export const NO_SETTINGS: IasoSettings = { tabs: [], evaluator_mode: 'ask' }
+export const NO_SETTINGS: IasoSettings = { tabs: [], evaluator_mode: 'ask', models: [], self_fix: 'wait', default_agent: {}, agents: [], providers: [] }
 
 /** The settings pane's values (SR-543), from `iaso mod settings --json`; a `change` ({tab, ...})
- * is saved first. null when iaso did not answer (a refused change answers null too). */
-export async function settings(io: Io, link: IasoLink, change: Record<string, unknown> = {}): Promise<IasoSettings | null> {
-  const ran = await iasoMod(io, link, 'settings', change)
-  return ran.ok && Array.isArray(ran.data?.tabs) ? ran.data : null
+ * is saved first, with the panel's key (the owner's press, never an agent's shell). The
+ * settings, or iaso's own refusal text ('' when it said nothing) when it did not answer. */
+export async function settings(io: Io, link: IasoLink, change: Record<string, unknown> = {}): Promise<IasoSettings | string> {
+  const ran = await iasoMod(io, link, 'settings', change.tab ? { ...change, key: link.key } : change)
+  return ran.ok && Array.isArray(ran.data?.tabs) ? { ...NO_SETTINGS, ...ran.data } : refusal(ran)
 }
 
 export const NO_LOOPS: IasoLoops = { seen: '', stamp: '', live: 0, idle: 0, counts: {}, rows: [] }

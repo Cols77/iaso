@@ -110,7 +110,13 @@ export type IasoKnown = {
 }
 
 /** The settings pane's tabs and the values `iaso mod settings --json` gives (SR-543). */
-export type IasoSettings = { tabs: string[]; evaluator_mode: string }
+export type IasoModelOffer = { provider: string; model: string; size?: string; free: boolean; recommended: boolean; reason: string }
+export type IasoModelRow = { part: string; current: { provider: string; model: string }; offered: IasoModelOffer[]; not_offered: { provider: string; reason: string }[] }
+export type IasoSettings = {
+  tabs: string[]; evaluator_mode: string
+  models: IasoModelRow[]; self_fix: string; default_agent: Record<string, string>
+  agents: string[]; providers: string[]
+}
 
 /** One loop of the project as `iaso mod loops --json` gives it (SR-393): an intent loop, a
  * problem being fixed or an evaluate run, live or idle. */
