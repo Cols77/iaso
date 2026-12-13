@@ -477,7 +477,8 @@ def intent_conflicts(core: Any, intent_id: str, *, backend: Any = None,
                      limit: int = LIVE_LIMIT) -> tuple[list[dict[str, str]], list[str]]:
     """report-0ac085dc: the live intents and requirements, confirmed or not, that ``intent_id``
     or a requirement deriving from it contradicts and that nothing settles yet, as
-    ``{new, old, why}``, with the lines saying what could not be judged. Settled: the old
+    ``{new, old, why, kind}`` (kind: contradicts or
+    overlaps, SR-569), with the lines saying what could not be judged. Settled: the old
     record is superseded, or a decision of this intent decides it (the owner was asked). The
     clarify gate refuses while one is left, so a contradicting intent never passes on the
     agent's own findings alone."""
@@ -497,6 +498,8 @@ def intent_conflicts(core: Any, intent_id: str, *, backend: Any = None,
     for record in index.values():
         if record.kind == "decision" and record.id in own:
             settled |= to(record, "decides")
+    # a requirement of a settled (superseded) intent is settled with it
+    settled |= {r.id for r in index.values() if to(r, "derives_from") & settled}
     skip = query.retired_ids(index) | own
     olds = [r for r in index.values()
             if r.kind in ("intent", "requirement") and r.id not in skip]
@@ -515,8 +518,8 @@ def intent_conflicts(core: Any, intent_id: str, *, backend: Any = None,
                 continue
             judge = judge if judge is not None else _backend(core, backend)
             verdict, why, _sure = _judge(judge, query.record_text(index[old_id]), new)
-            if verdict == "contradicts":
-                found.append({"new": new.id, "old": old_id, "why": why})
+            if verdict in ("contradicts", "overlaps"):   # SR-569: an overlap is asked like a clash
+                found.append({"new": new.id, "old": old_id, "why": why, "kind": verdict})
             elif why.startswith(("judging unavailable", "no judgment")):
                 unjudged.setdefault(why, []).append(old_id)
         # the judge could not run: say so in one line, never claim a check it did not make

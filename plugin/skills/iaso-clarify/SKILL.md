@@ -28,12 +28,12 @@ Depth:
   changes."
 - incremental (new or partly specified intent): write back your understanding, separating
   "you said" (the owner's words) from "I assume" (yours). Propose examples, edge cases
-  included. A question that has a recommended answer is not asked: write it as an "I assume"
+  included. A choice that changes what gets built is asked, the recommended answer as the
+  first option; a detail that does not is a labelled assumption: write it as an "I assume"
   line and record it as
   `iaso decide --question Q --chosen <recommended> --alt B --matters --recommend <it>`.
-  Outside a spec session you never ask the owner anything: the check raises blocking
-  questions, every one at once in the same turn, with the question tool, grouped by
-  principle; everything you can recommend is an "I assume" line.
+  The check raises blocking questions, every one at once in the same turn, with the
+  question tool, grouped by principle.
 - escalated (`clarify` names a trigger, and the owner accepted the spec session): a short
   structured session, one question per message, grill-style, each with your recommended
   answer first. Agree purpose and what
@@ -47,16 +47,18 @@ Discipline:
 - Never ask what the repository, the records or a sensible default already answers.
 - YAGNI: drop features the owner did not ask for; list them under won't.
 - Speak in the owner's terms (behaviours, examples), never in code terms.
-- Questions go all at once, never one per turn: the recommended answer comes first in
-  each. A question you can
-  recommend on is an "I assume" line, never a question.
+- Exploring questions in an intent loop (iaso-intent) go one per question-tool call, each
+  building on the last answer, even when the automatic check says nothing needs asking; the
+  check's blocking questions go all at once, the recommended answer first in each.
 - One question shape only, raised by iaso's check: a choice (one question, each option with
   what it does, the recommended one first). Your read-back is a line in your reply, never a
   question, and approves nothing.
-- Once the owner says "go" or "ok", stop asking: remaining unknowns become labelled
-  assumptions, which never block.
-- Outside an accepted spec session, never ask in your own words about the owner's intent;
-  iaso's judge asks, through the question tool.
+- Once the owner says go (they type "go" or "ok"), stop asking exploring questions:
+  remaining unknowns become labelled assumptions, which never block.
+- Outside an intent loop or an accepted spec session, never ask in your own words about the
+  owner's intent; iaso's judge asks, through the question tool.
+- When the ponytail plugin is present, use its guidance while clarifying to push back on
+  more than is needed; without it, the judges still check for over-reach.
 - Any other quick question (which of two files, a name, now or later) goes to the owner with
   Claude Code's question tool (iaso-records).
 
