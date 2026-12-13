@@ -133,6 +133,24 @@ def _parser(command: str, description: str) -> argparse.ArgumentParser:
     return parser
 
 
+PONYTAIL_LINE = ("iaso: the ponytail plugin is not installed; install it for IASO's full "
+                 "capabilities (it helps the agent push back on more than is needed)")
+
+
+def _ponytail_line() -> list[str]:
+    """SR-572: one line recommending ponytail while the host's plugin registry lacks it."""
+    import json
+    import os
+
+    base = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    try:
+        plugins = json.loads((base / "plugins" / "installed_plugins.json")
+                             .read_text(encoding="utf-8")).get("plugins", {})
+    except (OSError, ValueError, AttributeError):
+        plugins = {}
+    return [] if any(str(k).split("@")[0] == "ponytail" for k in plugins) else [PONYTAIL_LINE]
+
+
 def cmd_init(command: str, argv: list[str]) -> int:
     parser = _parser(command, "Adopt this repository: create .iaso/ (idempotent).")
     args = parser.parse_args(argv)
@@ -183,7 +201,7 @@ def cmd_init(command: str, argv: list[str]) -> int:
             summary.append(owner_text.INIT_GUARD)
         if backend != "judge":
             summary.append(owner_text.INIT_JUDGE_UNSET)
-        emit(summary, False)
+        emit(summary + _ponytail_line(), False)
         return 0
     if args.as_json:
         emit({"root": str(root), "changed": changed, "git": git_lines}, True)
@@ -194,6 +212,9 @@ def cmd_init(command: str, argv: list[str]) -> int:
              + ([] if is_git else [owner_text.INIT_NO_GIT]), False)
     else:
         print("iaso: already initialized")
+    if not args.as_json:
+        for line in _ponytail_line():
+            print(line)
     return 0
 
 
@@ -614,7 +635,7 @@ def cmd_status(command: str, argv: list[str]) -> int:
     from iaso.landing import board_lines
 
     lines += board_lines(Path(_core(args).root))
-    emit(lines, False)
+    emit(lines + _ponytail_line(), False)
     return 0
 
 

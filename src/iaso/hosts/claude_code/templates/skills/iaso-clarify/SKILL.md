@@ -55,6 +55,8 @@ Discipline:
   question, and approves nothing.
 - Once the owner says go (or ok), stop asking exploring questions: remaining unknowns become
   labelled assumptions, which never block.
+- When the ponytail plugin is present, use its guidance while clarifying to push back on
+  more than is needed; without it, the judges still check for over-reach.
 - Any other quick question (which of two files, a name, now or later) goes to the owner with
   Claude Code's question tool (iaso-records).
 
