@@ -153,12 +153,12 @@ def _set_stage(root: Path, intent: str, stage: str) -> str:
     if not stages.is_work_copy(root):
         return ""
     try:
-        if stage == "clarify" or stage == "proven":
-            # proven: iaso records the proofs into the frozen records during build, so no
-            # fingerprint check here (the build's other changes were checked at turn ends)
-            if stage == "clarify" or stages.current(root, intent) == "build":
-                stages.set_stage(root, intent, stage)
-        elif stages.current(root, intent) == stages.STAGES[stages.STAGES.index(stage) - 1]:
+        now = stages.current(root, intent)
+        if stage == "clarify" or (stage == "proven" and now == "build"):
+            # proven: iaso itself records the proofs into the build's frozen records, so no
+            # fingerprint check here (turn ends report other changes)
+            stages.set_stage(root, intent, stage)
+        elif now is not None and stages.STAGES.index(now) + 1 == stages.STAGES.index(stage):
             stages.advance(root, intent)
     except stages.FrozenChanged as exc:
         return str(exc)
@@ -473,6 +473,11 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
         _open_preview(root, preview)
         print(f"iaso: design preview: {preview}")
         return 0
+    refused = _set_stage(root, args.intent, {"clarify": "plan", "plan": "build"}[args.stage])
+    if refused:   # SR-591: a frozen file changed by other means holds the stage change
+        _stop(path, data, f"the {args.stage} gate: frozen files changed")
+        print(refused, file=sys.stderr)
+        return EXIT_FINDINGS
     # SR-305: the pane names the low findings left
     data["stages"][args.stage] = {"state": "passed", "at": _now(), "findings": len(findings),
                                   "left": [f["what"] for f in findings],
@@ -776,6 +781,7 @@ def cmd_done(core: Any, args: argparse.Namespace) -> int:
         for line in missing:
             print(f"  {line}", file=sys.stderr)
         return EXIT_FINDINGS
+    _set_stage(root, args.intent, "proven")   # SR-589: code, tests and records locked to landing
     data["stages"]["build"] = {"state": "passed", "at": _now()}
     data.update(tasks=None, stopped=None)   # step proven: the loop is closed, the band one line
     save(path, data)

@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-STAGES = ("clarify", "plan", "build", "done")
+STAGES = ("clarify", "plan", "build", "proven")
 
 
 @dataclass(frozen=True)
@@ -58,7 +58,7 @@ ROWS: tuple[Row, ...] = (
         "the plan's findings are frozen from the build stage"),
     Row("tests", "agent", ("build",), (r"tests/",), "tests are frozen before the build stage"),
     Row("docs", "agent", ("clarify", "plan", "build"),
-        (r"docs/", *_ROOT_DOCS), "documents are frozen at the done stage"),
+        (r"docs/", *_ROOT_DOCS), "documents are frozen at the proven stage"),
     Row("code", "agent", ("build",),
         (r"(?:src|plugin|scripts|ui|bench|\.github|\.claude|\.claude-plugin|\.hermes)/",
          r"\.iaso/\.git(?:attributes|ignore)$", *(p + "$" for p in _ROOT_CONFIG)),

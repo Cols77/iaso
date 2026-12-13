@@ -1,7 +1,8 @@
-"""SR-589: the stage of an intent loop (clarify, plan, build, done), one file per intent in
-git's shared folder (so every checkout and session reads the same one). Only the gates move it
-forward, one step at a time (``advance``); the edit hook reads it and decides by stage and path
-alone (``frozen``), never by a judge's reading."""
+"""SR-589: the stage of an intent loop (clarify, plan, build, proven), one file per work copy in
+that checkout's own git folder: a loop's lock never reaches main or another copy. Only the gates
+move it forward, one step at a time (``advance``); the landing of the branch closes it
+(``close``). The edit hook reads it and decides by stage and path alone (``frozen``), never by a
+judge's reading."""
 
 from __future__ import annotations
 
@@ -14,38 +15,61 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from iaso import access
-from iaso.paths import IasoPaths
 
-STAGES = ("clarify", "plan", "build", "done")
+STAGES = ("clarify", "plan", "build", "proven")
 # what each stage freezes: "code" is every path outside .iaso/, "records" the intent's records
 FROZEN = {"clarify": ("code",), "plan": ("code",), "build": ("records",),
-          "done": ("code", "records")}
+          "proven": ("code", "records")}
 _NOT_RECORDS = (".iaso/log/", ".iaso/session/", ".iaso/wt/")   # iaso's own writes, never frozen
 
 
-def _file(root: Path | str, intent: str) -> Path:
-    store = IasoPaths(Path(root)).question_store()
-    if store is None:
+def _file(root: Path | str, intent: str = "") -> Path:
+    """The checkout's own stage file (``.git`` of main, ``.git/worktrees/<name>`` of a work
+    copy): one loop per checkout, whatever ``intent`` names."""
+    git = Path(root) / ".git"
+    try:
+        if git.is_file():
+            git = Path(root) / git.read_text(encoding="utf-8").split(":", 1)[1].strip()
+    except (OSError, IndexError):
+        pass
+    if not git.is_dir():
         raise RuntimeError("no git checkout: no stage")
-    return store.parent / "iaso-stages" / f"{intent}.json"
+    return git / "iaso-stage.json"
 
 
 def current(root: Path | str, intent: str) -> str | None:
-    try:
-        return json.loads(_file(root, intent).read_text(encoding="utf-8"))["stage"]
-    except (OSError, ValueError, KeyError, RuntimeError):
-        return None
+    """The stage of ``intent``'s loop in this checkout; a loop opened before its intent was
+    named (``intent`` empty in the file) is the loop of any intent."""
+    state = _state(root, intent)
+    return state.get("stage") if state.get("intent") in (None, "", intent) else None
 
 
 def _write(root: Path | str, intent: str, stage: str) -> None:
     path = _file(root, intent)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    _chmod(root, _state(root, intent).get("fingerprint") or {}, True)   # SR-591: unfreeze, then
-    fingerprint = _frozen_files(root, stage)                            # freeze this stage's
+    held = _state(root, intent)
+    _chmod(root, held.get("fingerprint") or {}, True)   # SR-591: unfreeze, then
+    fingerprint = _frozen_files(root, stage)            # freeze this stage's
     _chmod(root, fingerprint, False)
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"stage": stage, "fingerprint": fingerprint}), encoding="utf-8")
+    tmp.write_text(json.dumps({"intent": intent or held.get("intent") or "", "stage": stage,
+                               "root": str(Path(root).resolve()), "fingerprint": fingerprint}),
+                   encoding="utf-8")
     tmp.replace(path)
+
+
+def is_work_copy(root: Path | str) -> bool:
+    """A linked work copy (its ``.git`` is a file), not main's checkout."""
+    return (Path(root) / ".git").is_file()
+
+
+def close(root: Path | str) -> None:
+    """SR-589 EX-5: the branch landed: the loop closes and every lock in its copy lifts."""
+    try:
+        path = _file(root)
+    except RuntimeError:
+        return
+    _chmod(root, _state(root, "").get("fingerprint") or {}, True)
+    path.unlink(missing_ok=True)
 
 
 def set_stage(root: Path | str, intent: str, stage: str) -> None:
@@ -62,7 +86,7 @@ def set_stage(root: Path | str, intent: str, stage: str) -> None:
 def advance(root: Path | str, intent: str) -> str:
     """The gate passed: the next stage."""
     now = current(root, intent)
-    if now is None or now == "done":
+    if now is None or now == "proven":
         raise ValueError(f"{intent} has no stage after {now}")
     changed = check_fingerprint(root, intent)
     if changed:
@@ -111,12 +135,9 @@ def reopen(root: Path | str, intent: str, to: str, reason: str,
 
 
 def active(root: Path | str) -> tuple[str, str] | None:
-    """(intent, stage) of the loop moved last, or None when no loop has a stage."""
-    try:
-        files = sorted(_file(root, "x").parent.glob("*.json"), key=lambda f: f.stat().st_mtime)
-    except (OSError, RuntimeError):
-        return None
-    return (files[-1].stem, current(root, files[-1].stem) or "") if files else None
+    """(intent, stage) of this checkout's loop ("" while no intent is named yet), or None."""
+    state = _state(root, "")
+    return (state.get("intent") or "", state["stage"]) if state.get("stage") else None
 
 
 def _kind(rel: str) -> str:
@@ -184,8 +205,9 @@ def frozen(root: Path | str, rel: str) -> str:
     kind = _kind(rel)
     if kind not in FROZEN[stage]:
         return ""
-    back = {"clarify": "clarify", "plan": "clarify", "build": "plan", "done": "build"}[stage]
+    back = {"clarify": "clarify", "plan": "clarify", "build": "plan", "proven": "build"}[stage]
     what = "code and tests" if kind == "code" else "intent records"
-    return (f"iaso: {rel} is frozen: {intent} is at {stage}, which freezes the {what}. Pass the "
-            f"gate to move on, or run iaso intent reopen --intent {intent} --to {back} "
-            f"--reason <why> to change it.")
+    named = intent or "<INT>"
+    return (f"iaso: {rel} is frozen: {intent or 'the loop'} is at {stage}, which freezes the "
+            f"{what}. Pass the gate to move on, or run iaso intent reopen --intent {named} "
+            f"--to {back} --reason <why> to change it.")

@@ -47,8 +47,8 @@ def test_589_ex2_build_stage_refuses_record_edits_but_allows_code(repo: Path) ->
 
 
 @pytest.mark.sr("SR-589")
-def test_589_done_freezes_both(repo: Path) -> None:
-    _at(repo, "done")
+def test_589_proven_freezes_both(repo: Path) -> None:
+    _at(repo, "proven")
     assert _denied(_edit(repo, "src/iaso/x.py"))
     assert _denied(_edit(repo, ".iaso/requirements/SR-001.md"))
 
@@ -228,7 +228,7 @@ def test_592_the_loops_working_files_have_a_row_writable_at_every_stage() -> Non
     for path in (".plan-INT-170-r2.md", ".brief-INT-170-r2.md", ".review-plan-INT-170-r2.txt",
                  ".iaso/studies/who-may-write.md"):
         assert access.row_for(path).owner == "loop", path
-        for stage in ("clarify", "plan", "build", "done"):
+        for stage in ("clarify", "plan", "build", "proven"):
             assert access.decide(path, stage).allowed, (path, stage)
 
 
@@ -242,7 +242,7 @@ def test_592_ex1_every_refusal_names_the_one_next_step_and_runs_no_model(
         raise AssertionError("a model call ran in the hook")
 
     monkeypatch.setattr(verdict, "cascade", no_model)
-    for stage in ("clarify", "plan", "build", "done"):
+    for stage in ("clarify", "plan", "build", "proven"):
         _at(repo, stage)
         for path in ("src/iaso/x.py", ".iaso/requirements/SR-001.md",
                      ".iaso/log/approval/a.json"):
@@ -256,7 +256,7 @@ def test_592_ex1_every_refusal_names_the_one_next_step_and_runs_no_model(
 def test_592_no_stage_leaves_the_agent_without_an_allowed_action() -> None:
     from iaso import access
 
-    for stage in ("clarify", "plan", "build", "done"):
+    for stage in ("clarify", "plan", "build", "proven"):
         allowed = [r.name for r in access.ROWS
                    if access.decide(r.sample, stage).allowed]
         assert allowed, f"stage {stage} allows nothing"
