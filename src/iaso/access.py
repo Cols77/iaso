@@ -21,6 +21,7 @@ class Row:
     stages: tuple[str, ...]
     patterns: tuple[str, ...] = ()   # regexes on the posix path, anchored at a folder start
     why: str = ""
+    sample: str = ""   # one path the row names (SR-592: a test finds a row that allows something)
 
 
 @dataclass(frozen=True)
@@ -28,6 +29,7 @@ class Decision:
     allowed: bool
     row: str | None = None
     message: str = ""
+    next_step: str = ""   # SR-592: the one step that goes on
 
 
 _ROOT_CONFIG = (r"pyproject\.toml", r"uv\.lock", r"\.gitattributes", r"\.gitignore",
@@ -40,6 +42,9 @@ ROWS: tuple[Row, ...] = (
     Row("log", "iaso", (), (r"\.iaso/log(?:/|$)",), "iaso's log is written by iaso alone"),
     Row("owner_store", "owner", (), (r"iaso-owner(?:/|$)",),
         "the owner's store is written by the owner's hooks alone"),
+    Row("session", "agent", STAGES, (r"\.iaso/(?:session|wt)/",),
+        "iaso's session scratch is never frozen (SR-592: every stage keeps one allowed action)",
+        ".iaso/session/note.txt"),
     Row("records", "intent", ("clarify", "plan"),
         (r"\.iaso/(?:decisions|requirements|intents|features|ncs|studies|proofs|proofs-out|eval"
          r"|evidence)/", r"\.iaso/[^/]+\.(?:json|yaml)$"),
@@ -76,8 +81,17 @@ def unowned(paths: list[str]) -> list[str]:
     return [p for p in paths if row_for(p) is None]
 
 
-def _refuse(row: Row, text: str) -> Decision:
-    return Decision(False, row.name, f"{text} (access row: {row.name}, owner: {row.owner})")
+def _next_step(row: Row, stage: str | None) -> str:
+    if row.stages and stage is not None:
+        back = next((s for s in STAGES if s in row.stages), STAGES[0])
+        return f"iaso intent reopen --to {back} --reason <why>"
+    return "iaso status (this belongs to " + row.owner + "; ask the owner with iaso intent)"
+
+
+def _refuse(row: Row, text: str, stage: str | None = None) -> Decision:
+    step = _next_step(row, stage)
+    return Decision(False, row.name,
+                    f"{text} (access row: {row.name}, owner: {row.owner}). Next: {step}", step)
 
 
 def decide(path: str, stage: str | None = None) -> Decision:
@@ -89,10 +103,10 @@ def decide(path: str, stage: str | None = None) -> Decision:
     if row.name == "log":
         from iaso.guard import LOG_REASON
 
-        return _refuse(row, LOG_REASON)
+        return _refuse(row, LOG_REASON, stage)
     if not row.stages or (stage is not None and stage not in row.stages):
         return _refuse(row, f"iaso: refused: {row.why}"
-                       + (f" (stage: {stage})" if stage else ""))
+                       + (f" (stage: {stage})" if stage else ""), stage)
     return Decision(True, row.name)
 
 
