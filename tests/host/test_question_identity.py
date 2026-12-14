@@ -1,0 +1,142 @@
+"""INT-170 plan item P15 (SR-609): each judge question is kept once, whole, in the one shared
+store (iaso.questions) under one identity; a session only points to it. An answer closes the
+identity whatever wording the owner saw; a rewording is checked by the judge for meaning before
+it is shown; a question an ended session left is asked by the live session working on its
+records. Acceptance tests: they fail until the store keeps identities."""
+
+from __future__ import annotations
+
+import io
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from core.test_stage_wiring import _low, _run, loop  # noqa: F401  loop: fixture
+from host.test_answer_closes_copies import OPTIONS
+from host.test_answer_rejudge import SESSION, answer, world  # noqa: F401  world: fixture
+from understand.fakes import FakeDispatcher
+
+from iaso import questions
+from iaso.api import open_core
+from iaso.understand import files, jobs, judge
+
+pytestmark = pytest.mark.sr("SR-609")
+
+FIRST = "Should every page load faster, or only the public ones?"
+AGAIN = "Which pages should get faster: the public ones or all of them?"
+OFFLINE = "Should the faster pages also work offline?"
+
+
+def _ask(root: Path, session: str, text: str, principle: str, job: str,
+         record: str = "SR-001") -> None:
+    """The judge raises ``text`` about ``record`` in ``session`` (its own job each time)."""
+    core = open_core(root)
+    judge.add_question(core, session, {
+        "key": judge.question_key(text), "job": job, "principle": principle,
+        "records": [{"id": record, "hash": core.index()[record].hash}],
+        "question": text, "header": "Which pages", "options": OPTIONS})
+
+
+def _on(root: Path, record: str) -> list[dict[str, Any]]:
+    return [q for q in questions.open_(root) if record in json.dumps(q.get("records"))]
+
+
+@pytest.mark.sr("SR-609")
+def test_609_ex1_a_point_re_raised_in_other_words_is_one_question_one_answer_closes(
+        world: Path, hook_input: Any) -> None:  # noqa: F811
+    """The case seen on 2026-12-14: the judge asked a point, re-raised it in other words, and
+    the answer to the later wording left the first one open in the shared store, holding the
+    loop."""
+    _ask(world, SESSION, FIRST, "pages", "judge-0000000000000001")
+    _ask(world, SESSION, AGAIN, "pages", "judge-0000000000000002")
+    kept = _on(world, "SR-001")
+    assert len(kept) == 1, f"the same point is kept {len(kept)} times: {kept}"
+    one = kept[0]
+    hash_001 = open_core(world).index()["SR-001"].hash
+    assert one.get("id") and one.get("options") and hash_001 in json.dumps(one), \
+        f"the store does not keep the question whole (identity, options, versions): {one}"
+    answer(world, hook_input, AGAIN, "Every page")
+    assert _on(world, "SR-001") == [], "the answer to the later wording left the point open"
+    assert judge.open_anywhere(open_core(world)) == []
+
+
+@pytest.mark.sr("SR-609")
+def test_609_a_session_points_to_its_questions_and_holds_no_copy(world: Path) -> None:  # noqa: F811
+    _ask(world, SESSION, FIRST, "pages", "judge-0000000000000001")
+    held = files.read_json(judge.questions_path(world, SESSION))
+    held = held if isinstance(held, list) else []
+    assert held and all("question" not in q and "options" not in q for q in held
+                        if isinstance(q, dict)), \
+        f"the session keeps a copy of the question, not a pointer: {held}"
+    (stored,) = questions.open_(world)
+    assert json.dumps(held).count(str(stored.get("id"))) == 1, \
+        "the session's pointer does not name the stored question's identity"
+
+
+@pytest.mark.sr("SR-609")
+def test_609_ex2_a_rewording_that_asks_something_else_gives_back_the_originals(
+        world: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    from iaso.understand import cmd_question, worker
+
+    _ask(world, SESSION, FIRST, "pages", "judge-0000000000000001")
+    _ask(world, SESSION, OFFLINE, "offline", "judge-0000000000000002")
+    merged = "Should the site be faster offline?"
+    assert cmd_question.run("question", [
+        "--root", str(world), "--session", SESSION, "reword", "--covers", FIRST,
+        "--covers", OFFLINE, "--question", merged, "--header", "Pages",
+        "--options", json.dumps(OPTIONS)]) == 0
+    checks = [j for j in jobs.queued(world, SESSION) if merged in json.dumps(j.inputs)]
+    assert checks, "no judge check of the new wording's meaning was queued"
+    fake = FakeDispatcher(script=lambda job: {"same": False,
+                                              "why": "it asks one thing; the two asked two"})
+    monkeypatch.setattr("iaso.understand.dispatch.configured", lambda *a, **k: fake)
+    for job in checks:
+        worker.run_once(open_core(world), SESSION, job.id)
+    shown = [str(w.get("question")) for w in judge.reworded(world, SESSION)]
+    assert merged not in shown, "a wording the judge found asks something else is still shown"
+    waiting = sorted(str(q["question"]) for q in judge.open_questions(open_core(world), SESSION))
+    assert waiting == sorted([FIRST, OFFLINE]), f"the originals are not asked: {waiting}"
+
+
+@pytest.mark.sr("SR-609")
+def test_609_reword_finds_a_question_held_only_in_the_shared_store(
+        world: Path, capsys: pytest.CaptureFixture[str]) -> None:  # noqa: F811
+    from iaso.understand import cmd_question
+
+    questions.raise_(world, "s-ended", FIRST, ["SR-001"])
+    capsys.readouterr()
+    code = cmd_question.run("question", [
+        "--root", str(world), "--session", SESSION, "reword", "--covers", FIRST,
+        "--question", "Which pages should get faster?", "--header", "Pages",
+        "--options", json.dumps(OPTIONS)])
+    assert code == 0, f"reword did not find the shared store's question: " \
+        f"{capsys.readouterr().err}"
+
+
+@pytest.mark.sr("SR-609")
+def test_609_ex3_an_ended_sessions_question_is_asked_at_this_loops_stage_change_and_closed(
+        loop: Path, tmp_path: Path, hook_input: Any,  # noqa: F811
+        capsys: pytest.CaptureFixture[str]) -> None:
+    from iaso import stages
+    from iaso.hosts.claude_code import question_answer
+
+    _ask(loop, "s-ended", FIRST, "pages", "judge-0000000000000003", record="SR-040")
+    questions.end_session(loop, "s-ended")
+    capsys.readouterr()
+    assert _run(loop, "gate", "clarify", "--intent", "INT-001", "--findings", _low(tmp_path)) == 1
+    said = capsys.readouterr()
+    assert FIRST in said.out + said.err, \
+        f"the stage change did not ask the ended session's question here: {said.err}"
+    mine = questions.for_session(loop, "s1", {"SR-040"})
+    assert [q.get("question") for q in mine] == [FIRST], \
+        f"the question did not pass to this loop's session: {mine}"
+    asked = {"questions": [{"question": FIRST, "header": "Pages", "options": OPTIONS,
+                            "multiSelect": False}]}
+    payload = hook_input("PostToolUse", tool_name="AskUserQuestion", tool_input=asked,
+                         tool_response={"answers": {FIRST: "Every page"}}, session_id="s1")
+    assert question_answer.main(stdin=io.StringIO(payload), stdout=io.StringIO(),
+                                root=loop) == 0
+    assert _on(loop, "SR-040") == [], "the answer here did not close the ended session's question"
+    assert _run(loop, "gate", "clarify", "--intent", "INT-001", "--findings", _low(tmp_path)) == 0
+    assert stages.active(loop) == ("INT-001", "plan")
