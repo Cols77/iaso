@@ -47,13 +47,12 @@ class BrowserService:
         """A concept note for the room (SR-603): its title and body, frontmatter dropped."""
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,79}", slug):
             raise LookupError("No such concept note")
-        path = self.root / ".iaso" / "concepts" / f"{slug}.md"
-        if not path.is_file():
-            raise LookupError("No such concept note")
-        match = re.fullmatch(r"---\n(.*?)\n---\n(.*)", path.read_text(encoding="utf-8"), re.S)
-        head, body = match.groups() if match else ("", path.read_text(encoding="utf-8"))
-        title = re.search(r"^title:\s*(.+)$", head, re.M)
-        return {"slug": slug, "title": title.group(1).strip() if title else slug, "body": body}
+        from iaso import concepts
+        try:
+            note = concepts.read(self.root, slug)
+        except OSError:
+            raise LookupError("No such concept note") from None
+        return {"slug": slug, "title": str(note["title"]), "body": note["body"]}
 
     def _written(self, found):
         if found.get("presentation"):
