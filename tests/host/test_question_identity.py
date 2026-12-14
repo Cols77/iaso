@@ -140,3 +140,66 @@ def test_609_ex3_an_ended_sessions_question_is_asked_at_this_loops_stage_change_
     assert _on(loop, "SR-040") == [], "the answer here did not close the ended session's question"
     assert _run(loop, "gate", "clarify", "--intent", "INT-001", "--findings", _low(tmp_path)) == 0
     assert stages.active(loop) == ("INT-001", "plan")
+
+
+@pytest.mark.sr("SR-609")
+def test_609_ex2_a_rewording_is_not_shown_before_the_judge_found_it_asks_the_same(
+        world: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    """P15b (b): the meaning check comes before the wording can be shown, not after it is
+    registered."""
+    from iaso.understand import cmd_question, worker
+
+    fake = FakeDispatcher(script=lambda job: {"same": True, "why": "the same point"})
+    monkeypatch.setattr("iaso.understand.dispatch.configured", lambda *a, **k: fake)
+    _ask(world, SESSION, FIRST, "pages", "judge-0000000000000001")
+    worded = "Which pages should get faster?"
+    assert cmd_question.run("question", [
+        "--root", str(world), "--session", SESSION, "reword", "--covers", FIRST,
+        "--question", worded, "--header", "Pages", "--options", json.dumps(OPTIONS)]) == 0
+    shown = [str(w.get("question")) for w in judge.reworded(world, SESSION)]
+    checked = [j for j in fake.jobs if j.kind == "rewordcheck"]
+    assert worded not in shown or checked, \
+        "the rewording can be shown before the judge checked its meaning"
+    for job in [j for j in jobs.queued(world, SESSION) if j.kind == "rewordcheck"]:
+        worker.run_once(open_core(world), SESSION, job.id)
+    assert worded in [str(w.get("question")) for w in judge.reworded(world, SESSION)], \
+        "a rewording the judge found asks the same thing is not shown"
+
+
+@pytest.mark.sr("SR-609")
+def test_609_a_changed_record_rechecks_its_stored_question_without_the_judge_raising_it(
+        world: Path) -> None:  # noqa: F811
+    """P15b (c): the record a question asks about changes: its stored question is checked again
+    (closed, or replaced by one naming it) without waiting for the judge to raise it again."""
+    from iaso.capture.capture import capture
+    from iaso.understand import files as ufiles
+
+    _ask(world, SESSION, FIRST, "pages", "judge-0000000000000001")
+    (stored,) = _on(world, "SR-001")
+    capture(open_core(world), {"intent": "INT-001", "updates": [
+        {"id": "SR-001", "statement": "Every page loads within two seconds"}]})
+    assert open_core(world).index()["SR-001"].hash not in json.dumps(stored["records"]), \
+        "the capture did not change SR-001"
+    left = _on(world, "SR-001")
+    replaced = [q for q in left if q.get("id") != stored["id"]
+                and FIRST in json.dumps(q.get("earlier") or [])]
+    queued = [j for s in (SESSION, ufiles.CLI_SESSION) for j in jobs.queued(world, s)]
+    rechecks = [j for j in queued if str(stored["id"]) in json.dumps(j.inputs)]
+    assert stored not in left or replaced or rechecks, \
+        f"SR-001 changed and its stored question stands unchecked: {left}"
+
+
+@pytest.mark.sr("SR-609")
+@pytest.mark.parametrize("principle", ["narrowing assumption",
+                                       "unsure reading of a large request"])
+def test_609_a_generic_principle_does_not_merge_unrelated_questions(
+        world: Path, principle: str) -> None:  # noqa: F811
+    """P15b (d): the built-in principles name no point of their own: two of their questions on
+    one record are one question only at the same record version and the same wording."""
+    one = 'Your words cover more than this reading of them: "public pages". Which do you mean?'
+    two = 'Your words cover more than this reading of them: "two seconds". Which do you mean?'
+    _ask(world, SESSION, one, principle, "judge-0000000000000001")
+    _ask(world, SESSION, two, principle, "judge-0000000000000002")
+    kept = sorted(str(q.get("question")) for q in _on(world, "SR-001"))
+    assert kept == sorted([one, two]), \
+        f"two unrelated {principle!r} questions were merged into one: {kept}"
