@@ -20,6 +20,8 @@ GENERATED from the one source of each (so the legacy installer and the plugin ne
   build removes it;
 - ``plugin/workflows/<name>.js``: the templates under ``templates/workflows``, ``{iaso}`` rendered
 as for skills (SR-385);
+- ``plugin/agents/<name>.md``: the templates under ``templates/agents``, rendered as for
+  skills (SR-602: the design presentation's note writer and reviewer);
 - ``plugin/bin/gate.sh``: SP8's edit gate, the template as it is;
 - ``plugin/hooks/guard.gen.ts``: the guard table of ``iaso.guard`` for the mod (SP7 5.9);
 - ``plugin/hooks/hooks.json``: the command hooks and the mod module;
@@ -264,6 +266,8 @@ def text_files() -> dict[Path, str]:
             out[PLUGIN / "skills" / name / rel] = content
     for path in sorted((TEMPLATES / "workflows").glob("*.js")):  # SR-385: shipped workflows
         out[PLUGIN / "workflows" / path.name] = _render_text(path.read_text(encoding="utf-8"))
+    for path in sorted((TEMPLATES / "agents").glob("*.md")):  # SR-602: shipped subagents
+        out[PLUGIN / "agents" / path.name] = _render_text(path.read_text(encoding="utf-8"))
     return out
 
 
