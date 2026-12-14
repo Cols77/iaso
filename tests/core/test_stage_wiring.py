@@ -395,6 +395,7 @@ def test_594_ex4_a_question_on_another_loops_records_holds_nothing_here(
 
 
 @pytest.mark.sr("SR-592")
+@pytest.mark.work_scope   # the real branch rule: this work copy's work is SR-001 alone
 def test_592_clarify_wait_in_a_work_copy_reads_the_statuses_once_and_answers_at_once(
         two_records: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
         capsys: pytest.CaptureFixture[str]) -> None:
@@ -429,6 +430,7 @@ def test_592_clarify_wait_in_a_work_copy_reads_the_statuses_once_and_answers_at_
 
 
 @pytest.mark.sr("SR-592")
+@pytest.mark.work_scope   # the real branch rule: SR-002 is not this work copy's work
 def test_592_clarify_wait_never_opens_a_sibling_checkout_whose_questions_are_on_other_records(
         two_records: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     """A sibling work copy holding a landing (``cli``) question on SR-002 cannot add a question
