@@ -59,8 +59,8 @@ def test_589_ex3_an_open_judge_question_never_holds_an_unfrozen_edit(repo: Path)
 
     _at(repo, "build")
     questionedit.mark_judging(repo, "SR-001")
-    assert _edit(repo, "src/iaso/x.py") == {}
-    assert not hasattr(questionedit, "blocks_edit")   # the hold of SR-378/SR-541 is removed
+    assert _edit(repo, "src/iaso/x.py") == {}   # the hold of SR-378/SR-541 is removed
+    # blocks_edit stays importable (SR-540, owner 2026-12-14); no hook calls it (test_540_...)
 
 
 @pytest.mark.sr("SR-589")

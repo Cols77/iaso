@@ -494,7 +494,8 @@ def test_host_edit_of_a_claimed_record_is_refused_naming_capture(
     session = "early-edit"
     out = pretool.decide(main, session, "Edit", edit)["hookSpecificOutput"]
     assert out["permissionDecision"] == "deny"
-    assert out["permissionDecisionReason"] == RECORD_REASON
+    # SR-593: the refusal names its access row after RECORD_REASON, kept word for word
+    assert out["permissionDecisionReason"].startswith(RECORD_REASON)
     assert path.read_text() == original and not _decisions(main)
 
     monkeypatch.setattr(cmd_clarify, "latest_prompt", lambda *_args: {

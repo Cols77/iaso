@@ -462,3 +462,83 @@ def test_592_clarify_wait_never_opens_a_sibling_checkout_whose_questions_are_on_
     assert time.perf_counter() - start < 1.0
     assert other.resolve() not in opened, \
         "clarify --wait opened a checkout with no question on its work"
+
+
+# --------------------------------------------------------------------------- round twelve
+
+
+@pytest.mark.sr("SR-593")
+def test_593_ex2_every_refusal_names_its_access_row_and_owner(repo: Path) -> None:
+    """P10: the guards decide from the access table; a shell write into iaso's log, an edit of
+    it, a hand write of a record and a frozen code file each name the row and owner that refused
+    them. RECORD_REASON stays word for word at the start (INT-168 SR-595)."""
+    from iaso import stages
+    from iaso.guard import RECORD_REASON
+    from iaso.hosts.claude_code import pretool
+
+    def bash(command: str) -> str:
+        return _denied(pretool.decide(repo, SESSION, "Bash", {"command": command}))
+
+    for stage in (None, "clarify", "build"):
+        if stage == "clarify":
+            stages.set_stage(repo, INTENT, "clarify")
+            for reason in (bash("echo x > src/a.py"), _denied(_edit(repo, "src/a.py"))):
+                assert "access row: code" in reason, f"a frozen code refusal names no row: {reason}"
+        elif stage == "build":
+            stages.advance(repo, INTENT)
+            stages.advance(repo, INTENT)
+        for reason in (bash("echo x >> .iaso/log/note.json"), _denied(_edit(repo, ".iaso/log/n"))):
+            assert "access row: log" in reason and "owner: iaso" in reason, \
+                f"at {stage}, a write into iaso's log does not name its row and owner: {reason}"
+        record = ".iaso/requirements/SR-040.md"
+        for reason in (bash(f"echo x >> {record}"), _denied(_edit(repo, record))):
+            assert reason.startswith(RECORD_REASON), f"RECORD_REASON is not kept: {reason}"
+            assert "access row: record_files" in reason, f"no row named: {reason}"
+
+
+@pytest.mark.sr("SR-591")
+def test_591_cp_rsync_install_are_held_for_the_written_path_only(repo: Path) -> None:
+    """P11: cp, rsync and install read every path but the last; only the last is written."""
+    from iaso import stages
+    from iaso.hosts.claude_code import pretool
+
+    stages.set_stage(repo, INTENT, "clarify")
+    for command in ("cp src/a.py /tmp/x.py", "rsync -a tests/ /tmp/t/",
+                    "install -m 644 src/a.py /tmp/y.py", "cp src/a.py docs/a.md"):
+        got = pretool.decide(repo, SESSION, "Bash", {"command": command})
+        assert got == {}, f"`{command}` was refused for a path it only reads: {_denied(got)}"
+    reason = _denied(pretool.decide(repo, SESSION, "Bash", {"command": "cp README.md src/c.py"}))
+    assert "src/c.py" in reason and "README.md" not in reason, reason
+
+
+@pytest.mark.sr("SR-540")
+def test_540_blocks_edit_stays_importable_but_no_hook_holds_an_edit(repo: Path) -> None:
+    """P12 (owner, 2026-12-14): the old import path iaso.questions.blocks_edit works again; it
+    is a re-export only, and an open question on the linked record still holds no edit."""
+    from iaso import questions, stages
+    from iaso.questions import blocks_edit
+
+    questions.raise_(repo, "s2", QUESTION, ["SR-001"])
+    assert blocks_edit(repo, SESSION, "src/iaso/x.py", {"SR-001": ["src/iaso/x.py"]}), \
+        "blocks_edit no longer names the question on the linked record"
+    stages.set_stage(repo, INTENT, "clarify")
+    stages.advance(repo, INTENT)
+    stages.advance(repo, INTENT)   # build: code is writable
+    assert _edit(repo, "src/iaso/x.py") == {}, "an open question held an edit (SR-589, SR-594)"
+
+
+@pytest.mark.sr("SR-223")
+@pytest.mark.sr("SR-259")
+@pytest.mark.sr("SR-301")
+def test_589_older_records_carry_the_owners_answers_of_2026_12_14() -> None:
+    """P13: SR-223, SR-259 and SR-301 are reworded through capture to agree with the stage
+    freeze, as the owner answered on 2026-12-14."""
+    index = open_core(Path(__file__).resolve().parents[2]).index()
+    sr223, sr259, sr301 = (index[i] for i in ("SR-223", "SR-259", "SR-301"))
+    assert "freeze" in str(sr223.fields["statement"]).lower(), \
+        "SR-223 does not say the stage freeze is separate from the related-edit wait"
+    ex1 = next(e for e in sr259.examples if e.id == "EX-1")
+    assert "refused" in str(sr259.fields["statement"]).lower() and "refused" in ex1.then.lower() \
+        and "capture" in ex1.then.lower(), "SR-259 still lets a hand edit of a claimed record go"
+    assert "just landed" in str(sr301.fields["statement"]).lower(), \
+        "SR-301 does not allow a landing to close a just-landed work copy's loop"
