@@ -387,7 +387,9 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
         raise ValueError("the design preview belongs to the plan review")
     if args.plan_file and not args.preview_file:
         raise ValueError("a reviewed plan needs a --preview-file")
-    candidate = design.candidate(core, path, data, args) if args.plan_file else None
+    # SR-607: a benchmark run (the evaluator's sandbox) publishes no presentation and writes no note
+    bench = os.environ.get("IASO_EVAL_SANDBOX") == "1"
+    candidate = design.candidate(core, path, data, args) if args.plan_file and not bench else None
     findings = findings_from(args.findings, candidate["revision"] if candidate else "")
     data["files"] = sorted({*data.get("files", ()), str(Path(args.findings).resolve())})
     if args.stage == "plan" and not _passed(data, "clarify"):
@@ -422,7 +424,7 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
         if candidate["baseline"]:
             data["baseline"] = candidate["baseline"]
         preview = held["slug"]
-    elif args.preview_file:
+    elif args.preview_file and not bench:
         from iaso import study
 
         try:
