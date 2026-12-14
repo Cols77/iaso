@@ -837,11 +837,17 @@ def test_a_foreign_skill_under_the_retired_name_is_kept(project: Path) -> None:
 # agent/subagents/results.py, agent/turn_finalizer.py).
 
 FAKE_IASO_HOOKS = r'''
-import json, os, sys
+import json, os, sys, time
 event = sys.argv[sys.argv.index("hook") + 1]
 data = json.loads(sys.stdin.read() or "{}")
-with open(sys.argv[1], "a", encoding="utf-8") as log:
-    log.write(json.dumps({"event": event, "argv": sys.argv[2:], **data}) + "\n")
+# one file per call, written whole and then renamed: hooks started together never share a file
+# (appending to one file from several processes interleaves their lines on Windows)
+folder = sys.argv[1]
+os.makedirs(folder, exist_ok=True)
+name = os.path.join(folder, "%020d-%d.json" % (time.time_ns(), os.getpid()))
+with open(name + ".tmp", "w", encoding="utf-8") as log:
+    log.write(json.dumps({"event": event, "argv": sys.argv[2:], **data}))
+os.replace(name + ".tmp", name)
 out = {"agent_context": [], "owner_lines": [], "block": None, "status_line": ""}
 if event == "pre-tool" and "block-me" in json.dumps(data.get("tool_input", {})):
     reason = "iaso: edits are on hold until the owner has answered: Which database?"
@@ -856,7 +862,7 @@ WAITING = "iaso: edits are on hold until the owner has answered: Which database?
 def _hook_plugin(project: Path, tmp_path: Path, monkeypatch, name: str):
     fake = tmp_path / "fake_iaso_hooks.py"
     fake.write_text(FAKE_IASO_HOOKS, "utf-8")
-    log = tmp_path / "hook-calls.jsonl"
+    log = tmp_path / "hook-calls"      # a folder: one file per call
     plugin_dir = hermes.plugin_dir()
     plugin_dir.mkdir(parents=True, exist_ok=True)
     (plugin_dir / "plugin.py").write_text(
@@ -872,8 +878,7 @@ def _hook_plugin(project: Path, tmp_path: Path, monkeypatch, name: str):
 
         deadline = time.monotonic() + 60     # returns once ``wait`` arrive: room for slow machines
         while True:
-            found = ([json.loads(x) for x in log.read_text("utf-8").splitlines()]
-                     if log.exists() else [])
+            found = [json.loads(f.read_text("utf-8")) for f in sorted(log.glob("*.json"))]
             found = [c for c in found if not events or c["event"] in events]
             if len(found) >= wait or time.monotonic() > deadline:
                 return found
