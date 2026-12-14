@@ -187,6 +187,10 @@ def test_609_a_changed_record_rechecks_its_stored_question_without_the_judge_rai
     rechecks = [j for j in queued if str(stored["id"]) in json.dumps(j.inputs)]
     assert stored not in left or replaced or rechecks, \
         f"SR-001 changed and its stored question stands unchecked: {left}"
+    for job in rechecks:   # the worker runs the re-check; the judge raises nothing again
+        judge._close_rechecked(open_core(world), job)
+    assert judge.unanswered(open_core(world), SESSION) == [], \
+        "the closed question is still asked in the session that raised it"
 
 
 @pytest.mark.sr("SR-609")

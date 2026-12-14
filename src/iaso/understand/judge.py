@@ -542,7 +542,7 @@ def _resolved(root: Any, raw: Any) -> list[tuple[Mapping[str, Any], Mapping[str,
         if not isinstance(q, Mapping):
             continue
         whole = questions.get(root, str(q["id"])) if "id" in q and "question" not in q else q
-        if whole is not None:
+        if whole is not None and "archived" not in whole:   # a closed question is asked no more
             out.append((q, whole))
     return out
 
