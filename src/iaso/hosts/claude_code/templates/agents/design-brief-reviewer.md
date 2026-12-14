@@ -38,8 +38,9 @@ references/design-presentation.md). Read the guide first.
    what changes and why. The diagrams carry the explanation, and the text only introduces
    them or adds what cannot be drawn. The level of detail matches the change: never the code
    for a component change, never the whole product for a single rule.
-3. **Concepts.** Every concept specific to the project is explained in the brief or linked
-   to a note. Open each linked note and confirm that it exists and explains the concept
+3. **Concepts.** Every concept specific to the project is a link in the sentence where it first
+   appears, the way an encyclopedia links its terms, and no list of concepts closes the brief.
+   A concept the brief explains links to that explanation; any other links to its note. Open each linked note and confirm that it exists and explains the concept
    with a diagram.
 4. **Second pass: against the evidence.** Compare your first-pass answers with the plan, the
    records (`{iaso} show <ID>`) and the pinned sources. A wrong baseline, a delivery claim

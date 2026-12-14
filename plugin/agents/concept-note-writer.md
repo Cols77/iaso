@@ -37,7 +37,7 @@ with `iaso explain <the concept's words>` and read each with `iaso show <ID>`.
    Keep the level of detail of the presentation that links the note.
 4. Write text only to introduce what the diagram shows, or to add what cannot be drawn.
    Every sentence is complete: never cut a sentence or title with an ellipsis.
-5. Link every other project concept the note uses to its note. When that note is missing
+5. Link every other project concept the note uses, in the sentence where it first appears. When that note is missing
    too, name it in your report; do not write it yourself.
 6. Store the note in the form and place given by the "Concept notes" section of the design
    presentation guide (plugin skill iaso-intent, references/design-presentation.md). Name
