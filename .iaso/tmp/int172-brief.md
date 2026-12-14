@@ -52,7 +52,7 @@ flowchart LR
     classDef new fill:#fde68a,stroke:#b45309
 ```
 
-The refusal names the missing section or broken link, so the agent fixes it before the owner sees anything. Concepts: concept notes.
+The refusal names the missing section or broken link, so the agent fixes it before the owner sees anything. A section with nothing to say is left out (DEC-892): small changes and benchmark runs show only the sections they have, in the fixed order. Two shipped subagents already exist and are reused, not duplicated: concept-note-writer writes missing notes, design-brief-reviewer reads the brief alone and then against the plan. Concepts: [plan gate](concept:plan-gate), [concept note](concept:concept-note).
 
 ## Changed part: concept notes and the base (SR-603, SR-604)
 
@@ -64,7 +64,7 @@ flowchart LR
     Note --> Index[Index, one line each]
 ```
 
-A missing note is written at once by a Sonnet subagent. A stale note never holds a turn (DEC-889).
+A missing note is written at once by the concept-note-writer subagent (Sonnet). A stale note never holds a turn (DEC-889). Notes also appear in the generated Obsidian view, not only in the browser room (DEC-893).
 
 ## Changed part: no cut text (SR-605, SR-606)
 
@@ -76,7 +76,7 @@ flowchart LR
     Store --> Pane[Pane wraps it]
 ```
 
-About 485 existing titles end in an ellipsis; Sonnet rewrites each from its statement, the judge confirms.
+About 459 existing titles end in an ellipsis; Sonnet rewrites each from its statement, the judge confirms.
 
 ## Changed part: benchmark switch (SR-607)
 
@@ -96,3 +96,11 @@ timeline
 ```
 
 Evidence: acceptance tests in tests/understand/test_design_visuals.py, tests/capture/test_no_cut_title.py and tests/plugin/mod/titlewrap.test.tsx fail now because the feature is missing. Next: review, then build P1 to P6.
+
+
+## Concepts used
+
+- [Plan gate](concept:plan-gate): the stage where the loop's plan and this brief are reviewed and published before any build.
+- [Concept note](concept:concept-note): a short diagram-first page explaining one project concept, stored beside the records.
+- [Concept base](concept:concept-base): the folder of notes with its index and checks.
+- [Presentation checks](concept:presentation-checks): the plain code checks that refuse a brief missing a section, a parsing diagram or a working link.
