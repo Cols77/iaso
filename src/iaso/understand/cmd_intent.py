@@ -436,7 +436,11 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
         for key in held:
             print(f"  {key}", file=sys.stderr)
         return EXIT_FINDINGS
-    if args.stage == "clarify" and _contradictions(core, args.intent, path, data):
+    if _held_earlier(core, path, data, args.intent, STAGES[:STAGES.index(args.stage)]) \
+            or _disagreeing(core, path, data, args.intent, args.stage):
+        return EXIT_FINDINGS
+    verdicts: list[dict[str, Any]] = []
+    if args.stage == "clarify" and _contradictions(core, args.intent, path, data, verdicts):
         return EXIT_FINDINGS
     data.pop("judge_down", None)   # an owner's /iaso go releases one refusal only
     if args.stage == "clarify" and _coverage(core, args, path, data):
@@ -482,7 +486,9 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
     data["stages"][args.stage] = {"state": "passed", "at": _now(), "findings": len(findings),
                                   "left": [f["what"] for f in findings],
                                   **{k: v for k, v in data["stages"][args.stage].items()
-                                     if k == "assumptions"}}
+                                     if k == "assumptions"},
+                                  "check": _check_record(core, args.intent, data, findings,
+                                                         verdicts)}
     data.update(tasks=None, stopped=None)   # the next step starts with no task drawn
     save(path, data)
     core.log_append("events", "intent-gate", {"intent": args.intent, "digest": data["digest"],
@@ -607,6 +613,128 @@ def _critic(core: Any, args: argparse.Namespace, path: Path, data: dict[str, Any
               f"option): {s.get('question')} options: {' | '.join(options)}")
 
 
+# --------------------------------------------------------------------------- SR-608 check record
+
+
+def _checked(core: Any, intent: str, data: Mapping[str, Any]) -> tuple[list[dict[str, str]], str]:
+    """What a gate checks: the intent's records at their version (their proof evidence with
+    them) and the plan's reviewed revision (its brief and evidence: the plan gate's
+    revision binding); and the fingerprint of it all."""
+    import hashlib
+
+    index = core.index()
+    checked = [{"id": i, "hash": index[i].hash} for i in [intent, *requirements_of(core, intent)]
+               if i in index]
+    revision = str((data.get("presentation") or {}).get("revision") or "")
+    blob = json.dumps([checked, revision], sort_keys=True).encode("utf-8")
+    return checked, hashlib.sha256(blob).hexdigest()
+
+
+def _logged_verdicts(core: Any, ids: Sequence[str]) -> dict[tuple[str, str], list[dict]]:
+    """Every judge verdict the log holds on ``ids``, by (record, action), oldest first."""
+    wanted, out = set(ids), {}
+    for entry in core.log_read("events", ["judgment"]):
+        p = entry.payload
+        if p.get("subject") in wanted:
+            out.setdefault((str(p["subject"]), str(p.get("action") or "")), []).append({
+                "record": p["subject"], "action": p.get("action"), "verdict": p.get("verdict"),
+                "model": str(p.get("backend") or ""),
+                "version": str(p.get("model_version") or p.get("backend") or ""),
+                "confidence": p.get("confidence")})
+    return out
+
+
+def _check_record(core: Any, intent: str, data: Mapping[str, Any],
+                  findings: Sequence[Mapping[str, str]],
+                  verdicts: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """SR-608 EX-2: what the gate checked, by which models and versions, their verdicts and
+    the findings."""
+    checked, fingerprint = _checked(core, intent, data)
+    logged = _logged_verdicts(core, [c["id"] for c in checked])
+    return {"at": _now(), "checked": checked, "fingerprint": fingerprint,
+            "verdicts": [*verdicts, *(v[-1] for v in logged.values())],
+            "findings": [dict(f) for f in findings]}
+
+
+def _stale(core: Any, intent: str, data: Mapping[str, Any], stage: str) -> bool:
+    """SR-608 EX-1: a passed gate whose checked inputs changed since (a reopen, a reword, a
+    repin, iaso's own writes all change a record's version or the plan's revision)."""
+    check = data["stages"].get(stage, {}).get("check")
+    return bool(_passed(data, stage) and isinstance(check, Mapping)
+                and check.get("fingerprint") != _checked(core, intent, data)[1])
+
+
+def _with_staleness(core: Any, data: Mapping[str, Any]) -> dict[str, Any]:
+    """The loop state as status shows it: each stale gate's check marked stale."""
+    intent = data.get("intent")
+    if not intent or intent not in core.index():
+        return dict(data)
+    stages_ = {s: dict(v) for s, v in data["stages"].items()}
+    for stage, held in stages_.items():
+        if _stale(core, intent, data, stage):
+            held["stale"] = True
+            held["check"] = {**held["check"], "stale": True}
+    return {**data, "stages": stages_}
+
+
+def _disagreeing(core: Any, path: Path, data: dict[str, Any], intent: str, stage: str) -> bool:
+    """SR-608 EX-3: two models (the judge and its fallback, or the judge and the evaluator)
+    that last judged a record of ``intent`` differently hold the gate as one owner question;
+    no edit waits on it."""
+    from iaso import questions
+
+    checked, _ = _checked(core, intent, data)
+    found = []
+    for (record, action), seen in _logged_verdicts(core, [c["id"] for c in checked]).items():
+        # shortcut: the last two verdicts on a record stand for the same version of it (the
+        # log names no record hash); upgrade when judgment events carry the record's hash
+        last = seen[-2:]
+        if len(last) == 2 and last[0]["version"] != last[1]["version"] \
+                and last[0]["verdict"] != last[1]["verdict"]:
+            found.append((record, action, last))
+    if not found:
+        return False
+    session = path.parent.parent.name
+    for record, action, (a, b) in found:
+        questions.raise_(core.root, session,
+                         f"The models disagree on {record} ({action}): {a['version']} says "
+                         f"{a['verdict']}, {b['version']} says {b['verdict']}. Which one "
+                         "stands?", [record])
+    _stop(path, data, f"the {stage} gate: two models disagree")
+    print(f"iaso: the {stage} gate does not pass: two models disagree on "
+          f"{', '.join(r for r, _, _ in found)}; the owner is asked which verdict stands "
+          "(edits go on meanwhile)", file=sys.stderr)
+    return True
+
+
+def _held_earlier(core: Any, path: Path, data: dict[str, Any], intent: str,
+                  stages_: Sequence[str]) -> bool:
+    """SR-608 EX-1: the next stage change first re-runs each stale gate of ``stages_``: its
+    open questions, its model disagreements and, for clarify, its contradictions; a pass
+    refreshes the gate's check record. Whether one is held (it names the next step)."""
+    for stage in stages_:
+        if not _stale(core, intent, data, stage):
+            continue
+        print(f"iaso: the {stage} gate is stale (what it checked changed since it passed); "
+              "re-running it first", file=sys.stderr)
+        held = _questions_open(core, intent)
+        if held:
+            _stop(path, data, f"the {stage} gate: {len(held)} question(s) to answer")
+            print(f"iaso: the re-run {stage} gate does not pass: {len(held)} question(s) on "
+                  f"{intent}'s records wait for the owner's answer", file=sys.stderr)
+            return True
+        verdicts: list[dict[str, Any]] = []
+        if _disagreeing(core, path, data, intent, stage) or (
+                stage == "clarify" and _contradictions(core, intent, path, data, verdicts)):
+            return True
+        old = data["stages"][stage]["check"]
+        data["stages"][stage]["check"] = _check_record(core, intent, data,
+                                                       old.get("findings") or (), verdicts)
+        save(path, data)
+        print(f"iaso: the {stage} gate re-ran and passed", file=sys.stderr)
+    return False
+
+
 def _open_preview(root: Path, slug: str) -> None:
     import webbrowser
 
@@ -662,7 +790,8 @@ def _owner_go_since(core: Any, session: str, since: str) -> bool:
     return False
 
 
-def _contradictions(core: Any, intent: str, path: Path, data: dict[str, Any]) -> bool:
+def _contradictions(core: Any, intent: str, path: Path, data: dict[str, Any],
+                    verdicts: list[dict[str, Any]] | None = None) -> bool:
     """report-0ac085dc: whether the clarify gate is held because ``intent`` or one of its
     requirements contradicts a live intent or requirement, confirmed or not, that nothing
     settles; each one is printed with the way out. The agent's findings file does not decide
@@ -672,7 +801,7 @@ def _contradictions(core: Any, intent: str, path: Path, data: dict[str, Any]) ->
     from iaso.awareness import early
 
     try:
-        found, notes = early.intent_conflicts(core, intent)
+        found, notes = early.intent_conflicts(core, intent, verdicts=verdicts)
     except Exception as exc:  # noqa: BLE001 - a broken check is said, never a crash of the gate
         print(f"iaso: {intent} was not checked against the live records ({exc})",
               file=sys.stderr)
@@ -774,6 +903,8 @@ def cmd_done(core: Any, args: argparse.Namespace) -> int:
     root = Path(core.root)
     _intent(core, args.intent)
     path, data = _find(root, _session(args, root), args.intent)
+    if _held_earlier(core, path, data, args.intent, ("clarify", "plan")):
+        return EXIT_FINDINGS    # SR-608: a stale gate re-ran first and did not pass
     missing = [] if _passed(data, "plan") else ["the plan gate has not passed"]
     required = requirements_of(core, args.intent)
     if not required:     # SR-197 EX-2: nothing captured is no proof shown
@@ -874,7 +1005,7 @@ def cmd_status(core: Any, args: argparse.Namespace) -> int:
     found = [(p, d) for p, d in loops(root, _session(args, root)) if not _passed(d, "build")
              and not d.get("handed_to")]
     if args.as_json:
-        emit([{**d, **_pane(core, d)} for _, d in found], True)
+        emit([{**_with_staleness(core, d), **_pane(core, d)} for _, d in found], True)
         return 0
     for _, data in found:
         states = ", ".join(f"{s} {data['stages'].get(s, {}).get('state', 'open')}" for s in STAGES)
