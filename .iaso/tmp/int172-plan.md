@@ -10,7 +10,10 @@ Acceptance tests (fail now): tests/understand/test_design_visuals.py, tests/capt
 
 Examples and their acceptance tests (the owner's proof for each is to open the next design brief in the browser):
 SR-602/EX-1, SR-602/EX-2, SR-602/EX-3, SR-602/EX-4, SR-602/EX-5, SR-602/EX-6, SR-602/EX-7, SR-602/EX-8: tests/understand/test_design_visuals.py (the section, diagram, parse, link and ellipsis refusals and the complete presentation); the guide wording itself is read by the owner in the next brief.
-SR-603/EX-2, EX-5: tests/understand/test_design_visuals.py (existing note linked, no new note; dead link refused naming it; complete presentation has no concepts-used list = EX-3 text). SR-603/EX-4: test_ex4 in the same file (BrowserService.concept opens the note) and ui/src/test/concept-link.test.ts (EX-3 highlighted link, EX-4 click opens it). SR-603/EX-1 (missing note written at publish by the subagent): no code test, the owner opens the next brief.
+SR-603/EX-2, SR-603/EX-5: tests/understand/test_design_visuals.py (existing note linked, no new note; dead link refused naming it).
+SR-603/EX-3: ui/src/test/concept-link.test.ts (a concept link renders highlighted) and tests/understand/test_design_visuals.py (a complete presentation has no concepts-used list).
+SR-603/EX-4: test_ex4 in tests/understand/test_design_visuals.py (BrowserService.concept opens the note) and ui/src/test/concept-link.test.ts (a click opens it).
+SR-603/EX-1 (missing note written at publish by the subagent): no code test, the owner opens the next brief.
 SR-604/EX-1, SR-604/EX-2, SR-604/EX-3: tests/understand/test_design_visuals.py (out-of-date note, broken link and orphan note, one-line index).
 SR-605/EX-1: tests/capture/test_no_cut_title.py. SR-605/EX-2: tests/plugin/mod/titlewrap.test.tsx.
 SR-606/EX-1: tests/understand/test_design_visuals.py (no record title ends in an ellipsis).

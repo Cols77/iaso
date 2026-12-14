@@ -30,10 +30,15 @@ flowchart LR
     Guide[Presentation guide] --> Gate[Plan gate]
     Gate --> Room[Browser room]
     Concepts[Concept base]:::new -- notes open here --> Room
-    Concepts --> Obsidian[Obsidian view]
+    Bench[Benchmark runs] -. switched off .-> Gate
+    classDef new fill:#1f3d2b,stroke:#4ade80,stroke-width:2px,color:#ede7df
+```
+
+```mermaid
+flowchart LR
+    Concepts[Concept base]:::new --> Obsidian[Obsidian view]
     Concepts --> Know[What the owner knows]
     Capture[Capture titles] --> Records[Records]
-    Bench[Benchmark runs] -. switched off .-> Gate
     classDef new fill:#1f3d2b,stroke:#4ade80,stroke-width:2px,color:#ede7df
 ```
 
@@ -44,7 +49,7 @@ Other intents touched: the Obsidian view (SR-205), studies (SR-293), the owner's
 ```mermaid
 flowchart LR
     subgraph Before
-      B1[Guide asks for an opening] publishes any text]
+      B1[Guide asks for an opening, publishes any text]
     end
     subgraph After
       A1[Guide fixes six sections] --> A2[Checks: sections, diagram parses, links open, no cut text]:::new --> A3[Publish or refuse naming the gap]
