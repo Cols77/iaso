@@ -1,0 +1,6 @@
+{"revision":"361ce457e382f4669415dae11b3676f34e96c002646baa6d9a7e65402b5fbe2a","findings":[
+{"level":"low","what":"Cold reader: the brief says the guide fixes seven sections, but it shows no concepts used section, and the line Concepts: concept notes links to no note. The brief breaks the structure it proposes. Add a concepts used section with concept links, or drop the claim."},
+{"level":"low","what":"Cold reader: the brief does not say who wins when the checks refuse a brief that a benchmark or small change must still publish; DEC-892 (small changes show every section) is not named in the brief."},
+{"level":"low","what":"Plan items without a failing test: P1 guide rewrite (no test reads the guide text or its host template copy), P3 room, Obsidian view and what-you-know display and owner corrections in the room, P4 the cuts in query.py and explain.py, and P5 the rewrite itself is covered only by the no-ellipsis title test. The owner's proof is opening the next brief in the browser."},
+{"level":"low","what":"Open assumptions, not conflicts: the title limit, the concept folder layout and the benchmark signal (EVALUATOR_SANDBOX) are unconfirmed. Several record titles quoted in the plan still end in an ellipsis until P5 lands. No unanswered owner question is open."}
+]}

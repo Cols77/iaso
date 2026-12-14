@@ -7,3 +7,11 @@ P4 (SR-605): remove the ellipsis cut in short_title (src/iaso/capture/records.py
 P5 (SR-606): one-pass rewrite of the ~485 record titles ending in an ellipsis: Sonnet writes a complete short title from each record's own statement, title only; the judge confirms; in batches on this branch.
 P6 (SR-607): benchmark runs publish no presentation and write no note, gated on the existing benchmark-run signal (assumed iaso.evaluate.run.EVALUATOR_SANDBOX; confirm while building).
 Acceptance tests (fail now): tests/understand/test_design_visuals.py, tests/capture/test_no_cut_title.py, tests/plugin/mod/titlewrap.test.tsx.
+
+Examples and their acceptance tests (the owner's proof for each is to open the next design brief in the browser):
+SR-602/EX-1, SR-602/EX-2, SR-602/EX-3, SR-602/EX-4, SR-602/EX-5, SR-602/EX-6, SR-602/EX-7, SR-602/EX-8: tests/understand/test_design_visuals.py (the section, diagram, parse, link and ellipsis refusals and the complete presentation); the guide wording itself is read by the owner in the next brief.
+SR-603/EX-1, SR-603/EX-2: tests/understand/test_design_visuals.py (link to an existing note, link to a missing note refused).
+SR-604/EX-1, SR-604/EX-2, SR-604/EX-3: tests/understand/test_design_visuals.py (out-of-date note, broken link and orphan note, one-line index).
+SR-605/EX-1: tests/capture/test_no_cut_title.py. SR-605/EX-2: tests/plugin/mod/titlewrap.test.tsx.
+SR-606/EX-1: tests/understand/test_design_visuals.py (no record title ends in an ellipsis).
+SR-607/EX-1: tests/understand/test_design_visuals.py (a benchmark run publishes nothing).
