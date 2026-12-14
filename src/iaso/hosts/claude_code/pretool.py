@@ -302,10 +302,13 @@ def decide(root: Path | str, session: str, tool: str,
             return _deny(reason)
     if tool == "Bash" and tool_input is not None:   # SR-591: the same freeze for a shell command
         from iaso import stages
+        from iaso.guard import RECORD_REASON, is_record_file
 
         try:
-            reason = next(filter(None, (stages.frozen(root, rel) for rel in shell_targets(
-                root, str(tool_input.get("command") or "")))), "")
+            targets = shell_targets(root, str(tool_input.get("command") or ""))
+            # SR-593, DEC-876: a record is written through iaso capture alone, at any stage
+            reason = RECORD_REASON if any(is_record_file(rel) for rel in targets) else next(
+                filter(None, (stages.frozen(root, rel) for rel in targets)), "")
         except Exception:  # noqa: BLE001 - a hook never blocks on its own failure
             reason = ""
         if reason:
