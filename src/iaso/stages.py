@@ -72,6 +72,31 @@ def close(root: Path | str) -> None:
     path.unlink(missing_ok=True)
 
 
+def own_write(root: Path | str, path: Path, data: bytes) -> None:
+    """DEC-873: iaso's own write of a record (proof evidence, links, judge outcomes) at a stage
+    that freezes it: the read-only bit is lifted around the write, then the fingerprint is
+    refreshed, so the lock binds the agent's edits alone and the next gate sees no change."""
+    path = Path(path)
+    try:
+        rel = path.resolve().relative_to(Path(root).resolve()).as_posix()
+    except (OSError, ValueError):
+        rel = ""
+    state = _state(root, "") if rel else {}
+    if not rel or _kind(rel) not in FROZEN.get(state.get("stage", ""), ()):
+        path.write_bytes(data)
+        return
+    _chmod(root, [rel], True)
+    try:
+        path.write_bytes(data)
+    finally:
+        _chmod(root, [rel], False)
+    state.setdefault("fingerprint", {})[rel] = hashlib.sha1(data).hexdigest()
+    stage_file = _file(root)
+    tmp = stage_file.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state), encoding="utf-8")
+    tmp.replace(stage_file)
+
+
 def set_stage(root: Path | str, intent: str, stage: str) -> None:
     """Put the loop at ``stage``: where it begins, or the step the gates would take; never a
     skip ahead (a loop that has a stage moves forward by ``advance`` only)."""

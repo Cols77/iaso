@@ -1317,6 +1317,21 @@ def _withdraw_merged(root: Path) -> None:
                        "--format=%(refname:short)", "refs/heads") or "").split()) - {here}
     if merged:
         judge.drop_merged_branch_questions(open_core(root), merged)
+        _close_landed_loops(root, merged)
+
+
+def _close_landed_loops(root: Path, merged: set[str]) -> None:
+    """SR-589 EX-5: the loop of each work copy whose branch just landed closes, lifting every
+    lock in that copy."""
+    from iaso import stages
+
+    path = None
+    for line in (_git(root, "worktree", "list", "--porcelain") or "").splitlines():
+        if line.startswith("worktree "):
+            path = line.removeprefix("worktree ")
+        elif line.startswith("branch refs/heads/") and path \
+                and line.removeprefix("branch refs/heads/") in merged:
+            stages.close(path)
 
 
 def run_post_merge(root: Path) -> int:

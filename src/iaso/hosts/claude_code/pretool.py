@@ -247,6 +247,23 @@ def shell_writes(command: str, root: Path | str = ".") -> str:
                        lambda m: m.group(0) if m.group(0)[0] in "\"'" else ">", command))
 
 
+def _in_place_files(rest: list[str]) -> list[str]:
+    """The files a ``sed -i`` (awk, perl) edits: its words without options and the script,
+    which is the first plain word unless ``-e``/``-f`` gave it."""
+    kept: list[str] = []
+    script_given = False
+    words = iter(rest)
+    for word in words:
+        if word in ("-e", "-f", "--expression", "--file"):
+            next(words, None)
+            script_given = True
+        elif word.startswith(("--expression=", "--file=")):
+            script_given = True
+        elif not word.startswith("-"):
+            kept.append(word)
+    return kept if script_given else kept[1:]
+
+
 def shell_targets(root: Path | str, command: str) -> list[str]:
     """SR-591: the checkout paths a command writes: redirect targets, and the path words of a
     writing command (sed -i, tee, cp, mv, rm, touch ...).
@@ -260,8 +277,10 @@ def shell_targets(root: Path | str, command: str) -> list[str]:
         rest = words[1:]
         writes = name in _WRITE_ANY or name in _WRITE_DEST or name in ("patch", "dd") or (
             name in _IN_PLACE and any(re.fullmatch(r"-[A-Za-z]*i.*|--in-place", w) for w in rest))
-        found += _redirects(seg) + ([w.removeprefix("of=") for w in rest if not w.startswith("-")]
-                                    if writes else [])
+        paths = [w.removeprefix("of=") for w in rest if not w.startswith("-")] if writes else []
+        if writes and name in _IN_PLACE:
+            paths = _in_place_files(rest)
+        found += _redirects(seg) + paths
     return [_rel(root, str(Path(root) / w)) for w in found if w and "$" not in w]
 
 
