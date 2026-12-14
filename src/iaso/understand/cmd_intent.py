@@ -620,15 +620,29 @@ def _open_preview(root: Path, slug: str) -> None:
 
 
 def _questions_open(core: Any, intent: str) -> list[str]:
-    """SR-594: the judge's open questions on ``intent`` or its requirements."""
+    """SR-594: every open question concerning ``intent`` or its requirements, whoever raised
+    it: the shared question store and the judge's questions in every session store of this
+    checkout (``cli`` among them). A question on other loops' records only holds nothing."""
     from iaso import questions
+    from iaso.understand import judge
 
     own = {intent, *requirements_of(core, intent)}
     try:
-        waiting = questions.open_(core.root)
+        keys = [q["key"] for q in questions.open_(core.root)
+                if own & set(q.get("records") or ())]
     except (OSError, ValueError, RuntimeError):
-        return []
-    return [q["key"] for q in waiting if own & set(q.get("records") or ())]
+        keys = []
+    read = judge.QuestionRead(core)     # statuses and closures read once for every session
+    for store in sorted((state_dir(Path(core.root)) / "session").glob("*")):
+        if not judge.questions_path(core.root, store.name).is_file():
+            continue
+        try:
+            asked = judge.open_questions(core, store.name, read=read)
+        except (OSError, ValueError, RuntimeError):
+            continue
+        keys += [str(q.get("key")) for q in asked if own & {
+            str(r.get("id")) for r in q.get("records") or () if isinstance(r, Mapping)}]
+    return list(dict.fromkeys(keys))
 
 
 def _owner_go_since(core: Any, session: str, since: str) -> bool:
