@@ -112,6 +112,9 @@ def picture(root: Path) -> dict[str, list[str]]:
     for line in picture_text(root).splitlines():
         if match := _LINE.match(line):
             out[match.group(1).lower()].append(match.group(2))
+    from iaso import concepts  # SR-604: the concept notes count as known
+
+    out["knows"] += [concepts.read(root, s)["title"] for s in concepts.slugs(root)]
     return out
 
 
