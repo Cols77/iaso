@@ -94,8 +94,15 @@ def run(command: str, argv: list[str]) -> int:
     reword.add_argument("--options", required=True, help="JSON: [{label, description}, ...]")
     reopen = sub.add_parser("reopen", help="take back a closure of a waiting question")
     reopen.add_argument("words", help="the question's words, or the start of them")
+    close = sub.add_parser("archive", help="close the old questions (a dry run unless --apply)")
+    close.add_argument("--apply", action="store_true")
+    close.add_argument("words", nargs="*", help="only the questions starting with these words")
     args = parser.parse_args(argv)
     root = resolve_root(args.root)
+    if args.verb == "archive":
+        from iaso import questiontriage
+
+        return questiontriage.archive(root, args.words, args.apply)
     core = open_core(root)
     session = args.session or current_session(root)
     if args.verb == "reopen":
