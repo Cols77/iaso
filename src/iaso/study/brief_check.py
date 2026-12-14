@@ -18,7 +18,8 @@ _LINK = re.compile(r"\]\(concept:([^)\s]+)\)")
 
 
 def _parses(code: str) -> bool:
-    lines = [ln for ln in code.strip().splitlines() if not ln.strip().startswith("%%")]
+    lines = [line for line in map(str.strip, code.splitlines())
+             if line and not line.startswith("%%")]
     if not lines:
         return False
     head = lines[0].split()
@@ -27,7 +28,8 @@ def _parses(code: str) -> bool:
     if head[0] in ("flowchart", "graph") and len(head) > 1 and head[1] not in (
             "TB", "TD", "BT", "RL", "LR"):
         return False
-    return all(code.count(a) == code.count(b) for a, b in ("[]", "()", "{}"))
+    diagram = "\n".join(lines)
+    return all(diagram.count(a) == diagram.count(b) for a, b in ("[]", "()", "{}"))
 
 
 def problems(root: Path, body: str) -> list[str]:

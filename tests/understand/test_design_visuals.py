@@ -84,6 +84,28 @@ def test_a_diagram_that_does_not_parse_is_refused(plan, capsys):
     refused(plan[0], plan, capsys, bad, "diagram")
 
 
+@pytest.mark.sr("SR-602")
+def test_a_diagram_can_start_with_comments_and_blank_lines(plan):
+    root, _, body, _, args = plan
+    note(root)
+    text = brief().replace("flowchart LR", "%% Draft ([\n\nflowchart LR", 1)
+    body.write_text(text, encoding="utf-8")
+    assert _run(root, *args) == 0
+    [published] = study.studies(root)
+    assert "%% Draft ([" in published["body"]
+
+
+@pytest.mark.sr("SR-602")
+def test_a_comment_only_diagram_is_refused(plan, capsys):
+    note(plan[0])
+    text = brief().replace(
+        "flowchart LR\n    Today --> Gate\n    Gate --> After",
+        "%% First comment\n\n%% Second comment",
+        1,
+    )
+    refused(plan[0], plan, capsys, text, "diagram 1", "does not parse")
+
+
 @pytest.mark.sr("SR-605")
 def test_text_cut_with_an_ellipsis_is_refused(plan, capsys):
     note(plan[0])
