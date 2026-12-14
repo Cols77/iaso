@@ -23,6 +23,7 @@ from iaso.capture.records import (
     record_fields,
     rewrite,
     short_title,
+    title_or,
 )
 from iaso.contracts import CaptureResult, Target
 from iaso.links import live_examples
@@ -134,7 +135,7 @@ class _Plan:
         for n, item in enumerate(_as_list(doc.get("requirements"), "requirements")):
             if not isinstance(item, Mapping):
                 raise CaptureError(f"requirements[{n}] must be a mapping")
-            title = short_title(str(item.get("title") or item.get("statement") or ""))
+            title = title_or(item.get("title"), item.get("statement"))
             if not title:
                 raise CaptureError(f"requirements[{n}] needs a title or a statement")
             feature = item.get("feature")
@@ -188,7 +189,7 @@ class _Plan:
                 elif ref not in index:
                     raise CaptureError(f"decisions[{n}]: no record {ref}")
                 decides.append(ref)
-            fields = {"title": short_title(str(item.get("title") or question)),
+            fields = {"title": title_or(item.get("title"), question),
                       "question": question, "chosen": chosen, "alternatives": alternatives,
                       "matters": bool(item.get("matters"))}
             if item.get("rationale"):

@@ -91,7 +91,7 @@ for (const surface of SURFACES) {
       await band.unmount()
     })
 
-    test('SR-393 EX-13: a row is cut to the width the pane really has, not to a fixed 80', async ($, on) => {
+    test('SR-393 EX-13 (DEC-884): a row is shown whole at any pane width, wrapping when narrow', async ($, on) => {
       const goal = 'a loop whose goal is long enough to be cut at eighty characters but not in a wider pane, so it reads'
       const w = loopsWorld(() => answer([row('intent', 'aaaaaaaaaaaa', goal, 'plan')]))
       install(on, w)
@@ -102,7 +102,8 @@ for (const surface of SURFACES) {
       expect(await wide.find({ type: 'Text', text: `● ${goal} · plan` })).toBeDefined()
       await wide.unmount()
       const narrow = await $.ui.mount(pane(surface))
-      expect((await narrow.find({ type: 'Text', text: /^● a loop whose goal/ }))?.text).toMatch(/…$/)
+      expect(await narrow.find({ type: 'Text', text: /…$/ })).toBeUndefined()
+      expect((await narrow.findAll({ type: 'Text' })).map(t => t.text).join(' ')).toContain(goal)
       await narrow.unmount()
       await band.unmount()
     })

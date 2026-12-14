@@ -35,6 +35,14 @@ def short_title(text: str, width: int = TITLE_WIDTH) -> str:
     return text
 
 
+def title_or(title: Any, fallback: Any) -> str:
+    """A written title is held to the limit (SR-605); with none, the whole fallback sentence
+    (a question, a readback, a statement) is the title, on one line and never cut."""
+    if str(title or "").strip():
+        return short_title(str(title))
+    return " ".join(str(fallback or "").split())
+
+
 def _clean_list(values: Any) -> list[str]:
     if values is None:
         return []
@@ -122,7 +130,7 @@ def intent_fields(quote: str, readback: str, *, will: Any = (), wont: Any = (),
     if mode not in ("incremental", "escalated"):
         raise CaptureError("mode is incremental or escalated")
     fields: dict[str, Any] = {
-        "title": short_title(title or readback or quote), "quote": quote,
+        "title": title_or(title, readback or quote), "quote": quote,
         "readback": " ".join(str(readback or quote).split()),
         "will": _clean_list(will), "wont": _clean_list(wont),
         "assumptions": _clean_list(assumptions), "mode": mode}
@@ -199,7 +207,7 @@ def decide(core: Core, question: str, chosen: str, alternatives: Sequence[str], 
     for target in [*decides, *derives_from]:
         if target not in index:
             raise CaptureError(f"no record {target}")
-    fields: dict[str, Any] = {"title": short_title(title or question), "question": question,
+    fields: dict[str, Any] = {"title": title_or(title, question), "question": question,
                               "chosen": chosen, "alternatives": alts, "matters": bool(matters)}
     if rationale:
         fields["rationale"] = " ".join(rationale.split())
