@@ -1,10 +1,10 @@
 ## Which loop
 
-Loop of INT-172, "Design presentations are visual, complete and linked to concept notes". Status: plan stage, clarify passed, nothing built.
+Loop of INT-172, "Design presentations are visual, complete and linked to concept notes". Status: at the [plan gate](concept:plan-gate), clarify passed, nothing built.
 
 ## Change at a glance
 
-Today a design brief is free prose that the loop agent writes under a short guide, with few diagrams and titles cut with "...". After landing it has a fixed shape, diagrams carry the explanation and every project concept links to a note.
+Today a design brief is free prose that the loop agent writes under a short guide, with few diagrams and titles cut with "...". After landing it has a fixed shape, diagrams carry the explanation and every project concept is a link, in the sentence where it first appears, to a short [concept note](concept:concept-note).
 
 ```mermaid
 flowchart LR
@@ -16,9 +16,9 @@ flowchart LR
       A2[Loop agent] --> B2[Fixed-section brief, diagrams first]
       B2 --> K2[Plain checks]:::new
       K2 --> C2[Plan gate publishes it]
-      B2 -. links .-> N2[Concept notes]:::new
+      B2 -. inline links .-> N2[Concept notes]:::new
     end
-    classDef new fill:#fde68a,stroke:#b45309
+    classDef new fill:#1f3d2b,stroke:#4ade80,stroke-width:2px,color:#ede7df
 ```
 
 Why: the owner runs several loops at once, is overloaded by text, and cannot tell which design is shown.
@@ -29,12 +29,12 @@ Why: the owner runs several loops at once, is overloaded by text, and cannot tel
 flowchart LR
     Guide[Presentation guide] --> Gate[Plan gate]
     Gate --> Room[Browser room]
-    Concepts[Concept base]:::new --> Room
+    Concepts[Concept base]:::new -- notes open here --> Room
     Concepts --> Obsidian[Obsidian view]
     Concepts --> Know[What the owner knows]
     Capture[Capture titles] --> Records[Records]
     Bench[Benchmark runs] -. switched off .-> Gate
-    classDef new fill:#fde68a,stroke:#b45309
+    classDef new fill:#1f3d2b,stroke:#4ade80,stroke-width:2px,color:#ede7df
 ```
 
 Other intents touched: the Obsidian view (SR-205), studies (SR-293), the owner's understanding picture (SR-292) and the docked pane (SR-410).
@@ -44,15 +44,15 @@ Other intents touched: the Obsidian view (SR-205), studies (SR-293), the owner's
 ```mermaid
 flowchart LR
     subgraph Before
-      B1[Guide asks for an opening] --> B2[Gate publishes any text]
+      B1[Guide asks for an opening] publishes any text]
     end
     subgraph After
-      A1[Guide fixes seven sections] --> A2[Checks: sections, diagram parses, links open, no cut text]:::new --> A3[Publish or refuse naming the gap]
+      A1[Guide fixes six sections] --> A2[Checks: sections, diagram parses, links open, no cut text]:::new --> A3[Publish or refuse naming the gap]
     end
-    classDef new fill:#fde68a,stroke:#b45309
+    classDef new fill:#1f3d2b,stroke:#4ade80,stroke-width:2px,color:#ede7df
 ```
 
-The refusal names the missing section or broken link, so the agent fixes it before the owner sees anything. A section with nothing to say is left out (DEC-892): small changes and benchmark runs show only the sections they have, in the fixed order. Two shipped subagents already exist and are reused, not duplicated: concept-note-writer writes missing notes, design-brief-reviewer reads the brief alone and then against the plan. Concepts: [plan gate](concept:plan-gate), [concept note](concept:concept-note).
+The [presentation checks](concept:presentation-checks) are plain code at the plan gate. The refusal names the missing section or broken link, so the agent fixes it before the owner sees anything. A section with nothing to say is left out (DEC-892): small changes and benchmark runs show only the sections they have, in the fixed order. Two shipped subagents already exist and are reused, not duplicated: concept-note-writer writes missing notes, design-brief-reviewer reads the brief alone and then against the plan.
 
 ## Changed part: concept notes and the base (SR-603, SR-604)
 
@@ -64,7 +64,7 @@ flowchart LR
     Note --> Index[Index, one line each]
 ```
 
-A missing note is written at once by the concept-note-writer subagent (Sonnet). A stale note never holds a turn (DEC-889). Notes also appear in the generated Obsidian view, not only in the browser room (DEC-893).
+The notes form the [concept base](concept:concept-base): a folder beside the records with an index, a check for broken links and orphan notes, and an out-of-date flag. A link in the browser room is a highlighted link that opens the note in the room (it was dead text before: the room did not render `concept:` links and no notes existed). A missing note is written at once by the concept-note-writer subagent (Sonnet). A stale note never holds a turn (DEC-889). Notes also appear in the generated Obsidian view, not only in the browser room (DEC-893).
 
 ## Changed part: no cut text (SR-605, SR-606)
 
@@ -96,11 +96,3 @@ timeline
 ```
 
 Evidence: acceptance tests in tests/understand/test_design_visuals.py, tests/capture/test_no_cut_title.py and tests/plugin/mod/titlewrap.test.tsx fail now because the feature is missing. Next: review, then build P1 to P6.
-
-
-## Concepts used
-
-- [Plan gate](concept:plan-gate): the stage where the loop's plan and this brief are reviewed and published before any build.
-- [Concept note](concept:concept-note): a short diagram-first page explaining one project concept, stored beside the records.
-- [Concept base](concept:concept-base): the folder of notes with its index and checks.
-- [Presentation checks](concept:presentation-checks): the plain code checks that refuse a brief missing a section, a parsing diagram or a working link.

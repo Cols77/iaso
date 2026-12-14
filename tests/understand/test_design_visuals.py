@@ -23,7 +23,7 @@ from tests.understand.test_intent_loop import _run, intent  # noqa: F401
 pytest_plugins = [test_design_preview.__name__]
 
 SECTIONS = ("Which loop", "Change at a glance", "Where it sits", "Changed part: gate",
-            "Cost and limits", "Status", "Concepts used")
+            "Cost and limits", "Status")
 
 
 def brief(*, drop: str = "", link: str = "concept:judge", extra: str = "") -> str:
@@ -36,7 +36,6 @@ def brief(*, drop: str = "", link: str = "concept:judge", extra: str = "") -> st
         "Changed part: gate": f"{diagram}The [judge]({link}) checks it.\n{extra}",
         "Cost and limits": "One more check at the plan gate.\n",
         "Status": "```mermaid\ntimeline\n    designed : plan\n```\nNext: build.\n",
-        "Concepts used": f"- [the judge]({link})\n",
     }
     return "\n".join(f"## {name}\n\n{bodies[name]}" for name in SECTIONS if name != drop)
 
@@ -100,6 +99,25 @@ def test_ex6_a_complete_presentation_is_published(plan):
     assert _run(root, *args) == 0
     [published] = study.studies(root)
     assert all(f"## {s}" in published["body"] for s in SECTIONS)
+    assert "concepts used" not in published["body"].lower()  # SR-603 EX-3: no list at the end
+
+
+@pytest.mark.sr("SR-603")
+def test_ex5_a_link_to_a_concept_with_no_note_is_refused_naming_it(plan, capsys):
+    refused(plan[0], plan, capsys, brief(link="concept:plan-gate"), "plan-gate")
+
+
+@pytest.mark.sr("SR-603")
+def test_ex4_clicking_a_concept_link_opens_its_note_in_the_room(repo):
+    from iaso import concepts
+    from iaso.browser.service import BrowserService
+
+    concepts.write_note(repo, "judge", "The judge", "Decides.",
+                        "```mermaid\nflowchart LR\n    A --> B\n```\nSee [gate](concept:gate).\n")
+    opened = BrowserService(repo).concept("judge")
+    assert opened["title"] == "The judge" and "```mermaid" in opened["body"]
+    with pytest.raises(LookupError):
+        BrowserService(repo).concept("nowhere")
 
 
 @pytest.mark.sr("SR-603")
