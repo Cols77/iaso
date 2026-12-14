@@ -13,9 +13,14 @@ HEAD at open. Observe or inspect that snapshot, and supply each repository-relat
 with `--baseline-source`. For a legacy loop, supply `--baseline` only when you can explain
 how the historical commit was established. Report uncertainty where evidence is missing.
 
-Pick the lowest depth that teaches the example. Use prose or a table for a short rule,
-matched diagrams for a boundary and paired stills for a visible change. Offer the owner a
-narrated trace when the outcome depends on order, overlap, a retry or a handoff. Use the same
+Favour diagrams over text: the owner already reads a lot of text from coding agents. Draw
+architecture and block diagrams for structure, matched diagrams for a boundary and paired
+stills for a visible change. Before writing, answer three questions for yourself: which
+components must appear for the change to be understood; which other intents the change
+touches; and what level of detail the change itself is at. Stay at that level: never
+show code for a component change, never the whole product for a single rule. Offer the owner a
+narrated trace only when the outcome depends on order, overlap, a retry or a handoff; a single
+rule with no order or timing gets no video. Use the same
 actors and positions across both routes. Keep a self-paced comparison in the text and label
 mock-ups. For audio, write short, speakable clauses and time each visible change, spoken cue
 and caption together. The reader can replay or mute the clip. Include the meaningful visual
