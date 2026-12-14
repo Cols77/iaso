@@ -230,9 +230,11 @@ def frozen(root: Path | str, rel: str) -> str:
     kind = _kind(rel)
     if kind not in FROZEN[stage]:
         return ""
-    back = {"clarify": "clarify", "plan": "clarify", "build": "plan", "proven": "build"}[stage]
     what = "code and tests" if kind == "code" else "intent records"
-    named = intent or "<INT>"
-    return (f"iaso: {rel} is frozen: {intent or 'the loop'} is at {stage}, which freezes the "
-            f"{what}. Pass the gate to move on, or run iaso intent reopen --intent {named} "
-            f"--to {back} --reason <why> to change it.")
+    head = (f"iaso: {rel} is frozen: {intent or 'the loop'} is at {stage}, which freezes the "
+            f"{what}. ")
+    if stage == "clarify":   # SR-592: nothing is earlier, so the gate is the one step on
+        return head + "Pass the gate (iaso intent gate) to move on to the stage that allows it."
+    back = {"plan": "clarify", "build": "plan", "proven": "build"}[stage]
+    return (head + f"Pass the gate to move on, or run iaso intent reopen --intent "
+            f"{intent or '<INT>'} --to {back} --reason <why> to change it.")
