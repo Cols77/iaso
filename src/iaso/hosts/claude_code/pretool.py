@@ -264,6 +264,18 @@ def _in_place_files(rest: list[str]) -> list[str]:
     return kept if script_given else kept[1:]
 
 
+def _copy_dest(rest: list[str]) -> list[str]:
+    """The ``-t DIR`` (``--target-directory``) of a cp or install, the one path it writes."""
+    for i, word in enumerate(rest):
+        if word in ("-t", "--target-directory") and i + 1 < len(rest):
+            return [rest[i + 1]]
+        if word.startswith("--target-directory="):
+            return [word.split("=", 1)[1]]
+        if word.startswith("-t") and not word.startswith("--") and len(word) > 2:
+            return [word[2:]]
+    return []
+
+
 def shell_targets(root: Path | str, command: str) -> list[str]:
     """SR-591: the checkout paths a command writes: redirect targets, and the path words of a
     writing command (sed -i, tee, cp, mv, rm, touch ...).
@@ -280,6 +292,8 @@ def shell_targets(root: Path | str, command: str) -> list[str]:
         paths = [w.removeprefix("of=") for w in rest if not w.startswith("-")] if writes else []
         if writes and name in _IN_PLACE:
             paths = _in_place_files(rest)
+        elif paths and name in ("cp", "rsync", "install"):   # they only read their sources
+            paths = (name != "rsync" and _copy_dest(rest)) or paths[-1:]   # rsync -t keeps times
         found += _redirects(seg) + paths
     return [_rel(root, str(Path(root) / w)) for w in found if w and "$" not in w]
 
