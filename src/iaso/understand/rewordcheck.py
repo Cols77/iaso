@@ -4,6 +4,7 @@ does not, the wording goes and the originals are asked in the judge's own words.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from typing import Any
 
@@ -42,6 +43,25 @@ def build(core: Any, session: str, **context: Any) -> Job | None:
         return None
     inputs = _inputs(core, session, worded)
     return None if inputs is None else files.make_job(kind, session, SCHEMA_ID, inputs)
+
+
+def check_now(core: Any, job: Job) -> bool | None:
+    """SR-609 EX-2: the judge's check before the wording can be shown: True when it asks the
+    same thing, False when it asks something else, None when the judge cannot run now (the job
+    is then queued, as for any judge that is down)."""
+    from iaso.understand import agents, dispatch
+
+    try:
+        dispatcher = dispatch.configured(core)
+        if dispatcher.available() is not None:
+            return None
+        answer = dispatcher.run(job, system=agents.load(kind),
+                                user=json.dumps(job.inputs, ensure_ascii=False, indent=1),
+                                schema=schema, on_step=lambda step: None)
+    except Exception:  # noqa: BLE001 - no judge now: the queued job checks it
+        return None
+    same = answer.get("same") if isinstance(answer, Mapping) else None
+    return same if isinstance(same, bool) else None
 
 
 def recompute(core: Any, job: Job) -> Mapping[str, Any] | None:

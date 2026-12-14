@@ -35,8 +35,13 @@ def _name(key: str) -> str:
     return hashlib.sha1(key.encode("utf-8")).hexdigest()[:16] + ".json"
 
 
+def ident(q: dict[str, Any]) -> str:
+    """The identity a stored question is kept under."""
+    return str(q.get("id") or _name(q["key"])[:-5])
+
+
 def _path(store: Path, q: dict[str, Any]) -> Path:
-    return store / (f"{q['id']}.json" if q.get("id") else _name(q["key"]))
+    return store / f"{ident(q)}.json"
 
 
 def _read(folder: Path) -> list[dict[str, Any]]:
@@ -48,8 +53,14 @@ def ids(q: dict[str, Any]) -> set[str]:
     return {str(r.get("id") if isinstance(r, dict) else r) for r in q.get("records") or ()}
 
 
+# SR-609: built-in principles that name no point of their own: their questions are one only
+# at the same wording (the same key), never by principle
+GENERIC = {"narrowing assumption", "unsure reading of a large request"}
+
+
 def _topic(q: dict[str, Any]) -> str:
-    return " ".join(str(q.get("principle") or "").lower().split())
+    topic = " ".join(str(q.get("principle") or "").lower().split())
+    return "" if topic in GENERIC else topic
 
 
 def _same_point(q: dict[str, Any], whole: dict[str, Any]) -> bool:
@@ -103,6 +114,19 @@ def answer(root: Path | str, key: str) -> None:
         if key in (q.get("key"), *(q.get("earlier") or ())):
             (store / "answered").mkdir(exist_ok=True)
             shutil.move(_path(store, q), store / "answered" / _path(store, q).name)
+
+
+def close(root: Path | str, ident_: str, reason: str) -> None:
+    """SR-609: an open question the judge no longer asks (its record changed) is closed into
+    the archive, noting ``reason``."""
+    store = _store(root)
+    path = store / f"{ident_}.json"
+    if path.is_file():
+        (store / "archive").mkdir(exist_ok=True)
+        q = json.loads(path.read_text(encoding="utf-8"))
+        (store / "archive" / path.name).write_text(json.dumps({**q, "archived": reason}),
+                                                   encoding="utf-8")
+        path.unlink()
 
 
 def end_session(root: Path | str, session: str) -> None:

@@ -193,7 +193,36 @@ def build(core: Any, session: str, **context: Any) -> Job | None:
 
     for record in records if core.paths.question_store() is not None else ():
         questionedit.mark_judging(core.root, str(record["id"]))
+    if recheck := _rechecked(core, ids):
+        inputs["recheck"] = recheck
     return files.make_job(kind, session, SCHEMA_ID, inputs)
+
+
+def _rechecked(core: Any, ids: Sequence[str]) -> list[str]:
+    """SR-609: the stored open questions that ask about one of ``ids`` at an older version: the
+    job checks each again (``_close_rechecked``), without waiting for the judge to raise it."""
+    from iaso import questions
+
+    if core.paths.question_store() is None:
+        return []
+    index = core.index()
+    now = {i: index[i].hash for i in ids if i in index}
+    return [questions.ident(q) for q in questions.open_(core.root)
+            if any(isinstance(r, Mapping) and str(r.get("id")) in now
+                   and r.get("hash") != now[str(r.get("id"))] for r in q.get("records") or ())]
+
+
+def _close_rechecked(core: Any, job: Job) -> None:
+    """SR-609: a question this job re-checked that the judge did not raise again (its record
+    still at the older version) is closed; one raised again was replaced in the store."""
+    from iaso import questions
+
+    stale = set(_rechecked(core, [str(r.get("id")) for r in job.inputs.get("records") or ()
+                                  if isinstance(r, Mapping)]))
+    for ident in job.inputs.get("recheck") or ():
+        if ident in stale:
+            questions.close(core.root, str(ident),
+                            "its record changed; the judge no longer asks it")
 
 
 def recompute(core: Any, job: Job) -> Mapping[str, Any] | None:
@@ -1231,14 +1260,19 @@ def reword(core: Any, session: str, covers: Sequence[str], question: str, header
     owner's answer to it. The same wording registered again replaces the earlier one."""
     worded = {"key": question_key(question), "question": question, "header": header,
               "options": [dict(o) for o in options], "covers": list(covers)}
+    from iaso.understand import queue, rewordcheck
+
+    # SR-609 EX-2: the judge checks the meaning before the wording is registered (shown)
+    job = rewordcheck.build(core, session, worded=worded)
+    same = rewordcheck.check_now(core, job) if job is not None else True
+    if same is False:
+        withdraw(core, session, worded["key"], "reword-refused")
+        return {**worded, "refused": True}
     kept = [w for w in reworded(core.root, session) if w.get("key") != worded["key"]]
     files.write_json_atomic(files.session_dir(Path(core.root), session) / REWORDED_FILE,
                             [*kept, worded])
     _bind_earlier_answer(core, session, worded)
-    from iaso.understand import queue, rewordcheck
-
-    job = rewordcheck.build(core, session, worded=worded)   # SR-609 EX-2: same meaning?
-    if job is not None:
+    if same is None and job is not None:    # the judge is down: its queued job checks it
         queue.enqueue(core, job)
     return worded
 
@@ -1586,6 +1620,7 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
                                       *([_weak_set_question(weak)] if weak else [])]}
     shaped, refused = _questions(core, job, answer, askable, index) if askable else ([], [])
     _write_questions(core, job, set(judged), shaped)
+    _close_rechecked(core, job)
     from iaso.judgment import set_aside
 
     set_aside(core.root, refused)

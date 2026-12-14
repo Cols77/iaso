@@ -60,8 +60,8 @@ def applied_on(repo: Path, ids: list[str], given: dict[str, Any]) -> Any:
 
 
 def written(repo: Path) -> list[dict[str, Any]]:
-    path = judge.questions_path(repo, SESSION)
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+    """The session's questions, read through its pointers to the one store (SR-609)."""
+    return [dict(q) for q in judge._logged_questions(repo, SESSION)]
 
 
 def notes(repo: Path) -> list[str]:

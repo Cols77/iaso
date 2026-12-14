@@ -19,6 +19,8 @@ from typing import Any
 
 NO_MATCH = "iaso: {key!r} names no open question of the judge; nothing recorded."
 REWORDED = "iaso: your wording covers {n} question(s); the owner's answer to it answers each."
+REWORD_REFUSED = ("iaso: the judge found your wording asks something else than the questions it "
+                  "covers; nothing recorded: ask them in the judge's own words.")
 
 
 def _resolve(keys: Sequence[str], words: str) -> str | None:
@@ -130,6 +132,8 @@ def run(command: str, argv: list[str]) -> int:
         print("iaso: put the question in the owner's terms, with no record id.",
               file=sys.stderr)        # SR-362 EX-1
         return 2
-    judge.reword(core, session, covers, args.question, args.header, options)
+    if judge.reword(core, session, covers, args.question, args.header, options).get("refused"):
+        print(REWORD_REFUSED, file=sys.stderr)    # SR-609 EX-2
+        return 1
     print(REWORDED.format(n=len(covers)))
     return 0
