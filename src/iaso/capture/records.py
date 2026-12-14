@@ -27,11 +27,12 @@ class CaptureError(ValueError):
 
 
 def short_title(text: str, width: int = TITLE_WIDTH) -> str:
+    """The title as one line; one over the limit is refused, never cut (SR-605)."""
     text = " ".join(str(text or "").split())
-    if len(text) <= width:
-        return text
-    cut = text[: width - 3].rsplit(" ", 1)[0]
-    return (cut or text[: width - 3]) + "..."
+    if len(text) > width:
+        raise CaptureError(f"the title is {len(text)} characters, over the {width} limit: "
+                           f"write a shorter complete title (not a cut one): {text}")
+    return text
 
 
 def _clean_list(values: Any) -> list[str]:
