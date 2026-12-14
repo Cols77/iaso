@@ -230,7 +230,7 @@ def test_merge_puts_untraced_changes_to_the_owner(base, capsys) -> None:
     assert "touched requirements: none" in out
     assert "untraced changes (no requirement owns them): src/mul.py" in out
     assert "confirmation: every touched requirement is confirmed" not in out
-    assert "untraced source src/mul.py" in out and "trace.exempt" in out
+    assert "untraced source src/mul.py" in out and "trace.exempt" not in out
     assert full_report(open_core(root), sha, as_json=True) == 1
     assert json.loads(capsys.readouterr().out)["untraced"] == ["src/mul.py"]
 
@@ -253,17 +253,14 @@ def test_merge_exact_copy_of_an_owned_file_is_not_untraced(base, capsys) -> None
 
 
 @pytest.mark.sr("SR-200")
-def test_merge_untraced_change_cleared_by_a_link_or_an_exemption(base, capsys) -> None:
+def test_merge_untraced_change_cleared_by_a_link_not_an_exemption(base, capsys) -> None:
     root, sha = base
     (root / "src" / "mul.py").write_text("x = 1\n", "utf-8")
-    (root / "src" / "gen.py").write_text("x = 1\n", "utf-8")
-    (root / ".iaso" / "config.yaml").write_text("trace:\n  exempt: [src/gen.py]\n", "utf-8")
     open_core(root).add_link("SR-002", "implemented_by", Target(path="src/mul.py"))
     approvals.approve(open_core(root), ["SR-002", "INT-001"])
     code, out = _check(root, sha, capsys)
     assert code == 0, out
     assert "untraced" not in out
-    assert "trace.exempt src/gen.py: added in this range" in out
 
 
 
@@ -329,24 +326,18 @@ def test_frontmatter_edit_adding_a_link_waits_for_the_owner(confirmed_base, caps
     assert "new link in this range: implemented_by src/z.py (now owned by SR-001)" in out
 
 
-@pytest.mark.sr("SR-260", "SR-288", "SR-372")
-def test_trace_exempt_added_in_range_is_accepted_by_the_judge(confirmed_base, capsys) -> None:
-    """SR-288 EX-1..EX-3: the judge accepts a new glob like any record (SR-372); the merge is
-    not held for the owner and the glob is listed as added in the range."""
+@pytest.mark.sr("SR-200")
+def test_trace_exempt_added_in_range_is_ignored_and_named(confirmed_base, capsys) -> None:
+    """SR-200: a glob under trace.exempt exempts nothing; the merge says it is ignored."""
     root, sha = confirmed_base
     (root / ".iaso" / "config.yaml").write_text('trace:\n  exempt: ["src/**"]\n', "utf-8")
     code, out = _check(root, sha, capsys)
-    assert code == 0, out
-    assert "untraced" not in out                                                 # SR-288 EX-1
-    assert "trace.exempt src/**: added in this range" in out
-    assert "the judge accepts it unless it contradicts you" in out
-    assert "not honoured" not in out and "nothing can approve" not in out
-    assert cli.main(["approve", "--exempt", "--root", str(root)]) == 3        # SR-288 EX-2
-    assert "approve no longer exists" in capsys.readouterr().err
-    assert _check(root, sha, capsys)[0] == 0
-    assert full_report(open_core(root), sha, as_json=True) == 0
+    assert code == 1 and "src/z.py" in out, out
+    assert full_report(open_core(root), sha, as_json=False) == 1
+    assert "trace.exempt is retired" in capsys.readouterr().out
+    assert full_report(open_core(root), sha, as_json=True) == 1
     data = json.loads(capsys.readouterr().out)
-    assert data["new_exempt"] == ["src/**"] and data["untraced"] == []          # SR-288 EX-3
+    assert data["exempt_ignored"] == ["src/**"] and data["untraced"] == ["src/z.py"]
 
 
 @pytest.mark.sr("SR-260")

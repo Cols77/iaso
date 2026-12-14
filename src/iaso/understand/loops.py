@@ -57,7 +57,12 @@ def touch(root: Path) -> None:
     try:
         common = gitfiles.common_dir(Path(root))
         if common is not None:
-            (common / STAMP).write_text(f"{time.time_ns()} {os.getpid()}\n", encoding="utf-8")
+            now = time.time_ns()
+            try:   # the Windows clock ticks too slowly to tell two writes apart
+                now = max(now, int((common / STAMP).read_text("utf-8").split()[0]) + 1)
+            except (OSError, ValueError, IndexError):
+                pass
+            (common / STAMP).write_text(f"{now} {os.getpid()}\n", encoding="utf-8")
     except OSError:
         pass
 
@@ -779,9 +784,120 @@ def run_send(argv: list[str]) -> int:
     return 0
 
 
+def _sessions_live(roots: list[Path], sessions: list[str],
+                   agents: Mapping[str, Any] | None, now: datetime) -> bool:
+    if agents is not None:
+        return any(s in agents for s in sessions)
+    return any(_recent(r, s, now) for r in roots for s in sessions)
+
+
+def repair_plan(root: Path, *, agents: Mapping[str, Any] | None = None,
+                now: datetime | None = None) -> list[dict[str, Any]]:
+    """SR-291 EX-11: every handed-over copy that fell behind its taker, and what repair would do.
+    Reads only; ``repair`` acts on the rows whose ``action`` is "repair"."""
+    from iaso.understand import cmd_intent as ci
+    from iaso.understand import files
+
+    now = now or datetime.now(UTC)
+    trees = checkouts(Path(root))
+    roots = [t.path for t in trees]
+    rows = []
+    for tree in trees:
+        for path, held in ci.loops(tree.path):
+            to, digest = held.get("handed_to"), str(held["digest"])
+            if not isinstance(to, Mapping):
+                continue
+            taker_sid = str(to.get("session"))
+            there = ci.loop_path(Path(str(to.get("root"))), taker_sid, digest)
+            taker = files.read_json(there) if there.is_file() else None
+            src = taker.get("adopted_from") if isinstance(taker, Mapping) else None
+            intent = str(held.get("intent") or "")
+            short = digest.removeprefix("sha256:")[:12]
+            row: dict[str, Any] = {
+                "id": short, "intent": intent,
+                "goal": _one_line((_readback(tree.path, intent) if intent else "")
+                                  or f"intent loop {short}"),
+                "path": path.as_posix(), "taker": there.as_posix(),
+                "shown": str(held.get("step")), "real": "", "differs": [], "action": ""}
+            if not isinstance(taker, Mapping) or not isinstance(src, Mapping) \
+                    or Path(str(src.get("root"))).resolve() != tree.path.resolve() \
+                    or src.get("session") != path.parent.parent.name:
+                row["action"] = "left alone: the taker copy is gone or the loop went on elsewhere"
+            else:
+                row["real"] = str(taker.get("step"))
+                row["differs"] = [k for k in ci._MIRRORED if held.get(k) != taker.get(k)]
+                if not row["differs"]:
+                    continue
+                row["action"] = ("skipped: live session" if _sessions_live(
+                    roots, [path.parent.parent.name, taker_sid], agents, now) else "repair")
+            rows.append(row)
+    return rows
+
+
+def landed_loops(root: Path) -> list[str]:
+    """Loops still open in a checkout whose branch is already in main: listed, never changed."""
+    from iaso.api import open_core
+    from iaso.awareness.publish import default_branch
+    from iaso.understand import cmd_intent as ci
+
+    main = default_branch(open_core(Path(root)))
+    found: list[str] = []
+    for tree in checkouts(Path(root)):
+        if not tree.branch or tree.branch == main or subprocess.run(
+                ["git", "merge-base", "--is-ancestor", tree.branch, main], cwd=root,
+                capture_output=True).returncode:
+            continue
+        found += [f"landed in main: {d['intent']}, close it with iaso intent done "
+                  f"--intent {d['intent']} (in {tree.path})" for _, d in ci.loops(tree.path)
+                  if d.get("intent") and not d.get("handed_to") and not ci._passed(d, "build")]
+    return found
+
+
+def repair(root: Path, *, apply: bool = False, agents: Mapping[str, Any] | None = None,
+           now: datetime | None = None) -> list[dict[str, Any]]:
+    from iaso.understand import cmd_intent as ci
+    from iaso.understand import files
+
+    rows = repair_plan(root, agents=agents, now=now)
+    if apply:
+        for row in rows:
+            if row["action"] == "repair":
+                taker = Path(row["taker"])
+                ci._mirror_to_handed_copy(taker, files.read_json(taker))
+                row["action"] = "repaired"
+    return rows
+
+
+def run_repair(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="iaso loops repair",
+        description="Show the handed-over loop copies that fell behind their taker (a dry run). "
+                    "--apply, the owner's, brings them in step; live sessions are skipped.")
+    add_common(parser)
+    parser.add_argument("--apply", action="store_true", help="repair them (the owner's)")
+    args = parser.parse_args(argv)
+    root = resolve_root(args.root)
+    rows = repair(root, apply=args.apply, agents=claude_sessions())
+    lines = [f"{r['id']}  {r['goal']}\n    shows {r['shown']}, really {r['real'] or '?'}; "
+             f"differs: {', '.join(r['differs'])}; {r['action']}"
+             for r in rows if r["differs"]]
+    if len(lines) < len(rows):
+        lines.append(f"{len(rows) - len(lines)} more copies left alone: their taker copy is gone "
+                     "or the loop went on elsewhere")
+    try:
+        landed = landed_loops(root)
+    except Exception as exc:    # informational only
+        landed = [f"landed loops could not be listed: {exc}"]
+    emit({"rows": rows, "landed": landed} if args.as_json
+         else [*lines, *landed] or ["no stale handed-over copies"], args.as_json)
+    return 0
+
+
 def run(command: str, argv: list[str]) -> int:
     if argv[:1] == ["reopen"]:
         return run_reopen(argv[1:])
+    if argv[:1] == ["repair"]:
+        return run_repair(argv[1:])
     if argv[:1] == ["send"]:
         return run_send(argv[1:])
     parser = argparse.ArgumentParser(

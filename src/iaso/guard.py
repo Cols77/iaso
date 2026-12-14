@@ -67,6 +67,7 @@ TABLE: tuple[Row, ...] = (
     Row(("tests", "waive"), _OWNER, legacy=True),
     Row(("config", "auto-approve"), _OWNER, legacy=True),
     Row(("workcopy", "migrate"), _OWNER, legacy=True),   # SR-535: the owner's clean-up
+    Row(("loops", "repair", "--apply"), _OWNER),   # SR-291 EX-11: the dry run stays open
     Row(("config", "evaluator"), _OWNER, legacy=True),   # SR-434
     Row(("config", "show"), _OWNER, legacy=True),
     Row(("turn", "start"), _LOG, legacy=True),
@@ -140,6 +141,8 @@ def iaso_args(words: Sequence[str]) -> list[str] | None:
 
 
 def _words(segment: str) -> list[str]:
+    # a Windows drive path keeps its backslashes: posix shlex would read them as escapes
+    segment = re.sub(r"(?<!\w)[A-Za-z]:\\\S*", lambda m: m.group().replace("\\", "\\\\"), segment)
     try:
         return shlex.split(segment, posix=True)
     except ValueError:

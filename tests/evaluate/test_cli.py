@@ -22,9 +22,11 @@ def test_missing_claude_prints_one_line_and_exits_1(monkeypatch, capsys, tmp_pat
 
 
 @pytest.mark.sr("SR-344")
-def test_unnamed_limits_are_asked_not_assumed(monkeypatch, capsys, tmp_path):
-    """The owner's answer of 23 Oct: with no limit named and no --no-limits, nothing runs and
-    the agent is told to ask the owner with the question tool."""
-    monkeypatch.setattr("iaso.hosts.claude_code.claude_binary", lambda path=None: "claude")
-    assert cli.main(["evaluate", "simple", "--root", str(tmp_path)]) == 2
-    assert "question tool" in capsys.readouterr().out and not (tmp_path / ".iaso").exists()
+def test_unnamed_limits_run_under_the_default_cap():
+    """The owner's answer of 12 Dec: with no flag the run goes on under the default cap, a
+    flag changes its own part, and --no-limits keeps none."""
+    from iaso.evaluate.cli import DEFAULT_CAP, capped
+    none = {"exchanges": None, "turns": None, "minutes": None}
+    assert capped(none, False) == DEFAULT_CAP
+    assert capped({**none, "turns": 7}, False) == {**DEFAULT_CAP, "turns": 7}
+    assert capped(none, True) == none

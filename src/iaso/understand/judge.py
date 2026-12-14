@@ -581,6 +581,15 @@ def unanswered_anywhere(core: Any) -> list[Mapping[str, Any]]:
     return list(out.values())
 
 
+def is_twin(key: str, ids: set[str], topic: str, q: Mapping[str, Any]) -> bool:
+    """``q`` asks the same as a question with this key, record ids and topic key: its topic in
+    other words, or its words held in the other's (a note added or dropped changes the key)."""
+    other = str(q.get("key") or "")
+    same_topic = bool(topic) and question_key(q.get("principle") or "") == topic
+    return (same_topic or bool(other and (other in key or key in other))) \
+        and bool(ids & _ids_of(q))
+
+
 def unanswered_siblings(core: Any, session: str) -> list[tuple[Any, Mapping[str, Any], bool]]:
     """``(sibling core, question, its own session's)`` for the judge questions of the
     repository's other checkouts their log does not answer, and the session's wordings of
@@ -794,7 +803,30 @@ def to_ask(core: Any, session: str) -> list[Mapping[str, Any]]:
             asked += [q for s in (state_dir(Path(core.root)) / "session").glob("*")
                       if s.name != session
                       for q in open_questions(core, s.name) if q.get("key") == other]
+    if ours and session != files.CLI_SESSION:
+        have = {q.get("key") for q in asked} | set(owner)   # owned ones are their session's
+        asked += [q for q in _cli_questions(core) if q.get("key") not in have]
     return [q for q in asked if q.get("key") not in later and _ids_of(q) & ours]
+
+
+def _cli_questions(core: Any) -> list[Mapping[str, Any]]:
+    """The open questions of the ``cli`` session, here and in the repository's other checkouts:
+    a landing's judge files them there, where no agent session asks them, yet they hold every
+    merge on their records (``premerge.open_questions_on``). The session working on one of
+    their records asks them; its answer closes them wherever they were filed (``_closures``)."""
+    from iaso import log
+    from iaso.api import open_core
+
+    out: list[Mapping[str, Any]] = []
+    for root in (Path(core.root), *log.sibling_roots(core.paths)):
+        if not questions_path(root, files.CLI_SESSION).is_file():
+            continue
+        try:
+            out += open_questions(core if root == Path(core.root) else open_core(root),
+                                  files.CLI_SESSION)
+        except Exception:  # noqa: BLE001 - another checkout never fails this one's asking
+            continue
+    return out
 
 
 def _typed_unread(core: Any) -> set[str]:

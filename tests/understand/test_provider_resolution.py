@@ -13,7 +13,14 @@ from iaso.api import Core
 from iaso.contracts import DispatchError, NoModel, host_unavailable
 from iaso.understand import dispatch
 from iaso.understand.dispatch import providers
-from understand.providers_helpers import JOB, SCHEMA, fake_commands, started, write_yaml
+from understand.providers_helpers import (
+    JOB,
+    SCHEMA,
+    fake_commands,
+    started,
+    write_command,
+    write_yaml,
+)
 
 MARKER = "IASO_AGENT_SESSION"      # what a Codex session's shell carries (hosts.common)
 
@@ -144,8 +151,9 @@ def test_the_owners_own_setting_names_claude_for_the_evaluator_only(
 def test_the_owners_order_falls_to_codex_when_claude_is_out_of_quota(
         world, monkeypatch, tmp_path) -> None:
     bin_dir = fake_commands(tmp_path / "bin")
-    claude = bin_dir / "claude"                         # claude says its quota is used up
-    claude.write_text("#!/bin/sh\necho 'usage limit reached' >&2\nexit 1\n", encoding="utf-8")
+    # claude says its quota is used up
+    write_command(bin_dir / "claude",
+                  "import sys\nsys.stderr.write('usage limit reached\\n')\nsys.exit(1)\n")
     _path(monkeypatch, bin_dir)
     write_yaml(tmp_path / "home" / "config.yaml",
                {"understand": {"dispatch": "claude-code,codex"}})
@@ -203,8 +211,9 @@ def test_ex1_a_menu_pick_leads_but_the_owners_own_order_and_the_project_stay_bel
 def test_ex3_a_menu_pick_keeps_the_owners_ordered_fallback(
         world, monkeypatch, tmp_path) -> None:
     bin_dir = fake_commands(tmp_path / "bin")
-    claude = bin_dir / "claude"                         # claude says its quota is used up
-    claude.write_text("#!/bin/sh\necho 'usage limit reached' >&2\nexit 1\n", encoding="utf-8")
+    # claude says its quota is used up
+    write_command(bin_dir / "claude",
+                  "import sys\nsys.stderr.write('usage limit reached\\n')\nsys.exit(1)\n")
     _path(monkeypatch, bin_dir)
     _pick(tmp_path, "evaluator", "claude-code", "opus", dispatch="claude-code,codex")
     core = Core(world)

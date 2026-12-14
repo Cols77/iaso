@@ -14,8 +14,8 @@ Run iaso as `{iaso}`. The owner's intent lives in files; read it before acting.
   the tests listed cover it. Never rewrite a confirmed example's acceptance test to make it
   pass. When the stop hook asks, run the command it names (`{iaso} tests run --changed`).
   A workflow agent's stop is held on each stale link its work made: repin, reword or ask it.
-- Formalize each request that changes the system as proposed records linked to its code, for
-  the judge: `{iaso} capture --prompt <digest> --file <doc.json>` (references/capture-doc.md).
+- Write a request down only when the owner asks, else it reaches them as a question or an
+  intent: `{iaso} capture --prompt <digest> --file <doc.json>` (references/capture-doc.md).
   No read-back. Two readings: `{iaso} decide --question Q --chosen A --alt B`. `<digest>`
   (sha256 of the message) is `message_digest` of `{iaso} clarify --wait --json`. A requirement
   is one durable, observable behaviour with examples and a proof, naming what it supersedes; a
@@ -23,7 +23,7 @@ Run iaso as `{iaso}`. The owner's intent lives in files; read it before acting.
   is one per principle. The proof, how the owner sees it working, is shown before done:
   `{iaso} proof SR-### --plan ... --kind live-session|hook|command|other`, then `--evidence`.
 - Never run `{iaso} approve` or `revoke` (both gone), `tests waive`, `ui`,
-  `config auto-approve`, `config show`, `workcopy migrate`,
+  `config auto-approve`, `config show`, `workcopy migrate`, `loops repair --apply`,
   `conflict choose`, `turn start`, `hook prompt`, `owner` or `mod`; `undo` and `go` are typed
   by the owner and done by the hook. Merges, conflicts: references/merge.md,
   references/conflicts.md. Commits carry an `SR: SR-###` trailer naming what they serve.

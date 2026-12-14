@@ -117,6 +117,8 @@ export type IasoSettings = {
   models: IasoModelRow[]; self_fix: string; default_agent: Record<string, string>
   agents: string[]; providers: string[]
 }
+/** The settings pane's own state (SR-543): the tab shown, the setting whose choices are open. */
+export type IasoSettingsPane = { tab?: string; open?: string }
 
 /** One loop of the project as `iaso mod loops --json` gives it (SR-393): an intent loop, a
  * problem being fixed or an evaluate run, live or idle. */
@@ -190,6 +192,7 @@ declare module 'claude-code' {
       pane: IasoPane
       known: IasoKnown
       settings: IasoSettings
+      settingsPane: IasoSettingsPane
       loops: IasoLoops
     }
   }

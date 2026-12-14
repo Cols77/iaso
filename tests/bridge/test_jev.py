@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import threading
 import time
@@ -518,6 +519,12 @@ def test_live_entailment(repo: Path, capsys) -> None:
             "owner's words?", "it follows", "it does not follow")),), model=backend.model)
     started = time.monotonic()
     record = backend.client.judge(request)
+    out_of_credit = record.outcome != "ok" and backend.client.last_error == "HTTP 402"
+    if out_of_credit and backend.fallback_model:
+        # HeyGen has no credits: the same question to the free fallback, as the judge itself
+        # does (decider._ask), so this check never needs a paid answer
+        request = dataclasses.replace(request, model=backend.fallback_model)
+        record = backend.client.judge(request)
     latency_ms = (time.monotonic() - started) * 1000
     assert record.outcome == "ok", backend.client.last_error
     assert normalize_version(record.resolved_version)
@@ -527,3 +534,17 @@ def test_live_entailment(repo: Path, capsys) -> None:
               f"{not same_version(record.resolved_version, backend.validated_against)}), "
               f"latency {latency_ms:.0f} ms, usage {record.usage}, "
               f"answer {record.answers['entailment'].value}")
+
+
+@pytest.mark.parametrize("score,verdict", [(0.7, "no-change"), (0.95, "change")])
+def test_intent_change_needs_a_sure_judge(jev_repo, score, verdict) -> None:
+    """report-4075e815: a status, run or relay request scores middling; only a sure score flags."""
+    repo, state = jev_repo
+    state.noul = score
+    core = open_core(repo)
+    backend = get_backend(core, hook=True)
+    [j] = backend.intent_change("status?", [core.index()["SR-004"]])
+    assert j.verdict == verdict
+    [question] = state.requests[-1]["body"]["questions"].values()
+    text = json.dumps(question)
+    assert "asking for status" in text and "run, push, relay" in text

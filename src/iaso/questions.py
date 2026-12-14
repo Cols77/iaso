@@ -106,6 +106,22 @@ def archive_old(root: Path | str, now: datetime) -> None:
             shutil.move(store / _name(q["key"]), store / "archive" / _name(q["key"]))
 
 
+def archive_keys(root: Path | str, keys: list[str], reason: str) -> list[str]:
+    """Move the store's entries named by ``keys`` into the archive, noting ``reason`` in each.
+    Refuses (ValueError, nothing moved) while the judge still reads the records of any of them."""
+    store, found = _store(root), {q["key"]: q for q in open_(root)}
+    todo = [found[k] for k in keys if k in found]
+    for q in todo:
+        if judge_pending(root, q["records"]):
+            raise ValueError(f"the judge is still reading {q['records']}: {q['key'][:60]}")
+    (store / "archive").mkdir(exist_ok=True)
+    for q in todo:
+        target = store / "archive" / _name(q["key"])
+        shutil.move(store / _name(q["key"]), target)
+        target.write_text(json.dumps({**q, "archived": reason}), encoding="utf-8")
+    return [q["key"] for q in todo]
+
+
 def oldest_wait_days(root: Path | str, now: datetime) -> int | None:
     waiting = open_(root)
     return max(_age(q, now).days for q in waiting) if waiting else None

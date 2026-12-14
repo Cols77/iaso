@@ -825,7 +825,8 @@ def overrule(core: Core, sr_id: str) -> None:
 def unconfirmed_proofs(core: Core, ids: Sequence[str]) -> list[dict[str, Any]]:
     """SR-260 (d), DEC-256: the requirements of ``ids`` (those a merge into the default
     branch delivers) whose proof is not shown working or not confirmed by the owner:
-    ``{id, title, why}``, ``why`` ``not shown working`` or ``not confirmed by you``. A
+    ``{id, title, why}``, ``why`` ``not shown working`` or ``not confirmed by you``; with the
+    evaluator picked, an evaluator ``why`` and ``evaluate`` (what to run it on) instead. A
     post-merge proof (SR-341) is none of them: it is shown after the landing. Nor is a
     requirement a later one superseded on the way (SR-164): the merge delivers the one that
     replaced it, and that one owes the proof."""
@@ -844,6 +845,15 @@ def unconfirmed_proofs(core: Core, ids: Sequence[str]) -> list[dict[str, Any]]:
         if evaluator_said_no(core, record) or not shown_working(record):
             # report-251bc353: an evaluator's no is not shown working, whatever was recorded
             rows.append({"id": record_id, "title": record.title, "why": "not shown working"})
+        elif not confirmed(core, record_id) and evaluator_picked(record, core):
+            # the evaluator's verdict is owed, not the owner's yes: the agent reruns it
+            intents = [i for i, _ in intents_of(core, record_id) if i]
+            earlier = any(e.kind == VERIFIED and e.payload.get("record") == record_id
+                          and e.payload.get("hash") != record.hash for e in core.events())
+            rows.append({"id": record_id, "title": record.title,
+                         "why": ("the evaluator's verdict is for an earlier wording" if earlier
+                                 else "not verified by the evaluator yet"),
+                         "evaluate": intents[0] if intents else record_id})
         elif not confirmed(core, record_id):
             rows.append({"id": record_id, "title": record.title,
                          "why": "not confirmed by you"})

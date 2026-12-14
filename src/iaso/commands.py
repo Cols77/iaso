@@ -42,9 +42,7 @@ CONFIG_TEMPLATE = """\
 #   hook_timeout_ms: 800
 # escalation: {max_requirements: 3, max_features: 1, diff_lines: 400, diff_files: 10}
 # trace:
-#   exempt: []                 # source globs that need no requirement (untraced changes);
-#                              # a glob added on a branch is honoured at the merge and
-#                              # listed; the judge accepts it unless it contradicts you (SR-288)
+#   exempt: []                 # retired (SR-200): ignored, only owned source passes
 """
 
 CLAIMS_TEMPLATE = """\

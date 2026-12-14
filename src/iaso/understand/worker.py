@@ -70,7 +70,11 @@ def _limited(end: float | None) -> Iterator[None]:
     left = end - time.monotonic()
     if left <= 0:
         raise _Overtime()
-    armed = hasattr(signal, "setitimer") and threading.current_thread() is threading.main_thread()
+    main = threading.current_thread() is threading.main_thread()
+    armed = hasattr(signal, "setitimer") and main
+    fired = threading.Event()
+    timer = None
+    sigint = None
     if armed:
         def ring(signum: int, frame: Any) -> None:
             raise _Overtime()
@@ -78,10 +82,34 @@ def _limited(end: float | None) -> Iterator[None]:
         before = signal.signal(signal.SIGALRM, ring)
         # a moment after the model call's own timeout, so the host says why it timed out
         signal.setitimer(signal.ITIMER_REAL, left + ALARM_GRACE_S)
+    elif main:
+        # Windows has no timer signal: a timer thread interrupts the main thread, which also
+        # wakes a sleeping ``time.sleep``, and the interrupt is read back as the time running out
+        def interrupt() -> None:
+            fired.set()
+            # interrupt_main only flags the signal: a main thread asleep in ``time.sleep`` is
+            # woken by the C handler of a raised SIGINT (it sets the interpreter's SIGINT event)
+            signal.raise_signal(signal.SIGINT)
+
+        # a raised SIGINT does nothing while SIGINT is ignored (a test runner's or a service's
+        # worker) or at its default: it needs a Python handler to raise KeyboardInterrupt
+        if not callable(signal.getsignal(signal.SIGINT)):
+            sigint = signal.signal(signal.SIGINT, signal.default_int_handler)
+        timer = threading.Timer(left + ALARM_GRACE_S, interrupt)
+        timer.daemon = True
+        timer.start()
     try:
         with timebox.until(left):
             yield
+    except KeyboardInterrupt:
+        if fired.is_set():
+            raise _Overtime() from None
+        raise
     finally:
+        if timer is not None:
+            timer.cancel()
+        if sigint is not None:
+            signal.signal(signal.SIGINT, sigint)
         if armed:
             signal.setitimer(signal.ITIMER_REAL, 0)
             signal.signal(signal.SIGALRM, signal.SIG_DFL if before is None else before)
@@ -315,7 +343,10 @@ class _Present:
         self._thread: threading.Thread | None = None
 
     def _beat(self) -> bool:
-        if background.worker_waits(self.root, self.session):
+        # on Windows a venv's python.exe is a launcher: the pid the starting hook marked is the
+        # launcher's, our parent, and the mark is ours
+        own = (os.getppid(),) if os.name == "nt" else ()
+        if background.worker_waits(self.root, self.session, own):
             self.lost = True
             return False
         try:
