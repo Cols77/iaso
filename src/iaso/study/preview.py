@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from iaso import study
+from iaso.study import brief_check
 from iaso.understand import files
 
 
@@ -64,6 +65,7 @@ def candidate(core: Any, path: Path, loop: dict[str, Any], args: Any) -> dict[st
 
     root = Path(core.root).resolve()
     body = text(args.preview_file)
+    brief_check.check(root, body)
     if video.clips_in(body):
         raise ValueError("offer a narrated walkthrough as an optional study at the owner's depth")
     baseline = loop.get("baseline") or ""

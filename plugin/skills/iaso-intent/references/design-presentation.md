@@ -21,6 +21,43 @@ mock-ups. For audio, write short, speakable clauses and time each visible change
 and caption together. The reader can replay or mute the clip. Include the meaningful visual
 events in the transcript.
 
+## Fixed structure
+
+A design presentation uses these `##` sections in this order. Skip a section with nothing to
+say: do not write it empty. There is no length cap. Text only introduces a diagram or adds
+what cannot be drawn. Keep the abstraction level of the change itself; use video only when
+order or timing matters.
+
+1. `## Which loop`: the loop, its intent and its stage.
+2. `## Change at a glance`: one mermaid block diagram of today beside the diagram after
+   landing, the changed blocks marked with the classes of "Diagram colours" below, and the
+   reason for the change.
+3. `## Where it sits`: the components it touches and the other intents it touches.
+4. `## Changed part: <name>`, repeated once per changed part: a before and after diagram,
+   what changes and why.
+5. `## Cost and limits`.
+6. `## Status`: a timeline, the evidence and what comes next.
+
+There is no "concepts used" section: concepts are linked inline (see "Concept notes").
+
+## Concept notes
+
+Each project concept is a link in the sentence where it first appears, in the presentation or
+in a note, the way an encyclopedia links a term. Write it `[the words](concept:<slug>)`,
+with a lowercase slug of letters, digits and hyphens. Never list concepts at the end. The
+note lives at `.iaso/concepts/<slug>.md`: a frontmatter block with `title`, `summary` (one
+line) and `explains` (the record IDs it comes from), then one mermaid diagram and the text
+that adds what it cannot show. The room opens the note when the owner clicks the link.
+
+## Writing and review
+
+The loop agent writes the presentation. Before it is published it starts the
+`concept-note-writer` subagent once per missing note, all in parallel, then the
+`design-brief-reviewer` subagent for an independent two-pass read. Plain code checks at
+`intent gate plan` refuse a presentation whose sections are out of order or missing, with no
+mermaid diagram that parses, with a concept link that has no note, or with text cut by an
+ellipsis; the refusal names what is missing.
+
 Diagram colours: the room draws diagrams on a dark page with light text. Mark changed
 boxes with these classes only, each with its text colour, so a highlight never hides its
 label:

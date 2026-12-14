@@ -429,6 +429,9 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
             body = args.preview_file.read_text(encoding="utf-8")
         except (OSError, UnicodeError) as exc:
             raise ValueError(f"could not read the design preview: {exc}") from exc
+        from iaso.study import brief_check
+
+        brief_check.check(root, body)
         index = core.index()
         record_ids = [args.intent, *requirements_of(core, args.intent)]
         records = [{"id": rid, "title": index[rid].title, "hash": index[rid].hash}
