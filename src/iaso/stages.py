@@ -17,10 +17,6 @@ from pathlib import Path
 from iaso import access
 
 STAGES = ("clarify", "plan", "build", "proven")
-# what each stage freezes: "code" is every path outside .iaso/, "records" the intent's records
-FROZEN = {"clarify": ("code",), "plan": ("code",), "build": ("records",),
-          "proven": ("code", "records")}
-_NOT_RECORDS = (".iaso/log/", ".iaso/session/", ".iaso/wt/")   # iaso's own writes, never frozen
 
 
 def _file(root: Path | str, intent: str = "") -> Path:
@@ -82,7 +78,7 @@ def own_write(root: Path | str, path: Path, data: bytes) -> None:
     except (OSError, ValueError):
         rel = ""
     state = _state(root, "") if rel else {}
-    if not rel or _kind(rel) not in FROZEN.get(state.get("stage", ""), ()):
+    if not rel or not _kind(rel, state.get("stage", "")):
         path.write_bytes(data)
         return
     _chmod(root, [rel], True)
@@ -165,13 +161,19 @@ def active(root: Path | str) -> tuple[str, str] | None:
     return (state.get("intent") or "", state["stage"]) if state.get("stage") else None
 
 
-def _kind(rel: str) -> str:
+def _kind(rel: str, stage: str) -> str:
+    """What ``stage`` freezes of ``rel`` ("code", "records" or ""), read from the one access
+    table (SR-593): a row is frozen at the stages it does not allow. Rows the agent never
+    writes but that are not the intent's (log, owner's store) and paths no row names are not
+    frozen, as access.decide allows them."""
     row = access.row_for(rel)
-    if row is not None and row.owner == "loop":
-        return ""   # the loop's own working files: never frozen (SR-592)
-    if rel.startswith(".iaso/"):
-        return "" if rel.startswith(_NOT_RECORDS) else "records"
-    return "code"
+    if stage not in STAGES or row is None or row.owner in ("loop", "iaso", "owner"):
+        return ""   # the loop's own working files never freeze (SR-592); iaso's log is its own
+    if row.owner == "capture":   # record files: written by capture, frozen like the records
+        row = next(r for r in access.ROWS if r.name == "records")
+    if stage in row.stages:
+        return ""
+    return "records" if row.owner in ("intent", "capture") else "code"
 
 
 class FrozenChanged(RuntimeError):
@@ -185,7 +187,7 @@ def _frozen_files(root: Path | str, stage: str) -> dict[str, str]:
                          check=True).stdout.decode("utf-8", "replace")
     found: dict[str, str] = {}
     for rel in filter(None, out.split("\0")):
-        if _kind(rel) in FROZEN.get(stage, ()):
+        if _kind(rel, stage):
             try:
                 found[rel] = hashlib.sha1((Path(root) / rel).read_bytes()).hexdigest()
             except OSError:
@@ -221,14 +223,14 @@ def frozen(root: Path | str, rel: str) -> str:
     """The refusal text for a write of ``rel`` (a path in the checkout) at the active stage,
     or "". Depends on the stage and the path only."""
     got = active(root)
-    if not got or got[1] not in FROZEN:
+    if not got or got[1] not in STAGES:
         return ""
     intent, stage = got
     if not rel:
         return ""   # outside this checkout
     rel = re.sub(r"^\.iaso/wt/[^/]+/", "", rel.replace("\\", "/").lstrip("/"))
-    kind = _kind(rel)
-    if kind not in FROZEN[stage]:
+    kind = _kind(rel, stage)
+    if not kind:
         return ""
     what = "code and tests" if kind == "code" else "intent records"
     head = (f"iaso: {rel} is frozen: {intent or 'the loop'} is at {stage}, which freezes the "
