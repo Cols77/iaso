@@ -45,25 +45,40 @@ function keepNaturalSize(svg: SVGElement | null): void {
   svg.style.width = `${Math.round(box[2])}px`;
 }
 
-let seq = 0;
-/** The room's text is light on a dark page, so a `classDef`/`style` that sets a fill but no
- *  text color gives light text on whatever fill it picked. Add the text color that reads on
- *  that fill: dark on a light fill, the room's light text on a dark one (SR-602). */
+function luminance(hex: string): number {
+  const full = hex.length === 3 ? [...hex].map(c => c + c).join('') : hex;
+  const [r, g, b] = [0, 2, 4].map(i => {
+    const c = parseInt(full.slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrast(a: number, b: number): number {
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+const darkLabel = '#1b1917';
+const lightLabel = '#ede7df';
+const darkLabelLuminance = luminance(darkLabel.slice(1));
+const lightLabelLuminance = luminance(lightLabel.slice(1));
+
+/** Keep the room palette where it provides 4.5:1 contrast, with black or white for
+ *  mid-tone fills. An explicit label color takes precedence (SR-610). */
 export function readableClassDefs(src: string): string {
   return src.replace(/^(\s*(?:classDef|style)\s+\S+\s+)([^\n]*)$/gm, (line, head: string, styles: string) => {
-    if (/(^|[,;\s])color\s*:/.test(styles)) return line;
-    const hex = /fill\s*:\s*#([0-9a-f]{3}|[0-9a-f]{6})\b/i.exec(styles)?.[1];
+    if (/(^|,)\s*color\s*:/i.test(styles)) return line;
+    const hex = /(?:^|,)\s*fill\s*:\s*#([0-9a-f]{3}|[0-9a-f]{6})(?=\s*[,;]|\s*$)/i.exec(styles)?.[1];
     if (!hex) return line;
-    const full = hex.length === 3 ? [...hex].map((c) => c + c).join('') : hex;
-    const [r, g, b] = [0, 2, 4].map((i) => {
-      const c = parseInt(full.slice(i, i + 2), 16) / 255;
-      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-    });
-    const light = 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179;
-    return `${head}${styles.replace(/[;,\s]*$/, '')},color:${light ? '#1b1917' : '#ede7df'}`;
+    const fill = luminance(hex);
+    let color = contrast(fill, 0) >= contrast(fill, 1) ? '#000' : '#fff';
+    if (contrast(fill, darkLabelLuminance) >= 4.5) color = darkLabel;
+    if (contrast(fill, lightLabelLuminance) >= 4.5) color = lightLabel;
+    return head + styles.replace(/[, \t]*(;?[ \t\r]*)$/, `,color:${color}$1`);
   });
 }
 
+let seq = 0;
 /** Draw each mermaid block under `root` in place; a failure keeps the source and adds the note. */
 export async function drawDiagrams(root: HTMLElement): Promise<void> {
   const blocks = Array.from(root.querySelectorAll<HTMLElement>('pre > code.language-mermaid'));

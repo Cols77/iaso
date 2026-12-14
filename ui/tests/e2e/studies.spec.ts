@@ -18,6 +18,9 @@ test('a study is drawn as Markdown with its mermaid diagram', async ({ page }, i
   await expect(svg).toContainText('dispatcher');
   await expect(page.locator('code.language-mermaid')).toHaveCount(0);
   expect(await svg.locator('rect, polygon, path').first().evaluate(n => getComputedStyle(n).stroke)).toMatch(/176, 95, 176|201, 162, 39/);
+  const highlighted = svg.locator('g.node').filter({ hasText: 'worker' });
+  await expect(highlighted.locator('rect.basic')).toHaveCSS('fill', 'rgb(119, 119, 119)');
+  await expect(highlighted.locator('text')).toHaveCSS('fill', 'rgb(0, 0, 0)');
   await shot(page, info, 'study-markdown-diagram');
   expect(errors).toEqual([]);
 });

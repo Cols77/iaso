@@ -42,6 +42,7 @@ A **dispatcher** hands each job to a worker.
 {FENCE}mermaid
 flowchart LR
   D[dispatcher] --> W[worker]
+  style W fill:#777
 {FENCE}
 """)
 study.add(root, accepted("A broken diagram", "a typo in the diagram", "build"), body=f"""Some words.
