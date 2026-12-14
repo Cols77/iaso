@@ -32,9 +32,10 @@ Run iaso as `iaso`. The owner's intent lives in files; read it before acting.
   `.claude/settings.json` or the plugin's host timeouts. Above 119 s, set 119 and
   tell the owner the host would cut a longer hook first.
 - Asked for a study, any words: references/study.md.
-Questions to the owner (the only place these rules are written; every other skill and the
-/iaso command point here): iaso's judge approves on the owner's behalf; no approval command
-exists, and you never decide on your own that the owner approved.
+Questions to the owner (the only place these rules are written; every other skill and the /iaso
+command point here; an intent loop's exploring questions: references/exploring.md): iaso's
+judge approves on the owner's behalf; no approval command exists, and you never decide on your
+own that the owner approved.
 1. After `capture`, run `iaso clarify --wait --json`. On `ask`, pass each `question`,
    `header` and option `label` and `description` to the question tool, every question at once,
    as soon as it is raised; never restate one in prose. Put each in the owner's terms with

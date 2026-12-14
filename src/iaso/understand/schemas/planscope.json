@@ -1,0 +1,21 @@
+{
+  "id": "planscope.v1",
+  "title": "Plan items beyond the records or the owner's words",
+  "type": "object",
+  "required": ["findings"],
+  "properties": {
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["kind", "what", "question", "options"],
+        "properties": {
+          "kind": {"type": "string", "enum": ["beyond"]},
+          "what": {"type": "string"},
+          "question": {"type": "string"},
+          "options": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    }
+  }
+}

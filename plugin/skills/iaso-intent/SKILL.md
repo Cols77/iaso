@@ -44,8 +44,8 @@ Stage A, clarify and integrate, until `iaso intent gate clarify` passes:
 
 - Every blocking question goes through Claude Code's question tool (AskUserQuestion),
   invariants first: the principle that settles several gaps is asked once and the
-  gaps are derived from it. A question with a recommendable answer is not asked: it is an
-  assumption, recorded with
+  gaps are derived from it. Explore first, before any record is written, as iaso-records
+  says (its references/exploring.md); a labelled assumption is recorded with
   `iaso decide --question Q --chosen <it> --alt B --recommend <it>`.
 - Check each candidate against every live record, confirmed or still proposed:
   `iaso brief --all` lists them, `iaso show <ID>` gives the examples it

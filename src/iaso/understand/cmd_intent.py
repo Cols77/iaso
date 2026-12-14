@@ -408,6 +408,11 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
     if args.stage == "clarify" and _contradictions(core, args.intent):
         _stop(path, data, "the clarify gate: a contradicted record to settle")
         return EXIT_FINDINGS
+    if args.stage == "clarify" and _coverage(core, args, path, data):
+        return EXIT_FINDINGS
+    if args.stage == "plan" and _plan_checks(core, args, path, data):
+        return EXIT_FINDINGS
+    _critic(core, args, path, data)
     preview = None
     previous = data.get("presentation")
     if candidate:
@@ -439,7 +444,9 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
         return 0
     # SR-305: the pane names the low findings left
     data["stages"][args.stage] = {"state": "passed", "at": _now(), "findings": len(findings),
-                                  "left": [f["what"] for f in findings]}
+                                  "left": [f["what"] for f in findings],
+                                  **{k: v for k, v in data["stages"][args.stage].items()
+                                     if k == "assumptions"}}
     data.update(tasks=None, stopped=None)   # the next step starts with no task drawn
     save(path, data)
     core.log_append("events", "intent-gate", {"intent": args.intent, "digest": data["digest"],
@@ -456,6 +463,112 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
         print(f"iaso: design preview: {preview}")
     _study_hint(root, path, data)
     return 0
+
+
+def _since(core: Any, data: dict[str, Any]) -> str:
+    """Where the owner's words of the loop start: its opening message, logged before the loop
+    opened, else the loop's opening time."""
+    opened = str(data.get("opened_at") or "")
+    for line in core.paths.prompt_lines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict) and entry.get("digest") == data.get("digest"):
+            return min(opened, str(entry.get("at") or opened))
+    return opened
+
+
+def _coverage(core: Any, args: argparse.Namespace, path: Path, data: dict[str, Any]) -> bool:
+    """SR-568: whether the coverage judge's findings hold the clarify gate. Each round's findings
+    are printed as questions, all at once; the owner's go lets the gate pass and the findings
+    left become labelled assumptions in the stage's summary."""
+    from iaso.understand import coverage
+
+    held = data["stages"]["clarify"].get("coverage")
+    go = getattr(args, "go", False)
+    if go and held is not None:
+        found = held
+    else:
+        found = coverage.judge(core, path.parent.parent.name, args.intent,
+                               requirements_of(core, args.intent), _since(core, data))
+        if found is None:
+            print("iaso: the coverage judge could not run; the records were not checked "
+                  "against the owner's words", file=sys.stderr)
+            return False
+    if go:
+        data["stages"]["clarify"] = {**data["stages"]["clarify"], "coverage": None,
+                                     "assumptions": [f"assumption: {f.get('what')}" for f in found]}
+        return False
+    data["stages"]["clarify"] = {**data["stages"]["clarify"], "coverage": found}
+    if not found:
+        return False
+    _stop(path, data, f"the clarify gate: {len(found)} question(s) for the owner")
+    print(f"iaso: the clarify gate does not pass: the records leave {len(found)} part(s) "
+          "uncovered, under-specified or beyond the owner's words. Ask the owner these in ONE "
+          "question-tool call (recommendation first), update the records and judge again; "
+          "when the owner says go, run the gate with --go:", file=sys.stderr)
+    for f in found:
+        print(f"  [{f.get('kind')}] {f.get('what')}: {f.get('question')} "
+              f"options: {' | '.join(map(str, f.get('options') or []))}", file=sys.stderr)
+    return True
+
+
+def _plan_checks(core: Any, args: argparse.Namespace, path: Path, data: dict[str, Any]) -> bool:
+    """SR-571: whether the plan gate holds. A plain check names each example of the intent's
+    requirements the plan gives no acceptance test; then one judge run names plan items beyond
+    the records or the owner's words, each an owner question."""
+    from iaso.understand import coverage
+
+    if not args.plan_file:
+        return False
+    try:
+        plan = args.plan_file.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return False
+    index = core.index()
+    bare = [f"{rid}/{e.id}" for rid in requirements_of(core, args.intent)
+            for e in index[rid].examples if f"{rid}/{e.id}" not in plan]
+    if bare:
+        _stop(path, data, f"the plan gate: {len(bare)} example(s) without an acceptance test")
+        print("iaso: the plan gate does not pass: these examples have no acceptance test in the "
+              "plan: " + ", ".join(bare), file=sys.stderr)
+        return True
+    found = coverage.judge(core, path.parent.parent.name, args.intent,
+                           requirements_of(core, args.intent), _since(core, data),
+                           kind="planscope", extra={"plan": plan})
+    if not found:
+        return False
+    _stop(path, data, f"the plan gate: {len(found)} plan item(s) beyond the records")
+    print("iaso: the plan gate does not pass: the plan holds items beyond the records or the "
+          "owner's words. Ask the owner these in ONE question-tool call (recommendation first), "
+          "then fix the plan or the records and judge again:", file=sys.stderr)
+    for f in found:
+        print(f"  {f.get('what')}: {f.get('question')} "
+              f"options: {' | '.join(map(str, f.get('options') or []))}", file=sys.stderr)
+    return True
+
+
+def _critic(core: Any, args: argparse.Namespace, path: Path, data: dict[str, Any]) -> None:
+    """SR-570: the critic's suggestions are printed as questions; they never hold the gate and a
+    point already raised in this loop is not raised again."""
+    from iaso.understand import critic
+
+    plan = None
+    if args.stage == "plan":
+        try:
+            plan = args.plan_file.read_text(encoding="utf-8") if args.plan_file else None
+        except (OSError, UnicodeError):
+            plan = None
+    raised = data.setdefault("critic_raised", [])
+    fresh = critic.suggest(core, path.parent.parent.name, args.intent,
+                           requirements_of(core, args.intent), _since(core, data),
+                           plan, raised)
+    for s in fresh:
+        raised.append(s.get("point"))
+        options = [*map(str, s.get("options") or []), critic.KEEP]
+        print(f"iaso: suggestion (does not hold the gate; ask the owner, keep-my-choice is an "
+              f"option): {s.get('question')} options: {' | '.join(options)}")
 
 
 def _open_preview(root: Path, slug: str) -> None:
@@ -488,17 +601,30 @@ def _contradictions(core: Any, intent: str) -> bool:
     if not found:
         return False
     index = core.index()
-    print(f"iaso: the clarify gate does not pass: {intent} contradicts {len(found)} live "
-          "record(s) and nothing settles it. Ask the owner which one stands, with the "
-          "question tool, naming the earlier record; then record the answer and judge again:",
+    print(f"iaso: the clarify gate does not pass: {intent} overlaps or contradicts "
+          f"{len(found)} live record(s) and nothing settles it. Ask the owner each one with "
+          "the question tool, naming the earlier record and its example, with the options "
+          "replace, keep both and merge; then record the answer and judge again:",
           file=sys.stderr)
     for item in found:
         old = index[item["old"]]
-        print(f"  {item['new']} contradicts {old.id} ({old.title}; {item['why']}): when the "
-              f'new one replaces it, capture "supersedes": ["{old.id}"] on the new {old.kind} '
-              f"(or iaso link <new {old.kind}> supersedes {old.id}); when both stand, a "
-              f'decision of {intent} with "decides": ["{old.id}"]', file=sys.stderr)
+        what = "overlaps" if item.get("kind") == "overlaps" else "contradicts"
+        print(f"  {item['new']} {what} {old.id} ({old.title}; {item['why']}); its example: "
+              f"{_example_of(index, old)}. replace: capture \"supersedes\": [\"{old.id}\"] "
+              f"on the new {old.kind} (or iaso link <new {old.kind}> supersedes {old.id}); "
+              f'keep both: a decision of {intent} with "decides": ["{old.id}"]; merge: reword '
+              f"the new one to extend {old.id} and keep both", file=sys.stderr)
     return True
+
+
+def _example_of(index: Mapping[str, Any], record: Any) -> str:
+    """One example of ``record``, or of the first requirement derived from it (SR-569)."""
+    for rec in (record, *(r for r in index.values() if any(
+            link.kind == "derives_from" and link.target.record == record.id
+            for link in r.links))):
+        for e in rec.examples:
+            return f"given {e.given}, when {e.when}, then {e.then}"
+    return "none written"
 
 
 def _study_hint(root: Path, path: Path, data: Mapping[str, Any]) -> None:
@@ -799,6 +925,8 @@ def run(command: str, argv: list[str]) -> int:
                        help="JSON list of {level: high|medium|low, what}")
     gater.add_argument("--preview-file", type=Path, metavar="MARKDOWN",
                        help="publish and open this design preview when the plan passes")
+    gater.add_argument("--go", action="store_true",
+                       help="the owner said go: the coverage findings left become assumptions")
     review = verbs.add_parser("review-plan", help="read the inputs bound to a plan review")
     review.add_argument("--intent", required=True)
     review.add_argument("--preview-file", type=Path, required=True)

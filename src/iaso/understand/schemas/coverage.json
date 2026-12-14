@@ -1,0 +1,21 @@
+{
+  "id": "coverage.v1",
+  "title": "What the owner's words leave uncovered or under-specified, and what goes beyond them",
+  "type": "object",
+  "required": ["findings"],
+  "properties": {
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["kind", "what", "question", "options"],
+        "properties": {
+          "kind": {"type": "string", "enum": ["uncovered", "under-specified", "beyond"]},
+          "what": {"type": "string"},
+          "question": {"type": "string"},
+          "options": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    }
+  }
+}

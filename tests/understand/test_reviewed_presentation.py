@@ -25,7 +25,8 @@ def _inputs(plan, text, capsys, *, root=None, session=SESSION):
     root = root or checkout
     body.write_text(text, encoding="utf-8")
     plan_file = body.with_name("plan.md")
-    plan_file.write_text("Exercise both outcomes through the normal entry point.", encoding="utf-8")
+    plan_file.write_text("Exercise both outcomes through the normal entry point (SR-040/EX-1).",
+                         encoding="utf-8")
     flags = ["--intent", "INT-001", "--plan-file", str(plan_file), "--preview-file", str(body)]
     capsys.readouterr()
     assert cmd_intent.run("intent", ["review-plan", *flags, "--session", session,
