@@ -13,8 +13,20 @@ from iaso.verify import open_verify, runner
 from iaso.verify.cli import report_lines
 
 WORKER_TESTS = "".join(
-    f"\n\ndef test_w{i}():\n    time.sleep(0.4)\n    with open(SEEN, 'a') as f:\n"
-    "        f.write(os.environ.get('PYTEST_XDIST_WORKER', 'main') + '\\n')\n" for i in range(6))
+    f"\n\ndef test_w{i}():\n    _record_and_meet()\n" for i in range(6))
+
+# Each test records its worker, then (under xdist only) waits until both workers have recorded:
+# a worker that starts late, as on a slow machine, still gets a test instead of the first one
+# running them all before the second is up.
+MEET = """
+def _record_and_meet():
+    me = os.environ.get('PYTEST_XDIST_WORKER', 'main')
+    with open(SEEN, 'a') as f:
+        f.write(me + '\\n')
+    end = time.time() + 60
+    while me != 'main' and time.time() < end and len(set(open(SEEN).read().split())) < 2:
+        time.sleep(0.05)
+"""
 
 
 def _project(repo: Path, workers: int, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -25,7 +37,7 @@ def _project(repo: Path, workers: int, monkeypatch: pytest.MonkeyPatch) -> Path:
     write(repo, ".iaso/config.yaml", f"verify:\n  flaky_rerun: false\n  workers: {workers}\n")
     write(repo, "tests/test_workers.py",
           "import os\nimport time\n\nSEEN = os.path.join(os.path.dirname(__file__), 'seen.txt')\n"
-          + WORKER_TESTS)
+          + MEET + WORKER_TESTS)
     return repo
 
 
