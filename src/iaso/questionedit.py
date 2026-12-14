@@ -5,7 +5,9 @@ question never refuses an edit (SR-589; the hold of SR-378 and SR-541 is removed
 
 from __future__ import annotations
 
+import subprocess
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -41,3 +43,35 @@ def judge_pending(root: Path | str, records: Any) -> bool:
         except OSError:
             continue
     return False
+
+
+def blocks_edit(root: Path | str, session: str, path: str,
+                linked: Mapping[str, Any] | None = None) -> str:
+    """The question text naming ``path``'s records the judge still asks about (or is still
+    reading), or "". Kept for the old import path (SR-540, owner 2026-12-14); no hook calls it
+    to hold an edit (SR-589, SR-594). ``linked`` maps record id -> its paths; by default the
+    records the path is linked to."""
+    from iaso import questions
+
+    rel = path.replace("\\", "/")
+    if Path(path).is_absolute():     # the checkout holding the path: main or a work copy under it
+        near = next(q for q in Path(path).parents if q.is_dir())
+        top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=near, text=True,
+                             capture_output=True).stdout.strip()
+        if top:
+            root, rel = Path(top), Path(path).resolve().relative_to(Path(top).resolve()).as_posix()
+    if rel.startswith(".iaso/"):
+        return ""          # the records themselves are how the owner's answer is written
+    if linked is None:
+        from iaso.api import open_core
+
+        mine = set(open_core(Path(root)).records_for_paths([rel]).get(rel, ()))
+    else:
+        mine = {r for r, paths in linked.items() if rel in paths}
+    asked = {str(r.get("id") if isinstance(r, Mapping) else r)
+             for q in questions.open_(root) for r in q.get("records") or ()} & mine
+    waiting = asked or {r for r in mine if judge_pending(root, [r])}
+    if not waiting:
+        return ""
+    return (f"iaso: {path} is code of {', '.join(sorted(waiting))}, which the judge has not "
+            "finished with or asks the owner about.")
