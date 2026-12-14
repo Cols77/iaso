@@ -792,38 +792,42 @@ def to_ask(core: Any, session: str) -> list[Mapping[str, Any]]:
 
     later = study.first_keys(Path(core.root), session) | _typed_unread(core)
     ours = work_ids(core)
+    read = QuestionRead(core)   # SR-592: every record's status and the log read once
     shared = core.paths.question_store() is not None
     mine = {q["key"] for q in questions.for_session(core.root, session, ours)} if shared else None
     owner = {q["key"]: q["session"] for q in questions.open_(core.root)} if shared else {}
-    asked = [q for q in open_questions(core, session)
+    asked = [q for q in open_questions(core, session, read=read)
              if owner.get(q.get("key"), session) == session]
     # SR-540: what an ended session left on this branch's records, read from its own file
     for other in sorted(mine or ()):
         if not any(q.get("key") == other for q in asked):
             asked += [q for s in (state_dir(Path(core.root)) / "session").glob("*")
                       if s.name != session
-                      for q in open_questions(core, s.name) if q.get("key") == other]
+                      for q in open_questions(core, s.name, read=read) if q.get("key") == other]
     if ours and session != files.CLI_SESSION:
         have = {q.get("key") for q in asked} | set(owner)   # owned ones are their session's
-        asked += [q for q in _cli_questions(core) if q.get("key") not in have]
+        asked += [q for q in _cli_questions(core, ours, read) if q.get("key") not in have]
     return [q for q in asked if q.get("key") not in later and _ids_of(q) & ours]
 
 
-def _cli_questions(core: Any) -> list[Mapping[str, Any]]:
+def _cli_questions(core: Any, ours: set[str],
+                   read: QuestionRead) -> list[Mapping[str, Any]]:
     """The open questions of the ``cli`` session, here and in the repository's other checkouts:
     a landing's judge files them there, where no agent session asks them, yet they hold every
     merge on their records (``premerge.open_questions_on``). The session working on one of
-    their records asks them; its answer closes them wherever they were filed (``_closures``)."""
+    their records asks them; its answer closes them wherever they were filed (``_closures``).
+    SR-592: a checkout is opened only when one of its questions is on ``ours``, and every
+    checkout's questions are judged with this command's one read (``read``: statuses, log)."""
     from iaso import log
     from iaso.api import open_core
 
     out: list[Mapping[str, Any]] = []
     for root in (Path(core.root), *log.sibling_roots(core.paths)):
-        if not questions_path(root, files.CLI_SESSION).is_file():
+        if not any(_ids_of(q) & ours for q in _logged_questions(root, files.CLI_SESSION)):
             continue
         try:
             out += open_questions(core if root == Path(core.root) else open_core(root),
-                                  files.CLI_SESSION)
+                                  files.CLI_SESSION, read=read)
         except Exception:  # noqa: BLE001 - another checkout never fails this one's asking
             continue
     return out
