@@ -1,5 +1,5 @@
 ---
-title: "Design preview: Design presentations are visual, complete and linked to concept notes"
+title: Visual design presentations linked to concept notes
 topic: "Design preview: Design presentations are visual, complete and linked to concept notes"
 loop: "eaba4b714e59f1f15e00e256"
 step: "plan"

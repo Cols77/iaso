@@ -1,5 +1,5 @@
 ---
-title: "Design preview: Preview the proposed product design when an intent loop finishes design"
+title: Preview the proposed design when an intent loop finishes design
 topic: "Design preview: Preview the proposed product design when an intent loop finishes design"
 loop: "6ab32f1ae142"
 step: "plan"
