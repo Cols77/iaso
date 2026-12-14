@@ -345,6 +345,52 @@ def test_594_the_owners_iaso_go_lets_the_clarify_gate_pass_with_no_judge_reachab
     assert stages.active(loop) == ("INT-001", "plan")
 
 
+def _judge_asks(root: Path, session: str, text: str, record: str) -> None:
+    """A judge question filed in ``session``'s own store (the worker's file), as another
+    session's judge or a landing's (``cli``) files it."""
+    index = open_core(root).index()
+    files.write_json_atomic(judge.questions_path(root, session), [
+        {"key": judge.question_key(text), "job": "judge-0000000000000594",
+         "records": [{"id": record, "hash": index[record].hash}], "question": text,
+         "header": "Totals", "options": [{"label": "Up", "description": ""},
+                                         {"label": "Nearest", "description": ""}]}])
+
+
+@pytest.mark.sr("SR-594")
+@pytest.mark.parametrize("other", ["s-other", files.CLI_SESSION])
+def test_594_ex3_another_sessions_question_on_this_loops_record_holds_moving_to_proven(
+        loop: Path, tmp_path: Path, other: str, capsys: pytest.CaptureFixture[str]) -> None:
+    from iaso import stages
+
+    assert _run(loop, "gate", "clarify", "--intent", "INT-001", "--findings", _low(tmp_path)) == 0
+    # at plan, on a file already there: evidence written at build is SR-589 EX-6's case
+    proof.set_evidence(open_core(loop), "SR-040", "README.md", "the command printed it", True)
+    assert _run(loop, "gate", "plan", "--intent", "INT-001", "--findings", _low(tmp_path)) == 0
+    _judge_asks(loop, other, QUESTION, "SR-040")
+    capsys.readouterr()
+    assert _run(loop, "done", "--intent", "INT-001") == 1, \
+        f"proven with a question from session {other} open on SR-040"
+    assert judge.question_key(QUESTION) in capsys.readouterr().err.lower()
+    assert stages.active(loop) == ("INT-001", "build")
+
+
+@pytest.mark.sr("SR-594")
+@pytest.mark.parametrize("other", ["s-other", files.CLI_SESSION])
+def test_594_ex4_a_question_on_another_loops_records_holds_nothing_here(
+        loop: Path, write_record: Any, tmp_path: Path, other: str) -> None:
+    from iaso import questions, stages
+
+    assert _run(loop, "gate", "clarify", "--intent", "INT-001", "--findings", _low(tmp_path)) == 0
+    write_record(loop, int_text(2))         # another loop's intent, after the clarify gate's
+    write_record(loop, record_text(41))     # check against the live records
+    open_core(loop).add_link("SR-041", "derives_from", Target(record="INT-002"))
+    _judge_asks(loop, other, QUESTION, "SR-041")
+    questions.raise_(loop, other, "Should SR-041 keep receipts?", ["SR-041"])
+    assert _run(loop, "gate", "plan", "--intent", "INT-001", "--findings", _low(tmp_path)) == 0, \
+        "a question on another loop's record held this loop's plan gate"
+    assert stages.active(loop) == ("INT-001", "build")
+
+
 # --------------------------------------------------------------------------- P8, SR-592
 
 
