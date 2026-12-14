@@ -310,7 +310,7 @@ def decide(root: Path | str, session: str, tool: str,
 
         reason = denied(tool, tool_input)
         if reason:
-            return _deny(reason)
+            return _deny(_guard_row(reason, tool, tool_input))
     if tool_input is not None and (tool == "Bash" or tool in EDIT_TOOLS):
         from iaso import main_guard
 
@@ -328,7 +328,8 @@ def decide(root: Path | str, session: str, tool: str,
         from iaso import stages
 
         try:
-            reason = stages.frozen(root, _rel(root, _edit_path(tool_input)))
+            rel = _rel(root, _edit_path(tool_input))
+            reason = _row_named(stages.frozen(root, rel), rel)
         except Exception:  # noqa: BLE001 - a hook never blocks on its own failure
             reason = ""
         if reason:
@@ -340,8 +341,9 @@ def decide(root: Path | str, session: str, tool: str,
         try:
             targets = shell_targets(root, str(tool_input.get("command") or ""))
             # SR-593, DEC-876: a record is written through iaso capture alone, at any stage
-            reason = RECORD_REASON if any(is_record_file(rel) for rel in targets) else next(
-                filter(None, (stages.frozen(root, rel) for rel in targets)), "")
+            record = next((rel for rel in targets if is_record_file(rel)), None)
+            reason = _row_named(RECORD_REASON, record) if record is not None else next(
+                filter(None, (_row_named(stages.frozen(root, rel), rel) for rel in targets)), "")
         except Exception:  # noqa: BLE001 - a hook never blocks on its own failure
             reason = ""
         if reason:
@@ -386,6 +388,29 @@ def decide(root: Path | str, session: str, tool: str,
             root, session, state.message_digest)))
     return _deny(SHELL_REASON.format(command=shell, reason=reason) if shell
                  else REASON.format(reason=reason))
+
+
+def _row_named(reason: str, rel: str) -> str:
+    """SR-593: ``reason`` with the access row and owner of ``rel`` that refused it ("" stays "")."""
+    from iaso import access
+
+    row = access.row_for(re.sub(r"^\.iaso/wt/[^/]+/", "", rel)) if reason else None
+    if row is None or "access row:" in reason:
+        return reason
+    return f"{reason} (access row: {row.name}, owner: {row.owner})"
+
+
+def _guard_row(reason: str, tool: str, tool_input: dict[str, Any]) -> str:
+    """SR-593: the guard's refusal as the access table words it, row and owner named; the
+    guard's own text stays first, word for word (RECORD_REASON, INT-168 SR-595)."""
+    from iaso import access
+    from iaso.guard import _paths
+
+    if tool in ("Bash", "PowerShell"):
+        got = access.decide_command(str(tool_input.get("command") or ""))
+        return got.message if got.message.startswith(reason) else reason
+    return next((d.message for d in map(access.decide, _paths(tool_input))
+                 if not d.allowed and d.message.startswith(reason)), reason)
 
 
 def _rel(root: Path | str, path: str) -> str:
