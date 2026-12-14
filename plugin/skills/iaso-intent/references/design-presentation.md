@@ -21,6 +21,16 @@ mock-ups. For audio, write short, speakable clauses and time each visible change
 and caption together. The reader can replay or mute the clip. Include the meaningful visual
 events in the transcript.
 
+Diagram colours: the room draws diagrams on a dark page with light text. Mark changed
+boxes with these classes only, each with its text colour, so a highlight never hides its
+label:
+
+```
+classDef new fill:#1f3d2b,stroke:#4ade80,stroke-width:2px,color:#ede7df
+classDef changed fill:#3d2e0f,stroke:#c9a227,stroke-width:2px,color:#ede7df
+classDef removed fill:#3a1d1d,stroke:#f87171,stroke-dasharray:4 3,color:#ede7df
+```
+
 ## Plan review
 
 1. Read the brief alone first, before opening the plan or evidence. Write down the goal,

@@ -42,6 +42,24 @@ function keepNaturalSize(svg: SVGElement | null): void {
 }
 
 let seq = 0;
+/** The room's text is light on a dark page, so a `classDef`/`style` that sets a fill but no
+ *  text color gives light text on whatever fill it picked. Add the text color that reads on
+ *  that fill: dark on a light fill, the room's light text on a dark one (SR-602). */
+export function readableClassDefs(src: string): string {
+  return src.replace(/^(\s*(?:classDef|style)\s+\S+\s+)([^\n]*)$/gm, (line, head: string, styles: string) => {
+    if (/(^|[,;\s])color\s*:/.test(styles)) return line;
+    const hex = /fill\s*:\s*#([0-9a-f]{3}|[0-9a-f]{6})\b/i.exec(styles)?.[1];
+    if (!hex) return line;
+    const full = hex.length === 3 ? [...hex].map((c) => c + c).join('') : hex;
+    const [r, g, b] = [0, 2, 4].map((i) => {
+      const c = parseInt(full.slice(i, i + 2), 16) / 255;
+      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    const light = 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179;
+    return `${head}${styles.replace(/[;,\s]*$/, '')},color:${light ? '#1b1917' : '#ede7df'}`;
+  });
+}
+
 /** Draw each mermaid block under `root` in place; a failure keeps the source and adds the note. */
 export async function drawDiagrams(root: HTMLElement): Promise<void> {
   const blocks = Array.from(root.querySelectorAll<HTMLElement>('pre > code.language-mermaid'));
@@ -52,7 +70,7 @@ export async function drawDiagrams(root: HTMLElement): Promise<void> {
     const pre = code.parentElement!;
     try {
       if (!m) throw Error('mermaid did not load');
-      const { svg } = await m.render(`study-diagram-${++seq}`, code.textContent ?? '');
+      const { svg } = await m.render(`study-diagram-${++seq}`, readableClassDefs(code.textContent ?? ''));
       const figure = document.createElement('figure');
       figure.className = 'study-diagram';
       figure.setAttribute('role', 'img');
