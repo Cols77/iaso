@@ -10,7 +10,8 @@ REPO = Path(__file__).resolve().parents[2]
 
 
 def _build():
-    spec = importlib.util.spec_from_file_location("build_plugin", REPO / "scripts" / "build_plugin.py")
+    script = REPO / "scripts" / "build_plugin.py"
+    spec = importlib.util.spec_from_file_location("build_plugin", script)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -29,6 +30,7 @@ def test_both_agents_ship_rendered_with_valid_frontmatter():
 
 
 def test_reviewer_cannot_edit():
-    text = (REPO / "src/iaso/hosts/claude_code/templates/agents/design-brief-reviewer.md").read_text()
+    agents = REPO / "src/iaso/hosts/claude_code/templates/agents"
+    text = (agents / "design-brief-reviewer.md").read_text()
     tools = re.search(r"^tools: (.*)$", text, re.M).group(1)
     assert "Write" not in tools and "Edit" not in tools

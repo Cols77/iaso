@@ -45,7 +45,7 @@ def note(root: Path, slug: str = "judge") -> None:
     folder = root / ".iaso" / "concepts"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / f"{slug}.md").write_text(
-        f"---\ntitle: The judge\nsummary: Decides what the owner confirmed.\nexplains: []\n---\n"
+        "---\ntitle: The judge\nsummary: Decides what the owner confirmed.\nexplains: []\n---\n"
         "```mermaid\nflowchart LR\n    Records --> Judge\n```\n", encoding="utf-8")
 
 
@@ -188,4 +188,5 @@ def test_ex3_a_new_note_is_listed_with_a_one_line_summary(repo):
 def test_ex1_no_record_title_ends_in_an_ellipsis():
     root = Path(__file__).resolve().parents[2]
     cut = [i for i, r in open_core(root).index().items() if r.title.rstrip().endswith(("...", "…"))]
-    assert cut == [] or json.dumps(cut[:5]) == "unreachable", f"{len(cut)} cut titles, e.g. {cut[:5]}"
+    assert cut == [] or json.dumps(cut[:5]) == "unreachable", \
+        f"{len(cut)} cut titles, e.g. {cut[:5]}"

@@ -59,7 +59,7 @@ def problems(root: Path, body: str) -> list[str]:
 def check(root: Path, body: str) -> None:
     # shortcut: a body with none of the fixed headings is not read as a presentation and is
     # not checked (older plain previews); upgrade when the guide's shape is mandatory.
-    if not re.search(r"^## (?:%s)" % "|".join(SECTIONS), body, re.M):
+    if not re.search(r"^## (?:" + "|".join(SECTIONS) + ")", body, re.M):
         return
     if found := problems(root, body):
         raise ValueError("the design presentation is refused: " + "; ".join(found))

@@ -9,7 +9,8 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 TEMPLATES = REPO / "src/iaso/hosts/claude_code/templates"
-GUIDE = (TEMPLATES / "skills/iaso-intent/references/design-presentation.md").read_text(encoding="utf-8")
+GUIDE = (TEMPLATES / "skills/iaso-intent/references/design-presentation.md").read_text(
+    encoding="utf-8")
 WRITER = (TEMPLATES / "agents/concept-note-writer.md").read_text(encoding="utf-8")
 REVIEWER = (TEMPLATES / "agents/design-brief-reviewer.md").read_text(encoding="utf-8")
 
@@ -30,13 +31,15 @@ def test_ex2_change_at_a_glance_is_a_block_diagram_with_readable_highlights():
 @pytest.mark.sr("SR-602")
 def test_ex3_the_level_of_detail_is_the_change_s_own():
     assert "what level of detail the change itself is at" in GUIDE
-    assert "never\nshow code for a component change, never the whole product for a single rule" in GUIDE
+    assert ("never\nshow code for a component change, never the whole product for a single rule"
+            in GUIDE)
 
 
 @pytest.mark.sr("SR-602")
 def test_ex4_other_intents_touched_are_shown_where_it_sits():
     assert "which other intents the change\ntouches" in GUIDE
-    assert "`## Where it sits`: the components it touches and the other intents it touches." in GUIDE
+    assert ("`## Where it sits`: the components it touches and the other intents it touches."
+            in GUIDE)
 
 
 @pytest.mark.sr("SR-602")
