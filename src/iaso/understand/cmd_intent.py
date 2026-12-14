@@ -989,6 +989,10 @@ def cmd_drop(core: Any, args: argparse.Namespace) -> int:
                 p.unlink(missing_ok=True)
                 holders.append((r, p.parent.parent.name))
         touch(r)
+    from iaso import stages
+
+    for r in {_r, *(r for r, _ in holders)}:
+        stages.close(r)   # SR-589: a dropped loop, like a landed one, leaves nothing locked
     for r, held_by in holders:
         reset_head(r, held_by)
         held = gate.state(r, held_by)
