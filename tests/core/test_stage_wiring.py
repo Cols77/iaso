@@ -288,7 +288,7 @@ def test_594_plan_to_build_waits_for_the_questions_on_the_plan(
     assert _run(loop, "gate", "plan", "--intent", "INT-001", "--findings", _low(tmp_path)) == 1
     assert asked in capsys.readouterr().err
     assert stages.active(loop) == ("INT-001", "plan")
-    assert _edit(loop, ".iaso/requirements/SR-040.md") == {}, "a plan question held an edit"
+    assert _edit(loop, ".plan-INT-001.md") == {}, "a plan question held an edit"
 
 
 @pytest.mark.sr("SR-594")
@@ -316,7 +316,7 @@ def test_594_ex2_no_judge_reachable_refuses_the_clarify_gate_at_once_naming_the_
     assert code == 1, "the clarify gate passed with no judge reachable"
     assert "retry" in err and "/iaso go" in err
     assert stages.active(loop)[1] == "clarify"
-    assert _edit(loop, ".iaso/requirements/SR-040.md") == {}, "an unreachable judge held an edit"
+    assert _edit(loop, ".plan-INT-001.md") == {}, "an unreachable judge held an edit"
 
 
 @pytest.mark.sr("SR-594")
