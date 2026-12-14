@@ -503,11 +503,24 @@ def questions_path(root: Any, session: str) -> Path:
     return files.session_dir(Path(root), session) / QUESTIONS_FILE
 
 
+def _resolved(root: Any, raw: Any) -> list[tuple[Mapping[str, Any], Mapping[str, Any]]]:
+    """SR-609: ``(entry, question)`` for each entry of a session's file: a pointer (``{id}``)
+    names the one question kept whole in the shared store; an older entry is the question."""
+    from iaso import questions
+
+    out: list[tuple[Mapping[str, Any], Mapping[str, Any]]] = []
+    for q in raw if isinstance(raw, list) else ():
+        if not isinstance(q, Mapping):
+            continue
+        whole = questions.get(root, str(q["id"])) if "id" in q and "question" not in q else q
+        if whole is not None:
+            out.append((q, whole))
+    return out
+
+
 def _logged_questions(root: Any, session: str) -> list[Mapping[str, Any]]:
-    raw = files.read_json(questions_path(root, session))
-    if not isinstance(raw, list):
-        return []
-    asked = [q for q in raw if isinstance(q, Mapping)]
+    asked = list({id(w) if "id" not in w else w["id"]: w for _, w in _resolved(
+        root, files.read_json(questions_path(root, session)))}.values())
     gone = _gone_branches(Path(root), {str(q["branch"]) for q in asked if q.get("branch")})
     return [q for q in asked if str(q.get("branch")) not in gone]
 
@@ -716,7 +729,8 @@ def _closed(question: Mapping[str, Any], keys: set[str],
             topics: Mapping[Topic, Any]) -> bool:
     """The owner's answer closed ``question``: by its key, or by an answer to the same
     principle about one of its records at the version this question asks about."""
-    return question.get("key") in keys or any(t in topics for t in _topics_of(question))
+    return any(k in keys for k in (question.get("key"), *(question.get("earlier") or ()))) \
+        or any(t in topics for t in _topics_of(question))
 
 
 def _answered_keys(core: Any) -> set[str]:
@@ -1156,19 +1170,24 @@ def _questions(core: Any, job: Job, answer: Mapping[str, Any], judged: Mapping[s
     return shaped, why
 
 
-def _share(core: Any, session: str, asked: Sequence[Mapping[str, Any]]) -> None:
-    """SR-540: list the questions in the one store in git's shared folder, so a session that
-    ended, or a command-line run, leaves them to the session that must ask them."""
+def _share(core: Any, session: str, asked: Sequence[Mapping[str, Any]],
+           kept: Sequence[Mapping[str, Any]] = ()) -> list[Mapping[str, Any]]:
+    """SR-540, SR-609: keep the new questions ``asked`` whole in the one store in git's shared
+    folder, so a session that ended, or a command-line run, leaves them to the session that
+    must ask them; what the session's file holds: a pointer to each, once (``kept``, already
+    stored, stays as it is)."""
     from iaso import questions
 
     if core.paths.question_store() is None:     # no git checkout: nothing to share
-        return
+        return [*kept, *asked]
     if session == files.CLI_SESSION:    # a command-line run belongs to the session that ran it
         from iaso.stale import current_session
         session = current_session(core.root)
+    out = [{"id": q["id"]} if "id" in q else q for q in kept]
     for q in asked:
-        questions.raise_(core.root, session, str(q["key"]), sorted(_ids_of(q)),
-                         at=str(q.get("at") or "") or None)
+        out.append({"id": questions.raise_(core.root, session, str(q["key"]), sorted(_ids_of(q)),
+                                           at=str(q.get("at") or "") or None, whole=dict(q))})
+    return list({json.dumps(q, sort_keys=True): q for q in out}.values())
 
 
 def _write_questions(core: Any, job: Job, judged: set[str], new: list[dict[str, Any]]) -> None:
@@ -1184,8 +1203,8 @@ def _write_questions(core: Any, job: Job, judged: set[str], new: list[dict[str, 
                                 and str(r.get("id")) not in judged | _ids_of(same)]
     kept = [q for q in old if q.get("key") not in by_key and not _ids_of(q) <= judged]
     if new or len(kept) != len(old):
-        files.write_json_atomic(questions_path(core.root, job.session), [*kept, *new])
-    _share(core, job.session, new)
+        files.write_json_atomic(questions_path(core.root, job.session),
+                                _share(core, job.session, new, kept))
 
 
 def add_question(core: Any, session: str, question: Mapping[str, Any]) -> None:
@@ -1194,9 +1213,8 @@ def add_question(core: Any, session: str, question: Mapping[str, Any]) -> None:
     question replaces the earlier one about the same link instead of piling up beside it."""
     kept = [q for q in _logged_questions(core.root, session)
             if q.get("job") != question.get("job")]
-    files.write_json_atomic(questions_path(core.root, session),
-                            [*kept, _stamp(dict(question), _branch_of(core.root))])
-    _share(core, session, [question])
+    files.write_json_atomic(questions_path(core.root, session), _share(
+        core, session, [_stamp(dict(question), _branch_of(core.root))], kept))
 
 
 def reworded(root: Any, session: str) -> list[Mapping[str, Any]]:
@@ -1217,7 +1235,19 @@ def reword(core: Any, session: str, covers: Sequence[str], question: str, header
     files.write_json_atomic(files.session_dir(Path(core.root), session) / REWORDED_FILE,
                             [*kept, worded])
     _bind_earlier_answer(core, session, worded)
+    from iaso.understand import queue, rewordcheck
+
+    job = rewordcheck.build(core, session, worded=worded)   # SR-609 EX-2: same meaning?
+    if job is not None:
+        queue.enqueue(core, job)
     return worded
+
+
+def drop_reworded(root: Any, session: str, key: str) -> None:
+    """SR-609 EX-2: the judge found the agent's wording asks something else: it goes, and the
+    questions it covered are asked in the judge's own words."""
+    path = files.session_dir(Path(root), session) / REWORDED_FILE
+    files.write_json_atomic(path, [w for w in reworded(root, session) if w.get("key") != key])
 
 
 def _bind_earlier_answer(core: Any, session: str, worded: Mapping[str, Any]) -> None:
@@ -1278,15 +1308,23 @@ def drop_settled_questions(core: Any, still_stale: Collection[str]) -> None:
     relinked or removed, so the question no longer stands (INT-079). Each is logged (SR-216)."""
     for path in (state_dir(Path(core.root)) / "session").glob(f"*/{QUESTIONS_FILE}"):
         raw = files.read_json(path)
-        if not isinstance(raw, list):
-            continue
-        gone = [q for q in raw if isinstance(q, Mapping)
-                and str(q.get("job") or "").startswith(("debug:", "stale:"))
+        gone = [(e, q) for e, q in _resolved(core.root, raw)
+                if str(q.get("job") or "").startswith(("debug:", "stale:"))
                 and str(q["job"])[6:] not in still_stale]
         if gone:
-            files.write_json_atomic(path, [q for q in raw if q not in gone])
-            for q in gone:
+            files.write_json_atomic(path, [e for e in raw if all(e is not g for g, _ in gone)])
+            for _, q in gone:
+                _close_stored(core, q)
                 withdraw(core, path.parent.name, str(q.get("key")), "link", link=str(q["job"])[6:])
+
+
+def _close_stored(core: Any, q: Mapping[str, Any]) -> None:
+    """SR-609: a withdrawn question is closed in the shared store too: none stays open there
+    with no way to answer it."""
+    from iaso import questions
+
+    if core.paths.question_store() is not None:
+        questions.answer(core.root, str(q.get("key")))
 
 
 def drop_merged_branch_questions(core: Any, merged: Collection[str]) -> None:
@@ -1296,11 +1334,11 @@ def drop_merged_branch_questions(core: Any, merged: Collection[str]) -> None:
     for tree in (Path(x[9:]) for x in out.splitlines() if x.startswith("worktree ")):
         for path in (state_dir(tree) / "session").glob(f"*/{QUESTIONS_FILE}"):
             raw = files.read_json(path)
-            gone = [q for q in raw if isinstance(q, Mapping) and q.get("branch") in merged] \
-                if isinstance(raw, list) else []
+            gone = [(e, q) for e, q in _resolved(core.root, raw) if q.get("branch") in merged]
             if gone:
-                files.write_json_atomic(path, [q for q in raw if q not in gone])
-                for q in gone:
+                files.write_json_atomic(path, [e for e in raw if all(e is not g for g, _ in gone)])
+                for _, q in gone:
+                    _close_stored(core, q)
                     withdraw(core, path.parent.name, str(q.get("key")), "branch",
                              branch=str(q["branch"]))
 

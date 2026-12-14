@@ -428,7 +428,7 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
         for finding in blocking:
             print(f"  {finding['level']}: {finding['what']}", file=sys.stderr)
         return EXIT_FINDINGS
-    held = _questions_open(core, args.intent)
+    held = _questions_open(core, args.intent, path.parent.parent.name)
     if held:   # SR-594: a judge question holds the next stage change, never an edit
         _stop(path, data, f"the {args.stage} gate: {len(held)} question(s) to answer")
         print(f"iaso: the {args.stage} gate does not pass: {len(held)} question(s) on "
@@ -747,7 +747,7 @@ def _open_preview(root: Path, slug: str) -> None:
               file=sys.stderr)
 
 
-def _questions_open(core: Any, intent: str) -> list[str]:
+def _questions_open(core: Any, intent: str, session: str = "") -> list[str]:
     """SR-594: every open question concerning ``intent`` or its requirements, whoever raised
     it: the shared question store and the judge's questions in every session store of this
     checkout (``cli`` among them). A question on other loops' records only holds nothing."""
@@ -756,10 +756,13 @@ def _questions_open(core: Any, intent: str) -> list[str]:
 
     own = {intent, *requirements_of(core, intent)}
     try:
-        keys = [q["key"] for q in questions.open_(core.root)
-                if own & set(q.get("records") or ())]
+        if session:   # SR-609 EX-3: what an ended session left here passes to this loop's
+            questions.for_session(core.root, session, own)
+        # each named in the words the owner is asked (SR-609), once per identity
+        shown = {str(q["key"]): str(q.get("question") or q["key"])
+                 for q in questions.open_(core.root) if own & questions.ids(q)}
     except (OSError, ValueError, RuntimeError):
-        keys = []
+        shown = {}
     read = judge.QuestionRead(core)     # statuses and closures read once for every session
     for store in sorted((state_dir(Path(core.root)) / "session").glob("*")):
         if not judge.questions_path(core.root, store.name).is_file():
@@ -768,9 +771,10 @@ def _questions_open(core: Any, intent: str) -> list[str]:
             asked = judge.open_questions(core, store.name, read=read)
         except (OSError, ValueError, RuntimeError):
             continue
-        keys += [str(q.get("key")) for q in asked if own & {
-            str(r.get("id")) for r in q.get("records") or () if isinstance(r, Mapping)}]
-    return list(dict.fromkeys(keys))
+        for q in asked:
+            if own & {str(r.get("id")) for r in q.get("records") or () if isinstance(r, Mapping)}:
+                shown.setdefault(str(q.get("key")), str(q.get("question") or q.get("key")))
+    return list(shown.values())
 
 
 def _owner_go_since(core: Any, session: str, since: str) -> bool:

@@ -353,7 +353,9 @@ def _match(core: Any, ctx: HookContext, entries: list[dict]) -> list[str]:
     for entry in entries:
         key = key_of(entry["question"])
         covers = (worded.get(key) or {}).get("covers") or ()
-        found = next((q for q in left if q.get("key") == key), None) or next(
+        # SR-609: one identity, whatever wording of it the owner saw
+        found = next((q for q in left if key in (q.get("key"), *(q.get("earlier") or ()))),
+                     None) or next(
             (q for q in left if q.get("key") in covers), None)  # SR-362: the agent's wording
         mine = [q for q in left if q in own]
         if found is None and len(mine) == 1 and key_of(entry["answer"]) in {

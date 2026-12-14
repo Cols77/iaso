@@ -111,6 +111,11 @@ def run(command: str, argv: list[str]) -> int:
     keys = [str(q.get("key")) for q in judge.open_questions(core, session)]
     keys += [k for k in (str(q.get("key")) for q in judge.unanswered_anywhere(core))
              if k not in keys]
+    if core.paths.question_store() is not None:    # SR-609: one kept only in the shared store
+        from iaso import questions
+
+        keys += [k for k in (judge.question_key(q["key"]) for q in questions.open_(root))
+                 if k not in keys]
     covers = _covered(keys, args.covers)
     options = _options(args.options)
     if isinstance(covers, str):
