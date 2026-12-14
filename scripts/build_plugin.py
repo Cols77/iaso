@@ -20,11 +20,11 @@ GENERATED from the one source of each (so the legacy installer and the plugin ne
   build removes it;
 - ``plugin/workflows/<name>.js``: the templates under ``templates/workflows``, ``{iaso}`` rendered
 as for skills (SR-385);
-- ``plugin/agents/<name>.md``: the templates under ``templates/agents``, rendered as for
-  skills (SR-602: the design presentation's note writer and reviewer);
 - ``plugin/bin/gate.sh``: SP8's edit gate, the template as it is;
 - ``plugin/hooks/guard.gen.ts``: the guard table of ``iaso.guard`` for the mod (SP7 5.9);
 - ``plugin/hooks/hooks.json``: the command hooks and the mod module;
+- ``plugin/agents/<name>.md``: the templates under ``templates/agents``, rendered as for
+  skills (SR-602: the design presentation's note writer and reviewer);
 - ``plugin/.claude-plugin/plugin.json`` and ``.claude-plugin/marketplace.json``: the version
   is ``pyproject.toml``'s, which the build sets to ``0.1.<git commit count>`` (SR-377) together
   with ``src/iaso/__init__.py``, so every build of main installs as a new plugin version;

@@ -106,6 +106,14 @@ def test_a_comment_only_diagram_is_refused(plan, capsys):
     refused(plan[0], plan, capsys, text, "diagram 1", "does not parse")
 
 
+@pytest.mark.sr("SR-602")
+@pytest.mark.parametrize("edge", ["Gate -->", "Gate -->|unfinished label"])
+def test_a_diagram_with_an_unfinished_edge_is_refused(plan, capsys, edge):
+    note(plan[0])
+    text = brief().replace("Gate --> After", edge, 1)
+    refused(plan[0], plan, capsys, text, "diagram 1", "does not parse")
+
+
 @pytest.mark.sr("SR-605")
 def test_text_cut_with_an_ellipsis_is_refused(plan, capsys):
     note(plan[0])

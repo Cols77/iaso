@@ -15,6 +15,7 @@ _KINDS = {"flowchart", "graph", "sequenceDiagram", "classDiagram", "stateDiagram
           "mindmap", "block-beta", "quadrantChart", "xychart-beta", "pie"}
 _FENCE = re.compile(r"```(\w*)[^\n]*\n(.*?)```", re.S)
 _LINK = re.compile(r"\]\(concept:([^)\s]+)\)")
+_UNFINISHED_EDGE = re.compile(r"(?:-+>|-\.+->|={2,}>|-{3,}|~{3,})(?:\s*\|[^|\n]*\|?)?\s*;?$")
 
 
 def _parses(code: str) -> bool:
@@ -25,9 +26,12 @@ def _parses(code: str) -> bool:
     head = lines[0].split()
     if head[0] not in _KINDS:
         return False
-    if head[0] in ("flowchart", "graph") and len(head) > 1 and head[1] not in (
-            "TB", "TD", "BT", "RL", "LR"):
-        return False
+    if head[0] in ("flowchart", "graph"):
+        if len(head) > 1 and head[1] not in ("TB", "TD", "BT", "RL", "LR"):
+            return False
+        # Mermaid allows an edge's destination on the next line.
+        if _UNFINISHED_EDGE.search(lines[-1]):
+            return False
     diagram = "\n".join(lines)
     return all(diagram.count(a) == diagram.count(b) for a, b in ("[]", "()", "{}"))
 
