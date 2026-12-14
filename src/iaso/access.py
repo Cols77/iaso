@@ -40,6 +40,10 @@ _ROOT_DOCS = (r"README\.md", r"CHANGELOG\.md", r"CONTRIBUTING\.md", r"IDEA\.md",
 # first match wins: the specific rows come before the broad ones
 ROWS: tuple[Row, ...] = (
     Row("log", "iaso", (), (r"\.iaso/log(?:/|$)",), "iaso's log is written by iaso alone"),
+    # before "session": a work copy lives under .iaso/wt/
+    Row("record_files", "capture", (),
+        (r"\.iaso/(?:intents|requirements|decisions|features)/[^/]+\.md$",),
+        "records are written only through iaso capture (DEC-876)"),
     Row("owner_store", "owner", (), (r"iaso-owner(?:/|$)",),
         "the owner's store is written by the owner's hooks alone"),
     Row("session", "agent", STAGES, (r"\.iaso/(?:session|wt)/",),
@@ -86,6 +90,8 @@ def unowned(paths: list[str]) -> list[str]:
 
 
 def _next_step(row: Row, stage: str | None) -> str:
+    if row.owner == "capture":
+        return "iaso capture --file <doc.json> (an \"updates\" entry rewords a record)"
     if row.stages and stage is not None:
         back = next((s for s in STAGES[:STAGES.index(stage)] if s in row.stages), None)
         if back is None:   # the allowed stage is ahead: only the gate goes on
@@ -110,6 +116,10 @@ def decide(path: str, stage: str | None = None) -> Decision:
         from iaso.guard import LOG_REASON
 
         return _refuse(row, LOG_REASON, stage)
+    if row.name == "record_files":
+        from iaso.guard import RECORD_REASON
+
+        return _refuse(row, RECORD_REASON, stage)
     if not row.stages or (stage is not None and stage not in row.stages):
         return _refuse(row, f"iaso: refused: {row.why}"
                        + (f" (stage: {stage})" if stage else ""), stage)

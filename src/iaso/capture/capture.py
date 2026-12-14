@@ -348,6 +348,13 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
             dry_run: bool = False, backend: Any = None) -> CaptureResult:
     """Write the read-back ``doc`` as proposed records; see the module docstring."""
     plan = _Plan(core, doc)
+    from iaso import access, stages
+
+    got = stages.active(core.root)   # SR-593/DEC-876: capture writes records at clarify and plan
+    allowed = next(r for r in access.ROWS if r.name == "records").stages
+    if got and got[1] not in allowed and not dry_run:
+        raise CaptureError(f"{got[0] or 'the loop'} is at {got[1]}, which freezes the intent "
+                           f"records; run iaso intent reopen --to plan --reason <why> first.")
     from iaso.approvals import Refused
     from iaso.awareness.answer import unbacked_choice
 

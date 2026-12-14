@@ -89,6 +89,11 @@ MARKER_REASON = ("iaso: refused: the command names the agent session marker; the
                  "reads, changes or removes it.")
 LOG_REASON = ("iaso: refused: iaso's log under .iaso/log/ is written by iaso alone; the agent "
               "never edits it.")
+# a record written by hand never reaches the judge, so its loop waits forever (SR-593, SR-595)
+RECORD_REASON = ("iaso: refused: records (intents, requirements, decisions, features) are "
+                 "written only through `iaso capture --prompt <digest> --file <doc.json>`, "
+                 "which sends them to the judge; to reword one, capture an \"updates\" entry: "
+                 "{\"updates\": [{\"id\": \"SR-###\", \"statement\": ..., \"examples\": [...]}]}.")
 
 # --------------------------------------------------------------------------- launchers
 
@@ -362,6 +367,13 @@ def _under_log(path: str) -> bool:
     return row is not None and row.name == "log"
 
 
+def is_record_file(path: str) -> bool:
+    from iaso import access  # SR-593: the record files are a row of the access table
+
+    row = access.row_for(path)
+    return row is not None and row.name == "record_files"
+
+
 def denied(tool: str, tool_input: Mapping[str, Any] | None) -> str | None:
     """The plain reason the tool call is refused, or ``None`` (allowed): the one function the
     ``pre-tool`` hook asks."""
@@ -371,6 +383,8 @@ def denied(tool: str, tool_input: Mapping[str, Any] | None) -> str | None:
     if tool in EDIT_TOOLS:
         if any(_under_log(p) for p in _paths(tool_input)):
             return LOG_REASON
+        if any(is_record_file(p) for p in _paths(tool_input)):
+            return RECORD_REASON
     return None
 
 
