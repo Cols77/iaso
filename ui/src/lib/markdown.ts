@@ -7,7 +7,11 @@ import { marked } from 'marked';
 export const DIAGRAM_FAILED = 'This diagram could not be drawn; its source is below.';
 
 export function studyHtml(body: string): string {
-  return DOMPurify.sanitize(marked.parse(body, { async: false, gfm: true }));
+  // SR-603: [words](concept:<slug>) becomes a highlighted link the room opens as a note;
+  // the sanitizer would leave a concept: URL dead, so it is written as a class and data-concept
+  const linked = body.replace(/\[([^\]]+)\]\(concept:([a-z0-9][a-z0-9-]*)\)/g,
+    (_, words: string, slug: string) => `<a class="concept" data-concept="${slug}" href="#concept-${slug}">${words}</a>`);
+  return DOMPurify.sanitize(marked.parse(linked, { async: false, gfm: true }));
 }
 
 let loaded: Promise<typeof import('mermaid').default> | null = null;
