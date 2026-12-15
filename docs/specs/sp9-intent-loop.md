@@ -1,3 +1,5 @@
+Status: internal, historical: the intent loop spec of 2026-10-16.
+
 # The intent loop and the version 2 record set
 
 Date: 2026-10-16. Records: INT-073, SR-193 to SR-197, DEC-079 to DEC-086 (all proposed).

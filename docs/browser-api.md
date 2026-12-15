@@ -1,3 +1,5 @@
+Status: current, internal: reference for the local browser API behind `iaso ui`.
+
 # Local browser API
 
 Launch `iaso ui --root PATH --port 8765 --open --assets PATH`. `--assets` names a

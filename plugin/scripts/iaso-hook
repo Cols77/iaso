@@ -12,7 +12,7 @@
 #      the .iaso/ found by the walk (IASO_ROOT, SR-121 EX-2), then nothing more unless the
 #      tool's input names iaso or IASO_ (the guard, iaso.guard, is Python; the rest of the
 #      hook's JSON, its cwd and transcript path, is not looked at: SR-123 EX-2);
-#   4. iaso's own environment not ready: the session start asks bin/iaso's probe whether a
+#   4. iaso's own environment not ready: the session start asks scripts/iaso's probe whether a
 #      Python can build it and, if so, begins setting it up in the background, detached, with
 #      one plain line; every other hook exits at once;
 #   5. otherwise `iaso hook <event>` in the plugin's own environment.
@@ -108,7 +108,7 @@ case $s in
   *) here=. ;;
 esac
 case $here in
-  */bin) plugin_root=${here%/bin} ;;
+  */scripts) plugin_root=${here%/scripts} ;;
   *) plugin_root="$here/.." ;;
 esac
 slashes "${IASO_HOME:-${CLAUDE_PLUGIN_DATA:-$HOME/.iaso}}"
@@ -138,7 +138,7 @@ done
 
 agent_env() {  # the agent's shell: the session marker and iaso on the PATH (SP7 4.3)
   [ -n "$CLAUDE_ENV_FILE" ] || return 0
-  bin="$plugin_root/bin"
+  bin="$plugin_root/scripts"
   command -v cygpath >/dev/null 2>&1 && bin=$(cygpath -u "$bin")
   read_file "$CLAUDE_ENV_FILE"
   case $f in
@@ -190,7 +190,7 @@ case $legacy in
     # the old install runs iaso's Python hooks but registers no gate: the gate runs here
     [ "$event" = pre-tool ] || exit 0
     read_input
-    printf '%s\n' "$input" | IASO_ROOT=$root sh "$plugin_root/bin/gate.sh"
+    printf '%s\n' "$input" | IASO_ROOT=$root sh "$plugin_root/scripts/gate.sh"
     exit 0 ;;
 esac
 
@@ -216,7 +216,7 @@ if [ "$event" = pre-tool ]; then
     Edit|Write|MultiEdit|NotebookEdit)
       # gate.sh reads IASO_ROOT/.iaso/session/<id>/gate: the folder the walk found, so a
       # session started in a subfolder is still gated (SR-121 EX-2)
-      answer=$(printf '%s\n' "$input" | IASO_ROOT=$root sh "$plugin_root/bin/gate.sh")
+      answer=$(printf '%s\n' "$input" | IASO_ROOT=$root sh "$plugin_root/scripts/gate.sh")
       if [ -n "$answer" ]; then
         printf '%s\n' "$answer"
         exit 0
@@ -408,16 +408,16 @@ if [ -z "$python" ] || [ ! -f "$python" ]; then
     exit 0
   fi
   [ "$event" = session-start ] || exit 0
-  # bin/iaso's own probe (uv, or a Python 3.12 or later under any of its names): the
+  # scripts/iaso's own probe (uv, or a Python 3.12 or later under any of its names): the
   # build and this line never disagree (SR-119 EX-3); it runs only here, once per session
-  if IASO_HOME=$home sh "$plugin_root/bin/iaso" --iaso-probe </dev/null >/dev/null 2>&1
+  if IASO_HOME=$home sh "$plugin_root/scripts/iaso" --iaso-probe </dev/null >/dev/null 2>&1
   then
     # detached, so the setup outlives this hook when Claude Code ends the hook's processes
     if command -v nohup >/dev/null 2>&1; then
-      IASO_HOME=$home nohup sh "$plugin_root/bin/iaso" --iaso-bootstrap \
+      IASO_HOME=$home nohup sh "$plugin_root/scripts/iaso" --iaso-bootstrap \
         </dev/null >/dev/null 2>&1 &
     else
-      IASO_HOME=$home sh "$plugin_root/bin/iaso" --iaso-bootstrap </dev/null >/dev/null 2>&1 &
+      IASO_HOME=$home sh "$plugin_root/scripts/iaso" --iaso-bootstrap </dev/null >/dev/null 2>&1 &
     fi
     printf '%s\n' '{"systemMessage": "iaso is getting ready for its first run; it will follow this session from your next message"}'
   else

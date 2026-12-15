@@ -1,5 +1,7 @@
 # INT-159 delivery
 
+Status: historical. How the delivered work of INT-159 compares with the opening example.
+
 Opening example: on Claude Code, Codex and Hermes, a guard that is meant to hold (clarify gate, records per change, untraced line, owner-only commands, merge hold, session end) is attempted once per host, and a missing or got-through attempt is refused.
 
 Delivered:

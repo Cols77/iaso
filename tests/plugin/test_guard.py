@@ -38,6 +38,7 @@ LAUNCHERS = (
     "/home/me/app/.venv/bin/python -m iaso",
     '"C:/Program Files/Python312/python.exe" -m iaso',
     "/home/me/.claude/plugins/iaso/bin/iaso",
+    "/home/me/.claude/plugins/iaso/scripts/iaso",
     "C:/Users/me/.iaso/bin/iaso",
 )
 
