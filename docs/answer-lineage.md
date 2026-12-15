@@ -1,0 +1,5 @@
+# Proposed stage 3 interface
+
+Call `iaso.understand.lineage.evidence_for(core, record)` for a list of dictionaries in event order. The examples in [the fixture](fixtures/answer-lineage.json) use short synthetic digests. Join `source` to the immutable reply event digest. A passage is a half-open pair of Unicode character offsets in that reply, or null for the whole reply. One source may occur under multiple targets.
+
+Only rows with status `applicable` are record evidence. Check the entire target including its hash. `version` names the version addressed. A draft can carry forward until confirmation, after which only the confirmed wording retains that support. A later correction names its predecessor in `supersedes`. Keep earlier rows for explanation. Never promote an unresolved candidate, workflow receipt or withdrawn link. A null target can describe a request point before capture. Candidate records only route an unresolved question. Purpose and point belong to the question, independent of presentation and option labels. Ranking is downstream.
