@@ -171,6 +171,28 @@ def test_recheck_counts_the_answer_given_in_the_session_the_message_was_spoken_i
     assert open_core(world).status(["SR-001"])["SR-001"].approved_by == "auto-model"
 
 
+def test_same_session_proof_answer_is_not_intent_evidence(world: Path) -> None:
+    from iaso.understand import premise
+
+    digest = _plain_answer(world)
+    core = open_core(world)
+    record = core.index()["SR-001"]
+    receipt = {
+        "session": SESSION, "question": "Did the check pass?",
+        "options": ["Yes", "No"], "answer": "Yes", "via": "question-tool",
+        "proof": {"record": record.id, "hash": record.hash, "evidence_at": "run"}}
+    proof = core.log_append("events", "question-answer", receipt)
+    linked = core.log_append("events", "question-answer", {
+        **receipt, "question": "Did the export check pass?",
+        "asked": {"records": [{"id": record.id, "hash": record.hash}]}})
+    core = open_core(world)
+    answers = premise.answers_of(core, core.index()[record.id])
+    assert [answer["digest"] for answer in answers] == [digest, linked.digest]
+    assert answers[1]["question"] == "Did the export check pass?"
+    assert answers[1]["answer"] == "Yes"
+    assert any(entry.digest == proof.digest for entry in core.events())
+
+
 def test_recheck_still_refuses_an_unasked_answer_of_another_session(
         world: Path) -> None:  # noqa: F811
     """An answer with no ``asked``, from a session the message was not spoken in, carries

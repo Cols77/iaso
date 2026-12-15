@@ -175,8 +175,11 @@ def answer_entries(core: Any, record: Any) -> list[Any]:
     for entry in answers:
         p = entry.payload
         asked = p.get("asked") or bound.get(entry.digest)
+        # A proof receipt already names the demonstration it answers. Only an
+        # explicit question binding below also makes it evidence of intent.
         if entry.kind == "question-answer" and p.get("via") == "question-tool" \
                 and not asked and not p.get("study") and not p.get("free_text") \
+                and not p.get("proof") \
                 and not p.get("non_answer") \
                 and p.get("session") in spoken and entry.at >= spoken[p.get("session")]:
             # the owner's answer to the agent's own question, in the session the record's
