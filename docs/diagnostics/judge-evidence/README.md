@@ -1,10 +1,10 @@
 # Judge evidence baseline
 
-Measured on main at `67f4d23d2868b70a28a58bff5a8c9bd2eeaee9b6`, which includes the receipt fix. Run from that checkout with the paths to these three fixture files.
+Measured on main at `67f4d23d2868b70a28a58bff5a8c9bd2eeaee9b6`, which includes the receipt fix. Run from a checkout at that revision. In the command, point the fixture path at this branch’s worktree.
 
 ```sh
 PYTHONPATH=src:tests .venv/bin/python -m pytest -p conftest -qs \
-    docs/diagnostics/judge-evidence/check_*.py
+    /home/colin/coding/iaso-evidence/docs/diagnostics/judge-evidence/check_*.py
 ```
 
 | Measure | Main |

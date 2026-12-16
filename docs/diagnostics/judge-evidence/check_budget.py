@@ -19,4 +19,6 @@ def test_budget(world,monkeypatch,n,size):
         clear=len(result.answer['verdicts'])
     except verdict.Waiting:
         clear=0
-    print('answers',n,'size',len(verdict._dump(job.inputs)),'decider calls',len(decider.calls),'verdict calls',len(model.calls),'incorrect supports',clear)
+    assert (len(decider.calls), len(model.calls), clear) == (2, 0, 1)
+    expected_size = 61973 if n == 1 else 72904
+    assert len(verdict._dump(job.inputs)) == expected_size

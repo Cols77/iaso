@@ -26,4 +26,9 @@ def test_selection(repo, write_record):
         data=verdict._dump(job.inputs)
         times.append(time.perf_counter()-start)
     entries=job.inputs['records']
-    print('median_ms',round(1000*median(times),3),'size',len(data),'misses',sum(t not in data for t in exceptions),'irrelevant',data.count('Which wallpaper?'),'receipts', data.count('Proof '),'decider_question', 'Which Windows checks?' in verdict._premise_text(entries[0]))
+    missed = sum(instruction not in data for instruction in exceptions)
+    irrelevant = data.count("Which wallpaper?")
+    receipts = data.count("Proof ")
+    has_question = "Which Windows checks?" in verdict._premise_text(entries[0])
+    assert (len(data), missed, irrelevant, receipts, has_question) == (9215, 4, 11, 0, False)
+    print(f"Median preparation {1000 * median(times):.3f} ms")
