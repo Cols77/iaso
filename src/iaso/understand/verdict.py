@@ -78,10 +78,19 @@ def _premise_text(entry: Mapping[str, Any]) -> str:
     if not messages or all(m.get("partial") for m in messages):
         return ""            # the owner's words are not on file: nothing to ask judge about
     parts = [str(m.get("text") or "") for m in messages]
+    if premise.get("question"):
+        parts.insert(0, f"Question: {premise['question']}")
     for answer in premise.get("answers") or ():
         options = "; ".join(_option_text(o) for o in answer.get("options") or ())
         parts.append(f"Question: {answer.get('question')}\nOptions: {options}\n"
                      f"Answer: {answer.get('answer')}")
+    for item in premise.get("review_candidates") or ():
+        options = "; ".join(_option_text(option) for option in item.get("options", ()))
+        context = item.get("text") or (
+            f"Question: {item.get('question')}\nOptions: {options}\nReply: {item.get('answer')}"
+        )
+        parts.append(f"Possible omitted evidence for review, not assent "
+                     f"({item['at']}, source {item['source']}):\n{context}")
     return "\n\n".join(parts)
 
 
@@ -187,7 +196,10 @@ def _fast(core: Any, entries: list[Mapping[str, Any]], scored: Mapping[str, Mapp
         record = index.get(str(entry.get("id")))
         if not decider or not decider["clears"] or record is None:
             continue
-        if (entry.get("premise") or {}).get("answers"):
+        given = entry.get("premise") or {}
+        if given.get("review_candidates"):
+            continue
+        if given.get("answers"):
             if record.id not in in_sets and after_round(core, record, decider):
                 out[record.id] = decider
         elif fast_track(core, record, decider):
@@ -221,27 +233,6 @@ def _split(job: Job, entries: list[Mapping[str, Any]]) -> list[list[Mapping[str,
             parts.append([])
         parts[-1].append(entry)
     return parts
-
-
-def _fitted(job: Job, entry: Mapping[str, Any]) -> Mapping[str, Any]:
-    """SR-298 EX-5: a record too big to send on its own loses whole related records, then
-    whole examples from the end, and says how many. Its statement and premise are never cut."""
-    out, left_out = dict(entry), 0
-    related = list(out.get("related") or ())
-    lines = str(out.get("text") or "").split("\n")
-
-    def over() -> bool:
-        return len(_dump({**job.inputs, "records": [out]})) > INPUT_MAX
-
-    while related and over():
-        related.pop()
-        out["related"] = related
-    while len(lines) > 1 and lines[-1].startswith("EX-") and over():
-        lines.pop()
-        left_out += 1
-        out["text"] = "\n".join(
-            [*lines, f"({left_out} examples left out: the record is too large to send whole)"])
-    return out
 
 
 def _ask(core: Any, dispatcher: Any, sub: Job, part: list[Mapping[str, Any]], system: str,
@@ -289,6 +280,27 @@ def cascade(core: Any, job: Job, *, system: str, schema: Mapping[str, Any],
     from iaso.understand import dispatch
 
     entries = [r for r in job.inputs.get("records") or () if isinstance(r, Mapping)]
+    oversized: list[Mapping[str, Any]] = []
+    size_line = ""
+    sizes = []
+    for entry in entries:
+        size = len(_dump({**job.inputs, "records": [entry]}))
+        if size > INPUT_MAX:
+            oversized.append(entry)
+            sizes.append(f"{entry.get('id')} ({size:,} characters)")
+    if oversized:
+        from iaso.judgment import notice_once
+
+        oversized_reason = (f"the records are too large for the judge model: {', '.join(sizes)} "
+                            f"(limit {INPUT_MAX:,} characters)")
+        size_line = notice_once(
+            core.root, "verdict-input-size",
+            f"iaso: judgment waits until the whole record fits. {oversized_reason}",
+        ) or ""
+        if len(oversized) == len(entries):
+            raise Waiting(oversized_reason, size_line)
+        entries = [entry for entry in entries if entry not in oversized]
+
     backend = open_decider(core) if decider is _UNSET else decider
     if guard is not None and getattr(backend, "client", None) is not None:
         backend.client = dispatch.Unlocked(backend.client, guard, "judge")   # SR-387
@@ -316,24 +328,37 @@ def cascade(core: Any, job: Job, *, system: str, schema: Mapping[str, Any],
         unreachable = bool(gap)         # SR-359: a record too large is not the judge's fault
         parts = _split(job, rest)       # SR-298: split before sending
         for n, part in enumerate(parts):
-            if len(part) == 1:
-                part = [_fitted(job, part[0])]
             sub = dataclasses.replace(job, inputs={**job.inputs, "records": part})
             user = _dump(sub.inputs)
-            if not gap and len(user) > INPUT_MAX:     # SR-245 EX-8: one record alone too big
-                gap = f"the records are too large for the judge model ({len(user)} characters)"
             try:
                 if gap:
                     raise DispatchError(
                         "start", f"{decider_cause}; {gap}" if decider_cause else gap)
-                answer = _ask(core, dispatcher, sub, part, system, schema, on_step, user)
+                reviews = {
+                    str(entry["id"]) for entry in part
+                    if (entry.get("premise") or {}).get("review_candidates")
+                }
+                instructions = system
+                if reviews:
+                    instructions += (
+                        "\nCheck review_candidates for omitted instructions. "
+                        "Unlinked replies and session matches do not establish assent. "
+                        "If applicable instructions conflict and neither explicitly replaces the "
+                        "other, ask a question showing both instructions, their tradeoffs, timing "
+                        "and sources."
+                    )
+                answer = _ask(core, dispatcher, sub, part, instructions, schema, on_step, user)
             except DispatchError as exc:     # SR-185: these records wait; the others go on
                 left, why = [e for p in parts[n:] for e in p], exc.message
                 unreachable = unreachable or not gap
                 asked = not gap         # the model was asked and failed: the job's failure
                 break
+            sent = {str(entry.get("id")) for entry in part}
             for raw in answer.get("verdicts") or ():
-                if isinstance(raw, Mapping):
+                if isinstance(raw, Mapping) and str(raw.get("id")) in sent:
+                    if str(raw.get("id")) in reviews and raw.get("verdict") == "supported":
+                        raw = {**raw, "verdict": "waiting", "clear": False,
+                               "reason": "Possible omitted owner instructions need review"}
                     got = scored.get(str(raw.get("id")))   # the judge's score is logged with it
                     verdicts.append({**raw, "by": MODEL, "judge": label, "model": model,
                                      **({"decider": dict(got)} if got else {})})
@@ -353,12 +378,13 @@ def cascade(core: Any, job: Job, *, system: str, schema: Mapping[str, Any],
                if v.get("by") == DECIDER or v.get("verdict") != "supported"}
     pending = any(str(entry.get("id")) not in settled for entry in entries)
     held = _held_line(core, decider_cause) if decider_cause and pending else ""
-    line = held
+    line = "\n".join(t for t in (held, size_line) if t)
     if left:
         from iaso.judgment import waiting_line
 
         why = f"{', '.join(str(e.get('id')) for e in left)}: {why}"
-        line = "\n".join(t for t in (held, waiting_line(core.root, STEP, why)) if t)
+        line = "\n".join(t for t in (line, waiting_line(core.root, STEP, why)) if t)
         if not verdicts:
             raise Waiting(why, line, asked=asked)
-    return Cascaded({**extra, "verdicts": verdicts}, "+".join(names) or "none", tuple(left), line)
+    return Cascaded({**extra, "verdicts": verdicts}, "+".join(names) or "none",
+                    (*left, *oversized), line)

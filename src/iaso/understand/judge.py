@@ -43,7 +43,7 @@ from iaso.guards import NORMAL_GUARDS
 from iaso.judgment.verdict import BY
 from iaso.paths import state_dir
 from iaso.present import owner_text
-from iaso.understand import backlog, files, premise
+from iaso.understand import backlog, evidence, files, premise
 from iaso.understand import verdict as verdict_cascade
 from iaso.understand import words as wording
 
@@ -151,15 +151,26 @@ def _related(core: Any, record: Any, index: Mapping[str, Any],
 
 
 def entry_for(core: Any, record: Any, statuses: Mapping[str, Any],
-              known: Mapping[str, Mapping[str, Any]] | None = None) -> dict[str, Any]:
+              known: Mapping[str, Mapping[str, Any]] | None = None,
+              sources: evidence.Sources | None = None) -> dict[str, Any]:
     """The judge input of one record."""
     index = core.index()
+    text = record_text(record)
+    given = premise.premise_of(core, record, statuses=statuses, known=known,
+                               verified_only=True).as_input()
+    if sources is not None:
+        given.pop("answers", None)
+        linked = sources.linked(record)
+        if linked:
+            given["answers"] = linked
+        candidates = sources.select(text, given)
+        if candidates:
+            given["review_candidates"] = candidates
     return {"id": record.id, "hash": record.hash, "kind": record.kind,
-            "text": record_text(record),
+            "text": text,
             "assumptions": _items(record.fields.get("assumptions")),
             "guards": list(NORMAL_GUARDS),     # SR-496: the list a new path is read against
-            "premise": premise.premise_of(core, record, statuses=statuses,
-                                          known=known, verified_only=True).as_input(),
+            "premise": given,
             "related": _related(core, record, index, statuses)}
 
 
@@ -170,7 +181,8 @@ def entries_for(core: Any, ids: Sequence[str]) -> list[dict[str, Any]]:
         return []
     statuses = core.status()
     known = premise.committed(core)
-    return [entry_for(core, index[i], statuses, known) for i in wanted]
+    sources = evidence.Sources(core)
+    return [entry_for(core, index[i], statuses, known, sources) for i in wanted]
 
 
 # --------------------------------------------------------------------------- the kind
