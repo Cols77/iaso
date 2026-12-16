@@ -1348,3 +1348,22 @@ def test_hermes_keeps_ambiguous_partial_reply_unassigned(
     (call,) = calls("question-answer", wait=1)
     assert list(call["tool_response"]["answers_by_id"].values()) == ["B"]
     assert call["tool_input"]["questions"][0]["unassigned"]
+
+
+@pytest.mark.sr("SR-611")
+def test_hermes_preserves_an_id_issued_by_the_reply_host(
+        project: Path, tmp_path: Path, monkeypatch) -> None:
+    ctx, calls = _hook_plugin(project, tmp_path, monkeypatch, "iaso_host_id")
+    questions = [{"question": "Which setting?", "choices": ["A", "B"]} for _ in range(2)]
+    ctx.hooks["post_tool_call"](
+        tool_name="clarify", session_id="h1", tool_call_id="batch",
+        args={"questions": questions}, result={"responses": [{
+            "id": "host-42", "question": "Which setting?", "status": "answered",
+            "user_response": "B",
+        }]},
+    )
+    (call,) = calls("question-answer", wait=1)
+    [shown] = call["tool_input"]["questions"]
+    assert shown["response_question_id"] == "host-42"
+    assert call["tool_response"]["answers_by_id"][shown["id"]] == "B"
+    assert shown["unassigned"]

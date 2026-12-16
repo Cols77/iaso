@@ -91,6 +91,13 @@ def handle(ctx: HookContext) -> HookOutput | None:
     questions = asked.get("questions")
     if not isinstance(answers, dict) or not isinstance(questions, list):
         return None
+    if not by_id and answers:
+        ids = {q["id"] for q in questions
+               if isinstance(q, dict) and isinstance(q.get("id"), str)}
+        wording = {q["question"] for q in questions
+                   if isinstance(q, dict) and isinstance(q.get("question"), str)}
+        by_id = answers.keys() <= ids and not answers.keys() & wording
+
     from collections import Counter
 
     from iaso.understand import files
@@ -134,6 +141,8 @@ def handle(ctx: HookContext) -> HookOutput | None:
                         "lineage": 1})
         if unassigned:
             entries[-1].update(unassigned=True, presentations=possible, host_question_id=None)
+        if item.get("response_question_id") is not None:
+            entries[-1]["response_question_id"] = item["response_question_id"]
     if any(entry["delivery"] for entry in entries):
         from iaso.api import open_core
 

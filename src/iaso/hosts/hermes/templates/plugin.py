@@ -325,7 +325,7 @@ def _answers(args: dict[str, Any], result: Any) -> tuple[list[dict[str, Any]], d
         if not isinstance(response, dict):
             continue
         text = response.get("question")
-        native_id = response.get("id")
+        native_id = response.get("id", response.get("question_id"))
         matches = [(i, item) for i, item in enumerate(asked)
                    if item.get("id") == native_id] if native_id is not None else []
         if not matches and text:
@@ -338,13 +338,16 @@ def _answers(args: dict[str, Any], result: Any) -> tuple[list[dict[str, Any]], d
             index, own = position, asked[position]
         else:
             index, own = position, None
-        question_id = f"unassigned:{index}" if own is None else str(
-            own.get("id") if own.get("id") is not None else index
+        response_slot = native_id if native_id is not None else index
+        question_id = f"unassigned:{response_slot}" if own is None else str(
+            own.get("id") if own.get("id") is not None else response_slot
         )
         text = str(text or (own or {}).get("question") or "")
         offered = response.get("choices_offered") or (own or {}).get("choices") or []
         item = {"id": question_id, "question": text, "options": [
             {"label": str(c), "description": ""} for c in offered]}
+        if native_id is not None:
+            item["response_question_id"] = str(native_id)
         if own is None:
             item["unassigned"] = True
             item["presentations"] = [q for _, q in matches] if matches else asked
