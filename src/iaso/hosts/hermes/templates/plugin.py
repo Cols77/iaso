@@ -337,16 +337,22 @@ def _answers(args: dict[str, Any], result: Any) -> tuple[list[dict[str, Any]], d
         ):
             index, own = position, asked[position]
         else:
-            continue  # the host omitted the row or ID that would disambiguate the reply
-        text = str(text or own.get("question") or "")
-        offered = response.get("choices_offered") or own.get("choices") or []
-        question_id = str(own.get("id") if own.get("id") is not None else index)
-        questions.append({"id": question_id, "question": text, "options": [
-            {"label": str(c), "description": ""} for c in offered]})
+            index, own = position, None
+        question_id = f"unassigned:{index}" if own is None else str(
+            own.get("id") if own.get("id") is not None else index
+        )
+        text = str(text or (own or {}).get("question") or "")
+        offered = response.get("choices_offered") or (own or {}).get("choices") or []
+        item = {"id": question_id, "question": text, "options": [
+            {"label": str(c), "description": ""} for c in offered]}
+        if own is None:
+            item["unassigned"] = True
+            item["presentations"] = [q for _, q in matches] if matches else asked
+        questions.append(item)
         given = response.get("user_response")
         if isinstance(given, list):
             given = ", ".join(str(g) for g in given)
-        if response.get("status") == "answered" and isinstance(given, str) and given and text:
+        if response.get("status") == "answered" and isinstance(given, str) and given:
             answers[question_id] = given
     return questions, answers
 

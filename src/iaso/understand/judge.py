@@ -1138,8 +1138,11 @@ def _shaped(core: Any, raw: Any, job: Job, judged: Mapping[str, str], index: Map
                 if older else text)
     pairs = [(_MARKER.sub("", label).strip(), c)
              for label, c in zip(rest[::2], rest[1::2], strict=True)]
-    messages = (job.inputs.get("premise") or {}).get("messages", ())
-    requested = {str(item["digest"]) for item in messages
+    premises = [job.inputs.get("premise") or {}]
+    premises.extend(item.get("premise") or {} for item in job.inputs.get("records") or ()
+                    if isinstance(item, Mapping) and item.get("id") in ids)
+    requested = {str(item["digest"]) for given in premises
+                 for item in given.get("messages") or ()
                  if isinstance(item, Mapping) and item.get("digest")}
     return {"key": question_key(question), "job": job.id,
             "request": next(iter(requested)) if len(requested) == 1 else None,
@@ -1261,7 +1264,9 @@ def _bind_earlier_answer(core: Any, session: str, worded: Mapping[str, Any]) -> 
     left = [q for q in unanswered_anywhere(core) if q.get("key") in worded["covers"]]
     said = next((e for e in reversed(core.events()) if e.kind == "question-answer"
                  and e.payload.get("session") == session and not e.payload.get("asked")
-                 and not e.payload.get("non_answer")
+                 and not e.payload.get("non_answer") and not e.payload.get("proof")
+                 and not e.payload.get("study") and e.payload.get("purpose") != "workflow"
+                 and not e.payload.get("unassigned")
                  and question_key(str(e.payload.get("question") or "")) == worded["key"]), None)
     if said is None:
         return

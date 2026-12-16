@@ -1331,3 +1331,20 @@ def test_partial_hermes_replies_keep_the_native_question_slot(
     (call,) = calls("question-answer", wait=1)
     assert call["tool_response"]["answers_by_id"] == {"second": "B"}
     assert call["tool_input"]["questions"][0]["id"] == "second"
+
+
+@pytest.mark.sr("SR-611")
+def test_hermes_keeps_ambiguous_partial_reply_unassigned(
+        project: Path, tmp_path: Path, monkeypatch) -> None:
+    ctx, calls = _hook_plugin(project, tmp_path, monkeypatch, "iaso_ambiguous_reply")
+    questions = [{"id": name, "question": "Which setting?", "choices": ["A", "B"]}
+                 for name in ("first", "second")]
+    ctx.hooks["post_tool_call"](
+        tool_name="clarify", session_id="h1", tool_call_id="batch",
+        args={"questions": questions}, result={"responses": [{
+            "question": "Which setting?", "status": "answered", "user_response": "B",
+        }]},
+    )
+    (call,) = calls("question-answer", wait=1)
+    assert list(call["tool_response"]["answers_by_id"].values()) == ["B"]
+    assert call["tool_input"]["questions"][0]["unassigned"]

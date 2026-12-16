@@ -146,3 +146,21 @@ def test_a_call_of_any_other_tool_logs_nothing(repo: Path, hook_input) -> None:
     assert question_answer.main(stdin=io.StringIO(payload), stdout=io.StringIO(),
                                 root=repo) == 0
     assert list(open_core(repo).log_read("events")) == []
+
+
+@pytest.mark.sr("SR-611")
+def test_claude_preserves_an_ambiguous_reply_once(repo: Path, hook_input) -> None:
+    question = "Can this ship?"
+    questions = [
+        {"id": key, "question": question, "options": [{"label": label, "description": ""}]}
+        for key, label in (("a", "Ship A"), ("b", "Ship B"))
+    ]
+    wire = hook_input("PostToolUse", tool_name="AskUserQuestion",
+                      tool_input={"questions": questions},
+                      tool_response={"answers": {question: "Ship B"}})
+    assert question_answer.main(stdin=io.StringIO(wire), stdout=io.StringIO(), root=repo) == 0
+    (entry,) = _answers(repo)
+    assert entry.payload["answer"] == "Ship B"
+    assert entry.payload["unassigned"] is True
+    assert {shown["id"] for shown in entry.payload["presentations"]} == {"a", "b"}
+    assert "asked" not in entry.payload

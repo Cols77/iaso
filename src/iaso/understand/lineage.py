@@ -42,7 +42,9 @@ def checked_links(core: Any, raw: Any, plan: Any, request: str | None) -> list[t
                 "answer link must name an existing reply and a record in this capture"
             )
         payload = entry.payload
-        if payload.get("session") != session or (payload.get("request") or request) != request:
+        known_request = payload.get("request")
+        if (known_request and known_request != request
+                or not known_request and payload.get("session") != session):
             raise CaptureError("answer link must belong to this request")
         if (
             payload.get("non_answer")

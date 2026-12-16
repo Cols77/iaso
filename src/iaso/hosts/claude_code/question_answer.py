@@ -100,19 +100,28 @@ def handle(ctx: HookContext) -> HookOutput | None:
     counts = Counter(item.get(key_field) for item in questions
                      if isinstance(item, dict) and isinstance(item.get(key_field), str))
     entries = []
+    used: set[str] = set()
     for position, item in enumerate(questions):
         if not isinstance(item, dict) or not isinstance(item.get("question"), str):
             continue
         key = item.get(key_field)
-        if not isinstance(key, str) or counts[key] != 1:
+        if not isinstance(key, str) or key in used:
             continue
+        used.add(key)
         answer = answers.get(key)
         if not isinstance(answer, str) or not answer:
             continue
         shown = [{"label": o.get("label"), "description": o.get("description") or ""}
                  for o in item.get("options") or [] if isinstance(o, dict)]
+        unassigned = counts[key] > 1 or bool(item.get("unassigned"))
+        possible = item.get("presentations", []) if unassigned else []
+        if counts[key] > 1:
+            possible = [{"id": q.get("id"), "question": q.get("question"),
+                         "options": q.get("options", [])} for q in questions
+                        if isinstance(q, dict) and q.get(key_field) == key]
+            shown = []
         call = ctx.data.get("tool_use_id") or ctx.data.get("tool_call_id")
-        slot = key if by_id else position
+        slot = key if by_id or unassigned else position
         identity = [ctx.session_id, call or turn.get("turn_id"), slot]
         entries.append({"session": ctx.session_id, "question": item["question"],
                         "question_id": files.digest_of(identity),
@@ -123,6 +132,8 @@ def handle(ctx: HookContext) -> HookOutput | None:
                         "point": item["question"],
                         "options": shown, "answer": answer, "via": "question-tool",
                         "lineage": 1})
+        if unassigned:
+            entries[-1].update(unassigned=True, presentations=possible, host_question_id=None)
     if any(entry["delivery"] for entry in entries):
         from iaso.api import open_core
 
@@ -296,13 +307,14 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     key_of = judge.question_key
     ctx.mark("open")
     done: set[int] = set()
-    _step(ctx, skipped, "read", lambda: _read_replies(core, ctx, entries, lines, done))
-    for entry in entries:       # the read was skipped or cut short: unread is no answer
+    assigned = [entry for entry in entries if not entry.get("unassigned")]
+    _step(ctx, skipped, "read", lambda: _read_replies(core, ctx, assigned, lines, done))
+    for entry in assigned:       # the read was skipped or cut short: unread is no answer
         if _free_text(entry) and id(entry) not in done:
             _unread(ctx, entry, lines, read=False)
     # a reply that is no answer is logged as the owner's words, flagged ``non_answer``, and
     # closes nothing: every reader of question-answer entries skips the flag (SR-468)
-    live = [e for e in entries if not e.get("non_answer")]
+    live = [e for e in assigned if not e.get("non_answer")]
     matched = _step(ctx, skipped, "match", lambda: _match(core, ctx, live), [])
     _step(ctx, skipped, "conflicts",
           lambda: _apply_conflicts(core, ctx.session_id, live, key_of, lines,
