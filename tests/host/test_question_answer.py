@@ -164,3 +164,15 @@ def test_claude_preserves_an_ambiguous_reply_once(repo: Path, hook_input) -> Non
     assert entry.payload["unassigned"] is True
     assert {shown["id"] for shown in entry.payload["presentations"]} == {"a", "b"}
     assert "asked" not in entry.payload
+
+
+@pytest.mark.sr("SR-611")
+def test_claude_requests_separate_calls_before_identical_wording_can_collapse(repo: Path) -> None:
+    from iaso.hosts.claude_code import pretool
+
+    option = {"label": "Apply", "description": "Apply the setting"}
+    questions = [{"id": key, "question": "Apply this setting?", "options": [option]}
+                 for key in ("a", "b")]
+    decision = pretool.decide(repo, "test-session", "AskUserQuestion", {"questions": questions})
+    assert decision["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert "separate calls" in decision["hookSpecificOutput"]["permissionDecisionReason"]
