@@ -1,6 +1,6 @@
 # Evidence selection candidate
 
-The code candidate is `548a9a03dcc3b1e4b3aee93da867466196e99981` on `intent/judge-evidence-selection`. The combined checkout at `/home/colin/coding/iaso-evidence-integration` pairs it with Stage 2 `182c6480b`. The combined test tree is `498ed4573ed220ff888f018a36d4780303ed3f32`. Stage 2 and this branch both edit assembly of the same premise in `judge.py`. The combined tree retains Stage 2’s verified-only premise and adds this branch’s separately identified review candidates. Final integration belongs to the landing coordinator.
+The tested product code is `75b521596d1bf104b81642f73728b915ac6dbb25` on `intent/judge-evidence-selection`. The combined checkout at `/home/colin/coding/iaso-evidence-integration` pairs it with Stage 2 `53b3fd93f`. The combined test tree is `04e66e9372b2bdd57457533b7d7165d1ec8ed6bc`. Stage 2 and this branch both edit assembly of the same premise in `judge.py`. The combined tree retains Stage 2’s verified-only premise and adds this branch’s separately identified review candidates. Final integration belongs to the landing coordinator.
 
 | Synthetic comparison | Main | Evidence selection |
 | --- | ---: | ---: |
@@ -19,9 +19,16 @@ The larger input includes complete uncited instructions plus provenance. On the 
 
 The synthetic receipt reproduction keeps the 73,908-to-31,971-character difference from removing only the seven repeated receipts. The original question, explicit answer and four documented Windows skips are present. The decision and verdict regression covers the one oversized answer and the many individually relevant answers. A fitting sibling is still judged while the oversized record waits. The candidate makes both dated sources available to the verdict and requests a review question containing the tradeoffs. The stub checks verify the request and the hold. Live quality of the resulting explanation remains unverified.
 
-The combined checkout ran 199 tests across answer lineage, historical jobs, judgment, approval, host delivery and worktrees. 189 passed. The same ten failures reproduce with Stage 2 code alone. Five concern host delivery fields or matching reworded questions. Five concern deduplication and suppression of previously answered questions. The failures are an integration hold because the owner explicitly retained those protections. The Stage 2 reproduction and receipt check passed separately, four tests total. Raw owner logs were kept private.
+The latest combined checkout ran 206 tests across answer lineage, historical jobs, judgment, approval, host delivery and worktrees. 201 passed. The same five failures reproduced with Stage 2 alone. All five concern deduplication or suppression of previously answered questions. The five host failures from the earlier combined run did not reproduce on either checkout in the follow-up. The Stage 2 baseline reproduction and receipt check passed separately, four tests total.
 
-The branch merge check reports stale link pins. Proof and approval for merge readiness remain open. No changes were made to the coordinator’s pending merge.
+IASO's wider covering-test run exposed a standalone regression when an already linked typed answer was also retrieved from the prompt log. The branch now skips the duplicate when the complete typed answer is already in the premise. The partial-answer regression and the new evidence tests passed after that change. Raw owner logs were kept private.
+
+The integration retry test also passed after Stage 2 withdrew the oversized answer. The same record
+version was recomputed and could be judged. The accompanying test tree is
+`c2fb1ca6b37d3967e76dad61ea4d361f5594d322`. The standalone regression suite passed 201 tests.
+
+The branch merge check reports stale link pins and pending judge questions. The receipt and budget
+proof is recorded as shown. The evidence-selection proof and merge readiness remain open. No changes were made to the coordinator’s pending merge.
 
 ## Live synthetic sample
 
