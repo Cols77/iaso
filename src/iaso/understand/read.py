@@ -455,10 +455,7 @@ def _answer_judge_question(work: Any, job: Job, item: Mapping[str, Any],
                   if str(q.get("key")) == str(item.get("question"))), None)
     if asked is None:
         return
-    records = [{"id": str(r.get("id")), "hash": str(r.get("hash"))}
-               for r in asked.get("records") or () if isinstance(r, Mapping)]
-    if asked.get("scope") == "unresolved":
-        records = []
+    records = judge.question_targets(asked)
     work.entries.append({"kind": "pre-intent", "payload": {
         "source": work.digest, "session": job.session, "text": work.message,
         "question": str(asked.get("question") or ""),

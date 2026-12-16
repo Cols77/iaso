@@ -171,14 +171,16 @@ def answer_entries(core: Any, record: Any, *, verified_only: bool = False) -> li
     out: list[Any] = []
     approved, bound, answers, history = _answer_data(core.events())
     confirmed = approved.get(record.id, set())
-    aliases = history.renumbers
-    if aliases and hasattr(core, "root"):
-        from iaso.ids.aliases import approval_aliases
-
-        alias = approval_aliases(core).get((record.id, record.hash))
-    else:
-        alias = None
     spoken = {} if verified_only else _message_sessions(core, record)
+
+    from functools import cache
+
+    @cache
+    def branch() -> str:
+        from iaso.understand.judge import _branch_of
+
+        return _branch_of(core.root)
+
     for entry in answers:
         p = entry.payload
         if p.get("non_answer") or p.get("study") or p.get("purpose") == "workflow":
@@ -186,11 +188,6 @@ def answer_entries(core: Any, record: Any, *, verified_only: bool = False) -> li
         asked = p.get("asked")
         if entry.digest in bound:
             asked = merge_asked(asked, bound[entry.digest])
-        if (entry.digest, record.id) in history.inactive:
-            continue
-        cutoff = history.cutoffs.get((entry.digest, record.id))
-        if cutoff is not None and cutoff != record.hash:
-            continue
         # A proof receipt already names the demonstration it answers. Only an
         # explicit question binding below also makes it evidence of intent.
         if entry.kind == "question-answer" and p.get("via") == "question-tool" \
@@ -207,14 +204,10 @@ def answer_entries(core: Any, record: Any, *, verified_only: bool = False) -> li
         if entry.kind not in ANSWER_VIA or ANSWER_VIA[entry.kind] != p.get("via") \
                 or not isinstance(asked, Mapping):
             continue
-        if any(isinstance(r, Mapping) and (
-                (r.get("id") == record.id
-                 and not history.moved(record.id, str(r.get("hash")), record.hash)
-                 and carries(str(r.get("hash")), record.hash, confirmed))
-                or (alias == (r.get("id"), r.get("hash"))
-                    and (entry.digest, alias[0]) not in history.inactive
-                    and history.cutoffs.get((entry.digest, alias[0]), alias[1]) == alias[1]))
-               for r in asked.get("records") or ()):
+        if any(isinstance(item, Mapping) and history.applies(
+                entry.digest, item, record.id, record.hash, confirmed,
+                branch=branch() if item.get("branch") and item.get("hash") != record.hash else "",
+        ) for item in asked.get("records") or ()):
             out.append(entry)
     return out
 
@@ -265,13 +258,20 @@ class EvidenceHistory:
         self.targets: dict[str, set[str]] = {}
         self.by_key: dict[str, set[tuple[str, str]]] = {}
         self.renumbers: set[tuple[str, str]] = set()
+        self.aliases: dict[tuple[str, str], tuple[str, str]] = {}
 
     def observe(self, event: Any) -> None:
         payload = event.payload
         if event.kind == "answer-unbound":
             self.inactive.update(self.by_key.pop(str(payload.get("key")), ()))
         elif event.kind == "renumber":
-            self.renumbers.add((str(payload.get("from")), str(payload.get("old_hash"))))
+            old_id, old_hash = payload.get("from"), payload.get("old_hash")
+            new_id, new_hash = payload.get("to"), payload.get("new_hash")
+            if all(isinstance(value, str) and value
+                   for value in (old_id, old_hash, new_id, new_hash)):
+                old = (old_id, old_hash)
+                self.renumbers.add(old)
+                self.aliases[(new_id, new_hash)] = self.aliases.get(old, old)
         elif event.kind in (*ANSWER_VIA, "answer-bound"):
             asked = payload.get("asked")
             if not isinstance(asked, Mapping):
@@ -298,8 +298,23 @@ class EvidenceHistory:
                     if targets is None or rid in targets:
                         self.cutoffs.setdefault((source, rid), str(item.get("hash")))
 
-    def moved(self, rid: str, version: str, current: str) -> bool:
-        return current != version and (rid, version) in self.renumbers
+    def applies(self, source: str, item: Mapping[str, Any], rid: str, version: str,
+                confirmed: Collection[str], *, branch: str = "") -> bool:
+        origin = str(item.get("id")), str(item.get("hash"))
+        alias = self.aliases.get((rid, version))
+        if (source, rid) in self.inactive or self.cutoffs.get((source, rid), version) != version:
+            return False
+        if alias == origin:
+            return ((source, origin[0]) not in self.inactive
+                    and self.cutoffs.get((source, origin[0]), origin[1]) == origin[1])
+        if origin[0] != rid or origin in self.renumbers and origin[1] != version:
+            return False
+        if origin[1] != version and item.get("branch") and item["branch"] != branch:
+            return False
+        if origin[1] != version and any(new_id == rid for new_id, _ in self.aliases):
+            # A colliding ID can also name a different record before it was renumbered.
+            return False
+        return carries(origin[1], version, confirmed)
 
 
 def merge_asked(earlier: Any, latest: Mapping[str, Any]) -> dict[str, Any]:
@@ -351,13 +366,21 @@ def answers_of(core: Any, record: Any, *, verified_only: bool = False
     if not verified_only:
         have = {e.digest for e in entries}
         entries.extend(e for e in decided_by(core, record) if e.digest not in have)
-    _, bound, _ = _answer_index(core.events())
+    approved, bound, _, history = _answer_data(core.events())
+    confirmed = approved.get(record.id, set())
+    branch = ""
+    if bound and hasattr(core, "root"):
+        from iaso.understand.judge import _branch_of
+
+        branch = _branch_of(core.root)
     rows = []
     for entry in entries:
         payload = entry.payload
         text = str(payload.get("answer") or payload.get("text") or "")
         asked = merge_asked(payload.get("asked"), bound.get(entry.digest) or {})
-        targets = [r for r in asked["records"] if r.get("id") == record.id]
+        targets = [target for target in asked["records"] if history.applies(
+            entry.digest, target, record.id, record.hash, confirmed, branch=branch
+        )]
         passages = [r.get("passage") for r in targets]
         if passages and all(p is not None for p in passages):
             text = "\n".join(text[start:end] for start, end in sorted(set(map(tuple, passages))))

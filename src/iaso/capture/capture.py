@@ -425,8 +425,10 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
                 superseded_lines.append(
                     f"iaso: {old}/{ex} is still verified by {test}: retire the test too "
                     f"(iaso unlink; drop it when it covers nothing else), DEC-065")
+    decision_ids = []
     for item in plan.decisions:
         record = new_record(core, "decision", item["fields"])
+        decision_ids.append(record.id)
         written.append(record.id)
         links.append(core.add_link(record.id, "derives_from", Target(record=intent_id)).id)
         decides = [sr_ids[int(r[1:]) - 1] if r.startswith("#") else r for r in item["decides"]]
@@ -455,7 +457,7 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
     # one cascade (SR-242): the judge job queued below asks judge and takes the fast track
     from iaso.understand.lineage import bind_links
 
-    bind_links(core, evidence, intent_id, sr_ids)
+    bind_links(core, evidence, intent_id, sr_ids, decision_ids)
     statuses = core.status(written + updated)
     lines = [f"{rid} {statuses[rid].confirmation}" for rid in written + updated]
     lines += [f"iaso: {m}" for m in plan.merged]

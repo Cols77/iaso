@@ -280,6 +280,7 @@ def _approve(core: Any, job: Job, ids: Sequence[str], item: Mapping[str, Any], b
     if answers:
         payload["answers"] = list(answers)
         payload["answer_lineage"] = 1
+        payload["answer_branch"] = _branch_of(core.root)
     out.append({"kind": "approval", "payload": payload})
     return out
 
@@ -538,6 +539,19 @@ def _stamp(question: dict[str, Any], branch: str) -> dict[str, Any]:
     if branch:
         question.setdefault("branch", branch)
     return question
+
+
+def question_targets(question: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Verified targets of a delivered question at the versions it actually asks about."""
+    if question.get("scope") == "unresolved":
+        return []
+    records = [dict(item) for item in question.get("records") or ()
+               if isinstance(item, Mapping)]
+    if question.get("scope") == "targeted":
+        for item in records:
+            item["branch"] = question.get("branch")
+            item["key"] = question.get("key")
+    return records
 
 
 def _branch_of(root: Any) -> str:
@@ -1264,8 +1278,7 @@ def _bind_earlier_answer(core: Any, session: str, worded: Mapping[str, Any]) -> 
              # one principle, and an option picked: the answer closes every copy on its topic
              "principle": principles.pop() if picked and len(principles) == 1 else "",
              "records": list({(r.get("id"), r.get("hash")): r for q in left
-                              if q.get("scope") != "unresolved"
-                              for r in q.get("records") or () if isinstance(r, Mapping)}.values())}
+                              for r in question_targets(q)}.values())}
     core.log_append_many("events", [("answer-bound", {"session": session, "answer": said.digest,
                                                       "asked": asked})])
     from iaso.understand import queue

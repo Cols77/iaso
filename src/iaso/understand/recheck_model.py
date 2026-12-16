@@ -120,7 +120,7 @@ def cited_answers_problem(payload: Mapping[str, Any], logged: Mapping[str, Mappi
     cited = payload.get("answers")
     if not isinstance(cited, list) or not cited:
         return f"{by} approval cites no answer of the owner"
-    asked: set[tuple[str, str, str]] = set()
+    asked: list[tuple[str, Mapping[str, Any]]] = []
     for digest in cited:
         answer = logged.get(str(digest))
         if answer is None or answer.get("via") not in ANSWER_VIA.values() \
@@ -129,19 +129,24 @@ def cited_answers_problem(payload: Mapping[str, Any], logged: Mapping[str, Mappi
                     answer.get("non_answer") or answer.get("study")
                     or answer.get("purpose") == "workflow"):
             return f"{by} approval cites an answer that is no earlier question-tool answer"
-        asked |= {(str(r.get("id")), str(r.get("hash")), str(digest))
-                  for r in answer["asked"].get("records") or () if isinstance(r, Mapping)}
+        asked.extend((str(digest), item) for item in answer["asked"].get("records") or ()
+                     if isinstance(item, Mapping))
     for item in payload.get("records") or ():
         if not isinstance(item, Mapping):
             continue
         rid, current = str(item.get("id")), str(item.get("hash"))
         done = {h for i, h in confirmed if i == rid}
-        if not any(i == rid and carries(h, current, done)
-                   and (not payload.get("answer_lineage") or history is None or (
-                       history.cutoffs.get((digest, rid), current) == current
-                       and (digest, rid) not in history.inactive
-                       and not history.moved(rid, h, current)))
-                   for i, h, digest in asked):
+        if payload.get("answer_lineage") and history is not None:
+            applicable = any(
+                history.applies(digest, target, rid, current, done,
+                                branch=str(payload.get("answer_branch") or ""))
+                for digest, target in asked
+            )
+        else:
+            applicable = any(target.get("id") == rid
+                             and carries(str(target.get("hash")), current, done)
+                             for _, target in asked)
+        if not applicable:
             return (f"{by} approval of {rid}: no cited answer was asked about it at that "
                     "version or an unconfirmed earlier one")
     return None

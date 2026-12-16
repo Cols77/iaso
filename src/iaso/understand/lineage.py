@@ -21,8 +21,10 @@ def checked_links(core: Any, raw: Any, plan: Any, request: str | None) -> list[t
         for entry in core.events()
         if entry.kind in ("question-answer", "pre-intent")
     }
+    positions = {digest: i for i, digest in enumerate(replies)}
     existing = {rid for rid, _ in plan.updates}
-    targets = existing | {"intent"} | {f"#{n + 1}" for n in range(len(plan.requirements))}
+    targets = (existing | {"intent"} | {f"#{n + 1}" for n in range(len(plan.requirements))}
+               | {f"decision:{n + 1}" for n in range(len(plan.decisions))})
     out = []
     for item in raw:
         if not isinstance(item, Mapping):
@@ -58,7 +60,7 @@ def checked_links(core: Any, raw: Any, plan: Any, request: str | None) -> list[t
         ):
             raise CaptureError("passage must name a nonempty range in the original reply")
         prior = item.get("supersedes")
-        if prior is not None and (prior == entry.digest or str(prior) not in replies):
+        if prior is not None and positions.get(str(prior), len(replies)) >= positions[entry.digest]:
             raise CaptureError("supersedes must name an earlier reply")
         if not str(item.get("point") or "").strip():
             raise CaptureError("answer link must name the clarification point")
@@ -66,19 +68,24 @@ def checked_links(core: Any, raw: Any, plan: Any, request: str | None) -> list[t
     return out
 
 
-def bind_links(core: Any, links: list[tuple], intent: str | None, requirements: list[str]) -> None:
+def bind_links(core: Any, links: list[tuple], intent: str | None, requirements: list[str],
+               decisions: list[str]) -> None:
     if not links:
         return
+    from iaso.understand.judge import _branch_of
+
     index = core.index()
+    branch = _branch_of(core.root)
     entries = []
     for entry, target, passage, prior, point, request in links:
-        rid = (
-            intent
-            if target == "intent"
-            else requirements[int(target[1:]) - 1]
-            if target.startswith("#")
-            else target
-        )
+        if target == "intent":
+            rid = intent
+        elif target.startswith("#"):
+            rid = requirements[int(target[1:]) - 1]
+        elif target.startswith("decision:"):
+            rid = decisions[int(target.split(":", 1)[1]) - 1]
+        else:
+            rid = target
         pin = {
             "id": rid,
             "hash": index[rid].hash,
@@ -86,6 +93,7 @@ def bind_links(core: Any, links: list[tuple], intent: str | None, requirements: 
             "supersedes": prior,
             "point": point,
             "request": request,
+            "branch": branch,
         }
         entries.append(
             (
@@ -101,22 +109,31 @@ def bind_links(core: Any, links: list[tuple], intent: str | None, requirements: 
 
 
 def evidence_for(core: Any, record: Any) -> list[dict[str, Any]]:
+    from iaso.understand.judge import _branch_of
     from iaso.understand.premise import _answer_data, answer_entries, merge_asked
 
-    _, bound, answers, history = _answer_data(core.events())
+    approved, bound, answers, history = _answer_data(core.events())
     applicable = {entry.digest for entry in answer_entries(core, record, verified_only=True)}
+    confirmed = approved.get(record.id, set())
+    branch = _branch_of(core.root) if applicable else ""
     evidence = []
     for entry in answers:
         payload = entry.payload
         asked = merge_asked(payload.get("asked"), bound.get(entry.digest) or {})
         for target in asked["records"]:
-            if target.get("id") != record.id:
-                continue
             version = target.get("hash")
-            used = entry.digest in applicable
+            renamed = history.aliases.get((record.id, record.hash)) == (target.get("id"), version)
+            if target.get("id") != record.id and not renamed:
+                continue
+            used = entry.digest in applicable and history.applies(
+                entry.digest, target, record.id, record.hash, confirmed, branch=branch
+            )
             status = "applicable" if used else "excluded"
             if used:
-                reason = "same version" if version == record.hash else "draft carried forward"
+                if renamed:
+                    reason = "same record before renumbering"
+                else:
+                    reason = "same version" if version == record.hash else "draft carried forward"
             elif (entry.digest, record.id) in history.inactive:
                 status = (
                     "superseded"

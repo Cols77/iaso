@@ -1313,3 +1313,21 @@ def test_pre_tool_call_judges_a_terminal_command_in_its_workdir(
     first, second = calls("pre-tool")
     assert first["cwd"] == str(work)
     assert second["cwd"] == str(project)
+
+
+@pytest.mark.sr("SR-611")
+def test_partial_hermes_replies_keep_the_native_question_slot(
+        project: Path, tmp_path: Path, monkeypatch) -> None:
+    ctx, calls = _hook_plugin(project, tmp_path, monkeypatch, "iaso_partial_reply")
+    questions = [{"id": name, "question": "Which setting?", "choices": ["A", "B"]}
+                 for name in ("first", "second")]
+    ctx.hooks["post_tool_call"](
+        tool_name="clarify", session_id="h1", tool_call_id="batch",
+        args={"questions": questions}, result={"responses": [{
+            "id": "second", "question": "Which setting?", "choices_offered": ["A", "B"],
+            "status": "answered", "user_response": "B",
+        }]},
+    )
+    (call,) = calls("question-answer", wait=1)
+    assert call["tool_response"]["answers_by_id"] == {"second": "B"}
+    assert call["tool_input"]["questions"][0]["id"] == "second"

@@ -427,8 +427,7 @@ def _match(core: Any, ctx: HookContext, entries: list[dict]) -> list[str]:
                               "scope": found.get("scope", "targeted"),
                               "records": _carried(core, list({
                                   (r.get("id"), r.get("hash")): r for q in group
-                                  if q.get("scope") != "unresolved"
-                                  for r in q.get("records") or () if isinstance(r, dict)
+                                  for r in judge.question_targets(q)
                               }.values()))}
             if covers or len(merged) > 1:
                 # every key it covers, whichever checkout's session filed it (report-307d2564)
@@ -458,17 +457,23 @@ def _carried(core: Any, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     its replacement (at the replacement's current hash), so the old question is closed by it
     and never asked again; any other record keeps the version asked."""
     index = core.index()
-    out: dict[str, dict[str, Any]] = {}
+    successors: dict[str, set[str]] = {}
+    for record in index.values():
+        for link in record.links:
+            if link.kind == "supersedes" and link.target.record:
+                successors.setdefault(link.target.record, set()).add(record.id)
+    out: dict[tuple[str, Any], dict[str, Any]] = {}
     for r in records:
         rid, seen = str(r.get("id")), set()
         item = r
         while rid in index and rid not in seen:
             seen.add(rid)
-            later = core.status([rid])[rid].superseded_by
-            if not later or later not in index:
+            newer = successors.get(rid, set())
+            if len(newer) != 1:
                 break
+            later = next(iter(newer))
             rid, item = later, {**r, "id": later, "hash": index[later].hash}
-        out.setdefault(rid, item)
+        out.setdefault((rid, item.get("hash")), item)
     return list(out.values())
 
 

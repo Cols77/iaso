@@ -174,3 +174,85 @@ def test_undo_changes_future_selection_without_rewriting_the_approval(world):  #
     assert premise.answer_entries(core, core.index()[record_id]) == []
     original_problem, latest_problem = approve(world, source, record_id)
     assert original_problem is None and latest_problem is not None
+
+
+def test_parallel_worktrees_keep_the_same_id_from_sharing_different_records(tmp_path):
+    from ids.gitrepo import add_worktree, make_repo, write
+
+    main = make_repo(tmp_path / "main")
+    parallel = add_worktree(main, tmp_path / "parallel", "parallel")
+    rid = "SR-001"
+    write(main, rid, "Main record", statement="Only public pages use the main cache.")
+    write(parallel, rid, "Parallel record", statement="The export defaults to CSV.")
+    core = open_core(main)
+    answer = _plain_answer(main, "main conversation")
+    core = open_core(main)
+    core.log_append(
+        "events",
+        "answer-bound",
+        {
+            "answer": answer,
+            "asked": {"records": [{"id": rid, "hash": core.index()[rid].hash, "branch": "main"}]},
+        },
+    )
+    core = open_core(parallel)
+    assert any(event.digest == answer for event in core.events())
+    assert premise.answer_entries(core, core.index()[rid], verified_only=True) == []
+    core = open_core(main)
+    assert [e.digest for e in premise.answer_entries(core, core.index()[rid])] == [answer]
+
+
+def test_replay_before_and_after_a_renumber_uses_the_same_binding(world):  # noqa: F811
+    from iaso.understand.lineage import evidence_for
+
+    old_id, new_id = "SR-001", "SR-073"
+    source = _plain_answer(world, "other")
+    bind(world, source, old_id)
+    core = open_core(world)
+    original = core.index()[old_id]
+    old_path = world / original.path
+    path = old_path.with_name(f"{new_id}.md")
+    path.write_text(old_path.read_text(encoding="utf-8").replace(old_id, new_id), encoding="utf-8")
+    old_path.unlink()
+    core = open_core(world)
+    renamed = core.index()[new_id]
+    core.log_append(
+        "events",
+        "renumber",
+        {
+            "from": old_id,
+            "to": new_id,
+            "old_hash": original.hash,
+            "new_hash": renamed.hash,
+        },
+    )
+    assert [(row["source"], row["reason"]) for row in evidence_for(core, renamed)] == [
+        (source, "same record before renumbering"),
+    ]
+    assert approve(world, source, new_id) == [None]
+
+    path.write_text(
+        path.read_text(encoding="utf-8").replace("within two seconds", "within three seconds"),
+        encoding="utf-8",
+    )
+    core = open_core(world)
+    assert premise.answer_entries(core, core.index()[new_id]) == []
+    first_problem, second_problem = approve(world, source, new_id)
+    assert first_problem is None and second_problem is not None
+
+
+def test_delayed_answer_stays_on_the_original_when_a_record_splits(world):  # noqa: F811
+    from ids.gitrepo import write
+
+    from iaso.contracts import Target
+    from iaso.hosts.claude_code.question_answer import _carried
+
+    original = "SR-001"
+    successors = ("SR-003", "SR-004")
+    core = open_core(world)
+    question_target = {"id": original, "hash": core.index()[original].hash}
+    for rid in successors:
+        write(world, rid, f"Requirement {rid}", statement="A part of the original requirement.")
+        core = open_core(world)
+        core.add_link(rid, "supersedes", Target(record=original))
+    assert _carried(core, [question_target]) == [question_target]

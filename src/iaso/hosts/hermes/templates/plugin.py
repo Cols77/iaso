@@ -316,16 +316,31 @@ def _answers(args: dict[str, Any], result: Any) -> tuple[list[dict[str, Any]], d
         except ValueError:
             return [], {}
     responses = result.get("responses") if isinstance(result, dict) else None
+    if not isinstance(responses, list):
+        return [], {}
     asked = [q for q in args.get("questions") or [] if isinstance(q, dict)]
     questions: list[dict[str, Any]] = []
     answers: dict[str, str] = {}
-    for index, response in enumerate(responses if isinstance(responses, list) else []):
+    for position, response in enumerate(responses):
         if not isinstance(response, dict):
             continue
-        own = asked[index] if index < len(asked) else {}
-        text = str(response.get("question") or own.get("question") or "")
+        text = response.get("question")
+        native_id = response.get("id")
+        matches = [(i, item) for i, item in enumerate(asked)
+                   if item.get("id") == native_id] if native_id is not None else []
+        if not matches and text:
+            matches = [(i, item) for i, item in enumerate(asked) if item.get("question") == text]
+        if len(matches) == 1:
+            index, own = matches[0]
+        elif len(responses) == len(asked) and (
+            not text or asked[position].get("question") == text
+        ):
+            index, own = position, asked[position]
+        else:
+            continue  # the host omitted the row or ID that would disambiguate the reply
+        text = str(text or own.get("question") or "")
         offered = response.get("choices_offered") or own.get("choices") or []
-        question_id = str(own.get("id") or index)
+        question_id = str(own.get("id") if own.get("id") is not None else index)
         questions.append({"id": question_id, "question": text, "options": [
             {"label": str(c), "description": ""} for c in offered]})
         given = response.get("user_response")
