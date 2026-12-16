@@ -77,12 +77,18 @@ def _premise_text(entry: Mapping[str, Any]) -> str:
     messages = [m for m in premise.get("messages") or () if isinstance(m, Mapping)]
     if not messages or all(m.get("partial") for m in messages):
         return ""            # the owner's words are not on file: nothing to ask judge about
-    parts = [str(m.get("text") or "") for m in messages]
+    times = premise.get("source_times") or {}
+
+    def cite(source: Mapping[str, Any]) -> str:
+        digest = str(source.get("digest") or "")
+        return f"Source {digest}, {times[digest]}:\n" if digest in times else ""
+
+    parts = [cite(m) + str(m.get("text") or "") for m in messages]
     if premise.get("question"):
         parts.insert(0, f"Question: {premise['question']}")
     for answer in premise.get("answers") or ():
         options = "; ".join(_option_text(o) for o in answer.get("options") or ())
-        parts.append(f"Question: {answer.get('question')}\nOptions: {options}\n"
+        parts.append(cite(answer) + f"Question: {answer.get('question')}\nOptions: {options}\n"
                      f"Answer: {answer.get('answer')}")
     for item in premise.get("review_candidates") or ():
         options = "; ".join(_option_text(option) for option in item.get("options", ()))
@@ -224,6 +230,11 @@ def _dump(inputs: Mapping[str, Any]) -> str:
     return json.dumps(inputs, ensure_ascii=False, sort_keys=True, indent=1)
 
 
+def input_size(job: Job, entry: Mapping[str, Any]) -> int:
+    """Size of the serialized user input if the record is sent alone."""
+    return len(_dump({**job.inputs, "records": [entry]}))
+
+
 def _split(job: Job, entries: list[Mapping[str, Any]]) -> list[list[Mapping[str, Any]]]:
     """The entries in consecutive parts each under ``INPUT_MAX`` as sent (SR-298 EX-2): a job
     is never failed for its size while its records can be sent apart."""
@@ -284,7 +295,7 @@ def cascade(core: Any, job: Job, *, system: str, schema: Mapping[str, Any],
     size_line = ""
     sizes = []
     for entry in entries:
-        size = len(_dump({**job.inputs, "records": [entry]}))
+        size = input_size(job, entry)
         if size > INPUT_MAX:
             oversized.append(entry)
             sizes.append(f"{entry.get('id')} ({size:,} characters)")

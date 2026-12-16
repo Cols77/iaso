@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from iaso.approvals import _prompt_snapshot, is_owner_entry
+from iaso.approvals import Refused, _checked_prompt, _prompt_snapshot, is_owner_entry
 from iaso.understand import premise
 
 _WORD = re.compile(r"[^\W\d_]{4,}", re.UNICODE)
@@ -58,7 +58,7 @@ class Sources:
 
     def linked(self, record: Any) -> list[dict[str, Any]]:
         if self.lineage is not None:
-            found = []
+            spans: dict[str, list[tuple[int, int] | None]] = {}
             for row in self.lineage(self.core, record):
                 if row["status"] != "applicable" or row.get("target") != {
                     "id": record.id,
@@ -68,15 +68,20 @@ class Sources:
                 entry = self.eligible.get(row["source"])
                 if entry is None:
                     continue
-                item = _answer(entry)
                 passage = row.get("passage")
                 if passage is not None:
                     start, end = passage
-                    if not 0 <= start < end <= len(item["answer"]):
+                    if not 0 <= start < end <= len(_answer(entry)["answer"]):
                         continue
-                    item["answer"] = item["answer"][start:end]
-                if item not in found:
-                    found.append(item)
+                    passage = (start, end)
+                spans.setdefault(entry.digest, []).append(passage)
+            found = []
+            for digest, passages in spans.items():
+                item = _answer(self.eligible[digest])
+                if None not in passages:
+                    ranges = sorted({p for p in passages if p is not None})
+                    item["answer"] = "\n".join(item["answer"][start:end] for start, end in ranges)
+                found.append(item)
             return found
         # Compatibility for pre-lineage jobs. Reuse the existing eligibility check and
         # require a recorded binding. Unbound answers are separately reviewable.
@@ -85,6 +90,18 @@ class Sources:
             for entry in premise.answer_entries(self.core, record)
             if entry.payload.get("asked") or self.bound.get(entry.digest)
         ]
+
+    def source_times(self, given: dict[str, Any]) -> dict[str, str]:
+        times = {}
+        for source in given["messages"]:
+            digest = source["digest"]
+            if digest in self.prompts:
+                times[digest] = str(self.prompts[digest].get("at") or "")
+        for source in given.get("answers", ()):
+            digest = source["digest"]
+            if digest in self.eligible:
+                times[digest] = self.eligible[digest].at
+        return times
 
     def select(self, text: str, given: dict[str, Any]) -> list[dict[str, Any]]:
         cited = {m["digest"] for m in given["messages"] if not m.get("partial")}
@@ -107,6 +124,10 @@ class Sources:
                 and _DIRECTIVE.search(words)
                 and len(overlap) >= (1 if same_session else 2)
             ):
+                try:
+                    _checked_prompt(digest, data)
+                except Refused:
+                    continue
                 candidates.append(
                     {
                         "source": digest,

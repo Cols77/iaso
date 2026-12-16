@@ -34,7 +34,7 @@ def test_receipts(repo, write_record):
     assert len(receipts) == 7
 
     def length(entry):
-        return len(verdict._dump({"records": [verdict._fitted(job, entry)]}))
+        return len(verdict._dump({"records": [entry]}))
 
     for entry in job.inputs["records"]:
         assert [a["answer"] for a in entry["premise"]["answers"]] == ["Four"]
