@@ -180,7 +180,7 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
     set), which no fast-track auto-judge approval confirms and a judge approval after a round
     confirms only whole; callers holding a Core use ``checked``/``remaining``."""
     from iaso.capture.autoapprove import recheck
-    from iaso.understand.premise import ANSWER_VIA, EvidenceHistory, merge_asked
+    from iaso.understand.premise import ANSWER_VIA, EvidenceHistory, answer_source, merge_asked
     from iaso.understand.recheck_model import (
         cited_answers_problem,
         from_request,
@@ -229,7 +229,7 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
         elif entry.kind == "calibration":
             calibrations[entry.digest] = entry
         elif entry.kind in ANSWER_VIA:
-            if ANSWER_VIA[entry.kind] == entry.payload.get("via"):
+            if answer_source(entry.kind, entry.payload):
                 answers[entry.digest] = entry.payload   # a pre-intent: the worker's only
         elif entry.kind == "answer-bound":
             target, asked = str(entry.payload.get("answer")), entry.payload.get("asked")
@@ -246,7 +246,7 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
                                          message_sessions=message_sessions)
             if problem is None and by == "auto-judge":
                 problem = recheck(entry, config, calibrations, prompts, approved, escalated,
-                                  cited)
+                                  cited, confirmed=confirmed, history=history)
             if problem is None and by == "auto-model" and entry.kind == "approval" \
                     and not from_request(entry, core):
                 problem = cited_answers_problem(entry.payload, cited, "auto-model",

@@ -166,7 +166,10 @@ def resolved_answers(payload: Mapping[str, Any], logged: Mapping[str, Mapping[st
     out: dict[str, Mapping[str, Any]] | None = None
     for digest in cited if isinstance(cited, list) else ():
         answer = logged.get(str(digest))
-        if answer is None or answer.get("via") != "question-tool":
+        if answer is None or (
+                answer.get("via") != "question-tool"
+                and not (answer.get("via") == "read" and answer.get("message_digest"))
+        ):
             continue
         asked: Any = bound.get(str(digest))
         if payload.get("answer_lineage"):

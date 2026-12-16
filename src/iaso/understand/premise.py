@@ -160,6 +160,22 @@ def _quote(record: Any) -> str:
 ANSWER_VIA = {"question-answer": "question-tool", "pre-intent": "read"}
 
 
+def answer_source(kind: str, payload: Mapping[str, Any]) -> bool:
+    via = payload.get("via")
+    return (kind in ANSWER_VIA and via == ANSWER_VIA[kind]) or (
+        kind == "question-answer" and via == "read" and bool(payload.get("message_digest"))
+    )
+
+
+def reply_text(core: Any, payload: Mapping[str, Any]) -> str:
+    """Return the original typed reply from the prompt log when the answer names it."""
+    if payload.get("via") == "read" and payload.get("message_digest"):
+        found = message_for(core, payload["message_digest"])
+        if found is not None:
+            return found["text"]
+    return str(payload.get("answer") or payload.get("text") or "")
+
+
 def answer_entries(core: Any, record: Any, *, verified_only: bool = False) -> list[Any]:
     """The owner's answers whose ``asked`` names ``record`` at its current version or at an
     earlier one never confirmed (SR-212 EX-6, SR-209 EX-4: the agent rewords the record to
@@ -201,8 +217,7 @@ def answer_entries(core: Any, record: Any, *, verified_only: bool = False) -> li
             # nothing already answered is asked again
             out.append(entry)
             continue
-        if entry.kind not in ANSWER_VIA or ANSWER_VIA[entry.kind] != p.get("via") \
-                or not isinstance(asked, Mapping):
+        if not answer_source(entry.kind, p) or not isinstance(asked, Mapping):
             continue
         if any(isinstance(item, Mapping) and history.applies(
                 entry.digest, item, record.id, record.hash, confirmed,
@@ -376,7 +391,7 @@ def answers_of(core: Any, record: Any, *, verified_only: bool = False
     rows = []
     for entry in entries:
         payload = entry.payload
-        text = str(payload.get("answer") or payload.get("text") or "")
+        text = reply_text(core, payload)
         asked = merge_asked(payload.get("asked"), bound.get(entry.digest) or {})
         targets = [target for target in asked["records"] if history.applies(
             entry.digest, target, record.id, record.hash, confirmed, branch=branch

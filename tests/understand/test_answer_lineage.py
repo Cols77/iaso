@@ -45,19 +45,23 @@ def bind(root, source, record_id):
     )
 
 
-def approve(root, digest, record_id):
+def approve(root, digest, record_id, by="auto-model"):
     core = open_core(root)
+    evidence = {"model": "haiku", "confidence": 0.9, "clear": True}
+    if by == "auto-judge":
+        evidence = {"score": 0.98, "confidence_label": "high",
+                    "claim_kind": "example-restatement"}
     with as_worker(root, SESSION):
         core.log_append(
             "events",
             "approval",
             {
                 "records": approval_items(core, [record_id]),
-                "by": "auto-model",
+                "by": by,
                 "prompt_digest": "sha256:x",
                 "job": "judge-1",
                 "answers": [digest],
-                "auto": {"model": "haiku", "confidence": 0.9, "clear": True},
+                "auto": evidence,
                 "answer_lineage": 1,
             },
         )
@@ -77,7 +81,8 @@ def test_successive_bindings_reach_selection_and_replay(world):  # noqa: F811
     assert approve(world, source, "SR-001") == [None, None]
 
 
-def test_confirmation_seals_the_version_that_used_the_answer(world):  # noqa: F811
+@pytest.mark.parametrize("by", ["auto-model", "auto-judge"])
+def test_confirmation_seals_the_version_that_used_the_answer(world, by):  # noqa: F811
     record_id = "SR-001"
     source = _plain_answer(world, "other")
     bind(world, source, record_id)
@@ -90,11 +95,11 @@ def test_confirmation_seals_the_version_that_used_the_answer(world):  # noqa: F8
     assert [entry.digest for entry in premise.answer_entries(core, core.index()[record_id])] == [
         source
     ]
-    assert approve(world, source, record_id) == [None]
+    assert approve(world, source, record_id, by) == [None]
     path.write_text(original.replace("within two seconds", "within four seconds"), encoding="utf-8")
     core = open_core(world)
     assert premise.answer_entries(core, core.index()[record_id]) == []
-    original_problem, latest_problem = approve(world, source, record_id)
+    original_problem, latest_problem = approve(world, source, record_id, by)
     assert original_problem is None
     assert latest_problem is not None
 
@@ -256,3 +261,76 @@ def test_delayed_answer_stays_on_the_original_when_a_record_splits(world):  # no
         core = open_core(world)
         core.add_link(rid, "supersedes", Target(record=original))
     assert _carried(core, [question_target]) == [question_target]
+
+
+def test_typed_clarification_before_capture_uses_the_original_prompt(world):  # noqa: F811
+    from iaso.capture.capture import capture
+    from iaso.contracts import Choice, ClarifyQuestion
+    from iaso.understand import clarify, files
+    from understand.test_judge_job import log_prompt
+
+    request = log_prompt(world, "Add report exports")
+    question = "Which reports?"
+    clarify.store_gap_questions(
+        world,
+        SESSION,
+        request,
+        [
+            ClarifyQuestion(
+                text=question,
+                choices=(
+                    Choice("Public", "change", "Publish only public reports"),
+                    Choice("All", "change", "Publish all reports"),
+                ),
+            )
+        ],
+    )
+    text = "Public reports only. Keep drafts private too."
+    reply = log_prompt(world, text)
+    core = open_core(world)
+    job = files.make_job(
+        clarify.kind,
+        SESSION,
+        clarify.SCHEMA_ID,
+        {
+            "message": {"text": text, "digest": reply},
+        },
+    )
+    result = clarify.apply(
+        core,
+        job,
+        {
+            "answers": {"question": question, "evidence": "Public reports only."},
+        },
+    )
+    [entry] = core.log_append_many(
+        "events", [(item["kind"], item["payload"]) for item in result.entries]
+    )
+    assert entry.payload["request"] == request
+    assert entry.payload["message_digest"] == reply
+    assert {option["label"] for option in entry.payload["options"]} == {"Public", "All"}
+    outcome = capture(
+        core,
+        {
+            "intent": "INT-001",
+            "decisions": [
+                {
+                    "question": question,
+                    "chosen": "Public reports only",
+                    "alternatives": ["All reports"],
+                }
+            ],
+            "answer_links": [
+                {
+                    "source": entry.digest,
+                    "target": "decision:1",
+                    "point": question,
+                    "passage": [21, 44],
+                }
+            ],
+        },
+        prompt_digest=request,
+    )
+    record = core.index()[outcome.written[0]]
+    [answer] = premise.answers_of(core, record, verified_only=True)
+    assert answer["answer"] == "Keep drafts private too"

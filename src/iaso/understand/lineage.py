@@ -14,12 +14,13 @@ def checked_links(core: Any, raw: Any, plan: Any, request: str | None) -> list[t
     if not isinstance(raw, list) or not request:
         raise CaptureError("answer_links requires a list and the original request")
     from iaso.approvals import find_prompt
+    from iaso.understand.premise import answer_source, reply_text
 
     session = find_prompt(core, request).get("session")
     replies = {
         entry.digest: entry
         for entry in core.events()
-        if entry.kind in ("question-answer", "pre-intent")
+        if answer_source(entry.kind, entry.payload)
     }
     positions = {digest: i for i, digest in enumerate(replies)}
     existing = {rid for rid, _ in plan.updates}
@@ -50,7 +51,7 @@ def checked_links(core: Any, raw: Any, plan: Any, request: str | None) -> list[t
             or payload.get("purpose") == "workflow"
         ):
             raise CaptureError("this reply cannot support a record")
-        answer = str(payload.get("answer") or payload.get("text") or "")
+        answer = reply_text(core, payload)
         passage = item.get("passage")
         if passage is not None and (
             not isinstance(passage, list)
@@ -110,7 +111,7 @@ def bind_links(core: Any, links: list[tuple], intent: str | None, requirements: 
 
 def evidence_for(core: Any, record: Any) -> list[dict[str, Any]]:
     from iaso.understand.judge import _branch_of
-    from iaso.understand.premise import _answer_data, answer_entries, merge_asked
+    from iaso.understand.premise import _answer_data, answer_entries, merge_asked, reply_text
 
     approved, bound, answers, history = _answer_data(core.events())
     applicable = {entry.digest for entry in answer_entries(core, record, verified_only=True)}
@@ -156,7 +157,7 @@ def evidence_for(core: Any, record: Any) -> list[dict[str, Any]]:
                     "source": entry.digest,
                     "question_id": payload.get("question_id"),
                     "question": payload.get("question"),
-                    "answer": payload.get("answer") or payload.get("text"),
+                    "answer": reply_text(core, payload),
                     "request": target.get("request") or payload.get("request"),
                     "point": target.get("point") or asked.get("principle"),
                     "purpose": payload.get("purpose", "intent"),
