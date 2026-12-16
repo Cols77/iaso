@@ -3,3 +3,16 @@
 Call `iaso.understand.lineage.evidence_for(core, record)` for a list of dictionaries in event order. The examples in [the fixture](fixtures/answer-lineage.json) use short synthetic digests. Join `source` to the immutable reply event digest. A passage is a half-open pair of Unicode character offsets in that reply, or null for the whole reply. One source may occur under multiple targets.
 
 Only rows with status `applicable` are record evidence. Check the entire target including its hash. `version` names the version addressed. A draft can carry forward until confirmation, after which only the confirmed wording retains that support. A later correction names its predecessor in `supersedes`. Keep earlier rows for explanation. Never promote an unresolved candidate, workflow receipt or withdrawn link. A null target can describe a request point before capture. Candidate records only route an unresolved question. Purpose and point belong to the question, independent of presentation and option labels. Ranking is downstream.
+
+The baseline reproduction exercises Codex's native ID mapping and IASO's judge selection and approval replay against synthetic records. The three checks fail on `67f4d23d2`. See [the executable reproductions](fixtures/check_answer_lineage_baseline.py).
+
+| Acceptance case | Expected evidence |
+| --- | --- |
+| Same wording within one batch, with different host IDs | The reply resolves to its own question. A partial response only supplies evidence for the answered question. |
+| Rewording, retry, or asynchronous delivery | Preserve the question identity when the host or registered presentation supplies it. Keep the wording and options of the actual presentation. A repeated delivery of the same reply preserves one source. |
+| Cancellation, dismissal, follow-up, workflow choice or reused label | No intent evidence arises without a reply that settles the point and a verified link. |
+| Missing targets or a pre-capture question | Keep the request and point. Deliver the question and report unresolved scope until specific links are verified. |
+| Multi-record reply, new requirement and correction | Connect each relevant passage to its own target. Keep the original replies and show the replacement link for the corrected passage. |
+| V1 reply, draft V2, V2 confirmation and V3 edit | The reply can support V2 through confirmation. V3 has no applicable evidence from that reply. Earlier approvals replay as they did when written. |
+| Undo, delayed reply, renumbering, split and supersession | An undone link stops applying. A delayed reply addresses its original point and version. A renumber carries a link when the record's identity can be verified. Split or replacement targets need explicit attribution. |
+| Parallel worktrees | Shared reply identity survives across checkouts. Bindings to distinct record versions remain distinct, including when the worktrees temporarily use the same record number. |

@@ -1,0 +1,64 @@
+"""Run the three report-67b5cbef reproductions against the pre-change checkout.
+
+From the root, with the IASO test environment active:
+PYTHONPATH=src:tests python -m pytest -p conftest -o addopts='' -q docs/fixtures/check_answer_lineage_baseline.py
+
+On the baseline each test fails. The assertions express the expected behavior.
+"""
+
+from iaso.api import open_core
+from iaso.hosts.codex.tools import _answers
+from iaso.understand.premise import answer_entries
+from understand.test_auto_model import _approve_citing, _plain_answer, world  # noqa: F401
+
+
+def bind(root, digest, record_id):
+    core = open_core(root)
+    core.log_append("events", "answer-bound", {
+        "session": "elsewhere", "answer": digest,
+        "asked": {"key": record_id, "records": [
+            {"id": record_id, "hash": core.index()[record_id].hash}
+        ]},
+    })
+
+
+def test_codex_identical_wording():
+    selected = _answers({
+        "tool_input": {"questions": [
+            {"id": key, "question": "Which setting?"} for key in ("a", "b")
+        ]},
+        "tool_response": {"answers": {"a": {"answers": ["First"]},
+                                      "b": {"answers": ["Second"]}}},
+    })
+    assert sorted(selected.values()) == ["First", "Second"]
+
+
+def test_two_bindings(world):
+    digest = _plain_answer(world, "elsewhere")
+    records = ["SR-001", "INT-001"]
+    for record_id in records:
+        bind(world, digest, record_id)
+    core = open_core(world)
+    selected = [record_id for record_id in records if answer_entries(core, core.index()[record_id])]
+    assert _approve_citing(world, digest) == [None]
+    assert _approve_citing(world, digest, "INT-001") == [None, None]
+    assert selected == records
+
+
+def test_confirmation_cutoff(world):
+    digest = _plain_answer(world, "elsewhere")
+    record_id = "SR-001"
+    bind(world, digest, record_id)
+    path = world / ".iaso/requirements/SR-001.md"
+    original = path.read_text(encoding="utf-8")
+
+    path.write_text(original.replace("within two seconds", "within three seconds"), encoding="utf-8")
+    core = open_core(world)
+    assert [entry.digest for entry in answer_entries(core, core.index()[record_id])] == [digest]
+    assert _approve_citing(world, digest) == [None]
+
+    path.write_text(original.replace("within two seconds", "within four seconds"), encoding="utf-8")
+    core = open_core(world)
+    selected = [entry.digest for entry in answer_entries(core, core.index()[record_id])]
+    replay = _approve_citing(world, digest)
+    assert (selected, bool(replay[-1])) == ([], True)
