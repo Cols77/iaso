@@ -112,6 +112,15 @@ class Sources:
         since = min(str(a.get("at") or "") for a in anchors)
         query = _terms(text + " " + str(given.get("question") or ""))
         linked = {a["digest"] for a in given.get("answers", ())}
+        # A typed answer can also be present in the prompt log. An identical whole
+        # answer already shown with its binding adds no evidence as a second copy.
+        for answer in given.get("answers", ()):
+            entry = self.eligible.get(answer["digest"])
+            if entry is None or entry.kind != "pre-intent":
+                continue
+            source = entry.payload.get("source")
+            if source in self.prompts and answer["answer"] == self.prompts[source].get("text"):
+                cited.add(source)
         candidates = []
         for digest, data, terms in self.owner_prompts:
             at = str(data.get("at") or "")
