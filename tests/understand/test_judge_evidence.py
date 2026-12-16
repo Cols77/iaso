@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import dataclasses
 import time
+from importlib.util import find_spec
 from statistics import median
 
 import pytest
@@ -100,3 +102,33 @@ def test_historical_worker_rebuild_gets_late_context(world):  # noqa: F811
     rebuilt = judge.recompute(open_core(world), old)
     (entry,) = rebuilt["records"]
     assert entry["premise"]["review_candidates"][0]["text"].startswith("Exception:")
+
+
+@pytest.mark.skipif(find_spec("iaso.understand.lineage") is None,
+                    reason="the Stage 2 answer withdrawal interface is required")
+def test_held_job_recomputes_after_oversized_answer_is_withdrawn(world):  # noqa: F811
+    core = configure(world)
+    record = core.index()["SR-001"]
+    core.log_append("events", "question-answer", {
+        "session": SESSION,
+        "via": "question-tool",
+        "question": "Which pages?",
+        "answer": "Public pages " + "x" * verdict.INPUT_MAX,
+        "asked": {"key": "scope", "records": [{"id": record.id, "hash": record.hash}]},
+    })
+    core = open_core(world)
+    job = judge.build(core, SESSION, records=[record.id])
+    decision = StubJev(.1)
+    model = FakeDispatcher({"judge": {"verdicts": [{"id": record.id, "verdict": "supported"}]}})
+    with pytest.raises(verdict.Waiting, match="too large"):
+        verdict.cascade(core, job, system="judge", schema={}, decider=decision, dispatcher=model)
+    assert not decision.calls and not model.calls
+
+    core.log_append("events", "answer-unbound", {"key": "scope", "session": SESSION})
+    core = open_core(world)
+    retry = dataclasses.replace(job, inputs=judge.recompute(core, job))
+    assert retry.inputs["records"][0]["hash"] == record.hash
+    assert not retry.inputs["records"][0]["premise"].get("answers")
+    result = verdict.cascade(core, retry, system="judge", schema={}, decider=decision,
+                             dispatcher=model)
+    assert len(model.calls) == 1 and not result.left
