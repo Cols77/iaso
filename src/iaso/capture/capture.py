@@ -101,7 +101,7 @@ class _Plan:
     def __init__(self, core: Core, doc: Mapping[str, Any]) -> None:
         if not isinstance(doc, Mapping):
             raise CaptureError("the capture document must be a mapping")
-        unknown = set(doc) - {"intent", "requirements", "decisions", "updates"}
+        unknown = set(doc) - {"intent", "requirements", "decisions", "updates", "answer_links"}
         if unknown:
             raise CaptureError("unknown keys in the capture document: "
                                + ", ".join(sorted(unknown)))
@@ -376,6 +376,9 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
         from iaso.approvals import find_prompt
 
         prompt_digest = str(find_prompt(core, prompt_digest)["digest"])
+    from iaso.understand.lineage import checked_links
+
+    evidence = checked_links(core, doc.get("answer_links"), plan, prompt_digest)
     if dry_run:
         lines = ["dry run: nothing written"]
         if plan.intent is not None:
@@ -450,6 +453,9 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
                 rewritten.hash != record.hash:
             again.append(record_id)
     # one cascade (SR-242): the judge job queued below asks judge and takes the fast track
+    from iaso.understand.lineage import bind_links
+
+    bind_links(core, evidence, intent_id, sr_ids)
     statuses = core.status(written + updated)
     lines = [f"{rid} {statuses[rid].confirmation}" for rid in written + updated]
     lines += [f"iaso: {m}" for m in plan.merged]

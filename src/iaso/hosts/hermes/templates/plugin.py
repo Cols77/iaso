@@ -325,13 +325,14 @@ def _answers(args: dict[str, Any], result: Any) -> tuple[list[dict[str, Any]], d
         own = asked[index] if index < len(asked) else {}
         text = str(response.get("question") or own.get("question") or "")
         offered = response.get("choices_offered") or own.get("choices") or []
-        questions.append({"question": text, "options": [
+        question_id = str(own.get("id") or index)
+        questions.append({"id": question_id, "question": text, "options": [
             {"label": str(c), "description": ""} for c in offered]})
         given = response.get("user_response")
         if isinstance(given, list):
             given = ", ".join(str(g) for g in given)
         if response.get("status") == "answered" and isinstance(given, str) and given and text:
-            answers[text] = given
+            answers[question_id] = given
     return questions, answers
 
 
@@ -341,11 +342,15 @@ def post_tool_call(**kwargs: Any) -> None:
     if tool == "clarify":  # the owner's own answer, whatever agent asked it
         questions, answers = _answers(args, kwargs.get("result"))
         if answers:
+            text_answers = {q["question"]: answers[q["id"]]
+                            for q in questions if q["id"] in answers}
             _run("question-answer", {"session_id": _session(kwargs),
+                                     "tool_use_id": kwargs.get("tool_call_id"),
                                      "tool_name": "AskUserQuestion",
                                      "tool_input": {"questions": questions},
                                      "tool_response": {"questions": questions,
-                                                       "answers": answers}},
+                                                       "answers_by_id": answers,
+                                                       "answers": text_answers}},
                  background=True)
         return
     if tool not in EDIT_TOOLS:

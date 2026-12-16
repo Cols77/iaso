@@ -180,7 +180,7 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
     set), which no fast-track auto-judge approval confirms and a judge approval after a round
     confirms only whole; callers holding a Core use ``checked``/``remaining``."""
     from iaso.capture.autoapprove import recheck
-    from iaso.understand.premise import ANSWER_VIA
+    from iaso.understand.premise import ANSWER_VIA, EvidenceHistory, merge_asked
     from iaso.understand.recheck_model import (
         cited_answers_problem,
         from_request,
@@ -189,6 +189,7 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
 
     answers: dict[str, Mapping[str, Any]] = {}   # the owner's question-tool answers so far
     bound: dict[str, Mapping[str, Any]] = {}     # SR-362: answer digest -> its bound 'asked'
+    history = EvidenceHistory()
     prompts: set[str] = set()
     said: dict[str, str] = {}   # DEC-116: the owner's text split out of shared entries
     calibrations: dict[str, LogEntry] = {}
@@ -211,6 +212,7 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
         return _message_sessions(core, core.index()[record_id], lookup())
 
     for entry in entries:
+        history.observe(entry)
         if entry.kind == "prompt":
             digest = entry.payload.get("digest")
             if isinstance(digest, str):
@@ -232,9 +234,7 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
         elif entry.kind == "answer-bound":
             target, asked = str(entry.payload.get("answer")), entry.payload.get("asked")
             if isinstance(asked, Mapping) and target in answers:
-                earlier = bound.get(target, {}).get("records") or ()   # one answer may be
-                bound[target] = {**asked, "records": [                 # bound more than once
-                    *earlier, *(asked.get("records") or ())]}
+                bound[target] = merge_asked(bound.get(target), asked)
         elif entry.kind in ("approval", "revocation"):
             problem = entry_problem(entry, prompts, affirmations, core)
             by = entry.payload.get("by")
@@ -250,10 +250,11 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
             if problem is None and by == "auto-model" and entry.kind == "approval" \
                     and not from_request(entry, core):
                 problem = cited_answers_problem(entry.payload, cited, "auto-model",
-                                                confirmed)
+                                                confirmed, history=history)
             if problem is None and by in ("auto-judge", "auto-model"):
                 problem = _split_set(entry.payload, escalated)
             if problem is None and entry.kind == "approval":
+                history.confirm(entry.payload)
                 confirmed.update((str(r.get("id")), str(r.get("hash")))
                                  for r in entry.payload.get("records") or []
                                  if isinstance(r, Mapping))
@@ -315,7 +316,8 @@ def escalated_of(core: Core) -> dict[str, frozenset[str]]:
 # and ``renumber`` for ``carry_renumbers``: a reader holding a Core loads these kinds only, so
 # a long-lived worker stays small as the log grows (report-30e224a3).
 CONFIRM_KINDS = ("prompt", "owner-words", "config", "calibration", "question-answer",
-                 "answer-bound", "pre-intent", "approval", "revocation", "renumber")
+                 "answer-bound", "answer-unbound", "pre-intent", "approval",
+                 "revocation", "renumber")
 
 
 def confirm_events(core: Any) -> Sequence[LogEntry]:

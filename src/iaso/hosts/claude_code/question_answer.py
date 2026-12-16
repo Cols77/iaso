@@ -60,7 +60,7 @@ def _answered(response: object) -> dict | None:
         response = {"content": response}
     if not isinstance(response, dict):
         return None
-    if isinstance(response.get("answers"), dict):
+    if isinstance(response.get("answers"), dict) or isinstance(response.get("answers_by_id"), dict):
         return response
     if isinstance(response.get("structuredContent"), dict):
         return _answered(response["structuredContent"])
@@ -84,21 +84,51 @@ def handle(ctx: HookContext) -> HookOutput | None:
     response = _answered(ctx.data.get("tool_response"))
     if not isinstance(asked, dict) or response is None:
         return None
-    answers = response.get("answers")
+    answers = response.get("answers_by_id")
+    by_id = isinstance(answers, dict)
+    if not by_id:
+        answers = response.get("answers")
     questions = asked.get("questions")
     if not isinstance(answers, dict) or not isinstance(questions, list):
         return None
+    from collections import Counter
+
+    from iaso.understand import files
+
+    turn = files.read_json(files.session_dir(ctx.root, ctx.session_id) / "turn.json") or {}
+    key_field = "id" if by_id else "question"
+    counts = Counter(item.get(key_field) for item in questions
+                     if isinstance(item, dict) and isinstance(item.get(key_field), str))
     entries = []
-    for item in questions:
-        if not isinstance(item, dict):
+    for position, item in enumerate(questions):
+        if not isinstance(item, dict) or not isinstance(item.get("question"), str):
             continue
-        answer = answers.get(item.get("question"))
+        key = item.get(key_field)
+        if not isinstance(key, str) or counts[key] != 1:
+            continue
+        answer = answers.get(key)
         if not isinstance(answer, str) or not answer:
             continue
         shown = [{"label": o.get("label"), "description": o.get("description") or ""}
                  for o in item.get("options") or [] if isinstance(o, dict)]
+        call = ctx.data.get("tool_use_id") or ctx.data.get("tool_call_id")
+        slot = key if by_id else position
+        identity = [ctx.session_id, call or turn.get("turn_id"), slot]
         entries.append({"session": ctx.session_id, "question": item["question"],
-                        "options": shown, "answer": answer, "via": "question-tool"})
+                        "question_id": files.digest_of(identity),
+                        "delivery": files.digest_of(identity) if call else None,
+                        "host_question_id": item.get("id"),
+                        "request": turn.get("prompt_digest"),
+                        "purpose": "unclassified",
+                        "point": item["question"],
+                        "options": shown, "answer": answer, "via": "question-tool",
+                        "lineage": 1})
+    if any(entry["delivery"] for entry in entries):
+        from iaso.api import open_core
+
+        prior = {e.payload["delivery"] for e in open_core(ctx.root).events()
+                 if e.kind == "question-answer" and e.payload.get("delivery")}
+        entries = [entry for entry in entries if entry["delivery"] not in prior]
     from iaso import timebox
 
     # one limit for the whole run: no step starts once it has passed, and no git call made
@@ -353,20 +383,13 @@ def _match(core: Any, ctx: HookContext, entries: list[dict]) -> list[str]:
     for entry in entries:
         key = key_of(entry["question"])
         covers = (worded.get(key) or {}).get("covers") or ()
-        found = next((q for q in left if q.get("key") == key), None) or next(
-            (q for q in left if q.get("key") in covers), None)  # SR-362: the agent's wording
-        mine = [q for q in left if q in own]
-        if found is None and len(mine) == 1 and key_of(entry["answer"]) in {
-                key_of(o.get("label")) for o in mine[0].get("options") or ()
-                if isinstance(o, dict)}:     # the one open question reworded: its option picked
-            found = mine[0]
-        if found is None and len(mine) > 1:
-            # a reworded question: the open questions offering the option, the nearest in words
-            picked = key_of(entry["answer"])
-            offering = [q for q in mine if picked in {
-                key_of(o.get("label")) for o in q.get("options") or () if isinstance(o, dict)}]
-            found = offering[0] if len(offering) == 1 else _nearest(
-                entry["question"], offering or mine)
+        found = next((q for q in left if q.get("key") == entry.get("host_question_id")), None)
+        if found is None:
+            candidates = [q for q in left if key_of(str(q.get("question") or "")) == key]
+            if len(candidates) == 1:
+                found = candidates[0]
+            elif covers:
+                found = next((q for q in left if q.get("key") in covers), None)
         if found is not None and entry["answer"] == owner_text.STUDY_FIRST:
             from iaso import study
 
@@ -395,10 +418,16 @@ def _match(core: Any, ctx: HookContext, entries: list[dict]) -> list[str]:
                                 and q.get("principle") == found.get("principle"))]
             if where := next((home[id(q)] for q in merged if id(q) in home), None):
                 relay[id(entry)] = where
+            entry["question_id"] = str(found.get("key"))
+            entry["purpose"] = "intent"
+            entry["request"] = found.get("request") or entry.get("request")
+            entry["point"] = found.get("principle") or found.get("question")
             entry["asked"] = {"job": found.get("job"), "key": found.get("key"),
                               "principle": found.get("principle") or "",
+                              "scope": found.get("scope", "targeted"),
                               "records": _carried(core, list({
                                   (r.get("id"), r.get("hash")): r for q in group
+                                  if q.get("scope") != "unresolved"
                                   for r in q.get("records") or () if isinstance(r, dict)
                               }.values()))}
             if covers or len(merged) > 1:
@@ -422,24 +451,6 @@ def _match(core: Any, ctx: HookContext, entries: list[dict]) -> list[str]:
             if _free_text(entry):
                 entry["free_text"] = True
     return matched
-
-
-def _nearest(asked: str, candidates: list[dict]) -> dict | None:
-    """The one candidate whose question shares most words with ``asked`` (at least half of the
-    smaller wording, and strictly more than any other); None when none stands out."""
-    from iaso.understand import judge
-
-    want = judge._tokens(judge.question_key(asked))
-    scored = []
-    for q in candidates:
-        words = judge._tokens(judge.question_key(str(q.get("question") or "")))
-        shared = len(want & words)
-        if want and words and shared * 2 >= min(len(want), len(words)):
-            scored.append((shared / len(want | words), q))
-    scored.sort(key=lambda s: -s[0])
-    if scored and (len(scored) == 1 or scored[0][0] > scored[1][0]):
-        return scored[0][1]
-    return None
 
 
 def _carried(core: Any, records: list[dict[str, Any]]) -> list[dict[str, Any]]:

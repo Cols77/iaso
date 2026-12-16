@@ -175,6 +175,9 @@ def record_chain(core: Any, record_id: str, statuses: Mapping[str, Any]) -> list
             lines.append(f"  decided: {other.id} \"{other.title}\""
                          + (f", chosen: {_clip(chosen, 80)}" if chosen else "")
                          + f" ({_state(core, other.id, statuses.get(other.id))})")
+    from iaso.understand.lineage import evidence_lines
+
+    lines.extend(evidence_lines(core, record))
     feature = fields.get("feature")
     if feature and feature in index:
         lines.append(f"  feature: {feature} \"{index[feature].title}\"")

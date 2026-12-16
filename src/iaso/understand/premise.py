@@ -160,7 +160,7 @@ def _quote(record: Any) -> str:
 ANSWER_VIA = {"question-answer": "question-tool", "pre-intent": "read"}
 
 
-def answer_entries(core: Any, record: Any) -> list[Any]:
+def answer_entries(core: Any, record: Any, *, verified_only: bool = False) -> list[Any]:
     """The owner's answers whose ``asked`` names ``record`` at its current version or at an
     earlier one never confirmed (SR-212 EX-6, SR-209 EX-4: the agent rewords the record to
     agree with the answer, and the reworded record goes back to the judge with that answer;
@@ -169,16 +169,32 @@ def answer_entries(core: Any, record: Any) -> list[Any]:
     last reply showed (``via: read``, SR-209 EX-2). Entries without that ``via`` or ``asked``
     (older ones) never count."""
     out: list[Any] = []
-    approved, bound, answers = _answer_index(core.events())
-    confirmed = approved.get(record.id, set())       # the record's approved hashes
-    spoken = _message_sessions(core, record)
+    approved, bound, answers, history = _answer_data(core.events())
+    confirmed = approved.get(record.id, set())
+    aliases = history.renumbers
+    if aliases and hasattr(core, "root"):
+        from iaso.ids.aliases import approval_aliases
+
+        alias = approval_aliases(core).get((record.id, record.hash))
+    else:
+        alias = None
+    spoken = {} if verified_only else _message_sessions(core, record)
     for entry in answers:
         p = entry.payload
-        asked = p.get("asked") or bound.get(entry.digest)
+        if p.get("non_answer") or p.get("study") or p.get("purpose") == "workflow":
+            continue
+        asked = p.get("asked")
+        if entry.digest in bound:
+            asked = merge_asked(asked, bound[entry.digest])
+        if (entry.digest, record.id) in history.inactive:
+            continue
+        cutoff = history.cutoffs.get((entry.digest, record.id))
+        if cutoff is not None and cutoff != record.hash:
+            continue
         # A proof receipt already names the demonstration it answers. Only an
         # explicit question binding below also makes it evidence of intent.
         if entry.kind == "question-answer" and p.get("via") == "question-tool" \
-                and not asked and not p.get("study") and not p.get("free_text") \
+                and not asked and not p.get("lineage") and not p.get("free_text") \
                 and not p.get("proof") \
                 and not p.get("non_answer") \
                 and p.get("session") in spoken and entry.at >= spoken[p.get("session")]:
@@ -191,8 +207,13 @@ def answer_entries(core: Any, record: Any) -> list[Any]:
         if entry.kind not in ANSWER_VIA or ANSWER_VIA[entry.kind] != p.get("via") \
                 or not isinstance(asked, Mapping):
             continue
-        if any(isinstance(r, Mapping) and r.get("id") == record.id
-               and carries(str(r.get("hash")), record.hash, confirmed)
+        if any(isinstance(r, Mapping) and (
+                (r.get("id") == record.id
+                 and not history.moved(record.id, str(r.get("hash")), record.hash)
+                 and carries(str(r.get("hash")), record.hash, confirmed))
+                or (alias == (r.get("id"), r.get("hash"))
+                    and (entry.digest, alias[0]) not in history.inactive
+                    and history.cutoffs.get((entry.digest, alias[0]), alias[1]) == alias[1]))
                for r in asked.get("records") or ()):
             out.append(entry)
     return out
@@ -202,6 +223,12 @@ _ANSWERS: list[Any] = [None, -1, None]
 
 
 def _answer_index(events: Sequence[Any]) -> tuple[dict[str, set[str]], dict[str, Any], list[Any]]:
+    approved, bound, answers, _ = _answer_data(events)
+    return approved, bound, answers
+
+
+def _answer_data(events: Sequence[Any]
+                 ) -> tuple[dict[str, set[str]], dict[str, Any], list[Any], EvidenceHistory]:
     """Once per event list (a judge job scanned the whole log for each of its records): the
     approved hashes by record id, SR-362's ``answer-bound`` asks by answer digest, and the
     answer entries, in log order."""
@@ -210,17 +237,78 @@ def _answer_index(events: Sequence[Any]) -> tuple[dict[str, set[str]], dict[str,
         approved: dict[str, set[str]] = {}
         bound: dict[str, Any] = {}
         answers: list[Any] = []
+        history = EvidenceHistory()
         for e in events:
+            history.observe(e)
+            if e.kind == "approval":
+                history.confirm(e.payload)
             if e.kind == "approval":
                 for r in e.payload.get("records") or ():
                     if isinstance(r, Mapping):
                         approved.setdefault(str(r.get("id")), set()).add(str(r.get("hash")))
             elif e.kind == "answer-bound":
-                bound[str(e.payload.get("answer"))] = e.payload.get("asked")
+                target, asked = str(e.payload.get("answer")), e.payload.get("asked")
+                if isinstance(asked, Mapping):
+                    bound[target] = merge_asked(bound.get(target), asked)
             elif e.kind in ANSWER_VIA:
                 answers.append(e)
-        _ANSWERS[:] = [events, len(events), (approved, bound, answers)]
+        _ANSWERS[:] = [events, len(events), (approved, bound, answers, history)]
     return _ANSWERS[2]
+
+
+class EvidenceHistory:
+    """State as of a point in the log, shared by selection and replay."""
+
+    def __init__(self) -> None:
+        self.inactive: set[tuple[str, str]] = set()
+        self.cutoffs: dict[tuple[str, str], str] = {}
+        self.targets: dict[str, set[str]] = {}
+        self.by_key: dict[str, set[tuple[str, str]]] = {}
+        self.renumbers: set[tuple[str, str]] = set()
+
+    def observe(self, event: Any) -> None:
+        payload = event.payload
+        if event.kind == "answer-unbound":
+            self.inactive.update(self.by_key.pop(str(payload.get("key")), ()))
+        elif event.kind == "renumber":
+            self.renumbers.add((str(payload.get("from")), str(payload.get("old_hash"))))
+        elif event.kind in (*ANSWER_VIA, "answer-bound"):
+            asked = payload.get("asked")
+            if not isinstance(asked, Mapping):
+                return
+            digest = str(payload.get("answer")) if event.kind == "answer-bound" else event.digest
+            for item in asked.get("records") or ():
+                if not isinstance(item, Mapping):
+                    continue
+                rid = str(item.get("id"))
+                self.targets.setdefault(digest, set()).add(rid)
+                if item.get("supersedes"):
+                    self.inactive.add((str(item["supersedes"]), rid))
+                keys = [item["key"]] if item.get("key") else asked.get("keys") or [asked.get("key")]
+                for key in keys:
+                    if key:
+                        self.by_key.setdefault(str(key), set()).add((digest, rid))
+
+    def confirm(self, payload: Mapping[str, Any]) -> None:
+        for item in payload.get("records") or ():
+            if isinstance(item, Mapping):
+                for digest in payload.get("answers") or ():
+                    source, rid = str(digest), str(item.get("id"))
+                    targets = self.targets.get(source)
+                    if targets is None or rid in targets:
+                        self.cutoffs.setdefault((source, rid), str(item.get("hash")))
+
+    def moved(self, rid: str, version: str, current: str) -> bool:
+        return current != version and (rid, version) in self.renumbers
+
+
+def merge_asked(earlier: Any, latest: Mapping[str, Any]) -> dict[str, Any]:
+    earlier = earlier or {}
+    records = [*(earlier.get("records") or ()), *(latest.get("records") or ())]
+    return {**earlier, **latest, "records": list({
+        (r.get("id"), r.get("hash"), r.get("key"), tuple(r.get("passage") or ())): r
+        for r in records if isinstance(r, Mapping)
+    }.values())}
 
 
 def _message_sessions(core: Any, record: Any, lookup: Any = None) -> dict[str, str]:
@@ -253,18 +341,29 @@ def carries(asked: str, current: str, confirmed: Collection[str]) -> bool:
     return asked == current or asked not in confirmed
 
 
-def answers_of(core: Any, record: Any) -> tuple[dict[str, Any], ...]:
+def answers_of(core: Any, record: Any, *, verified_only: bool = False
+               ) -> tuple[dict[str, Any], ...]:
     """The owner's question-tool answers about ``record`` at its current hash
     (``answer_entries``), as the judge is shown them. A decision also gets the answers to its
     own question (``decided_by``) however they name their records: a decision written from an
     answer is not in that answer's ``asked``, and judged without it the owner is asked again."""
-    entries = answer_entries(core, record)
-    have = {e.digest for e in entries}
-    entries = [*entries, *(e for e in decided_by(core, record) if e.digest not in have)]
-    return tuple({"digest": e.digest, "question": str(e.payload.get("question") or ""),
-                  "options": list(e.payload.get("options") or ()),
-                  "answer": str(e.payload.get("answer") or e.payload.get("text") or "")}
-                 for e in entries)
+    entries = answer_entries(core, record, verified_only=verified_only)
+    if not verified_only:
+        have = {e.digest for e in entries}
+        entries.extend(e for e in decided_by(core, record) if e.digest not in have)
+    _, bound, _ = _answer_index(core.events())
+    rows = []
+    for entry in entries:
+        payload = entry.payload
+        text = str(payload.get("answer") or payload.get("text") or "")
+        asked = merge_asked(payload.get("asked"), bound.get(entry.digest) or {})
+        targets = [r for r in asked["records"] if r.get("id") == record.id]
+        passages = [r.get("passage") for r in targets]
+        if passages and all(p is not None for p in passages):
+            text = "\n".join(text[start:end] for start, end in sorted(set(map(tuple, passages))))
+        rows.append({"digest": entry.digest, "question": str(payload.get("question") or ""),
+                     "options": list(payload.get("options") or ()), "answer": text})
+    return tuple(rows)
 
 
 def _norm(text: Any) -> str:
@@ -283,7 +382,8 @@ def decided_by(core: Any, record: Any) -> list[Any]:
     for e in _answer_index(core.events())[2]:    # SR-450: the job's one scan of the log
         p = e.payload
         if e.kind != "question-answer" or p.get("via") != "question-tool" \
-                or p.get("non_answer") or _norm(p.get("question")) != question:
+                or p.get("non_answer") or p.get("lineage") or p.get("proof") \
+                or _norm(p.get("question")) != question:
             continue
         picked = _norm(p.get("answer"))
         if picked and (chosen == picked or chosen.startswith(picked)):
@@ -337,7 +437,8 @@ def _said_corpus(said: Sequence[tuple[str, str]]) -> str:
 
 
 def premise_of(core: Any, record: Any, *, statuses: Mapping[str, Any] | None = None,
-               known: Mapping[str, Mapping[str, Any]] | None = None) -> Premise:
+               known: Mapping[str, Mapping[str, Any]] | None = None,
+               verified_only: bool = False) -> Premise:
     """The premise of ``record`` (see the module docstring)."""
     index = core.index()
     sources = [record] if record.kind == "intent" else _parents(index, record)
@@ -367,7 +468,7 @@ def premise_of(core: Any, record: Any, *, statuses: Mapping[str, Any] | None = N
     if not messages:
         fragment = " ".join(q for q in (_quote(s) for s in sources) if q)
     return Premise(messages=tuple(messages), question=question, parent=parent,
-                   fragment=fragment, answers=answers_of(core, record))
+                   fragment=fragment, answers=answers_of(core, record, verified_only=verified_only))
 
 
 def _digest_matches(digest: str, text: str) -> bool:
