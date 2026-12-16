@@ -36,11 +36,12 @@ def test_logs_question_options_and_answer(repo: Path, hook_input) -> None:  # EX
                                   "answers": {"Run the slow tests now or later?": "later"}})
     assert out == ""
     (entry,) = _answers(repo)
-    assert entry.payload == {"session": "test-session",
-                             "question": "Run the slow tests now or later?",
-                             "options": [{"label": "now", "description": ""},
-                                         {"label": "later", "description": ""}],
-                             "answer": "later", "via": "question-tool"}
+    assert entry.payload["session"] == "test-session"
+    assert entry.payload["question"] == "Run the slow tests now or later?"
+    assert entry.payload["options"] == [{"label": "now", "description": ""},
+                                        {"label": "later", "description": ""}]
+    assert entry.payload["answer"] == "later" and entry.payload["via"] == "question-tool"
+    assert entry.payload["question_id"]
 
 
 def test_an_answer_that_says_confirm_confirms_nothing(repo: Path, hook_input) -> None:  # EX-2
