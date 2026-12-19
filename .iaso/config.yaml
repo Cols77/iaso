@@ -40,8 +40,6 @@ verify:
     - tests/rename/test_convert_old_name.py
 judgment:
   backend: judge
-  judge:
-    credential_env: OPENROUTER_API_KEY
 auto_approve:
   enabled: true
   backend: judge
