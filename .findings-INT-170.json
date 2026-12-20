@@ -1,4 +1,0 @@
-{"revision": "ea411d73bfa154efd910dc96b146ec843ec31d2610b3ef9d58b3798fe5e0ee9f",
- "findings": [
-  {"level": "low", "what": "P11b's fallback for a path no access row names (a new untracked root foo.py stays frozen as code, an unnamed .iaso/ path as records) keeps today's behaviour, so no test fails for it now and none pins it; the P11b build should add one assertion (an untracked root foo.py is refused at clarify) beside test_591. Found and corrected in this round: the plan and brief had left that fallback unstated, so moving to access.row_for alone would have silently unfrozen new source files at clarify (SR-589)."}
- ]}
