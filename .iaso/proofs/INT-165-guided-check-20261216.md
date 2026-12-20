@@ -22,3 +22,9 @@ The 534 MB measurement is the separate full upkeep measurement. The idle-path ch
 In the GitHub repository, open **Settings**. On the **General** page, scroll to **Social preview** and select **Edit**, then **Upload an image…**. Choose `docs/assets/social-preview.png` from the baseline checkout. The supplied image is 1280 × 640 pixels.
 
 [GitHub’s social preview instructions](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/customizing-your-repositorys-social-media-preview)
+
+## Clean cloud install recheck
+
+On 20 December 2026, the IASO runner cloned public baseline `04f7fb844` and used a fresh Claude Code configuration and a fresh consumer Git repository. Claude Code 2.1.332 installed `iaso@iaso` from the pinned checkout. The three free-shipping tests passed. The first run created the records but left them uncommitted because Git had no author identity. With repository-local author settings, a second fresh run committed the initialization as `iaso: records written`, left `.iaso/` clean, and reported `aligned · nothing checked (no requirements)`.
+
+The runner was signed out of Claude Code. This check covered installation, initialization and the example. It did not exercise a live intent loop, clarification, or background process memory.

@@ -16,6 +16,14 @@ each step needs and what it may cost. IASO is early alpha; expect rough edges.
 No repository to spare? Try the copy-and-play project in
 [examples/free-shipping](../examples/free-shipping/README.md) first.
 
+Set a Git author name and email in the repository if you haven't already. IASO uses
+this identity to commit its initial setup. Use your own name and email in these commands:
+
+```sh
+git config --local user.name "Your Name"
+git config --local user.email "you@example.com"
+```
+
 ## 1. Install
 
 In Claude Code:
