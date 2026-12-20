@@ -16,3 +16,9 @@ The 534 MB measurement is the separate full upkeep measurement. The idle-path ch
 - The [Actions run for the public baseline commit](https://github.com/Cols77/iaso/actions/runs/49215261459) lists all five jobs as successful. This run covers public commit `04f7fb844368e23d623fe9d16eda754d8c3f0abf`.
 - At that commit, GitHub lists the README, license, contributing guide, security policy, changelog, issue templates, and the social preview image file. Repository metadata shows the description and eight topics.
 - The GitHub API returned empty release and tag lists. The social preview file was checked, but whether it is applied in GitHub Settings was not verified.
+
+## Apply the social preview
+
+In the GitHub repository, open **Settings**. On the **General** page, scroll to **Social preview** and select **Edit**, then **Upload an image…**. Choose `docs/assets/social-preview.png` from the baseline checkout. The supplied image is 1280 × 640 pixels.
+
+[GitHub’s social preview instructions](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/customizing-your-repositorys-social-media-preview)
