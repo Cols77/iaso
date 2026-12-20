@@ -32,3 +32,11 @@ The runner was signed out of Claude Code. This check covered installation, initi
 ### Codex cloud evaluator retry
 
 The runner loaded candidate `93f725c7e` and dispatched the onboarding proof through Codex CLI 0.173.0. The login-status command succeeded, but the live Codex call failed when it tried to refresh the access token. The evaluator returned `could not check` before exercising onboarding. This run provides no live-workflow, test or memory result.
+
+### Codex cloud onboarding exercise
+
+After reauthentication, the independent Codex evaluator on candidate `4f317eb09` reached its eight-minute limit and returned `could not check`. A bounded, scripted exercise then installed IASO for Codex 0.173.0 from public baseline `04f7fb844` in a fresh consumer repository on the same runner.
+
+Codex asked whether exactly EUR 100 qualified for free shipping and left the application unchanged until the scripted reply. It then implemented the rule in its workspace sandbox. Three tests passed, with an independent assertion that EUR 99 and EUR 100 each pay EUR 5 and EUR 101 ships free. The sampler observed one IASO worker, peak combined RSS 15,524 KiB, and zero workers at its final sample.
+
+IASO capture failed while reserving an ID because Codex protects the repository's `.git` metadata in workspace-write mode. IASO status showed zero requirements, explain found no shipping rule, and the changed files remained untraced. This demonstrates the Codex clarification and implementation turns, but it does not verify the IASO onboarding proof end to end.
