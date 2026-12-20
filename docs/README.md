@@ -9,6 +9,7 @@ Start with [getting-started.md](getting-started.md) if you are new. The project'
 | Document | Status | What it is for |
 |---|---|---|
 | getting-started.md | current | Step-by-step first use with Claude Code |
+| how-it-works.md | current | How IASO records intent, checks evidence and holds a merge |
 | hosts.md | current, partly; Hermes runtime activation unverified | Capability tables for each host |
 | deliveries/INT-162.md | historical | How the settings pane (INT-162) compares with its opening example |
 | deliveries/int-159-delivery.md | historical | How the delivered work of INT-159 compares with its opening example |
