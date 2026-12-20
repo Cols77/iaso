@@ -1,0 +1,7 @@
+lint: success
+plugin: success
+tests (macos-latest): success
+tests (ubuntu-latest): success
+tests (windows-latest): success
+PASS: 04f7fb844 has all five green jobs, strict plugin validation, and four documented Windows exceptions.
+https://github.com/Cols77/iaso/actions/runs/49215261459
