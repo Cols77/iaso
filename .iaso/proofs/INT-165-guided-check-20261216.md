@@ -10,3 +10,9 @@ Run from the repository with `bash .iaso/proofs/INT-165-guided-check.sh`.
 - No background IASO processes remained in the clean folder.
 
 The 534 MB measurement is the separate full upkeep measurement. The idle-path check is the passing seven-test run.
+
+## GitHub recheck
+
+- The [Actions run for the public baseline commit](https://github.com/Cols77/iaso/actions/runs/49215261459) lists all five jobs as successful. This run covers public commit `04f7fb844368e23d623fe9d16eda754d8c3f0abf`.
+- At that commit, GitHub lists the README, license, contributing guide, security policy, changelog, issue templates, and the social preview image file. Repository metadata shows the description and eight topics.
+- The GitHub API returned empty release and tag lists. The social preview file was checked, but whether it is applied in GitHub Settings was not verified.
