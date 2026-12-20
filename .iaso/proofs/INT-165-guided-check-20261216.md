@@ -40,3 +40,9 @@ After reauthentication, the independent Codex evaluator on candidate `4f317eb09`
 Codex asked whether exactly EUR 100 qualified for free shipping and left the application unchanged until the scripted reply. It then implemented the rule in its workspace sandbox. Three tests passed, with an independent assertion that EUR 99 and EUR 100 each pay EUR 5 and EUR 101 ships free. The sampler observed one IASO worker, peak combined RSS 15,524 KiB, and zero workers at its final sample.
 
 IASO capture failed while reserving an ID because Codex protects the repository's `.git` metadata in workspace-write mode. IASO status showed zero requirements, explain found no shipping rule, and the changed files remained untraced. This demonstrates the Codex clarification and implementation turns, but it does not verify the IASO onboarding proof end to end.
+
+### Codex cloud exercise with approved capture
+
+The follow-up run used a fresh consumer repository and the same public baseline. Codex asked the operator to choose the exact threshold and whether the boundary qualified. After the operator supplied the scripted choice, the reviewed `iaso capture` command ran in the fixture terminal under the approved procedure. It created a proposed intent, requirement and decision. The quote was not bound to a logged owner message.
+
+Codex resumed with its normal workspace sandbox and implemented free shipping strictly above EUR 100. All three tests passed, and a separate assertion checked the shipping fees at EUR 99, 100 and 101. IASO recorded the fixture test output as evidence. `iaso explain` resolved the rule to its intent, decision, examples, implementation and tests. The links were current. IASO still listed the three records as proposed and showed a pending question about the original wording. The headless exchange did not settle that question through Codex's synchronous question tool, and the independent evaluator has not verified this run.
