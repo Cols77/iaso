@@ -28,3 +28,7 @@ In the GitHub repository, open **Settings**. On the **General** page, scroll to 
 On 20 December 2026, the IASO runner cloned public baseline `04f7fb844` and used a fresh Claude Code configuration and a fresh consumer Git repository. Claude Code 2.1.332 installed `iaso@iaso` from the pinned checkout. The three free-shipping tests passed. The first run created the records but left them uncommitted because Git had no author identity. With repository-local author settings, a second fresh run committed the initialization as `iaso: records written`, left `.iaso/` clean, and reported `aligned · nothing checked (no requirements)`.
 
 The runner was signed out of Claude Code. This check covered installation, initialization and the example. It did not exercise a live intent loop, clarification, or background process memory.
+
+### Codex cloud evaluator retry
+
+The runner loaded candidate `93f725c7e` and dispatched the onboarding proof through Codex CLI 0.173.0. The login-status command succeeded, but the live Codex call failed when it tried to refresh the access token. The evaluator returned `could not check` before exercising onboarding. This run provides no live-workflow, test or memory result.
