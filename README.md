@@ -41,7 +41,7 @@ You need Claude Code, git, a repository with pytest tests, and uv or Python 3.12
 /plugin install iaso@iaso
 ```
 
-In your project, run `/iaso:iaso init` and restart the session. The optional judge uses an OpenRouter key and stays off until you set it up. Follow the [getting started guide](docs/getting-started.md) for the first intent.
+In your project, run `/iaso:iaso init`. Restart the session. The optional judge uses an OpenRouter key and stays off until you ask to set up the judge. Then type `/iaso intent <your idea>` to start, `/iaso status` to see where things stand and `/iaso go` to release a held check; `iaso --help` lists the rest. The [getting started guide](docs/getting-started.md) walks through the first intent.
 
 ## Supported hosts
 
