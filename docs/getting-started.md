@@ -24,6 +24,18 @@ git config --local user.name "Your Name"
 git config --local user.email "you@example.com"
 ```
 
+### If you use Codex
+
+Install the Codex integration with `iaso hosts install codex` and trust the IASO hooks when
+Codex prompts you. See the [host guide](hosts.md)
+for the hook and status details.
+
+During capture, IASO reserves record IDs in Git. The default Codex sandbox protects Git
+metadata, so the capture command can need an explicit approval. Review the proposed capture
+document and approve that command only if it matches your request. If your session cannot
+offer a command approval, run the reviewed `iaso capture` command from your terminal in the
+same repository, then continue in Codex with its normal sandbox.
+
 ## 1. Install
 
 In Claude Code:
