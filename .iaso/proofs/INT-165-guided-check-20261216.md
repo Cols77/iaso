@@ -48,3 +48,9 @@ The follow-up run used a fresh consumer repository and the same public baseline.
 Codex resumed with its normal workspace sandbox and implemented free shipping strictly above EUR 100. All three tests passed, and a separate assertion checked the shipping fees at EUR 99, 100 and 101. IASO recorded the fixture test output as evidence. `iaso explain` resolved the rule to its intent, decision, examples, implementation and tests. The links were current. IASO still listed the three records as proposed and showed a pending question about the original wording. The headless exchange did not settle that question through Codex's synchronous question tool, and the independent evaluator has not verified this run.
 
 Sampling started after the fixture was active. It saw one IASO worker, with peak combined resident memory of 28,256 KiB and no worker at the final sample.
+
+## Public exposure screen
+
+The exact public baseline tree at `04f7fb844368e23d623fe9d16eda754d8c3f0abf` was screened for common private-key markers, selected GitHub/OpenRouter/AWS credential shapes, machine-path strings, and tracked blobs over 10 MiB. No tracked text matched the selected key or credential patterns. Machine-path strings matched 418 tracked files, including 396 under the IASO log. Four tracked JSONL logs exceeded 10 MiB, ranging from about 25 to 90 MiB. No matched contents were printed.
+
+This was a targeted scan of the already-public snapshot. It did not classify the path matches, scan the full commit history for secrets, or audit the separate local integration branch for publication. Those limits leave the independent exposure proof open. The findings above concern material already in the public tree.
