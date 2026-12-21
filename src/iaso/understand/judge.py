@@ -788,8 +788,6 @@ def open_questions(core: Any, session: str, *, statuses: Mapping[str, Any] | Non
         labels = [_MARKER.sub("", str(o.get("label") or "")) for o in q.get("options") or ()
                   if isinstance(o, Mapping)]
         key = str(q.get("point_key") or q.get("key") or "")
-        if "point_key" in q:
-            labels = []
         return bool((labels or key) and (
             _answered_by(core, index, ids, labels, key, statuses=statuses, read=read)
             or _answered_elsewhere(core, ids, labels, key, read=read)))
@@ -1169,22 +1167,25 @@ def _questions(core: Any, job: Job, answer: Mapping[str, Any], judged: Mapping[s
     shaped: list[dict[str, Any]] = []
     why: list[tuple[str, str]] = []
     raw_questions = answer.get("questions") or ()
-    from collections import Counter
-
-    counts = Counter(_flat(raw.get("question")) for raw in raw_questions
-                     if isinstance(raw, Mapping))
-    for slot, raw in enumerate(raw_questions):
-        made, reason = _shaped(core, raw, job, judged, index)
+    made_all = [_shaped(core, raw, job, judged, index) for raw in raw_questions]
+    # the same words about different records are different questions; about the same, one
+    sets: dict[str, set[tuple[str, ...]]] = {}
+    for m, _ in made_all:
+        if m:
+            sets.setdefault(question_key(m["question"]), set()).add(
+                tuple(r["id"] for r in m["records"]))
+    for slot, (raw, (made, reason)) in enumerate(zip(raw_questions, made_all, strict=True)):
+        point_key = question_key(_flat(raw.get("question"))) if made else ""
         if made:
-            made["point_key"] = question_key(_flat(raw.get("question")))
-            if counts[_flat(raw.get("question"))] > 1:
+            made["point_key"] = point_key
+            if len(sets[question_key(made["question"])]) > 1:
                 made["key"] = files.digest_of([job.id, slot])
         ids = [r["id"] for r in made["records"]] if made else []
-        point_key = question_key(_flat(raw.get("question"))) if made else ""
+        labels = [_MARKER.sub("", o["label"]) for o in made["options"]] if made else []
         done = made and made.get("scope") != "unresolved" and (
-            _answered_by(core, index, ids, (), point_key)
+            _answered_by(core, index, ids, labels, point_key)
             or _answered_before(core, index, made, job)
-            or _answered_elsewhere(core, ids, (), point_key))
+            or _answered_elsewhere(core, ids, labels, point_key))
         if made is None or done:   # shortcut: an answered question is dropped, its records wait
             asked = _flat(raw.get("question")) if isinstance(raw, Mapping) else ""
             why.append((asked, reason or f"the owner already answered it ({done})"))
