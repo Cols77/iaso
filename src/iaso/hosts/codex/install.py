@@ -213,6 +213,25 @@ def install(root: Path, *, launcher: str = "auto", dry_run: bool = False) -> Ins
     return report
 
 
+def refresh(root: Path) -> bool:
+    """At Codex's session start: when this iaso (the checkout's own code, so main's once landed)
+    would write a different .codex/hooks.json than the installed one, reinstall. No version
+    stamp: a stamp would change on every release and ask the owner to trust the hooks again
+    each time; comparing content asks only when the hooks really changed."""
+    hooks_path, _ = _paths(root)
+    if not installed_events(root):
+        return False
+    try:
+        want = _hooks_data(hooks_path, host_argv(root, launcher_argv(root, "auto")))
+        have = read_json_object(hooks_path)
+    except InstallError:
+        return False
+    if want == have:
+        return False
+    install(root)
+    return True
+
+
 def uninstall(root: Path, *, dry_run: bool = False) -> InstallReport:
     root = Path(root)
     report = InstallReport()
@@ -244,6 +263,10 @@ def status(root: Path) -> list[str]:
                                       else "missing") + " (AGENTS.md, iaso turn start/end)"]
     lines += marker_lines(state["marker"], "through shell_environment_policy in "
                           ".codex/config.toml")
+    if events and "PreToolUse" not in events:   # the old three-hook file: nothing re-runs install
+        lines.append("WRITE GUARD INACTIVE: no PreToolUse hook, so native shell and patch writes "
+                     "reach the default checkout unguarded; run `iaso hosts install codex`, "
+                     "then trust the new hooks in Codex")
     if "PostToolUse" in events:
         lines.append("proof answers: synchronous request_user_input where Codex offers it; "
                      "async question replies leave the proof open")

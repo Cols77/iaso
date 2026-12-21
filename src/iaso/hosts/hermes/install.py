@@ -306,6 +306,23 @@ def install(root: Path, *, launcher: str = "auto", dry_run: bool = False) -> Ins
     return report
 
 
+def refresh(root: Path) -> bool:
+    """At Hermes's session start: when this iaso would write different plugin files than the
+    installed ones, reinstall (the plugin is bound to this project or untouched). True when
+    it rewrote them; a Hermes restart is needed to load the new plugin."""
+    base = plugin_dir()
+    bound = bound_root(base)
+    if bound is None or bound.resolve() != Path(root).resolve():
+        return False
+    try:
+        if not install(root, dry_run=True).changed:
+            return False
+        install(root)
+    except InstallError:
+        return False
+    return True
+
+
 def uninstall(root: Path, *, dry_run: bool = False) -> InstallReport:
     root = Path(root)
     report = InstallReport()

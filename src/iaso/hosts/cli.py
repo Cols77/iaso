@@ -183,6 +183,15 @@ def hook_main(argv: list[str], start: float | None = None) -> int:
         from iaso.hosts.codex import tools
 
         return tools.run(rest[0], data, root=opts.get("--root"), start=start)
+    if host in ("codex", "hermes") and rest[0] == "session-start":
+        import importlib
+
+        from iaso.hosts.claude_code.hookio import find_hook_root
+
+        root = find_hook_root(data, opts.get("--root"))
+        if root is not None and importlib.import_module(ADAPTERS[host]).refresh(root):
+            sys.stderr.write(f"iaso: refreshed the {host} hooks (they were out of date); "
+                             "trust or restart as the host requires\n")
     display = ("status" if opts.get("--notify") else
                "unseen" if opts.get("--unseen") else "owner")
     return run_event(kind, data, host=host, fmt=fmt, root=opts.get("--root"), start=start,

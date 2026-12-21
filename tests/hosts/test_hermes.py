@@ -92,6 +92,18 @@ def test_install_idempotent_preserves_foreign(project: Path) -> None:
     assert b"name: other" in first[".hermes/plugins/other/plugin.yaml"]
 
 
+@pytest.mark.sr("SR-619")
+def test_session_start_refreshes_an_old_plugin(project: Path) -> None:
+    assert hermes.refresh(project) is False                      # nothing installed: untouched
+    hermes.install(project)
+    assert hermes.refresh(project) is False                      # fresh: left alone
+    plugin = hermes.plugin_dir() / "plugin.py"
+    fresh = plugin.read_text("utf-8")
+    plugin.write_text(fresh.replace("session-start", "session-begin", 1), "utf-8")  # old template
+    assert hermes.refresh(project) is True
+    assert plugin.read_text("utf-8") == fresh and hermes.refresh(project) is False
+
+
 def test_install_generates_canonical_namespaced_skills(project: Path) -> None:
     report = hermes.install(project, launcher="path")
     assert any("skills/iaso-records/SKILL.md" in item for item in report.changed)
