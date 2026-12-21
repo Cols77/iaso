@@ -281,10 +281,6 @@ def status(root: Path) -> list[str]:
                                       else "missing") + " (AGENTS.md, iaso turn start/end)"]
     lines += marker_lines(state["marker"], "through shell_environment_policy in "
                           ".codex/config.toml")
-    if events and "PreToolUse" not in events:   # the old three-hook file: nothing re-runs install
-        lines.append("WRITE GUARD INACTIVE: no PreToolUse hook, so native shell and patch writes "
-                     "reach the default checkout unguarded; run `iaso hosts install codex`, "
-                     "then trust the new hooks in Codex")
     if "PostToolUse" in events:
         lines.append("proof answers: synchronous request_user_input where Codex offers it; "
                      "async question replies leave the proof open")

@@ -75,22 +75,6 @@ def test_install_idempotent_preserves_foreign(project: Path) -> None:
 
 
 @pytest.mark.sr("SR-619")
-def test_old_three_hook_file_is_flagged_then_upgraded(project: Path) -> None:
-    codex.install(project)
-    path = project / ".codex" / "hooks.json"
-    data = json.loads(path.read_text("utf-8"))
-    for event in ("PreToolUse", "PostToolUse"):   # what a pre-2026-12 install left behind
-        data["hooks"][event] = [g for g in data["hooks"][event] if "--host" not in json.dumps(g)]
-    path.write_text(json.dumps(data), "utf-8")
-    assert any("WRITE GUARD INACTIVE" in line for line in codex.status(project))
-    codex.install(project)
-    assert not any("WRITE GUARD INACTIVE" in line for line in codex.status(project))
-    hooks = json.loads(path.read_text("utf-8"))["hooks"]
-    assert hooks["PreToolUse"][0]["hooks"] == [FOREIGN_HOOK]      # foreign hook kept
-    assert codex.install(project).changed == []                   # idempotent
-
-
-@pytest.mark.sr("SR-619")
 def test_session_start_refreshes_an_old_hook_file(project: Path, monkeypatch) -> None:
     codex.install(project)
     path = project / ".codex" / "hooks.json"
