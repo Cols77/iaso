@@ -36,7 +36,7 @@ from typing import Any
 
 from iaso.contracts import LogEntry, LogStream, MigrationReport
 from iaso.legacy_settings import OLD_SETUP_KIND, read_old_payload
-from iaso.normalize import canonical_json, sha256_bytes
+from iaso.normalize import canonical_json, scrub_paths, sha256_bytes
 from iaso.paths import IasoPaths, state_dir
 
 SCHEMA = 1
@@ -1646,6 +1646,7 @@ def append_many(paths: IasoPaths, stream: LogStream,
         kept, held = split_owner_words(kind, payload)
         pending.extend(("owner-words", words) for words in held)   # the words first
         asked.add(len(pending))
+        kept = scrub_paths(kept, paths.root)     # no machine path in a new entry
         pending.append((kind, slim_test_run(kept) if kind == "test-run" else kept))
     for kind, payload in pending:
         _validate_append(paths, stream, kind, payload)
