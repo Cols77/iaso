@@ -107,6 +107,30 @@ def test_session_start_refreshes_an_old_hook_file(project: Path, monkeypatch) ->
     assert codex.refresh(project) is True and codex.refresh(project) is False
 
 
+@pytest.mark.sr("SR-619")
+def test_refresh_through_the_hook_is_stable_when_the_hooks_path_differs(
+        project: Path, tmp_path: Path, monkeypatch, capsys) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "iaso").write_text("#!/bin/sh\n", "utf-8")
+    (bin_dir / "iaso").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    codex.install(project)                       # the owner's shell finds iaso on its PATH
+    path = project / ".codex" / "hooks.json"
+    data = json.loads(path.read_text("utf-8"))
+    data["hooks"].pop("PreToolUse")              # an old file: refresh has work to do
+    path.write_text(json.dumps(data), "utf-8")
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))   # the host's hook runs with another PATH
+    monkeypatch.chdir(project)
+    for _ in range(2):
+        assert main(["hook", "session-start", "--host", "codex", "--root", str(project)]) == 0
+        capsys.readouterr()
+        after = path.read_text("utf-8")
+    assert "PreToolUse" in after and str(bin_dir / "iaso") in after   # launcher kept
+    assert main(["hook", "session-start", "--host", "codex", "--root", str(project)]) == 0
+    assert path.read_text("utf-8") == after and "refreshed" not in capsys.readouterr().err
+
+
 def test_hook_program_is_absolute(project: Path) -> None:
     """The app-server daemon runs hooks with systemd's PATH: a bare uv exits 127."""
     found = {"uv": "/home/me/.local/bin/uv"}
