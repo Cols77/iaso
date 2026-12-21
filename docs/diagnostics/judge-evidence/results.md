@@ -46,3 +46,22 @@ Both configured model paths ran on a one-record fixture whose capture omitted a 
 This is one sample, with no model-assisted retrieval. The explicit correction yielded a contradiction and no review question. This sample cannot measure the quality of a review question for two instructions without an explicit replacement.
 
 A second live candidate sample supplied a strict no-skips instruction and an allowance for four documented skips, with neither stated as a replacement. The decision model still answered benign. The independent verdict flagged the contradiction and produced one review question. The question mentioned the four skips, offered two options, and referred to the date. This checks a single example. Exact provenance and the quality of the tradeoff explanation still need a review across representative cases.
+
+## Rerun 2026-12-21
+
+Run on head `127929e7c`, which contains Stage 2 (`71bc11a32`), against main `b96937924`. Same fixtures and commands as the README: the four `check_*.py` files. The check files assert main's numbers, so on this branch they fail on exactly the measures that changed. The numbers below come from running them (selection with its final assert swapped for a print).
+
+| Measure | Main | Evidence selection |
+| --- | ---: | ---: |
+| Uncited later directives missing from the input | 4 of 4 | 0 of 4 |
+| Irrelevant same-session answer copies, 11 records | 11 | 0 |
+| Original question in decision input | No | Yes |
+| Serialized 11-record input | 9,215 chars | 20,138 chars |
+| Median preparation, three runs | 5.1-8.3 ms | 6.1-6.5 ms |
+| Oversized cases returning supported (optimistic stub) | 2 of 2 | 0 of 2 (both wait) |
+| Decision calls per oversized case | 2 | 0 |
+| Verdict calls per oversized case | 0 | 0 |
+| Receipt reproduction (73,908 to 31,971 chars) | passes | passes |
+| Paid model usage | None | None |
+
+Repeated questions: the Stage 2 suppression and dedup tests in `tests/understand` and `tests/capture` all pass (`-n 2`, exit 0, no failures); the five earlier failures no longer occur. Incorrect approvals: none in the synthetic fixtures; both oversized cases wait instead of returning supported. Not measured: live model accuracy and real approval error rates.
