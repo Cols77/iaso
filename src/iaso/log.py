@@ -1646,7 +1646,8 @@ def append_many(paths: IasoPaths, stream: LogStream,
         kept, held = split_owner_words(kind, payload)
         pending.extend(("owner-words", words) for words in held)   # the words first
         asked.add(len(pending))
-        kept = scrub_paths(kept, paths.root)     # no machine path in a new entry
+        if kind != "test-run":   # summed before the append: scrubbed at its source
+            kept = scrub_paths(kept, paths.root)     # no machine path in a new entry
         pending.append((kind, slim_test_run(kept) if kind == "test-run" else kept))
     for kind, payload in pending:
         _validate_append(paths, stream, kind, payload)

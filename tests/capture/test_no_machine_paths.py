@@ -72,3 +72,21 @@ def test_the_evaluators_verdict_entry_keeps_no_machine_path(core) -> None:
     entry = [e for e in core.events() if e.kind == proof.VERIFIED][-1]
     assert entry.payload["where"] == "file://~/run/out.txt"
     assert proof.evidence_of(core.index()["SR-001"])["summary"] == "saw <tmp>/claude-1000/s/a"
+
+
+def test_a_test_run_entry_is_left_to_its_own_checksum(tmp_path: Path) -> None:
+    """A ``test-run`` payload is summed (``self``) before it is appended: the log keeps it as
+    given, and the writer scrubs its text fields before the sum."""
+    paths = IasoPaths(tmp_path)
+    paths.log_dir.mkdir(parents=True)
+    entry = log.append(paths, "evidence", "test-run", {"nodes": [], "aborted": "/home/colin/x"})
+    assert entry.payload["aborted"] == "/home/colin/x"
+
+
+def test_merge_evidence_repeats_are_still_recognised(core) -> None:
+    from iaso.boundary.fullrun import record_merge_evidence
+
+    payload = {"base": "b", "fork": "f", "head": "h", "head_tree": "t",
+               "dirty": [f"{core.root}/a.py"], "full_run": "r", "touched": [], "confirmed": []}
+    first = record_merge_evidence(core, dict(payload))
+    assert record_merge_evidence(open_core(core.root), dict(payload)) == first
