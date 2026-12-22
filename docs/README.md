@@ -36,3 +36,6 @@ Start with [getting-started.md](getting-started.md) if you are new. The project'
 | superpowers/plans/2026-10-21-evaluate-benchmark.md | internal, historical | Plan: evaluate benchmark |
 | superpowers/plans/2026-10-24-int110-questions-on-the-spot.md | internal, historical | Plan: questions on the spot |
 | superpowers/plans/2026-10-25-video-studies.md | internal, historical | Plan: video studies |
+| diagnostics/judge-evidence/README.md | historical | How the judge evidence baseline was measured |
+| diagnostics/judge-evidence/plan.md | internal | Acceptance plan of judge evidence selection |
+| diagnostics/judge-evidence/results.md | historical | Measurements of evidence selection when it was built |

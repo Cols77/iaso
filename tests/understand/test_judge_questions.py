@@ -256,7 +256,8 @@ def test_ex8_records_too_large_for_the_judge_model_wait_and_the_size_is_named(
         verdict.cascade(core, build_job(core, ["INT-001"]), system="judge", schema={},
                         decider=None, dispatcher=model)
     assert model.jobs == []
-    assert re.search(r"too large for the judge model \(\d{5,} characters\)", waited.value.line)
+    assert re.search(r"INT-001 \(\d{2,3},\d{3} characters\)", waited.value.line)
+    assert "limit 60,000 characters" in waited.value.line
     assert "INT-001" in waited.value.cause
 
 
@@ -468,22 +469,23 @@ def test_ex2_a_job_over_the_limit_is_split_not_failed(world: Path) -> None:  # n
     assert {v["id"] for v in done.answer["verdicts"]} == {e["id"] for e in entries}
 
 
-@pytest.mark.sr("SR-298")
-def test_ex5_a_record_too_big_alone_loses_whole_examples_not_its_statement(
-        world: Path) -> None:  # noqa: F811
-    """SR-298 EX-5: one record over the limit is sent with its statement and its first
-    examples whole, saying how many examples were left out."""
+@pytest.mark.sr("SR-614")
+def test_a_record_too_big_to_send_whole_waits_before_either_model(world: Path) -> None:
     core = configure(world)
-    job = build_job(core, ["SR-001"])
-    examples = [f"EX-{n}: " + "x" * 20_000 for n in range(1, 6)]
-    entry = {**job.inputs["records"][0], "text": "\n".join(["The statement.", *examples])}
-    model = FakeDispatcher({"judge": lambda j: answer(("SR-001", "supported"))})
-    done = verdict.cascade(core, dataclasses.replace(job, inputs={"records": [entry]}),
-                           system="judge", schema={}, decider=StubJev(0.1), dispatcher=model)
-    (call,) = model.calls
-    assert not done.left and len(call["user"]) <= verdict.INPUT_MAX
-    assert "The statement." in call["user"] and examples[0] in call["user"]
-    assert examples[-1] not in call["user"] and "examples left out" in call["user"]
+    job = build_job(core, ["SR-001", "INT-001"])
+    oversized, sibling = job.inputs["records"]
+    oversized = {**oversized, "text": "The statement.\nEX-1: " + "x" * verdict.INPUT_MAX}
+    job = dataclasses.replace(job, inputs={"records": [oversized, sibling]})
+    model = FakeDispatcher({"judge": lambda _: answer(("SR-001", "supported"),
+                                                       ("INT-001", "supported"))})
+    decision = StubJev(0.1)
+    done = verdict.cascade(core, job, system="judge", schema={}, decider=decision,
+                           dispatcher=model)
+    assert [subject for subject, _ in decision.calls] == ["INT-001"]
+    assert [e["id"] for e in done.left] == ["SR-001"]
+    assert [v["id"] for v in done.answer["verdicts"]] == ["INT-001"]
+    assert "SR-001" in done.line and "60,000 characters" in done.line
+    assert len(model.calls) == 1 and "The statement" not in model.calls[0]["user"]
 
 
 # ---- SR-309 ---------------------------------------------------------------------------------
