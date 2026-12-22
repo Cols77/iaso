@@ -33,7 +33,7 @@ def _answers(data: dict[str, Any]) -> dict[str, str]:
         result = answers.get(key)
         values = result.get("answers") if isinstance(result, dict) else None
         if isinstance(values, list) and len(values) == 1 and isinstance(values[0], str):
-            selected[text] = values[0]
+            selected[key] = values[0]
     return selected
 
 
