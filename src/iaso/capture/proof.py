@@ -82,6 +82,8 @@ def proof_entry(raw: Any, name: str = "proof") -> dict[str, str]:
     entry: dict[str, Any] = {"plan": plan, "kind": kind}
     if raw.get("post_merge") is True:  # SR-341: shown only once the branch has landed
         entry["post_merge"] = True
+        if _flat(raw.get("post_merge_reason")):    # the reason the owner agreed to
+            entry["post_merge_reason"] = _flat(raw.get("post_merge_reason"))
     if raw.get("evaluator") is True:    # DEC-469: the owner's pick lives on this proof
         entry["evaluator"] = True
     if raw.get("owner") == "ui":    # SR-472: only the owner's eyes or hands can judge it
@@ -546,7 +548,7 @@ def not_shown(core: Core, ids: Sequence[str]) -> list[dict[str, Any]]:
     for record_id in ids:
         record = index.get(record_id)
         if record is None or record.kind != "requirement" or shown_working(record) \
-                or seen_by_owner(core, record):
+                or seen_by_owner(core, record) or sandbox_allowed(core, record):
             continue
         evidence = evidence_of(record)
         # report-ab5528c0: a guided check the owner has not answered yet failed nothing
@@ -617,6 +619,100 @@ def ask(core: Core, sr_id: str, session: str) -> dict[str, Any]:
                         "you; the merge keeps waiting"})
     return {"questions": [{"question": question, "header": "Proof", "multiSelect": False,
                            "options": options}]}
+
+
+AGREE = {"post-merge": "Yes, show it after the merge",
+         "sandbox": "Yes, let it land without anyone having seen it work"}
+LIMIT_CONFIRMED = "proof-limit-confirmed"    # DEC-620: the evaluator's limit, shown to be the sandbox's
+SANDBOX_ALLOWED = "proof-sandbox-allowed"    # the owner's yes to landing it unseen
+
+
+def _agree_question(record: Record, kind: str, reason: str) -> str:
+    if kind == "post-merge":
+        return (f"Agree that the proof of {record.title} is shown only after its branch "
+                f"lands?\n\nWhy it cannot be shown before: {_flat(reason)}")
+    return (f"The evaluator could not check {record.title} only because of its own sandbox, "
+            "and a cloud VM or Docker run could not do it either. Let it land without anyone "
+            f"having seen it work?\n\nWhat was tried: {_flat(reason)}")
+
+
+def _ask_agree(core: Core, record: Record, session: str, kind: str, reason: str
+               ) -> dict[str, Any]:
+    from iaso.understand import files
+    from iaso.understand.judge import question_key
+
+    question = _agree_question(record, kind, reason)
+    entry = {"key": question_key(question), "record": record.id, "hash": record.hash,
+             "kind": kind, "reason": _flat(reason)}
+    kept = [q for q in pending(core.root, session)
+            if not (q.get("record") == record.id and q.get("kind") == kind)]
+    files.write_json_atomic(questions_path(core.root, session), [*kept, entry])
+    no = ("keep the proof owed before the merge" if kind == "post-merge"
+          else "the proof keeps holding the merge")
+    return {"questions": [{"question": question, "header": "Proof", "multiSelect": False,
+                           "options": [{"label": AGREE[kind], "description": "your yes"},
+                                       {"label": "No", "description": no}]}]}
+
+
+def propose_post_merge(core: Core, sr_id: str, session: str, reason: str) -> dict[str, Any]:
+    """SR-341 EX-5: the question-tool JSON asking the owner to agree that ``sr_id``'s proof is
+    shown only after the merge, for ``reason``; their yes records it (the question-answer hook)."""
+    if not _flat(reason):
+        raise CaptureError(f"{sr_id}: state why the proof cannot be shown before the merge")
+    return _ask_agree(core, _requirement(core, sr_id), session, "post-merge", reason)
+
+
+def _limit_state(core: Core, record: Record) -> tuple[bool, str]:
+    """(the last evaluator run ended on its own sandbox limit, the attempt that confirmed it)."""
+    limited, attempt = False, ""
+    for e in core.events():
+        p = e.payload
+        if p.get("record") != record.id or p.get("hash") != record.hash:
+            continue
+        if e.kind in (VERIFIED, NOT_VERIFIED, OVERRULED, UNCHECKED):
+            limited, attempt = e.kind == UNCHECKED and p.get("limit") is True, ""
+        elif e.kind == LIMIT_CONFIRMED:
+            attempt = _flat(p.get("attempt"))
+    return limited, attempt
+
+
+def confirm_sandbox_limit(core: Core, sr_id: str, attempt: str) -> None:
+    """DEC-620: the failure is the sandbox's: ``attempt`` names the cloud VM or Docker run that
+    could not do it either. Needed before the exception may be offered."""
+    record = _requirement(core, sr_id)
+    if not _limit_state(core, record)[0]:
+        raise CaptureError(f"{sr_id}: the evaluator did not end on its own sandbox limit")
+    if not _flat(attempt):
+        raise CaptureError(f"{sr_id}: name the cloud VM or Docker attempt that could not do "
+                           "it either (what ran, what it showed)")
+    core.log_append("events", LIMIT_CONFIRMED, {"record": record.id, "hash": record.hash,
+                                                "attempt": _flat(attempt)})
+
+
+def ask_sandbox_exception(core: Core, sr_id: str, session: str) -> dict[str, Any]:
+    """DEC-620, SR-341 EX-6: the question-tool JSON offering the owner to let ``sr_id`` land
+    unseen; refused until the sandbox limit is confirmed."""
+    record = _requirement(core, sr_id)
+    limited, attempt = _limit_state(core, record)
+    if not limited or not attempt:
+        raise CaptureError(f"{sr_id}: confirm the sandbox limit first (a cloud VM or Docker "
+                           f"run that failed too): iaso proof {sr_id} --confirm-limit ATTEMPT")
+    return _ask_agree(core, record, session, "sandbox", attempt)
+
+
+def sandbox_allowed(core: Core, record: Record) -> bool:
+    """The owner said yes to landing ``record`` unseen, for its current words."""
+    return any(e.kind == SANDBOX_ALLOWED and e.payload.get("record") == record.id
+               and e.payload.get("hash") == record.hash for e in core.events())
+
+
+def apply_agreed(core: Core, tag: Mapping[str, Any]) -> None:
+    """The owner's yes to a question of ``_ask_agree``, as ``confirmation`` tagged it."""
+    if tag.get("kind") == "post-merge":
+        set_plan(core, str(tag["record"]), None, None, True, post_reason=tag.get("reason"))
+    else:
+        core.log_append("events", SANDBOX_ALLOWED, {"record": tag["record"],
+                                                    "hash": tag["hash"]})
 
 
 SHOWN_LINES = 30   # the end of a captured output the proof question shows
@@ -691,12 +787,20 @@ def _stamp(evidence: Mapping[str, Any]) -> str:
 
 
 def confirmation(core: Core, record_id: Any, question: str,
-                 labels: Sequence[Any]) -> dict[str, Any] | None:
+                 labels: Sequence[Any], asked: Mapping[str, Any] | None = None
+                 ) -> dict[str, Any] | None:
     """The ``proof`` the question-answer hook puts on an answer (DEC-257): ``{record, hash,
     evidence_at}`` only when the question asked is ``question_of`` that record now and YES was
     among the options shown, so a pending entry written by hand cannot point the owner's yes
     at another record, another question or evidence that did not pass."""
     record = core.index().get(str(record_id))
+    kind = (asked or {}).get("kind")
+    if kind in AGREE:       # SR-341: a post-merge reason or the sandbox exception
+        if record is None or AGREE[kind] not in labels \
+                or _agree_question(record, kind, asked.get("reason", "")) != question:
+            return None
+        return {"record": record.id, "hash": record.hash, "kind": kind,
+                "reason": _flat(asked.get("reason"))}
     if record is None or record.kind != "requirement" or YES not in labels \
             or question_of(record, core.root) != question:
         return None
@@ -800,14 +904,15 @@ def confirmed(core: Core, record_id: str) -> bool:
 
 
 def record_verdict(core: Core, sr_id: str, verdict: str, summary: str,
-                   where: str) -> dict[str, Any]:
+                   where: str, limit: bool = False) -> dict[str, Any]:
     """SR-397, SR-398: the only writer of an evaluator's verdict (the evaluator run calls it).
     ``verified`` records passing evidence and logs ``proof-verified``; ``not verified`` records
     failing evidence and logs ``proof-not-verified`` (``retry_left`` only on the first);
     ``could not check`` leaves the record as it is and logs ``proof-unchecked``."""
     if verdict == "could not check":
         record = _requirement(core, sr_id)
-        core.log_append("events", UNCHECKED, {"record": record.id, "hash": record.hash})
+        core.log_append("events", UNCHECKED, {"record": record.id, "hash": record.hash,
+                                              "limit": limit})
         return {"verdict": verdict}
     if verdict not in ("verified", "not verified"):
         raise CaptureError(f"unknown verdict {verdict!r}")
@@ -865,7 +970,7 @@ def unconfirmed_proofs(core: Core, ids: Sequence[str]) -> list[dict[str, Any]]:
     for record_id in dict.fromkeys(ids):
         record = index.get(record_id)
         if record is None or record.kind != "requirement" or post_merge(record) \
-                or record_id in retired:
+                or record_id in retired or sandbox_allowed(core, record):
             continue
         if seen_by_owner(core, record):
             continue
@@ -914,16 +1019,23 @@ def _requirement(core: Core, sr_id: str) -> Record:
 
 def set_plan(core: Core, sr_id: str, plan: str | None, kind: str | None,
              post: bool | None = None, evaluator: bool | None = None,
-             owner: str | None = None) -> tuple[Record, bool]:
+             owner: str | None = None, *, post_reason: str | None = None
+             ) -> tuple[Record, bool]:
     """Record the proof plan; returns the record and whether earlier evidence was dropped
     (evidence of another plan does not show this one)."""
     from iaso.capture.records import record_fields
 
     record = _requirement(core, sr_id)
     old = dict(proof_of(record) or {})
+    if post is True and not _flat(post_reason or old.get("post_merge_reason")):
+        # SR-341 EX-4: a post-merge proof is agreed with a stated reason, or not recorded
+        raise CaptureError(f"{sr_id}: a post-merge proof needs the reason it cannot be shown "
+                           "before the merge, and the owner's yes through the question tool "
+                           "(propose_post_merge)")
     entry = proof_entry({"plan": plan if plan is not None else old.get("plan"),
                          "kind": kind or old.get("kind"),
                          "post_merge": old.get("post_merge") if post is None else post,
+                         "post_merge_reason": post_reason or old.get("post_merge_reason"),
                          "evaluator": old.get("evaluator") if evaluator is None else evaluator,
                          "owner": owner or old.get("owner")})
     fields = record_fields(record)
@@ -1003,6 +1115,14 @@ def run(command: str, argv: list[str]) -> int:
                         help="SR-341: the proof can only be shown once the branch has landed "
                              "(agreed when the proof is chosen); the merge check does not "
                              "hold on it and the next turn after the landing asks for it")
+    parser.add_argument("--post-reason", default="",
+                        help="with --post-merge: why it cannot be shown before; prints the "
+                             "question asking the owner to agree (their yes records it)")
+    parser.add_argument("--confirm-limit", default=None, metavar="ATTEMPT",
+                        help="DEC-620: the cloud VM or Docker run that could not do it either")
+    parser.add_argument("--ask-sandbox", action="store_true",
+                        help="print the question offering to let it land unseen (refused "
+                             "until --confirm-limit)")
     parser.add_argument("--evaluator", action=argparse.BooleanOptionalAction, default=None,
                         help="the owner picked the independent evaluator for this proof at "
                              "the proof question")
@@ -1048,9 +1168,24 @@ def run(command: str, argv: list[str]) -> int:
                                f"{args.sr} --ask)")
         if args.evaluator and not evaluator_picked(record, core):
             require_pick(core, intents_of(core, args.sr) or [(None, "")])
-        if args.plan is not None or args.kind is not None or args.post_merge is not None \
+        post, proposal = args.post_merge, None
+        if post is True:    # SR-341: only the owner's yes through the question tool records it
+            from iaso.stale import current_session
+
+            proposal = propose_post_merge(core, args.sr, current_session(core.root),
+                                          args.post_reason)
+            post = None
+        if args.confirm_limit is not None:
+            confirm_sandbox_limit(core, args.sr, args.confirm_limit)
+            lines.append(f"iaso: {args.sr} sandbox limit confirmed")
+        if args.ask_sandbox:
+            from iaso.stale import current_session
+
+            emit(ask_sandbox_exception(core, args.sr, current_session(core.root)), True)
+            return 0
+        if args.plan is not None or args.kind is not None or post is not None \
                 or args.evaluator is not None or args.owner:
-            record, dropped = set_plan(core, args.sr, args.plan, args.kind, args.post_merge,
+            record, dropped = set_plan(core, args.sr, args.plan, args.kind, post,
                                        args.evaluator, args.owner)
             lines.append(f"iaso: {record.id} proof recorded")
             hint = kind_hint(record)
@@ -1079,6 +1214,9 @@ def run(command: str, argv: list[str]) -> int:
         if args.overrule:
             overrule(core, args.sr)
             lines.append(f"iaso: {args.sr} verdict overruled: the proof is open again")
+        if proposal is not None:
+            emit(proposal, True)
+            return 0
         if args.ask:
             from iaso.stale import current_session
 

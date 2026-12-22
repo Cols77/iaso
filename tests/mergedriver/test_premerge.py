@@ -49,7 +49,8 @@ def _diverged(tmp_path: Path, *, theirs_statement: str = THEIRS_STATEMENT,
     commit_all(root, "ours")
     write_record(other, record(statement=theirs_statement, examples=[ex(1)]))
     # the reworded requirement owes a proof; agreed as post-merge, it does not hold the merge
-    proof.set_plan(open_core(other), "SR-005", "see it", "live-session", True)
+    proof.set_plan(open_core(other), "SR-005", "see it", "live-session", True,
+                    post_reason="only main loads it")
     if approve_theirs:
         from iaso.approvals import approve
 
@@ -365,7 +366,8 @@ def test_merge_check_asks_about_contradicting_requirements(
     root, other = _branch_pair(tmp_path)
     write_record(other, record("SR-006", "relay pins nothing",
                                statement="A relay pins no stated record.", examples=[ex(1)]))
-    proof.set_plan(open_core(other), "SR-006", "see it", "live-session", True)  # new: proof owed
+    proof.set_plan(open_core(other), "SR-006", "see it", "live-session", True,
+                    post_reason="only main loads it")  # new: proof owed
     commit_all(other, "SR-006")
     report = _merge_report(root)
     assert any("SR-006 contradicts SR-005" in line for line in report.contradictions)

@@ -590,7 +590,8 @@ def evaluate_proofs(core: Any, ids: list[str], *, run: Any = evaluate,
                 verdict, summary = "could not check", \
                     "the requirement was reworded while the evaluator ran"
             limit = verdict == "could not check" and bool(getattr(v, "limit", False)) and same
-            got = proof.record_verdict(core, record.id, verdict, summary, str(v.report))
+            got = proof.record_verdict(core, record.id, verdict, summary, str(v.report),
+                                       limit)
             if limit:
                 limited.append(record.id)
             rows.append({"id": record.id, "verdict": verdict, "summary": summary,
