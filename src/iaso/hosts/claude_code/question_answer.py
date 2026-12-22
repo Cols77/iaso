@@ -412,7 +412,9 @@ def _match(core: Any, ctx: HookContext, entries: list[dict]) -> list[str]:
         covers = (worded.get(key) or {}).get("covers") or ()
         found = next((q for q in left if q.get("key") == entry.get("host_question_id")), None)
         if found is None:
-            candidates = [q for q in left if key_of(str(q.get("question") or "")) == key]
+            # one identity pointed to from several sessions is one candidate
+            candidates = list({str(q.get("key")): q for q in left
+                               if key_of(str(q.get("question") or "")) == key}.values())
             if len(candidates) == 1:
                 found = candidates[0]
             elif covers:     # SR-362: the agent's wording

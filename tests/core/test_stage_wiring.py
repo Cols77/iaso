@@ -665,12 +665,17 @@ def test_594_the_gate_holds_only_on_questions_put_to_the_owner(loop: Path) -> No
 
 @pytest.mark.sr("SR-594")
 def test_594_an_answer_in_the_log_alone_releases_the_gate(loop: Path) -> None:
+    from iaso import questions
+
     _judge_question(loop, QUESTION)
     assert QUESTION in _held(loop)
-    open_core(loop).log_append("events", "question-answer", {   # in the log alone
+    [q] = [q for q in judge.open_questions(open_core(loop), SESSION)
+           if q["question"] == QUESTION]
+    open_core(loop).log_append("events", "question-answer", {   # in the log alone, as the
         "session": SESSION, "question": QUESTION, "answer": "One", "via": "question-tool",
-        "options": [{"label": "One (Recommended)", "description": "a"},
-                    {"label": "Two", "description": "b"}]})
+        "asked": {"job": q.get("job"), "key": q["key"], "principle": ""},   # hook logs it
+        "options": q.get("options")})
+    assert any(x["key"] == q["key"] for x in questions.open_(loop)), "the store was closed"
     assert QUESTION not in _held(loop), "the gate held after the owner answered"
 
 
@@ -714,3 +719,43 @@ def test_609_a_recheck_closes_only_judge_questions_whose_every_record_was_judged
         "records": [{"id": "SR-040"}], "recheck": idents}))
     still = sorted(str(q.get("question")) for q in questions.open_(loop))
     assert still == sorted([two, "SR-040 went back: is that it?"]), still
+
+
+@pytest.mark.sr("SR-590")
+def test_590_one_loop_question_filed_from_two_sessions_is_answered_once(
+        loop: Path, hook_input: Any) -> None:
+    """Review 2026-12-22: a disagreement left unanswered and filed again by another session is
+    the one question; the owner's one answer, matched by the hook, releases the gate."""
+    from host.test_answer_rejudge import answer
+
+    from iaso import stages
+
+    text = "The models disagree on SR-040: which one stands?"
+    options = [("Model A", "a"), ("Model B", "b")]
+    stages.file_question(loop, "s0", text, "SR-040", "Disagreement", options)
+    stages.file_question(loop, SESSION, text, "SR-040", "Disagreement", options)
+    assert _held(loop) == [text]
+    answer(loop, hook_input, text, "Model A (Recommended)", options=[
+        {"label": "Model A (Recommended)", "description": "a"},
+        {"label": "Model B", "description": "b"}])
+    assert _held(loop) == [], "the one answer left a copy holding the gate"
+
+
+@pytest.mark.sr("SR-609")
+def test_609_ex2_an_answer_to_an_unchecked_wording_closes_nothing_it_covers(
+        loop: Path, hook_input: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An agent's wording registered while the judge is down answers none of the questions
+    it covers until the check finds it asks the same thing."""
+    from host.test_answer_rejudge import answer
+
+    from iaso.understand import rewordcheck
+
+    _judge_question(loop, QUESTION)
+    monkeypatch.setattr(rewordcheck, "check_now", lambda core, job: None)   # judge down
+    worded = "Round SR-040's totals: up, or to the nearest cent?"
+    shown = [{"label": "One (Recommended)", "description": "a"},
+             {"label": "Two", "description": "b"}]
+    judge.reword(open_core(loop), SESSION, [judge.question_key(QUESTION)], worded, "Which",
+                 shown)
+    answer(loop, hook_input, worded, "One (Recommended)", options=shown)
+    assert QUESTION in _held(loop), "an unchecked wording's answer closed the question"

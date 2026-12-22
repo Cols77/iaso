@@ -172,18 +172,24 @@ def file_question(root: Path | str, session: str | None, text: str, record: str,
     """A loop's own owner question (a reopen, a model disagreement), filed as the judge's are
     (``judge.add_question``): the session points to it, so it is asked (``to_ask``) and the
     question-answer hook closes it; never a store entry no session asks (SR-609)."""
+    from datetime import UTC, datetime
+
+    from iaso import questions
     from iaso.api import open_core
     from iaso.understand import files, judge
 
     core = open_core(Path(root))
     found = core.index().get(record)
-    from datetime import UTC, datetime
-
-    # its key is its own per filing: the same words filed again (a second reopen for the same
-    # reason) are a new question, never hidden by the answer to the first
-    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%f")
+    job = f"loop:{record}:{header}:{text}"
+    # filed again while unanswered (another session, a takeover): the one question it is; once
+    # answered, the same words are a new question with a key of its own, never hidden by the
+    # answer to the first
+    answered = judge._closures(core)[0]
+    key = next((str(q["key"]) for q in questions.open_(root)
+                if q.get("job") == job and q.get("key") not in answered), None) \
+        or f"{judge.question_key(text)}#{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%f')}"
     judge.add_question(core, session or files.CLI_SESSION, {
-        "key": f"{judge.question_key(text)}#{stamp}", "job": f"loop:{record}:{header}:{text}",
+        "key": key, "job": job,
         "records": [{"id": found.id, "hash": found.hash} if found is not None else {"id": record}],
         "principle": "", "blocking": True, "diagram": False, "reword": False,
         "question": text, "header": header,
