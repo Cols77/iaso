@@ -38,13 +38,51 @@ def test_ex1_a_green_github_run_of_the_commit_counts_with_no_local_full_run(buil
     assert counted is not None and counted["run_id"] == "github-7"
 
 
+def _fake_runner(monkeypatch, root: Path, head: str, output: str) -> list[list[str]]:
+    """The runner, faked: git config names it; its answer is the run's script and output."""
+    subprocess.run(["git", "config", "iaso.runner", "ssh runner --command"], cwd=root,
+                   check=True)
+    real, asked = subprocess.run, []
+
+    def run(argv, *a, **k):
+        if argv[:2] == ["ssh", "runner"]:
+            asked.append(argv)
+            script = f'git checkout -q -f --detach {head}\ntest "$(git rev-parse HEAD)" = ' \
+                     f'"{head}"\n'
+            return SimpleNamespace(returncode=0, stderr="",
+                                   stdout=f"{script}==iaso-runner-output==\n{output}")
+        return real(argv, *a, **k)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    return asked
+
+
+def _head(root: Path) -> str:
+    return subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True,
+                          text=True, check=True).stdout.strip()
+
+
 @pytest.mark.sr("SR-627")
-def test_ex2_a_green_runner_run_brought_back_counts(built, tmp_path) -> None:
-    out = tmp_path / "run.out"
-    out.write_text("....\n3021 passed, 2 xfailed in 230.12s (0:03:50)\n", encoding="utf-8")
-    assert cmd_external("iaso tests external", ["HEAD", "--runner", str(out), "--run",
-                                                 "vm-run.AbCd", "--root", str(built)]) == 0
+def test_ex2_a_green_runner_run_fetched_by_iaso_counts(built, monkeypatch) -> None:
+    asked = _fake_runner(monkeypatch, built, _head(built),
+                         "....\n3021 passed, 2 xfailed in 230.12s (0:03:50)\n")
+    assert cmd_external("iaso tests external", ["--runner", "vm-run.AbCd",
+                                                 "--root", str(built)]) == 0
+    assert asked and "vm-run.AbCd.out" in asked[0][-1]
     assert _counted(built)["run_id"] == "runner-vm-run.AbCd"
+
+
+@pytest.mark.sr("SR-627")
+def test_a_runner_run_of_another_commit_is_refused(built, monkeypatch, capsys) -> None:
+    _fake_runner(monkeypatch, built, "a" * 40, "12 passed in 3.0s\n")
+    assert cmd_external("iaso tests external", ["HEAD", "--runner", "vm-run.AbCd",
+                                                 "--root", str(built)]) == 2
+    assert "not HEAD" in capsys.readouterr().err and _counted(built) is None
+
+
+def test_a_run_id_that_is_not_one_is_refused(built) -> None:
+    with pytest.raises(ValueError, match="not a runner run id"):
+        fullrun.runner_fetch(built, "vm-run.x; rm -rf ~")
 
 
 @pytest.mark.sr("SR-627")

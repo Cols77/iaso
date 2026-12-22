@@ -522,6 +522,39 @@ def github_verdict(root: Any, commit: str) -> tuple[str, bool, list[str]]:
     return run, not failed, failed
 
 
+RUNNER_RUN = re.compile(r"vm-run\.[A-Za-z0-9]+")
+_RUNNER_HEAD = re.compile(r'test "\$\(git rev-parse HEAD\)" = "([0-9a-f]{40})"')
+_RUNNER_SPLIT = "==iaso-runner-output=="
+
+
+def runner_fetch(root: Any, run: str) -> tuple[str, str]:
+    """``(commit, pytest output)`` of the cloud runner's run ``run``, read by iaso itself from
+    the runner (DEC-933, owner: "iaso fetches it itself"): the commit from the run's own script,
+    which checks it out, and the output beside it. The command that reaches the runner is this
+    machine's ``git config iaso.runner`` (a prefix taking the remote command last), never a file
+    a session hands over."""
+    import shlex
+    import subprocess
+
+    if not RUNNER_RUN.fullmatch(run):
+        raise ValueError(f"not a runner run id: {run!r} (vm-run.<letters and digits>)")
+    prefix = subprocess.run(["git", "config", "--get", "iaso.runner"], cwd=root,
+                            capture_output=True, text=True).stdout.strip()
+    if not prefix:
+        raise ValueError("no runner set: the owner sets git config iaso.runner '<command that "
+                         "runs its last argument on the runner>'")
+    out = subprocess.run([*shlex.split(prefix),
+                          f"cat {run}.sh && echo {_RUNNER_SPLIT} && cat {run}.out"],
+                         cwd=root, capture_output=True, text=True, timeout=300)
+    script, sep, text = out.stdout.partition(_RUNNER_SPLIT)
+    if out.returncode != 0 or not sep:
+        raise ValueError(f"could not read {run} from the runner: {out.stderr.strip()[-200:]}")
+    head = _RUNNER_HEAD.search(script)
+    if head is None:
+        raise ValueError(f"{run}'s script names no commit it checked out")
+    return head.group(1), text
+
+
 def runner_verdict(text: str) -> tuple[bool, list[str]]:
     """``(passed, failed tests)`` of a pytest output: its summary line names passed tests and
     no failure or error; ValueError when it has no summary (the run did not finish)."""

@@ -327,32 +327,42 @@ _TESTS_HELP = """usage: iaso tests {map,select,run} [options]
 
 
 def cmd_external(prog: str, argv: list[str]) -> int:
-    """SR-627, DEC-931, DEC-933: record GitHub CI's checks of a commit (read with gh), or the
-    cloud runner's pytest output of it, as a full run of that commit's tree."""
-    parser = _parser(prog, "Record a full run made outside this machine of COMMIT: GitHub "
-                     "CI's checks (every job must pass) or the cloud runner's pytest output.")
-    parser.add_argument("commit")
+    """SR-627, DEC-931, DEC-933: record GitHub CI's checks of a commit (read with gh), or a
+    cloud runner run (read from the runner by iaso), as a full run of that commit's tree."""
+    parser = _parser(prog, "Record a full run made outside this machine: GitHub CI's checks "
+                     "of COMMIT (every job must pass), or the cloud runner's run RUN, read from "
+                     "the runner by iaso (git config iaso.runner).")
+    parser.add_argument("commit", nargs="?", help="the commit (with --runner: checked against "
+                        "the one the run checked out)")
     where = parser.add_mutually_exclusive_group(required=True)
     where.add_argument("--github", action="store_true", help="read GitHub's checks with gh")
-    where.add_argument("--runner", metavar="OUTPUT", help="the runner's pytest output file")
-    parser.add_argument("--run", help="the runner's run id (with --runner)")
+    where.add_argument("--runner", metavar="RUN", help="the runner's run id (vm-run.XXXX)")
     args = parser.parse_args(argv)
-    from pathlib import Path
-
     from iaso.api import open_core
-    from iaso.boundary.fullrun import github_verdict, record_external, runner_verdict
+    from iaso.boundary.fullrun import (
+        github_verdict,
+        record_external,
+        runner_fetch,
+        runner_verdict,
+    )
+    from iaso.verify.evidence import _git
 
     core = open_core(resolve_root(args.root))
     try:
         if args.github:
-            run, passed, failed = github_verdict(core.root, args.commit)
+            if not args.commit:
+                raise ValueError("--github needs the commit")
+            commit = args.commit
+            run, passed, failed = github_verdict(core.root, commit)
         else:
-            if not args.run:
-                raise ValueError("--runner needs --run <the runner's run id>")
-            run = args.run
-            passed, failed = runner_verdict(Path(args.runner).read_text(encoding="utf-8",
-                                                                         errors="replace"))
-        payload = record_external(core, args.commit, source="github" if args.github
+            run = args.runner
+            commit, text = runner_fetch(core.root, run)
+            named = (_git(core.root, "rev-parse", "--verify", "--quiet",
+                          f"{args.commit}^{{commit}}") or "").strip() if args.commit else commit
+            if named != commit:
+                raise ValueError(f"{run} ran {commit[:10]}, not {args.commit}")
+            passed, failed = runner_verdict(text)
+        payload = record_external(core, commit, source="github" if args.github
                                   else "runner", run=run, passed=passed, failed=failed)
     except (ValueError, OSError) as exc:
         print(f"iaso: {exc}", file=sys.stderr)
