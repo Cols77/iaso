@@ -122,16 +122,48 @@ def env_prefix(interpreter: str | None) -> str | None:
     None. The tests run in that interpreter, so their evidence belongs to its environment: a
     hook that reaches iaso through another interpreter (the plugin launcher) must see the
     evidence a direct run recorded, and the reverse."""
+    import os
+    import shutil
+
     if not interpreter:
         return None
     try:
-        exe = Path(interpreter).resolve()
-        if exe == Path(sys.executable).resolve():
+        # the link itself, never what it points at: on POSIX a venv's python is a link to the
+        # base python, and following it loses the venv (its evidence then read as iaso's own)
+        prefix = Path(os.path.abspath(shutil.which(interpreter) or interpreter)).parent.parent
+        if prefix.resolve() == Path(sys.prefix).resolve():
             return None
-        prefix = exe.parent.parent
+        # shortcut: tests in a Python that is no venv still count as iaso's environment, so two
+        # iaso installs disagree there; give a system Python its own identity if one turns up
         return str(prefix) if (prefix / "pyvenv.cfg").is_file() else None
     except OSError:
         return None
+
+
+_VERSIONS: dict[str, str] = {}
+
+
+def _venv_version(prefix: str, interpreter: str) -> str | None:
+    """The full version of a venv's python, as iaso running in that venv reads its own.
+    ``pyvenv.cfg`` may name only ``3.12`` (uv): then the running version when both share the
+    base python, else the interpreter is asked, once per process."""
+    import os
+    import subprocess
+
+    recorded = _cfg_value(prefix, "version_info", "version")
+    numbers = (recorded or "").split(".")[:3]
+    if len(numbers) == 3:
+        return ".".join(numbers)
+    if os.path.realpath(interpreter) == os.path.realpath(sys.executable):
+        return platform.python_version()
+    if interpreter not in _VERSIONS:
+        try:
+            _VERSIONS[interpreter] = subprocess.run(
+                [interpreter, "-c", "import platform; print(platform.python_version())"],
+                capture_output=True, text=True, timeout=10).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            _VERSIONS[interpreter] = ""
+    return _VERSIONS[interpreter] or recorded
 
 
 def _cfg_value(prefix: str, *names: str) -> str | None:
@@ -152,7 +184,7 @@ def env_parts(root: Path, interpreter: str | None = None) -> dict[str, Any]:
     except (OSError, UnicodeDecodeError):
         lock_hash = "no-lock"
     prefix = env_prefix(interpreter)
-    version = _cfg_value(prefix, "version_info", "version") if prefix else None
+    version = _venv_version(prefix, interpreter) if prefix and interpreter else None
     if prefix and version:
         implementation = _cfg_value(prefix, "implementation") or platform.python_implementation()
         python = f"{implementation} {version}"
