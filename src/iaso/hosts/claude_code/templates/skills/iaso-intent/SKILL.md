@@ -110,7 +110,9 @@ Verification plan (SR-620), after clarify passes and before the plan gate: run
 what, when) and change a line they ask to change with `verify --line <ID> --check --by --when`
 (through the question tool); show it again after each change. The plan gate refuses until the
 last shown plan carries every change and each probe before planning has its result
-(`--probe-summary`, `--probe-output`).
+(`--probe-summary`, `--probe-output`, `--runs-on this-machine|cloud-vm|docker|unavailable`).
+A probe is skipped only on the owner's yes: `verify --line <ID> --ask-skip --reason --cost
+--unchecked` prints the question to put to the owner.
 
 Pass the revision-bound findings through
 `{iaso} intent gate plan --findings <file> --intent <intent> --plan-file <plan>

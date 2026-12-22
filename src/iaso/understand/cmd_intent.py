@@ -375,9 +375,13 @@ def cmd_verify(core: Any, args: argparse.Namespace) -> int:
     path, data = _find(root, _session(args, root), args.intent)
     if args.line:
         verification.change(core, args.intent, data, args.line, check=args.check, by=args.by,
-                            when=args.when, summary=args.probe_summary,
+                            when=args.when, summary=args.probe_summary, runs_on=args.runs_on,
                             output=str(Path(args.probe_output).resolve())
                             if args.probe_output else None)
+    if args.ask_skip:
+        question = verification.ask_skip(core, args.intent, data, args.line, args.reason or "",
+                                         args.cost or "", args.unchecked or "")
+        print(json.dumps(question))
     if args.show:
         print("\n".join(verification.show(core, args.intent, data)))
     save(path, data)
@@ -977,6 +981,13 @@ def run(command: str, argv: list[str]) -> int:
     verify.add_argument("--when")
     verify.add_argument("--probe-summary")
     verify.add_argument("--probe-output", metavar="FILE")
+    verify.add_argument("--runs-on", help="where the probe runs: this-machine, cloud-vm, "
+                        "docker or unavailable (SR-622)")
+    verify.add_argument("--ask-skip", action="store_true",
+                        help="print the question asking the owner to skip this line's probe")
+    verify.add_argument("--reason")
+    verify.add_argument("--cost")
+    verify.add_argument("--unchecked")
     doner = verbs.add_parser("done")
     doner.add_argument("--intent", required=True, metavar="INT-###")
     verbs.add_parser("status")

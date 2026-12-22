@@ -10,6 +10,8 @@ from typing import Any
 
 BY = ("tests", "probe", "evaluator", "owner")
 WHEN = ("before planning", "at build", "before landing")
+RUNS_ON = ("this-machine", "cloud-vm", "docker", "unavailable")
+SKIP_YES, SKIP_NO = "Yes, skip this probe", "No, the probe must run"
 
 
 def assumptions_of(core: Any, intent: str) -> list[str]:
@@ -50,8 +52,31 @@ def change(core: Any, intent: str, data: dict[str, Any], rid: str, **fields: str
         raise ValueError(f"--by is one of {', '.join(BY)}")
     if fields.get("when") and fields["when"] not in WHEN:
         raise ValueError(f"--when is one of {', '.join(WHEN)}")
+    if fields.get("runs_on") and fields["runs_on"] not in RUNS_ON:
+        raise ValueError(f"--runs-on is one of {', '.join(RUNS_ON)}")
     row = data.setdefault("verification", {}).setdefault("lines", {}).setdefault(rid, {})
     row.update({k: v for k, v in fields.items() if v})
+
+
+def ask_skip(core: Any, intent: str, data: dict[str, Any], rid: str, reason: str,
+             cost: str, unchecked: str) -> dict[str, Any]:
+    """SR-622: the question-tool question asking to skip a probe; the owner's yes (a logged
+    answer to exactly this text) is the only skip."""
+    change(core, intent, data, rid)
+    text = (f"Skip the probe of {rid} before the plan gate? Why: {reason}. Cost of running it: "
+            f"{cost}. What stays unchecked: {unchecked}.")
+    data["verification"]["lines"].setdefault(rid, {})["skip"] = text
+    return {"questions": [{"question": text, "header": "Probe skip", "multiSelect": False,
+                           "options": [{"label": SKIP_YES, "description": "the plan gate passes "
+                                        "without this probe"},
+                                       {"label": SKIP_NO, "description": "run the probe first"}]}]}
+
+
+def _skipped(core: Any, row: Mapping[str, Any]) -> bool:
+    return bool(row.get("skip")) and any(
+        e.kind == "question-answer" and e.payload.get("question") == row["skip"]
+        and e.payload.get("answer") == SKIP_YES and not e.payload.get("non_answer")
+        for e in core.events())
 
 
 def show(core: Any, intent: str, data: dict[str, Any]) -> list[str]:
@@ -72,4 +97,5 @@ def holds(core: Any, intent: str, data: Mapping[str, Any]) -> list[str]:
     return [f"{rid}: the probe before planning has no recorded result"
             for rid, row in (held.get("lines") or {}).items()
             if row.get("by") == "probe" and row.get("when", "at build") == "before planning"
-            and not row.get("summary")]
+            and (not row.get("summary") or row.get("runs_on") == "unavailable")
+            and not _skipped(core, row)]
