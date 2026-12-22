@@ -335,7 +335,7 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
                                           explained), [])
     _step(ctx, skipped, "waivers", lambda: _tag_waivers(core, ctx.session_id, live, key_of))
     _say_uncounted([e for e in live if not any(e is x for x in explained)], lines)
-    _say_replaced(ctx.root, live, set(matched or ()), key_of, lines)
+    _say_replaced(core, live, set(matched or ()), key_of, lines)
     logged = core.log_append_many("events", [("question-answer", e) for e in entries])
     from iaso.awareness import edit_conflict
 
@@ -387,7 +387,10 @@ def _match(core: Any, ctx: HookContext, entries: list[dict]) -> list[str]:
     left = own + [q for q in judge.unanswered_anywhere(core)
                   if q.get("key") not in {o.get("key") for o in own}]
     key_of = judge.question_key
-    worded = {w.get("key"): w for w in judge.reworded(core.root, ctx.session_id)}
+    # SR-609 EX-2: a wording the judge has not found to ask the same thing answers nothing it
+    # covers; the owner's answer to it binds once the check passes (``judge.bind_checked``)
+    worded = {w.get("key"): w for w in judge.reworded(core.root, ctx.session_id)
+              if not w.get("unchecked")}
     # a question a worktree's judge raised (and the agent's wording of it, made there) is
     # answered by the owner's answer given where the hook root is another checkout
     here = {q.get("key") for q in left}
@@ -406,9 +409,8 @@ def _match(core: Any, ctx: HookContext, entries: list[dict]) -> list[str]:
         key = key_of(entry["question"])
         covers = (worded.get(key) or {}).get("covers") or ()
         found = next((q for q in left if q.get("key") == entry.get("host_question_id")), None)
-        if found is None:   # SR-609: one identity, whatever wording of it the owner saw
-            candidates = [q for q in left if key in (q.get("key"), *(q.get("earlier") or ()))
-                          or key_of(str(q.get("question") or "")) == key]
+        if found is None:
+            candidates = [q for q in left if key_of(str(q.get("question") or "")) == key]
             if len(candidates) == 1:
                 found = candidates[0]
             elif covers:     # SR-362: the agent's wording
@@ -641,23 +643,29 @@ def _say_uncounted(entries: list[dict], lines: list[str]) -> None:
 
 
 REPLACED_NOT_COUNTED = ("iaso: the owner's answer to \"{old}\" was not counted: iaso has since "
-                        "asked that point in other words. Tell the owner, then ask it as it "
-                        "stands now: \"{new}\"")
+                        "replaced that question. Tell the owner, then ask what it asks now: "
+                        "{new}")
 
 
-def _say_replaced(root: Any, entries: list[dict], matched: set[str], key_of: Any,
+def _say_replaced(core: Any, entries: list[dict], matched: set[str], key_of: Any,
                   lines: list[str]) -> None:
-    """SR-609: an answer to a wording the judge replaced on the same point closes nothing; it
-    is said, never dropped silently."""
+    """SR-609: an answer to a question the judge replaced (it judged the records again) closes
+    nothing; it is said, with the questions asked now, never dropped silently."""
     from iaso import questions
 
+    entries = [e for e in entries if key_of(str(e.get("question") or "")) not in matched]
+    if not entries:
+        return
+    replaced = {str(e.payload.get("key")) for e in core.log_read("events", ["question-withdrawn"])
+                if e.payload.get("reason") == "replaced"}
     for entry in entries:
         key = key_of(str(entry.get("question") or ""))
-        now = None if key in matched else questions.replacing(root, key)
-        if now is not None:
+        now = questions.replacing(core.root, key) if key in replaced else []
+        if now:
             lines.append(REPLACED_NOT_COUNTED.format(
                 old=" ".join(str(entry["question"]).split())[:120],
-                new=" ".join(str(now.get("question") or now["key"]).split())[:200]))
+                new="; ".join(f'"{" ".join(str(q.get("question") or q["key"]).split())[:200]}"'
+                              for q in now)))
 
 
 NOT_APPLIED = ("iaso: your answer on {ic} was not applied ({why}): the conflict stays open; "

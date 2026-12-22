@@ -542,3 +542,79 @@ def test_589_older_records_carry_the_owners_answers_of_2026_12_14() -> None:
         and "capture" in ex1.then.lower(), "SR-259 still lets a hand edit of a claimed record go"
     assert "just landed" in str(sr301.fields["statement"]).lower(), \
         "SR-301 does not allow a landing to close a just-landed work copy's loop"
+
+
+# --------------------------------------------------------------------------- review 2026-12-22
+
+
+@pytest.mark.sr("SR-590")
+@pytest.mark.parametrize("record", ["INT-001", "INT-999"])
+def test_590_a_loops_own_question_reaches_the_owner_through_to_ask(
+        loop: Path, record: str) -> None:
+    """A reopen or disagreement question is asked (``to_ask``), whether its record is
+    confirmed, unknown, or judged again by a later judge job."""
+    from types import SimpleNamespace
+
+    from understand.test_judge_job import approve
+
+    from iaso import stages
+    from iaso.understand import judge
+
+    core = open_core(loop)
+    if record in core.index():
+        approve(core, record)
+        assert open_core(loop).status([record])[record].confirmation == "confirmed"
+    text = f"{record} went back from build to plan because: x. Is that the change you want?"
+    stages.file_question(loop, SESSION, text, record, "Reopen",
+                         [("Yes, go back", "a"), ("No", "b")])
+    judge._write_questions(open_core(loop), SimpleNamespace(session=SESSION), {record}, [])
+
+    def asked() -> list[str]:
+        return [str(q.get("question")) for q in judge.to_ask(open_core(loop), SESSION)]
+
+    assert text in asked(), f"the loop's question never reaches the owner: {asked()}"
+
+
+@pytest.mark.sr("SR-591")
+def test_591_a_change_at_clarify_is_reported_once_then_the_gate_passes(
+        loop: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """An untracked new file, a lock file a tool rewrote, or a merge of main: reported once
+    at the clarify gate, never a dead end."""
+    from iaso import stages
+
+    stages.set_stage(loop, "INT-001", "clarify")
+    (loop / "src").mkdir(exist_ok=True)
+    (loop / "src" / "new.py").write_text("x = 1\n", encoding="utf-8")
+    with pytest.raises(stages.FrozenChanged, match="reported once"):
+        stages.advance(loop, "INT-001")
+    assert stages.advance(loop, "INT-001") == "plan"
+
+
+@pytest.mark.sr("SR-591")
+def test_591_restoring_main_s_version_at_build_is_a_change(loop: Path) -> None:
+    """Nothing is exempt for being like main: a built file put back as it was, or a test the
+    branch added deleted, is a change by other means at build."""
+    from iaso import stages
+
+    (loop / "tests").mkdir(exist_ok=True)
+    added = loop / "tests" / "test_added.py"
+    added.write_text("def test_x():\n    pass\n", encoding="utf-8")
+    git(loop, "add", "tests/test_added.py")
+    git(loop, "commit", "-qm", "built")
+    stages.set_stage(loop, "INT-001", "clarify")
+    stages.advance(loop, "INT-001")
+    stages.advance(loop, "INT-001")              # build
+    stages.advance(loop, "INT-001")              # proven: code frozen again
+    added.chmod(0o644)
+    added.unlink()
+    assert "tests/test_added.py" in stages.check_fingerprint(loop, "INT-001")
+
+
+@pytest.mark.sr("SR-590")
+def test_590_a_takeover_never_lifts_a_work_copys_lock(repo: Path, loop: Path) -> None:
+    from iaso import stages
+
+    stages.set_stage(loop, "INT-001", "clarify")
+    stages.advance(loop, "INT-001")
+    assert cmd_intent.run("intent", ["adopt", "--root", str(repo), "--session", "s9"]) in (0, 1)
+    assert stages.active(loop) is not None, "a takeover lifted the work copy's lock"

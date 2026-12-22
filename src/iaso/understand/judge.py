@@ -625,6 +625,10 @@ def _branch_of(root: Any) -> str:
 WITHDRAWN_CLOSES = ("replaced", "answered", "duplicate", "settled")
 
 
+# the jobs whose questions outlive a judge job on their records (they are not its verdicts)
+OWN_LIFE = ("stale:", "loop:")
+
+
 def withdraw(core: Any, session: str, key: str, reason: str, **detail: Any) -> None:
     """Log one withdrawal. It approves nothing and changes no record."""
     core.log_append_many("events", [("question-withdrawn", {
@@ -684,7 +688,8 @@ def unanswered_siblings(core: Any, session: str) -> list[tuple[Any, Mapping[str,
             other = open_core(root)
             mine = {q.get("key") for q in unanswered(other, session)}
             out += [(other, q, q.get("key") in mine) for q in unanswered_anywhere(other)]
-            out += [(other, {"reworded": w}, True) for w in reworded(root, session)]
+            out += [(other, {"reworded": w}, True) for w in reworded(root, session)
+                    if not w.get("unchecked")]
         except Exception:  # noqa: BLE001 - a broken checkout never loses the owner's answer
             continue
     return out
@@ -795,7 +800,7 @@ def _closed(question: Mapping[str, Any], keys: set[str],
             topics: Mapping[Topic, Any]) -> bool:
     """The owner's answer closed ``question``: by its key, or by an answer to the same
     principle about one of its records at the version this question asks about."""
-    return any(k in keys for k in (question.get("key"), *(question.get("earlier") or ()))) \
+    return question.get("key") in keys \
         or any(t in topics for t in _topics_of(question))
 
 
@@ -856,9 +861,10 @@ def open_questions(core: Any, session: str, *, statuses: Mapping[str, Any] | Non
             or _answered_elsewhere(core, ids, labels, key, read=read)))
 
     # a stale link's question (job ``stale:<link>``) lives as long as the link is stale
-    # (``drop_settled_questions``), whether or not its record is confirmed
+    # (``drop_settled_questions``), and a loop's own (``loop:``, a reopen or a model
+    # disagreement) until it is answered, whether or not its record is confirmed
     return [q for q in asked if not settled(q) and (
-        str(q.get("job") or "").startswith("stale:") or any(
+        str(q.get("job") or "").startswith(OWN_LIFE) or any(
             str(r.get("id")) in index and index[str(r.get("id"))].hash == r.get("hash")
             and str(r.get("id")) not in closed
             and str(r.get("id")) in statuses
@@ -889,7 +895,8 @@ def to_ask(core: Any, session: str) -> list[Mapping[str, Any]]:
     if ours and session != files.CLI_SESSION:
         have = {q.get("key") for q in asked} | set(owner)   # owned ones are their session's
         asked += [q for q in _cli_questions(core, ours, read) if q.get("key") not in have]
-    return [q for q in asked if q.get("key") not in later and _ids_of(q) & ours]
+    return [q for q in asked if q.get("key") not in later and (
+        _ids_of(q) & ours or str(q.get("job") or "").startswith("loop:"))]
 
 
 def _cli_questions(core: Any, ours: set[str],
@@ -1292,10 +1299,20 @@ def _write_questions(core: Any, job: Job, judged: set[str], new: list[dict[str, 
         if same is not None:
             same["records"] += [r for r in q.get("records") or () if isinstance(r, Mapping)
                                 and str(r.get("id")) not in judged | _ids_of(same)]
-    kept = [q for q in old if q.get("key") not in by_key and not _ids_of(q) <= judged]
+    def own_life(q: Mapping[str, Any]) -> bool:
+        return str(q.get("job") or "").startswith(OWN_LIFE)
+
+    kept = [q for q in old if q.get("key") not in by_key
+            and (own_life(q) or not _ids_of(q) <= judged)]
     if new or len(kept) != len(old):
         files.write_json_atomic(questions_path(core.root, job.session),
                                 _share(core, job.session, new, kept))
+    # SR-609: the judge judged these records again, so its earlier questions on them are
+    # replaced by what it asks now (or settled): closed in the store too, never left open
+    for q in old:
+        if q.get("key") not in by_key and not own_life(q) and _ids_of(q) <= judged:
+            _close_stored(core, q)
+            withdraw(core, job.session, str(q.get("key")), "replaced")
 
 
 def add_question(core: Any, session: str, question: Mapping[str, Any]) -> None:
@@ -1330,6 +1347,8 @@ def reword(core: Any, session: str, covers: Sequence[str], question: str, header
     if same is False:
         withdraw(core, session, worded["key"], "reword-refused")
         return {**worded, "refused": True}
+    if same is None and job is not None:   # unchecked: it answers none of what it covers yet
+        worded["unchecked"] = True
     kept = [w for w in reworded(core.root, session) if w.get("key") != worded["key"]]
     files.write_json_atomic(files.session_dir(Path(core.root), session) / REWORDED_FILE,
                             [*kept, worded])
@@ -1343,8 +1362,12 @@ def reword(core: Any, session: str, covers: Sequence[str], question: str, header
 def bind_checked(core: Any, session: str, key: str) -> None:
     """SR-609 EX-2: the queued check found the agent's wording ``key`` asks the same thing: an
     answer the owner already gave to it now binds."""
-    worded = next((w for w in reworded(core.root, session) if w.get("key") == key), None)
+    held = reworded(core.root, session)
+    worded = next((w for w in held if w.get("key") == key), None)
     if worded is not None:
+        worded = {k: v for k, v in worded.items() if k != "unchecked"}
+        files.write_json_atomic(files.session_dir(Path(core.root), session) / REWORDED_FILE,
+                                [worded if w.get("key") == key else w for w in held])
         _bind_earlier_answer(core, session, worded)
 
 

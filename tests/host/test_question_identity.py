@@ -29,13 +29,20 @@ OFFLINE = "Should the faster pages also work offline?"
 
 
 def _ask(root: Path, session: str, text: str, principle: str, job: str,
-         record: str = "SR-001") -> None:
-    """The judge raises ``text`` about ``record`` in ``session`` (its own job each time)."""
+         record: str = "SR-001", rejudged: bool = False) -> None:
+    """The judge raises ``text`` about ``record`` in ``session`` (its own job each time);
+    ``rejudged``: as a judge job that judged ``record`` again (it replaces what it asked)."""
+    from types import SimpleNamespace
+
     core = open_core(root)
-    judge.add_question(core, session, {
+    question = {
         "key": judge.question_key(text), "job": job, "principle": principle,
         "records": [{"id": record, "hash": core.index()[record].hash}],
-        "question": text, "header": "Which pages", "options": OPTIONS})
+        "question": text, "header": "Which pages", "options": OPTIONS}
+    if rejudged:
+        judge._write_questions(core, SimpleNamespace(session=session), {record}, [question])
+    else:
+        judge.add_question(core, session, question)
 
 
 def _on(root: Path, record: str) -> list[dict[str, Any]]:
@@ -49,7 +56,7 @@ def test_609_ex1_a_point_re_raised_in_other_words_is_one_question_one_answer_clo
     the answer to the later wording left the first one open in the shared store, holding the
     loop."""
     _ask(world, SESSION, FIRST, "pages", "judge-0000000000000001")
-    _ask(world, SESSION, AGAIN, "pages", "judge-0000000000000002")
+    _ask(world, SESSION, AGAIN, "pages", "judge-0000000000000002", rejudged=True)
     kept = _on(world, "SR-001")
     assert len(kept) == 1, f"the same point is kept {len(kept)} times: {kept}"
     one = kept[0]
@@ -212,19 +219,18 @@ def test_609_a_generic_principle_does_not_merge_unrelated_questions(
 @pytest.mark.sr("SR-609")
 def test_609_an_answer_to_the_replaced_wording_closes_nothing(
         world: Path, hook_input: Any) -> None:  # noqa: F811
-    """Review 2026-12-22: the judge re-raised the point in new words before the owner answered;
-    their answer to the old wording, which no check found asks the same thing, does not close
-    the question now shown."""
+    """Review 2026-12-22: the judge judged the record again and asked it in new words before the
+    owner answered; their answer to the replaced question closes nothing and is said."""
     _ask(world, SESSION, FIRST, "pages", "judge-0000000000000001")
-    _ask(world, SESSION, AGAIN, "pages", "judge-0000000000000002")
+    _ask(world, SESSION, AGAIN, "pages", "judge-0000000000000002", rejudged=True)
     answer(world, hook_input, FIRST, "Every page")
     [kept] = _on(world, "SR-001")
-    assert kept["question"] == AGAIN and not kept.get("earlier")
+    assert kept["question"] == AGAIN
     # and it is said, never dropped silently
     from iaso.hosts.claude_code.question_answer import _say_replaced
 
     lines: list[str] = []
-    _say_replaced(world, [{"question": FIRST, "answer": "Every page"}], set(),
+    _say_replaced(open_core(world), [{"question": FIRST, "answer": "Every page"}], set(),
                   judge.question_key, lines)
     assert len(lines) == 1 and "not counted" in lines[0] and AGAIN in lines[0], lines
 
@@ -236,7 +242,7 @@ def test_609_a_re_raised_question_archives_and_triages_in_its_stored_format(
     from iaso import questiontriage
 
     _ask(world, SESSION, FIRST, "pages", "judge-0000000000000001")
-    _ask(world, SESSION, AGAIN, "pages", "judge-0000000000000002")
+    _ask(world, SESSION, AGAIN, "pages", "judge-0000000000000002", rejudged=True)
     rows = questiontriage.triage(world)
     assert [r.records for r in rows if "SR-001" in r.records] == [["SR-001"]]
     assert questions.archive_keys(world, [judge.question_key(AGAIN)], "test") \
@@ -265,3 +271,12 @@ def test_609_ex2_with_the_judge_down_an_earlier_answer_binds_only_after_the_chec
     for job in [j for j in jobs.queued(world, SESSION) if merged in json.dumps(j.inputs)]:
         worker.run_once(open_core(world), SESSION, job.id)
     assert bound(), "the checked wording did not bind the earlier answer"
+
+
+@pytest.mark.sr("SR-609")
+def test_609_two_points_under_one_principle_stay_two_questions(world: Path) -> None:  # noqa: F811
+    """Review 2026-12-22: nothing merges questions by a guess at their point; only the judge
+    judging the records again replaces what it asked."""
+    _ask(world, SESSION, FIRST, "pages", "judge-0000000000000001")
+    _ask(world, SESSION, OFFLINE, "pages", "judge-0000000000000002")
+    assert sorted(q["question"] for q in _on(world, "SR-001")) == sorted([FIRST, OFFLINE])

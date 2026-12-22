@@ -2,8 +2,8 @@
 ``<git common dir>/iaso-questions``.
 
 SR-609: each question is kept once, whole, under one identity (``id``): its wording and
-options, the records at the versions asked, and the earlier wordings of the same point
-(``earlier``); a session's file only points to it (``judge.questions_path``). An answer moves
+options and the records at the versions asked; a session's file only points to it
+(``judge.questions_path``). An answer moves
 it to the ``answered`` subfolder. A question unanswered for 14 days, or all of whose records are
 superseded, moves to the ``archive`` subfolder and is never asked again; its records stay
 unconfirmed."""
@@ -53,54 +53,24 @@ def ids(q: dict[str, Any]) -> set[str]:
     return {str(r.get("id") if isinstance(r, dict) else r) for r in q.get("records") or ()}
 
 
-# SR-609: built-in principles that name no point of their own: their questions are one only
-# at the same wording (the same key), never by principle
-GENERIC = {"narrowing assumption", "unsure reading of a large request"}
-
-
-def _topic(q: dict[str, Any]) -> str:
-    topic = " ".join(str(q.get("principle") or "").lower().split())
-    return "" if topic in GENERIC else topic
-
-
-def _same_point(q: dict[str, Any], whole: dict[str, Any]) -> bool:
-    """SR-609 EX-1: the same principle about one of the same records is the same question,
-    whatever its words (a changed record's question is replaced by the new one, which names
-    the old wording in ``earlier``)."""
-    return bool(_topic(whole)) and _topic(q) == _topic(whole) and bool(ids(q) & ids(whole))
-
-
 def raise_(root: Path | str, session: str, key: str, records: list[Any],
            at: str | None = None, whole: dict[str, Any] | None = None) -> str:
     """Keep a question (``whole``: the judge's question, wording, options and records at their
-    version) once; the identity it is kept under. Raised again, in any words, it stays the one
-    question: the first session to raise it keeps it, the latest wording is shown."""
+    version) once, under its key: raised again in the same words, it stays the one question
+    (the first session to raise it keeps it). A point re-raised in other words is a question
+    of its own; the judge's job that re-raises it closes the earlier one
+    (``judge._write_questions``), so two different points are never merged by a guess."""
     store = _store(root)
     store.mkdir(parents=True, exist_ok=True)
     when = at or datetime.now(UTC).strftime(_TIME)
     path = store / _name(key)
-    by_point = False
-    if not path.exists() and whole is not None:
-        found = next((_path(store, q) for q in open_(root) if _same_point(q, whole)), None)
-        path, by_point = (found, True) if found is not None else (path, False)
     if path.exists():
-        if whole is None:
-            return path.stem   # asked already: no double asking
-        kept = json.loads(path.read_text(encoding="utf-8"))
-        # re-raised on the same point in new words: the new wording replaces the old, and an
-        # answer to the old wording, which nobody checked asks the same thing, closes nothing
-        # (only a meaning-checked rewording keeps its earlier keys, SR-609)
-        earlier = [] if by_point else [
-            k for k in [*(kept.get("earlier") or ()), kept.get("key")] if k and k != key]
-        # the replaced wordings stay named, closing nothing: an answer to one is said uncounted
-        replaced = [k for k in [*(kept.get("replaced") or ()),
-                                *((kept.get("earlier") or []) + [kept.get("key")]
-                                  if by_point else ())] if k and k != key]
-        kept.update({k: v for k, v in whole.items() if k not in ("at", "session")},
-                    id=path.stem, key=key, earlier=list(dict.fromkeys(earlier)),
-                    replaced=list(dict.fromkeys(replaced)))
-        path.write_text(json.dumps(kept), encoding="utf-8")
-        return path.stem
+        if whole is not None:
+            kept = json.loads(path.read_text(encoding="utf-8"))
+            kept.update({k: v for k, v in whole.items() if k not in ("at", "session")},
+                        id=path.stem, key=key)
+            path.write_text(json.dumps(kept), encoding="utf-8")
+        return path.stem   # asked already: no double asking
     entry = {**(whole or {}), "id": path.stem, "key": key, "session": session,
              "records": list(records if whole is None else whole.get("records") or records),
              "at": when}
@@ -108,10 +78,11 @@ def raise_(root: Path | str, session: str, key: str, records: list[Any],
     return path.stem
 
 
-def replacing(root: Path | str, key: str) -> dict[str, Any] | None:
-    """The open question that replaced the wording ``key`` (a re-raise on the same point), or
-    None."""
-    return next((q for q in open_(root) if key in (q.get("replaced") or ())), None)
+def replacing(root: Path | str, key: str) -> list[dict[str, Any]]:
+    """The open questions now asked on the records of the closed question ``key`` (the judge
+    replaced it by judging its records again), or [] when ``key`` names no closed question."""
+    gone = next((q for q in _read(_store(root) / "answered") if q.get("key") == key), None)
+    return [q for q in open_(root) if ids(q) & ids(gone)] if gone is not None else []
 
 
 def get(root: Path | str, ident: str) -> dict[str, Any] | None:
@@ -128,7 +99,7 @@ def answer(root: Path | str, key: str) -> None:
     """An answer given in any session closes the question, by any of its wordings."""
     store = _store(root)
     for q in open_(root):
-        if key in (q.get("key"), *(q.get("earlier") or ())):
+        if key == q.get("key"):
             (store / "answered").mkdir(exist_ok=True)
             shutil.move(_path(store, q), store / "answered" / _path(store, q).name)
 

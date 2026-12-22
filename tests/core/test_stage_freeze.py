@@ -280,23 +280,22 @@ def test_592_the_hook_decides_in_well_under_a_second(repo: Path) -> None:
 
 
 @pytest.mark.sr("SR-591")
-def test_591_a_merge_of_main_never_holds_the_clarify_gate(repo: Path) -> None:
-    """Review 2026-12-22: frozen files now exactly as on the default branch came from main;
-    only a change of the loop's own is reported."""
+def test_591_a_merge_of_main_at_clarify_is_reported_once(repo: Path) -> None:
+    """Review 2026-12-22: frozen files changed at clarify (a merge of main, a rewritten lock
+    file) are reported once, then the fingerprint is taken again: never a dead end."""
     import subprocess
 
     from iaso import stages
 
-    _commit(repo, "src/a.py", "src/b.py")
+    _commit(repo, "src/a.py")
     _at(repo, "clarify")
-    for rel in ("src/a.py", "src/b.py"):
-        (repo / rel).chmod(0o644)
+    (repo / "src/a.py").chmod(0o644)
     (repo / "src/a.py").write_text("from main\n", encoding="utf-8")
     subprocess.run(["git", "-C", str(repo), "commit", "-qam", "main moved"], check=True)
-    subprocess.run(["git", "-C", str(repo), "update-ref", "refs/heads/main", "HEAD"],
-                   check=True)
-    (repo / "src/b.py").write_text("by other means\n", encoding="utf-8")
-    assert stages.check_fingerprint(repo, INTENT) == ["src/b.py"]
+    with pytest.raises(stages.FrozenChanged, match="src/a.py"):
+        stages.advance(repo, INTENT)
+    assert stages.check_fingerprint(repo, INTENT) == []
+    assert stages.advance(repo, INTENT) == "plan"
 
 
 @pytest.mark.sr("SR-589")

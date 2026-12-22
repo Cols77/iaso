@@ -285,20 +285,23 @@ def _copy_dest(rest: list[str]) -> list[str]:
 def shell_targets(root: Path | str, command: str) -> list[str]:
     """SR-591: the checkout paths a command writes: redirect targets, and the path words of a
     writing command (sed -i, tee, cp, mv, rm, touch ...). Relative paths resolve against the
-    folder a ``cd`` earlier in the chain moved to (a ``cd`` to a ``$`` word leaves it unknown:
-    its relative paths are not read)."""
+    folder a plain ``cd`` earlier in the chain moved to; when where a ``cd`` lands is unclear
+    (a subshell anywhere in the command, ``cd -``, a ``$`` word), they resolve against the
+    checkout, so an unclear scope never lets a frozen file through."""
     from iaso.guard import _base, _segments, _without_heredocs, _words
 
     found: list[str] = []
-    here: Path | None = Path(root)
+    here = Path(root)
+    trust_cd = "(" not in command     # the segments lose a subshell's bounds
     for seg in _segments(_without_heredocs(command)):
         words = _unwrap(_words(seg))
         name = _base(words[0]).lower() if words else ""
         rest = words[1:]
         if name == "cd":
-            target = Path(next((w for w in rest if not w.startswith("-")), "~")).expanduser()
-            known = "$" not in str(target) and (here is not None or target.is_absolute())
-            here = (here or Path("/")) / target if known else None
+            target = next((w for w in rest if w != "--" and not w.startswith("-")),
+                          "-" if "-" in rest else "~")
+            clear = trust_cd and target != "-" and "$" not in target
+            here = here / Path(target).expanduser() if clear else Path(root)
             continue
         writes = name in _WRITE_ANY or name in _WRITE_DEST or name in ("patch", "dd") or (
             name in _IN_PLACE and any(re.fullmatch(r"-[A-Za-z]*i.*|--in-place", w) for w in rest))
@@ -307,9 +310,8 @@ def shell_targets(root: Path | str, command: str) -> list[str]:
             paths = _in_place_files(rest)
         elif paths and name in ("cp", "rsync", "install"):   # they only read their sources
             paths = (name != "rsync" and _copy_dest(rest)) or paths[-1:]   # rsync -t keeps times
-        found += [str((here or Path("/")) / Path(w).expanduser())
-                  for w in _redirects(seg) + paths if w and "$" not in w
-                  and (here is not None or Path(w).expanduser().is_absolute())]
+        found += [str(here / Path(w).expanduser()) for w in _redirects(seg) + paths
+                  if w and "$" not in w]
     return [_rel(root, w) for w in found]
 
 

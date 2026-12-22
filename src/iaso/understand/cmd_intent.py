@@ -1099,7 +1099,7 @@ def cmd_adopt(core: Any, args: argparse.Namespace) -> int:
     from iaso.understand.loops import touch
 
     touch(root)
-    _carry_stage(root, old_root, data.get("intent") or args.intent or "", data)
+    _carry_stage(root, data.get("intent") or args.intent or "", data)
     held = gate.state(old_root, old_session)
     if held.state == "closed":
         gate.open(open_core(old_root), old_session, held.message_digest, "handover",
@@ -1108,16 +1108,14 @@ def cmd_adopt(core: Any, args: argparse.Namespace) -> int:
     return 0
 
 
-def _carry_stage(root: Path, old_root: Path, intent: str, data: Mapping[str, Any]) -> None:
+def _carry_stage(root: Path, intent: str, data: Mapping[str, Any]) -> None:
     """SR-589: the adopted loop's stage goes with it: the work copy taking it over freezes what
-    that stage freezes (a loop opened in main had no stage there), and a work copy it leaves
-    is locked no longer."""
+    that stage freezes (a loop opened in main had no stage there). A work copy it leaves keeps
+    its lock: only a reopen, a drop or the landing lifts one (SR-590), never a takeover."""
     from iaso import stages
 
     stage = "build" if _passed(data, "plan") else "plan" if _passed(data, "clarify") \
         else "clarify"
-    if root != old_root and stages.is_work_copy(old_root):
-        stages.close(old_root)
     if stages.is_work_copy(root):
         try:
             stages.set_stage(root, intent, stage)

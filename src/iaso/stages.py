@@ -114,8 +114,17 @@ def advance(root: Path | str, intent: str) -> str:
         raise ValueError(f"{intent} has no stage after {now}")
     changed = check_fingerprint(root, intent)
     if changed:
+        if now == "clarify":
+            # nothing is earlier to reopen to: the changes (a merge of main, a lock file a
+            # tool rewrote, a new file) are reported once and the fingerprint is taken again,
+            # so the next gate is not held by them for good (SR-592)
+            _write(root, intent, now)
         raise FrozenChanged(f"iaso: frozen files changed by other means at {now}: "
-                            + ", ".join(changed[:8]))
+                            + ", ".join(changed[:8]) + (
+                                "; reported once: the gate passes when run again"
+                                if now == "clarify" else
+                                f"; undo them, or go back with iaso intent reopen --intent "
+                                f"{intent} --to {STAGES[STAGES.index(now) - 1]} --reason <why>"))
     nxt = STAGES[STAGES.index(now) + 1]
     _write(root, intent, nxt)
     return nxt
@@ -226,34 +235,10 @@ def _state(root: Path | str, intent: str) -> dict:
 
 
 def check_fingerprint(root: Path | str, intent: str) -> list[str]:
-    """SR-591: the frozen files that differ from the fingerprint taken at the last stage change,
-    leaving out those now exactly as on the default branch: a merge of main brought them, not
-    an edit by other means (else every merge of main would hold the clarify gate for good)."""
+    """SR-591: the frozen files that differ from the fingerprint taken at the last stage change."""
     want = _state(root, intent).get("fingerprint") or {}
     have = _frozen_files(root, _state(root, intent).get("stage", "")) if want else {}
-    changed = sorted(p for p in want.keys() | have.keys() if want.get(p) != have.get(p))
-    return [p for p in changed if p not in _as_on_default(root, changed)]
-
-
-def _as_on_default(root: Path | str, rels: list[str]) -> set[str]:
-    """Of ``rels``, those whose work-tree content is the default branch's (absent on both
-    counts as the same)."""
-    if not rels:
-        return set()
-    from iaso.boundary.premerge import default_branch_of
-
-    base = default_branch_of(Path(root))
-
-    def git(*args: str) -> set[str]:
-        done = subprocess.run(["git", "-C", str(root), *args, "--", *rels],
-                              capture_output=True, check=False)
-        return set(filter(None, done.stdout.decode("utf-8", "replace").split("\0"))) \
-            if done.returncode == 0 else set()
-
-    on_base = git("ls-tree", "-r", "-z", "--name-only", base)
-    differs = git("diff", "-z", "--name-only", base)
-    return {r for r in rels if (r in on_base and r not in differs)
-            or (r not in on_base and not (Path(root) / r).exists())}
+    return sorted(p for p in want.keys() | have.keys() if want.get(p) != have.get(p))
 
 
 def _chmod(root: Path | str, rels: Iterable[str], writable: bool) -> None:
