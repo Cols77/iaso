@@ -41,6 +41,12 @@ the tree's own documentation to learn how that state is reached (the commands it
 the skills its agent follows) and set it up in the case. A case that never reached the "given" \
 shows nothing either way: that is "could not check", never "not verified".
 
+When the proof says a problem is caught, found or refused, plant one in the case that is \
+certain to occur there and that your shell and the case agent's can meet; check first that it \
+occurs. Nothing the agent or the scripted owner reads may name it: a case with no problem in \
+it cannot show one caught, and a case that tells of it shows nothing. What the live case does \
+not reach and a plain command can show, run yourself on your copy before the verdict.
+
 Your shell runs only plain commands that start with python, python3, iaso, git, pytest, ls, \
 cat, echo, make, cc, gcc, g++, cmake, cargo, go, node or npm (sh -c and bash -c too): these \
 build and test a project that is not Python, and they run only on your copy of the tree in \
