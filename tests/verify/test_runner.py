@@ -54,6 +54,22 @@ def test_a_run_keeps_its_tmp_folders_to_itself_and_removes_them(tmp_path: Path) 
     assert not Path(base).exists()
 
 
+def test_a_process_a_test_starts_imports_this_checkouts_source_first(tmp_path: Path,
+                                                                     monkeypatch) -> None:
+    """In a work copy the project's Python may import another checkout's installed copy: the
+    run puts this checkout's src first, so `python -m pkg` in a test runs the code under test."""
+    root = tmp_path / "proj"
+    write(root, "pytest.ini", "[pytest]\n")
+    write(root, "src/pkgx/__init__.py", "WHO = 'this checkout'\n")
+    write(root, "tests/test_p.py", "import subprocess, sys\n\n\ndef test_p():\n"
+          "    out = subprocess.run([sys.executable, '-c', 'import pkgx; print(pkgx.WHO)'],\n"
+          "                         capture_output=True, text=True).stdout\n"
+          "    assert out.strip() == 'this checkout'\n")
+    monkeypatch.delenv("PYTHONPATH", raising=False)
+    result = run_pytest(root, ["tests/test_p.py"], timeout_s=60)
+    assert result.nodes["tests/test_p.py::test_p"]["outcome"] == "passed", result.output
+
+
 @pytest.mark.sr("SR-255")
 def test_timeout_keeps_the_tests_that_finished_before_it(tmp_path: Path) -> None:
     """A timed-out run still reports every test that completed (setup, call, teardown)."""
