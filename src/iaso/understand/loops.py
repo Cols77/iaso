@@ -264,12 +264,13 @@ def closed_rows(root: Path) -> list[dict[str, Any]]:
     from iaso.awareness.publish import default_branch
     from iaso.capture import proof
     from iaso.merge import GitError, _git
+    from iaso.paths import IasoPaths
     from iaso.understand import cmd_intent
 
-    core = open_core(Path(root))
     # shortcut: archived intent-closed entries are not seen; a waiting loop's entry is recent
-    if not core.paths.log_kind_dir("intent-closed").is_dir():  # a listing only reads
+    if not IasoPaths(Path(root)).log_kind_dir("intent-closed").is_dir():  # a listing only reads
         return []
+    core = open_core(Path(root))
     latest = {str(e.payload.get("intent")): e for e in core.events_of(["intent-closed"])
               if e.payload.get("intent")}
     if not latest:
