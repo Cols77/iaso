@@ -1,0 +1,7 @@
+[
+  {"source":"reply1","question_id":"q1","request":"m1","point":"retention","purpose":"intent","target":{"id":"SR-001","hash":"v2"},"version":"v1","passage":[0,8],"status":"applicable","reason":"draft carried to confirmation","supersedes":null},
+  {"source":"reply1","question_id":"q1","request":"m1","point":"retention","purpose":"intent","target":{"id":"SR-002","hash":"b"},"version":"b","passage":[9,16],"status":"superseded","reason":"corrected","supersedes":null},
+  {"source":"reply2","question_id":"q2","request":"m1","point":"retention","purpose":"intent","target":{"id":"SR-002","hash":"b"},"version":"b","passage":null,"status":"applicable","reason":"same version","supersedes":"reply1"},
+  {"source":"reply3","question_id":"q3","request":"m1","point":"export","purpose":"intent","target":null,"version":null,"passage":null,"status":"unresolved","reason":"no verified target","supersedes":null},
+  {"source":"reply4","question_id":"q4","request":"m1","point":"proof","purpose":"workflow","target":null,"version":null,"passage":null,"status":"excluded","reason":"workflow","supersedes":null}
+]

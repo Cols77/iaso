@@ -159,7 +159,7 @@ def entry_for(core: Any, record: Any, statuses: Mapping[str, Any],
             "assumptions": _items(record.fields.get("assumptions")),
             "guards": list(NORMAL_GUARDS),     # SR-496: the list a new path is read against
             "premise": premise.premise_of(core, record, statuses=statuses,
-                                          known=known).as_input(),
+                                          known=known, verified_only=True).as_input(),
             "related": _related(core, record, index, statuses)}
 
 
@@ -279,6 +279,8 @@ def _approve(core: Any, job: Job, ids: Sequence[str], item: Mapping[str, Any], b
                "auto": dict(auto), "trail": _trail([item], _pre_intents(core)), **extra}
     if answers:
         payload["answers"] = list(answers)
+        payload["answer_lineage"] = 1
+        payload["answer_branch"] = _branch_of(core.root)
     out.append({"kind": "approval", "payload": payload})
     return out
 
@@ -447,7 +449,7 @@ def _clear_before(core: Any, record: Any) -> tuple[float, list[str]] | None:
     (a set waits for its other records across jobs)."""
     from iaso.understand.recheck_model import accept_bar
 
-    now = [e.digest for e in premise.answer_entries(core, record)]
+    now = [e.digest for e in premise.answer_entries(core, record, verified_only=True)]
     for e in reversed(core.events()):
         p = e.payload
         if e.kind == "verdict" and p.get("id") == record.id and p.get("hash") == record.hash \
@@ -537,6 +539,19 @@ def _stamp(question: dict[str, Any], branch: str) -> dict[str, Any]:
     if branch:
         question.setdefault("branch", branch)
     return question
+
+
+def question_targets(question: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Verified targets of a delivered question at the versions it actually asks about."""
+    if question.get("scope") == "unresolved":
+        return []
+    records = [dict(item) for item in question.get("records") or ()
+               if isinstance(item, Mapping)]
+    if question.get("scope") == "targeted":
+        for item in records:
+            item["branch"] = question.get("branch")
+            item["key"] = question.get("key")
+    return records
 
 
 def _branch_of(root: Any) -> str:
@@ -643,7 +658,8 @@ def answers_by_key(core: Any) -> dict[str, str]:
                 and not e.payload.get("study") and not e.payload.get("non_answer"):
             answer = str(e.payload.get("answer") or "")
             said[str(e.digest)] = answer
-            out[question_key(str(e.payload.get("question") or ""))] = answer
+            if not e.payload.get("lineage"):
+                out[question_key(str(e.payload.get("question") or ""))] = answer
             asked = e.payload.get("asked")
             if isinstance(asked, Mapping):
                 for key in (asked.get("key"), *(asked.get("keys") or ())):
@@ -692,8 +708,9 @@ def _closures(core: Any) -> tuple[set[str], dict[Topic, list[set[str]]]]:
         # whichever session asked or answered: the owner's answer closes the question
         if e.kind == "question-answer" and not e.payload.get("study") \
                 and not e.payload.get("non_answer"):
-            close(e.payload.get("asked"), question_key(str(e.payload.get("question") or "")),
-                  topic=not e.payload.get("free_text"))
+            presentation = () if e.payload.get("lineage") else (
+                question_key(str(e.payload.get("question") or "")),)
+            close(e.payload.get("asked"), *presentation, topic=not e.payload.get("free_text"))
         elif e.kind == "answer-bound" and isinstance(e.payload.get("asked"), Mapping):
             close(e.payload["asked"])
         elif e.kind == "question-withdrawn" and e.payload.get("reason") in WITHDRAWN_CLOSES:
@@ -764,11 +781,13 @@ def open_questions(core: Any, session: str, *, statuses: Mapping[str, Any] | Non
     closed = superseded_ids(index)   # a superseded record's question is answered by its successor
 
     def settled(q: Mapping[str, Any]) -> bool:
+        if q.get("scope") == "unresolved":
+            return False
         # the owner answered it by capture after it was logged: a decision records the answer
         ids = [str(r.get("id")) for r in q.get("records") or () if isinstance(r, Mapping)]
         labels = [_MARKER.sub("", str(o.get("label") or "")) for o in q.get("options") or ()
                   if isinstance(o, Mapping)]
-        key = str(q.get("key") or "")
+        key = str(q.get("point_key") or q.get("key") or "")
         return bool((labels or key) and (
             _answered_by(core, index, ids, labels, key, statuses=statuses, read=read)
             or _answered_elsewhere(core, ids, labels, key, read=read)))
@@ -1033,7 +1052,8 @@ def _answered_before(core: Any, index: Mapping[str, Any], made: Mapping[str, Any
     reading = set(map(str, job.inputs.get("answered") or ()))
     for r in made.get("records") or ():
         rec = index.get(r["id"]) if principle else None
-        for e in premise.answer_entries(core, rec) if rec is not None else ():
+        for e in (premise.answer_entries(core, rec, verified_only=True)
+                  if rec is not None else ()):
             p = e.payload
             if (p.get("asked") or {}).get("principle") != principle:
                 continue
@@ -1092,7 +1112,8 @@ def _shaped(core: Any, raw: Any, job: Job, judged: Mapping[str, str], index: Map
     if not isinstance(raw, Mapping):
         return None, "a question is out of schema"
     ids = [i for i in dict.fromkeys(str(r) for r in raw.get("records") or ()) if i in judged]
-    ids = ids or list(judged)    # SR-299: a question naming none settles the records of its job
+    unresolved = not ids
+    ids = ids or list(judged)    # route the open question to the job without binding its answer
     options = [o for o in raw.get("options") or () if isinstance(o, Mapping)]
     request = raw.get("request") if isinstance(raw.get("request"), Mapping) else {}
     words, date = _flat(request.get("words")), _flat(request.get("date"))
@@ -1115,7 +1136,15 @@ def _shaped(core: Any, raw: Any, job: Job, judged: Mapping[str, str], index: Map
                 if older else text)
     pairs = [(_MARKER.sub("", label).strip(), c)
              for label, c in zip(rest[::2], rest[1::2], strict=True)]
+    premises = [job.inputs.get("premise") or {}]
+    premises.extend(item.get("premise") or {} for item in job.inputs.get("records") or ()
+                    if isinstance(item, Mapping) and item.get("id") in ids)
+    requested = {str(item["digest"]) for given in premises
+                 for item in given.get("messages") or ()
+                 if isinstance(item, Mapping) and item.get("digest")}
     return {"key": question_key(question), "job": job.id,
+            "request": next(iter(requested)) if len(requested) == 1 else None,
+            "scope": "unresolved" if unresolved else "targeted",
             "records": [{"id": i, "hash": judged[i]} for i in ids],
             # SR-361 EX-3: one answer settles the questions sharing a principle
             "principle": _flat(raw.get("principle")).lower(),
@@ -1137,13 +1166,26 @@ def _questions(core: Any, job: Job, answer: Mapping[str, Any], judged: Mapping[s
     why) each (SR-359 EX-2)."""
     shaped: list[dict[str, Any]] = []
     why: list[tuple[str, str]] = []
-    for raw in answer.get("questions") or ():
-        made, reason = _shaped(core, raw, job, judged, index)
+    raw_questions = answer.get("questions") or ()
+    made_all = [_shaped(core, raw, job, judged, index) for raw in raw_questions]
+    # the same words about different records are different questions; about the same, one
+    sets: dict[str, set[tuple[str, ...]]] = {}
+    for m, _ in made_all:
+        if m:
+            sets.setdefault(question_key(m["question"]), set()).add(
+                tuple(r["id"] for r in m["records"]))
+    for slot, (raw, (made, reason)) in enumerate(zip(raw_questions, made_all, strict=True)):
+        point_key = question_key(_flat(raw.get("question"))) if made else ""
+        if made:
+            made["point_key"] = point_key
+            if len(sets[question_key(made["question"])]) > 1:
+                made["key"] = files.digest_of([job.id, slot])
         ids = [r["id"] for r in made["records"]] if made else []
         labels = [_MARKER.sub("", o["label"]) for o in made["options"]] if made else []
-        done = made and (_answered_by(core, index, ids, labels)
-                         or _answered_before(core, index, made, job)
-                         or _answered_elsewhere(core, ids, labels))
+        done = made and made.get("scope") != "unresolved" and (
+            _answered_by(core, index, ids, labels, point_key)
+            or _answered_before(core, index, made, job)
+            or _answered_elsewhere(core, ids, labels, point_key))
         if made is None or done:   # shortcut: an answered question is dropped, its records wait
             asked = _flat(raw.get("question")) if isinstance(raw, Mapping) else ""
             why.append((asked, reason or f"the owner already answered it ({done})"))
@@ -1223,7 +1265,9 @@ def _bind_earlier_answer(core: Any, session: str, worded: Mapping[str, Any]) -> 
     left = [q for q in unanswered_anywhere(core) if q.get("key") in worded["covers"]]
     said = next((e for e in reversed(core.events()) if e.kind == "question-answer"
                  and e.payload.get("session") == session and not e.payload.get("asked")
-                 and not e.payload.get("non_answer")
+                 and not e.payload.get("non_answer") and not e.payload.get("proof")
+                 and not e.payload.get("study") and e.payload.get("purpose") != "workflow"
+                 and not e.payload.get("unassigned")
                  and question_key(str(e.payload.get("question") or "")) == worded["key"]), None)
     if said is None:
         return
@@ -1240,7 +1284,7 @@ def _bind_earlier_answer(core: Any, session: str, worded: Mapping[str, Any]) -> 
              # one principle, and an option picked: the answer closes every copy on its topic
              "principle": principles.pop() if picked and len(principles) == 1 else "",
              "records": list({(r.get("id"), r.get("hash")): r for q in left
-                              for r in q.get("records") or () if isinstance(r, Mapping)}.values())}
+                              for r in question_targets(q)}.values())}
     core.log_append_many("events", [("answer-bound", {"session": session, "answer": said.digest,
                                                       "asked": asked})])
     from iaso.understand import queue
@@ -1486,8 +1530,9 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
         if not current:
             notes.append(f"{item['id']} changed while it was judged; it is judged again")
             continue
-        if given.get("answers") and cited != [e.digest for e in
-                                              premise.answer_entries(core, record)]:
+        if given.get("answers") and cited != [
+            e.digest for e in premise.answer_entries(core, record, verified_only=True)
+        ]:
             # an answer logged since the job was built queued its own judge job
             notes.append(f"{item['id']} has an answer the judge was not shown; it is judged "
                          "again")

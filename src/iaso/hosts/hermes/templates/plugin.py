@@ -316,22 +316,47 @@ def _answers(args: dict[str, Any], result: Any) -> tuple[list[dict[str, Any]], d
         except ValueError:
             return [], {}
     responses = result.get("responses") if isinstance(result, dict) else None
+    if not isinstance(responses, list):
+        return [], {}
     asked = [q for q in args.get("questions") or [] if isinstance(q, dict)]
     questions: list[dict[str, Any]] = []
     answers: dict[str, str] = {}
-    for index, response in enumerate(responses if isinstance(responses, list) else []):
+    for position, response in enumerate(responses):
         if not isinstance(response, dict):
             continue
-        own = asked[index] if index < len(asked) else {}
-        text = str(response.get("question") or own.get("question") or "")
-        offered = response.get("choices_offered") or own.get("choices") or []
-        questions.append({"question": text, "options": [
-            {"label": str(c), "description": ""} for c in offered]})
+        text = response.get("question")
+        native_id = response.get("id", response.get("question_id"))
+        matches = [(i, item) for i, item in enumerate(asked)
+                   if item.get("id") == native_id] if native_id is not None else []
+        if not matches and text:
+            matches = [(i, item) for i, item in enumerate(asked) if item.get("question") == text]
+        if len(matches) == 1:
+            index, own = matches[0]
+        elif len(responses) == len(asked) and (
+            not text or asked[position].get("question") == text
+        ):
+            index, own = position, asked[position]
+        else:
+            index, own = position, None
+        response_slot = native_id if native_id is not None else index
+        question_id = f"unassigned:{response_slot}" if own is None else str(
+            own.get("id") if own.get("id") is not None else response_slot
+        )
+        text = str(text or (own or {}).get("question") or "")
+        offered = response.get("choices_offered") or (own or {}).get("choices") or []
+        item = {"id": question_id, "question": text, "options": [
+            {"label": str(c), "description": ""} for c in offered]}
+        if native_id is not None:
+            item["response_question_id"] = str(native_id)
+        if own is None:
+            item["unassigned"] = True
+            item["presentations"] = [q for _, q in matches] if matches else asked
+        questions.append(item)
         given = response.get("user_response")
         if isinstance(given, list):
             given = ", ".join(str(g) for g in given)
-        if response.get("status") == "answered" and isinstance(given, str) and given and text:
-            answers[text] = given
+        if response.get("status") == "answered" and isinstance(given, str) and given:
+            answers[question_id] = given
     return questions, answers
 
 
@@ -341,11 +366,15 @@ def post_tool_call(**kwargs: Any) -> None:
     if tool == "clarify":  # the owner's own answer, whatever agent asked it
         questions, answers = _answers(args, kwargs.get("result"))
         if answers:
+            text_answers = {q["question"]: answers[q["id"]]
+                            for q in questions if q["id"] in answers}
             _run("question-answer", {"session_id": _session(kwargs),
+                                     "tool_use_id": kwargs.get("tool_call_id"),
                                      "tool_name": "AskUserQuestion",
                                      "tool_input": {"questions": questions},
                                      "tool_response": {"questions": questions,
-                                                       "answers": answers}},
+                                                       "answers_by_id": answers,
+                                                       "answers": text_answers}},
                  background=True)
         return
     if tool not in EDIT_TOOLS:

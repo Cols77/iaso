@@ -16,6 +16,7 @@ Start with [getting-started.md](getting-started.md) if you are new. The project'
 | concept.md | historical | Original design spec; cards, settle, relay and confirm passages are history |
 | browser-api.md | current, internal | Reference for the local browser API behind `iaso ui` |
 | hook-latency.md | current, internal | Hook latency targets and measurements |
+| answer-lineage.md | internal | Proposed interface of answer lineage for the judge evidence stage |
 | reference/understanding.md | current, internal | How IASO builds the owner's understanding |
 | codex-parity-review.md | internal, historical | Claude plugin versus Codex review, 2026-11-09 |
 | fork-plan.md | internal, historical | Plan for forking the earlier agent-factory project |

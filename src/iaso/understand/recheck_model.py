@@ -106,7 +106,8 @@ def from_request(entry: LogEntry, core: Any) -> bool:
 
 
 def cited_answers_problem(payload: Mapping[str, Any], logged: Mapping[str, Mapping[str, Any]],
-                          by: str, confirmed: Collection[tuple[str, str]] = ()
+                          by: str, confirmed: Collection[tuple[str, str]] = (), *,
+                          history: Any = None
                           ) -> str | None:
     """Why the answers an approval cites do not carry it, or None. ``logged``: digest ->
     payload of the question-answer entries (and the read path's ``pre-intent`` entries,
@@ -119,20 +120,33 @@ def cited_answers_problem(payload: Mapping[str, Any], logged: Mapping[str, Mappi
     cited = payload.get("answers")
     if not isinstance(cited, list) or not cited:
         return f"{by} approval cites no answer of the owner"
-    asked: set[tuple[str, str]] = set()
+    asked: list[tuple[str, Mapping[str, Any]]] = []
     for digest in cited:
         answer = logged.get(str(digest))
         if answer is None or answer.get("via") not in ANSWER_VIA.values() \
-                or not isinstance(answer.get("asked"), Mapping):
+                or not isinstance(answer.get("asked"), Mapping) \
+                or payload.get("answer_lineage") and (
+                    answer.get("non_answer") or answer.get("study")
+                    or answer.get("purpose") == "workflow"):
             return f"{by} approval cites an answer that is no earlier question-tool answer"
-        asked |= {(str(r.get("id")), str(r.get("hash")))
-                  for r in answer["asked"].get("records") or () if isinstance(r, Mapping)}
+        asked.extend((str(digest), item) for item in answer["asked"].get("records") or ()
+                     if isinstance(item, Mapping))
     for item in payload.get("records") or ():
         if not isinstance(item, Mapping):
             continue
         rid, current = str(item.get("id")), str(item.get("hash"))
         done = {h for i, h in confirmed if i == rid}
-        if not any(i == rid and carries(h, current, done) for i, h in asked):
+        if payload.get("answer_lineage") and history is not None:
+            applicable = any(
+                history.applies(digest, target, rid, current, done,
+                                branch=str(payload.get("answer_branch") or ""))
+                for digest, target in asked
+            )
+        else:
+            applicable = any(target.get("id") == rid
+                             and carries(str(target.get("hash")), current, done)
+                             for _, target in asked)
+        if not applicable:
             return (f"{by} approval of {rid}: no cited answer was asked about it at that "
                     "version or an unconfirmed earlier one")
     return None
@@ -152,10 +166,22 @@ def resolved_answers(payload: Mapping[str, Any], logged: Mapping[str, Mapping[st
     out: dict[str, Mapping[str, Any]] | None = None
     for digest in cited if isinstance(cited, list) else ():
         answer = logged.get(str(digest))
-        if answer is None or answer.get("asked") or answer.get("via") != "question-tool":
+        if answer is None or (
+                answer.get("via") != "question-tool"
+                and not (answer.get("via") == "read" and answer.get("message_digest"))
+        ):
             continue
         asked: Any = bound.get(str(digest))
-        if not isinstance(asked, Mapping):
+        if payload.get("answer_lineage"):
+            from iaso.understand.premise import merge_asked
+
+            if isinstance(asked, Mapping):
+                asked = merge_asked(answer.get("asked"), asked)
+            else:
+                asked = answer.get("asked")
+        elif answer.get("asked"):
+            continue
+        if not isinstance(asked, Mapping) and not payload.get("answer_lineage"):
             asked = _spoken_asked(payload, answer, core, message_sessions)
         if asked is None:
             continue
