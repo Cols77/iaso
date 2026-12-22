@@ -301,39 +301,94 @@ def test_no_logged_answer_confirms_nothing(raised: tuple[Path, Path, Any],
     assert _state(mine, dec.id) == ("feat-x's version", "proposed")
 
 
-def _cited(label: str = "feat-x's version") -> tuple[dict[str, Any], dict[str, Any]]:
-    from iaso.understand.judge import question_key
+def _answered(raised: tuple[Path, Path, Any], monkeypatch: pytest.MonkeyPatch
+              ) -> tuple[Any, dict[str, Any], dict[str, Any], str]:
+    """The owner picked feat-x's version under the marker: the core, the approval's payload,
+    the logged answer it cites and that answer's digest."""
+    from iaso.guard import MARKER_NAME
 
-    labels = ["feat-x's version", "feat-y's version", "both, combined"]
-    logged = {"question": "Which one?", "answer": label, "via": "question-tool",
-              "options": [{"label": x, "description": ""} for x in labels]}
-    payload = {"answer": {"digest": "d1", "key": question_key("Which one?"),
-                          "label": "feat-x's version", "labels": labels}}
-    return payload, logged
+    _other, mine, _dec = raised
+    monkeypatch.setenv(MARKER_NAME, "claude-code")
+    [q] = _asked(mine)["questions"]
+    _owner_picks(mine, q, "feat-x's version")
+    core = open_core(mine)
+    [approval] = [e for e in core.events() if e.kind == "approval"
+                  and e.payload.get("by") == "owner-answer"]
+    digest = approval.payload["answer"]["digest"]
+    [logged] = [e for e in core.events() if e.digest == digest]
+    return core, dict(approval.payload), dict(logged.payload), digest
 
 
-def test_a_matching_answer_carries_the_approval() -> None:
+def _problem(core: Any, payload: dict[str, Any], logged: dict[str, Any], digest: str,
+             used: dict[str, str] | None = None) -> str | None:
     from iaso.confirm import owner_answer_problem
 
-    payload, logged = _cited()
-    assert owner_answer_problem(payload, {"d1": logged}) is None
+    return owner_answer_problem(payload, {digest: logged}, {} if used is None else used, core)
 
 
-@pytest.mark.parametrize("change", ["missing", "other label", "other question", "other options",
-                                    "non-answer"])
-def test_a_missing_altered_or_mismatched_answer_confirms_nothing(change: str) -> None:
+def test_the_matching_answer_carries_the_approval(raised: tuple[Path, Path, Any],
+                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    core, payload, logged, digest = _answered(raised, monkeypatch)
+    assert _problem(core, payload, logged, digest) is None
+
+
+def test_an_answer_for_another_record_confirms_nothing(raised: tuple[Path, Path, Any],
+                                                       monkeypatch: pytest.MonkeyPatch) -> None:
+    """Approving another record with the answer given for this decision."""
+    core, payload, logged, digest = _answered(raised, monkeypatch)
+    other = core.index()["SR-005"]
+    payload["records"] = [{"id": "SR-005", "hash": other.hash}]
+    assert _problem(core, payload, logged, digest) is not None
+
+
+def test_an_unrelated_yes_confirms_nothing(raised: tuple[Path, Path, Any],
+                                           monkeypatch: pytest.MonkeyPatch) -> None:
+    core, payload, _logged, digest = _answered(raised, monkeypatch)
+    yes = {"question": "Did you see SR-005 working?", "answer": "Yes", "via": "question-tool",
+           "options": [{"label": "Yes", "description": ""}, {"label": "No", "description": ""}]}
+    assert _problem(core, payload, yes, digest) is not None
+
+
+def test_the_other_side_in_the_approval_confirms_nothing(raised: tuple[Path, Path, Any],
+                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    core, payload, logged, digest = _answered(raised, monkeypatch)
+    payload["choice"] = {**payload["choice"], "take": "feat-y"}
+    assert _problem(core, payload, logged, digest) is not None
+
+
+def test_an_approval_listing_a_second_record_confirms_nothing(
+        raised: tuple[Path, Path, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    core, payload, logged, digest = _answered(raised, monkeypatch)
+    payload["records"] = [*payload["records"],
+                          {"id": "SR-005", "hash": core.index()["SR-005"].hash}]
+    assert _problem(core, payload, logged, digest) is not None
+
+
+def test_an_answer_reused_for_another_decision_confirms_nothing(
+        raised: tuple[Path, Path, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    core, payload, logged, digest = _answered(raised, monkeypatch)
+    used: dict[str, str] = {}
+    assert _problem(core, payload, logged, digest, used) is None
+    assert _problem(core, payload, logged, digest, used) is None      # the same decision again
+    other = {**payload, "records": [{"id": "DEC-999", "hash": "sha256:" + "1" * 64}]}
+    assert "already confirmed" in (_problem(core, other, logged, digest, used) or "")
+
+
+def test_an_answer_to_older_versions_confirms_nothing(raised: tuple[Path, Path, Any],
+                                                      monkeypatch: pytest.MonkeyPatch) -> None:
+    """The options shown carry the versions' words: an answer shown other words is older."""
+    core, payload, logged, digest = _answered(raised, monkeypatch)
+    logged["options"] = [{**o, "description": "an earlier wording"} if i == 0 else o
+                         for i, o in enumerate(logged["options"])]
+    assert _problem(core, payload, logged, digest) is not None
+
+
+@pytest.mark.parametrize("change", ["missing", "non-answer"])
+def test_a_missing_or_non_answer_confirms_nothing(raised: tuple[Path, Path, Any],
+                                                  monkeypatch: pytest.MonkeyPatch,
+                                                  change: str) -> None:
     from iaso.confirm import owner_answer_problem
 
-    payload, logged = _cited()
-    answers = {"d1": logged}
-    if change == "missing":
-        answers = {}
-    elif change == "other label":
-        logged["answer"] = "feat-y's version"
-    elif change == "other question":
-        logged["question"] = "Which one, really?"
-    elif change == "other options":
-        logged["options"] = logged["options"][:2]
-    else:
-        logged["non_answer"] = True
-    assert owner_answer_problem(payload, answers) is not None
+    core, payload, logged, digest = _answered(raised, monkeypatch)
+    answers = {} if change == "missing" else {digest: {**logged, "non_answer": True}}
+    assert owner_answer_problem(payload, answers, {}, core) is not None

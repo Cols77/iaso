@@ -530,6 +530,40 @@ def _shown(options: Any) -> list[list[str]]:
             for o in options or [] if isinstance(o, Mapping)]
 
 
+def filed_options(early: Early) -> list[dict[str, str]]:
+    """The options ``ask`` files for ``early``: each side's label and its version's words."""
+    return [{"label": option(k), "description": _short(
+                 early.texts.get(k, "") if k != BOTH else "both versions, combined", 200)}
+            for k in (early.other, early.raised_on, BOTH)]
+
+
+def answer_problem(core: Any, payload: Mapping[str, Any],
+                   logged: Mapping[str, Any]) -> str | None:
+    """SR-259: why the logged question-tool answer ``logged`` does not carry the approval
+    ``payload`` of an early decision, or None. Bound from the data, never from the approval's
+    own claims: the approval covers one early decision at the version it pins; the answer is
+    to the question ``ask`` files for that decision (its words, and its options with the
+    words of the versions it chose between, so an answer to older versions does not count);
+    and the label picked is the side the approval takes."""
+    from iaso.understand.judge import question_key
+
+    items = [r for r in payload.get("records") or () if isinstance(r, Mapping)]
+    if len(items) != 1:
+        return "owner-answer approval covers more than the one decision asked about"
+    record = core.index().get(str(items[0].get("id"))) if core is not None else None
+    early = early_of(record) if record is not None else None
+    if early is None or record.hash != items[0].get("hash"):
+        return "owner-answer approval is of no early decision at the version it pins"
+    question = " ".join(str(record.fields.get("question") or "").split())
+    if question_key(str(logged.get("question") or "")) != question_key(question) \
+            or _shown(logged.get("options")) != _shown(filed_options(early)):
+        return "owner-answer approval cites an answer to another question"
+    take = (payload.get("choice") or {}).get("take")
+    if take not in (early.raised_on, early.other, BOTH) or logged.get("answer") != option(take):
+        return "owner-answer approval takes a side the owner did not pick"
+    return None
+
+
 def ask(core: Any, ref: str, session: str) -> dict[str, Any]:
     """SR-259: the early conflict's question as question-tool JSON, filed in this session
     with what it shows (labels and descriptions), the side each label takes and the versions
@@ -547,9 +581,7 @@ def ask(core: Any, ref: str, session: str) -> dict[str, Any]:
     record = core.index()[early.dec]
     question = " ".join(str(record.fields.get("question") or "").split())
     sides = [early.other, early.raised_on, BOTH]
-    options = [{"label": option(k), "description": _short(
-                    early.texts.get(k, "") if k != BOTH else "both versions, combined", 200)}
-               for k in sides]
+    options = filed_options(early)
     path = files.session_dir(Path(core.root), session) / ASKED_FILE
     kept = [q for q in _asked(path) if q.get("dec") != early.dec]
     files.write_json_atomic(path, [*kept, {
@@ -598,12 +630,9 @@ def apply_asked(core: Any, filed_at: Sequence[tuple[Any, Any]],
                     or _hashes(where, early, _current(where)) != hit.get("versions"):
                 lines.append(EARLY_NOT_APPLIED.format(dec=dec, answer=_short(answer, 60)))
                 continue
-            labels = [str(o.get("label")) for o in entry.get("options") or ()
-                      if isinstance(o, Mapping)]
             record_answer(where, early, str(take), by="owner-answer",
                           note="the owner's answer through the question tool",
-                          answer={"digest": digests[n] if n < len(digests) else "",
-                                  "key": key, "label": answer, "labels": labels})
+                          answer={"digest": digests[n] if n < len(digests) else ""})
             lines.append(answer_line(where, early, str(take)))
         if done:   # kept, marked: the stop's fallback reads that it was asked and answered
             files.write_json_atomic(Path(path), [

@@ -285,7 +285,7 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     _say_uncounted([e for e in live if not any(e is x for x in explained)], lines)
     logged = core.log_append_many("events", [("question-answer", e) for e in entries])
     # SR-259: after the log write, so the decision's approval cites the logged answer
-    digest_of = {id(e): x.digest for x, e in zip(logged, entries, strict=False)}
+    digest_of = {id(e): x.digest for x, e in zip(logged, entries, strict=True)}
     _step(ctx, skipped, "early", lambda: lines.extend(_early_answers(
         core, ctx.session_id, live, [digest_of.get(id(e), "") for e in live])))
     from iaso.awareness import edit_conflict

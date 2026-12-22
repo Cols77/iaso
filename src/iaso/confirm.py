@@ -178,24 +178,27 @@ def _split_set(payload: Mapping[str, Any], escalated: Collection[str]) -> str | 
     return None
 
 
-def owner_answer_problem(payload: Mapping[str, Any],
-                         answers: Mapping[str, Mapping[str, Any]]) -> str | None:
-    """SR-259: an approval written by the question-answer hook (under the agent session
-    marker) counts only when the question-tool answer it cites was logged before it, is no
-    non-answer, and is that question (same key), with the same options shown and the label
-    it names picked."""
-    from iaso.understand.judge import question_key
+def owner_answer_problem(payload: Mapping[str, Any], answers: Mapping[str, Mapping[str, Any]],
+                         used: dict[str, str], core: Any = None) -> str | None:
+    """SR-259: an approval the question-answer hook wrote (under the agent session marker)
+    counts only when the question-tool answer it cites was logged before it, is an answer,
+    has confirmed no other decision (``used``: answer digest -> the decision it confirmed),
+    and is the owner's pick to the question iaso filed for that decision
+    (``answer.answer_problem``)."""
+    from iaso.awareness.answer import answer_problem
 
-    cited = payload.get("answer") or {}
-    logged = answers.get(str(cited.get("digest")))
+    digest = str((payload.get("answer") or {}).get("digest"))
+    logged = answers.get(digest)
     if logged is None or logged.get("non_answer"):
         return "owner-answer approval cites no earlier question-tool answer"
-    labels = [o.get("label") for o in logged.get("options") or () if isinstance(o, Mapping)]
-    if question_key(str(logged.get("question") or "")) != cited.get("key") \
-            or labels != list(cited.get("labels") or ()) \
-            or logged.get("answer") != cited.get("label") or cited.get("label") not in labels:
-        return "owner-answer approval does not match the answer it cites"
-    return None
+    decision = ",".join(sorted(str(r.get("id")) for r in payload.get("records") or ()
+                               if isinstance(r, Mapping)))
+    if used.get(digest, decision) != decision:
+        return f"owner-answer approval cites an answer that already confirmed {used[digest]}"
+    problem = answer_problem(core, payload, logged)
+    if problem is None:
+        used[digest] = decision
+    return problem
 
 
 def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
@@ -214,6 +217,7 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
     )
 
     answers: dict[str, Mapping[str, Any]] = {}   # the owner's question-tool answers so far
+    used: dict[str, str] = {}   # SR-259: answer digest -> the decision its approval confirmed
     bound: dict[str, Mapping[str, Any]] = {}     # SR-362: answer digest -> its bound 'asked'
     prompts: set[str] = set()
     said: dict[str, str] = {}   # DEC-116: the owner's text split out of shared entries
@@ -265,7 +269,7 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
             problem = entry_problem(entry, prompts, affirmations, core)
             by = entry.payload.get("by")
             if problem is None and by == "owner-answer":
-                problem = owner_answer_problem(entry.payload, answers)
+                problem = owner_answer_problem(entry.payload, answers, used, core)
             cited: Mapping[str, Mapping[str, Any]] = answers
             if problem is None and by in ("auto-judge", "auto-model") \
                     and entry.kind == "approval":
