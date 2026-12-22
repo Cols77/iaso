@@ -167,6 +167,22 @@ def test_sr568_ex5_no_gap_passes_the_coverage_part(
     assert len(models.ran("coverage")) == 1               # it ran, and found nothing
 
 
+@pytest.mark.sr("SR-634")
+def test_sr634_ex1_the_coverage_judge_reads_the_owners_question_tool_answers(
+        intent: Path, models: FakeDispatcher, tmp_path: Path) -> None:
+    """EX-1: an answer the owner picked in the loop reaches the judge with its question, so it
+    is not named as beyond what they asked; another session's answer does not."""
+    answer = {"via": "question-tool", "session": SESSION, "question": "Which pane?",
+              "answer": "A tabbed pane"}
+    other = {**answer, "session": "s2", "answer": "Not mine"}
+    open_core(intent).log_append_many("events", [("question-answer", answer),
+                                                 ("question-answer", other)])
+    models.script = {"coverage": {"findings": []}}
+    assert _clarify(intent, tmp_path) == 0
+    given = models.ran("coverage")[0].inputs["owner_answers"]
+    assert given == [{"question": "Which pane?", "answer": "A tabbed pane"}]
+
+
 # SR-569: fit with the live records ---------------------------------------------------------
 
 OLD = {"intent": {"quote": "tasks can recur every 3 days", "title": "Recurring tasks",
