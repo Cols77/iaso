@@ -1251,6 +1251,7 @@ class Verify:
                  files: Mapping[str, str] | None, identity: str | None,
                  aborted: str | None = None,
                  expected: float | None = None) -> dict[str, Any]:
+        from iaso.normalize import scrub_paths
         from iaso.verify.evidence import closure_digest, new_run_id, payload_checksum
 
         tmap = self.test_map()
@@ -1295,6 +1296,9 @@ class Verify:
             payload["discarded"] = outcome.discarded
         if aborted:
             payload["aborted"] = aborted
+        for key in ("aborted", "infra", "files", "collection_errors", "env"):
+            if key in payload:      # owner rule 2026-12-22: before the checksum is summed
+                payload[key] = scrub_paths(payload[key], self.core.root)
         payload["self"] = payload_checksum(payload)
         return payload
 

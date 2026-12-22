@@ -463,6 +463,9 @@ def record_merge_evidence(core: Any, payload: Mapping[str, Any]) -> str | None:
     """Append one ``merge-evidence`` entry unless the latest one pins the same merge.
     Returns the entry digest (the existing one when it is a repeat)."""
     keys = ("base", "fork", "head", "head_tree", "dirty", "full_run", "touched", "confirmed")
+    from iaso.normalize import scrub_paths
+
+    payload = scrub_paths(dict(payload), core.root)   # what is stored is what is compared
     last = None
     for entry in core.log_read("evidence", kinds=["merge-evidence"]):
         last = entry
