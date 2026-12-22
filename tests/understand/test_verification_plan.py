@@ -319,3 +319,39 @@ def test_sr621_the_coverage_judge_is_given_the_assumptions_already_written_down(
     given = models.ran("coverage")[0].inputs
     assert "red is legible" in str(given["intent"]["assumptions"])
     assert "Does the pane draw in the terminal UI?" in [d["question"] for d in given["decisions"]]
+
+
+@pytest.mark.sr("SR-620")
+def test_sr620_the_plan_gate_run_without_a_plan_file_still_needs_the_verification_plan(
+        intent: Path, gate: list[str], tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    bare = ["gate", "plan", "--intent", "INT-001", "--findings", str(tmp_path / "none.json")]
+    (tmp_path / "none.json").write_text("[]", encoding="utf-8")
+    assert _run(intent, *bare) == 1
+    assert "verification plan" in capsys.readouterr().err
+    assert _show(intent) == 0
+    assert _run(intent, *bare) == 0
+
+
+@pytest.mark.sr("SR-621")
+def test_sr621_done_refuses_an_assumption_listed_on_the_intent_until_its_result_is_recorded(
+        intent: Path, capsys: pytest.CaptureFixture) -> None:
+    core = open_core(intent)
+    records.rewrite(core, core.index()["INT-001"],
+                    {"assumptions": [{"id": "A1", "text": "red is legible"}]})
+    unchecked = "INT-001/A1: assumption unchecked"
+    assert _run(intent, "done", "--intent", "INT-001") == 1
+    assert unchecked in capsys.readouterr().err
+    assert _verify(intent, "--line", "INT-001/A1", "--saw", "read it on a dark terminal") == 0
+    assert _run(intent, "done", "--intent", "INT-001") == 1     # its proofs are still owed
+    assert unchecked not in capsys.readouterr().err
+
+
+@pytest.mark.sr("SR-621")
+def test_sr621_a_probe_result_or_a_decision_result_settles_the_assumption_at_done(
+        intent: Path, assumption: str, capsys: pytest.CaptureFixture) -> None:
+    unchecked = f"{assumption}: assumption unchecked"
+    assert _run(intent, "done", "--intent", "INT-001") == 1
+    assert unchecked in capsys.readouterr().err
+    records.record_result(open_core(intent), assumption, "the pane drew")
+    assert _run(intent, "done", "--intent", "INT-001") == 1
+    assert unchecked not in capsys.readouterr().err

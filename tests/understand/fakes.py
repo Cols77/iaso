@@ -384,3 +384,16 @@ def owner_answers_plan(root: Any, session: str) -> None:
                "tool_response": {**asked, "answers": {"Is this verification plan right?": "Yes"}}}
     question_answer.main(stdin=io.StringIO(json.dumps(payload)), stdout=io.StringIO(),
                          root=root)
+
+
+def agree_plan(root: Any, session: str, intent: str = "INT-001") -> None:
+    """SR-620: the verification plan shown and answered by the owner, which the plan gate needs."""
+    import contextlib
+    import io
+
+    from iaso.understand import cmd_intent
+
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert cmd_intent.run("intent", ["verify", "--intent", intent, "--show", "--root",
+                                         str(root), "--session", session]) == 0
+    owner_answers_plan(root, session)

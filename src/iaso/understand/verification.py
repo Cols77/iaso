@@ -110,6 +110,21 @@ def show(core: Any, intent: str, data: dict[str, Any], session: str) -> list[str
     return shown
 
 
+def unchecked(core: Any, intent: str, data: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """SR-621: every assumption of the plan with no result yet, and its check. One the owner let
+    go unprobed is settled by their yes."""
+    index = core.index()
+    held = (data.get("verification") or {}).get("lines") or {}
+    out = []
+    for rid, check in _rows(core, intent).items():
+        record, row = index[rid.split("/")[0]], held.get(rid, {})
+        if record.kind == "requirement" or row.get("summary") or _skipped(core, row) \
+                or (record.kind == "decision" and record.fields.get("result")):
+            continue
+        out.append((rid, str(row.get("check") or check)))
+    return out
+
+
 def holds(core: Any, intent: str, data: Mapping[str, Any], session: str) -> list[str]:
     """What keeps the plan gate closed: reasons, empty when the plan is agreed."""
     held = data.get("verification") or {}

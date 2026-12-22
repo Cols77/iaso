@@ -507,6 +507,25 @@ def _log_run(core: Any, name: str, got: Verdict, level: str | None) -> None:
                      "waiting" if waiting else "ran", got.summary if waiting else "")
 
 
+def _listed_assumptions(core: Any, intent: str) -> str:
+    """SR-621: the assumptions the intent lists itself, with the check and the result its loop
+    holds; the decisions that carry a check are told apart from these."""
+    from iaso.readback import _items
+    from iaso.understand import cmd_intent
+
+    held: dict[str, Any] = {}
+    for _path, data in cmd_intent.loops(Path(core.root)):
+        if data.get("intent") == intent:
+            held = (data.get("verification") or {}).get("lines") or {}
+    out = ""
+    for n, (item, text) in enumerate(_items(core.index()[intent].fields.get("assumptions")), 1):
+        rid = f"{intent}/{item or f'A-{n}'}"
+        row = held.get(rid, {})
+        out += (f"Assumption {rid}: {text}; check: {row.get('check') or 'none set'}; "
+                f"result: {row.get('summary') or 'not run yet'}\n")
+    return out
+
+
 def evaluate_proofs(core: Any, ids: list[str], *, run: Any = evaluate,
                     **kw: Any) -> list[dict[str, Any]]:
     """One evaluator per intent (owner 2026-11-24, DEC-619; before that one per proof,
@@ -548,9 +567,11 @@ def evaluate_proofs(core: Any, ids: list[str], *, run: Any = evaluate,
         if told:   # SR-621: the assumptions with their checks and results, beside the requirements
             from iaso.capture.records import assumptions_of
 
+            told += _listed_assumptions(core, name)
             told += "".join(
-                f"Assumption {a.id}: {a.fields.get('question')} (assumed: {a.fields.get('chosen')}); "
-                f"check: {a.fields['check']}; result: {a.fields.get('result') or 'not run yet'}\n"
+                f"Assumption {a.id}: {a.fields.get('question')} "
+                f"(assumed: {a.fields.get('chosen')}); check: {a.fields['check']}; "
+                f"result: {a.fields.get('result') or 'not run yet'}\n"
                 for a in assumptions_of(core, name))
             told += "\n"
         try:

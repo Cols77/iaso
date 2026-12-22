@@ -17,6 +17,7 @@ from iaso.api import open_core
 from iaso.capture import cli as capture_cli
 from iaso.capture import proof, records
 from iaso.evaluate import proofcheck
+from understand.fakes import agree_plan
 from understand.test_clarification_stage import SESSION, _run, intent  # noqa: F401
 
 pytestmark = pytest.mark.sr("SR-621")
@@ -36,6 +37,11 @@ def _proven(root: Path, tmp_path: Path) -> None:
     findings = tmp_path / "low.json"
     findings.write_text("[]", encoding="utf-8")
     for stage in ("clarify", "plan"):
+        if stage == "plan":
+            for dec in records.assumptions_of(open_core(root), "INT-001"):
+                assert _run(root, "verify", "--intent", "INT-001", "--line", dec.id,
+                            "--no-env") == 0
+            agree_plan(root, SESSION)
         assert _run(root, "gate", stage, "--intent", "INT-001", "--findings", str(findings)) == 0
     (root / "out.txt").write_text("it worked\n", encoding="utf-8")
     for sr in ("SR-040", "SR-041"):
@@ -71,3 +77,22 @@ def test_ex2_the_evaluator_is_given_the_assumptions_with_checks_and_results(
     for words in ("SR-040", "Does the terminal draw colours?", "draw colours in a real terminal",
                   "colours drew in tmux", "Is the room open?", "open the room in a browser"):
         assert words in told, words
+
+
+def test_ex2_the_evaluator_is_given_the_assumptions_the_intent_lists_itself(
+        intent: Path) -> None:
+    core = open_core(intent)
+    records.rewrite(core, core.index()["INT-001"],
+                    {"assumptions": [{"id": "A1", "text": "red is legible"}]})
+    assert _run(intent, "verify", "--intent", "INT-001", "--line", "INT-001/A1", "--check",
+                "read it on a dark terminal", "--saw", "legible in tmux") == 0
+    proof.set_plan(open_core(intent), "SR-040", "run it", "command", None, True)
+    seen: list[str] = []
+
+    def run(tree: Any, name: str, subject: str, **kw: Any) -> proofcheck.Verdict:
+        seen.append(subject)
+        return proofcheck.Verdict(name, "verified", "saw it", Path())
+
+    proofcheck.evaluate_proofs(open_core(intent), ["INT-001"], run=run)
+    for words in ("INT-001/A1", "red is legible", "read it on a dark terminal", "legible in tmux"):
+        assert words in seen[0], words

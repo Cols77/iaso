@@ -541,20 +541,18 @@ def _plan_checks(core: Any, args: argparse.Namespace, path: Path, data: dict[str
     """SR-571: whether the plan gate holds. A plain check names each example of the intent's
     requirements the plan gives no acceptance test; then one judge run names plan items beyond
     the records or the owner's words, each an owner question."""
-    from iaso.understand import coverage
+    from iaso.understand import coverage, verification
 
+    if held := verification.holds(core, args.intent, data, path.parent.parent.name):
+        _stop(path, data, "the plan gate: the verification plan is not agreed")
+        print("iaso: the plan gate does not pass: " + "; ".join(held), file=sys.stderr)
+        return True
     if not args.plan_file:
         return False
     try:
         plan = args.plan_file.read_text(encoding="utf-8")
     except (OSError, UnicodeError):
         return False
-    from iaso.understand import verification
-
-    if held := verification.holds(core, args.intent, data, path.parent.parent.name):
-        _stop(path, data, "the plan gate: the verification plan is not agreed")
-        print("iaso: the plan gate does not pass: " + "; ".join(held), file=sys.stderr)
-        return True
     index = core.index()
     bare = [f"{rid}/{e.id}" for rid in requirements_of(core, args.intent)
             for e in index[rid].examples if f"{rid}/{e.id}" not in plan]
@@ -729,11 +727,11 @@ def cmd_done(core: Any, args: argparse.Namespace) -> int:
     missing += [f"{row['id']} ({row['title']}): proof {row['why']} "
                 f"(iaso evaluate proof {args.intent}: one evaluator for the intent)"
                 for row in proof.unverified(core, required)]
-    from iaso.capture.records import assumptions_of
+    from iaso.understand import verification
 
-    missing += [f"{a.id} ({a.title}): assumption unchecked (its check: {a.fields['check']}; "
-                f"record the result with iaso decide --result {a.id} --saw TEXT)"
-                for a in assumptions_of(core, args.intent) if not a.fields.get("result")]
+    missing += [f"{rid}: assumption unchecked (its check: {check}; record the result with "
+                f"iaso intent verify --intent {args.intent} --line {rid} --saw TEXT)"
+                for rid, check in verification.unchecked(core, args.intent, data)]
     if missing:
         _draw_proofs(core, data)    # the task the band keeps is the real state, not stale words
         _stop(path, data, "proof shown" if _passed(data, "plan") else "the plan gate")
@@ -989,7 +987,8 @@ def run(command: str, argv: list[str]) -> int:
     verify.add_argument("--env", action=argparse.BooleanOptionalAction, default=None,
                         help="whether the assumption depends on the real environment (a terminal "
                         "UI, another host or OS), and so needs a probe")
-    verify.add_argument("--probe-summary")
+    verify.add_argument("--probe-summary", "--saw", metavar="TEXT",
+                        help="what the line's check or probe showed")
     verify.add_argument("--probe-output", metavar="FILE")
     verify.add_argument("--runs-on", help="where the probe runs: this-machine, cloud-vm, "
                         "docker or unavailable (SR-622)")

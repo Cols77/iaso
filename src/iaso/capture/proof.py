@@ -623,7 +623,8 @@ def ask(core: Core, sr_id: str, session: str) -> dict[str, Any]:
 
 AGREE = {"post-merge": "Yes, show it after the merge",
          "sandbox": "Yes, let it land without anyone having seen it work"}
-LIMIT_CONFIRMED = "proof-limit-confirmed"    # DEC-620: the evaluator's limit, shown to be the sandbox's
+# DEC-620: the evaluator's limit, shown to be the sandbox's
+LIMIT_CONFIRMED = "proof-limit-confirmed"
 SANDBOX_ALLOWED = "proof-sandbox-allowed"    # the owner's yes to landing it unseen
 
 
