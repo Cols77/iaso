@@ -113,3 +113,54 @@ def test_interpreter_falls_back_to_main_checkouts_venv_in_a_worktree(tmp_path: P
     py.parent.mkdir(parents=True)
     py.write_text("")
     assert pick(wt) == str(py)
+
+
+@pytest.mark.sr("SR-255")
+@pytest.mark.skipif(sys.platform == "win32", reason="a venv's python is a link on POSIX only")
+@pytest.mark.parametrize("recorded", ["exact", "3.12", ""])
+def test_two_iaso_installs_read_the_same_linked_test_venv(tmp_path: Path, recorded: str) -> None:
+    """SR-255 EX-6: the agent ran the tests through the plugin's iaso, git's merge hook reads
+    the evidence through another install. The test venv's python is a link to the base python
+    all three share; the key and the identity must still be the test venv's, or the hook
+    calls every pass stale. uv records the version as ``3.12`` only."""
+    import subprocess
+    import venv
+
+    pythons = {}
+    for name in ("agent", "hook", "tests"):
+        venv.create(tmp_path / name, with_pip=False, symlinks=True)
+        pythons[name] = tmp_path / name / "bin" / "python"
+        site = next((tmp_path / name / "lib").glob("python*/site-packages"))
+        info = site / f"only_{name}-1.0.dist-info"
+        info.mkdir()
+        (info / "METADATA").write_text(f"Name: only-{name}\nVersion: 1.0\n", encoding="utf-8")
+        (info / "RECORD").write_text("", encoding="utf-8")
+    cfg = tmp_path / "tests" / "pyvenv.cfg"
+    if recorded != "exact":
+        lines = [ln for ln in cfg.read_text(encoding="utf-8").splitlines()
+                 if not ln.startswith("version")]
+        cfg.write_text("\n".join(lines + ([f"version_info = {recorded}"] if recorded else [])),
+                       encoding="utf-8")
+    code = ("import sys; from pathlib import Path; from iaso.verify import envid\n"
+            "root, python = Path(sys.argv[1]), sys.argv[2]\n"
+            "print(envid.env_key(root, python), "
+            "envid.content_identity(root, envid.env_prefix(python)))")
+    src = str(Path(envid.__file__).resolve().parents[2])
+    seen = {name: subprocess.run([str(exe), "-c", code, str(tmp_path), str(pythons["tests"])],
+                                 env={"PYTHONPATH": src}, capture_output=True, text=True,
+                                 check=True).stdout.strip()
+            for name, exe in pythons.items()}
+    assert len(set(seen.values())) == 1, seen
+    assert not next(iter(seen.values())).endswith("None")
+
+
+@pytest.mark.sr("SR-255")
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in python is a shell script")
+def test_a_short_recorded_version_is_completed_by_the_test_python(tmp_path: Path) -> None:
+    """SR-255 EX-6: uv records ``3.13``; iaso running in that venv reads ``3.13.5``."""
+    exe = tmp_path / "bin" / "python"
+    exe.parent.mkdir()
+    exe.write_text("#!/bin/sh\necho 3.13.5\n", encoding="utf-8")
+    exe.chmod(0o755)
+    (tmp_path / "pyvenv.cfg").write_text("home = /py\nversion_info = 3.13\n", encoding="utf-8")
+    assert envid.env_parts(tmp_path, str(exe))["python"].endswith(" 3.13.5")
