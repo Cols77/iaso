@@ -149,25 +149,24 @@ def _escalated_sets(index: Mapping[str, Any]) -> dict[str, list[str]]:
     return out
 
 
-def _unapproved_sets(core: Any, required: Sequence[str],
+def _unapproved_sets(core: Any, touched: Sequence[str],
                      paths: Sequence[str]) -> list[dict[str, Any]]:
-    """SR-516: each escalated set the range touches (a member is required or its file changed,
-    or the set's own intent changed) whose current membership no one approval pins whole."""
+    """SR-516: require whole approval when a set member or the anchor is directly touched."""
+    from iaso.capture.spec import escalated_sets, members
+
     index = core.index()
-    hit = set(required) | {r.id for r in index.values() if r.path in set(paths)}
+    changed = set(paths)
+    hit = set(touched) | {r.id for r in index.values() if r.path in changed}
+    sets, _ = escalated_sets(core)
     out = []
-    for record in index.values():
-        members = record.fields.get("members")
-        if record.kind != "intent" or record.fields.get("mode") != "escalated" \
-                or not isinstance(members, list):
+    for anchor, linked_members in sets.items():
+        current = list(dict.fromkeys([*members(core, anchor), *linked_members]))
+        if not hit & {anchor, *current} or _set_confirmed(core, current):
             continue
-        members = [str(m) for m in members]
-        if not hit & {record.id, *members} or _set_confirmed(core, members):
-            continue
-        known = [m for m in members if m in index]
+        known = [m for m in current if m in index]
         statuses = core.status(known)
-        waiting = [m for m in known if statuses[m].confirmation != "confirmed"] or members
-        out.append({"set": record.id, "title": record.title, "waiting": waiting})
+        waiting = [m for m in known if statuses[m].confirmation != "confirmed"] or current
+        out.append({"set": anchor, "title": index[anchor].title, "waiting": waiting})
     return out
 
 
@@ -421,7 +420,7 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
         held = touched_requirements(core, *held_work(Path(core.root)))
         asked_on += required_records(core, held)
     questions = open_questions_on(core, asked_on)
-    sets = _unapproved_sets(core, required, paths) if into_default else []
+    sets = _unapproved_sets(core, touched, paths) if into_default else []
     # report-4901add3: a hidden-regression flag is never a question to the owner; it holds
     # as a failing test, naming the work the judge cascade left (``merge.failing_line``)
 

@@ -1,3 +1,5 @@
+Status: internal, historical: hook timings of 2026-10-26.
+
 # Hook profile, 2026-10-26 (SR-375, DEC-394)
 
 Phase 3 of `2026-10-26-review-resolution.md`, step 1: each hook run 10 times warm and 10

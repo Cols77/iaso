@@ -77,7 +77,7 @@ def test_hooks_cover_every_event() -> None:
     for event in ("session-start", "prompt", "pre-tool", "post-edit", "edit-check",
                   "question-answer",
                   "stop"):
-        assert f'sh "${{CLAUDE_PLUGIN_ROOT}}/bin/iaso-hook" {event}' in commands
+        assert f'sh "${{CLAUDE_PLUGIN_ROOT}}/scripts/iaso-hook" {event}' in commands
     pre_tool = hooks["hooks"]["PreToolUse"][0]["matcher"].split("|")
     assert {"Bash", "Edit", "Write", "MultiEdit", "NotebookEdit"} <= set(pre_tool)
     assert {"Read", "Grep", "Glob", "Agent", "Task"} <= set(pre_tool)   # SR-395
@@ -86,13 +86,13 @@ def test_hooks_cover_every_event() -> None:
 @pytest.mark.parametrize("line", ["NOT_ADOPTED", "GETTING_READY", "NEEDS_PYTHON"])
 def test_shell_lines_are_the_owner_texts(line: str) -> None:
     """The sh hooks print the same plain lines iaso's Python names (one wording)."""
-    text = (PLUGIN / "bin" / "iaso-hook").read_text(encoding="utf-8")
+    text = (PLUGIN / "scripts" / "iaso-hook").read_text(encoding="utf-8")
     assert getattr(owner_text, line) in text
 
 
 def test_scripts_are_lf() -> None:
     for name in ("iaso", "iaso-hook", "gate.sh"):
-        assert b"\r\n" not in (PLUGIN / "bin" / name).read_bytes(), name
+        assert b"\r\n" not in (PLUGIN / "scripts" / name).read_bytes(), name
 
 
 def test_no_project_copies_in_the_plugin_command() -> None:

@@ -10,7 +10,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/iaso-hook\" session-start",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/iaso-hook\" session-start",
             "timeout": 120
           }
         ]
@@ -21,7 +21,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/iaso-hook\" prompt",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/iaso-hook\" prompt",
             "timeout": 120
           }
         ]
@@ -33,7 +33,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/iaso-hook\" pre-tool",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/iaso-hook\" pre-tool",
             "timeout": 10
           }
         ]
@@ -45,7 +45,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/iaso-hook\" post-edit",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/iaso-hook\" post-edit",
             "timeout": 120,
             "async": true
           }
@@ -56,7 +56,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/iaso-hook\" edit-check",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/iaso-hook\" edit-check",
             "timeout": 10
           }
         ]
@@ -66,7 +66,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/iaso-hook\" question-answer",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/iaso-hook\" question-answer",
             "timeout": 120
           }
         ]
@@ -77,7 +77,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/iaso-hook\" stop",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/iaso-hook\" stop",
             "timeout": 120
           }
         ]
@@ -88,7 +88,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/iaso-hook\" subagent-stop",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/iaso-hook\" subagent-stop",
             "timeout": 120
           }
         ]
@@ -99,7 +99,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/iaso-hook\" session-end",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/iaso-hook\" session-end",
             "timeout": 120
           }
         ]
