@@ -351,6 +351,12 @@ def run_pytest(root: Path, args: Sequence[str], *, timeout_s: float | None = Non
         env["PYTHONPATH"] = os.pathsep.join(
             [str(Path(iaso.__file__).resolve().parent.parent)]
             + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else []))
+    if (root / "src").is_dir():
+        # a test that starts the project in a new process (`python -m pkg`) checks this
+        # checkout's code, not the copy installed from another checkout of the repository
+        env["PYTHONPATH"] = os.pathsep.join(
+            [str((root / "src").resolve())]
+            + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else []))
     used, note = effective_workers(workers)
     result.workers = used
     if note:
