@@ -335,6 +335,7 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
                                           explained), [])
     _step(ctx, skipped, "waivers", lambda: _tag_waivers(core, ctx.session_id, live, key_of))
     _say_uncounted([e for e in live if not any(e is x for x in explained)], lines)
+    _say_replaced(ctx.root, live, set(matched or ()), key_of, lines)
     logged = core.log_append_many("events", [("question-answer", e) for e in entries])
     from iaso.awareness import edit_conflict
 
@@ -637,6 +638,26 @@ def _say_uncounted(entries: list[dict], lines: list[str]) -> None:
             lines.append(YES_NOT_COUNTED.format(yes=proof.YES, question=short))
         if entry["answer"] == WAIVE and WAIVE in labels and "waiver" not in entry:
             lines.append(WAIVE_NOT_COUNTED.format(waive=WAIVE, question=short))
+
+
+REPLACED_NOT_COUNTED = ("iaso: the owner's answer to \"{old}\" was not counted: iaso has since "
+                        "asked that point in other words. Tell the owner, then ask it as it "
+                        "stands now: \"{new}\"")
+
+
+def _say_replaced(root: Any, entries: list[dict], matched: set[str], key_of: Any,
+                  lines: list[str]) -> None:
+    """SR-609: an answer to a wording the judge replaced on the same point closes nothing; it
+    is said, never dropped silently."""
+    from iaso import questions
+
+    for entry in entries:
+        key = key_of(str(entry.get("question") or ""))
+        now = None if key in matched else questions.replacing(root, key)
+        if now is not None:
+            lines.append(REPLACED_NOT_COUNTED.format(
+                old=" ".join(str(entry["question"]).split())[:120],
+                new=" ".join(str(now.get("question") or now["key"]).split())[:200]))
 
 
 NOT_APPLIED = ("iaso: your answer on {ic} was not applied ({why}): the conflict stays open; "

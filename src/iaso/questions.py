@@ -92,8 +92,13 @@ def raise_(root: Path | str, session: str, key: str, records: list[Any],
         # (only a meaning-checked rewording keeps its earlier keys, SR-609)
         earlier = [] if by_point else [
             k for k in [*(kept.get("earlier") or ()), kept.get("key")] if k and k != key]
+        # the replaced wordings stay named, closing nothing: an answer to one is said uncounted
+        replaced = [k for k in [*(kept.get("replaced") or ()),
+                                *((kept.get("earlier") or []) + [kept.get("key")]
+                                  if by_point else ())] if k and k != key]
         kept.update({k: v for k, v in whole.items() if k not in ("at", "session")},
-                    id=path.stem, key=key, earlier=list(dict.fromkeys(earlier)))
+                    id=path.stem, key=key, earlier=list(dict.fromkeys(earlier)),
+                    replaced=list(dict.fromkeys(replaced)))
         path.write_text(json.dumps(kept), encoding="utf-8")
         return path.stem
     entry = {**(whole or {}), "id": path.stem, "key": key, "session": session,
@@ -101,6 +106,12 @@ def raise_(root: Path | str, session: str, key: str, records: list[Any],
              "at": when}
     path.write_text(json.dumps(entry), encoding="utf-8")
     return path.stem
+
+
+def replacing(root: Path | str, key: str) -> dict[str, Any] | None:
+    """The open question that replaced the wording ``key`` (a re-raise on the same point), or
+    None."""
+    return next((q for q in open_(root) if key in (q.get("replaced") or ())), None)
 
 
 def get(root: Path | str, ident: str) -> dict[str, Any] | None:

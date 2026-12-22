@@ -220,6 +220,13 @@ def test_609_an_answer_to_the_replaced_wording_closes_nothing(
     answer(world, hook_input, FIRST, "Every page")
     [kept] = _on(world, "SR-001")
     assert kept["question"] == AGAIN and not kept.get("earlier")
+    # and it is said, never dropped silently
+    from iaso.hosts.claude_code.question_answer import _say_replaced
+
+    lines: list[str] = []
+    _say_replaced(world, [{"question": FIRST, "answer": "Every page"}], set(),
+                  judge.question_key, lines)
+    assert len(lines) == 1 and "not counted" in lines[0] and AGAIN in lines[0], lines
 
 
 @pytest.mark.sr("SR-609")
