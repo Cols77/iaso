@@ -284,15 +284,22 @@ def _copy_dest(rest: list[str]) -> list[str]:
 
 def shell_targets(root: Path | str, command: str) -> list[str]:
     """SR-591: the checkout paths a command writes: redirect targets, and the path words of a
-    writing command (sed -i, tee, cp, mv, rm, touch ...).
-    shortcut: relative paths resolve against the checkout root, not a ``cd`` in the chain."""
+    writing command (sed -i, tee, cp, mv, rm, touch ...). Relative paths resolve against the
+    folder a ``cd`` earlier in the chain moved to (a ``cd`` to a ``$`` word leaves it unknown:
+    its relative paths are not read)."""
     from iaso.guard import _base, _segments, _without_heredocs, _words
 
     found: list[str] = []
+    here: Path | None = Path(root)
     for seg in _segments(_without_heredocs(command)):
         words = _unwrap(_words(seg))
         name = _base(words[0]).lower() if words else ""
         rest = words[1:]
+        if name == "cd":
+            target = Path(next((w for w in rest if not w.startswith("-")), "~")).expanduser()
+            known = "$" not in str(target) and (here is not None or target.is_absolute())
+            here = (here or Path("/")) / target if known else None
+            continue
         writes = name in _WRITE_ANY or name in _WRITE_DEST or name in ("patch", "dd") or (
             name in _IN_PLACE and any(re.fullmatch(r"-[A-Za-z]*i.*|--in-place", w) for w in rest))
         paths = [w.removeprefix("of=") for w in rest if not w.startswith("-")] if writes else []
@@ -300,8 +307,10 @@ def shell_targets(root: Path | str, command: str) -> list[str]:
             paths = _in_place_files(rest)
         elif paths and name in ("cp", "rsync", "install"):   # they only read their sources
             paths = (name != "rsync" and _copy_dest(rest)) or paths[-1:]   # rsync -t keeps times
-        found += _redirects(seg) + paths
-    return [_rel(root, str(Path(root) / w)) for w in found if w and "$" not in w]
+        found += [str((here or Path("/")) / Path(w).expanduser())
+                  for w in _redirects(seg) + paths if w and "$" not in w
+                  and (here is not None or Path(w).expanduser().is_absolute())]
+    return [_rel(root, w) for w in found]
 
 
 def decide(root: Path | str, session: str, tool: str,

@@ -128,9 +128,15 @@ def test_590_ex1_reopen_asks_the_owner_through_the_question_store(repo: Path) ->
     _at(repo, "build")
     got = stages.reopen(repo, INTENT, to="clarify", reason="SR-001 wording is wrong",
                         session="s1")
+    from iaso.api import open_core
+    from iaso.understand import judge
+
     asked = questions.for_session(repo, "s1")
-    assert [q["key"] for q in asked] == got.questions        # the one question, stored
-    assert INTENT in asked[0]["records"]
+    assert [q["key"] for q in asked] == [judge.question_key(t) for t in got.questions]
+    assert INTENT in questions.ids(asked[0])
+    # review 2026-12-22: asked like the judge's own, so it can be answered and closed
+    [mine] = judge.unanswered(open_core(repo), "s1")
+    assert mine["options"] and mine["key"] == asked[0]["key"]
 
 
 @pytest.mark.sr("SR-591")
@@ -271,3 +277,56 @@ def test_592_the_hook_decides_in_well_under_a_second(repo: Path) -> None:
     for _ in range(50):
         _edit(repo, "src/iaso/x.py")
     assert (time.perf_counter() - start) / 50 < 0.1
+
+
+@pytest.mark.sr("SR-591")
+def test_591_a_merge_of_main_never_holds_the_clarify_gate(repo: Path) -> None:
+    """Review 2026-12-22: frozen files now exactly as on the default branch came from main;
+    only a change of the loop's own is reported."""
+    import subprocess
+
+    from iaso import stages
+
+    _commit(repo, "src/a.py", "src/b.py")
+    _at(repo, "clarify")
+    for rel in ("src/a.py", "src/b.py"):
+        (repo / rel).chmod(0o644)
+    (repo / "src/a.py").write_text("from main\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "commit", "-qam", "main moved"], check=True)
+    subprocess.run(["git", "-C", str(repo), "update-ref", "refs/heads/main", "HEAD"],
+                   check=True)
+    (repo / "src/b.py").write_text("by other means\n", encoding="utf-8")
+    assert stages.check_fingerprint(repo, INTENT) == ["src/b.py"]
+
+
+@pytest.mark.sr("SR-589")
+def test_589_a_second_loop_in_the_work_copy_is_not_named_after_the_first(repo: Path) -> None:
+    from iaso import stages
+
+    _at(repo, "build")
+    stages.set_stage(repo, "", "clarify")          # the next loop opens, its intent not named
+    assert stages.current(repo, "INT-171") == "clarify"
+    assert stages.advance(repo, "INT-171") == "plan"
+    assert stages.current(repo, "INT-171") == "plan"
+
+
+@pytest.mark.sr("SR-591")
+def test_591_a_cd_moves_where_a_shell_write_lands(repo: Path) -> None:
+    from iaso.hosts.claude_code import pretool
+
+    record = ".iaso/requirements/SR-001.md"
+    assert pretool.shell_targets(repo, f"cd /tmp/elsewhere && rm {record}") == [""]
+    assert pretool.shell_targets(repo, f"rm {record}") == [record]
+    assert pretool.shell_targets(repo, "cd src && echo x > ../tests/t.py") == ["tests/t.py"]
+
+
+@pytest.mark.sr("SR-591")
+def test_591_the_evaluators_report_is_iasos_own_write(repo: Path) -> None:
+    from iaso import stages
+    from iaso.evaluate import proofcheck
+
+    _at(repo, "proven")
+    folder = repo / ".iaso" / "proofs"
+    proofcheck._report(folder, "20261222T000000", proofcheck.Verdict(
+        "SR-001", "verified", "seen", folder / "x.md", "checked"))
+    assert stages.check_fingerprint(repo, INTENT) == [], "its report reads as changed"

@@ -1333,10 +1333,19 @@ def reword(core: Any, session: str, covers: Sequence[str], question: str, header
     kept = [w for w in reworded(core.root, session) if w.get("key") != worded["key"]]
     files.write_json_atomic(files.session_dir(Path(core.root), session) / REWORDED_FILE,
                             [*kept, worded])
-    _bind_earlier_answer(core, session, worded)
-    if same is None and job is not None:    # the judge is down: its queued job checks it
-        queue.enqueue(core, job)
+    if same is None and job is not None:    # the judge is down: its queued job checks it, and
+        queue.enqueue(core, job)            # binds an earlier answer only once it is the same
+    else:
+        _bind_earlier_answer(core, session, worded)
     return worded
+
+
+def bind_checked(core: Any, session: str, key: str) -> None:
+    """SR-609 EX-2: the queued check found the agent's wording ``key`` asks the same thing: an
+    answer the owner already gave to it now binds."""
+    worded = next((w for w in reworded(core.root, session) if w.get("key") == key), None)
+    if worded is not None:
+        _bind_earlier_answer(core, session, worded)
 
 
 def drop_reworded(root: Any, session: str, key: str) -> None:

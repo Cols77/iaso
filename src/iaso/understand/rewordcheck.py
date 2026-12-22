@@ -80,6 +80,10 @@ def describe(job: Job) -> str:
 
 
 def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
+    if core is not None and answer.get("same") is True:
+        from iaso.understand import judge
+
+        judge.bind_checked(core, job.session, str((job.inputs.get("wording") or {}).get("key")))
     if core is not None and answer.get("same") is False:
         from iaso.understand import judge
 

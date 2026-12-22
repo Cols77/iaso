@@ -47,7 +47,10 @@ def _write(root: Path | str, intent: str, stage: str) -> None:
     fingerprint = _frozen_files(root, stage)            # freeze this stage's
     _chmod(root, fingerprint, False)
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"intent": intent or held.get("intent") or "", "stage": stage,
+    # a loop (re)starting at clarify is named by its caller, "" until its intent is known: a
+    # second loop in this work copy never inherits the first one's name (SR-589)
+    name = intent if stage == "clarify" else intent or held.get("intent") or ""
+    tmp.write_text(json.dumps({"intent": name, "stage": stage,
                                "root": str(Path(root).resolve()), "fingerprint": fingerprint}),
                    encoding="utf-8")
     tmp.replace(path)
@@ -148,11 +151,31 @@ def reopen(root: Path | str, intent: str, to: str, reason: str,
     tmp.replace(path)
     ask = (f"{intent} went back from {now} to {to} because: {reason}. Built work is kept. "
            f"Is that the change you want?")
-    if session:
-        from iaso import questions
-
-        questions.raise_(root, session, ask, [intent])
+    file_question(root, session, ask, intent, "Reopen", [
+        ("Yes, go back", f"{intent} works at {to} again; what was built stays."),
+        ("No, that is not what I want", "Say what you want instead; the loop stays where the "
+                                        "reopen put it until you do.")])
     return Reopened(intent, to, reason, [ask], changed)
+
+
+def file_question(root: Path | str, session: str | None, text: str, record: str, header: str,
+                  options: list[tuple[str, str]]) -> None:
+    """A loop's own owner question (a reopen, a model disagreement), filed as the judge's are
+    (``judge.add_question``): the session points to it, so it is asked (``to_ask``) and the
+    question-answer hook closes it; never a store entry no session asks (SR-609)."""
+    from iaso.api import open_core
+    from iaso.understand import files, judge
+
+    core = open_core(Path(root))
+    found = core.index().get(record)
+    judge.add_question(core, session or files.CLI_SESSION, {
+        "key": judge.question_key(text), "job": f"loop:{record}:{header}:{text}",
+        "records": [{"id": found.id, "hash": found.hash} if found is not None else {"id": record}],
+        "principle": "", "blocking": True, "diagram": False, "reword": False,
+        "question": text, "header": header,
+        "options": [{"label": f"{label} (Recommended)" if n == 0 else label,
+                     "description": f"{what} Recommended: it is what the loop asked for."
+                     if n == 0 else what} for n, (label, what) in enumerate(options)]})
 
 
 def active(root: Path | str) -> tuple[str, str] | None:
@@ -203,10 +226,34 @@ def _state(root: Path | str, intent: str) -> dict:
 
 
 def check_fingerprint(root: Path | str, intent: str) -> list[str]:
-    """SR-591: the frozen files that differ from the fingerprint taken at the last stage change."""
+    """SR-591: the frozen files that differ from the fingerprint taken at the last stage change,
+    leaving out those now exactly as on the default branch: a merge of main brought them, not
+    an edit by other means (else every merge of main would hold the clarify gate for good)."""
     want = _state(root, intent).get("fingerprint") or {}
     have = _frozen_files(root, _state(root, intent).get("stage", "")) if want else {}
-    return sorted(p for p in want.keys() | have.keys() if want.get(p) != have.get(p))
+    changed = sorted(p for p in want.keys() | have.keys() if want.get(p) != have.get(p))
+    return [p for p in changed if p not in _as_on_default(root, changed)]
+
+
+def _as_on_default(root: Path | str, rels: list[str]) -> set[str]:
+    """Of ``rels``, those whose work-tree content is the default branch's (absent on both
+    counts as the same)."""
+    if not rels:
+        return set()
+    from iaso.boundary.premerge import default_branch_of
+
+    base = default_branch_of(Path(root))
+
+    def git(*args: str) -> set[str]:
+        done = subprocess.run(["git", "-C", str(root), *args, "--", *rels],
+                              capture_output=True, check=False)
+        return set(filter(None, done.stdout.decode("utf-8", "replace").split("\0"))) \
+            if done.returncode == 0 else set()
+
+    on_base = git("ls-tree", "-r", "-z", "--name-only", base)
+    differs = git("diff", "-z", "--name-only", base)
+    return {r for r in rels if (r in on_base and r not in differs)
+            or (r not in on_base and not (Path(root) / r).exists())}
 
 
 def _chmod(root: Path | str, rels: Iterable[str], writable: bool) -> None:

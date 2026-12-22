@@ -136,3 +136,32 @@ def test_608_ex3_judge_and_fallback_disagreeing_hold_the_gate_as_one_owner_quest
     assert len([q for q in questions.open_(loop)
                 if "SR-040" in json.dumps(q.get("records"))]) == 1, \
         "running the gate again asked the disagreement twice"
+
+
+def test_608_ex3_the_owners_answer_settles_the_disagreement(
+        loop: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:  # noqa: F811
+    """Review 2026-12-22: the disagreement question is asked like the judge's and, once
+    answered, holds the gate no more."""
+    from iaso import questions
+    from iaso.understand import judge
+
+    core = open_core(loop)
+    for backend, verdict in (("judge:model-a-1", "benign"), ("judge:model-b-1", "contradicts")):
+        core.log_append("events", "judgment", {
+            "subject": "SR-040", "action": "approval", "verdict": verdict, "confidence": 0.9,
+            "tier": "accept", "backend": backend, "fingerprint": "f",
+            "model_version": backend.removeprefix("judge:"), "version_drift": False,
+            "probability": 0.9, "confidence_label": "high"})
+    _run(loop, "gate", "clarify", "--intent", "INT-001", "--findings", _low(tmp_path))
+    [asked] = [q for q in judge.unanswered(open_core(loop), SESSION)
+               if "SR-040" in json.dumps(q.get("records"))]
+    assert asked["options"], "the disagreement cannot be answered with the question tool"
+    open_core(loop).log_append("events", "question-answer", {
+        "session": SESSION, "question": asked["question"], "via": "question-tool",
+        "answer": asked["options"][0]["label"], "options": asked["options"]})
+    questions.answer(loop, asked["key"])     # as the question-answer hook closes it
+    capsys.readouterr()
+    _run(loop, "gate", "clarify", "--intent", "INT-001", "--findings", _low(tmp_path))
+    assert "disagree" not in capsys.readouterr().err.lower(), "an answered disagreement held"
+    assert not [q for q in questions.open_(loop) if "SR-040" in json.dumps(q.get("records"))
+                and "disagree" in str(q.get("question"))]

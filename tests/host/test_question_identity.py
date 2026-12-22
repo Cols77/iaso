@@ -207,3 +207,54 @@ def test_609_a_generic_principle_does_not_merge_unrelated_questions(
     kept = sorted(str(q.get("question")) for q in _on(world, "SR-001"))
     assert kept == sorted([one, two]), \
         f"two unrelated {principle!r} questions were merged into one: {kept}"
+
+
+@pytest.mark.sr("SR-609")
+def test_609_an_answer_to_the_replaced_wording_closes_nothing(
+        world: Path, hook_input: Any) -> None:  # noqa: F811
+    """Review 2026-12-22: the judge re-raised the point in new words before the owner answered;
+    their answer to the old wording, which no check found asks the same thing, does not close
+    the question now shown."""
+    _ask(world, SESSION, FIRST, "pages", "judge-0000000000000001")
+    _ask(world, SESSION, AGAIN, "pages", "judge-0000000000000002")
+    answer(world, hook_input, FIRST, "Every page")
+    [kept] = _on(world, "SR-001")
+    assert kept["question"] == AGAIN and not kept.get("earlier")
+
+
+@pytest.mark.sr("SR-609")
+def test_609_a_re_raised_question_archives_and_triages_in_its_stored_format(
+        world: Path) -> None:  # noqa: F811
+    """Review 2026-12-22: {id, hash} records and a key other than the file's name."""
+    from iaso import questiontriage
+
+    _ask(world, SESSION, FIRST, "pages", "judge-0000000000000001")
+    _ask(world, SESSION, AGAIN, "pages", "judge-0000000000000002")
+    rows = questiontriage.triage(world)
+    assert [r.records for r in rows if "SR-001" in r.records] == [["SR-001"]]
+    assert questions.archive_keys(world, [judge.question_key(AGAIN)], "test") \
+        == [judge.question_key(AGAIN)]
+    assert _on(world, "SR-001") == []
+
+
+@pytest.mark.sr("SR-609")
+def test_609_ex2_with_the_judge_down_an_earlier_answer_binds_only_after_the_check(
+        world: Path, hook_input: Any, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    from iaso.understand import cmd_question, worker
+
+    _ask(world, SESSION, FIRST, "pages", "judge-0000000000000001")
+    merged = "Should every page get faster?"
+    answer(world, hook_input, merged, "Every page")      # asked before it was registered
+    assert cmd_question.run("question", [
+        "--root", str(world), "--session", SESSION, "reword", "--covers", FIRST,
+        "--question", merged, "--header", "Pages", "--options", json.dumps(OPTIONS)]) == 0
+
+    def bound() -> list[Any]:
+        return [e for e in open_core(world).events() if e.kind == "answer-bound"]
+
+    assert bound() == [], "an unchecked wording bound the owner's answer"
+    fake = FakeDispatcher(script=lambda job: {"same": True, "why": "the same point"})
+    monkeypatch.setattr("iaso.understand.dispatch.configured", lambda *a, **k: fake)
+    for job in [j for j in jobs.queued(world, SESSION) if merged in json.dumps(j.inputs)]:
+        worker.run_once(open_core(world), SESSION, job.id)
+    assert bound(), "the checked wording did not bind the earlier answer"

@@ -681,7 +681,8 @@ def _disagreeing(core: Any, path: Path, data: dict[str, Any], intent: str, stage
     """SR-608 EX-3: two models (the judge and its fallback, or the judge and the evaluator)
     that last judged a record of ``intent`` differently hold the gate as one owner question;
     no edit waits on it."""
-    from iaso import questions
+    from iaso import stages
+    from iaso.understand import judge
 
     checked, _ = _checked(core, intent, data)
     found = []
@@ -692,14 +693,22 @@ def _disagreeing(core: Any, path: Path, data: dict[str, Any], intent: str, stage
         if len(last) == 2 and last[0]["version"] != last[1]["version"] \
                 and last[0]["verdict"] != last[1]["verdict"]:
             found.append((record, action, last))
+    answered = judge._answered_keys(core)
+
+    def text(record: str, action: str, a: Mapping[str, Any], b: Mapping[str, Any]) -> str:
+        return (f"The models disagree on {record} ({action}): {a['version']} says "
+                f"{a['verdict']}, {b['version']} says {b['verdict']}. Which one stands?")
+
+    # the owner's answer settles a disagreement: it holds the gate no more (SR-608 EX-3)
+    found = [f for f in found if judge.question_key(text(*f[:2], *f[2])) not in answered]
     if not found:
         return False
     session = path.parent.parent.name
     for record, action, (a, b) in found:
-        questions.raise_(core.root, session,
-                         f"The models disagree on {record} ({action}): {a['version']} says "
-                         f"{a['verdict']}, {b['version']} says {b['verdict']}. Which one "
-                         "stands?", [record])
+        stages.file_question(core.root, session, text(record, action, a, b), record,
+                             "Disagreement", [
+                                 (f"{a['version']}: {a['verdict']}", "That verdict stands."),
+                                 (f"{b['version']}: {b['verdict']}", "That verdict stands.")])
     _stop(path, data, f"the {stage} gate: two models disagree")
     print(f"iaso: the {stage} gate does not pass: two models disagree on "
           f"{', '.join(r for r, _, _ in found)}; the owner is asked which verdict stands "
@@ -1090,12 +1099,30 @@ def cmd_adopt(core: Any, args: argparse.Namespace) -> int:
     from iaso.understand.loops import touch
 
     touch(root)
+    _carry_stage(root, old_root, data.get("intent") or args.intent or "", data)
     held = gate.state(old_root, old_session)
     if held.state == "closed":
         gate.open(open_core(old_root), old_session, held.message_digest, "handover",
                   f"the loop was taken over by session {session}")
     print(f"iaso: {data.get('intent') or 'the loop'} taken over from session {old_session}")
     return 0
+
+
+def _carry_stage(root: Path, old_root: Path, intent: str, data: Mapping[str, Any]) -> None:
+    """SR-589: the adopted loop's stage goes with it: the work copy taking it over freezes what
+    that stage freezes (a loop opened in main had no stage there), and a work copy it leaves
+    is locked no longer."""
+    from iaso import stages
+
+    stage = "build" if _passed(data, "plan") else "plan" if _passed(data, "clarify") \
+        else "clarify"
+    if root != old_root and stages.is_work_copy(old_root):
+        stages.close(old_root)
+    if stages.is_work_copy(root):
+        try:
+            stages.set_stage(root, intent, stage)
+        except (RuntimeError, ValueError, OSError):
+            pass   # no git folder here: no stage to keep
 
 
 def cmd_drop(core: Any, args: argparse.Namespace) -> int:

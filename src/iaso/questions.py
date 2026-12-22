@@ -79,13 +79,19 @@ def raise_(root: Path | str, session: str, key: str, records: list[Any],
     store.mkdir(parents=True, exist_ok=True)
     when = at or datetime.now(UTC).strftime(_TIME)
     path = store / _name(key)
+    by_point = False
     if not path.exists() and whole is not None:
-        path = next((_path(store, q) for q in open_(root) if _same_point(q, whole)), path)
+        found = next((_path(store, q) for q in open_(root) if _same_point(q, whole)), None)
+        path, by_point = (found, True) if found is not None else (path, False)
     if path.exists():
         if whole is None:
             return path.stem   # asked already: no double asking
         kept = json.loads(path.read_text(encoding="utf-8"))
-        earlier = [k for k in [*(kept.get("earlier") or ()), kept.get("key")] if k and k != key]
+        # re-raised on the same point in new words: the new wording replaces the old, and an
+        # answer to the old wording, which nobody checked asks the same thing, closes nothing
+        # (only a meaning-checked rewording keeps its earlier keys, SR-609)
+        earlier = [] if by_point else [
+            k for k in [*(kept.get("earlier") or ()), kept.get("key")] if k and k != key]
         kept.update({k: v for k, v in whole.items() if k not in ("at", "session")},
                     id=path.stem, key=key, earlier=list(dict.fromkeys(earlier)))
         path.write_text(json.dumps(kept), encoding="utf-8")
@@ -189,12 +195,12 @@ def archive_keys(root: Path | str, keys: list[str], reason: str) -> list[str]:
     store, found = _store(root), {q["key"]: q for q in open_(root)}
     todo = [found[k] for k in keys if k in found]
     for q in todo:
-        if judge_pending(root, q["records"]):
-            raise ValueError(f"the judge is still reading {q['records']}: {q['key'][:60]}")
+        if judge_pending(root, sorted(ids(q))):
+            raise ValueError(f"the judge is still reading {sorted(ids(q))}: {q['key'][:60]}")
     (store / "archive").mkdir(exist_ok=True)
     for q in todo:
-        target = store / "archive" / _name(q["key"])
-        shutil.move(store / _name(q["key"]), target)
+        target = store / "archive" / _path(store, q).name   # kept under its identity
+        shutil.move(_path(store, q), target)
         target.write_text(json.dumps({**q, "archived": reason}), encoding="utf-8")
     return [q["key"] for q in todo]
 
