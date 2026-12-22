@@ -1,3 +1,5 @@
+Status: internal, historical: an implementation plan from October 2026; the feature it plans has since been built or reworked.
+
 # iaso evaluate (INT-105): a cheap benchmark of iaso run by a cheap model
 
 Intent: INT-105. Requirements: SR-344 (the run), SR-345 (the scripted owner), SR-346 (the

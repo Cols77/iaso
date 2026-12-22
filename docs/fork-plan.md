@@ -1,3 +1,5 @@
+Status: internal, historical: the plan for forking the earlier agent-factory project into IASO.
+
 # pi-agent-factory to iaso: fork plan
 
 This plan answers two owner decisions recorded in the intent brief (2026-10-05):

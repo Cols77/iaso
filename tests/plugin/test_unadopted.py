@@ -139,7 +139,7 @@ def test_a_folder_under_iasos_own_home_is_not_adopted(tmp_path: Path) -> None:
 def test_init_hint_puts_iaso_on_the_agents_path(setup: tuple[Path, dict[str, str], Path],
                                                  tmp_path: Path) -> None:
     """SR-122 EX-2: where the session start suggests /iaso init, the agent's shell gets the
-    plugin's bin/ on its PATH, so the `iaso init` the command runs resolves; once only."""
+    plugin's scripts/ on its PATH, so the `iaso init` the command runs resolves; once only."""
     root, env, sentinel = setup
     env_file = tmp_path / "claude-env.sh"
     env_file.write_text("", encoding="utf-8")
@@ -150,5 +150,5 @@ def test_init_hint_puts_iaso_on_the_agents_path(setup: tuple[Path, dict[str, str
     lines = env_file.read_text(encoding="utf-8").splitlines()
     assert lines.count("export IASO_AGENT_SESSION=claude-code") == 1
     path_lines = [line for line in lines if line.startswith("export PATH=")]
-    assert len(path_lines) == 1 and "/bin:$PATH" in path_lines[0]
+    assert len(path_lines) == 1 and "/scripts:$PATH" in path_lines[0]
     assert not sentinel.exists()

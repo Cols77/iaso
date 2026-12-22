@@ -38,7 +38,7 @@ iaso sends no telemetry. It keeps its records in your repository and calls out o
   The browser UI uses the same origin and sends the room token to the local API for workspace details,
   studies and their media, and reading or updating your understanding of the project
   (`ui/src/lib/api.ts`, `ui/src/App.svelte`, and `ui/src/components/Studies.svelte`).
-- First use of the plugin: `plugin/bin/iaso` builds iaso's own Python environment once. With `uv`
+- First use of the plugin: `plugin/scripts/iaso` builds iaso's own Python environment once. With `uv`
   it runs `uv venv --python 3.12` (uv may download Python 3.12) and `uv pip install` of the wheel
   shipped in the plugin; without uv, `python -m venv` and `pip install` of that wheel. Installing the
   wheel downloads its one dependency, PyYAML, from PyPI. Nothing from your repository is sent.

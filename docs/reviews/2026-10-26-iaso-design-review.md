@@ -1,3 +1,5 @@
+Status: internal, historical: design review of 2026-10-26.
+
 # iaso design review, 2026-10-26
 
 Input for an intent loop (`/iaso intent <words>`), not a plan. Each finding names the

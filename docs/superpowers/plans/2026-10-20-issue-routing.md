@@ -1,3 +1,5 @@
+Status: internal, historical: an implementation plan from October 2026; the feature it plans has since been built or reworked.
+
 # Issue routing (INT-099): question tool first, paced by principle, studies ahead, no cards
 
 Intent: INT-099. Requirements: SR-333 (question tool first; room on request), SR-334 (backlog by

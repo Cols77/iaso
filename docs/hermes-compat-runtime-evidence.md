@@ -1,3 +1,5 @@
+Status: internal, historical: Hermes Release B investigation; runtime activation is unverified.
+
 # Hermes compatibility runtime evidence
 
 Status: bounded Release B investigation. Release A remains accepted only as a project-local, offline-tested adapter; this report does not certify live activation, owner authentication, desktop parity, or full intent closure.
