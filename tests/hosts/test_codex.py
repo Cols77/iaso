@@ -282,3 +282,27 @@ def test_windows_hook_command_refuses_what_cmd_and_powershell_cannot_both_run() 
         ".venv\\Scripts\\python.exe -m iaso"
     with pytest.raises(InstallError, match="cmd and PowerShell"):
         shell_command(["C:/Program Files/py/python.exe", "-m", "iaso"], windows=True)
+
+
+@pytest.mark.sr("SR-611")
+def test_native_question_batch_duplicate_wording_and_retry(project: Path) -> None:
+    from iaso.api import open_core
+
+    _link_running_venv(project)
+    codex.install(project, launcher="venv")
+    args = {"questions": [
+        {"id": key, "question": "Which setting?", "options": [
+            {"label": "First", "description": "The first setting"},
+            {"label": "Second", "description": "The second setting"},
+        ]} for key in ("a", "b", "c")
+    ]}
+    response = {"answers": {"a": {"answers": ["First"]}, "b": {"answers": ["Second"]}}}
+    for _ in range(2):
+        _installed_hook(project, "PostToolUse", "request_user_input", args,
+                        tool_response=response, tool_use_id="test-batch")
+    events = [entry.payload for entry in open_core(project).events()
+              if entry.kind == "question-answer"]
+    assert {event["host_question_id"]: event["answer"] for event in events} == {
+        "a": "First", "b": "Second",
+    }
+    assert len(events) == len({event["question_id"] for event in events}) == 2

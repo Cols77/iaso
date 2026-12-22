@@ -471,9 +471,16 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
     if isinstance(said, Mapping) and read.evidence_in(str(said.get("evidence") or ""), text):
         question = str(said.get("question") or "").strip()
         gate.open(core, session, digest, "clarify", "your message answers a question")
+        matching = [item for item in gap_questions(core, session)
+                    if " ".join(question.lower().split()) == item.get("key")]
+        shown = matching[0] if len(matching) == 1 else {}
+        request = shown.get("digest")
         entries = ({"kind": "question-answer", "payload": {
-            "session": session, "question": question, "options": [],
-            "answer": str(said["evidence"]), "message_digest": digest}},) if question else ()
+            "session": session, "question": question, "options": shown.get("options", []),
+            "answer": str(said["evidence"]), "message_digest": digest, "via": "read",
+            "lineage": 1, "request": request, "point": question,
+            "purpose": "unclassified", "question_id": shown.get("question_id")
+            or files.digest_of([session, request or digest, question])}},) if question else ()
         early = Applied(job=job.id, entries=entries)
         if not (str(said.get("also") or "").strip() and str(answer.get("intent")) == "yes"):
             return early      # SR-187: the whole message was the answer
@@ -503,9 +510,11 @@ def store_gap_questions(root: Path, session: str, digest: str,
     them (``key``, ``question``, ``header``, ``options``); the newest message replaces the
     older ones. Nothing is drawn on a card."""
     rows = [{"key": " ".join(q.text.lower().split()), "reword": False, "question": q.text,
+             "question_id": files.digest_of([session, digest, slot]),
              "header": "Decision", "blocking": True, "digest": digest,
              "options": [{"label": c.label, "description": c.consequence}
-                         for c in q.choices][:4]} for q in questions if len(q.choices) >= 2]
+                         for c in q.choices][:4]} for slot, q in enumerate(questions)
+            if len(q.choices) >= 2]
     files.write_json_atomic(files.session_dir(root, session) / GAP_FILE, rows)
 
 
