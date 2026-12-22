@@ -31,8 +31,10 @@ def _inputs(core: Any, session: str, intent: str, requirements: list[str], since
 
     def show(rid: str) -> dict[str, Any]:
         rec = index[rid]
+        # SR-634: the intent's will, won't and assumptions hold the problem answers and scope
+        lists = {k: rec.fields[k] for k in ("will", "wont", "assumptions") if rec.fields.get(k)}
         return {"id": rid, "title": rec.title, "statement": rec.fields.get("statement"),
-                "body": rec.body, "examples": [
+                "body": rec.body, **lists, "examples": [
                     {"id": e.id, "given": e.given, "when": e.when, "then": e.then}
                     for e in rec.examples]}
 
