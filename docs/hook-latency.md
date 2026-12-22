@@ -1,3 +1,5 @@
+Status: current, internal: hook latency targets and measurements.
+
 # Hook latency
 
 The target is 2 s: no iaso hook should take longer than that at its 95th percentile (p95).

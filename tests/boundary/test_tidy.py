@@ -196,8 +196,8 @@ def test_without_proc_a_folder_a_process_only_names_is_asked_of_ps(tmp_path, mon
     here = tmp_path.resolve()
     monkeypatch.setattr(sys, "platform", "darwin")
     out = {"lsof": "p1\nfcwd\nn/elsewhere\n",
-           "ps": f"python -c pass --basetemp={here}/cmd\n"
-                 f"python -c pass IASO_COV_DATA={here}/env/data\n"}
+           "ps": f"python -c pass --basetemp={here / 'cmd'}\n"
+                 f"python -c pass IASO_COV_DATA={here / 'env' / 'data'}\n"}
     monkeypatch.setattr(subprocess, "run",
                         lambda argv, *a, **k: SimpleNamespace(stdout=out[argv[0]]))
     assert landing._in_use(here / "cmd") and landing._in_use(here / "env")

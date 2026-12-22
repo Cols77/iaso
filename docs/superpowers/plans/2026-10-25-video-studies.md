@@ -1,3 +1,5 @@
+Status: internal, historical: an implementation plan from October 2026; the feature it plans has since been built or reworked.
+
 # Video studies that teach (INT-093 + INT-111)
 
 Builds INT-093 (video depth, Manim render, committed files, room player) and INT-111

@@ -10,7 +10,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 TEMPLATE = ROOT / "src" / "iaso" / "hosts" / "claude_code" / "templates" / "gate.sh"
-PLUGIN = ROOT / "plugin" / "bin" / "gate.sh"
+PLUGIN = ROOT / "plugin" / "scripts" / "gate.sh"
 
 pytestmark = pytest.mark.sr("SR-553")
 

@@ -1,0 +1,7 @@
+before (default branch code): 4 idle (second) turn ends -> 4 full background processes, 978 MB resident
+  pid 3462827: 245 MB
+  pid 3462833: 246 MB
+  pid 3462847: 243 MB
+  pid 3462857: 241 MB
+after (this branch's code): 4 idle (second) turn ends -> 0 full background processes, 0 MB resident
+exit 0

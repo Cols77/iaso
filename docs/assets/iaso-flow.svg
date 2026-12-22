@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1010 120" role="img" aria-labelledby="t"><title id="t">Intent becomes requirements with examples, pinned to code and tests by content; drift is held at merge and becomes a question to the owner.</title>
+<style>.b{fill:#f6f8fa;stroke:#57606a;stroke-width:1.5}.h{fill:#1f2328;font:600 15px sans-serif}.s{fill:#57606a;font:13px sans-serif}.a{stroke:#57606a;stroke-width:1.5;fill:none}@media(prefers-color-scheme:dark){.b{fill:#161b22;stroke:#8b949e}.h{fill:#e6edf3}.s{fill:#8b949e}.a{stroke:#8b949e}}</style>
+<rect class="b" x="20" y="30" width="170" height="60" rx="6"/><text class="h" x="105" y="56" text-anchor="middle">Intent</text><text class="s" x="105" y="76" text-anchor="middle">your words</text>
+<path class="a" d="M194 60H216m-6-5 6 5-6 5"/>
+<rect class="b" x="220" y="30" width="170" height="60" rx="6"/><text class="h" x="305" y="56" text-anchor="middle">Requirements</text><text class="s" x="305" y="76" text-anchor="middle">with examples</text>
+<path class="a" d="M394 60H416m-6-5 6 5-6 5"/>
+<rect class="b" x="420" y="30" width="170" height="60" rx="6"/><text class="h" x="505" y="56" text-anchor="middle">Code and tests</text><text class="s" x="505" y="76" text-anchor="middle">pinned by content</text>
+<path class="a" d="M594 60H616m-6-5 6 5-6 5"/>
+<rect class="b" x="620" y="30" width="170" height="60" rx="6"/><text class="h" x="705" y="56" text-anchor="middle">Drift held</text><text class="s" x="705" y="76" text-anchor="middle">at merge</text>
+<path class="a" d="M794 60H816m-6-5 6 5-6 5"/>
+<rect class="b" x="820" y="30" width="170" height="60" rx="6"/><text class="h" x="905" y="56" text-anchor="middle">Owner question</text><text class="s" x="905" y="76" text-anchor="middle">you decide</text>
+</svg>

@@ -652,7 +652,7 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     proofs = delivered_proofs(core, messages, base=base, paths=paths) if main else []
     from iaso.boundary.report import _unapproved_sets
 
-    sets = _unapproved_sets(core, required, paths) if main else []   # SR-516
+    sets = _unapproved_sets(core, touched, paths) if main else []   # SR-516
     # report-4901add3: a hidden-regression flag is never a question; it holds as a failing
     # test (``failing_tests_of``) with the work the judge cascade left
     # a settled conflict holds once: git wrote this commit's tree before its hook ran, so
