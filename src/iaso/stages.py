@@ -177,8 +177,13 @@ def file_question(root: Path | str, session: str | None, text: str, record: str,
 
     core = open_core(Path(root))
     found = core.index().get(record)
+    from datetime import UTC, datetime
+
+    # its key is its own per filing: the same words filed again (a second reopen for the same
+    # reason) are a new question, never hidden by the answer to the first
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%f")
     judge.add_question(core, session or files.CLI_SESSION, {
-        "key": judge.question_key(text), "job": f"loop:{record}:{header}:{text}",
+        "key": f"{judge.question_key(text)}#{stamp}", "job": f"loop:{record}:{header}:{text}",
         "records": [{"id": found.id, "hash": found.hash} if found is not None else {"id": record}],
         "principle": "", "blocking": True, "diagram": False, "reword": False,
         "question": text, "header": header,

@@ -335,8 +335,10 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
                                           explained), [])
     _step(ctx, skipped, "waivers", lambda: _tag_waivers(core, ctx.session_id, live, key_of))
     _say_uncounted([e for e in live if not any(e is x for x in explained)], lines)
-    _say_replaced(core, live, set(matched or ()), key_of, lines)
     logged = core.log_append_many("events", [("question-answer", e) for e in entries])
+    # after the answers are logged: a store it cannot read never costs an answer its entry
+    _step(ctx, skipped, "replaced",
+          lambda: _say_replaced(core, live, set(matched or ()), key_of, lines))
     from iaso.awareness import edit_conflict
 
     edit_conflict.apply_answers(core, ctx.session_id, live)
@@ -657,7 +659,7 @@ def _say_replaced(core: Any, entries: list[dict], matched: set[str], key_of: Any
     if not entries:
         return
     replaced = {str(e.payload.get("key")) for e in core.log_read("events", ["question-withdrawn"])
-                if e.payload.get("reason") == "replaced"}
+                if e.payload.get("reason") == "re-judged"}
     for entry in entries:
         key = key_of(str(entry.get("question") or ""))
         now = questions.replacing(core.root, key) if key in replaced else []

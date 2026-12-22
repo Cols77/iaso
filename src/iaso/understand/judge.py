@@ -230,10 +230,15 @@ def _close_rechecked(core: Any, job: Job) -> None:
     still at the older version) is closed; one raised again was replaced in the store."""
     from iaso import questions
 
-    stale = set(_rechecked(core, [str(r.get("id")) for r in job.inputs.get("records") or ()
-                                  if isinstance(r, Mapping)]))
+    judged = {str(r.get("id")) for r in job.inputs.get("records") or ()
+              if isinstance(r, Mapping)}
+    stale = set(_rechecked(core, sorted(judged)))
     for ident in job.inputs.get("recheck") or ():
-        if ident in stale:
+        q = questions.get(core.root, str(ident)) or {}
+        # a loop's own question is not the judge's to close; a question is closed only when
+        # the judge judged every record it asks about again
+        if ident in stale and not str(q.get("job") or "").startswith(OWN_LIFE) \
+                and questions.ids(q) <= judged:
             questions.close(core.root, str(ident),
                             "its record changed; the judge no longer asks it")
 
@@ -895,8 +900,14 @@ def to_ask(core: Any, session: str) -> list[Mapping[str, Any]]:
     if ours and session != files.CLI_SESSION:
         have = {q.get("key") for q in asked} | set(owner)   # owned ones are their session's
         asked += [q for q in _cli_questions(core, ours, read) if q.get("key") not in have]
-    return [q for q in asked if q.get("key") not in later and (
-        _ids_of(q) & ours or str(q.get("job") or "").startswith("loop:"))]
+    return [q for q in asked if q.get("key") not in later and askable(q, ours)]
+
+
+def askable(q: Mapping[str, Any], ours: set[str]) -> bool:
+    """Whether an open question (``open_questions``) is put to the owner in this checkout: it
+    asks about a record this branch changes, or it is a loop's own. The gates hold on exactly
+    these (``cmd_intent._questions_open``), so none holds on a question nobody asks."""
+    return bool(_ids_of(q) & ours) or str(q.get("job") or "").startswith("loop:")
 
 
 def _cli_questions(core: Any, ours: set[str],
@@ -1312,7 +1323,9 @@ def _write_questions(core: Any, job: Job, judged: set[str], new: list[dict[str, 
     for q in old:
         if q.get("key") not in by_key and not own_life(q) and _ids_of(q) <= judged:
             _close_stored(core, q)
-            withdraw(core, job.session, str(q.get("key")), "replaced")
+            # not a closure of its words (``WITHDRAWN_CLOSES``): raised again later, they are
+            # asked again
+            withdraw(core, job.session, str(q.get("key")), "re-judged")
 
 
 def add_question(core: Any, session: str, question: Mapping[str, Any]) -> None:

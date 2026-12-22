@@ -758,20 +758,21 @@ def _open_preview(root: Path, slug: str) -> None:
 
 def _questions_open(core: Any, intent: str, session: str = "") -> list[str]:
     """SR-594: every open question concerning ``intent`` or its requirements, whoever raised
-    it: the shared question store and the judge's questions in every session store of this
-    checkout (``cli`` among them). A question on other loops' records only holds nothing."""
+    it, in every session store of this checkout (``cli`` among them): open as the judge counts
+    it (``judge.open_questions``: asked, not answered, not withdrawn, the log's answers too)
+    and put to the owner (``judge.askable``), so the gate never holds on a question nobody
+    asks. A question on other loops' records only holds nothing."""
     from iaso import questions
     from iaso.understand import judge
 
     own = {intent, *requirements_of(core, intent)}
-    try:
-        if session:   # SR-609 EX-3: what an ended session left here passes to this loop's
+    if session:   # SR-609 EX-3: what an ended session left here passes to this loop's
+        try:
             questions.for_session(core.root, session, own)
-        # each named in the words the owner is asked (SR-609), once per identity
-        shown = {str(q["key"]): str(q.get("question") or q["key"])
-                 for q in questions.open_(core.root) if own & questions.ids(q)}
-    except (OSError, ValueError, RuntimeError):
-        shown = {}
+        except (OSError, ValueError, RuntimeError):
+            pass
+    shown: dict[str, str] = {}
+    ours = judge.work_ids(core)
     read = judge.QuestionRead(core)     # statuses and closures read once for every session
     for store in sorted((state_dir(Path(core.root)) / "session").glob("*")):
         if not judge.questions_path(core.root, store.name).is_file():
@@ -781,7 +782,8 @@ def _questions_open(core: Any, intent: str, session: str = "") -> list[str]:
         except (OSError, ValueError, RuntimeError):
             continue
         for q in asked:
-            if own & {str(r.get("id")) for r in q.get("records") or () if isinstance(r, Mapping)}:
+            if own & {str(r.get("id")) for r in q.get("records") or () if isinstance(r, Mapping)} \
+                    and judge.askable(q, ours):
                 shown.setdefault(str(q.get("key")), str(q.get("question") or q.get("key")))
     return list(shown.values())
 

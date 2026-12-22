@@ -247,13 +247,13 @@ def test_593_records_are_written_through_capture_never_by_hand(
 @pytest.mark.sr("SR-594")
 def test_594_ex1_an_open_question_holds_moving_to_proven_never_the_edit(
         loop: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    from iaso import questions, stages
+    from iaso import stages
 
     assert _run(loop, "gate", "clarify", "--intent", "INT-001", "--findings", _low(tmp_path)) == 0
     assert _run(loop, "gate", "plan", "--intent", "INT-001", "--findings", _low(tmp_path)) == 0
     (loop / "out.txt").write_text("it worked\n", encoding="utf-8")
     proof.set_evidence(open_core(loop), "SR-040", "out.txt", "the command printed it", True)
-    questions.raise_(loop, SESSION, QUESTION, ["SR-040"])
+    _judge_question(loop, QUESTION)
     assert _edit(loop, "src/x.py") == {}, "a judge question held an edit"
     capsys.readouterr()
     assert _run(loop, "done", "--intent", "INT-001") == 1, "proven with a question open"
@@ -264,14 +264,14 @@ def test_594_ex1_an_open_question_holds_moving_to_proven_never_the_edit(
 @pytest.mark.sr("SR-594")
 def test_594_clarify_to_plan_waits_for_every_question_on_the_intents_records(
         loop: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    from iaso import questions, stages
+    from iaso import stages
 
-    questions.raise_(loop, SESSION, QUESTION, ["SR-040"])
+    _judge_question(loop, QUESTION)
     capsys.readouterr()
     assert _run(loop, "gate", "clarify", "--intent", "INT-001", "--findings", _low(tmp_path)) == 1
     assert QUESTION in capsys.readouterr().err
     assert stages.active(loop)[1] == "clarify"
-    questions.answer(loop, QUESTION)
+    _answer(loop, QUESTION)
     assert _run(loop, "gate", "clarify", "--intent", "INT-001", "--findings", _low(tmp_path)) == 0
     assert stages.active(loop) == ("INT-001", "plan")
 
@@ -279,11 +279,11 @@ def test_594_clarify_to_plan_waits_for_every_question_on_the_intents_records(
 @pytest.mark.sr("SR-594")
 def test_594_plan_to_build_waits_for_the_questions_on_the_plan(
         loop: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    from iaso import questions, stages
+    from iaso import stages
 
     assert _run(loop, "gate", "clarify", "--intent", "INT-001", "--findings", _low(tmp_path)) == 0
     asked = "Should the plan build the gate wiring before the stall fix?"
-    questions.raise_(loop, SESSION, asked, ["INT-001"])
+    _judge_question(loop, asked, "INT-001")
     capsys.readouterr()
     assert _run(loop, "gate", "plan", "--intent", "INT-001", "--findings", _low(tmp_path)) == 1
     assert asked in capsys.readouterr().err
@@ -618,3 +618,99 @@ def test_590_a_takeover_never_lifts_a_work_copys_lock(repo: Path, loop: Path) ->
     stages.advance(loop, "INT-001")
     assert cmd_intent.run("intent", ["adopt", "--root", str(repo), "--session", "s9"]) in (0, 1)
     assert stages.active(loop) is not None, "a takeover lifted the work copy's lock"
+
+
+def _judge_question(root: Path, text: str, record: str = "SR-040") -> None:
+    core = open_core(root)
+    judge.add_question(core, SESSION, {
+        "key": judge.question_key(text), "job": f"judge-{abs(hash(text))}", "principle": "",
+        "records": [{"id": record, "hash": core.index()[record].hash}],
+        "question": text, "header": "Which", "options": [
+            {"label": "One (Recommended)", "description": "a"},
+            {"label": "Two", "description": "b"}]})
+
+
+def _answer(root: Path, text: str, answer: str = "One") -> None:
+    """The owner's answer as the question-answer hook logs it: matched to the asked question."""
+    from iaso import questions
+
+    [q] = [q for q in judge.open_questions(open_core(root), SESSION) if q["question"] == text]
+    open_core(root).log_append("events", "question-answer", {
+        "session": SESSION, "question": text, "answer": answer, "via": "question-tool",
+        "asked": {"job": q.get("job"), "key": q["key"], "principle": ""},
+        "options": q.get("options") or []})
+    questions.answer(root, q["key"])
+
+
+def _held(root: Path) -> list[str]:
+    return cmd_intent._questions_open(open_core(root), "INT-001", SESSION)
+
+
+@pytest.mark.sr("SR-594")
+def test_594_the_gate_holds_only_on_questions_put_to_the_owner(loop: Path) -> None:
+    """Review 2026-12-22: for every question the gate holds on, to_ask returns it in this or
+    its own session."""
+    from iaso import stages
+
+    _judge_question(loop, QUESTION)
+    stages.file_question(loop, SESSION, "INT-001 went back: is that it?", "INT-001", "Reopen",
+                         [("Yes", "a"), ("No", "b")])
+    held = _held(loop)
+    assert held, "the gate holds on nothing"
+    sessions = [p.name for p in (loop / ".iaso" / "session").glob("*")]
+    asked = {str(q.get("question")) for s in sessions
+             for q in judge.to_ask(open_core(loop), s)}
+    assert set(held) <= asked, f"held but never asked: {set(held) - asked}"
+
+
+@pytest.mark.sr("SR-594")
+def test_594_an_answer_in_the_log_alone_releases_the_gate(loop: Path) -> None:
+    _judge_question(loop, QUESTION)
+    assert QUESTION in _held(loop)
+    open_core(loop).log_append("events", "question-answer", {   # in the log alone
+        "session": SESSION, "question": QUESTION, "answer": "One", "via": "question-tool",
+        "options": [{"label": "One (Recommended)", "description": "a"},
+                    {"label": "Two", "description": "b"}]})
+    assert QUESTION not in _held(loop), "the gate held after the owner answered"
+
+
+@pytest.mark.sr("SR-590")
+def test_590_the_same_reopen_words_filed_again_are_asked_again(loop: Path) -> None:
+    from iaso import stages
+
+    text = "INT-001 went back from build to plan because: x. Is that the change you want?"
+    stages.file_question(loop, SESSION, text, "INT-001", "Reopen", [("Yes", "a"), ("No", "b")])
+    _answer(loop, text, "Yes")
+    assert text not in _held(loop)
+    stages.file_question(loop, SESSION, text, "INT-001", "Reopen", [("Yes", "a"), ("No", "b")])
+    assert text in _held(loop)
+    assert text in [str(q.get("question")) for q in judge.to_ask(open_core(loop), SESSION)]
+
+
+@pytest.mark.sr("SR-609")
+def test_609_a_recheck_closes_only_judge_questions_whose_every_record_was_judged(
+        loop: Path, write_record: Any) -> None:
+    from types import SimpleNamespace
+
+    from iaso import questions, stages
+
+    write_record(loop, record_text(41))
+    core = open_core(loop)
+    two = "Should SR-040 and SR-041 share one rule?"
+    judge.add_question(core, SESSION, {
+        "key": judge.question_key(two), "job": "judge-two", "principle": "",
+        "records": [{"id": i, "hash": core.index()[i].hash} for i in ("SR-040", "SR-041")],
+        "question": two, "header": "Rule", "options": [
+            {"label": "Yes (Recommended)", "description": "a"},
+            {"label": "No", "description": "b"}]})
+    stages.file_question(loop, SESSION, "SR-040 went back: is that it?", "SR-040", "Reopen",
+                         [("Yes", "a"), ("No", "b")])
+    path = loop / ".iaso" / "requirements" / "SR-040.md"
+    path.chmod(0o644)
+    path.write_text(path.read_text(encoding="utf-8").replace("SR-040", "SR-040", 1) + "\nmore\n",
+                    encoding="utf-8")
+    idents = [questions.ident(q) for q in questions.open_(loop)]
+    judge._close_rechecked(open_core(loop), SimpleNamespace(inputs={
+        "records": [{"id": "SR-040"}], "recheck": idents}))
+    still = sorted(str(q.get("question")) for q in questions.open_(loop))
+    assert still == sorted([two, "SR-040 went back: is that it?"]), still

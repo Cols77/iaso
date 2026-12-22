@@ -158,7 +158,8 @@ def test_608_ex3_the_owners_answer_settles_the_disagreement(
     assert asked["options"], "the disagreement cannot be answered with the question tool"
     open_core(loop).log_append("events", "question-answer", {
         "session": SESSION, "question": asked["question"], "via": "question-tool",
-        "answer": asked["options"][0]["label"], "options": asked["options"]})
+        "answer": asked["options"][0]["label"], "options": asked["options"],
+        "asked": {"job": asked.get("job"), "key": asked["key"], "principle": ""}})
     questions.answer(loop, asked["key"])     # as the question-answer hook closes it
     capsys.readouterr()
     _run(loop, "gate", "clarify", "--intent", "INT-001", "--findings", _low(tmp_path))

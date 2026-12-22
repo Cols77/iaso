@@ -132,7 +132,7 @@ def test_590_ex1_reopen_asks_the_owner_through_the_question_store(repo: Path) ->
     from iaso.understand import judge
 
     asked = questions.for_session(repo, "s1")
-    assert [q["key"] for q in asked] == [judge.question_key(t) for t in got.questions]
+    assert [q["key"].split("#")[0] for q in asked] == [judge.question_key(t) for t in got.questions]
     assert INTENT in questions.ids(asked[0])
     # review 2026-12-22: asked like the judge's own, so it can be answered and closed
     [mine] = judge.unanswered(open_core(repo), "s1")
