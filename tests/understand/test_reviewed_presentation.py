@@ -33,6 +33,9 @@ def _inputs(plan, text, capsys, *, root=None, session=SESSION):
                                      "--root", str(root)]) == 0
     candidate = json.loads(capsys.readouterr().out)
     findings.write_text(json.dumps({"revision": candidate["revision"], "findings": []}))
+    assert cmd_intent.run("intent", ["verify", "--intent", "INT-001", "--show", "--session",
+                                     session, "--root", str(root)]) == 0   # SR-620: shown first
+    capsys.readouterr()
     return candidate, ["gate", "plan", *flags, "--findings", str(findings)]
 
 

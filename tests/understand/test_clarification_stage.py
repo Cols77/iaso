@@ -329,6 +329,8 @@ def _plan(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, plan_text
     candidate = json.loads(capsys.readouterr().out)
     out = tmp_path / "plan-findings.json"
     out.write_text(json.dumps({"revision": candidate["revision"], "findings": []}))
+    assert _run(repo, "verify", "--intent", "INT-001", "--show") == 0   # SR-620: shown first
+    capsys.readouterr()
     return ["gate", "plan", *flags, "--findings", str(out)]
 
 

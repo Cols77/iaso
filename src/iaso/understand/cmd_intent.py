@@ -39,7 +39,7 @@ from iaso.study import preview as design
 from iaso.understand import files, gate
 
 LOOP_VERBS = ("open", "gate", "done", "status", "progress", "adopt", "drop",
-              "review-plan", "delivery")
+              "review-plan", "delivery", "verify")
 STAGES = ("clarify", "plan", "build")
 LEVELS = ("high", "medium", "low")
 BLOCKING = ("high", "medium")
@@ -366,6 +366,24 @@ def cmd_delivery(core: Any, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_verify(core: Any, args: argparse.Namespace) -> int:
+    """SR-620: show the verification plan, or change one line of it (the owner's change)."""
+    from iaso.understand import verification
+
+    root = Path(core.root)
+    _intent(core, args.intent)
+    path, data = _find(root, _session(args, root), args.intent)
+    if args.line:
+        verification.change(core, args.intent, data, args.line, check=args.check, by=args.by,
+                            when=args.when, summary=args.probe_summary,
+                            output=str(Path(args.probe_output).resolve())
+                            if args.probe_output else None)
+    if args.show:
+        print("\n".join(verification.show(core, args.intent, data)))
+    save(path, data)
+    return 0
+
+
 def cmd_gate(core: Any, args: argparse.Namespace) -> int:
     if not args.plan_file:
         return _gate(core, args)
@@ -526,6 +544,12 @@ def _plan_checks(core: Any, args: argparse.Namespace, path: Path, data: dict[str
         plan = args.plan_file.read_text(encoding="utf-8")
     except (OSError, UnicodeError):
         return False
+    from iaso.understand import verification
+
+    if held := verification.holds(core, args.intent, data):
+        _stop(path, data, "the plan gate: the verification plan is not agreed")
+        print("iaso: the plan gate does not pass: " + "; ".join(held), file=sys.stderr)
+        return True
     index = core.index()
     bare = [f"{rid}/{e.id}" for rid in requirements_of(core, args.intent)
             for e in index[rid].examples if f"{rid}/{e.id}" not in plan]
@@ -944,6 +968,15 @@ def run(command: str, argv: list[str]) -> int:
     delivery.add_argument("--revision", required=True)
     delivery.add_argument("--file", type=Path, required=True)
     delivery.add_argument("--source", action="append", required=True, metavar="PATH")
+    verify = verbs.add_parser("verify", help="show or change the verification plan (SR-620)")
+    verify.add_argument("--intent", required=True, metavar="INT-###")
+    verify.add_argument("--show", action="store_true")
+    verify.add_argument("--line", metavar="ID", help="the requirement or assumption to change")
+    verify.add_argument("--check")
+    verify.add_argument("--by")
+    verify.add_argument("--when")
+    verify.add_argument("--probe-summary")
+    verify.add_argument("--probe-output", metavar="FILE")
     doner = verbs.add_parser("done")
     doner.add_argument("--intent", required=True, metavar="INT-###")
     verbs.add_parser("status")
@@ -972,7 +1005,8 @@ def run(command: str, argv: list[str]) -> int:
     try:
         return {"open": cmd_open, "gate": cmd_gate, "done": cmd_done, "status": cmd_status,
                 "progress": cmd_progress, "adopt": cmd_adopt, "drop": cmd_drop,
-                "review-plan": cmd_review_plan, "delivery": cmd_delivery}[
+                "review-plan": cmd_review_plan, "delivery": cmd_delivery,
+                "verify": cmd_verify}[
             args.verb](core, args)
     except (LookupError, ValueError) as exc:
         print(f"iaso: {exc}", file=sys.stderr)

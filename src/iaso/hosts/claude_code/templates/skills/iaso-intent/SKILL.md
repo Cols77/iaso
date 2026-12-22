@@ -105,6 +105,13 @@ optional study with `{iaso} study candidates --json`. Use `{iaso} study propose`
 separate topic is worth studying. If the reviewed brief itself needs a narrated walkthrough,
 reserve this step's study for the linked offer described in the guide.
 
+Verification plan (SR-620), after clarify passes and before the plan gate: run
+`{iaso} intent verify --intent <intent> --show`, give the owner its lines (what is checked, by
+what, when) and change a line they ask to change with `verify --line <ID> --check --by --when`
+(through the question tool); show it again after each change. The plan gate refuses until the
+last shown plan carries every change and each probe before planning has its result
+(`--probe-summary`, `--probe-output`).
+
 Pass the revision-bound findings through
 `{iaso} intent gate plan --findings <file> --intent <intent> --plan-file <plan>
 --preview-file <markdown>`, with the same session and evidence flags as `intent review-plan`.
