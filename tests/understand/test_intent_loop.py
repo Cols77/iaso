@@ -281,7 +281,8 @@ def test_sr341_a_post_merge_proof_does_not_keep_the_intent_open(
     proof.set_plan(open_core(intent), "SR-040", "see it once main has it", "command")
     assert _run(intent, "done", "--intent", "INT-001") == 1     # SR-341 EX-3: not agreed
     assert "SR-040" in capsys.readouterr().err
-    proof.set_plan(open_core(intent), "SR-040", "see it once main has it", "command", True)
+    proof.set_plan(open_core(intent), "SR-040", "see it once main has it", "command", True,
+                   post_reason="only main's plugin can show it")
     assert _run(intent, "done", "--intent", "INT-001") == 0
 
 

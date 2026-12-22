@@ -27,7 +27,8 @@ def _delivering(tmp_path: Path, post_merge: bool) -> Path:
     commit_all(root, "SR-001")
     feat = _branch(root, "feat-x", tmp_path / "feat")
     _reword_sr001(feat)  # the words change, so a proof is owed
-    proof.set_plan(open_core(feat), "SR-001", PLAN, "live-session", post_merge or None)
+    proof.set_plan(open_core(feat), "SR-001", PLAN, "live-session", post_merge or None,
+                   post_reason="only main's plugin can show it" if post_merge else None)
     commit_all(feat, "plan the proof\n\nSR: SR-001")  # landing reads the trailer
     _change(root, "notes.txt", "main side")
     return root
