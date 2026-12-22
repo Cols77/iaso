@@ -58,3 +58,27 @@ def file_digest(path: Path) -> str:
 
 def utc_now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+# Owner rule 2026-12-22: no home or temp path in a new tracked record or log entry.
+_BEFORE = r"(?<![\w.~-])"
+_HOME = re.compile(_BEFORE + r"(?:[A-Za-z]:)?[/\\](?:home|Users)[/\\][^/\\\s\"'`)]+"
+                   r"(?=[/\\]|$|[\s\"'`)])")
+_TMP = re.compile(_BEFORE + r"(?:/tmp|/var/folders|/run/user)(?=/|$)"
+                  r"|[A-Za-z]:[/\\]Users[/\\][^/\\]+[/\\]AppData[/\\]Local[/\\]Temp")
+
+
+def scrub_paths(value: Any, root: Path | str | None = None) -> Any:
+    """``value`` (a string, or the strings inside a list or dict) with a path in the
+    repository made relative to it, another home folder written ``~`` and a temp folder
+    ``<tmp>``: what a new record or log entry may hold (never an absolute machine path)."""
+    if isinstance(value, dict):
+        return {k: scrub_paths(v, root) for k, v in value.items()}
+    if isinstance(value, list):
+        return [scrub_paths(v, root) for v in value]
+    if not isinstance(value, str):
+        return value
+    if root is not None:
+        for base in dict.fromkeys((Path(root).as_posix(), Path(root).resolve().as_posix())):
+            value = value.replace(base + "/", "")
+    return _TMP.sub("<tmp>", _HOME.sub("~", value))

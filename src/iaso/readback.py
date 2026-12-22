@@ -107,6 +107,9 @@ def show_lines(core: Any, ids: Iterable[str]) -> tuple[list[str], list[str]]:
         # the owner confirms)
         lines.extend("  " + line for line in proof_lines(
             record, guided_seen=seen_by_owner(core, record)))
+        from iaso.understand.lineage import evidence_lines
+
+        lines.extend(evidence_lines(core, record))
         body = record.body.strip()
         if body:
             lines.extend("  | " + line for line in body.splitlines())
