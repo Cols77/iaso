@@ -1,4 +1,5 @@
 <img width="3840" height="2160" alt="IASO-Agent-Architecture" src="https://github.com/user-attachments/assets/95d993ff-c4b0-4afe-a072-297a100d53b1" />
+
 # IASO
 
 IASO keeps a coding agent's work aligned with what you intend to build, and shows whether the
