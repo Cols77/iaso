@@ -527,7 +527,8 @@ def guided_question(record: Any, root: Any) -> str | None:
     return (f"Check {record.title} yourself. In another terminal, run:\n\n"
             f"    bash {shlex.quote(str(Path(root) / where))}\n\n"
             f"Working looks like: {guided.get('expect')}\n"
-            f"It failed if: {guided.get('failure')}\n{why}It proves: {record.id}\n\nThe script it runs:\n\n{shown}\n\n"
+            f"It failed if: {guided.get('failure')}\n{why}It proves: {record.id}\n\n"
+            f"The script it runs:\n\n{shown}\n\n"
             "What did you see?")
 
 
@@ -582,7 +583,8 @@ def ask(core: Core, sr_id: str, session: str) -> dict[str, Any]:
     from iaso.understand.judge import question_key
 
     record = _requirement(core, sr_id)
-    if evaluator_confirmed(core, sr_id) and not owner_judges(record):   # SR-397: the owner is told, not asked
+    # SR-397: the owner is told, not asked (unless SR-472 makes them the judge of a capture)
+    if evaluator_confirmed(core, sr_id) and not owner_judges(record):
         raise CaptureError(f"{sr_id} is verified by the evaluator the owner picked: tell the "
                            "owner the verdict and where the evidence is; ask nothing (they "
                            f"overrule it by saying so: iaso proof {sr_id} --overrule)")
