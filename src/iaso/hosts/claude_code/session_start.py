@@ -231,6 +231,15 @@ def _handle(ctx: HookContext, verify: Any, timer: StepTimer) -> HookOutput:
     if clamped:  # SR-277, SR-374: through the emitter, once per session; never cut by the budget
         lines += emitter.add([Line(clamped, must=True)])
         ctx.keep(lines)
+    try:  # SR-619: the plugin's own freshness; advisory, never costs the brief
+        from iaso.hosts.claude_code import plugin_refresh
+
+        stale = plugin_refresh.at_session_start(ctx.root)
+    except Exception:  # noqa: BLE001
+        stale = None
+    if stale:
+        lines += emitter.add([Line(stale, must=True)])
+        ctx.keep(lines)
     if not ctx.deadline.expired():  # sp6 9.4: other worktrees and branches, R17 conflicts
         from iaso.awareness.turn import at_session_start
 

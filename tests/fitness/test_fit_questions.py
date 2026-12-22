@@ -93,6 +93,15 @@ def test_ex2_a_question_on_a_superseded_record_is_archived_at_once(
 
 
 @pytest.mark.sr("SR-542")
+def test_a_question_whose_records_are_stored_as_dicts_is_archived_not_crashed(repo: Path) -> None:
+    from iaso import questions
+
+    questions.raise_(repo, "A", "dicts", [dict(id="SR-001")], at=at(15))  # type: ignore[list-item]
+    questions.archive_old(repo, NOW)
+    assert [q["key"] for q in questions.archived(repo)] == ["dicts"]
+
+
+@pytest.mark.sr("SR-542")
 def test_ex3_status_says_how_long_the_oldest_question_has_waited(repo: Path) -> None:
     from iaso import questions
 
