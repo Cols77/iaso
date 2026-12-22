@@ -45,11 +45,8 @@ def _path(store: Path, q: dict[str, Any]) -> Path:
 
 
 def _read(folder: Path) -> list[dict[str, Any]]:
-    out = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(folder.glob("*.json"))]
-    for q in out:     # a record entry may be stored as a {"id": ...} dict: keep the id string
-        q["records"] = [r["id"] if isinstance(r, dict) else r for r in q.get("records", [])
-                        if not isinstance(r, dict) or "id" in r]
-    return out
+    # records stay as stored ({id, hash} or a bare id): read them through ``ids``
+    return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(folder.glob("*.json"))]
 
 
 def ids(q: dict[str, Any]) -> set[str]:
