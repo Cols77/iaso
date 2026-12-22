@@ -54,3 +54,46 @@ def test_a_note_written_before_names_and_relations_still_reads(repo):
     old = concepts.read(repo, "gate")
     assert (old["names"], old["relations"]) == ([], {})
     assert "names" not in (concepts.folder(repo) / "gate.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.sr("SR-638")
+def test_ex1_every_concept_is_listed_with_its_summary_and_names(repo):
+    note(repo, "sketch", "Sketch", names=["first picture"])
+    note(repo, "loop", "The loop")
+    listed = BrowserService(repo).concepts()
+    assert [(c["slug"], c["summary"], c["names"]) for c in listed["concepts"]] == [
+        ("loop", "What The loop means.", []), ("sketch", "What Sketch means.", ["first picture"])]
+    assert "note 'loop' is not linked from any note or presentation" in listed["problems"]
+
+
+@pytest.mark.sr("SR-638")
+def test_ex3_a_note_lists_the_notes_and_the_design_that_link_to_it(repo):
+    from iaso import study
+
+    note(repo, "gate", "Gate")
+    concepts.write_note(repo, "loop", "Loop", "The loop.", "See [the gate](concept:gate).\n")
+    note(repo, "judge", "Judge", relations={"is part of": ["gate"]})
+    slug = study.propose(repo, title="A design", why="w", depth="diagrams", loop="l", step="plan")
+    study.choose(repo, slug, "diagrams")
+    study.add(repo, slug, body="It passes [the gate](concept:gate).\n")
+    assert BrowserService(repo).concept("gate")["linked_from"] == [
+        {"kind": "note", "slug": "judge", "title": "Judge"},
+        {"kind": "note", "slug": "loop", "title": "Loop"},
+        {"kind": "study", "slug": slug, "title": "A design"}]
+
+
+@pytest.mark.sr("SR-636")
+def test_the_owner_corrects_a_note_and_it_still_says_it_is_out_of_date(repo):
+    note(repo, "gate", "Gate", names=["check"])
+    path = concepts.folder(repo) / "gate.md"
+    path.write_text(path.read_text(encoding="utf-8").replace(
+        "explains: {}", 'explains: {"SR-001": "sha256:old"}'), encoding="utf-8")
+    room = BrowserService(repo)
+    fixed = room.correct_concept("gate", {"summary": "What stops\na stage.", "body": "New text.\n"})
+    assert (fixed["summary"], fixed["body"], fixed["names"]) == (
+        "What stops a stage.", "New text.\n", ["check"])
+    assert room.concepts()["concepts"][0]["stale"]
+    with pytest.raises(ValueError):
+        room.correct_concept("gate", {"summary": " ", "body": "x"})
+    with pytest.raises(LookupError):
+        room.correct_concept("nowhere", {"summary": "x", "body": "x"})

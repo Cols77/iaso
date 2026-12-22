@@ -123,9 +123,13 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/studies" and self.command == "GET":
                 self._send(200, service.studies())
                 return
+            if path == "/api/concepts" and self.command == "GET":
+                self._send(200, service.concepts())
+                return
             match = re.fullmatch(r"/api/concepts/([a-z0-9][a-z0-9-]{0,79})", path)
-            if match and self.command == "GET":
-                self._send(200, service.concept(match.group(1)))
+            if match:
+                self._send(200, service.concept(match.group(1)) if self.command == "GET"
+                           else service.correct_concept(match.group(1), payload))
                 return
             if path == "/api/understanding" and self.command == "POST":
                 self._send(200, service.save_understanding(payload))

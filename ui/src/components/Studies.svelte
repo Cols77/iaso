@@ -5,12 +5,16 @@
   import { api, apiBlob } from '../lib/api';
   import { placeClips } from '../lib/clips';
   import { drawDiagrams, studyHtml } from '../lib/markdown';
-  import type { Study, StudyList, Understanding } from '../lib/types';
+  import type { Concept, ConceptRow, Study, StudyList, Understanding } from '../lib/types';
   let { capability }: { capability: string } = $props();
   let studies = $state<Study[]>([]); let understanding = $state<Understanding>({text:'',knows:[],needs:[]});
   let selected = $state(''); let open = $state<Study>(); let draft = $state(''); let error = $state(''); let saved = $state(''); let busy = $state(false);
-  let note = $state<{slug: string; title: string; body: string}>();
-  const UNDERSTANDING = '#understanding';
+  // SR-638: the notes read so far, so back leads to the previous one
+  let trail = $state<Concept[]>([]); const note = $derived(trail.at(-1));
+  let concepts = $state<ConceptRow[]>([]); let problems = $state<string[]>([]); let find = $state('');
+  let editing = $state(false); let meaning = $state(''); let text = $state('');
+  const UNDERSTANDING = '#understanding'; const CONCEPTS = '#concepts';
+  const found = $derived(concepts.filter((c) => [c.title, c.slug.replaceAll('-', ' '), ...c.names].some((n) => n.toLowerCase().includes(find.trim().toLowerCase()))));
   let bodyEl = $state<HTMLElement>();
   const html = $derived(studyHtml(note?.body ?? open?.body ?? ''));
   // SR-293: the diagrams are drawn once the study's HTML is in place
@@ -34,19 +38,32 @@
     catch (cause) { error = cause instanceof Error ? cause.message : 'Unable to load the studies.'; }
   }
   async function choose(slug: string) {
-    selected = slug; saved = ''; open = undefined; note = undefined;
+    selected = slug; saved = ''; open = undefined; trail = []; editing = false;
     // the URL names the open study, so a reload onto a newer build (SR-342) comes back to it
     const url = new URL(location.href); url.searchParams.set('study', slug); history.replaceState(history.state, '', url);
     if (slug === UNDERSTANDING) { draft = understanding.text; return; }
+    if (slug === CONCEPTS) { await loadConcepts(); return; }
     try { open = await api<Study>(`/api/studies/${encodeURIComponent(slug)}/open`, capability, {}); await load(); }
     catch (cause) { error = cause instanceof Error ? cause.message : 'Unable to open the study.'; }
   }
   // SR-603: a concept link in the body opens that concept's note in the room
   async function followConcept(event: MouseEvent) {
     const link = (event.target as HTMLElement).closest<HTMLElement>('a.concept'); const slug = link?.dataset.concept;
-    if (!slug) return; event.preventDefault();
-    try { note = await api<{slug: string; title: string; body: string}>(`/api/concepts/${encodeURIComponent(slug)}`, capability); error = ''; }
+    if (!slug) return; event.preventDefault(); await openConcept(slug);
+  }
+  async function openConcept(slug: string) {
+    if (slug === note?.slug) return;
+    try { trail = [...trail, await api<Concept>(`/api/concepts/${encodeURIComponent(slug)}`, capability)]; editing = false; saved = ''; error = ''; }
     catch (cause) { error = cause instanceof Error ? cause.message : 'Unable to open the concept note.'; }
+  }
+  async function loadConcepts() {
+    try { const data = await api<{concepts: ConceptRow[]; problems: string[]}>('/api/concepts', capability); concepts = data.concepts; problems = data.problems; error = ''; }
+    catch (cause) { error = cause instanceof Error ? cause.message : 'Unable to load the concepts.'; }
+  }
+  async function correct() {
+    if (!note || busy) return; busy = true;
+    try { trail = [...trail.slice(0, -1), await api<Concept>(`/api/concepts/${encodeURIComponent(note.slug)}`, capability, {summary: meaning, body: text})]; editing = false; saved = 'Your correction is saved.'; error = ''; if (selected === CONCEPTS) await loadConcepts(); }
+    catch (cause) { error = cause instanceof Error ? cause.message : 'Unable to save.'; } finally { busy = false; }
   }
   async function mark(how: 'known' | 'deeper') {
     if (!open || busy) return; busy = true;
@@ -64,6 +81,7 @@
   <nav class="study-list" aria-label="Studies">
     <div class="inbox-heading"><div><span class="eyebrow">Learn the system</span><h2>Studies <span class="count">{studies.length}</span></h2></div></div>
     <button class="issue-row" class:selected={selected === UNDERSTANDING} aria-current={selected === UNDERSTANDING ? 'true' : undefined} onclick={() => void choose(UNDERSTANDING)}><span class="issue-meta"><span>your picture</span></span><strong>Understanding</strong><span class="issue-preview">{understanding.knows.length} known · {understanding.needs.length} to learn</span></button>
+    <button class="issue-row" class:selected={selected === CONCEPTS} aria-current={selected === CONCEPTS ? 'true' : undefined} onclick={() => void choose(CONCEPTS)}><span class="issue-meta"><span>the project's words</span></span><strong>Concepts</strong><span class="issue-preview">Each word with its one agreed meaning</span></button>
     {#each studies as item (item.slug)}<button class="issue-row" class:selected={item.slug === selected} aria-current={item.slug === selected ? 'true' : undefined} onclick={() => void choose(item.slug)}><span class="issue-meta"><span>{item.step}</span>{#if item.status === 'new'}<span class="study-new">new</span>{/if}{#if item.changed}<span class="study-new">out of date</span>{/if}</span><strong>{item.title}</strong><span class="issue-preview">{item.why}</span></button>
     {:else}<div class="inbox-empty">No study yet. During an intent loop the agent may write one per step.</div>{/each}
   </nav>
@@ -75,10 +93,30 @@
       <label class="sr-only" for="understanding-text">Your understanding</label>
       <textarea id="understanding-text" rows="14" bind:value={draft} disabled={busy}></textarea>
       <div class="answer-buttons"><button class="primary" disabled={busy || draft === understanding.text} onclick={() => void save()}>Save</button></div>
+    {:else if note}
+      <button class="concept-back" onclick={() => { trail = trail.slice(0, -1); editing = false; }}>Back to {trail.at(-2)?.title ?? open?.title ?? 'all concepts'}</button>
+      <span class="eyebrow">Concept</span><h1>{note.title}</h1>
+      {#if editing}
+        <label for="concept-meaning">Meaning, in one line</label><input class="concept-field" id="concept-meaning" bind:value={meaning} disabled={busy} />
+        <label for="concept-text">Text</label><textarea class="concept-field" id="concept-text" rows="14" bind:value={text} disabled={busy}></textarea>
+        <div class="answer-buttons"><button class="primary" disabled={busy || !meaning.trim() || !text.trim()} onclick={() => void correct()}>Save</button><button disabled={busy} onclick={() => (editing = false)}>Cancel</button></div>
+      {:else}
+        {#if note.summary}<p class="issue-lead">{note.summary}</p>{/if}
+        {#if note.names?.length}<p class="muted">Also called: {note.names.join(', ')}</p>{/if}
+        {#if note.relations?.length}<ul aria-label="Relations">{#each note.relations as r}<li>{r.how} <button class="concept-link" onclick={() => void openConcept(r.slug)}>{r.title}</button></li>{/each}</ul>{/if}
+        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions --><div class="study-body" bind:this={bodyEl} onclick={(e) => void followConcept(e)}>{@html html}</div>
+        {#if note.linked_from?.length}<h2>What links here</h2><ul aria-label="What links here">{#each note.linked_from as l}<li><button class="concept-link" onclick={() => void (l.kind === 'study' ? choose(l.slug) : openConcept(l.slug))}>{l.title}</button>{l.kind === 'study' ? ' (design or study)' : ''}</li>{/each}</ul>{/if}
+        <div class="answer-buttons"><button onclick={() => { meaning = note?.summary ?? ''; text = note?.body ?? ''; saved = ''; editing = true; }}>Correct this note</button></div>
+      {/if}
+    {:else if selected === CONCEPTS}
+      <span class="eyebrow">The project's words</span><h1>Concepts</h1>
+      <label for="concept-find">Find a concept by any of its names</label><input class="concept-field" id="concept-find" type="search" bind:value={find} />
+      <ul class="concept-list" aria-label="Concepts">{#each found as c (c.slug)}<li><button class="concept-link" onclick={() => void openConcept(c.slug)}>{c.title}</button>{#if c.stale}<span class="study-new">out of date</span>{/if} {c.summary}</li>
+      {:else}<li>{concepts.length ? 'No concept has that name.' : 'No concept yet. The agent adds one when a design uses a project word.'}</li>{/each}</ul>
+      {#if problems.length}<h2>To put right</h2><ul aria-label="To put right">{#each problems as p}<li>{p}</li>{/each}</ul>{/if}
     {:else if open}
-      {#if note}<button onclick={() => (note = undefined)}>Back to {open.title}</button><span class="eyebrow">Concept</span><h1>{note.title}</h1>
-      {:else}<span class="eyebrow">Study · {open.step} step</span><h1>{open.title}</h1>
-      <p class="issue-lead">{open.why}</p>{/if}
+      <span class="eyebrow">Study · {open.step} step</span><h1>{open.title}</h1>
+      <p class="issue-lead">{open.why}</p>
       <!-- SR-360 EX-2: a record it was written from changed; the band offers the rewrite -->
       {#if open.changed}<p class="receipt" role="status">out of date: {open.changed} changed</p>{/if}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions --><div class="study-body" bind:this={bodyEl} onclick={(e) => void followConcept(e)}>{@html html}</div>

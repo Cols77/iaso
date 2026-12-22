@@ -43,6 +43,24 @@ class BrowserService:
             commit_records()
             return self._written(opened)
 
+    def concepts(self):
+        """Every concept in one line, with the names that find it (SR-638 EX-1)."""
+        from iaso import concepts
+        stale = set(concepts.stale(self.root))
+        notes = [concepts.read(self.root, s) for s in concepts.slugs(self.root)]
+        return {"concepts": [{"slug": n["slug"], "title": str(n["title"]),
+                              "summary": str(n["summary"]), "names": n["names"],
+                              "stale": n["slug"] in stale} for n in notes],
+                "problems": concepts.check(self.root)}
+
+    def correct_concept(self, slug, payload):
+        from iaso import concepts
+        with self.lock:
+            self.concept(slug)
+            concepts.correct(self.root, slug, payload.get("summary"), payload.get("body"))
+            commit_records()
+            return self.concept(slug)
+
     def concept(self, slug):
         """A concept note for the room (SR-603), its names and its relations (SR-636)."""
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,79}", slug):
@@ -55,6 +73,7 @@ class BrowserService:
         titles = {s: str(concepts.read(self.root, s)["title"]) for s in concepts.slugs(self.root)}
         return {"slug": slug, "title": str(note["title"]), "summary": str(note["summary"]),
                 "names": note["names"], "body": note["body"],
+                "linked_from": concepts.linked_from(self.root, slug),
                 "relations": [{"how": how, "slug": to, "title": titles[to]}
                               for how, targets in note["relations"].items()
                               for to in targets if to in titles]}

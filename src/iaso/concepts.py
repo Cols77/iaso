@@ -38,12 +38,43 @@ def write_note(root: Path, slug: str, title: str, summary: str, body: str,
             "explains": _hashes(root, list(explains or [])),
             **({"names": list(names)} if names else {}),
             **({"relations": relations} if relations else {})}
+    return _save(root, slug, head, body)
+
+
+def _save(root: Path, slug: str, head: dict, body: str) -> Path:
+    from iaso import log
+
     path = folder(root) / f"{slug}.md"
+    log.note_write(root, path)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("---\n" + "".join(f"{k}: {json.dumps(v, ensure_ascii=False)}\n"
                                       for k, v in head.items()) + "---\n" + body.lstrip("\n"),
                     encoding="utf-8", newline="\n")
     return path
+
+
+def correct(root: Path, slug: str, summary: object, body: object) -> None:
+    """The owner's correction of a note's meaning and text (SR-636). The pinned record hashes
+    stay, so a note that is out of date still says so."""
+    if not (isinstance(summary, str) and summary.strip() and isinstance(body, str)
+            and body.strip()):
+        raise ValueError("A note needs its one-line meaning and its text")
+    note = read(root, slug)
+    _save(root, slug, {"title": note["title"], "summary": " ".join(summary.split()),
+                       "explains": note["explains"],
+                       **{k: note[k] for k in ("names", "relations") if note[k]}}, body)
+
+
+def linked_from(root: Path, slug: str) -> list[dict[str, str]]:
+    """The notes and the written studies that link to ``slug`` (SR-638 EX-3)."""
+    from iaso import study
+
+    notes = [read(root, s) for s in slugs(root) if s != slug]
+    return [{"kind": "note", "slug": n["slug"], "title": str(n["title"])} for n in notes
+            if slug in _LINK.findall(n["body"]) or any(slug in t for t in n["relations"].values())
+            ] + [{"kind": "study", "slug": s["slug"], "title": s["title"]}
+                 for s in study.studies(root)
+                 if s["status"] in study.WRITTEN and slug in _LINK.findall(s.get("body") or "")]
 
 
 def read(root: Path, slug: str) -> dict:
