@@ -67,7 +67,13 @@ def _answers(core: Any, session: str, since: str) -> list[dict[str, str]]:
                     or str(e.at) < since or key in seen:
                 continue
             seen.add(key)
-            out.append({"question": key[0], "answer": key[1]})
+            # the picked option's description says what the owner agreed to; the label alone
+            # had the judge raise settled details again
+            meant = [str(o.get("description")) for o in p.get("options") or ()
+                     if isinstance(o, dict) and o.get("label") and o.get("description")
+                     and str(o["label"]) in (key[1], *key[1].split(", "))]
+            out.append({"question": key[0], "answer": key[1],
+                        **({"meaning": " ".join(meant)} if meant else {})})
     return out
 
 

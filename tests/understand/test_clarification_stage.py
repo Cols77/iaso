@@ -173,14 +173,17 @@ def test_sr634_ex1_the_coverage_judge_reads_the_owners_question_tool_answers(
     """EX-1: an answer the owner picked in the loop reaches the judge with its question, so it
     is not named as beyond what they asked; another session's answer does not."""
     answer = {"via": "question-tool", "session": SESSION, "question": "Which pane?",
-              "answer": "A tabbed pane"}
+              "answer": "A tabbed pane", "options": [
+                  {"label": "A tabbed pane", "description": "One tab per setting."},
+                  {"label": "One list", "description": "Every setting in one list."}]}
     other = {**answer, "session": "s2", "answer": "Not mine"}
     open_core(intent).log_append_many("events", [("question-answer", answer),
                                                  ("question-answer", other)])
     models.script = {"coverage": {"findings": []}}
     assert _clarify(intent, tmp_path) == 0
     given = models.ran("coverage")[0].inputs["owner_answers"]
-    assert given == [{"question": "Which pane?", "answer": "A tabbed pane"}]
+    assert given == [{"question": "Which pane?", "answer": "A tabbed pane",
+                      "meaning": "One tab per setting."}]
 
 
 @pytest.mark.sr("SR-634")
