@@ -92,6 +92,31 @@ def test_install_idempotent_preserves_foreign(project: Path) -> None:
     assert b"name: other" in first[".hermes/plugins/other/plugin.yaml"]
 
 
+@pytest.mark.sr("SR-619")
+def test_session_start_refreshes_an_old_plugin(project: Path) -> None:
+    assert hermes.refresh(project) is False                      # nothing installed: untouched
+    hermes.install(project)
+    assert hermes.refresh(project) is False                      # fresh: left alone
+    plugin = hermes.plugin_dir() / "plugin.py"
+    fresh = plugin.read_text("utf-8")
+    plugin.write_text(fresh.replace("session-start", "session-begin", 1), "utf-8")  # old template
+    assert hermes.refresh(project) is True
+    assert plugin.read_text("utf-8") == fresh and hermes.refresh(project) is False
+
+
+@pytest.mark.sr("SR-619")
+def test_refresh_keeps_the_installed_launcher_when_the_path_differs(
+        project: Path, tmp_path: Path, monkeypatch) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "iaso").write_text("#!/bin/sh\n", "utf-8")
+    (bin_dir / "iaso").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    hermes.install(project)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))     # the hook's PATH finds no iaso
+    assert hermes.refresh(project) is False and hermes.refresh(project) is False
+
+
 def test_install_generates_canonical_namespaced_skills(project: Path) -> None:
     report = hermes.install(project, launcher="path")
     assert any("skills/iaso-records/SKILL.md" in item for item in report.changed)

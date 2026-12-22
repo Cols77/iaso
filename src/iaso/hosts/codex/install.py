@@ -17,6 +17,8 @@ set; this adapter adds no owner-only path.
 
 from __future__ import annotations
 
+import os
+import shlex
 import shutil
 import tomllib
 from collections.abc import Callable, Sequence
@@ -194,10 +196,11 @@ def config_state(root: Path) -> dict[str, bool]:
 # --------------------------------------------------------------------------- commands
 
 
-def install(root: Path, *, launcher: str = "auto", dry_run: bool = False) -> InstallReport:
+def install(root: Path, *, launcher: str = "auto", dry_run: bool = False,
+            argv: Sequence[str] | None = None) -> InstallReport:
     root = Path(root)
     report = InstallReport()
-    argv = launcher_argv(root, launcher)
+    argv = list(argv) if argv else launcher_argv(root, launcher)
     hooks_path, config_path = _paths(root)
     hooks_data = _hooks_data(hooks_path, host_argv(root, argv))
     config_text, lines = _config_text(read_text(config_path) or "")
@@ -211,6 +214,40 @@ def install(root: Path, *, launcher: str = "auto", dry_run: bool = False) -> Ins
     report.lines.append("trust iaso's hooks once in Codex (it keeps a hash per hook) so "
                         "they run; until then the AGENTS.md fallback applies")
     return report
+
+
+def _installed_argv(root: Path) -> list[str] | None:
+    """The launcher the installed SessionStart hook already runs (its command up to ``hook``)."""
+    try:
+        groups = read_json_object(_paths(root)[0]).get("hooks", {}).get("SessionStart") or []
+        for group in groups:
+            for h in group.get("hooks") or []:
+                if isinstance(h, dict) and is_iaso_command(h.get("command")):
+                    tokens = shlex.split(h["command"], posix=os.name != "nt")
+                    return tokens[:tokens.index("hook")] or None
+    except (InstallError, AttributeError, ValueError):
+        pass
+    return None
+
+
+def refresh(root: Path) -> bool:
+    """At Codex's session start: when this iaso (the checkout's own code, so main's once landed)
+    would write a different .codex/hooks.json than the installed one, reinstall. No version
+    stamp: a stamp would change on every release and ask the owner to trust the hooks again
+    each time; comparing content asks only when the hooks really changed."""
+    hooks_path, _ = _paths(root)
+    if not installed_events(root):
+        return False
+    try:
+        argv = _installed_argv(root)    # keep it: `auto` depends on the caller PATH
+        want = _hooks_data(hooks_path, argv or host_argv(root, launcher_argv(root, "auto")))
+        have = read_json_object(hooks_path)
+    except InstallError:
+        return False
+    if want == have:
+        return False
+    install(root, argv=argv)
+    return True
 
 
 def uninstall(root: Path, *, dry_run: bool = False) -> InstallReport:
