@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -106,6 +107,12 @@ def run(command: str, argv: list[str]) -> int:
         if not serves["pid"].isdigit():
             parser.error(f"pid must be a number, not {serves['pid']!r}")
         serves["pid"] = int(serves["pid"])
+    if "session" not in serves:     # the sweep keeps a copy whose session is still open
+        from iaso.stale import SESSION_ENV, _safe_session
+        for name in SESSION_ENV:
+            if named := (os.environ.get(name) or "").strip():
+                serves["session"] = _safe_session(named)
+                break
     try:
         print(make(Path.cwd(), args.kind, args.slug, serves, branch=args.branch))
     except Refused as exc:

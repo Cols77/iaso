@@ -206,3 +206,13 @@ def test_sr517_a_resolved_copy_with_only_its_own_log_files_dirty_is_removed_once
     put(tree, "test-run", {"n": 99})            # an untracked log file of its own
     assert cli.main(["debug", "prune", "--root", str(main)]) == 0
     assert not tree.exists() and _ahead(main, "debug/case-a") == 0
+
+
+def test_report_602b635f_a_copy_made_without_serves_names_the_calling_session(
+        main: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The sweep sees a live session only through the ledger; a copy an agent makes with no
+    --serves flag must still record the session that made it."""
+    monkeypatch.setenv("IASO_SESSION_ID", "sess-live")
+    monkeypatch.chdir(main)
+    assert workcopy.run("workcopy", ["fix", "mine"]) == 0
+    assert [r["serves"].get("session") for r in workcopy.ledger(main)] == ["sess-live"]

@@ -31,7 +31,11 @@ def _name(key: str) -> str:
 
 
 def _read(folder: Path) -> list[dict[str, Any]]:
-    return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(folder.glob("*.json"))]
+    out = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(folder.glob("*.json"))]
+    for q in out:     # a record entry may be stored as a {"id": ...} dict: keep the id string
+        q["records"] = [r["id"] if isinstance(r, dict) else r for r in q.get("records", [])
+                        if not isinstance(r, dict) or "id" in r]
+    return out
 
 
 def raise_(root: Path | str, session: str, key: str, records: list[str],
