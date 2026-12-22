@@ -1,5 +1,7 @@
 # Judge evidence selection acceptance plan
 
+Status: internal: the acceptance plan of judge evidence selection.
+
 | Example | Check |
 | --- | --- |
 | SR-613/EX-1 | Build a real job with uncited exceptions, corrections, broader scope and contrary instructions. Check both model inputs for full instructions and the original question. |

@@ -1,6 +1,8 @@
 # Evidence selection candidate
 
-The tested product code is `75b521596d1bf104b81642f73728b915ac6dbb25` on `intent/judge-evidence-selection`. The combined checkout at `/home/colin/coding/iaso-evidence-integration` pairs it with Stage 2 `53b3fd93f`. The combined test tree is `04e66e9372b2bdd57457533b7d7165d1ec8ed6bc`. Stage 2 and this branch both edit assembly of the same premise in `judge.py`. The combined tree retains Stage 2’s verified-only premise and adds this branch’s separately identified review candidates. Final integration belongs to the landing coordinator.
+Status: historical: the measurements of evidence selection when it was built.
+
+The tested product code is `75b521596d1bf104b81642f73728b915ac6dbb25` on `intent/judge-evidence-selection`. The combined checkout at `~/coding/iaso-evidence-integration` pairs it with Stage 2 `53b3fd93f`. The combined test tree is `04e66e9372b2bdd57457533b7d7165d1ec8ed6bc`. Stage 2 and this branch both edit assembly of the same premise in `judge.py`. The combined tree retains Stage 2’s verified-only premise and adds this branch’s separately identified review candidates. Final integration belongs to the landing coordinator.
 
 | Synthetic comparison | Main | Evidence selection |
 | --- | ---: | ---: |

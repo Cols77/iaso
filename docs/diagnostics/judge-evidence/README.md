@@ -1,10 +1,12 @@
 # Judge evidence baseline
 
+Status: historical: how the judge evidence baseline was measured before evidence selection.
+
 Measured on main at `67f4d23d2868b70a28a58bff5a8c9bd2eeaee9b6`, which includes the receipt fix. Run from a checkout at that revision. In the command, point the fixture path at this branch’s worktree.
 
 ```sh
 PYTHONPATH=src:tests .venv/bin/python -m pytest -p conftest -qs \
-    /home/colin/coding/iaso-evidence/docs/diagnostics/judge-evidence/check_*.py
+    ~/coding/iaso-evidence/docs/diagnostics/judge-evidence/check_*.py
 ```
 
 | Measure | Main |
