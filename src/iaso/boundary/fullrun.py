@@ -528,11 +528,11 @@ _RUNNER_SPLIT = "==iaso-runner-output=="
 
 
 def runner_fetch(root: Any, run: str) -> tuple[str, str]:
-    """``(commit, pytest output)`` of the cloud runner's run ``run``, read by iaso itself from
-    the runner (DEC-933, owner: "iaso fetches it itself"): the commit from the run's own script,
-    which checks it out, and the output beside it. The command that reaches the runner is this
-    machine's ``git config iaso.runner`` (a prefix taking the remote command last), never a file
-    a session hands over."""
+    """``(commit, the run's log and pytest output)`` of the cloud runner's run ``run``, read by
+    iaso itself from the runner (DEC-933, owner: "iaso fetches it itself"): the commit from the
+    run's own script, which checks it out, and the log and output beside it. The command that
+    reaches the runner is this machine's ``git config iaso.runner`` (a prefix taking the remote
+    command last), never a file a session hands over."""
     import shlex
     import subprocess
 
@@ -544,7 +544,7 @@ def runner_fetch(root: Any, run: str) -> tuple[str, str]:
         raise ValueError("no runner set: the owner sets git config iaso.runner '<command that "
                          "runs its last argument on the runner>'")
     out = subprocess.run([*shlex.split(prefix),
-                          f"cat {run}.sh && echo {_RUNNER_SPLIT} && cat {run}.out"],
+                          f"cat {run}.sh && echo {_RUNNER_SPLIT} && cat {run}.log {run}.out"],
                          cwd=root, capture_output=True, text=True, timeout=300)
     script, sep, text = out.stdout.partition(_RUNNER_SPLIT)
     if out.returncode != 0 or not sep:
@@ -556,13 +556,14 @@ def runner_fetch(root: Any, run: str) -> tuple[str, str]:
 
 
 def runner_verdict(text: str) -> tuple[bool, list[str]]:
-    """``(passed, failed tests)`` of a pytest output: its summary line names passed tests and
-    no failure or error; ValueError when it has no summary (the run did not finish)."""
-    summary = next((line for line in reversed(text.splitlines())
-                    if re.search(r"\d+ passed|\d+ failed", line) and " in " in line), None)
-    if summary is None:
-        raise ValueError("the output has no pytest summary line: the run did not finish")
-    failed = [line.split(" ", 1)[1].split(" - ")[0] for line in text.splitlines()
-              if line.startswith(("FAILED ", "ERROR "))]
-    bad = re.search(r"\d+ (?:failed|errors?)\b", summary)
-    return not bad and not failed and "passed" in summary, failed
+    """``(passed, failed tests)`` of a runner run's log and output: the run's own line
+    ``took N min, exit N`` decides (a quiet green pytest run prints no summary line), the
+    FAILED and ERROR lines name the failures; ValueError when that line is missing (the run
+    did not finish)."""
+    ended = re.search(r"took \d+ min, exit (\d+)", text)
+    if ended is None:
+        raise ValueError("the run has no 'took N min, exit N' line: it did not finish")
+    failed = list(dict.fromkeys(line.split(" ", 1)[1].split(" - ")[0]
+                                for line in text.splitlines()
+                                if line.startswith(("FAILED ", "ERROR "))))
+    return ended.group(1) == "0" and not failed, failed

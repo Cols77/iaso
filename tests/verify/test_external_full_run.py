@@ -65,7 +65,7 @@ def _head(root: Path) -> str:
 @pytest.mark.sr("SR-627")
 def test_ex2_a_green_runner_run_fetched_by_iaso_counts(built, monkeypatch) -> None:
     asked = _fake_runner(monkeypatch, built, _head(built),
-                         "....\n3021 passed, 2 xfailed in 230.12s (0:03:50)\n")
+                         "took 4 min, exit 0\n....  [100%]\n")
     assert cmd_external("iaso tests external", ["--runner", "vm-run.AbCd",
                                                  "--root", str(built)]) == 0
     assert asked and "vm-run.AbCd.out" in asked[0][-1]
@@ -74,7 +74,7 @@ def test_ex2_a_green_runner_run_fetched_by_iaso_counts(built, monkeypatch) -> No
 
 @pytest.mark.sr("SR-627")
 def test_a_runner_run_of_another_commit_is_refused(built, monkeypatch, capsys) -> None:
-    _fake_runner(monkeypatch, built, "a" * 40, "12 passed in 3.0s\n")
+    _fake_runner(monkeypatch, built, "a" * 40, "took 4 min, exit 0\n")
     assert cmd_external("iaso tests external", ["HEAD", "--runner", "vm-run.AbCd",
                                                  "--root", str(built)]) == 2
     assert "not HEAD" in capsys.readouterr().err and _counted(built) is None
@@ -115,12 +115,12 @@ def test_every_github_job_must_pass(built, monkeypatch) -> None:
 
 
 @pytest.mark.sr("SR-627")
-def test_a_runner_output_is_read_by_its_summary_line() -> None:
-    assert fullrun.runner_verdict("..\n12 passed in 3.0s\n") == (True, [])
+def test_a_runner_run_is_read_by_its_exit_line() -> None:
+    assert fullrun.runner_verdict("took 4 min, exit 0\n....   [100%]\n") == (True, [])
     passed, failed = fullrun.runner_verdict(
-        "FAILED tests/a.py::t - boom\n1 failed, 11 passed in 3.0s\n")
+        "took 5 min, exit 1\nFAILED tests/a.py::t - boom\nFAILED tests/a.py::t - boom\n")
     assert not passed and failed == ["tests/a.py::t"]
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="did not finish"):
         fullrun.runner_verdict("....\n")
 
 
