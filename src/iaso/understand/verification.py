@@ -50,6 +50,8 @@ def lines(core: Any, intent: str, data: Mapping[str, Any]) -> list[str]:
         if row.get("env"):      # SR-622: depends on the real environment, so a probe first
             row.update(by="probe", when="before planning")
         line = f"{rid}: {row['check']} | by {row['by']} | when {row['when']}"
+        if row.get("env") is False:   # said to the owner, who can disagree
+            line += " | needs no real environment"
         if row.get("summary"):
             line += f" | saw: {row['summary']} (output: {row.get('output') or 'none'})"
         out.append(line)
@@ -66,7 +68,7 @@ def change(core: Any, intent: str, data: dict[str, Any], rid: str, **fields: Any
     if fields.get("runs_on") and fields["runs_on"] not in RUNS_ON:
         raise ValueError(f"--runs-on is one of {', '.join(RUNS_ON)}")
     row = data.setdefault("verification", {}).setdefault("lines", {}).setdefault(rid, {})
-    row.update({k: v for k, v in fields.items() if v})
+    row.update({k: v for k, v in fields.items() if v or v is False})
 
 
 def ask_skip(core: Any, intent: str, data: dict[str, Any], rid: str, reason: str,
@@ -114,6 +116,14 @@ def holds(core: Any, intent: str, data: Mapping[str, Any], session: str) -> list
     if held.get("shown") is None:
         return ["the verification plan is not agreed: it was never shown to the owner "
                 "(iaso intent verify --show)"]
+    rows = held.get("lines") or {}
+    unsaid = [rid for rid in _rows(core, intent) if core.index()[rid.split("/")[0]].kind
+              != "requirement" and rows.get(rid, {}).get("env") is None
+              and rows.get(rid, {}).get("by") != "probe"]
+    if unsaid:      # SR-622: the agent says it for each assumption, before the owner sees the plan
+        return [f"{rid}: say whether this assumption depends on the real environment (a terminal, "
+                "another host, another operating system): verify --line <ID> --env, or --no-env"
+                for rid in unsaid]
     if held["shown"] != lines(core, intent, data):
         return ["the verification plan is not agreed: it changed since the owner saw it "
                 "(iaso intent verify --show)"]
@@ -121,8 +131,9 @@ def holds(core: Any, intent: str, data: Mapping[str, Any], session: str) -> list
         return ["the verification plan is not agreed: the owner has not answered through the "
                 "question tool since it was shown (put the plan in a question, then --show "
                 "again after any change)"]
-    return [f"{rid}: the probe before planning has no recorded result"
-            for rid, row in (held.get("lines") or {}).items()
+    return [f"{rid}: the probe before planning has no recorded result (run it in that "
+            "environment itself: for a terminal, one that draws, not output sent to a file)"
+            for rid, row in rows.items()
             if (row.get("env") or (row.get("by") == "probe"
                                    and row.get("when", "at build") == "before planning"))
             and (not row.get("summary") or row.get("runs_on") == "unavailable")

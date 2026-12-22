@@ -286,3 +286,36 @@ def test_sr622_an_assumption_marked_as_environment_dependent_needs_a_probe_resul
                    "--probe-output", str(shot)) == 0
     assert _show(intent) == 0
     assert _run(intent, *gate) == 0
+
+
+@pytest.mark.sr("SR-622")
+def test_sr622_each_assumption_is_said_to_need_the_real_environment_or_not_before_the_gate(
+        intent: Path, assumption: str, gate: list[str], capsys: pytest.CaptureFixture) -> None:
+    """An evaluated loop planned 'the terminal draws colours' as a test at build, unquestioned."""
+    assert _show(intent) == 0
+    assert _run(intent, *gate) == 1
+    err = capsys.readouterr().err
+    assert f"{assumption}: say whether" in err and "SR-040: say whether" not in err
+    assert _verify(intent, "--line", assumption, "--no-env") == 0
+    assert _run(intent, *gate) == 1                     # the owner has not seen that yet
+    capsys.readouterr()
+    assert _show(intent) == 0
+    assert "needs no real environment" in capsys.readouterr().out
+    assert _run(intent, *gate) == 0
+    assert _verify(intent, "--line", assumption, "--env") == 0
+    assert _show(intent) == 0
+    assert _run(intent, *gate) == 1 and "probe" in capsys.readouterr().err
+
+
+@pytest.mark.sr("SR-621")
+def test_sr621_the_coverage_judge_is_given_the_assumptions_already_written_down(
+        intent: Path, assumption: str, models: FakeDispatcher, tmp_path: Path) -> None:
+    """Without them it named the same assumption again at every round of a live loop."""
+    core = open_core(intent)
+    records.rewrite(core, core.index()["INT-001"],
+                    {"assumptions": [{"id": "A1", "text": "red is legible"}]})
+    models.script = {"coverage": {"findings": []}}
+    assert _clarify(intent, tmp_path) == 0
+    given = models.ran("coverage")[0].inputs
+    assert "red is legible" in str(given["intent"]["assumptions"])
+    assert "Does the pane draw in the terminal UI?" in [d["question"] for d in given["decisions"]]

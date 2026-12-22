@@ -108,10 +108,13 @@ reserve this step's study for the linked offer described in the guide.
 Verification plan, after clarify passes and before the plan gate: run
 `{iaso} intent verify --intent <intent> --show`. It has one line per requirement and per
 labelled assumption of the intent (its listed assumptions and the decisions recorded with
-`{iaso} decide`); write down any assumption it misses first. Mark a line that depends on the
-real environment (a terminal UI or drawing on screen, another host such as Codex or Hermes,
-another operating system) with `verify --line <ID> --env`: it becomes a probe before planning,
-and the plan gate refuses until the probe ran in a throwaway and its result is recorded
+`{iaso} decide`); write down any assumption it misses first. For each assumption say, before
+the owner sees the plan, whether it depends on the real environment (a terminal UI or drawing on
+screen, another host such as Codex or Hermes, another operating system):
+`verify --line <ID> --env` or `--no-env`; the plan gate refuses while one is unsaid. `--env`
+makes it a probe before planning. Run the probe in that environment itself, in a throwaway: for a
+terminal, one that draws (a tmux pane read back with `capture-pane -e`), never output sent to a
+file; the plan gate refuses until its result is recorded
 (`--probe-summary`, `--probe-output`, `--runs-on this-machine|cloud-vm|docker|unavailable`).
 Showing the plan means putting its lines to the owner in the question tool, where they can
 change any check; there is no separate approval. Make each change they ask for with

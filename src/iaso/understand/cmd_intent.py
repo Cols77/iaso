@@ -376,7 +376,7 @@ def cmd_verify(core: Any, args: argparse.Namespace) -> int:
     if args.line:
         verification.change(core, args.intent, data, args.line, check=args.check, by=args.by,
                             when=args.when, summary=args.probe_summary, runs_on=args.runs_on,
-                            env=args.env or None,
+                            env=args.env,
                             output=str(Path(args.probe_output).resolve())
                             if args.probe_output else None)
     if args.ask_skip:
@@ -980,8 +980,9 @@ def run(command: str, argv: list[str]) -> int:
     verify.add_argument("--check")
     verify.add_argument("--by")
     verify.add_argument("--when")
-    verify.add_argument("--env", action="store_true", help="the assumption depends on the real "
-                        "environment (a terminal UI, another host or OS): it needs a probe")
+    verify.add_argument("--env", action=argparse.BooleanOptionalAction, default=None,
+                        help="whether the assumption depends on the real environment (a terminal "
+                        "UI, another host or OS), and so needs a probe")
     verify.add_argument("--probe-summary")
     verify.add_argument("--probe-output", metavar="FILE")
     verify.add_argument("--runs-on", help="where the probe runs: this-machine, cloud-vm, "
