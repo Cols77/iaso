@@ -388,7 +388,7 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
     if args.plan_file and not args.preview_file:
         raise ValueError("a reviewed plan needs a --preview-file")
     # SR-607: a benchmark run (the evaluator's sandbox) publishes no presentation and writes no note
-    bench = os.environ.get("IASO_EVAL_SANDBOX") == "1"
+    bench = os.environ.get("IASO_EVAL_SANDBOX") == "1" or not core.config.present.design
     candidate = design.candidate(core, path, data, args) if args.plan_file and not bench else None
     findings = findings_from(args.findings, candidate["revision"] if candidate else "")
     data["files"] = sorted({*data.get("files", ()), str(Path(args.findings).resolve())})

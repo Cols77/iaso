@@ -129,6 +129,7 @@ def scratch_repo(parent: Path, host: Path | None = None, *, agent: str = "claude
     """A git repository with a first commit (so hooks work), adopted by iaso with the hooks of
     ``agent`` installed (Claude Code's by the owner's choice, DEC-306; SR-466: Codex's from a
     Codex session; SR-477: Hermes's) and a judge named from ``host``."""
+    from iaso.capture.configfile import update_section
     from iaso.commands import init_repo
     root = Path(parent) / "scratch"
     root.mkdir(parents=True)
@@ -141,13 +142,13 @@ def scratch_repo(parent: Path, host: Path | None = None, *, agent: str = "claude
     init_repo(root)
     _name_the_judge(root, host)
     _test_with_the_hosts_python(root, host)
+    update_section(root, "present", {"design": False})   # SR-607, on every host
     if agent == "codex":
         from iaso.hosts.codex import install as codex_install
 
         codex_install.install(root)
         return root
     if agent == "hermes":   # SR-477: iaso installed for Hermes; the judge answers through it too
-        from iaso.capture.configfile import update_section
         from iaso.hosts.hermes import install as hermes_install
 
         update_section(root, "understand", {"dispatch": "hermes", "model": judge_model})

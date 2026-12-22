@@ -10,6 +10,7 @@ per note), ``check(root)`` (problems naming broken links and orphan notes) and
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -18,7 +19,7 @@ from iaso import study
 from iaso.api import open_core
 from iaso.capture.records import rewrite
 from tests.understand import test_design_preview
-from tests.understand.test_intent_loop import _run, intent  # noqa: F401
+from tests.understand.test_intent_loop import SESSION, _run, intent  # noqa: F401
 
 pytest_plugins = [test_design_preview.__name__]
 
@@ -220,3 +221,49 @@ def test_ex1_no_record_title_ends_in_an_ellipsis():
     cut = [i for i, r in open_core(root).index().items() if r.title.rstrip().endswith(("...", "…"))]
     assert cut == [] or json.dumps(cut[:5]) == "unreachable", \
         f"{len(cut)} cut titles, e.g. {cut[:5]}"
+
+
+@pytest.mark.sr("SR-607")
+@pytest.mark.skipif(sys.platform == "win32", reason="the agent double is a script")
+def test_ex1_the_agent_of_an_evaluation_publishes_and_opens_nothing(plan, tmp_path, monkeypatch):
+    """The agent is a process of its own in the scratch project, so only that project can tell it
+    that nobody looks: its previews opened in the owner's browser."""
+    import iaso
+    from iaso.evaluate import run
+    from iaso.evaluate.tasks import Task
+
+    root, _, body, _, args = plan
+    body.write_text(brief(link="concept:none").replace("[judge](concept:none)", "judge"),
+                    encoding="utf-8")
+    seen = tmp_path / "seen.json"
+    agent = tmp_path / "claude"
+    agent.write_text(f"""#!{sys.executable}
+import json, pathlib, shutil, sys
+sys.stdin.read()
+from iaso import study
+from iaso.browser import launch
+from iaso.understand import cmd_intent
+here = pathlib.Path.cwd()
+shutil.copytree({str(root / ".iaso")!r}, here / ".iaso", dirs_exist_ok=True,
+                ignore=shutil.ignore_patterns("config.yaml"))
+urls = []
+launch._start = lambda root, token: "http://127.0.0.1:51820"
+launch.webbrowser.open = lambda url: urls.append(url) or True
+code = cmd_intent.run("intent", [*{list(args)!r}, "--root", str(here), "--session", {SESSION!r}])
+pathlib.Path({str(seen)!r}).write_text(json.dumps([code, urls, len(study.studies(here))]))
+print(json.dumps({{"result": "ok", "session_id": "s1"}}))
+""", encoding="utf-8")
+    agent.chmod(0o755)
+    monkeypatch.setenv("PYTHONPATH", str(Path(iaso.__file__).parents[1]))
+    (tmp_path / "checks").mkdir()
+
+    class Owner:
+        def answer(self, brief, request, reply):
+            return {"asks": False, "answer": ""}
+
+    done = run.run_task(tmp_path / "host",
+                        Task("t", "agent", "owner", ["go"], tmp_path / "checks"),
+                        model="haiku", owner=Owner(), runs_dir=tmp_path / "runs",
+                        claude=run.claude_turn, binary=str(agent), limits={"exchanges": 1})
+    assert seen.exists(), (done.run_dir / "transcript.jsonl").read_text(encoding="utf-8")
+    assert json.loads(seen.read_text(encoding="utf-8")) == [0, [], 0]
