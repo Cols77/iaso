@@ -1347,6 +1347,25 @@ def _write_questions(core: Any, job: Job, judged: set[str], new: list[dict[str, 
                                 _share(core, job.session, new, kept))
 
 
+def earlier_applied(core: Any, session: str) -> list[tuple[str, str]]:
+    """SR-362: the session's questions an answer to an earlier version closed when they were
+    filed, so they are never asked: (the question, the answer applied), for the owner to hear."""
+    asked = [q for q in _logged_questions(core.root, session) if q.get("earlier")]
+    if not asked:
+        return []
+    keys, _ = _closures(core)
+    said: dict[str, str] = {}
+    for e in core.log_read("events", ["question-answer"]):
+        if e.payload.get("non_answer") or e.payload.get("study"):
+            continue
+        for k in (question_key(str(e.payload.get("question") or "")),
+                  str((e.payload.get("asked") or {}).get("key") or "")):
+            said[k] = str(e.payload.get("answer") or "")
+    return [(str(q.get("question") or q["key"]), said[k]) for q in asked
+            if q.get("key") not in keys
+            for k in [next((k for k in q["earlier"] if k in keys and k in said), "")] if k]
+
+
 def add_question(core: Any, session: str, question: Mapping[str, Any]) -> None:
     """One question for the question tool from outside a judge job (the debug workflow's,
     SR-300 EX-3), in the shape ``_shaped`` writes. Its ``job`` names the link: a rerun's

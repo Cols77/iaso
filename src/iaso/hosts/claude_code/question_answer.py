@@ -669,15 +669,16 @@ def _say_replaced(core: Any, entries: list[dict], matched: set[str], key_of: Any
     nothing; it is said, with the questions asked now, never dropped silently."""
     from iaso import questions
 
-    entries = [e for e in entries if key_of(str(e.get("question") or "")) not in matched]
+    # every answer matched to no question, linked to the questions now asked or not (one
+    # question the judge split in two matches neither): never lost without a word
+    entries = [e for e in entries if not e.get("asked") and not e.get("study")]
     if not entries:
         return
     replaced = {str(e.payload.get("key")) for e in core.log_read("events", ["question-withdrawn"])
                 if e.payload.get("reason") == "re-judged"}
     for entry in entries:
         key = key_of(str(entry.get("question") or ""))
-        now = [q for q in (questions.replacing(core.root, key) if key in replaced else [])
-               if key not in (q.get("earlier") or ())]   # an earlier version: it counted
+        now = questions.replacing(core.root, key) if key in replaced else []
         if now:
             lines.append(REPLACED_NOT_COUNTED.format(
                 old=" ".join(str(entry["question"]).split())[:120],

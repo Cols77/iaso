@@ -548,13 +548,23 @@ def _questions_line(core: Any, session: str) -> list[Any]:
         from iaso.understand import judge
 
         keys = sorted(str(q.get("key")) for q in judge.to_ask(core, session))
+        applied = judge.earlier_applied(core, session)
     except Exception:  # noqa: BLE001 - an advisory lane never fails the stop
         return []
-    if not keys:
-        return []
-    state = hashlib.sha256("\n".join(keys).encode("utf-8")).hexdigest()[:16]
-    return [Line(ASK_WAITING.format(n=len(keys), s="s" if len(keys) > 1 else ""),
-                 subject="judge-questions", state=state, must=True)]
+    out = []
+    if applied:   # SR-362: an earlier answer closed a question as it was filed: said once
+        from iaso.hosts.claude_code.question_answer import EARLIER_APPLIED
+
+        text = "\n".join(EARLIER_APPLIED.format(answer=" ".join(a.split())[:120],
+                                                new=" ".join(q.split())[:200])
+                         for q, a in applied)
+        out.append(Line(text, subject="earlier-applied", must=True,
+                        state=hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]))
+    if keys:
+        state = hashlib.sha256("\n".join(keys).encode("utf-8")).hexdigest()[:16]
+        out.append(Line(ASK_WAITING.format(n=len(keys), s="s" if len(keys) > 1 else ""),
+                        subject="judge-questions", state=state, must=True))
+    return out
 
 
 def _ask_block(ctx: HookContext, core: Any) -> HookOutput | None:

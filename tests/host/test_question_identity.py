@@ -315,3 +315,42 @@ def test_609_two_points_under_one_principle_stay_two_questions(
     assert [q["question"] for q in _on(world, "SR-001")] == [OFFLINE], \
         "an answer to one question closed the other on the same principle"
     assert "earlier version" not in said
+
+
+@pytest.mark.sr("SR-362")
+def test_362_an_answer_to_a_question_split_in_two_is_said_not_counted(
+        world: Path, hook_input: Any) -> None:  # noqa: F811
+    """Review 2026-12-23: the judge split one question into two on the same principle; the
+    answer to the old wording matches neither, and is said, naming both."""
+    from types import SimpleNamespace
+
+    _ask(world, SESSION, FIRST, "pages", "judge-0000000000000001")
+    core = open_core(world)
+    two = [{"key": judge.question_key(t), "job": "judge-0000000000000002", "principle": "pages",
+            "records": [{"id": "SR-001", "hash": core.index()["SR-001"].hash}],
+            "question": t, "header": "Which pages", "options": OPTIONS} for t in (AGAIN, OFFLINE)]
+    judge._write_questions(core, SimpleNamespace(session=SESSION), {"SR-001"}, two)
+    said = _answer_saying(world, hook_input, FIRST, "Every page")
+    assert sorted(q["question"] for q in _on(world, "SR-001")) == sorted([AGAIN, OFFLINE])
+    assert "not counted" in said and AGAIN in said and OFFLINE in said, said
+
+
+@pytest.mark.sr("SR-362")
+def test_362_a_question_its_earlier_answer_closed_at_filing_is_told(
+        world: Path, hook_input: Any) -> None:  # noqa: F811
+    """Review 2026-12-23: the owner answered Q1, the record was reworded, and the judge asked
+    Q2 on the same principle: Q2 is not asked, and the turn end says which answer applied."""
+    from iaso.hosts.claude_code import stop
+
+    _ask(world, SESSION, FIRST, "pages", "judge-0000000000000001")
+    _answer_saying(world, hook_input, FIRST, "Every page")
+    path = world / ".iaso" / "requirements" / "SR-001.md"
+    path.chmod(0o644)
+    assert "Public pages load within two seconds" in path.read_text(encoding="utf-8")
+    path.write_text(path.read_text(encoding="utf-8").replace(
+        "Public pages load within two seconds", "Public pages load within two seconds, cached"),
+        encoding="utf-8")
+    _ask(world, SESSION, AGAIN, "pages", "judge-0000000000000002", rejudged=True)
+    assert AGAIN not in [q["question"] for q in judge.to_ask(open_core(world), SESSION)]
+    told = "\n".join(line.text for line in stop._questions_line(open_core(world), SESSION))
+    assert "earlier version was applied" in told and AGAIN in told and "Every page" in told, told
