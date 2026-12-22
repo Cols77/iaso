@@ -84,7 +84,15 @@ def proof_entry(raw: Any, name: str = "proof") -> dict[str, str]:
         entry["post_merge"] = True
     if raw.get("evaluator") is True:    # DEC-469: the owner's pick lives on this proof
         entry["evaluator"] = True
+    if raw.get("owner") == "ui":    # SR-472: only the owner's eyes or hands can judge it
+        entry["owner"] = "ui"
     return entry
+
+
+def owner_judges(record: Record) -> bool:
+    """SR-472: the proof is for the owner's eyes or hands (UI, wording, hands-only), judged
+    on the evaluator's captures first."""
+    return (proof_of(record) or {}).get("owner") == "ui"
 
 
 def evaluator_picked(record: Record, core: Core | None = None) -> bool:
@@ -445,18 +453,24 @@ def _open_to_guided(core: Core, record: Any) -> None:
                            "offered for it. Fix it and run the evaluator again")
     if not evaluator_picked(record, core):
         return
+    # SR-472: the builder writes the script the evaluator then runs; only a verdict closes it
+    if _last_verdict(core, record) in (VERIFIED, NOT_VERIFIED):
+        raise CaptureError(f"{record.id}: the evaluator is picked and has not ended on could "
+                           f"not check for these words: run iaso evaluate proof {record.id}")
+
+
+def _last_verdict(core: Core, record: Record) -> str | None:
     last = None
     for entry in core.events():
         p = entry.payload
         if entry.kind in (VERIFIED, NOT_VERIFIED, OVERRULED, UNCHECKED) \
                 and p.get("record") == record.id and p.get("hash") == record.hash:
             last = entry.kind
-    if last not in (UNCHECKED, OVERRULED):
-        raise CaptureError(f"{record.id}: the evaluator is picked and has not ended on could "
-                           f"not check for these words: run iaso evaluate proof {record.id}")
+    return last
 
 
-def set_guided(core: Core, sr_id: str, script: str, expect: str, failure: str) -> Record:
+def set_guided(core: Core, sr_id: str, script: str, expect: str, failure: str,
+               why: str = "") -> Record:
     """SR-472: record the guided check of a proof the owner runs by hand: a script in the
     repository, what working and failure look like. It shows nothing yet (``passed`` false);
     only the owner's yes to ``question_of`` it does (``seen_by_owner``)."""
@@ -488,7 +502,8 @@ def set_guided(core: Core, sr_id: str, script: str, expect: str, failure: str) -
         # report-ab5528c0: a check nobody ran yet reads as waiting, not as a failure
         "summary": f"Guided check, not run yet. Working looks like: {expect} "
                    f"It failed if: {failure}", "passed": False,
-        "guided": {"expect": expect, "failure": failure, "digest": digest}}
+        "guided": {"expect": expect, "failure": failure, "digest": digest,
+                   **({"why": _flat(why)} if _flat(why) else {})}}
     core.write_record("requirement", fields, record.body, record_id=record.id)
     return core.index()[record.id]
 
@@ -508,9 +523,11 @@ def guided_question(record: Any, root: Any) -> str | None:
         f"\n    ... {len(lines) - CHECK_LINES} more lines: read them all first with "
         f"cat {shlex.quote(where)}")
     shown = "\n".join("    " + line for line in lines[:CHECK_LINES]) + more
-    return (f"Check {record.title} yourself. In another terminal, from the repository, run:\n\n"
-            f"    bash {shlex.quote(where)}\n\nWorking looks like: {guided.get('expect')}\n"
-            f"It failed if: {guided.get('failure')}\n\nThe script it runs:\n\n{shown}\n\n"
+    why = f"Why it matters: {guided['why']}\n" if guided.get("why") else ""
+    return (f"Check {record.title} yourself. In another terminal, run:\n\n"
+            f"    bash {shlex.quote(str(Path(root) / where))}\n\n"
+            f"Working looks like: {guided.get('expect')}\n"
+            f"It failed if: {guided.get('failure')}\n{why}It proves: {record.id}\n\nThe script it runs:\n\n{shown}\n\n"
             "What did you see?")
 
 
@@ -565,7 +582,7 @@ def ask(core: Core, sr_id: str, session: str) -> dict[str, Any]:
     from iaso.understand.judge import question_key
 
     record = _requirement(core, sr_id)
-    if evaluator_confirmed(core, sr_id):   # SR-397: the owner is told, not asked
+    if evaluator_confirmed(core, sr_id) and not owner_judges(record):   # SR-397: the owner is told, not asked
         raise CaptureError(f"{sr_id} is verified by the evaluator the owner picked: tell the "
                            "owner the verdict and where the evidence is; ask nothing (they "
                            f"overrule it by saying so: iaso proof {sr_id} --overrule)")
@@ -573,6 +590,10 @@ def ask(core: Core, sr_id: str, session: str) -> dict[str, Any]:
         raise CaptureError(f"{sr_id}: the evaluator said not verified; the owner is not asked "
                            "to turn that into a yes. Fix it and run the evaluator again")
     guided = guided_question(record, core.root)
+    if guided is not None and evaluator_picked(record, core) and not owner_judges(record) \
+            and _last_verdict(core, record) not in (UNCHECKED, OVERRULED):
+        raise CaptureError(f"{sr_id}: the evaluator runs the builder's guided-check script; "
+                           f"the owner is asked to run nothing: iaso evaluate proof {sr_id}")
     if guided is None and not shown_working(record):
         raise CaptureError(f"{sr_id} is not shown working: record passing evidence first "
                            f"(iaso proof {sr_id} --evidence ... --summary ... --passed)")
@@ -653,7 +674,10 @@ def question_of(record: Any, root: Any = None) -> str | None:
     shown = shown_proof(root, record)
     if shown is None:
         return None
-    return f"Did you see {record.title} working?\n\n{_flat(evidence.get('summary'))}\n\n{shown}"
+    capture = ("The evaluator captured this for you to judge.\n\n"
+               if owner_judges(record) else "")
+    return (f"Did you see {record.title} working?\n\n{capture}"
+            f"{_flat(evidence.get('summary'))}\n\n{shown}")
 
 
 def _stamp(evidence: Mapping[str, Any]) -> str:
@@ -887,8 +911,8 @@ def _requirement(core: Core, sr_id: str) -> Record:
 
 
 def set_plan(core: Core, sr_id: str, plan: str | None, kind: str | None,
-             post: bool | None = None, evaluator: bool | None = None
-             ) -> tuple[Record, bool]:
+             post: bool | None = None, evaluator: bool | None = None,
+             owner: str | None = None) -> tuple[Record, bool]:
     """Record the proof plan; returns the record and whether earlier evidence was dropped
     (evidence of another plan does not show this one)."""
     from iaso.capture.records import record_fields
@@ -898,7 +922,8 @@ def set_plan(core: Core, sr_id: str, plan: str | None, kind: str | None,
     entry = proof_entry({"plan": plan if plan is not None else old.get("plan"),
                          "kind": kind or old.get("kind"),
                          "post_merge": old.get("post_merge") if post is None else post,
-                         "evaluator": old.get("evaluator") if evaluator is None else evaluator})
+                         "evaluator": old.get("evaluator") if evaluator is None else evaluator,
+                         "owner": owner or old.get("owner")})
     fields = record_fields(record)
     fields["proof"] = entry
     dropped = bool(old) and old.get("plan") != entry["plan"] and "evidence" in fields
@@ -993,6 +1018,10 @@ def run(command: str, argv: list[str]) -> int:
                              "repository (with --expect and --failure), then --ask")
     parser.add_argument("--expect", default=None, help="what the owner sees when it works")
     parser.add_argument("--failure", default=None, help="what would mean it failed")
+    parser.add_argument("--why", default="", help="why the guided check matters")
+    parser.add_argument("--owner", choices=("ui",), default=None,
+                        help="SR-472: only the owner's eyes or hands can judge this proof "
+                             "(UI, wording); the evaluator captures first")
     parser.add_argument("--ask", action="store_true",
                         help="print the question-tool JSON asking the owner whether they saw "
                              "it working (refused unless the evidence passed)")
@@ -1018,9 +1047,9 @@ def run(command: str, argv: list[str]) -> int:
         if args.evaluator and not evaluator_picked(record, core):
             require_pick(core, intents_of(core, args.sr) or [(None, "")])
         if args.plan is not None or args.kind is not None or args.post_merge is not None \
-                or args.evaluator is not None:
+                or args.evaluator is not None or args.owner:
             record, dropped = set_plan(core, args.sr, args.plan, args.kind, args.post_merge,
-                                       args.evaluator)
+                                       args.evaluator, args.owner)
             lines.append(f"iaso: {record.id} proof recorded")
             hint = kind_hint(record)
             if hint:
@@ -1042,7 +1071,7 @@ def run(command: str, argv: list[str]) -> int:
             raise CaptureError("--summary, --passed and --failed go with --evidence")
         if args.guided is not None:
             record = set_guided(core, args.sr, args.guided, args.expect or "",
-                                args.failure or "")
+                                args.failure or "", args.why)
             lines.append(f"iaso: {record.id} guided check recorded: ask the owner with "
                          f"iaso proof {record.id} --ask")
         if args.overrule:

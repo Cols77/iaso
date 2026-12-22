@@ -151,6 +151,14 @@ def subject(record: Any) -> str:
     shown = [f"{record.id}: {record.title}", str(record.fields.get("statement") or "")]
     shown += [f"{e.id}: given {e.given}; when {e.when}; then {e.then}" for e in record.examples]
     shown.append(f"Proof ({plan.get('kind', 'other')}): {plan.get('plan', '')}")
+    evidence = proof.evidence_of(record) or {}
+    if isinstance(evidence.get("guided"), dict):   # SR-472: the evaluator runs the builder's script
+        shown.append(f"Run the guided-check script {evidence.get('where')} yourself; "
+                     f"working: {evidence['guided'].get('expect')}; "
+                     f"failure: {evidence['guided'].get('failure')}")
+    if proof.owner_judges(record):   # SR-472: the owner judges what the evaluator captures
+        shown.append("Capture what the owner must judge (screenshot or terminal recording) "
+                     "and keep it in your report; the owner judges the capture.")
     return "\n".join(shown) + "\n"
 
 
