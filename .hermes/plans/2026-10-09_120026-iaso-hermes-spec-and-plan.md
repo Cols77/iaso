@@ -42,7 +42,7 @@
 
 The preceding investigation reported successful focused adapter/conformance tests and Plugin Doctor, plus a reproducible CPU-contention latency failure. This planning turn reread code; it did not rerun tests or treat those earlier reports as fresh execution evidence. Reproduce them in Task 0 before implementation.
 
-Authoritative reference: https://hermes-agent.nousresearch.com/docs . Local runtime corroboration inspected at `C:/Users/33630/AppData/Local/hermes/hermes-agent/`:
+Authoritative reference: https://hermes-agent.nousresearch.com/docs . Local runtime corroboration inspected at `~/AppData/Local/hermes/hermes-agent/`:
 
 - `hermes_cli/plugins.py`: registration, enablement, transform semantics, injection.
 - `hermes_cli/plugin_dev.py`: Doctor uses a temporary home, blocks network, and loads through PluginManager.

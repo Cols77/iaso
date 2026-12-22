@@ -1,3 +1,5 @@
+Status: internal, historical: an implementation plan from October 2026; the feature it plans has since been built or reworked.
+
 # Intent loop visuals, studies and iaso's own colours (INT-090)
 
 Requirements: SR-290 colours, SR-291 step strip and bar, SR-292 understanding picture,

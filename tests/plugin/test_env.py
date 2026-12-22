@@ -171,7 +171,7 @@ def test_missing_prerequisites_line(tmp_path: Path) -> None:
     root = adopted_repo(tmp_path / "repo")
     env = env_with([], IASO_HOME=str(tmp_path / "home"), CLAUDE_PROJECT_DIR=str(root))
     # the plugin's own probe (uv, or a Python 3.12 or later under any name): SR-119 EX-3
-    probe = subprocess.run([SH, slashes(PLUGIN / "bin" / "iaso"), "--iaso-probe"],
+    probe = subprocess.run([SH, slashes(PLUGIN / "scripts" / "iaso"), "--iaso-probe"],
                            env={**env, "IASO_HOME": str(tmp_path / "home")}, capture_output=True,
                            stdin=subprocess.DEVNULL, timeout=60)
     if probe.returncode == 0:

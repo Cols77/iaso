@@ -1,52 +1,54 @@
 # IASO
 
-IASO keeps a coding agent's work aligned with what you intend to build, and shows whether the
-software stays true to it.
+[![CI](https://github.com/Cols77/iaso/actions/workflows/ci.yml/badge.svg)](https://github.com/Cols77/iaso/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-IASO keeps your intent in small Markdown records under `.iaso/` in your repository: your own words, the requirements
-and examples they become, and the checks that hold the code to them. It works in the background,
-and you can inspect everything it does.
+IASO keeps a coding agent’s work tied to what you meant to build and shows when code and intent drift apart.
+
+![Intent becomes requirements and tests, and IASO holds merges when the evidence drifts](docs/assets/iaso-flow.svg)
 
 https://github.com/user-attachments/assets/72dcdb47-4542-47cd-a6c4-7774d09fb5f6
 
+## The problem
 
+Requests get buried in chat. Tests can pass while missing what you meant, and later edits can undo an earlier decision.
 
-## Install
+## The approach
 
-In Claude Code, add this repository as a plugin marketplace and install IASO from it:
+IASO keeps your **intent**, your **understanding** of it, and the **implementation** tied together. It saves your words as requirements and examples, links them to code and tests, and holds a merge when the evidence for affected requirements is missing or stale.
+
+| Records | What they keep |
+| --- | --- |
+| Intent and requirement (INT, SR) | Your request, the expected behaviour and its examples |
+| Decision, feature and non-conformance (DEC, FEAT, NC) | Choices, related requirements and drift findings |
+
+| Workflow | What it does |
+| --- | --- |
+| Intent loop and background checks | Clarify what to build, record it and check it against the work |
+| Debug | Investigate a failed check and preserve the evidence |
+| Land and merge check | Check the affected records and evidence before recording a merge |
+
+## An example
+
+You record that orders strictly above EUR 100 ship free, with tests for EUR 100 and EUR 100.01. If a later edit changes the cutoff, IASO flags the drift for review before landing.
+
+## Quick start
+
+You need Claude Code, git, a repository with pytest tests, and uv or Python 3.12. On Windows, install Git for Windows.
 
 ```
 /plugin marketplace add Cols77/iaso
 /plugin install iaso@iaso
 ```
 
-Then, in a project:
+In your project, run `/iaso:iaso init`. Restart the session. The optional judge uses an OpenRouter key and stays off until you ask to set up the judge. Then type `/iaso intent <your idea>` to start, `/iaso status` to see where things stand and `/iaso go` to release a held check; `iaso --help` lists the rest. The [getting started guide](docs/getting-started.md) walks through the first intent.
 
-1. Type `/iaso:iaso init` to adopt it. That is the command's full name in Claude Code; where
-   the short `/iaso` answers "Unknown command", type `/iaso:iaso` in its place below.
-2. Restart the session once, so IASO's background checks start. IASO runs from a private
-   copy it sets up on first use (it needs uv, or Python 3.12 or later).
-3. Choose about the judge. The judge (JEV) is an outside model that reads what IASO writes
-   down from your requests and confirms it or asks you. It needs an API key (OpenRouter or
-   TypeSafe) and is off until you say "set up the judge"; until then your requests are not
-   checked and what IASO writes down waits for it.
+## Supported hosts
 
-## Use
+Claude Code is the primary host. Codex is supported through hooks. Hermes is experimental, and runtime activation remains unverified. See the [host guide](docs/hosts.md).
 
-- `/iaso intent <your idea>` opens the intent loop: IASO asks what it needs to understand your
-  idea, writes it down, plans it, builds it and shows you the proof you asked for.
-- `/iaso status` shows where things stand: what awaits you, what drifted, what other branches
-  are changing.
-- `/iaso go` (typed as the whole message) lets a build go ahead when IASO's check of your
-  request could not run.
+## Status
 
-Anything else, in plain words: `/iaso explain <anything>`, `/iaso review`, `/iaso debug`.
+IASO is early alpha. Comparative benchmark results are not yet available.
 
-## Reference
-
-The command reference is the help text: `iaso --help`, and `iaso <command> --help`.
-
-
-
-
-
+[How it works](docs/how-it-works.md) · [Documentation](docs/README.md) · [Security and data](SECURITY.md) · [Give feedback](https://github.com/Cols77/iaso/issues)

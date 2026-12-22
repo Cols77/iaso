@@ -193,10 +193,11 @@ def write_turn_fields(root: Path, *, present: Any = None, **fields: Any) -> None
     write_json_atomic(path, data)
 
 
-def refresh_counts(core: Any) -> None:
+def refresh_counts(core: Any, *, if_moved: bool = False) -> None:
     """In the background worker (SR-375), and for a turn with no edit (SR-251, SR-337): the
     record-wide counts of ``status.json`` (records, links, the judge's approvals, the
-    questions waiting, overlaps) brought up to date, this turn's fields kept."""
+    questions waiting, overlaps) brought up to date, this turn's fields kept. SR-554:
+    ``if_moved`` does nothing while the log and records have not moved since ``built_mark``."""
     from iaso.hosts.claude_code.hookio import read_json
     from iaso.judgment import recheck_judges
     from iaso.present.render import card_state
@@ -205,7 +206,13 @@ def refresh_counts(core: Any) -> None:
     path = state_dir(Path(core.root)) / "session" / "status.json"
     data = read_json(path)
     data = data if isinstance(data, dict) else {}
+    from iaso.understand.summary import log_mark
+
+    mark = log_mark(core.root)    # before the build: a change during it shows next time
+    if if_moved and data.get("built_mark") == mark:
+        return
     fresh = snapshot_dict(build_snapshot(core, tests_summary=("unknown", (), ())))
+    fresh["built_mark"] = mark
     fresh.update({k: data[k] for k in (*TURN_FIELDS, "present", "understand_failures")
                   if k in data})
     fresh["state"] = card_state(fresh)
