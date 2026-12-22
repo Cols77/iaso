@@ -44,7 +44,7 @@ class BrowserService:
             return self._written(opened)
 
     def concept(self, slug):
-        """A concept note for the room (SR-603): its title and body, frontmatter dropped."""
+        """A concept note for the room (SR-603), its names and its relations (SR-636)."""
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,79}", slug):
             raise LookupError("No such concept note")
         from iaso import concepts
@@ -52,7 +52,12 @@ class BrowserService:
             note = concepts.read(self.root, slug)
         except OSError:
             raise LookupError("No such concept note") from None
-        return {"slug": slug, "title": str(note["title"]), "body": note["body"]}
+        titles = {s: str(concepts.read(self.root, s)["title"]) for s in concepts.slugs(self.root)}
+        return {"slug": slug, "title": str(note["title"]), "summary": str(note["summary"]),
+                "names": note["names"], "body": note["body"],
+                "relations": [{"how": how, "slug": to, "title": titles[to]}
+                              for how, targets in note["relations"].items()
+                              for to in targets if to in titles]}
 
     def _written(self, found):
         if found.get("presentation"):

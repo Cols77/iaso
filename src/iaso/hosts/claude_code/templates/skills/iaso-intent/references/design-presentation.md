@@ -50,9 +50,12 @@ There is no "concepts used" section: concepts are linked inline (see "Concept no
 Each project concept is a link in the sentence where it first appears, in the presentation or
 in a note, the way an encyclopedia links a term. Write it `[the words](concept:<slug>)`,
 with a lowercase slug of letters, digits and hyphens. Never list concepts at the end. The
-note lives at `.iaso/concepts/<slug>.md`: a frontmatter block with `title`, `summary` (one
-line) and `explains` (the record IDs it comes from), then one mermaid diagram and the text
-that adds what it cannot show. The room opens the note when the owner clicks the link.
+note lives at `.iaso/concepts/<slug>.md`: a frontmatter block with `title`, `summary` (the
+term's one agreed meaning, in one line), `explains` (the record IDs it comes from), `names`
+(a list of what else the project calls it) and `relations` (`is part of`, `uses` or
+`replaces`, each with a list of note slugs), leaving out the last two when there is none;
+then one mermaid diagram and the text that adds what it cannot show. No two notes share a
+name. The room opens the note when the owner clicks the link.
 
 ## Writing and review
 
