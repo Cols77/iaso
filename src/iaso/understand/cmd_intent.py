@@ -694,6 +694,11 @@ def cmd_done(core: Any, args: argparse.Namespace) -> int:
     missing += [f"{row['id']} ({row['title']}): proof {row['why']} "
                 f"(iaso evaluate proof {args.intent}: one evaluator for the intent)"
                 for row in proof.unverified(core, required)]
+    from iaso.capture.records import assumptions_of
+
+    missing += [f"{a.id} ({a.title}): assumption unchecked (its check: {a.fields['check']}; "
+                f"record the result with iaso decide --result {a.id} --saw TEXT)"
+                for a in assumptions_of(core, args.intent) if not a.fields.get("result")]
     if missing:
         _draw_proofs(core, data)    # the task the band keeps is the real state, not stale words
         _stop(path, data, "proof shown" if _passed(data, "plan") else "the plan gate")

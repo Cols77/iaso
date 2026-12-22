@@ -537,6 +537,14 @@ def evaluate_proofs(core: Any, ids: list[str], *, run: Any = evaluate,
             f"{intent.id}: {intent.title}\n{said}\n"
             "Exercise this intent end to end through the proofs of its requirements below; "
             "give one verdict for the whole.\n\n")
+        if told:   # SR-621: the assumptions with their checks and results, beside the requirements
+            from iaso.capture.records import assumptions_of
+
+            told += "".join(
+                f"Assumption {a.id}: {a.fields.get('question')} (assumed: {a.fields.get('chosen')}); "
+                f"check: {a.fields['check']}; result: {a.fields.get('result') or 'not run yet'}\n"
+                for a in assumptions_of(core, name))
+            told += "\n"
         try:
             got = run(Path(core.root), name, told + "\n".join(subject(r) for r in members),
                       **kw)

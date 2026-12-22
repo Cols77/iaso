@@ -171,11 +171,33 @@ def add_example(core: Core, sr_id: str, given: str, when: str, then: str,
     return rewrite(core, record, {"examples": raw}), example_id
 
 
+def assumptions_of(core: Core, intent: str) -> list[Record]:
+    """SR-621: the live decisions deriving from ``intent`` that carry a check."""
+    from iaso.query import superseded_ids
+
+    index = core.index()
+    gone = superseded_ids(index)
+    return [r for r in index.values() if r.kind == "decision" and r.id not in gone
+            and r.fields.get("check") and any(
+                link.kind == "derives_from" and link.target.record == intent
+                for link in r.links)]
+
+
+def record_result(core: Core, dec: str, saw: str) -> Record:
+    """SR-621: what the check of assumption ``dec`` showed."""
+    record = core.index().get(dec)
+    if record is None or record.kind != "decision" or not record.fields.get("check"):
+        raise CaptureError(f"{dec} is not an assumption with a check")
+    if not " ".join(saw.split()):
+        raise CaptureError("--saw says what the check showed")
+    return rewrite(core, record, {"result": " ".join(saw.split())})
+
+
 def decide(core: Core, question: str, chosen: str, alternatives: Sequence[str], *,
            matters: bool = False, recommended: str | None = None,
            decides: Sequence[str] = (), derives_from: Sequence[str] = (),
            supersede: str | None = None, rationale: str = "", title: str = "",
-           extra: Mapping[str, Any] | None = None) -> Record:
+           check: str = "", extra: Mapping[str, Any] | None = None) -> Record:
     """``iaso decide``: "I assumed A; B also fits" as a DEC. With ``supersede``, a new DEC
     with a ``supersedes`` link; the superseded decision is never edited in place."""
     index = core.index()
@@ -204,6 +226,8 @@ def decide(core: Core, question: str, chosen: str, alternatives: Sequence[str], 
         fields["rationale"] = " ".join(rationale.split())
     if recommended is not None:
         fields["recommended"] = recommended
+    if check.strip():   # SR-621: an assumption carries the check that settles it
+        fields["check"] = " ".join(check.split())
     for key, value in (extra or {}).items():  # e.g. ``early``: the early conflict it asks
         fields.setdefault(key, value)
     record = core.write_record("decision", fields)
