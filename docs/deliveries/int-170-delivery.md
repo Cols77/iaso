@@ -1,5 +1,7 @@
 # INT-170 delivery
 
+Status: historical. How the delivered work of INT-170 compares with its opening example.
+
 Opening example: the loop is at build. The agent finds that requirement SR-589's wording is
 wrong and runs `iaso intent reopen --intent INT-170 --to clarify --reason "SR-589 wording is wrong"`.
 Separately, at clarify, the agent creates an untracked `src/a.py`; the loop keeps an untracked

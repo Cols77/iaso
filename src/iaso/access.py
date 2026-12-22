@@ -64,7 +64,7 @@ ROWS: tuple[Row, ...] = (
     Row("docs", "agent", ("clarify", "plan", "build"),
         (r"docs/", *_ROOT_DOCS), "documents are frozen at the proven stage"),
     Row("code", "agent", ("build",),
-        (r"(?:src|plugin|scripts|ui|bench|\.github|\.claude|\.claude-plugin|\.hermes)/",
+        (r"(?:src|plugin|scripts|ui|bench|examples|\.github|\.claude|\.claude-plugin|\.hermes)/",
          r"\.iaso/\.git(?:attributes|ignore)$", *(p + "$" for p in _ROOT_CONFIG)),
         "code is frozen before the build stage"),
     # the rows below name no path: their guards decide from the command or the checkout
