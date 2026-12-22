@@ -319,9 +319,48 @@ _TESTS_HELP = """usage: iaso tests {map,select,run} [options]
   run      run covering tests (--changed, --paths, --nodes) or --full; records evidence
            (alias: iaso verify)
   waive    owner waiver pinned to a diff digest (owner only)
+  external the result of a full run made outside this machine (GitHub CI, the cloud runner)
+           of a commit; the merge check counts it as that tree's full run
   ask-waiver  the agent's form: print the run-or-waive question for the question tool;
            the owner's waive answer is the waiver of exactly this change
 """
+
+
+def cmd_external(prog: str, argv: list[str]) -> int:
+    """SR-627, DEC-931, DEC-933: record GitHub CI's checks of a commit (read with gh), or the
+    cloud runner's pytest output of it, as a full run of that commit's tree."""
+    parser = _parser(prog, "Record a full run made outside this machine of COMMIT: GitHub "
+                     "CI's checks (every job must pass) or the cloud runner's pytest output.")
+    parser.add_argument("commit")
+    where = parser.add_mutually_exclusive_group(required=True)
+    where.add_argument("--github", action="store_true", help="read GitHub's checks with gh")
+    where.add_argument("--runner", metavar="OUTPUT", help="the runner's pytest output file")
+    parser.add_argument("--run", help="the runner's run id (with --runner)")
+    args = parser.parse_args(argv)
+    from pathlib import Path
+
+    from iaso.api import open_core
+    from iaso.boundary.fullrun import github_verdict, record_external, runner_verdict
+
+    core = open_core(resolve_root(args.root))
+    try:
+        if args.github:
+            run, passed, failed = github_verdict(core.root, args.commit)
+        else:
+            if not args.run:
+                raise ValueError("--runner needs --run <the runner's run id>")
+            run = args.run
+            passed, failed = runner_verdict(Path(args.runner).read_text(encoding="utf-8",
+                                                                         errors="replace"))
+        payload = record_external(core, args.commit, source="github" if args.github
+                                  else "runner", run=run, passed=passed, failed=failed)
+    except (ValueError, OSError) as exc:
+        print(f"iaso: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    verdict = "passed" if passed else f"failed ({len(failed)}: {capped_join(failed)})"
+    emit(payload if args.as_json else f"iaso: recorded {payload['run_id']} of "
+         f"{payload['tree']['head'][:10]}: {verdict}", args.as_json)
+    return EXIT_OK if passed else EXIT_FINDINGS
 
 
 def cmd_ask_waiver(prog: str, argv: list[str]) -> int:
@@ -367,5 +406,7 @@ def run(command: str, argv: list[str]) -> int:
         return cmd_waive("iaso tests waive", rest)
     if sub == "ask-waiver":
         return cmd_ask_waiver("iaso tests ask-waiver", rest)
+    if sub == "external":
+        return cmd_external("iaso tests external", rest)
     print(f"iaso: unknown tests command '{sub}' (map, select, run)", file=sys.stderr)
     return EXIT_USAGE
