@@ -209,7 +209,7 @@ def test_sr634_the_coverage_judge_sees_the_decisions_on_the_intent(
     open_core(intent).add_link("DEC-001", "decides", Target(record="SR-040"))
     models.script = {"coverage": {"findings": []}}
     assert _clarify(intent, tmp_path) == 0
-    assert {"question": "Which pane?", "chosen": "A tabbed pane"} in \
+    assert {"question": "Which pane?", "chosen": "A tabbed pane", "why": None} in \
         models.ran("coverage")[0].inputs["decisions"]
 
 

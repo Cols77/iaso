@@ -40,7 +40,8 @@ def _inputs(core: Any, session: str, intent: str, requirements: list[str], since
 
     # SR-634: the decisions that record the owner's choices on this intent and its requirements
     mine = {intent, *requirements}
-    decisions = [{"question": d.fields.get("question"), "chosen": d.fields.get("chosen")}
+    decisions = [{"question": d.fields.get("question"), "chosen": d.fields.get("chosen"),
+                  "why": d.fields.get("rationale")}
                  for d in index.values() if d.kind == "decision"
                  and any(link.target.record in mine for link in d.links)]
     return {"owner_words": words, "owner_answers": answers, "intent": show(intent),
