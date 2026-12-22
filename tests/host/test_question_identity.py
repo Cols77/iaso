@@ -45,6 +45,21 @@ def _ask(root: Path, session: str, text: str, principle: str, job: str,
         judge.add_question(core, session, question)
 
 
+def _answer_saying(root: Path, hook_input: Any, question: str, picked: str) -> str:
+    """``answer`` through the question-answer hook; what it tells the agent."""
+    from host.test_answer_rejudge import question_answer
+
+    shown = [{"label": "Public pages (Recommended)", "description": "Only those."},
+             {"label": "Every page", "description": "All of them."}]
+    payload = hook_input("PostToolUse", tool_name="AskUserQuestion", tool_input={
+        "questions": [{"question": question, "header": "Pages", "options": shown,
+                       "multiSelect": False}]},
+        tool_response={"answers": {question: picked}}, session_id=SESSION)
+    out = io.StringIO()
+    assert question_answer.main(stdin=io.StringIO(payload), stdout=out, root=root) == 0
+    return out.getvalue()
+
+
 def _on(root: Path, record: str) -> list[dict[str, Any]]:
     return [q for q in questions.open_(root) if record in json.dumps(q.get("records"))]
 
@@ -216,23 +231,37 @@ def test_609_a_generic_principle_does_not_merge_unrelated_questions(
         f"two unrelated {principle!r} questions were merged into one: {kept}"
 
 
-@pytest.mark.sr("SR-609")
-def test_609_an_answer_to_the_replaced_wording_closes_nothing(
+@pytest.mark.sr("SR-362")
+def test_362_an_answer_to_the_replaced_version_closes_the_new_one(
         world: Path, hook_input: Any) -> None:  # noqa: F811
-    """Review 2026-12-22: the judge judged the record again and asked it in new words before the
-    owner answered; their answer to the replaced question closes nothing and is said."""
+    """The owner's answer 2026-12-23: the judge judged the record again and asked the same
+    principle in new words; the owner's answer to the earlier version closes the new one."""
     _ask(world, SESSION, FIRST, "pages", "judge-0000000000000001")
     _ask(world, SESSION, AGAIN, "pages", "judge-0000000000000002", rejudged=True)
+    [kept] = _on(world, "SR-001")
+    assert kept["question"] == AGAIN and judge.question_key(FIRST) in kept.get("earlier", [])
+    said = _answer_saying(world, hook_input, FIRST, "Every page")
+    assert _on(world, "SR-001") == [], "the answer to the earlier version left the new one open"
+    assert "earlier version was applied" in said and AGAIN in said, said
+    assert judge.open_anywhere(open_core(world)) == []
+
+
+@pytest.mark.sr("SR-609")
+def test_609_a_replaced_question_on_another_point_is_not_linked(
+        world: Path, hook_input: Any) -> None:  # noqa: F811
+    """A replaced question on another principle is no earlier version: an answer to it closes
+    nothing now asked, and is said."""
+    _ask(world, SESSION, FIRST, "pages", "judge-0000000000000001")
+    _ask(world, SESSION, OFFLINE, "offline", "judge-0000000000000002", rejudged=True)
     answer(world, hook_input, FIRST, "Every page")
     [kept] = _on(world, "SR-001")
-    assert kept["question"] == AGAIN
-    # and it is said, never dropped silently
+    assert kept["question"] == OFFLINE and not kept.get("earlier")
     from iaso.hosts.claude_code.question_answer import _say_replaced
 
     lines: list[str] = []
     _say_replaced(open_core(world), [{"question": FIRST, "answer": "Every page"}], set(),
                   judge.question_key, lines)
-    assert len(lines) == 1 and "not counted" in lines[0] and AGAIN in lines[0], lines
+    assert len(lines) == 1 and "not counted" in lines[0] and OFFLINE in lines[0], lines
 
 
 @pytest.mark.sr("SR-609")
@@ -274,9 +303,15 @@ def test_609_ex2_with_the_judge_down_an_earlier_answer_binds_only_after_the_chec
 
 
 @pytest.mark.sr("SR-609")
-def test_609_two_points_under_one_principle_stay_two_questions(world: Path) -> None:  # noqa: F811
+def test_609_two_points_under_one_principle_stay_two_questions(
+        world: Path, hook_input: Any) -> None:  # noqa: F811
     """Review 2026-12-22: nothing merges questions by a guess at their point; only the judge
     judging the records again replaces what it asked."""
     _ask(world, SESSION, FIRST, "pages", "judge-0000000000000001")
     _ask(world, SESSION, OFFLINE, "pages", "judge-0000000000000002")
     assert sorted(q["question"] for q in _on(world, "SR-001")) == sorted([FIRST, OFFLINE])
+    assert not any(q.get("earlier") for q in _on(world, "SR-001"))
+    said = _answer_saying(world, hook_input, FIRST, "Every page")
+    assert [q["question"] for q in _on(world, "SR-001")] == [OFFLINE], \
+        "an answer to one question closed the other on the same principle"
+    assert "earlier version" not in said

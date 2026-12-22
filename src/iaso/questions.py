@@ -100,7 +100,7 @@ def answer(root: Path | str, key: str) -> None:
     """An answer given in any session closes the question, by any of its wordings."""
     store = _store(root)
     for q in open_(root):
-        if key == q.get("key"):
+        if key in (q.get("key"), *(q.get("earlier") or ())):   # SR-362: or an earlier version
             (store / "answered").mkdir(exist_ok=True)
             shutil.move(_path(store, q), store / "answered" / _path(store, q).name)
 

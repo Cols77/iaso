@@ -633,6 +633,14 @@ WITHDRAWN_CLOSES = ("replaced", "answered", "duplicate", "settled")
 # the jobs whose questions outlive a judge job on their records (they are not its verdicts)
 OWN_LIFE = ("stale:", "loop:")
 
+# built-in principles that name no point of their own: never a link between two versions
+GENERIC = {"narrowing assumption", "unsure reading of a large request"}
+
+
+def _named_topic(q: Mapping[str, Any]) -> str:
+    topic = " ".join(str(q.get("principle") or "").lower().split())
+    return "" if topic in GENERIC else topic
+
 
 def withdraw(core: Any, session: str, key: str, reason: str, **detail: Any) -> None:
     """Log one withdrawal. It approves nothing and changes no record."""
@@ -805,7 +813,7 @@ def _closed(question: Mapping[str, Any], keys: set[str],
             topics: Mapping[Topic, Any]) -> bool:
     """The owner's answer closed ``question``: by its key, or by an answer to the same
     principle about one of its records at the version this question asks about."""
-    return question.get("key") in keys \
+    return any(k in keys for k in (question.get("key"), *(question.get("earlier") or ()))) \
         or any(t in topics for t in _topics_of(question))
 
 
@@ -1315,17 +1323,28 @@ def _write_questions(core: Any, job: Job, judged: set[str], new: list[dict[str, 
 
     kept = [q for q in old if q.get("key") not in by_key
             and (own_life(q) or not _ids_of(q) <= judged)]
+    gone = [q for q in old if q.get("key") not in by_key and not own_life(q)
+            and _ids_of(q) <= judged]
+    # SR-362: a replaced question on the same principle about one of the same records is an
+    # earlier version of the new one: an answer to it closes the new one too
+    for q in by_key.values():
+        topic = _named_topic(q)
+        q["earlier"] = list(dict.fromkeys([*(q.get("earlier") or ()), *(
+            k for o in gone if topic and _named_topic(o) == topic and _ids_of(o) & _ids_of(q)
+            for k in (*(o.get("earlier") or ()), o.get("key")) if k and k != q["key"])]))
+        if not q["earlier"]:
+            del q["earlier"]
+    # SR-609: the judge judged these records again, so its earlier questions on them are
+    # replaced by what it asks now (or settled): closed in the store too, never left open;
+    # before the new ones are stored, so closing one never reaches the version linking it
+    for q in gone:
+        _close_stored(core, q)
+        # not a closure of its words (``WITHDRAWN_CLOSES``): raised again later, they are
+        # asked again
+        withdraw(core, job.session, str(q.get("key")), "re-judged")
     if new or len(kept) != len(old):
         files.write_json_atomic(questions_path(core.root, job.session),
                                 _share(core, job.session, new, kept))
-    # SR-609: the judge judged these records again, so its earlier questions on them are
-    # replaced by what it asks now (or settled): closed in the store too, never left open
-    for q in old:
-        if q.get("key") not in by_key and not own_life(q) and _ids_of(q) <= judged:
-            _close_stored(core, q)
-            # not a closure of its words (``WITHDRAWN_CLOSES``): raised again later, they are
-            # asked again
-            withdraw(core, job.session, str(q.get("key")), "re-judged")
 
 
 def add_question(core: Any, session: str, question: Mapping[str, Any]) -> None:

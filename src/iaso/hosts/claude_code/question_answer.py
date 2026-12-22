@@ -324,7 +324,7 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     # a reply that is no answer is logged as the owner's words, flagged ``non_answer``, and
     # closes nothing: every reader of question-answer entries skips the flag (SR-468)
     live = [e for e in assigned if not e.get("non_answer")]
-    matched = _step(ctx, skipped, "match", lambda: _match(core, ctx, live), [])
+    matched = _step(ctx, skipped, "match", lambda: _match(core, ctx, live, lines), [])
     _step(ctx, skipped, "conflicts",
           lambda: _apply_conflicts(core, ctx.session_id, live, key_of, lines,
                                    (ctx.data.get("tool_input") or {}).get("questions") or []))
@@ -376,7 +376,13 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     return matched
 
 
-def _match(core: Any, ctx: HookContext, entries: list[dict]) -> list[str]:
+EARLIER_APPLIED = ("iaso: the owner's answer \"{answer}\" to an earlier version was applied to "
+                   "the question asked now: \"{new}\". Tell the owner, so they can object if "
+                   "it does not fit.")
+
+
+def _match(core: Any, ctx: HookContext, entries: list[dict],
+           lines: list[str] | None = None) -> list[str]:
     """Tag each entry that answers a judge question (``asked``) or asks for its study first.
     Returns the keys of the questions matched."""
     from iaso.present import owner_text
@@ -414,7 +420,8 @@ def _match(core: Any, ctx: HookContext, entries: list[dict]) -> list[str]:
         if found is None:
             # one identity pointed to from several sessions is one candidate
             candidates = list({str(q.get("key")): q for q in left
-                               if key_of(str(q.get("question") or "")) == key}.values())
+                               if key in (q.get("key"), *(q.get("earlier") or ()))
+                               or key_of(str(q.get("question") or "")) == key}.values())
             if len(candidates) == 1:
                 found = candidates[0]
             elif covers:     # SR-362: the agent's wording
@@ -429,6 +436,11 @@ def _match(core: Any, ctx: HookContext, entries: list[dict]) -> list[str]:
                 study.study_first(ctx.root, ctx.session_id, served["slug"])
                 entry["study"] = served["slug"]
         elif found is not None:
+            if lines is not None and key != found.get("key") \
+                    and key in (found.get("earlier") or ()):   # SR-362: said, never silent
+                lines.append(EARLIER_APPLIED.format(
+                    answer=" ".join(str(entry["answer"]).split())[:120],
+                    new=" ".join(str(found.get("question") or found["key"]).split())[:200]))
             # SR-362 EX-1: an answer to the agent's wording answers every question it covers
             merged = [found, *(q for q in left if q is not found and q.get("key") in covers)]
             if str(found.get("job") or "").startswith("reply:"):
@@ -664,7 +676,8 @@ def _say_replaced(core: Any, entries: list[dict], matched: set[str], key_of: Any
                 if e.payload.get("reason") == "re-judged"}
     for entry in entries:
         key = key_of(str(entry.get("question") or ""))
-        now = questions.replacing(core.root, key) if key in replaced else []
+        now = [q for q in (questions.replacing(core.root, key) if key in replaced else [])
+               if key not in (q.get("earlier") or ())]   # an earlier version: it counted
         if now:
             lines.append(REPLACED_NOT_COUNTED.format(
                 old=" ".join(str(entry["question"]).split())[:120],
