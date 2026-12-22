@@ -199,6 +199,20 @@ def test_sr634_the_coverage_judge_sees_the_intents_scope_lists(
         ["pick a model"], ["no chat"], ["for the owner"])
 
 
+@pytest.mark.sr("SR-634")
+def test_sr634_the_coverage_judge_sees_the_decisions_on_the_intent(
+        intent: Path, models: FakeDispatcher, tmp_path: Path, write_record: Any) -> None:
+    """A choice the owner made is recorded as a decision on the intent or its requirements: the
+    judge is given it, so the point it settles is not raised again."""
+    write_record(intent, "---\nid: DEC-001\ntitle: Which pane?\nstatus: proposed\n"
+                         "question: Which pane?\nchosen: A tabbed pane\n---\n")
+    open_core(intent).add_link("DEC-001", "decides", Target(record="SR-040"))
+    models.script = {"coverage": {"findings": []}}
+    assert _clarify(intent, tmp_path) == 0
+    assert {"question": "Which pane?", "chosen": "A tabbed pane"} in \
+        models.ran("coverage")[0].inputs["decisions"]
+
+
 # SR-569: fit with the live records ---------------------------------------------------------
 
 OLD = {"intent": {"quote": "tasks can recur every 3 days", "title": "Recurring tasks",

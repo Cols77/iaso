@@ -38,8 +38,13 @@ def _inputs(core: Any, session: str, intent: str, requirements: list[str], since
                     {"id": e.id, "given": e.given, "when": e.when, "then": e.then}
                     for e in rec.examples]}
 
+    # SR-634: the decisions that record the owner's choices on this intent and its requirements
+    mine = {intent, *requirements}
+    decisions = [{"question": d.fields.get("question"), "chosen": d.fields.get("chosen")}
+                 for d in index.values() if d.kind == "decision"
+                 and any(link.target.record in mine for link in d.links)]
     return {"owner_words": words, "owner_answers": answers, "intent": show(intent),
-            "requirements": [show(r) for r in requirements]}
+            "requirements": [show(r) for r in requirements], "decisions": decisions}
 
 
 def _answers(core: Any, session: str, since: str) -> list[dict[str, str]]:

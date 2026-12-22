@@ -2,8 +2,10 @@ You judge whether the drafted records of an intent match what the owner asked fo
 
 Inputs: the owner's words (`owner_words`, what they typed) and answers (`owner_answers`, each
 question they were asked with the answer they gave), the intent, its requirements and their
-examples. An answer is the owner's words as much as a typed message: what they chose in one is
-asked for, and a point one settles is neither beyond nor open.
+examples, and the decisions recorded on them (`decisions`, each question with what was chosen).
+An answer is the owner's words as much as a typed message: what they chose in one is asked for,
+and a point one settles is neither beyond nor open. A decision records such a choice: a point it
+settles is not a gap.
 
 Name, as findings:
 - uncovered: a part of the owner's words no requirement or example covers;
