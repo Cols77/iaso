@@ -257,6 +257,46 @@ def intent_rows(root: Path, agents: Mapping[str, Any] | None,
     return list(rows.values())
 
 
+def closed_rows(root: Path) -> list[dict[str, Any]]:
+    """SR-222 EX-8..EX-10: an intent whose loop closed stays open until its branch has landed and
+    its after-merge proofs are shown; the row names what it waits for."""
+    from iaso.api import open_core
+    from iaso.awareness.publish import default_branch
+    from iaso.capture import proof
+    from iaso.merge import GitError, _git
+    from iaso.understand import cmd_intent
+
+    core = open_core(Path(root))
+    base = default_branch(core)
+    index = core.index()
+    latest = {str(e.payload.get("intent")): e for e in core.events_of(["intent-closed"])
+              if e.payload.get("intent")}
+    rows = []
+    for intent, event in latest.items():
+        try:
+            _git(core, "merge-base", "--is-ancestor", str(event.payload.get("head")), base)
+            landed = True
+        except (GitError, OSError):
+            landed = False
+        owed = [] if not landed else [r for r in cmd_intent.requirements_of(core, intent)
+                                      if r in index and proof.post_merge(index[r])
+                                      and proof.not_shown(core, [r])]
+        waits = ("the landing of " + str(event.payload.get("branch")) if not landed
+                 else "the after-merge check: " + ", ".join(owed) if owed else "")
+        if waits:
+            last = str(event.at)
+            title = index[intent].title if intent in index else intent
+            rows.append({
+                "kind": "intent", "id": str(event.payload.get("head"))[:12], "intent": intent,
+                "goal": _one_line(title), "goal_full": title, "progress": "built",
+                "done": list(cmd_intent.STAGES), "left": owed or ["landing"], "waits": waits,
+                "live": False, "state": "idle", "last": last, "idle_since": last[:10],
+                "branch": str(event.payload.get("branch") or ""), "root": Path(root).as_posix(),
+                "session": "", "reopen": False, "send": False, "steps": [],
+                "tasks": {"done": 0, "total": None, "left": []}, "message": None})
+    return rows
+
+
 def listing(root: Path, *, agents: Mapping[str, Any] | None = None,
             now: datetime | None = None) -> dict[str, Any]:
     """Every loop of the project, live first (newest first), then idle; reads only."""
@@ -267,6 +307,7 @@ def listing(root: Path, *, agents: Mapping[str, Any] | None = None,
     from iaso.evaluate import loop as evaluate
 
     rows = intent_rows(Path(root), agents, now)
+    rows += closed_rows(Path(root))
     others: dict[tuple[str, str], dict[str, Any]] = {}
     for tree in checkouts(Path(root)):
         for row in [*debug.loop_rows(tree.path), *evaluate.rows(tree.path)]:
