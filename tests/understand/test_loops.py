@@ -70,7 +70,7 @@ def test_ex3_no_intent_yet_the_goal_is_the_opening_words_on_one_line(repo: Path)
     _loop(repo, digest=digest)
     goal = _only(loops.listing(repo, agents=LIVE))["goal"]
     assert goal.startswith("make the list better make") and "\n" not in goal
-    assert len(goal) <= 100
+    assert not goal.endswith(("...", "…"))  # SR-605: one line, never cut; the pane wraps it
 
 
 def test_ex4_at_build_left_names_the_item_not_built_and_the_proof_not_shown(

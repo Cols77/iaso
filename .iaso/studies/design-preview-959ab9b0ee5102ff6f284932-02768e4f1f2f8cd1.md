@@ -1,5 +1,5 @@
 ---
-title: "Design preview: iaso's background processes exist only while they have work, and..."
+title: Background processes exist only while they have work
 topic: "Design preview: iaso's background processes exist only while they have work, and..."
 loop: "959ab9b0ee5102ff6f284932"
 step: "plan"

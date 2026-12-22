@@ -9,9 +9,10 @@
   let { capability }: { capability: string } = $props();
   let studies = $state<Study[]>([]); let understanding = $state<Understanding>({text:'',knows:[],needs:[]});
   let selected = $state(''); let open = $state<Study>(); let draft = $state(''); let error = $state(''); let saved = $state(''); let busy = $state(false);
+  let note = $state<{slug: string; title: string; body: string}>();
   const UNDERSTANDING = '#understanding';
   let bodyEl = $state<HTMLElement>();
-  const html = $derived(studyHtml(open?.body ?? ''));
+  const html = $derived(studyHtml(note?.body ?? open?.body ?? ''));
   // SR-293: the diagrams are drawn once the study's HTML is in place
   $effect(() => { void html; const el = bodyEl; if (el) void tick().then(() => drawDiagrams(el)); });
   // SR-319, SR-365, SR-370: each clip plays at its place in the body; its object URLs are
@@ -33,12 +34,19 @@
     catch (cause) { error = cause instanceof Error ? cause.message : 'Unable to load the studies.'; }
   }
   async function choose(slug: string) {
-    selected = slug; saved = ''; open = undefined;
+    selected = slug; saved = ''; open = undefined; note = undefined;
     // the URL names the open study, so a reload onto a newer build (SR-342) comes back to it
     const url = new URL(location.href); url.searchParams.set('study', slug); history.replaceState(history.state, '', url);
     if (slug === UNDERSTANDING) { draft = understanding.text; return; }
     try { open = await api<Study>(`/api/studies/${encodeURIComponent(slug)}/open`, capability, {}); await load(); }
     catch (cause) { error = cause instanceof Error ? cause.message : 'Unable to open the study.'; }
+  }
+  // SR-603: a concept link in the body opens that concept's note in the room
+  async function followConcept(event: MouseEvent) {
+    const link = (event.target as HTMLElement).closest<HTMLElement>('a.concept'); const slug = link?.dataset.concept;
+    if (!slug) return; event.preventDefault();
+    try { note = await api<{slug: string; title: string; body: string}>(`/api/concepts/${encodeURIComponent(slug)}`, capability); error = ''; }
+    catch (cause) { error = cause instanceof Error ? cause.message : 'Unable to open the concept note.'; }
   }
   async function mark(how: 'known' | 'deeper') {
     if (!open || busy) return; busy = true;
@@ -68,11 +76,12 @@
       <textarea id="understanding-text" rows="14" bind:value={draft} disabled={busy}></textarea>
       <div class="answer-buttons"><button class="primary" disabled={busy || draft === understanding.text} onclick={() => void save()}>Save</button></div>
     {:else if open}
-      <span class="eyebrow">Study · {open.step} step</span><h1>{open.title}</h1>
-      <p class="issue-lead">{open.why}</p>
+      {#if note}<button onclick={() => (note = undefined)}>Back to {open.title}</button><span class="eyebrow">Concept</span><h1>{note.title}</h1>
+      {:else}<span class="eyebrow">Study · {open.step} step</span><h1>{open.title}</h1>
+      <p class="issue-lead">{open.why}</p>{/if}
       <!-- SR-360 EX-2: a record it was written from changed; the band offers the rewrite -->
       {#if open.changed}<p class="receipt" role="status">out of date: {open.changed} changed</p>{/if}
-      <div class="study-body" bind:this={bodyEl}>{@html html}</div>
+      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions --><div class="study-body" bind:this={bodyEl} onclick={(e) => void followConcept(e)}>{@html html}</div>
       <div class="answer-buttons"><button class="primary" disabled={busy} onclick={() => void mark('known')}>I know this</button><button disabled={busy} onclick={() => void mark('deeper')}>Go deeper</button></div>
       <p class="muted">These correct your understanding only; they answer nothing in a session.</p>
     {:else if selected && !error}<p class="muted" role="status">Opening the study…</p>

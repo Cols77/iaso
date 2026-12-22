@@ -13,13 +13,65 @@ HEAD at open. Observe or inspect that snapshot, and supply each repository-relat
 with `--baseline-source`. For a legacy loop, supply `--baseline` only when you can explain
 how the historical commit was established. Report uncertainty where evidence is missing.
 
-Pick the lowest depth that teaches the example. Use prose or a table for a short rule,
-matched diagrams for a boundary and paired stills for a visible change. Offer the owner a
-narrated trace when the outcome depends on order, overlap, a retry or a handoff. Use the same
+Favour diagrams over text: the owner already reads a lot of text from coding agents. Draw
+architecture and block diagrams for structure, matched diagrams for a boundary and paired
+stills for a visible change. Before writing, answer three questions for yourself: which
+components must appear for the change to be understood; which other intents the change
+touches; and what level of detail the change itself is at. Stay at that level: never
+show code for a component change, never the whole product for a single rule. Offer the owner a
+narrated trace only when the outcome depends on order, overlap, a retry or a handoff; a single
+rule with no order or timing gets no video. Use the same
 actors and positions across both routes. Keep a self-paced comparison in the text and label
 mock-ups. For audio, write short, speakable clauses and time each visible change, spoken cue
 and caption together. The reader can replay or mute the clip. Include the meaningful visual
 events in the transcript.
+
+## Fixed structure
+
+A design presentation uses these `##` sections in this order. Skip a section with nothing to
+say: do not write it empty. There is no length cap. Text only introduces a diagram or adds
+what cannot be drawn. Keep the abstraction level of the change itself; use video only when
+order or timing matters.
+
+1. `## Which loop`: the loop, its intent and its stage.
+2. `## Change at a glance`: one mermaid block diagram of today beside the diagram after
+   landing, the changed blocks marked with the classes of "Diagram colours" below, and the
+   reason for the change.
+3. `## Where it sits`: the components it touches and the other intents it touches.
+4. `## Changed part: <name>`, repeated once per changed part: a before and after diagram,
+   what changes and why.
+5. `## Cost and limits`.
+6. `## Status`: a timeline, the evidence and what comes next.
+
+There is no "concepts used" section: concepts are linked inline (see "Concept notes").
+
+## Concept notes
+
+Each project concept is a link in the sentence where it first appears, in the presentation or
+in a note, the way an encyclopedia links a term. Write it `[the words](concept:<slug>)`,
+with a lowercase slug of letters, digits and hyphens. Never list concepts at the end. The
+note lives at `.iaso/concepts/<slug>.md`: a frontmatter block with `title`, `summary` (one
+line) and `explains` (the record IDs it comes from), then one mermaid diagram and the text
+that adds what it cannot show. The room opens the note when the owner clicks the link.
+
+## Writing and review
+
+The loop agent writes the presentation. Before it is published it starts the
+`concept-note-writer` subagent once per missing note, all in parallel, then the
+`design-brief-reviewer` subagent for an independent two-pass read. Plain code checks at
+`intent gate plan` refuse a presentation whose sections are out of order or missing, with no
+mermaid diagram that parses, with a concept link that has no note, or with text cut by an
+ellipsis; the refusal names what is missing.
+
+Diagram colours: the room draws diagrams on a dark page with light text. Mark changed
+boxes with these classes only, each with its text colour, so a highlight never hides its
+label:
+
+```
+classDef new fill:#1f3d2b,stroke:#4ade80,stroke-width:2px,color:#ede7df
+classDef changed fill:#3d2e0f,stroke:#c9a227,stroke-width:2px,color:#ede7df
+classDef removed fill:#3a1d1d,stroke:#f87171,stroke-dasharray:4 3,color:#ede7df
+```
 
 ## Plan review
 

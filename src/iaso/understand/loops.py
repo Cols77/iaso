@@ -28,7 +28,6 @@ from iaso.cliutil import EXIT_FINDINGS, EXIT_USAGE, add_common, emit, resolve_ro
 from iaso.paths import state_dir
 
 LIVE_S = 600          # without `claude agents`: a session folder written within this is live
-GOAL_CHARS = 100
 STAMP = "iaso-loops.stamp"
 KINDS = ("intent", "debug", "evaluate")
 _HEX = re.compile(r"[0-9a-f]{6,}")
@@ -129,7 +128,7 @@ def owner_entries(roots: list[Path], session: str) -> list[Mapping[str, Any]]:
 
 def _one_line(text: str) -> str:
     line = " ".join(text.split())
-    return line if len(line) <= GOAL_CHARS else line[:GOAL_CHARS - 1] + "…"
+    return line
 
 
 def _readback(checkout: Path, intent: str) -> str:

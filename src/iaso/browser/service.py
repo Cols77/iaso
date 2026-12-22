@@ -1,5 +1,6 @@
 """The study room's operations (SR-380: no card is drawn or pressed here any more)."""
 
+import re
 import threading
 from pathlib import Path
 
@@ -41,6 +42,17 @@ class BrowserService:
             opened = study.mark(self.root, slug, "opened")
             commit_records()
             return self._written(opened)
+
+    def concept(self, slug):
+        """A concept note for the room (SR-603): its title and body, frontmatter dropped."""
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,79}", slug):
+            raise LookupError("No such concept note")
+        from iaso import concepts
+        try:
+            note = concepts.read(self.root, slug)
+        except OSError:
+            raise LookupError("No such concept note") from None
+        return {"slug": slug, "title": str(note["title"]), "body": note["body"]}
 
     def _written(self, found):
         if found.get("presentation"):
