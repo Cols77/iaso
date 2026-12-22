@@ -20,7 +20,8 @@ from understand.test_read_job import int_text, record_text
 pytestmark = pytest.mark.sr("SR-222")
 
 
-def _built(repo: Path, write_record: Any, tmp_path: Path, *, post: bool) -> None:
+def _built(repo: Path, write_record: Any, tmp_path: Path, *, post: bool,
+           commit: bool = True) -> None:
     """On branch intent/x: INT-001 with SR-040, every gate passed, its proof shown (or, with
     ``post``, agreed for after the merge), and ``intent done`` accepted; committed, not landed."""
     git(repo, "checkout", "-q", "-b", "intent/x")
@@ -38,8 +39,9 @@ def _built(repo: Path, write_record: Any, tmp_path: Path, *, post: bool) -> None
         (repo / "out.txt").write_text("it worked\n", encoding="utf-8")
         proof.set_plan(open_core(repo), "SR-040", "run it", "command")
         proof.set_evidence(open_core(repo), "SR-040", "out.txt", "it printed it", True)
-    git(repo, "add", "-A")
-    git(repo, "commit", "-qm", "build")
+    if commit:
+        git(repo, "add", "-A")
+        git(repo, "commit", "-qm", "build")
     assert _run(repo, "done", "--intent", "INT-001") == 0
 
 
@@ -69,4 +71,32 @@ def test_ex10_a_landed_loop_whose_after_merge_checks_passed_is_closed(
     _land(repo)
     (repo / "after.txt").write_text("it worked after the merge\n", encoding="utf-8")
     proof.set_evidence(open_core(repo), "SR-040", "after.txt", "it printed it", True)
+    assert loops.listing(repo, agents=LIVE)["rows"] == []
+
+
+def test_ex8_a_loop_done_before_its_work_is_committed_has_not_landed(
+        repo: Path, write_record: Any, tmp_path: Path) -> None:
+    """The head logged at the close is main's own commit: it says nothing of the work."""
+    _built(repo, write_record, tmp_path, post=False, commit=False)
+    row, = loops.listing(repo, agents=LIVE)["rows"]
+    assert "landing" in row["waits"]
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "build")
+    row, = loops.listing(repo, agents=LIVE)["rows"]
+    assert "landing" in row["waits"]
+    _land(repo)
+    assert loops.listing(repo, agents=LIVE)["rows"] == []
+
+
+def test_ex8_a_loop_built_in_a_worktree_is_open_from_main_until_it_lands(
+        repo: Path, write_record: Any, tmp_path: Path) -> None:
+    git(repo, "checkout", "-q", "-B", "main")
+    wt = tmp_path / "wt"
+    git(repo, "worktree", "add", "-q", "--detach", str(wt))
+    _built(wt, write_record, tmp_path, post=False)
+    for lister in (repo, wt):
+        row, = loops.listing(lister, agents=LIVE)["rows"]
+        assert row["intent"] == "INT-001" and "landing" in row["waits"]
+        assert row["goal"] != "INT-001"         # named, though main has no such record yet
+    git(repo, "merge", "-q", "--no-ff", "--no-verify", "-m", "land", "intent/x")
     assert loops.listing(repo, agents=LIVE)["rows"] == []

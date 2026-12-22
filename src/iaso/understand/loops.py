@@ -263,27 +263,47 @@ def closed_rows(root: Path) -> list[dict[str, Any]]:
     from iaso.api import open_core
     from iaso.awareness.publish import default_branch
     from iaso.capture import proof
+    from iaso.log import kinds_of_other_checkouts
     from iaso.merge import GitError, _git
     from iaso.paths import IasoPaths
     from iaso.understand import cmd_intent
 
+    # main's records say what is owed after a landing; a loop built in a worktree logs its close
+    # there alone until it lands, so every checkout's log is read
+    main = cmd_intent._checkouts(Path(root))[-1]
+    paths = IasoPaths(main)
     # shortcut: archived intent-closed entries are not seen; a waiting loop's entry is recent
-    if not IasoPaths(Path(root)).log_kind_dir("intent-closed").is_dir():  # a listing only reads
+    own = paths.log_kind_dir("intent-closed").is_dir()  # a listing only reads
+    others = kinds_of_other_checkouts(paths, ("intent-closed",))
+    if not own and not others:
         return []
-    core = open_core(Path(root))
-    latest = {str(e.payload.get("intent")): e for e in core.events_of(["intent-closed"])
+    core = open_core(main)
+    events = [*(core.events_of(["intent-closed"]) if own else ()), *others]
+    latest = {str(e.payload.get("intent")): e for e in sorted(events, key=lambda e: str(e.at))
               if e.payload.get("intent")}
     if not latest:
         return []
     base = default_branch(core)
     index = core.index()
+
+    def landed_by(payload: Mapping[str, Any]) -> bool:
+        # shortcut: work landed through a rebuilt branch (squash, rebase) stays listed; its record
+        # in main proves nothing, since records can be carried there before the work
+        head, branch = str(payload.get("head")), str(payload.get("branch") or "")
+        try:
+            if payload.get("uncommitted"):  # the head logged at the close is not the work
+                tip = _git(core, "rev-parse", "--verify", f"refs/heads/{branch}").strip()
+                if tip == head:
+                    return False
+                head = tip
+            _git(core, "merge-base", "--is-ancestor", head, base)
+        except (GitError, OSError):
+            return False
+        return True
+
     rows = []
     for intent, event in latest.items():
-        try:
-            _git(core, "merge-base", "--is-ancestor", str(event.payload.get("head")), base)
-            landed = True
-        except (GitError, OSError):
-            landed = False
+        landed = landed_by(event.payload)
         owed = [] if not landed else [r for r in cmd_intent.requirements_of(core, intent)
                                       if r in index and proof.post_merge(index[r])
                                       and proof.not_shown(core, [r])]
@@ -291,7 +311,8 @@ def closed_rows(root: Path) -> list[dict[str, Any]]:
                  else "the after-merge check: " + ", ".join(owed) if owed else "")
         if waits:
             last = str(event.at)
-            title = index[intent].title if intent in index else intent
+            title = index[intent].title if intent in index \
+                else str(event.payload.get("title") or intent)
             rows.append({
                 "kind": "intent", "id": str(event.payload.get("head"))[:12], "intent": intent,
                 "goal": _one_line(title), "goal_full": title, "progress": "built",

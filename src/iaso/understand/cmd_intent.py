@@ -700,9 +700,15 @@ def _record_closed(core: Any, root: Path, intent: str) -> None:
     try:
         branch = _git(core, "rev-parse", "--abbrev-ref", "HEAD").strip()
         head = _git(core, "rev-parse", "HEAD").strip()
+        dirty = _git(core, "status", "--porcelain", "--", ".", ":(exclude).iaso").strip()
     except (GitError, OSError):
         return
-    core.log_append("events", "intent-closed", {"intent": intent, "branch": branch, "head": head})
+    payload: dict[str, Any] = {"intent": intent, "branch": branch, "head": head}
+    if intent in (index := core.index()):   # the loop list names it before main holds the record
+        payload["title"] = index[intent].title
+    if dirty:       # SR-222 EX-8: ``head`` is not the work, so it cannot say the work landed
+        payload["uncommitted"] = True
+    core.log_append("events", "intent-closed", payload)
 
 
 def cmd_done(core: Any, args: argparse.Namespace) -> int:
