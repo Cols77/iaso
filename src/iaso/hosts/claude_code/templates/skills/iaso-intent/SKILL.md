@@ -113,8 +113,9 @@ the owner sees the plan, whether it depends on the real environment (a terminal 
 screen, another host such as Codex or Hermes, another operating system):
 `verify --line <ID> --env` or `--no-env`; the plan gate refuses while one is unsaid. `--env`
 makes it a probe before planning. Run the probe in that environment itself, in a throwaway: for a
-terminal, one that draws (a tmux pane read back with `capture-pane -e`), never output sent to a
-file; the plan gate refuses until its result is recorded
+terminal, one that draws (a tmux pane read back with `capture-pane -e`; where tmux is missing or
+refused, a small script on Python's `pty` module with the window size set), never output sent to
+a file; the plan gate refuses until its result is recorded
 (`--probe-summary`, `--probe-output`, `--runs-on this-machine|cloud-vm|docker|unavailable`).
 Showing the plan means putting its lines to the owner in the question tool, where they can
 change any check; there is no separate approval. Make each change they ask for with

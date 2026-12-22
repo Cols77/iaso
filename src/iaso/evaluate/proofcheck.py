@@ -41,6 +41,9 @@ the tree's own documentation to learn how that state is reached (the commands it
 the skills its agent follows) and set it up in the case. A case that never reached the "given" \
 shows nothing either way: that is "could not check", never "not verified".
 
+When the proof says the owner asks for or changes something, owner.md has the scripted owner \
+do it when the agent puts the question that allows it.
+
 When the proof says a problem is caught, found or refused, plant one in the case that is \
 certain to occur there and that your shell and the case agent's can meet; check first that it \
 occurs. Nothing the agent or the scripted owner reads may name it: a case with no problem in \

@@ -902,4 +902,5 @@ def test_52789cd0_the_evaluator_may_build_and_test_a_non_python_project(tmp_path
 @pytest.mark.sr("SR-397")
 def test_sr397_the_brief_has_a_caught_problem_planted_and_kept_from_the_agent() -> None:
     assert "plant one in the case" in proofcheck.BRIEF
+    assert "owner.md has the scripted owner" in proofcheck.BRIEF
     assert "Nothing the agent or the scripted owner reads may name it" in proofcheck.BRIEF
