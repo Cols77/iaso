@@ -171,7 +171,7 @@ def test_recheck_counts_the_answer_given_in_the_session_the_message_was_spoken_i
     assert open_core(world).status(["SR-001"])["SR-001"].approved_by == "auto-model"
 
 
-def test_same_session_proof_answer_is_not_intent_evidence(world: Path) -> None:
+def test_same_session_proof_answer_is_not_intent_evidence(world: Path) -> None:  # noqa: F811
     from iaso.understand import premise
 
     digest = _plain_answer(world)

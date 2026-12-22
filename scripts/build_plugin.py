@@ -15,12 +15,12 @@ GENERATED from the one source of each (so the legacy installer and the plugin ne
 - ``plugin/commands/iaso.md`` and every file of ``plugin/skills/<name>/`` (``SKILL.md`` and
   any reference files beside it): the templates under ``src/iaso/hosts/claude_code/templates``,
   each ``.md`` rendered with ``{iaso}`` as ``iaso`` (the session-start hook puts the plugin's
-  ``bin`` on the agent's PATH), any other file as it is; a file or skill folder under
+  ``scripts`` on the agent's PATH), any other file as it is; a file or skill folder under
   ``plugin/skills`` with no template (a skill renamed, a reference dropped) is stale, and the
   build removes it;
 - ``plugin/workflows/<name>.js``: the templates under ``templates/workflows``, ``{iaso}`` rendered
 as for skills (SR-385);
-- ``plugin/bin/gate.sh``: SP8's edit gate, the template as it is;
+- ``plugin/scripts/gate.sh``: SP8's edit gate, the template as it is;
 - ``plugin/hooks/guard.gen.ts``: the guard table of ``iaso.guard`` for the mod (SP7 5.9);
 - ``plugin/hooks/hooks.json``: the command hooks and the mod module;
 - ``plugin/.claude-plugin/plugin.json`` and ``.claude-plugin/marketplace.json``: the version
@@ -207,7 +207,8 @@ def hooks_json() -> str:
     hooks: dict[str, list[dict[str, object]]] = {}
     for event, matcher, name, is_async, timeout in HOOKS:
         hook: dict[str, object] = {"type": "command",
-                                   "command": f'sh "${{CLAUDE_PLUGIN_ROOT}}/bin/iaso-hook" {name}',
+                                   "command": ('sh "${CLAUDE_PLUGIN_ROOT}/scripts/iaso-hook" '
+                                               + name),
                                    "timeout": timeout}
         if is_async:
             hook["async"] = True
@@ -253,7 +254,7 @@ def marketplace_json() -> str:
 def text_files() -> dict[Path, str]:
     """Every GENERATED text file and its content."""
     out = {PLUGIN / "commands" / "iaso.md": _render("iaso-command.md"),
-           PLUGIN / "bin" / "gate.sh": _render("gate.sh"),
+           PLUGIN / "scripts" / "gate.sh": _render("gate.sh"),
            PLUGIN / "hooks" / "guard.gen.ts": guard_ts(),
            PLUGIN / "hooks" / "hooks.json": hooks_json(),
            PLUGIN / ".claude-plugin" / "plugin.json": plugin_json(),

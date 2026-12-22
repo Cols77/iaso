@@ -134,6 +134,52 @@ def test_ex2_an_ordinary_proposed_record_outside_every_set_does_not_hold(base) -
 
 
 @pytest.mark.sr("SR-516")
+def test_related_decision_does_not_trigger_an_untouched_set(base) -> None:
+    root, _ = base
+    _escalated(root)
+    anchor = ".iaso/intents/INT-002.md"
+    text = (root / anchor).read_text()
+    write(root, anchor, text.replace("SR-003]", "SR-003, DEC-002]"))
+    write(root, ".iaso/decisions/DEC-002.md",
+          "---\nid: DEC-002\ntitle: A related choice\nquestion: Which choice?\n"
+          "chosen: Keep the existing behavior.\nmatters: true\n---\n")
+    write(root, "src/outside.py", "value = 1\n")
+    core = open_core(root)
+    core.add_link("DEC-002", "decides", Target(record="SR-002"))
+    core.add_link("SR-002", "implemented_by", Target(path="src/outside.py"))
+    sha = commit(root, "record the escalated set")
+    write(root, "src/outside.py", "value = 2\n")
+    repin_all(root)
+
+    report = merge_report(open_core(root), sha, run_full=False)
+
+    assert report.touched == ("SR-002",)
+    assert "DEC-002" in report.required
+    assert ".iaso/decisions/DEC-002.md" not in report.changed
+    assert report.unapproved_sets == ()
+    assert report.exit == 0
+
+
+@pytest.mark.sr("SR-516")
+def test_a_directly_touched_linked_member_requires_its_approval(base) -> None:
+    root, _ = base
+    _escalated(root)
+    open_core(root).add_link("SR-002", "derives_from", Target(record="INT-002"))
+    sha = commit(root, "record the escalated set with a linked member")
+    approvals.approve(open_core(root), ["SR-001", "SR-003"])
+    requirement = ".iaso/requirements/SR-002.md"
+    write(root, requirement, (root / requirement).read_text() + "\nUpdated detail.\n")
+    repin_all(root)
+
+    report = merge_report(open_core(root), sha, run_full=False)
+
+    (held,) = report.unapproved_sets
+    assert held["set"] == "INT-002"
+    assert "SR-002" in held["waiting"]
+    assert report.exit == 4
+
+
+@pytest.mark.sr("SR-516")
 def test_ex3_a_work_branch_merge_is_not_held_by_the_set(base) -> None:
     root, _ = base
     _escalated(root)

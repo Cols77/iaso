@@ -1,6 +1,20 @@
+Status: internal, historical: follow-up Hermes plan; the Hermes host is experimental.
+
 # Hermes compatibility next plan
 
 Status: proposed follow-up plan from the bounded runtime investigation. The namespaced skill slice below is implemented offline; this document is not approval to enable Hermes, change Hermes core/security contracts, run live models, install MCP, merge, or push.
+
+## Current behavior as of 15 December 2026
+
+The Hermes adapter install also installs IASO's shared Git hooks in the
+repository, using the same procedure as Codex. It preserves any foreign hook and
+reports which expected IASO hooks are missing or belong to another tool. The
+host status command also reports whether the shared hooks are installed.
+
+Uninstalling the Hermes adapter removes its own plugin and skill files. The
+shared Git hooks stay available to other coding agents and to Git itself. The
+Hermes adapter's installation and uninstall behavior is covered by the
+[Hermes host tests](../tests/hosts/test_hermes.py).
 
 ## Support boundary to carry forward
 

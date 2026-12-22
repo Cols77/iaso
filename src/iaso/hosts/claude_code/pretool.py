@@ -337,7 +337,9 @@ def _unrelated_to_hold(root: Path | str, session: str, held: Any, path: str) -> 
     if not reason.startswith(INTENT_CHANGE) or not path:
         return False
     base = str(Path(root).resolve()).replace("\\", "/") + "/"
-    if path.startswith("/") and not path.startswith(base):
+    # resolved and slashed alike, so a Windows "C:\..." path outside the repo is seen too
+    edited = str(Path(path).resolve()).replace("\\", "/")
+    if Path(path).is_absolute() and not edited.startswith(base):
         return True   # not work in this repository (e.g. the owner's memory folder)
     try:
         from iaso.api import open_core
