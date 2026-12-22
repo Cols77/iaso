@@ -94,12 +94,23 @@ def _answer(root: Path, question: dict[str, Any], label: str) -> None:
                          root=root)
 
 
+def _show(repo: Path) -> int:
+    """``verify --show`` and the owner's answer through the question tool to the plan put to
+    them (the plan is shown through the question tool, where they can change it)."""
+    code = _verify(repo, "--show")
+    _answer(repo, {"question": "Is this verification plan right?", "header": "Plan",
+                   "multiSelect": False, "options": [{"label": "Yes", "description": ""},
+                                                     {"label": "Change", "description": ""}]},
+            "Yes")
+    return code
+
+
 # SR-620 -----------------------------------------------------------------------------------
 
 @pytest.mark.sr("SR-620")
 def test_sr620_ex1_the_owner_sees_one_line_per_requirement_and_assumption(
         intent: Path, assumption: str, capsys: pytest.CaptureFixture) -> None:
-    assert _verify(intent, "--show") == 0
+    assert _show(intent) == 0
     out = capsys.readouterr().out
     shown = [ln for ln in out.splitlines() if ln.startswith(("SR-040", "SR-041", assumption))]
     assert len(shown) == 3 and all(LINE.search(ln) for ln in shown), out
@@ -110,7 +121,7 @@ def test_sr620_ex2_a_check_changed_to_a_probe_before_planning_holds_the_gate_unt
         intent: Path, gate: list[str], tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
     assert _verify(intent, "--line", "SR-040", "--check", "see the pane in a real terminal",
                    "--by", "probe", "--when", "before planning") == 0
-    assert _verify(intent, "--show") == 0
+    assert _show(intent) == 0
     shown = [ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("SR-040")]
     assert "by probe | when before planning" in shown[0]
     assert _run(intent, *gate) == 1
@@ -120,7 +131,7 @@ def test_sr620_ex2_a_check_changed_to_a_probe_before_planning_holds_the_gate_unt
     shot.write_text("colours drew\n", encoding="utf-8")
     assert _verify(intent, "--line", "SR-040", "--probe-summary", "colours drew",
                    "--probe-output", str(shot)) == 0
-    assert _verify(intent, "--show") == 0
+    assert _show(intent) == 0
     assert _run(intent, *gate) == 0
 
 
@@ -136,12 +147,12 @@ def test_sr620_ex3_a_plan_never_shown_refuses_the_plan_gate(
 @pytest.mark.sr("SR-620")
 def test_sr620_ex4_a_shown_plan_with_every_change_passes_with_no_approval_question(
         intent: Path, gate: list[str], capsys: pytest.CaptureFixture) -> None:
-    assert _verify(intent, "--show") == 0
+    assert _show(intent) == 0
     assert _verify(intent, "--line", "SR-041", "--by", "evaluator", "--when",
                    "before landing") == 0
     assert _run(intent, *gate) == 1                 # the change was made after the owner saw it
     assert "verification plan" in capsys.readouterr().err
-    assert _verify(intent, "--show") == 0
+    assert _show(intent) == 0
     capsys.readouterr()
     assert _run(intent, *gate) == 0
     assert "approve" not in capsys.readouterr().out.lower()   # no separate approval question
@@ -160,14 +171,14 @@ def test_sr622_ex1_the_plan_gate_refuses_until_the_probe_result_is_recorded(
         intent: Path, assumption: str, gate: list[str], tmp_path: Path,
         capsys: pytest.CaptureFixture) -> None:
     _probe_line(intent, assumption)
-    assert _verify(intent, "--show") == 0
+    assert _show(intent) == 0
     assert _run(intent, *gate) == 1
     assert assumption in capsys.readouterr().err
     out = tmp_path / "terminal.txt"
     out.write_text("pane drew\n", encoding="utf-8")
     assert _verify(intent, "--line", assumption, "--probe-summary", "pane drew",
                    "--probe-output", str(out)) == 0
-    assert _verify(intent, "--show") == 0
+    assert _show(intent) == 0
     assert _run(intent, *gate) == 0
 
 
@@ -176,14 +187,14 @@ def test_sr622_ex2_a_probe_on_an_os_this_machine_lacks_runs_elsewhere_or_the_loo
         intent: Path, assumption: str, gate: list[str], tmp_path: Path,
         capsys: pytest.CaptureFixture) -> None:
     _probe_line(intent, assumption, "--runs-on", "unavailable")
-    assert _verify(intent, "--show") == 0
+    assert _show(intent) == 0
     assert _run(intent, *gate) == 1                  # nothing real to run on: stopped
     assert assumption in capsys.readouterr().err
     out = tmp_path / "docker.txt"
     out.write_text("windows image ran it\n", encoding="utf-8")
     assert _verify(intent, "--line", assumption, "--runs-on", "docker", "--probe-summary",
                    "ran in a windows image", "--probe-output", str(out)) == 0
-    assert _verify(intent, "--show") == 0
+    assert _show(intent) == 0
     assert _run(intent, *gate) == 0
 
 
@@ -199,10 +210,10 @@ def test_sr622_ex3_only_the_owners_yes_skips_a_probe(
         assert words in question["question"]
     yes, no = (o["label"] for o in question["options"][:2])
     _answer(intent, question, no)
-    assert _verify(intent, "--show") == 0
+    assert _show(intent) == 0
     assert _run(intent, *gate) == 1
     _answer(intent, question, yes)
-    assert _verify(intent, "--show") == 0
+    assert _show(intent) == 0
     assert _run(intent, *gate) == 0
 
 
@@ -214,7 +225,7 @@ def test_sr622_ex4_the_plan_line_shows_what_the_probe_saw_with_its_output_linked
     _probe_line(intent, assumption, "--probe-summary", "the pane drew in colour",
                 "--probe-output", str(out))
     capsys.readouterr()
-    assert _verify(intent, "--show") == 0
+    assert _show(intent) == 0
     line, = [ln for ln in capsys.readouterr().out.splitlines() if ln.startswith(assumption)]
     assert "the pane drew in colour" in line and str(out) in line
 
@@ -232,3 +243,46 @@ def test_sr621_ex3_the_judge_names_an_assumption_nobody_wrote_down(
     schema = json.loads((Path(__file__).resolve().parents[2] / "src" / "iaso" / "understand"
                          / "schemas" / "coverage.json").read_text(encoding="utf-8"))
     assert "assumption" in schema["properties"]["findings"]["items"]["properties"]["kind"]["enum"]
+
+
+# the live-flow gaps: assumptions, environment probes and the question tool -----------------
+
+@pytest.mark.sr("SR-620")
+def test_sr620_a_plan_shown_but_not_put_to_the_owner_in_the_question_tool_refuses_the_gate(
+        intent: Path, gate: list[str], capsys: pytest.CaptureFixture) -> None:
+    assert _verify(intent, "--show") == 0
+    assert _run(intent, *gate) == 1
+    assert "question tool" in capsys.readouterr().err
+    assert _show(intent) == 0       # the answer must come after the last --show
+    assert _run(intent, *gate) == 0
+    assert _verify(intent, "--line", "SR-041", "--by", "owner") == 0
+    assert _verify(intent, "--show") == 0
+    assert _run(intent, *gate) == 1  # a re-shown plan needs the owner's answer again
+
+
+@pytest.mark.sr("SR-621")
+def test_sr621_a_labelled_assumption_of_the_intent_has_a_line_in_the_plan(
+        intent: Path, capsys: pytest.CaptureFixture) -> None:
+    core = open_core(intent)
+    records.rewrite(core, core.index()["INT-001"],
+                    {"assumptions": [{"id": "A1", "text": "red is legible"}]})
+    capsys.readouterr()
+    assert _verify(intent, "--show") == 0
+    assert any(ln.startswith("INT-001/A1: red is legible") for ln in
+               capsys.readouterr().out.splitlines())
+
+
+@pytest.mark.sr("SR-622")
+def test_sr622_an_assumption_marked_as_environment_dependent_needs_a_probe_result(
+        intent: Path, gate: list[str], tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    assert _verify(intent, "--line", "SR-040", "--env") == 0
+    assert _verify(intent, "--line", "SR-040", "--by", "tests", "--when", "at build") == 0
+    assert _show(intent) == 0
+    assert _run(intent, *gate) == 1                     # the mark holds whatever it was set to
+    assert "SR-040" in capsys.readouterr().err
+    shot = tmp_path / "ui.txt"
+    shot.write_text("drew\n", encoding="utf-8")
+    assert _verify(intent, "--line", "SR-040", "--probe-summary", "drew",
+                   "--probe-output", str(shot)) == 0
+    assert _show(intent) == 0
+    assert _run(intent, *gate) == 0

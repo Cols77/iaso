@@ -366,3 +366,21 @@ def install_engine_standins(monkeypatch: pytest.MonkeyPatch,
 @pytest.fixture
 def engine_standins(monkeypatch: pytest.MonkeyPatch) -> EngineStandins:
     return install_engine_standins(monkeypatch)
+
+
+def owner_answers_plan(root: Any, session: str) -> None:
+    """The owner's answer, through the question tool, to the verification plan put to them."""
+    import io
+    import json
+
+    from iaso.hosts.claude_code import question_answer
+
+    asked = {"questions": [{"question": "Is this verification plan right?", "header": "Plan",
+                            "multiSelect": False,
+                            "options": [{"label": "Yes", "description": ""},
+                                        {"label": "Change", "description": ""}]}]}
+    payload = {"session_id": session, "cwd": str(root), "hook_event_name": "PostToolUse",
+               "tool_name": "AskUserQuestion", "tool_input": asked,
+               "tool_response": {**asked, "answers": {"Is this verification plan right?": "Yes"}}}
+    question_answer.main(stdin=io.StringIO(json.dumps(payload)), stdout=io.StringIO(),
+                         root=root)

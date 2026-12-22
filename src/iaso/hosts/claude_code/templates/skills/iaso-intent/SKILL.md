@@ -106,13 +106,19 @@ separate topic is worth studying. If the reviewed brief itself needs a narrated 
 reserve this step's study for the linked offer described in the guide.
 
 Verification plan, after clarify passes and before the plan gate: run
-`{iaso} intent verify --intent <intent> --show`, give the owner its lines (what is checked, by
-what, when) and change a line they ask to change with `verify --line <ID> --check --by --when`
-(through the question tool); show it again after each change. The plan gate refuses until the
-last shown plan carries every change and each probe before planning has its result
+`{iaso} intent verify --intent <intent> --show`. It has one line per requirement and per
+labelled assumption of the intent (its listed assumptions and the decisions recorded with
+`{iaso} decide`); write down any assumption it misses first. Mark a line that depends on the
+real environment (a terminal UI or drawing on screen, another host such as Codex or Hermes,
+another operating system) with `verify --line <ID> --env`: it becomes a probe before planning,
+and the plan gate refuses until the probe ran in a throwaway and its result is recorded
 (`--probe-summary`, `--probe-output`, `--runs-on this-machine|cloud-vm|docker|unavailable`).
-A probe is skipped only on the owner's yes: `verify --line <ID> --ask-skip --reason --cost
---unchecked` prints the question to put to the owner.
+Showing the plan means putting its lines to the owner in the question tool, where they can
+change any check; there is no separate approval. Make each change they ask for with
+`verify --line <ID> --check --by --when`, then `--show` again and put the new plan through the
+question tool again: the plan gate refuses unless the owner answered a question after the last
+`--show`. A probe is skipped only on the owner's yes: `verify --line <ID> --ask-skip --reason
+--cost --unchecked` prints the question to put to the owner.
 
 Pass the revision-bound findings through
 `{iaso} intent gate plan --findings <file> --intent <intent> --plan-file <plan>

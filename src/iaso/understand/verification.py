@@ -6,6 +6,7 @@ plan gate holds while the plan was not shown after its last change."""
 from __future__ import annotations
 
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 BY = ("tests", "probe", "evaluator", "owner")
@@ -26,16 +27,28 @@ def assumptions_of(core: Any, intent: str) -> list[str]:
                           for link in r.links))
 
 
-def lines(core: Any, intent: str, data: Mapping[str, Any]) -> list[str]:
+def _rows(core: Any, intent: str) -> dict[str, str]:
+    """Every line of the plan: id -> default check. The requirements, then every assumption:
+    the intent's own labelled ``assumptions`` (``INT-###/A-n``) and the decisions deriving from
+    it that carry a check, so no assumption can be left without a line (SR-621)."""
+    from iaso.readback import _items
     from iaso.understand.cmd_intent import requirements_of
 
-    held = (data.get("verification") or {}).get("lines") or {}
     index = core.index()
+    rows = {rid: str(index[rid].fields.get("check") or index[rid].title)
+            for rid in [*requirements_of(core, intent), *assumptions_of(core, intent)]}
+    for n, (item_id, text) in enumerate(_items(index[intent].fields.get("assumptions")), start=1):
+        rows[f"{intent}/{item_id or f'A-{n}'}"] = text
+    return rows
+
+
+def lines(core: Any, intent: str, data: Mapping[str, Any]) -> list[str]:
+    held = (data.get("verification") or {}).get("lines") or {}
     out = []
-    for rid in [*requirements_of(core, intent), *assumptions_of(core, intent)]:
-        rec = index[rid]
-        row = {"check": str(rec.fields.get("check") or rec.title), "by": "tests",
-               "when": "at build", **held.get(rid, {})}
+    for rid, check in _rows(core, intent).items():
+        row = {"check": check, "by": "tests", "when": "at build", **held.get(rid, {})}
+        if row.get("env"):      # SR-622: depends on the real environment, so a probe first
+            row.update(by="probe", when="before planning")
         line = f"{rid}: {row['check']} | by {row['by']} | when {row['when']}"
         if row.get("summary"):
             line += f" | saw: {row['summary']} (output: {row.get('output') or 'none'})"
@@ -43,10 +56,8 @@ def lines(core: Any, intent: str, data: Mapping[str, Any]) -> list[str]:
     return out
 
 
-def change(core: Any, intent: str, data: dict[str, Any], rid: str, **fields: str | None) -> None:
-    from iaso.understand.cmd_intent import requirements_of
-
-    if rid not in [*requirements_of(core, intent), *assumptions_of(core, intent)]:
+def change(core: Any, intent: str, data: dict[str, Any], rid: str, **fields: Any) -> None:
+    if rid not in _rows(core, intent):
         raise ValueError(f"{rid} is no requirement or assumption of {intent}")
     if fields.get("by") and fields["by"] not in BY:
         raise ValueError(f"--by is one of {', '.join(BY)}")
@@ -79,13 +90,25 @@ def _skipped(core: Any, row: Mapping[str, Any]) -> bool:
         for e in core.events())
 
 
-def show(core: Any, intent: str, data: dict[str, Any]) -> list[str]:
+def _answers(core: Any, session: str) -> int:
+    """How many question-tool answers ``session`` gave in any checkout (a loop opened in main
+    keeps its answers in main's log), as ``capture.proof.require_pick`` reads them."""
+    from iaso.api import open_core
+    from iaso.understand import cmd_intent
+
+    return sum(1 for n, checkout in enumerate(cmd_intent._checkouts(Path(core.root)))
+               for e in (core if n == 0 else open_core(checkout)).events()
+               if e.kind == "question-answer" and e.payload.get("session") == session
+               and not e.payload.get("non_answer") and e.payload.get("via") == "question-tool")
+
+
+def show(core: Any, intent: str, data: dict[str, Any], session: str) -> list[str]:
     shown = lines(core, intent, data)
-    data.setdefault("verification", {})["shown"] = shown
+    data.setdefault("verification", {}).update(shown=shown, answers_at_show=_answers(core, session))
     return shown
 
 
-def holds(core: Any, intent: str, data: Mapping[str, Any]) -> list[str]:
+def holds(core: Any, intent: str, data: Mapping[str, Any], session: str) -> list[str]:
     """What keeps the plan gate closed: reasons, empty when the plan is agreed."""
     held = data.get("verification") or {}
     if held.get("shown") is None:
@@ -94,8 +117,13 @@ def holds(core: Any, intent: str, data: Mapping[str, Any]) -> list[str]:
     if held["shown"] != lines(core, intent, data):
         return ["the verification plan is not agreed: it changed since the owner saw it "
                 "(iaso intent verify --show)"]
+    if _answers(core, session) <= held.get("answers_at_show", 0):
+        return ["the verification plan is not agreed: the owner has not answered through the "
+                "question tool since it was shown (put the plan in a question, then --show "
+                "again after any change)"]
     return [f"{rid}: the probe before planning has no recorded result"
             for rid, row in (held.get("lines") or {}).items()
-            if row.get("by") == "probe" and row.get("when", "at build") == "before planning"
+            if (row.get("env") or (row.get("by") == "probe"
+                                   and row.get("when", "at build") == "before planning"))
             and (not row.get("summary") or row.get("runs_on") == "unavailable")
             and not _skipped(core, row)]

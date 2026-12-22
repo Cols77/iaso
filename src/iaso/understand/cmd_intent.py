@@ -376,6 +376,7 @@ def cmd_verify(core: Any, args: argparse.Namespace) -> int:
     if args.line:
         verification.change(core, args.intent, data, args.line, check=args.check, by=args.by,
                             when=args.when, summary=args.probe_summary, runs_on=args.runs_on,
+                            env=args.env or None,
                             output=str(Path(args.probe_output).resolve())
                             if args.probe_output else None)
     if args.ask_skip:
@@ -383,7 +384,7 @@ def cmd_verify(core: Any, args: argparse.Namespace) -> int:
                                          args.cost or "", args.unchecked or "")
         print(json.dumps(question))
     if args.show:
-        print("\n".join(verification.show(core, args.intent, data)))
+        print("\n".join(verification.show(core, args.intent, data, path.parent.parent.name)))
     save(path, data)
     return 0
 
@@ -550,7 +551,7 @@ def _plan_checks(core: Any, args: argparse.Namespace, path: Path, data: dict[str
         return False
     from iaso.understand import verification
 
-    if held := verification.holds(core, args.intent, data):
+    if held := verification.holds(core, args.intent, data, path.parent.parent.name):
         _stop(path, data, "the plan gate: the verification plan is not agreed")
         print("iaso: the plan gate does not pass: " + "; ".join(held), file=sys.stderr)
         return True
@@ -979,6 +980,8 @@ def run(command: str, argv: list[str]) -> int:
     verify.add_argument("--check")
     verify.add_argument("--by")
     verify.add_argument("--when")
+    verify.add_argument("--env", action="store_true", help="the assumption depends on the real "
+                        "environment (a terminal UI, another host or OS): it needs a probe")
     verify.add_argument("--probe-summary")
     verify.add_argument("--probe-output", metavar="FILE")
     verify.add_argument("--runs-on", help="where the probe runs: this-machine, cloud-vm, "
