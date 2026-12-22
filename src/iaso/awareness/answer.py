@@ -434,8 +434,9 @@ def _hashes(core: Any, early: Early, current: str | None) -> dict[str, str]:
 
 def record_answer(core: Any, early: Early, key: str, *, by: str, quote: str | None = None,
                   prompt: Mapping[str, Any] | None = None, names: Sequence[str] = (),
-                  note: str = "") -> dict[str, Any]:
-    """Write the owner's choice into the decision and pin it with one approval."""
+                  note: str = "", answer: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Write the owner's choice into the decision and pin it with one approval. ``answer``
+    (``by="owner-answer"``): the logged question-tool answer it cites (``confirm``)."""
     from iaso.capture.records import rewrite
     from iaso.normalize import sha256_text
 
@@ -459,6 +460,8 @@ def record_answer(core: Any, early: Early, key: str, *, by: str, quote: str | No
         "choice": {"take": key, "option": chosen, "names": list(names),
                    "here": _here(early, current),
                    "there": _there(early, _here(early, current))}}
+    if answer is not None:
+        payload["answer"] = dict(answer)
     if by == "agent-relayed":
         assert prompt is not None and quote is not None
         digest = str(prompt["digest"])
@@ -558,12 +561,15 @@ def ask(core: Any, ref: str, session: str) -> dict[str, Any]:
 
 
 def apply_asked(core: Any, filed_at: Sequence[tuple[Any, Any]],
-                entries: Sequence[Mapping[str, Any]]) -> list[str]:
+                entries: Sequence[Mapping[str, Any]], digests: Sequence[str] = ()) -> list[str]:
     """The owner's pick to a question ``ask`` filed (``filed_at``: ``(checkout root, file)``,
     this session's first): bound to it by its key, applied in the checkout that filed it
     only while what was shown, the decision and both versions are as filed; the picked label
     takes its side (``record_answer``, by the owner) and the question is marked answered.
-    Anything else records nothing and is said; a reply not among its options leaves it open."""
+    Anything else records nothing and is said; a reply not among its options leaves it open.
+    ``digests``: the log digest of each entry (same order); the approval cites it, since the
+    hook runs under the agent session marker and an approval ``by="owner"`` there confirms
+    nothing (SR-259 EX-5)."""
     from iaso.api import open_core
     from iaso.understand import files
     from iaso.understand.judge import question_key
@@ -573,7 +579,7 @@ def apply_asked(core: Any, filed_at: Sequence[tuple[Any, Any]],
         filed = _asked(path)
         done: set[str] = set()
         where = None
-        for entry in entries:
+        for n, entry in enumerate(entries):
             key = question_key(str(entry.get("question") or ""))
             hit = next((q for q in filed if q.get("key") == key and not q.get("answered")
                         and str(q.get("dec")) not in done), None)
@@ -592,8 +598,12 @@ def apply_asked(core: Any, filed_at: Sequence[tuple[Any, Any]],
                     or _hashes(where, early, _current(where)) != hit.get("versions"):
                 lines.append(EARLY_NOT_APPLIED.format(dec=dec, answer=_short(answer, 60)))
                 continue
-            record_answer(where, early, str(take), by="owner",
-                          note="the owner's answer through the question tool")
+            labels = [str(o.get("label")) for o in entry.get("options") or ()
+                      if isinstance(o, Mapping)]
+            record_answer(where, early, str(take), by="owner-answer",
+                          note="the owner's answer through the question tool",
+                          answer={"digest": digests[n] if n < len(digests) else "",
+                                  "key": key, "label": answer, "labels": labels})
             lines.append(answer_line(where, early, str(take)))
         if done:   # kept, marked: the stop's fallback reads that it was asked and answered
             files.write_json_atomic(Path(path), [

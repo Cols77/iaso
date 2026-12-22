@@ -264,3 +264,76 @@ def test_a_decision_supersedes_an_ordinary_one_and_leaves_it_unchanged(tmp_path:
     assert new.fields["chosen"] == "B"
     assert ("supersedes", old.id) in [(k.kind, k.target.record) for k in core.index()[new.id].links]
     assert core.index()[old.id].fields == before
+
+
+# SR-259 EX-5: the question-answer hook runs under the agent session marker (iaso's install sets
+# it for the whole Claude Code process); the approval cites the answer it logged instead of
+# claiming the owner's word, and counts only when that answer is there and matches.
+
+
+def test_the_pick_confirms_under_the_session_marker(raised: tuple[Path, Path, Any],
+                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    from iaso.guard import MARKER_NAME
+
+    _other, mine, dec = raised
+    monkeypatch.setenv(MARKER_NAME, "claude-code")
+    [q] = _asked(mine)["questions"]
+    assert "your answer is recorded" in _owner_picks(mine, q, "feat-x's version")
+    assert _state(mine, dec.id) == ("feat-x's version", "confirmed")
+    [approval] = [e for e in open_core(mine).events() if e.kind == "approval"
+                  and e.payload.get("by") == "owner-answer"]
+    assert approval.marker == "claude-code" and approval.payload["answer"]["digest"]
+
+
+def test_no_logged_answer_confirms_nothing(raised: tuple[Path, Path, Any],
+                                           monkeypatch: pytest.MonkeyPatch) -> None:
+    """An approval citing an answer that was never logged leaves the decision proposed."""
+    from iaso.awareness.answer import apply_asked
+    from iaso.guard import MARKER_NAME
+
+    _other, mine, dec = raised
+    monkeypatch.setenv(MARKER_NAME, "claude-code")
+    [q] = _asked(mine)["questions"]
+    filed = mine / ".iaso" / "session" / "s1" / "early_questions.json"
+    apply_asked(open_core(mine), [(mine, filed)], [
+        {"question": q["question"], "answer": "feat-x's version", "options": q["options"]}],
+        ["sha256:" + "0" * 64])
+    assert _state(mine, dec.id) == ("feat-x's version", "proposed")
+
+
+def _cited(label: str = "feat-x's version") -> tuple[dict[str, Any], dict[str, Any]]:
+    from iaso.understand.judge import question_key
+
+    labels = ["feat-x's version", "feat-y's version", "both, combined"]
+    logged = {"question": "Which one?", "answer": label, "via": "question-tool",
+              "options": [{"label": x, "description": ""} for x in labels]}
+    payload = {"answer": {"digest": "d1", "key": question_key("Which one?"),
+                          "label": "feat-x's version", "labels": labels}}
+    return payload, logged
+
+
+def test_a_matching_answer_carries_the_approval() -> None:
+    from iaso.confirm import owner_answer_problem
+
+    payload, logged = _cited()
+    assert owner_answer_problem(payload, {"d1": logged}) is None
+
+
+@pytest.mark.parametrize("change", ["missing", "other label", "other question", "other options",
+                                    "non-answer"])
+def test_a_missing_altered_or_mismatched_answer_confirms_nothing(change: str) -> None:
+    from iaso.confirm import owner_answer_problem
+
+    payload, logged = _cited()
+    answers = {"d1": logged}
+    if change == "missing":
+        answers = {}
+    elif change == "other label":
+        logged["answer"] = "feat-y's version"
+    elif change == "other question":
+        logged["question"] = "Which one, really?"
+    elif change == "other options":
+        logged["options"] = logged["options"][:2]
+    else:
+        logged["non_answer"] = True
+    assert owner_answer_problem(payload, answers) is not None

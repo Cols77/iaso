@@ -151,6 +151,12 @@ def entry_problem(entry: LogEntry, prompt_digests: set[str],
         if entry.kind == "approval" and affirmation_in(quote, affirmations) is None:
             return "agent-relayed approval quote contains no affirmation"
         return None
+    if by == "owner-answer":   # SR-259: re-checked against the logged answer (checked_entries)
+        answer = payload.get("answer")
+        if entry.kind != "approval" or not isinstance(answer, Mapping) \
+                or not answer.get("digest"):
+            return f"owner-answer {entry.kind} cites no logged question-tool answer"
+        return None
     if by == "auto-judge":
         if entry.kind != "approval":
             return f"auto-judge {entry.kind}: only the owner revokes"
@@ -169,6 +175,26 @@ def _split_set(payload: Mapping[str, Any], escalated: Collection[str]) -> str | 
         if whole and not set(whole) <= named:
             return (f"{payload.get('by')} approval of {record_id} without the rest of its "
                     "escalated spec set: a set is approved whole")
+    return None
+
+
+def owner_answer_problem(payload: Mapping[str, Any],
+                         answers: Mapping[str, Mapping[str, Any]]) -> str | None:
+    """SR-259: an approval written by the question-answer hook (under the agent session
+    marker) counts only when the question-tool answer it cites was logged before it, is no
+    non-answer, and is that question (same key), with the same options shown and the label
+    it names picked."""
+    from iaso.understand.judge import question_key
+
+    cited = payload.get("answer") or {}
+    logged = answers.get(str(cited.get("digest")))
+    if logged is None or logged.get("non_answer"):
+        return "owner-answer approval cites no earlier question-tool answer"
+    labels = [o.get("label") for o in logged.get("options") or () if isinstance(o, Mapping)]
+    if question_key(str(logged.get("question") or "")) != cited.get("key") \
+            or labels != list(cited.get("labels") or ()) \
+            or logged.get("answer") != cited.get("label") or cited.get("label") not in labels:
+        return "owner-answer approval does not match the answer it cites"
     return None
 
 
@@ -238,6 +264,8 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
         elif entry.kind in ("approval", "revocation"):
             problem = entry_problem(entry, prompts, affirmations, core)
             by = entry.payload.get("by")
+            if problem is None and by == "owner-answer":
+                problem = owner_answer_problem(entry.payload, answers)
             cited: Mapping[str, Mapping[str, Any]] = answers
             if problem is None and by in ("auto-judge", "auto-model") \
                     and entry.kind == "approval":

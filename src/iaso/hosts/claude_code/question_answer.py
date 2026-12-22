@@ -277,7 +277,6 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     _step(ctx, skipped, "conflicts",
           lambda: _apply_conflicts(core, ctx.session_id, live, key_of, lines,
                                    (ctx.data.get("tool_input") or {}).get("questions") or []))
-    _step(ctx, skipped, "early", lambda: lines.extend(_early_answers(core, ctx.session_id, live)))
     explained: list[dict] = []    # proof answers _tag_proofs already said were not counted
     elsewhere = _step(ctx, skipped, "proofs",
                       lambda: _tag_proofs(core, ctx.session_id, live, key_of, lines,
@@ -285,6 +284,10 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     _step(ctx, skipped, "waivers", lambda: _tag_waivers(core, ctx.session_id, live, key_of))
     _say_uncounted([e for e in live if not any(e is x for x in explained)], lines)
     logged = core.log_append_many("events", [("question-answer", e) for e in entries])
+    # SR-259: after the log write, so the decision's approval cites the logged answer
+    digest_of = {id(e): x.digest for x, e in zip(logged, entries, strict=False)}
+    _step(ctx, skipped, "early", lambda: lines.extend(_early_answers(
+        core, ctx.session_id, live, [digest_of.get(id(e), "") for e in live])))
     from iaso.awareness import edit_conflict
 
     edit_conflict.apply_answers(core, ctx.session_id, live)
@@ -610,11 +613,11 @@ NOT_FILED = ("iaso: no answer was applied to {ic}: that question was not filed w
              "conflict stays open, file its question with iaso conflict ask {ic} and ask it")
 
 
-def _early_answers(core, session: str, entries: list[dict]) -> list[str]:
+def _early_answers(core, session: str, entries: list[dict], digests: list[str]) -> list[str]:
     """SR-259: the owner's pick to an early conflict question ``iaso conflict ask`` filed."""
     from iaso.awareness.answer import ASKED_FILE, apply_asked
 
-    return apply_asked(core, _pending_files(core, session, ASKED_FILE), entries)
+    return apply_asked(core, _pending_files(core, session, ASKED_FILE), entries, digests)
 
 
 def _apply_conflicts(core, session: str, entries: list[dict], key_of,
