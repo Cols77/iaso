@@ -392,3 +392,28 @@ def test_a_missing_or_non_answer_confirms_nothing(raised: tuple[Path, Path, Any]
     core, payload, logged, digest = _answered(raised, monkeypatch)
     answers = {} if change == "missing" else {digest: {**logged, "non_answer": True}}
     assert owner_answer_problem(payload, answers, {}, core) is not None
+
+
+def test_a_decision_edited_later_only_stops_being_confirmed(
+        raised: tuple[Path, Path, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    """The old approval no longer matches the decision as it is now: it confirms nothing
+    current, like any superseded approval, and validate reports no approval error."""
+    from iaso.capture.records import rewrite
+    from iaso.validate import validate
+
+    core, _payload, _logged, _digest = _answered(raised, monkeypatch)
+    _other, mine, dec = raised
+    rewrite(core, core.index()[dec.id], {"question": "Which relay rule holds now?"})
+    core = open_core(mine)
+    assert core.status([dec.id])[dec.id].confirmation != "confirmed"
+    assert not [f for f in validate(core) if f.code == "approval" and dec.id in f.subject]
+
+
+def test_a_missing_decision_or_no_core_is_no_error(raised: tuple[Path, Path, Any],
+                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    from iaso.awareness.answer import answer_problem
+
+    core, payload, logged, _digest = _answered(raised, monkeypatch)
+    assert answer_problem(None, payload, logged) is None
+    gone = {**payload, "records": [{"id": "DEC-999", "hash": "sha256:" + "1" * 64}]}
+    assert answer_problem(core, gone, logged) is None

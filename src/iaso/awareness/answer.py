@@ -541,7 +541,8 @@ def answer_problem(core: Any, payload: Mapping[str, Any],
                    logged: Mapping[str, Any]) -> str | None:
     """SR-259: why the logged question-tool answer ``logged`` does not carry the approval
     ``payload`` of an early decision, or None. Bound from the data, never from the approval's
-    own claims: the approval covers one early decision at the version it pins; the answer is
+    own claims: the approval covers one early decision (checked while the decision is at the
+    version it pins; otherwise it confirms nothing current anyway); the answer is
     to the question ``ask`` files for that decision (its words, and its options with the
     words of the versions it chose between, so an answer to older versions does not count);
     and the label picked is the side the approval takes."""
@@ -551,9 +552,14 @@ def answer_problem(core: Any, payload: Mapping[str, Any],
     if len(items) != 1:
         return "owner-answer approval covers more than the one decision asked about"
     record = core.index().get(str(items[0].get("id"))) if core is not None else None
-    early = early_of(record) if record is not None else None
-    if early is None or record.hash != items[0].get("hash"):
-        return "owner-answer approval is of no early decision at the version it pins"
+    if record is None or record.hash != items[0].get("hash"):
+        # no records to read, the decision gone, or edited since: the approval pins a version
+        # that is not the current one, so it confirms nothing current, like any superseded
+        # approval; it is re-checked whenever the decision is at that version again
+        return None
+    early = early_of(record)
+    if early is None:
+        return "owner-answer approval is of no early decision"
     question = " ".join(str(record.fields.get("question") or "").split())
     if question_key(str(logged.get("question") or "")) != question_key(question) \
             or _shown(logged.get("options")) != _shown(filed_options(early)):
