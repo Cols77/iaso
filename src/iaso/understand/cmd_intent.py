@@ -53,9 +53,9 @@ EXPLORE = (
     "The check has no question of its own; yours come first. Build nothing yet, and before you "
     "write any record ask the owner about the problem through the question tool, one question "
     "per call: who it is for, the situation, what hurts today, what success looks like, what is "
-    "out of scope. Ask them on a small or clear request too, and when an earlier record says the "
-    "same (ask about that overlap after them), before any detail of what to build and before the "
-    "proof. Stop when the problem is clear or the owner says go. Next, capture the intent and "
+    "out of scope. Cover all five before anything else, on a small or clear request too: an "
+    "overlap with an earlier record, the details of what to build and the proof are asked after "
+    "them. Stop when the problem is clear or the owner says go. Next, capture the intent and "
     "its requirements as proposed records and submit them for judgment (iaso intent gate clarify "
     "--intent INT-### --findings FILE); build only after the clarify and plan gates pass.")
 READY_LOOP = ("Nothing in your request needs asking. Build nothing yet: the intent loop's gates "
