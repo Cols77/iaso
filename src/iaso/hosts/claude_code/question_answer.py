@@ -324,11 +324,10 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     # a reply that is no answer is logged as the owner's words, flagged ``non_answer``, and
     # closes nothing: every reader of question-answer entries skips the flag (SR-468)
     live = [e for e in assigned if not e.get("non_answer")]
-    matched = _step(ctx, skipped, "match", lambda: _match(core, ctx, live), [])
+    matched = _step(ctx, skipped, "match", lambda: _match(core, ctx, live, lines), [])
     _step(ctx, skipped, "conflicts",
           lambda: _apply_conflicts(core, ctx.session_id, live, key_of, lines,
                                    (ctx.data.get("tool_input") or {}).get("questions") or []))
-    _step(ctx, skipped, "early", lambda: lines.extend(_early_answers(core, ctx.session_id, live)))
     explained: list[dict] = []    # proof answers _tag_proofs already said were not counted
     elsewhere = _step(ctx, skipped, "proofs",
                       lambda: _tag_proofs(core, ctx.session_id, live, key_of, lines,
@@ -336,6 +335,13 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     _step(ctx, skipped, "waivers", lambda: _tag_waivers(core, ctx.session_id, live, key_of))
     _say_uncounted([e for e in live if not any(e is x for x in explained)], lines)
     logged = core.log_append_many("events", [("question-answer", e) for e in entries])
+    # SR-259: after the log write, so the decision's approval cites the logged answer
+    digest_of = {id(e): x.digest for x, e in zip(logged, entries, strict=True)}
+    _step(ctx, skipped, "early", lambda: lines.extend(_early_answers(
+        core, ctx.session_id, live, [digest_of.get(id(e), "") for e in live])))
+    # after the answers are logged: a store it cannot read never costs an answer its entry
+    _step(ctx, skipped, "replaced",
+          lambda: _say_replaced(core, live, set(matched or ()), key_of, lines))
     from iaso.awareness import edit_conflict
 
     edit_conflict.apply_answers(core, ctx.session_id, live)
@@ -373,7 +379,13 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     return matched
 
 
-def _match(core: Any, ctx: HookContext, entries: list[dict]) -> list[str]:
+EARLIER_APPLIED = ("iaso: the owner's answer \"{answer}\" to an earlier version was applied to "
+                   "the question asked now: \"{new}\". Tell the owner, so they can object if "
+                   "it does not fit.")
+
+
+def _match(core: Any, ctx: HookContext, entries: list[dict],
+           lines: list[str] | None = None) -> list[str]:
     """Tag each entry that answers a judge question (``asked``) or asks for its study first.
     Returns the keys of the questions matched."""
     from iaso.present import owner_text
@@ -386,7 +398,10 @@ def _match(core: Any, ctx: HookContext, entries: list[dict]) -> list[str]:
     left = own + [q for q in judge.unanswered_anywhere(core)
                   if q.get("key") not in {o.get("key") for o in own}]
     key_of = judge.question_key
-    worded = {w.get("key"): w for w in judge.reworded(core.root, ctx.session_id)}
+    # SR-609 EX-2: a wording the judge has not found to ask the same thing answers nothing it
+    # covers; the owner's answer to it binds once the check passes (``judge.bind_checked``)
+    worded = {w.get("key"): w for w in judge.reworded(core.root, ctx.session_id)
+              if not w.get("unchecked")}
     # a question a worktree's judge raised (and the agent's wording of it, made there) is
     # answered by the owner's answer given where the hook root is another checkout
     here = {q.get("key") for q in left}
@@ -406,10 +421,13 @@ def _match(core: Any, ctx: HookContext, entries: list[dict]) -> list[str]:
         covers = (worded.get(key) or {}).get("covers") or ()
         found = next((q for q in left if q.get("key") == entry.get("host_question_id")), None)
         if found is None:
-            candidates = [q for q in left if key_of(str(q.get("question") or "")) == key]
+            # one identity pointed to from several sessions is one candidate
+            candidates = list({str(q.get("key")): q for q in left
+                               if key in (q.get("key"), *(q.get("earlier") or ()))
+                               or key_of(str(q.get("question") or "")) == key}.values())
             if len(candidates) == 1:
                 found = candidates[0]
-            elif covers:
+            elif covers:     # SR-362: the agent's wording
                 found = next((q for q in left if q.get("key") in covers), None)
         if found is not None and entry["answer"] == owner_text.STUDY_FIRST:
             from iaso import study
@@ -421,6 +439,11 @@ def _match(core: Any, ctx: HookContext, entries: list[dict]) -> list[str]:
                 study.study_first(ctx.root, ctx.session_id, served["slug"])
                 entry["study"] = served["slug"]
         elif found is not None:
+            if lines is not None and key != found.get("key") \
+                    and key in (found.get("earlier") or ()):   # SR-362: said, never silent
+                lines.append(EARLIER_APPLIED.format(
+                    answer=" ".join(str(entry["answer"]).split())[:120],
+                    new=" ".join(str(found.get("question") or found["key"]).split())[:200]))
             # SR-362 EX-1: an answer to the agent's wording answers every question it covers
             merged = [found, *(q for q in left if q is not found and q.get("key") in covers)]
             if str(found.get("job") or "").startswith("reply:"):
@@ -638,6 +661,34 @@ def _say_uncounted(entries: list[dict], lines: list[str]) -> None:
             lines.append(WAIVE_NOT_COUNTED.format(waive=WAIVE, question=short))
 
 
+REPLACED_NOT_COUNTED = ("iaso: the owner's answer to \"{old}\" was not counted: iaso has since "
+                        "replaced that question. Tell the owner, then ask what it asks now: "
+                        "{new}")
+
+
+def _say_replaced(core: Any, entries: list[dict], matched: set[str], key_of: Any,
+                  lines: list[str]) -> None:
+    """SR-609: an answer to a question the judge replaced (it judged the records again) closes
+    nothing; it is said, with the questions asked now, never dropped silently."""
+    from iaso import questions
+
+    # every answer matched to no question, linked to the questions now asked or not (one
+    # question the judge split in two matches neither): never lost without a word
+    entries = [e for e in entries if not e.get("asked") and not e.get("study")]
+    if not entries:
+        return
+    replaced = {str(e.payload.get("key")) for e in core.log_read("events", ["question-withdrawn"])
+                if e.payload.get("reason") == "re-judged"}
+    for entry in entries:
+        key = key_of(str(entry.get("question") or ""))
+        now = questions.replacing(core.root, key) if key in replaced else []
+        if now:
+            lines.append(REPLACED_NOT_COUNTED.format(
+                old=" ".join(str(entry["question"]).split())[:120],
+                new="; ".join(f'"{" ".join(str(q.get("question") or q["key"]).split())[:200]}"'
+                              for q in now)))
+
+
 NOT_APPLIED = ("iaso: your answer on {ic} was not applied ({why}): the conflict stays open; "
                "its question is closed, ask it again with iaso conflict ask {ic}")
 WITHOUT_VERSIONS = ("iaso: no answer was applied to {ic}: the question was asked without the two "
@@ -647,11 +698,11 @@ NOT_FILED = ("iaso: no answer was applied to {ic}: that question was not filed w
              "conflict stays open, file its question with iaso conflict ask {ic} and ask it")
 
 
-def _early_answers(core, session: str, entries: list[dict]) -> list[str]:
+def _early_answers(core, session: str, entries: list[dict], digests: list[str]) -> list[str]:
     """SR-259: the owner's pick to an early conflict question ``iaso conflict ask`` filed."""
     from iaso.awareness.answer import ASKED_FILE, apply_asked
 
-    return apply_asked(core, _pending_files(core, session, ASKED_FILE), entries)
+    return apply_asked(core, _pending_files(core, session, ASKED_FILE), entries, digests)
 
 
 def _apply_conflicts(core, session: str, entries: list[dict], key_of,

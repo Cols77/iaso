@@ -428,6 +428,18 @@ def _evaluate(root: Path, name: str, subject: str, model: str, minutes: int, cla
         shutil.rmtree(workspace, ignore_errors=True)
 
 
+def _own_write(path: Path, text: str) -> None:
+    """iaso's own write of a proof report (DEC-873): at a stage that freezes it the loop's
+    fingerprint takes it in, so no turn end reports it as changed by other means."""
+    from iaso import stages
+
+    root = next((p for p in path.parents if (p / ".git").exists()), None)
+    if root is None:
+        path.write_text(text, encoding="utf-8")
+    else:
+        stages.own_write(root, path, text.encode("utf-8"))
+
+
 def _report(folder: Path, stamp: str, v: Verdict) -> Verdict:
     """SR-397 (owner 2026-11-12): the evidence is a small report in the repository (the
     verdict, what was checked, what was seen); the evaluator's run folder is not kept."""
@@ -444,16 +456,15 @@ def _report(folder: Path, stamp: str, v: Verdict) -> Verdict:
         # report-16fc558a: read, never run here: the owner runs it, after reading it
         text = proof.with_prelude(v.check)
         script = path.with_name(path.stem + "-check.sh")
-        script.write_text(text, encoding="utf-8")
+        _own_write(script, text)
         fault = proof.guided_faults(text)
         if fault:
             script.unlink(missing_ok=True)
             summary += f" (the check script it wrote is not offered: {' '.join(fault.split())})"
         else:
             check = str(script)
-    path.write_text(f"# {v.name}: the evaluator's verdict\n\nVerdict: {v.verdict}\n\n"
-                    f"Checked: {v.checked or 'not stated'}\n\nSaw: {summary}\n",
-                    encoding="utf-8")
+    _own_write(path, f"# {v.name}: the evaluator's verdict\n\nVerdict: {v.verdict}\n\n"
+                     f"Checked: {v.checked or 'not stated'}\n\nSaw: {summary}\n")
     return Verdict(v.name, v.verdict, summary, path, v.checked, v.limit, check, v.expect,
                    v.failure)
 

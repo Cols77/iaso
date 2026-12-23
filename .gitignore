@@ -51,6 +51,9 @@ plugin/.claude-plugin/types/
 
 # iaso's picture of what the owner understands: local to each machine
 /.iaso/understanding.md
+/.brief-*
+/.plan-*
+/.review-plan-*
 
 # secrets and local host settings
 .env*

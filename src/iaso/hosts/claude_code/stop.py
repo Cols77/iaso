@@ -371,6 +371,16 @@ def handle(ctx: HookContext, *, verify: Any = LAZY, unjudged: Any = LAZY) -> Hoo
     skipped: list[str] = []
     git_timeout = min(GIT_TIMEOUT_S, max(ctx.deadline.remaining_s(), 0.05))
     job = GitStatusJob(ctx.root, git_timeout) if turn_start > 0 else None
+    try:   # SR-591: a frozen file changed by other means is reported at the turn's end
+        from iaso import stages
+
+        got = stages.active(ctx.root)
+        changed_frozen = stages.check_fingerprint(ctx.root, got[0]) if got else []
+        if changed_frozen:
+            queue_notes(ctx, [f"iaso: frozen files changed by other means at {got[1]}: "
+                              + ", ".join(changed_frozen[:8])])
+    except Exception:  # noqa: BLE001 - never block the turn on a fingerprint
+        pass
     from iaso.api import open_core
     from iaso.hosts.claude_code.snapshot import tests_state, write_turn_fields
     from iaso.understand.summary import queue_after_stop
@@ -538,13 +548,23 @@ def _questions_line(core: Any, session: str) -> list[Any]:
         from iaso.understand import judge
 
         keys = sorted(str(q.get("key")) for q in judge.to_ask(core, session))
+        applied = judge.earlier_applied(core, session)
     except Exception:  # noqa: BLE001 - an advisory lane never fails the stop
         return []
-    if not keys:
-        return []
-    state = hashlib.sha256("\n".join(keys).encode("utf-8")).hexdigest()[:16]
-    return [Line(ASK_WAITING.format(n=len(keys), s="s" if len(keys) > 1 else ""),
-                 subject="judge-questions", state=state, must=True)]
+    out = []
+    if applied:   # SR-362: an earlier answer closed a question as it was filed: said once
+        from iaso.hosts.claude_code.question_answer import EARLIER_APPLIED
+
+        text = "\n".join(EARLIER_APPLIED.format(answer=" ".join(a.split())[:120],
+                                                new=" ".join(q.split())[:200])
+                         for q, a in applied)
+        out.append(Line(text, subject="earlier-applied", must=True,
+                        state=hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]))
+    if keys:
+        state = hashlib.sha256("\n".join(keys).encode("utf-8")).hexdigest()[:16]
+        out.append(Line(ASK_WAITING.format(n=len(keys), s="s" if len(keys) > 1 else ""),
+                        subject="judge-questions", state=state, must=True))
+    return out
 
 
 def _ask_block(ctx: HookContext, core: Any) -> HookOutput | None:

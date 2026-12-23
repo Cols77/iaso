@@ -292,9 +292,13 @@ def test_an_answer_given_in_another_session_closes_the_question(
 
 @pytest.mark.sr("SR-212")
 def test_a_cli_question_reworded_and_answered_in_a_live_session_is_settled(
-        world: Path, hook_input) -> None:
+        world: Path, hook_input, monkeypatch: pytest.MonkeyPatch) -> None:
     """report-c06d5563: the judge filed the question under "cli"; a live session asks it in
-    its own words, before or after registering the wording: the owner's answer settles it."""
+    its own words, before or after registering the wording: the owner's answer settles it
+    once the check finds the wording asks the same thing (SR-609 EX-2)."""
+    from iaso.understand import rewordcheck
+
+    monkeypatch.setattr(rewordcheck, "check_now", lambda core, job: True)   # same meaning
     judge_asks(world, (ASK, ["SR-001"]))
     cli = files.session_dir(world, "cli")
     cli.mkdir(parents=True, exist_ok=True)

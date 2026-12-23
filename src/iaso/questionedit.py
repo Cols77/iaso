@@ -1,6 +1,6 @@
 """SR-541: the judge's questions and the edits they hold. Building waits while the judge is
-still reading the records (a mark in git's shared folder, ``iaso-judging``); an open question on
-a record refuses edits of the code linked to it until the owner answers. Re-exported by
+still reading the records (a mark in git's shared folder, ``iaso-judging``); a judge
+question never refuses an edit (SR-589; the hold of SR-378 and SR-541 is removed). Re-exported by
 ``iaso.questions``."""
 
 from __future__ import annotations
@@ -47,9 +47,10 @@ def judge_pending(root: Path | str, records: Any) -> bool:
 
 def blocks_edit(root: Path | str, session: str, path: str,
                 linked: Mapping[str, Any] | None = None) -> str:
-    """The refusal text for an edit of ``path``, or "": the path is linked to a record the judge
-    still asks the owner about (or is still reading). ``linked`` maps record id -> its paths;
-    by default the records the path is linked to."""
+    """The question text naming ``path``'s records the judge still asks about (or is still
+    reading), or "". Kept for the old import path (SR-540, owner 2026-12-14); no hook calls it
+    to hold an edit (SR-589, SR-594). ``linked`` maps record id -> its paths; by default the
+    records the path is linked to."""
     from iaso import questions
 
     rel = path.replace("\\", "/")
@@ -73,5 +74,4 @@ def blocks_edit(root: Path | str, session: str, path: str,
     if not waiting:
         return ""
     return (f"iaso: {path} is code of {', '.join(sorted(waiting))}, which the judge has not "
-            "finished with or asks the owner about; ask the owner now and edit it once the "
-            "question is answered.")
+            "finished with or asks the owner about.")

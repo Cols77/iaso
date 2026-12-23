@@ -19,7 +19,7 @@ from core.test_stale_resolve import (  # noqa: F401
     _edit,
 )
 
-from iaso import links, stale
+from iaso import links, questions, stale
 from iaso.api import open_core
 from iaso.understand import judge
 from understand.test_judge_job import SESSION, requirement_text
@@ -113,9 +113,9 @@ def test_ex6_a_question_whose_branch_is_gone_is_not_listed(
         repo: Path, write_record) -> None:
     write_record(repo, requirement_text(1, "Pages", "Pages load in a second"))
     core = _ask(repo, "SR-001")
-    path = judge.questions_path(repo, SESSION)
-    asked = judge.files.read_json(path)
-    judge.files.write_json_atomic(path, [{**q, "branch": "deleted-branch"} for q in asked])
+    for q in judge._logged_questions(repo, SESSION):   # SR-609: the store keeps it whole
+        path = questions._store(repo) / f"{q['id']}.json"
+        judge.files.write_json_atomic(path, {**q, "branch": "deleted-branch"})
     assert judge.open_questions(core, SESSION) == []
 
 

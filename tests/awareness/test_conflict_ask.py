@@ -264,3 +264,156 @@ def test_a_decision_supersedes_an_ordinary_one_and_leaves_it_unchanged(tmp_path:
     assert new.fields["chosen"] == "B"
     assert ("supersedes", old.id) in [(k.kind, k.target.record) for k in core.index()[new.id].links]
     assert core.index()[old.id].fields == before
+
+
+# SR-259 EX-5: the question-answer hook runs under the agent session marker (iaso's install sets
+# it for the whole Claude Code process); the approval cites the answer it logged instead of
+# claiming the owner's word, and counts only when that answer is there and matches.
+
+
+def test_the_pick_confirms_under_the_session_marker(raised: tuple[Path, Path, Any],
+                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    from iaso.guard import MARKER_NAME
+
+    _other, mine, dec = raised
+    monkeypatch.setenv(MARKER_NAME, "claude-code")
+    [q] = _asked(mine)["questions"]
+    assert "your answer is recorded" in _owner_picks(mine, q, "feat-x's version")
+    assert _state(mine, dec.id) == ("feat-x's version", "confirmed")
+    [approval] = [e for e in open_core(mine).events() if e.kind == "approval"
+                  and e.payload.get("by") == "owner-answer"]
+    assert approval.marker == "claude-code" and approval.payload["answer"]["digest"]
+
+
+def test_no_logged_answer_confirms_nothing(raised: tuple[Path, Path, Any],
+                                           monkeypatch: pytest.MonkeyPatch) -> None:
+    """An approval citing an answer that was never logged leaves the decision proposed."""
+    from iaso.awareness.answer import apply_asked
+    from iaso.guard import MARKER_NAME
+
+    _other, mine, dec = raised
+    monkeypatch.setenv(MARKER_NAME, "claude-code")
+    [q] = _asked(mine)["questions"]
+    filed = mine / ".iaso" / "session" / "s1" / "early_questions.json"
+    apply_asked(open_core(mine), [(mine, filed)], [
+        {"question": q["question"], "answer": "feat-x's version", "options": q["options"]}],
+        ["sha256:" + "0" * 64])
+    assert _state(mine, dec.id) == ("feat-x's version", "proposed")
+
+
+def _answered(raised: tuple[Path, Path, Any], monkeypatch: pytest.MonkeyPatch
+              ) -> tuple[Any, dict[str, Any], dict[str, Any], str]:
+    """The owner picked feat-x's version under the marker: the core, the approval's payload,
+    the logged answer it cites and that answer's digest."""
+    from iaso.guard import MARKER_NAME
+
+    _other, mine, _dec = raised
+    monkeypatch.setenv(MARKER_NAME, "claude-code")
+    [q] = _asked(mine)["questions"]
+    _owner_picks(mine, q, "feat-x's version")
+    core = open_core(mine)
+    [approval] = [e for e in core.events() if e.kind == "approval"
+                  and e.payload.get("by") == "owner-answer"]
+    digest = approval.payload["answer"]["digest"]
+    [logged] = [e for e in core.events() if e.digest == digest]
+    return core, dict(approval.payload), dict(logged.payload), digest
+
+
+def _problem(core: Any, payload: dict[str, Any], logged: dict[str, Any], digest: str,
+             used: dict[str, str] | None = None) -> str | None:
+    from iaso.confirm import owner_answer_problem
+
+    return owner_answer_problem(payload, {digest: logged}, {} if used is None else used, core)
+
+
+def test_the_matching_answer_carries_the_approval(raised: tuple[Path, Path, Any],
+                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    core, payload, logged, digest = _answered(raised, monkeypatch)
+    assert _problem(core, payload, logged, digest) is None
+
+
+def test_an_answer_for_another_record_confirms_nothing(raised: tuple[Path, Path, Any],
+                                                       monkeypatch: pytest.MonkeyPatch) -> None:
+    """Approving another record with the answer given for this decision."""
+    core, payload, logged, digest = _answered(raised, monkeypatch)
+    other = core.index()["SR-005"]
+    payload["records"] = [{"id": "SR-005", "hash": other.hash}]
+    assert _problem(core, payload, logged, digest) is not None
+
+
+def test_an_unrelated_yes_confirms_nothing(raised: tuple[Path, Path, Any],
+                                           monkeypatch: pytest.MonkeyPatch) -> None:
+    core, payload, _logged, digest = _answered(raised, monkeypatch)
+    yes = {"question": "Did you see SR-005 working?", "answer": "Yes", "via": "question-tool",
+           "options": [{"label": "Yes", "description": ""}, {"label": "No", "description": ""}]}
+    assert _problem(core, payload, yes, digest) is not None
+
+
+def test_the_other_side_in_the_approval_confirms_nothing(raised: tuple[Path, Path, Any],
+                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    core, payload, logged, digest = _answered(raised, monkeypatch)
+    payload["choice"] = {**payload["choice"], "take": "feat-y"}
+    assert _problem(core, payload, logged, digest) is not None
+
+
+def test_an_approval_listing_a_second_record_confirms_nothing(
+        raised: tuple[Path, Path, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    core, payload, logged, digest = _answered(raised, monkeypatch)
+    payload["records"] = [*payload["records"],
+                          {"id": "SR-005", "hash": core.index()["SR-005"].hash}]
+    assert _problem(core, payload, logged, digest) is not None
+
+
+def test_an_answer_reused_for_another_decision_confirms_nothing(
+        raised: tuple[Path, Path, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    core, payload, logged, digest = _answered(raised, monkeypatch)
+    used: dict[str, str] = {}
+    assert _problem(core, payload, logged, digest, used) is None
+    assert _problem(core, payload, logged, digest, used) is None      # the same decision again
+    other = {**payload, "records": [{"id": "DEC-999", "hash": "sha256:" + "1" * 64}]}
+    assert "already confirmed" in (_problem(core, other, logged, digest, used) or "")
+
+
+def test_an_answer_to_older_versions_confirms_nothing(raised: tuple[Path, Path, Any],
+                                                      monkeypatch: pytest.MonkeyPatch) -> None:
+    """The options shown carry the versions' words: an answer shown other words is older."""
+    core, payload, logged, digest = _answered(raised, monkeypatch)
+    logged["options"] = [{**o, "description": "an earlier wording"} if i == 0 else o
+                         for i, o in enumerate(logged["options"])]
+    assert _problem(core, payload, logged, digest) is not None
+
+
+@pytest.mark.parametrize("change", ["missing", "non-answer"])
+def test_a_missing_or_non_answer_confirms_nothing(raised: tuple[Path, Path, Any],
+                                                  monkeypatch: pytest.MonkeyPatch,
+                                                  change: str) -> None:
+    from iaso.confirm import owner_answer_problem
+
+    core, payload, logged, digest = _answered(raised, monkeypatch)
+    answers = {} if change == "missing" else {digest: {**logged, "non_answer": True}}
+    assert owner_answer_problem(payload, answers, {}, core) is not None
+
+
+def test_a_decision_edited_later_only_stops_being_confirmed(
+        raised: tuple[Path, Path, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    """The old approval no longer matches the decision as it is now: it confirms nothing
+    current, like any superseded approval, and validate reports no approval error."""
+    from iaso.capture.records import rewrite
+    from iaso.validate import validate
+
+    core, _payload, _logged, _digest = _answered(raised, monkeypatch)
+    _other, mine, dec = raised
+    rewrite(core, core.index()[dec.id], {"question": "Which relay rule holds now?"})
+    core = open_core(mine)
+    assert core.status([dec.id])[dec.id].confirmation != "confirmed"
+    assert not [f for f in validate(core) if f.code == "approval" and dec.id in f.subject]
+
+
+def test_a_missing_decision_or_no_core_is_no_error(raised: tuple[Path, Path, Any],
+                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    from iaso.awareness.answer import answer_problem
+
+    core, payload, logged, _digest = _answered(raised, monkeypatch)
+    assert answer_problem(None, payload, logged) is None
+    gone = {**payload, "records": [{"id": "DEC-999", "hash": "sha256:" + "1" * 64}]}
+    assert answer_problem(core, gone, logged) is None

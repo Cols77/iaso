@@ -156,8 +156,9 @@ PREMERGE_UNDECLARED_HEADER = ("files changed without a requirement that declares
                               "this does not hold the merge):")
 # SR-260 (DEC-252, DEC-256, DEC-257): what holds a merge besides conflicts and integrity
 PREMERGE_QUESTIONS_HEADER = "questions wait for you{held}:"
-PREMERGE_SETS_HEADER = "sets of records the judge has not approved whole (they hold the merge):"
-PREMERGE_SET = "  \"{title}\" waits for the judge to approve its whole set: {waiting}"
+PREMERGE_SETS_HEADER = ("records this merge changes in a set that needs the judge's approval "
+                        "(they hold the merge):")
+PREMERGE_SET = "  \"{title}\" waits for the judge to approve: {waiting}"
 PREMERGE_HELD = "they hold the merge"   # DEC-271: only a merge into the default branch
 PREMERGE_QUESTION = ("  a question waits for you on \"{title}\"; the agent asks it with the "
                      "question tool (the merge check's JSON report carries it)")

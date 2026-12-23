@@ -20,7 +20,8 @@ ID_RE = r"^(?:(?:INT|SR|DEC|FEAT)-\d{3,}|NC-\d{4,})$"
 LinkKind = Literal["derives_from", "decides", "upstream", "relates_to", "implemented_by",
                    "verified_by", "corrects", "supersedes"]
 Confirmation = Literal["proposed", "confirmed", "unconfirmed-edit"]
-ApprovalBy = Literal["owner", "agent-relayed", "import", "auto-judge", "owner-words", "auto-model"]
+ApprovalBy = Literal["owner", "agent-relayed", "import", "auto-judge", "owner-words", "auto-model",
+                     "owner-answer"]
 LogStream = Literal["events", "evidence"]
 
 
