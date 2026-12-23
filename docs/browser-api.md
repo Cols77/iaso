@@ -21,6 +21,7 @@ served as a document.
 | POST `/api/sessions/{id}/draw` | `{}` | `{session,cards:[Card],followups:[Followup]}` |
 | POST `/api/sessions/{id}/press` | `{offer,choice,request_id,text?}` | Existing mod press result plus `{duplicate,followup:{id,status}}` |
 | GET `/api/sessions/{id}/diagram?card=ID` | — | `{source,text,error}`; text null on unavailable/unsafe/oversized source |
+| GET `/api/overview` | — | `{at,project,parts:[{key,title,rows:[{text,note,state}],more,error}]}`, read again at each request; the page is `/?page=overview` |
 | GET `/api/studies` | — | `{studies:[Study without body],understanding:Understanding}` |
 | POST `/api/studies/{slug}/open` | `{}` | `Study` with `body`; a `new` study becomes `opened` |
 | POST `/api/studies/{slug}/mark` | `{mark:"known"\|"deeper"}` | `{study:Study,understanding:Understanding}` |
