@@ -1326,11 +1326,14 @@ def _write_questions(core: Any, job: Job, judged: set[str], new: list[dict[str, 
     gone = [q for q in old if q.get("key") not in by_key and not own_life(q)
             and _ids_of(q) <= judged]
     # SR-362: a replaced question on the same principle about one of the same records is an
-    # earlier version of the new one: an answer to it closes the new one too
+    # earlier version of the new one: an answer to it closes the new one too, until a newer
+    # version of one of its records is confirmed (SR-612: that version needs fresh support)
+    confirmed = _confirmed_since(core, gone) if gone and by_key else set()
     for q in by_key.values():
         topic = _named_topic(q)
         q["earlier"] = list(dict.fromkeys([*(q.get("earlier") or ()), *(
             k for o in gone if topic and _named_topic(o) == topic and _ids_of(o) & _ids_of(q)
+            and o.get("key") not in confirmed
             for k in (*(o.get("earlier") or ()), o.get("key")) if k and k != q["key"])]))
         if not q["earlier"]:
             del q["earlier"]
@@ -1345,6 +1348,21 @@ def _write_questions(core: Any, job: Job, judged: set[str], new: list[dict[str, 
     if new or len(kept) != len(old):
         files.write_json_atomic(questions_path(core.root, job.session),
                                 _share(core, job.session, new, kept))
+
+
+def _confirmed_since(core: Any, asked: list[dict[str, Any]]) -> set[str]:
+    """The keys of ``asked`` one of whose records has, since it was asked, a newer version that
+    is confirmed (SR-612): no answer to them carries to a question asked now."""
+    index = core.index()
+    moved = {str(r.get("id")) for q in asked for r in q.get("records") or ()
+             if isinstance(r, Mapping) and str(r.get("id")) in index
+             and r.get("hash") and r.get("hash") != index[str(r.get("id"))].hash}
+    status = core.status(sorted(moved)) if moved else {}
+    newer = {i for i in moved if getattr(status.get(i), "confirmation", "") == "confirmed"}
+    return {str(q.get("key")) for q in asked
+            if any(isinstance(r, Mapping) and str(r.get("id")) in newer
+                   and r.get("hash") != index[str(r.get("id"))].hash
+                   for r in q.get("records") or ())}
 
 
 def earlier_applied(core: Any, session: str) -> list[tuple[str, str]]:

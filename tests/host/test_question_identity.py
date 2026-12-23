@@ -354,3 +354,28 @@ def test_362_a_question_its_earlier_answer_closed_at_filing_is_told(
     assert AGAIN not in [q["question"] for q in judge.to_ask(open_core(world), SESSION)]
     told = "\n".join(line.text for line in stop._questions_line(open_core(world), SESSION))
     assert "earlier version was applied" in told and AGAIN in told and "Every page" in told, told
+
+
+@pytest.mark.sr("SR-612")
+@pytest.mark.parametrize("confirm", [False, True])
+def test_612_an_earlier_answer_carries_only_until_a_newer_version_is_confirmed(
+        world: Path, hook_input: Any, confirm: bool) -> None:  # noqa: F811
+    """The owner's answer 2026-12-23: Q1 answered at version 1; the record is reworded. While
+    version 2 is a draft the answer carries to Q2; once version 2 is confirmed, Q2 is asked."""
+    from understand.test_judge_job import approve
+
+    _ask(world, SESSION, FIRST, "pages", "judge-0000000000000001")
+    _answer_saying(world, hook_input, FIRST, "Every page")
+    path = world / ".iaso" / "requirements" / "SR-001.md"
+    path.chmod(0o644)
+    assert "Public pages load within two seconds" in path.read_text(encoding="utf-8")
+    path.write_text(path.read_text(encoding="utf-8").replace(
+        "Public pages load within two seconds", "Public pages load within two seconds, cached"),
+        encoding="utf-8")
+    if confirm:
+        approve(open_core(world), "SR-001")
+        assert open_core(world).status(["SR-001"])["SR-001"].confirmation == "confirmed"
+    _ask(world, SESSION, AGAIN, "pages", "judge-0000000000000002", rejudged=True)
+    [kept] = [q for q in questions.open_(world) + questions.archived(world)
+              if q.get("question") == AGAIN] or [{}]
+    assert bool(kept.get("earlier")) is not confirm, kept
