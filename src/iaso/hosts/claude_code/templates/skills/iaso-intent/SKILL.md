@@ -22,6 +22,9 @@ keeps the agents.
 What you tell the owner is in plain words: never an iaso command, flag or file name
 (`capture --prompt`), never your own steps or retries; a word of iaso's (judge, record,
 loop, repin) is explained in a few words the first time you use it.
+A command you give the owner, in a question or in your last message, is one only their eyes or
+hands can judge. Give it whole (`cd <absolute folder> && ...`), with what it shows, why it
+matters and what they asked for that it proves; never a bare `python app.py`.
 
 Open: `{iaso} intent open --wait` on the owner's words. It drafts the candidates (what will
 be done, what won't, assumptions labelled) and says which check it ran; act on that answer
