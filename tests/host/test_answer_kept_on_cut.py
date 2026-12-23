@@ -280,3 +280,31 @@ def test_a_malformed_kept_file_stops_neither_the_prompt_nor_the_other_answers(
     assert "check skipped" not in _type(repo, hook_input)
     assert _logged(repo) == ["later"]
     assert _kept(repo) == [] and len(list(good.parent.iterdir())) == 1   # set aside, not deleted
+
+
+def test_a_kept_reply_is_not_taken_as_read_because_a_later_one_was(repo: Path) -> None:
+    """The tidy job marks what it read; a reply logged afterwards at an earlier time was not."""
+    from iaso.understand import files, tidy
+
+    core = open_core(repo)
+
+    def reply(text: str, at: float | None = None) -> str:
+        return core.log_append_many("events", [("question-answer", {
+            "session": "s", "question": QUESTION, "answer": text, "via": "question-tool",
+            "free_text": True, "asked": {"key": "k", "keys": [], "records": []}})],
+            at=at)[0].digest
+
+    def read(*digests: str) -> None:
+        tidy._read_typed(core, files.make_job("tidy", "s", tidy.SCHEMA_ID, {
+            "answers": [{"id": d} for d in digests]}))
+
+    later = reply("only the slow ones")
+    read(later)
+    assert judge._typed_unread(core) == set()
+    kept = reply("wait for the other branch", at=time.time() - 60)
+    assert judge._typed_unread(core) == {"k"}
+    read(later, kept)
+    assert judge._typed_unread(core) == set()
+    # a mark written before marks named their answers still counts
+    core.log_append_many("events", [("answer-read", {"session": "s", "keys": ["k"]})])
+    assert judge._typed_unread(core) == set()

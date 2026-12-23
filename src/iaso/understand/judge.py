@@ -872,15 +872,26 @@ def _cli_questions(core: Any) -> list[Mapping[str, Any]]:
 def _typed_unread(core: Any) -> set[str]:
     """SR-212: the questions the owner replied to in their own words that the tidy job has not
     read yet. Such a reply closes the question it answers (``_closures``); this keeps a copy
-    on its topic, which it does not close, from being put to them before the reading."""
-    waiting: set[str] = set()
+    on its topic, which it does not close, from being put to them before the reading. A mark
+    names the replies it read: one logged later at the earlier time it was given
+    (``log.append_many``'s ``at``) sorts before the mark and was not read."""
+    return {key for keys in _typed_replies(core).values() for key in keys}
+
+
+def _typed_replies(core: Any) -> dict[str, set[str]]:
+    """The digest of each own-words reply still to read, with the question keys it answers."""
+    waiting: dict[str, set[str]] = {}
     for e in core.events():
         if e.kind == "question-answer" and e.payload.get("free_text") \
                 and isinstance(e.payload.get("asked"), Mapping):
-            waiting.add(str(e.payload["asked"].get("key")))
-            waiting.update(map(str, e.payload["asked"].get("keys") or ()))
-        elif e.kind == "answer-read":
-            waiting.difference_update(map(str, e.payload.get("keys") or ()))
+            waiting[e.digest] = {str(e.payload["asked"].get("key")),
+                                 *map(str, e.payload["asked"].get("keys") or ())}
+        elif e.kind == "answer-read" and "answers" in e.payload:
+            for digest in e.payload["answers"]:
+                waiting.pop(str(digest), None)
+        elif e.kind == "answer-read":       # an older mark names the keys alone
+            for keys in waiting.values():
+                keys.difference_update(map(str, e.payload.get("keys") or ()))
     return waiting
 
 
