@@ -163,10 +163,6 @@ def entry_for(core: Any, record: Any, statuses: Mapping[str, Any],
         linked = sources.linked(record)
         if linked:
             given["answers"] = linked
-        candidates = sources.select(text, given)
-        if candidates:
-            given["review_candidates"] = candidates
-            given["source_times"] = sources.source_times(given)
     return {"id": record.id, "hash": record.hash, "kind": record.kind,
             "text": text,
             "assumptions": _items(record.fields.get("assumptions")),
@@ -527,11 +523,9 @@ def _set_approvals(core: Any, job: Job, rounds: Mapping[str, tuple[Any, ...]],
         except SpecError:
             whole = []
         clear = {i: (rounds[i][1]["confidence"], rounds[i][2]) for i in whole if i in rounds}
-        # A prior verdict cannot clear a set member whose current evidence needs review
-        # or no longer fits. The record hash can stay the same when the owner speaks again.
+        # A prior verdict cannot clear a set member whose current evidence no longer fits.
         for item in entries_for(core, [i for i in whole if i not in clear]):
-            if (item["premise"].get("review_candidates")
-                    or verdict_cascade.input_size(job, item) > verdict_cascade.INPUT_MAX):
+            if verdict_cascade.input_size(job, item) > verdict_cascade.INPUT_MAX:
                 continue
             rid = item["id"]
             if (previous := _clear_before(core, index[rid])) is not None:
