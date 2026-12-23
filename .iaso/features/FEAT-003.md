@@ -18,5 +18,5 @@ links:
   to: INT-079
   pin:
     from: sha256:c17aeb109fc2c5b1d7b4565d6a0ec70c4d5ac3c8a16add5799e1c7798abc4d67
-    to: sha256:f26e14642164e914ad636fb9bedc9443d10e77d58fb2845091d2300f04e55f74
+    to: sha256:8b0098dcf5bd0ca0bcd7c846cfdf3beb99dc35f225c4a2c98aa67756ec27040b
 ---

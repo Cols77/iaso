@@ -22,7 +22,7 @@ links:
   to: INT-088
   pin:
     from: sha256:e92788cba5175ebfa77e9bd239d1d3bf35283d7eb674ba742a586df2c8cf270e
-    to: sha256:e77be4f7f24a242db21e77690c2fae1c228423f4cfa49fbded88ebed11d41820
+    to: sha256:70b58c22a7d9884f1cc99297b2303f3b385a08ef32b103a9f10cfdf5cbb015a9
 - kind: derives_from
   to: INT-081
   pin:
