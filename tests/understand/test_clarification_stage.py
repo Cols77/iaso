@@ -24,6 +24,7 @@ from understand.fakes import FakeDispatcher
 from understand.test_read_job import int_text, record_text
 
 SESSION = "s1"
+REPO_SRC = Path(__file__).resolve().parents[2] / "src/iaso"
 WORDS = "let me pick models in the settings pane"
 ROOT = Path(__file__).resolve().parents[2]
 BASES = ("plugin/skills", "src/iaso/hosts/claude_code/templates/skills")
@@ -436,13 +437,14 @@ def test_sr634_every_kind_the_judge_is_told_of_is_one_its_answer_may_hold() -> N
     """An unknown kind would discard the whole answer and leave the gate unjudged."""
     import re
 
-    here = Path(__file__).resolve().parents[2] / "src/iaso/understand"
+    here = REPO_SRC / "understand"
     told = re.findall(r"^- ([a-z-]+):", (here / "agents/coverage.md").read_text("utf-8"), re.M)
     schema = json.loads((here / "schemas/coverage.json").read_text("utf-8"))
     held = schema["properties"]["findings"]["items"]["properties"]["kind"]["enum"]
     assert told and sorted(told) == sorted(held)
 
 
+@pytest.mark.sr("SR-637")
 @pytest.mark.sr("SR-634")
 @pytest.mark.parametrize("kind", ["problem-uncovered", "no-check", "undefined-term"])
 def test_sr634_ex2_ex3_the_judge_reads_the_design_and_its_finding_reaches_the_owner(
@@ -468,3 +470,17 @@ def test_sr634_ex2_ex3_the_judge_reads_the_design_and_its_finding_reaches_the_ow
     assert "The pane folds." in given["design"]
     assert given["vocabulary"] == [
         {"term": "Pane", "also": ["panel"], "meaning": "One part of the screen."}]
+
+
+@pytest.mark.sr("SR-630")
+def test_sr630_ex4_the_judge_sees_which_problem_answer_is_missing(
+        intent: Path, models: FakeDispatcher, tmp_path: Path) -> None:
+    from iaso.api import open_core
+    from iaso.capture.capture import capture
+
+    capture(open_core(intent), {"updates": [{"id": "INT-001", "problem": {"who": "adopters"}}]})
+    models.script = {"coverage": {"findings": []}}
+    _clarify(intent, tmp_path)
+    assert models.ran("coverage")[0].inputs["intent"]["problem"] == {"who": "adopters"}
+    prompt = (REPO_SRC / "understand/agents/coverage.md").read_text("utf-8")
+    assert "each of the five problem answers that is missing" in " ".join(prompt.split())
