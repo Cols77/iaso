@@ -31,6 +31,7 @@ import sys
 import time
 import uuid
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -664,6 +665,38 @@ def _worktree_roots(paths: IasoPaths) -> list[Path]:
     return sorted(sibling_roots(paths), key=last_words, reverse=True)[:SIBLING_MAX]
 
 
+_shared: ContextVar[dict[str, LogEntry | None] | None] = ContextVar("iaso_shared", default=None)
+
+
+@contextlib.contextmanager
+def shared_reads() -> Iterator[None]:
+    """Inside, ``other_checkouts`` reads each entry file once however many checkouts ask: a
+    pass over N checkouts read every other one's words N times, minutes on a loaded machine
+    (case hook-question-answer-e98405d1). Entry files never change; the reads go at the end."""
+    token = _shared.set({})
+    try:
+        yield
+    finally:
+        _shared.reset(token)
+
+
+def _words_entry(folder: Path, name: str) -> LogEntry | None:
+    """One entry file of another checkout; None when unreadable or not matching its digest."""
+    path = str(folder / name)
+    held = _shared.get()
+    if held is not None and path in held:
+        return held[path]
+    try:
+        raw = _parse_entry(_read_file(path))
+    except OSError:
+        return None
+    entry = _to_entry("events", raw, -1, f"{folder.name}/{name}") \
+        if raw is not None and raw.get("digest") == entry_digest(raw) else None
+    if held is not None:
+        held[path] = entry
+    return entry
+
+
 def other_checkouts(paths: IasoPaths, kinds: Collection[str] | None = None) -> list[LogEntry]:
     """The owner's-words entries (``OWNER_WORDS_KINDS``) the repository's other checkouts
     logged: read-only, from their entry files, found through git's own files (DEC-116). They
@@ -682,15 +715,11 @@ def other_checkouts(paths: IasoPaths, kinds: Collection[str] | None = None) -> l
             except OSError:
                 continue
             for name in names:
-                try:
-                    raw = _parse_entry(_read_file(str(folder / kind / name)))
-                except OSError:
+                entry = _words_entry(folder / kind, name)
+                if entry is None or entry.digest in seen:
                     continue
-                digest = str(raw.get("digest", "")) if raw else ""
-                if raw is None or digest in seen or digest != entry_digest(raw):
-                    continue
-                seen.add(digest)
-                out.append(_to_entry("events", raw, -1, f"{kind}/{name}"))
+                seen.add(entry.digest)
+                out.append(entry)
     return out
 
 

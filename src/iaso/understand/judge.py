@@ -635,16 +635,17 @@ def unanswered_siblings(core: Any, session: str) -> list[tuple[Any, Mapping[str,
     from iaso.api import open_core
 
     out: list[tuple[Any, Mapping[str, Any], bool]] = []
-    for root in log.sibling_roots(core.paths):
-        if not list((Path(root) / ".iaso" / "session").glob(f"*/{QUESTIONS_FILE}")):
-            continue
-        try:
-            other = open_core(root)
-            mine = {q.get("key") for q in unanswered(other, session)}
-            out += [(other, q, q.get("key") in mine) for q in unanswered_anywhere(other)]
-            out += [(other, {"reworded": w}, True) for w in reworded(root, session)]
-        except Exception:  # noqa: BLE001 - a broken checkout never loses the owner's answer
-            continue
+    with log.shared_reads():
+        for root in log.sibling_roots(core.paths):
+            if not list((Path(root) / ".iaso" / "session").glob(f"*/{QUESTIONS_FILE}")):
+                continue
+            try:
+                other = open_core(root)
+                mine = {q.get("key") for q in unanswered(other, session)}
+                out += [(other, q, q.get("key") in mine) for q in unanswered_anywhere(other)]
+                out += [(other, {"reworded": w}, True) for w in reworded(root, session)]
+            except Exception:  # noqa: BLE001 - a broken checkout never loses the owner's answer
+                continue
     return out
 
 

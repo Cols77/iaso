@@ -90,6 +90,8 @@ MARKER_REASON = ("iaso: refused: the command names the agent session marker; the
                  "reads, changes or removes it.")
 LOG_REASON = ("iaso: refused: iaso's log under .iaso/log/ is written by iaso alone; the agent "
               "never edits it.")
+OWNER_REASON = ("iaso: refused: the owner store holds the owner's own words, written by iaso's "
+                "hooks alone; the agent never edits it.")
 
 # --------------------------------------------------------------------------- launchers
 
@@ -370,6 +372,8 @@ def denied(tool: str, tool_input: Mapping[str, Any] | None) -> str | None:
     if tool in EDIT_TOOLS:
         if any(_under_log(p) for p in _paths(tool_input)):
             return LOG_REASON
+        if any("/iaso-owner/" in p.replace("\\", "/") for p in _paths(tool_input)):   # SR-537
+            return OWNER_REASON
     return None
 
 

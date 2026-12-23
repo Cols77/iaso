@@ -9,7 +9,9 @@ unless a store had it, and another clone or developer has no store of this machi
 from __future__ import annotations
 
 import functools
+import os
 import subprocess
+import time
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -34,6 +36,49 @@ def record(root: Path | str, entry: Any) -> None:
     if target is not None:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.touch()
+
+
+KEPT = "kept"    # the answers an owner hook has not logged yet, in the store the guard protects
+
+
+def keep_answer(root: Path | str, answer: Mapping[str, Any]) -> Path | None:
+    """Case hook-question-answer-e98405d1: put what the owner answered on disk before anything
+    slow, so a cut loses nothing. The name is ``<time>.<pid>.<earlier tries>.json``: the
+    process working on it. None outside a git checkout, which has no store."""
+    from iaso.understand.files import write_json_atomic
+
+    store = IasoPaths(Path(root)).owner_store()
+    if store is None:
+        return None
+    path = store / KEPT / f"{time.time_ns()}.{os.getpid()}.0.json"
+    write_json_atomic(path, dict(answer))
+    return path
+
+
+def kept_answers(root: Path | str) -> list[Path]:
+    """The kept answers of every session and work copy, oldest first."""
+    store = IasoPaths(Path(root)).owner_store()
+    return [] if store is None else sorted((store / KEPT).glob("[0-9]*.json"))
+
+
+def _running(pid: int) -> bool:
+    from iaso.background import _alive
+
+    return _alive(pid)
+
+
+def take_answer(path: Path) -> tuple[Path, int] | None:
+    """Take over a kept answer whose process is gone: ``(its new path, tries before this)``.
+    None when that process still runs or another hook took it first (one rename wins)."""
+    stamp, pid, tries, _ = path.name.split(".")
+    if _running(int(pid)):
+        return None
+    mine = path.with_name(f"{stamp}.{os.getpid()}.{int(tries) + 1}.json")
+    try:
+        path.rename(mine)
+    except OSError:
+        return None
+    return mine, int(tries)
 
 
 @functools.lru_cache(maxsize=8)

@@ -108,6 +108,8 @@ class Kept:
         # nothing is owed by this hook (iaso's panel holds the session background): a cut,
         # the watchdog's included, prints nothing at all, not even the skip notice
         self.quiet = False
+        # said to the agent too when cut: a system message reaches the owner alone
+        self.agent = False
 
     def snapshot(self) -> list[str]:
         return list(self.lines)
@@ -302,7 +304,13 @@ def _cut_output(kept: Kept, notice: str, json_output: bool) -> str:
     if kept.quiet:
         return ""
     lines = [*kept.snapshot(), *([notice] if notice else [])]
-    return _notice("\n".join(lines), json_output) if lines else ""
+    if not lines:
+        return ""
+    text = "\n".join(lines)
+    if json_output and kept.agent and kept.lines:
+        return json.dumps({"systemMessage": text, **json.loads(
+            HookOutput(additional_context=text).render())}, ensure_ascii=False)
+    return _notice(text, json_output)
 
 
 def _once(ctx: HookContext | None, step: str = "") -> str:
