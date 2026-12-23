@@ -45,8 +45,12 @@ def waits_on(row: Mapping[str, Any]) -> str:
     """What an open case waits on, in words; empty when nothing holds it."""
     if row.get("duplicate_of"):
         return f"{row['duplicate_of']}, the same defect"
+    if row.get("parked"):
+        return "the same failure happening again: the owner left it parked"
     if row.get("waiting"):
         return str(row["waiting"])
+    if row.get("stopped"):
+        return "the owner's next turn, to be asked about with the others that stopped"
     if row.get("stage") == "held":
         return "a judge model"
     missing = str(row.get("report") or "").strip().rpartition("Missing: ")[2]

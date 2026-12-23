@@ -34,13 +34,21 @@ def build(core: Any, session: str, **context: Any) -> Job | None:
 def resume_picked(core: Any, session: str) -> list[str]:
     """SR-514: a case waiting at the model chooser whose question the owner answered in their
     session runs again, from the round it waited at, on the model they picked (``pick``). The
-    next job is a new one (its inputs name the pick); a case nobody answered stays as it is."""
+    next job is a new one (its inputs name the pick); a case nobody answered stays as it is.
+    SR-656: the cases they leave parked run no more; SR-654: an answer about a behaviour gives
+    its case the next step."""
+    from iaso import caseflow
     from iaso.understand import queue
 
     out: list[str] = []
     for case in debug.open_cases(core.root):
         pick, digest = selfdebug.picked(core, case)
-        if case.get("question") and pick:
+        if pick and case.get("asked"):
+            caseflow.answered(core.root, case, pick, digest)
+        elif pick == caseflow.PARK:
+            debug._update(core.root, [case["id"]], parked=True, question=None, waiting="",
+                          again=False, consumed=[*(case.get("consumed") or ()), digest])
+        elif case.get("question") and pick:
             job = build(core, session, case=case["id"], pick=pick, answer=digest)
             queue.enqueue(core, job)
             out.append(job.id)

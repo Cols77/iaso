@@ -143,11 +143,10 @@ def test_fix_end_clears_the_stage(iaso_repo: Path) -> None:
     assert fixed["stage"] == "" and fixed["pid"] == 0
 
 
-def test_a_reported_fix_clears_the_stage_and_names_what_it_waits_on(iaso_repo: Path) -> None:
+def test_a_stopped_case_clears_the_stage_and_waits_for_the_owner(iaso_repo: Path) -> None:
     case = _after(iaso_repo, Fixer(fixes_nothing), Meaning(True, "same"), rounds=1)
     assert case["stage"] == "" and case["pid"] == 0
-    waits = debug.loop_rows(iaso_repo)[0]["waits"]
-    assert waits.endswith("does not pass with the change")
+    assert "waits for the owner" in str(debug.loop_rows(iaso_repo)[0])
 
 
 def test_an_owner_outcome_leaves_stage_owner(iaso_repo: Path) -> None:

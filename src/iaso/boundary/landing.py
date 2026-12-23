@@ -16,6 +16,7 @@ and ask the owner about until the owner confirmed them."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -835,7 +836,7 @@ def _picked(root: Path, case: dict[str, Any]) -> str:
         return ""
 
 
-def lines(root: Path, workflow: str = "") -> list[tuple[str, str]]:
+def lines(root: Path, workflow: str = "", session: str = "") -> list[tuple[str, str]]:
     """``(key, text)`` for the next turn: the latest landing's line, then the open debug cases
     (SR-300) with how many were resolved; ``workflow`` names the shipped workflow (SR-385)."""
     from iaso.understand import summary
@@ -850,18 +851,17 @@ def lines(root: Path, workflow: str = "") -> list[tuple[str, str]]:
         out.extend(proof_lines(Path(root), data.get("post_merge") or ()))
     except (OSError, ValueError, AttributeError):
         pass
-    from iaso import debug
+    from iaso import caseflow
 
-    for case in debug.open_cases(root):     # SR-514: a model chooser waits for the owner
-        ask = case.get("question")
-        if isinstance(ask, dict) and ask.get("question") and case.get("waiting") \
-                and not _picked(root, case):
-            labels = "; ".join(f"{o['label']} ({o['description']})" for o in ask["options"])
-            out.append((f"model-pick:{case['id']}:{len(labels)}",
-                        f"iaso: {case['id']} waits for the owner's model pick. Ask it once with "
-                        f"the question tool, the question text exactly as: {ask['question']} "
-                        f"Options (label exactly, with its description): {labels}. Nothing else "
-                        "to do: iaso runs the case again on the answer."))
+    # SR-656: every case iaso stopped on, in one question at the owner's next turn
+    ask = caseflow.ask_stopped(Path(root), session, lambda case: bool(_picked(root, case)))
+    if ask:
+        labels = "; ".join(f"{o['label']} ({o['description']})" for o in ask["options"])
+        out.append((f"model-pick:{hashlib.sha256(ask['question'].encode()).hexdigest()[:12]}",
+                    "iaso: the defects iaso stopped on wait for the owner's pick. Ask once with "
+                    f"the question tool, the question text exactly as: {ask['question']} "
+                    f"Options (label exactly, with its description): {labels}. Nothing else "
+                    "to do: iaso goes on by itself on the answer."))
     open_rows, resolved = summary.open_cases(root)
     if open_rows:
         out.append((f"cases:{len(open_rows)}:{resolved}",

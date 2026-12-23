@@ -123,7 +123,7 @@ def test_ex4_code_added_to_a_linked_file_is_checked_against_its_requirement(
     out, _, _ = _gfix(iaso_repo, fixer, judge, rounds=1)
     assert judge.within_asked, "the judge was never asked whether the added code is in SR-001"
     assert "rounded" in str(judge.within_asked[0])
-    assert out.state in ("owner", "reported") and _state(iaso_repo) == "open"
+    assert out.state == "waiting" and out.question and _state(iaso_repo) == "open"
     assert _fix_commits(iaso_repo) == "0"
 
 

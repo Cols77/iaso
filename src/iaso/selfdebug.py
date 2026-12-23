@@ -32,11 +32,25 @@ ID = re.compile(r"\b(?:SR|DEC|INT)-\d+\b")
 FIX_SCHEMA = {"type": "object", "required": ["test"], "additionalProperties": True,
               "properties": {"test": {"type": "string"},
                              "files": {"type": "array", "items": {"type": "string"}}}}
-DIAGNOSIS_SCHEMA = {"type": "object", "required": ["cause", "path"], "additionalProperties": True,
-                    "properties": {"cause": {"type": "string"}, "path": {"type": "string"}}}
+CHECK_SCHEMA = {"type": "object", "required": ["test", "why"], "additionalProperties": True,
+                "properties": {"test": {"type": "string"}, "same_as": {"type": "string"},
+                               "screen": {"type": "boolean"}, "where": {"type": "string"},
+                               "why": {"type": "string"}}}
+DIAGNOSIS_SCHEMA = {"type": "object", "required": ["cause", "path", "verdict"],
+                    "additionalProperties": True,
+                    "properties": {"cause": {"type": "string"}, "path": {"type": "string"},
+                                   "verdict": {"type": "string", "enum": [
+                                       "fixable", "several", "elsewhere", "requirement",
+                                       "evidence"]},
+                                   "parts": {"type": "array", "items": {"type": "string"}},
+                                   "waits_on": {"type": "string"},
+                                   "behaviour": {"type": "string"},
+                                   "missing": {"type": "string"}}}
 REVIEW_SCHEMA = {"type": "object", "required": ["ok", "findings"], "additionalProperties": True,
                  "properties": {"ok": {"type": "boolean"},
-                                "findings": {"type": "array", "items": {"type": "string"}}}}
+                                "findings": {"type": "array", "items": {"type": "string"}},
+                                "why": {"type": "string",
+                                        "enum": ["wrong-fix", "wrong-cause", "not-here"]}}}
 READ_ONLY = "Read,Grep,Glob"       # SR-388: the diagnosis and the review get no editing tool
 TIME_LIMIT = "stopped at the time limit"
 RERUN_TIMEOUT_S = 600.0                      # a direct pytest run of named tests
@@ -46,7 +60,8 @@ LATE = f"the covering tests {TIME_LIMIT} {TIME_LIMIT_TRIES} times"
 
 @dataclass
 class Outcome:
-    state: str                  # fixed | landed | owner | held | reported | refused | waiting
+    # fixed | landed | closed | aside | owner | held | reported | refused | waiting
+    state: str
     branch: str = ""
     detail: str = ""
     line: str = ""              # a line to say once (the judge could not be reached)
@@ -75,17 +90,18 @@ def _larger(size: str, model: str, bench: dict[str, Any] | None, *,
     return sorted(keep, key=lambda o: LEVELS.index(o["size"]))
 
 
-WAIT_KEYS = ("waiting", "question", "tried", "next_round", "benchmark", "resume_pick")
+WAIT_KEYS = ("waiting", "question", "tried", "benchmark", "resume_pick", "stopped", "parked",
+             "level", "model", "cause", "on")
 
 
 def picked(core: Any, case: dict[str, Any]) -> tuple[str, str]:
-    """``(label, digest)`` of the owner's answer to the case's saved model chooser: the latest
-    question-tool answer (``provider:model``) to exactly that question that no run has taken yet
+    """``(label, digest)`` of the owner's answer to the case's saved question: the latest
+    question-tool answer (one of its labels) to exactly that question that no run has taken yet
     (``consumed`` holds the digests taken), else ``("", "")``. Asked in the owner's session;
     the question-answer hook logged it. An old answer never answers a later, equal wait."""
     from iaso.log import last_of
 
-    ask = case.get("question")
+    ask = case.get("question") or case.get("asked")
     if not isinstance(ask, dict) or not ask.get("question"):
         return "", ""
     labels = [o["label"] for o in ask.get("options") or ()]
@@ -385,16 +401,16 @@ def _runner(wt_core: Any) -> Runner:
     return run
 
 
-def _changed(wt: Path) -> list[str]:
+def _changed(wt: Path, base: str = "HEAD") -> list[str]:
     # --sparse: the work copy leaves the log out (SR-400), yet its test runs write entries there
     _git(wt, "add", "-A", "--sparse")
-    return _git(wt, "diff", "--cached", "--name-only", "HEAD").split()
+    return _git(wt, "diff", "--cached", "--name-only", base).split()
 
 
-def _staged(wt: Path) -> str:
-    """The change in the worktree against HEAD, staged; without the log entries."""
+def _staged(wt: Path, base: str = "HEAD") -> str:
+    """The change in the worktree against ``base``, staged; without the log entries."""
     _changed(wt)
-    return _git(wt, "diff", "--cached", "HEAD", "--", ".", f":(exclude){state_dir(wt).name}/log")
+    return _git(wt, "diff", "--cached", base, "--", ".", f":(exclude){state_dir(wt).name}/log")
 
 
 def _undo(wt: Path) -> None:
@@ -410,11 +426,19 @@ def keep_round(wt: Path, label: str) -> None:
         _git(wt, "commit", "-q", "--no-verify", "-m", f"iaso fixer: {label}"[:200])
 
 
+def _take_out(wt: Path, before: str, label: str) -> None:
+    """The attempt kept since ``before`` stays in the branch's history and out of its code: a
+    fix of the wrong cause, or one the owner has to decide on, is not built on."""
+    if _git(wt, "rev-parse", "HEAD").strip() != before:
+        _git(wt, "revert", "-n", "HEAD")
+        keep_round(wt, label)
+
+
 def _touched(wt_core: Any, wt: Path) -> dict[str, str]:
     """The text of the records that link to a file the change touches."""
     from iaso.understand.judge import record_text
 
-    changed = set(_changed(wt))
+    changed = set(_changed(wt, _base(wt)))
     return {r.id: record_text(r) for r in wt_core.index().values()
             if any((link.target.path or "") in changed for link in getattr(r, "links", ()))}
 
@@ -460,7 +484,7 @@ def _covering(wt: Path, paths: list[str], runner: Runner) -> tuple[bool, str]:
         if ok:
             return ok, said
         failed, late = getattr(said, "failed", ()), _late(said)
-        changed = set(_changed(wt))
+        changed = set(_changed(wt, _base(wt)))
         for test in failed:
             ok, alone = runner([test])
             if ok:
@@ -504,11 +528,12 @@ def _trace_new_code(core: Any, wt_core: Any, wt: Path, case: dict[str, Any],
     from iaso.capture.records import new_record
     from iaso.contracts import Target
 
-    _changed(wt)
+    base = _base(wt)
+    changed = set(_changed(wt, base))       # the whole fix, the rounds kept before this one too
     index = wt_core.index()
     linked = {link.target.path: r for r in index.values() for link in r.links
               if link.target.path}
-    new = _git(wt, "diff", "--cached", "--diff-filter=A", "--name-only", "HEAD").split()
+    new = _git(wt, "diff", "--cached", "--diff-filter=A", "--name-only", base).split()
     untraced = [p for p in new if p.startswith("src/") and p not in linked]
     made = []
     for path in untraced:
@@ -535,8 +560,8 @@ def _trace_new_code(core: Any, wt_core: Any, wt: Path, case: dict[str, Any],
         core.log_append("events", "selfdebug-guard", {"case": case["id"], "untraced": untraced,
                                                       "records": made})
     for path, record in linked.items():
-        if path not in new and path in set(_changed(wt)) and asker:
-            added = [ln for ln in _git(wt, "diff", "--cached", "-U0", "HEAD", "--", path)
+        if path in changed and asker:
+            added = [ln for ln in _git(wt, "diff", "--cached", "-U0", base, "--", path)
                      .splitlines() if ln.startswith("+") and not ln.startswith("+++")]
             if any(re.match(r"\+\s*(def|class) ", ln) for ln in added):   # new behaviour
                 meaning = asker(requirement=_requirement_text(record), path=path,
@@ -566,10 +591,11 @@ def _rewritten(wt: Path) -> list[tuple[str, str]]:
     """SR-499 EX-3: the requirements and intents the fix rewords, removes or unlinks by editing
     their files; a record the guard step writes is new, so not in HEAD, and not counted."""
     out = []
-    for path in _changed(wt):
+    base = _base(wt)
+    for path in _changed(wt, base):
         if not re.match(r"\.iaso/(requirements|intents)/[^/]+\.md$", path):
             continue
-        before = _front(_git(wt, "show", f"HEAD:{path}", check=False))
+        before = _front(_git(wt, "show", f"{base}:{path}", check=False))
         if not before:
             continue
         after = _front((wt / path).read_text("utf-8")) if (wt / path).exists() else {}
@@ -632,7 +658,7 @@ def _checked(core: Any, wt_core: Any, wt: Path, test: str, runner: Runner, judge
     if _late(said):
         return "late", too_long
     if not ok:
-        return "fail", f"the test {test} does not pass with the change"
+        return "fail", f"the test {test} does not pass with the change: {said}"
     without = _without(wt, test, runner, "src")
     if without and _late(without[1]):
         return "late", too_long
@@ -646,7 +672,7 @@ def _checked(core: Any, wt_core: Any, wt: Path, test: str, runner: Runner, judge
             late.append(said)
         return ok, said
 
-    src = [p for p in _changed(wt) if p.startswith("src/")]
+    src = [p for p in _changed(wt, _base(wt)) if p.startswith("src/")]
     if src and not (ran := covering(src))[0]:
         return ("late", LATE) if late else ("fail", f"the covering tests do not pass ({ran[1]})")
     if rewritten := _rewritten(wt):     # SR-499 EX-3: only the owner changes what a record says
@@ -654,7 +680,7 @@ def _checked(core: Any, wt_core: Any, wt: Path, test: str, runner: Runner, judge
         text = (f"The automatic fix of iaso's fault {case['id']} would change what a "
                 "requirement says, or drop its link to the code: "
                 + "; ".join(said for _, said in rewritten) + ". Should the fix change it?")
-        judges.add_question(core, session, {
+        asked = {
             "key": judges.question_key(text), "job": f"selfdebug:{case['id']}",
             "records": [{"id": r} for r, _ in rewritten], "question": text, "header": "Self-fix",
             "options": [{"label": "Keep the record as it is (Recommended)",
@@ -663,7 +689,8 @@ def _checked(core: Any, wt_core: Any, wt: Path, test: str, runner: Runner, judge
                                         "never changes your intent on its own."},
                         {"label": "Change it",
                          "description": "The record is changed as the fix needs and reviewed "
-                                        "like any change you ask for."}]})
+                                        "like any change you ask for."}]}
+        _ask(core, session, case, [asked])
         return "owner", f"the fix would change {names}: one question asked"
     guarded = _trace_new_code(core, wt_core, wt, case, judge)    # SR-499
     if guarded:     # an unreachable judge holds the step, as anywhere else (INT-096 A-1)
@@ -677,9 +704,8 @@ def _checked(core: Any, wt_core: Any, wt: Path, test: str, runner: Runner, judge
                                                    "cases": found})
     left = [c for c in found if c["state"] != "resolved"]
     asked = judges.open_questions(wt_core, session) or _meaning_questions(wt_core, left, case)
-    for question in asked:
-        judges.add_question(core, session, question)
     if asked:
+        _ask(core, session, case, asked)
         named = ", ".join(str(c["case"]) for c in left) or "a requirement"
         return "owner", f"the judge reads the meaning of {named} as changed: one question asked"
     if late:
@@ -689,6 +715,17 @@ def _checked(core: Any, wt_core: Any, wt: Path, test: str, runner: Runner, judge
     if left:
         return "fail", "; ".join(f"{c['case']} is still open: {c['what']}" for c in left)
     return "", ""
+
+
+def _ask(core: Any, session: str, case: dict[str, Any], asked: list[dict[str, Any]]) -> None:
+    """The questions of a round, on the case too: the answer takes it up again
+    (``caseflow.answered``)."""
+    from iaso import caseflow
+    from iaso.understand import judge as judges
+
+    for question in asked:
+        judges.add_question(core, session, question)
+    debug._update(core.root, [case["id"]], asked=caseflow.ask_of(asked[0], "again"))
 
 
 def _meaning_questions(wt_core: Any, left: list[dict[str, Any]],
@@ -735,7 +772,7 @@ def _coauthor(model: str) -> str:
 
 
 def _commit(wt: Path, wt_core: Any, case: dict[str, Any], model: str) -> None:
-    changed = set(_changed(wt))
+    changed = set(_changed(wt, _base(wt)))
     srs = sorted({r.id for r in wt_core.index().values() if r.id.startswith("SR-")
                   for link in r.links if (link.target.path or "") in changed})
     text = f"Fix iaso for debug case {case['id']}: {case.get('detail', '')}"[:200]
@@ -748,15 +785,119 @@ def _commit(wt: Path, wt_core: Any, case: dict[str, Any], model: str) -> None:
         Path(f.name).unlink(missing_ok=True)
 
 
+def _model_named(model: str, first: str) -> str:
+    """The size of a model named by its own name; ``first`` when it is not listed."""
+    return next((o["size"] for o in _larger("haiku", "", None, strict=False)
+                 if o["model"] == model), first)
+
+
+def _limit(exc: Exception) -> str:
+    """SR-655: which limit stopped a run (``machine``: usage, disk, a lock; ``time``), or ""."""
+    text = str(exc)
+    if isinstance(exc, subprocess.TimeoutExpired) or text.startswith("timeout:"):
+        return "time"
+    # report-1515dad2: only the run's own failure (DispatchError, not the findings of a round)
+    # says the host cannot serve
+    if (isinstance(exc, DispatchError) and is_infra(text)) or getattr(exc, "errno", 0) == 28 \
+            or (text.startswith("git ") and GIT_BUSY.search(text)):
+        return "machine"
+    return ""
+
+
+GIT_BUSY = re.compile(r"\.lock'?: File exists|cannot lock ref|No space left on device", re.I)
+
+
+def _idle(root: Path, row: dict[str, Any], branch: str, pick: str | None) -> Outcome | None:
+    """Why no run starts on this case now, or None: it waits on something, or on the owner."""
+    from iaso import caseflow
+
+    if held := caseflow.held_by(root, row):
+        return Outcome("aside", branch, held)
+    if row.get("stopped") and not pick:
+        rounds = list(row.get("tried") or [])
+        ask = row.get("question")
+        return Outcome("waiting" if ask else "aside", branch, "iaso stopped on it; "
+                       "a larger model waits for the owner's pick", rounds=rounds, question=ask)
+    return None
+
+
+def _taken(benchmark: dict[str, Any] | None, model: str) -> bool:
+    """Whether a run limited to free models may use ``model``."""
+    return not (benchmark or {}).get("free_only") or any(
+        o["model"] == model for o in _larger("haiku", "", benchmark, strict=False))
+
+
+def _first_model(cfg: Any, benchmark: dict[str, Any] | None) -> tuple[str, str]:
+    """The size and model a case starts on; no model when a free-only run reaches none."""
+    from iaso.config import LEVELS, model_of
+    from iaso.understand import modelmenu
+
+    first = cfg.understand.repin_model
+    if benchmark and (benchmark.get("provider") or benchmark.get("free_only")):
+        # a model name counts as sonnet
+        up = _larger(first if first in LEVELS else "sonnet", "", benchmark, strict=False)
+        if up:
+            return up[0]["size"], up[0]["model"]
+        if benchmark.get("free_only"):      # never a paid model to start with
+            return first, ""
+    elif benchmark is None and (owned := modelmenu.pick("fixer")):
+        return _model_named(owned[1], first), owned[1]  # SR-481: the menu's pick
+    return first, model_of(cfg, first)
+
+
+def _check_first(core: Any, wt: Path, case: dict[str, Any], row: dict[str, Any], call: Any,
+                 runner: Runner) -> tuple[Outcome | None, dict[str, Any]]:
+    """SR-653: before any diagnosis, whether the case still fails on main and whether it is an
+    older case again: ``(the outcome that ends the run, or None; the check)``."""
+    from iaso import caseflow
+
+    root, branch, case_id = Path(core.root), f"debug/{_slug(case['id'])}", str(case["id"])
+    main = _git(root, "rev-parse", "HEAD").strip()
+    retry, why = row.get("retry"), ""
+    fails = caseflow.recorded(core, row) if row else None
+    if fails is None:
+        keep_round(wt, "round 0: work found in the copy")   # nothing there is lost
+        if not retry:
+            _git(wt, "checkout", "-q", "--detach", main)    # the agent reads today's main
+            try:
+                older = caseflow.older_open(root, case_id)
+                said = call(older)
+                why = str(said.get("why") or "")
+                same = str(said.get("same_as") or "")
+                if same in older:
+                    debug._update(root, [case_id], duplicate_of=same)
+                    return Outcome("aside", branch, f"the same defect as {same}: it ends "
+                                   "with it"), {}
+                retry = caseflow.test_of(wt, str(said.get("test") or ""))
+                debug._update(root, [case_id], screen=bool(said.get("screen")),
+                              where=str(said.get("where") or ""))
+            finally:
+                _undo(wt)
+                _git(wt, "checkout", "-q", branch)
+        got = caseflow.check(wt, main, row or case, retry, why, runner)
+    else:
+        got = {"happens": "yes" if fails else "no", "why": "its own step "
+               + ("still fails" if fails else "passes") + " on today's main"}
+    keep = {"retry": retry} if retry and got["happens"] == "yes" else {}
+    debug._update(root, [case_id], check=got, **keep)
+    if got["happens"] != "no":
+        return None, {**got, "test": (keep.get("retry") or {}).get("test", "")}
+    fixed = f"fixed by {got['commit']}" if got.get("commit") else "no longer fails"
+    debug.finish(root, case_id, closed=f"{fixed}: {got['why']}")
+    return Outcome("closed", branch, f"{fixed}: {got['why']}"), got
+
+
 def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
         runner: Runner | None = None, judge: Any = None, diagnoser: Any = None,
-        reviewer: Any = None, guard: Any = None, pick: str | None = None,
+        reviewer: Any = None, checker: Any = None, guard: Any = None, pick: str | None = None,
         benchmark: dict[str, Any] | None = None) -> Outcome:
-    """SR-514: a failed round never moves to a larger model by itself: the case waits with a
-    model chooser (``Outcome.question``, also saved in the case file) and runs again, from the
-    round it stopped at, with ``pick="<provider>:<model>"``; a ``benchmark`` run (a dict: allowed
-    providers, free_only, provider) waits too and only limits which models are offered."""
-    from iaso import stale
+    """One case, as far as it can go now (INT-184): the check (SR-653), the diagnosis and its
+    verdict (SR-654), then up to ``rounds`` counted rounds on the usual model, each failure
+    recorded with its reason, which decides the next step (SR-655). A case iaso stops on waits
+    for the owner's pick of a larger model (SR-656, SR-514): ``pick="<provider>:<model>"`` runs
+    one more round there. A ``benchmark`` run (a dict: allowed providers, free_only, provider)
+    limits which models are offered and may carry its pick made up front (``next``)."""
+    from iaso import caseflow, stale
     from iaso.api import open_core
     from iaso.judgment import waiting_line
     from iaso.progress import _alive
@@ -764,30 +905,33 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
     root = Path(core.root)
     if not _own(root):
         return handle(core, case, rounds=rounds, fixer=fixer, runner=runner, judge=judge,
-                      diagnoser=diagnoser, reviewer=reviewer, guard=guard, pick=pick,
-                      benchmark=benchmark)
-    branch = f"debug/{_slug(case['id'])}"
+                      diagnoser=diagnoser, reviewer=reviewer, checker=checker, guard=guard,
+                      pick=pick, benchmark=benchmark)
+    case_id, branch = str(case["id"]), f"debug/{_slug(case['id'])}"
     if landed(root, branch):        # an earlier fix is in HEAD: nothing to run, nothing to merge
-        debug.resolve(root, [case["id"]])
+        debug.resolve(root, [case_id])
         return Outcome("landed", branch, f"already landed: {branch}")
     from iaso.hosts.claude_code import claude_binary, claude_missing
 
     if claude_binary() is None and fixer is None:   # no work copy for a missing command
         return Outcome("waiting", branch, f"{claude_missing()}; "
                        "the case stays open and runs again when it is found")
-    saved = next((c for c in debug.all_cases(root) if c["id"] == case["id"]), {})
+    saved = next((c for c in debug.all_cases(root) if c["id"] == case_id), {})
     if saved.get("stage") in ("fix", "tests") and saved.get("pid") != os.getpid() \
             and _alive(saved.get("pid")):      # SR-658: every checkout's worker sees every case
         return Outcome("refused", branch, "another worker is fixing this case")
     pick = pick or saved.get("resume_pick") or None     # a resume that was cut off goes on
-    waiting = bool(saved.get("question") or saved.get("resume_pick"))   # a wait is open
-    if benchmark is None and waiting and saved.get("benchmark"):    # a free-only run stays so
+    if idle := _idle(root, saved, branch, pick):
+        return idle
+    if benchmark is None and saved.get("benchmark"):    # a free-only run stays so
         benchmark = saved["benchmark"]
-    if saved.get("question") and not pick:    # no pick: nothing runs
-        return Outcome("waiting", branch, saved.get("waiting") or "waiting for the owner's pick",
-                       rounds=list(saved.get("tried") or []), question=saved["question"])
+    tried = [str(t) for t in saved.get("tried") or case.get("tried") or []]
+    if pick and not _taken(benchmark, model := pick.split(":", 1)[-1]):
+        why = f"{model} is not a free model; a free-only run never uses a paid one"
+        debug._update(root, [case_id], waiting=why, resume_pick="")
+        return Outcome("waiting", branch, why, rounds=tried, question=saved.get("question"))
     try:
-        wt, branch = _worktree(root, case["id"])
+        wt, branch = _worktree(root, case_id)
     except workcopy.Refused as exc:
         return Outcome("refused", branch, str(exc), line=f"iaso: debug: {exc}")
     wt_core = open_core(wt)
@@ -799,179 +943,203 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
         with _out(guard):       # never wait for the heavy lock holding the guard
             return own(paths)
 
-    # SR-388: three stages, three agent runs; the diagnosis and the review are read-only
-    fixer = fixer or FixerDispatcher(session=session, root=root)
-    diagnoser = diagnoser or FixerDispatcher(
-        agent="diagnoser", schema=DIAGNOSIS_SCHEMA, mode="default", tools=READ_ONLY,
-        session=session, root=root)
-    reviewer = reviewer or FixerDispatcher(
-        agent="reviewer", schema=REVIEW_SCHEMA, mode="default", tools=READ_ONLY,
-        session=session, root=root)
-    # report-1515dad2, SR-514: earlier rounds' findings and the round reached survive any wait
-    # (a usage limit, the owner's pick): the run resumes at the round after the last one tried
+    # SR-388: separate agent runs; the diagnosis and the review are read-only
+    def agent(name: str, schema: dict[str, Any], **how: Any) -> FixerDispatcher:
+        return FixerDispatcher(agent=name, schema=schema, session=session, root=root, **how)
+
+    fixer = fixer or agent("fixer", FIX_SCHEMA)
+    checker = checker or agent("checker", CHECK_SCHEMA)
+    diagnoser = diagnoser or agent("diagnoser", DIAGNOSIS_SCHEMA, mode="default", tools=READ_ONLY)
+    reviewer = reviewer or agent("reviewer", REVIEW_SCHEMA, mode="default", tools=READ_ONLY)
     evidence = _evidence(core, case)
-    tried = [str(t) for t in saved.get("tried") or case.get("tried") or []]
-    start = min(len(tried) + 1, rounds)
-    if pick and waiting:   # kept until the resumed round has started: a kill loses no round
-        debug._update(root, [case["id"]], resume_pick=pick)
     from iaso.config import LEVELS, model_of
-    from iaso.understand import modelmenu
 
     cfg = core.config
     models = [{"stage": "evidence", "model": model_of(cfg, cfg.understand.judge_model)}]
-    end = ""      # what the case's stage reads once this fix ends: nothing, or why it waits
-    first = cfg.understand.repin_model
-    base = LEVELS.index(first) if first in LEVELS else 1   # a model name counts as sonnet
+    level, model = _first_model(cfg, benchmark)
+    if pick:        # the owner's pick (SR-514); shortcut: its provider is not routed
+        model = pick.split(":", 1)[-1]
+        level = _model_named(model, cfg.understand.repin_model)
+        debug._update(root, [case_id], resume_pick=pick)    # until its round ends: a kill
+        #                                                     loses neither the pick nor the round
+    elif not model:
+        why = "no free model is reachable"
+        debug.report(root, case_id, f"{why}. Missing: {why}.")
+        return Outcome("reported", branch, why, rounds=tried)
+    # report-1515dad2: the findings and the cause survive any wait, so a run goes on at the
+    # round it stopped at
+    start = len(tried) + 1
+    last = start if pick else max(rounds, start)
+    cause: dict[str, str] | None = saved.get("cause") or None
+    end = ""        # what the case's stage reads once this run ends
+    after: dict[str, Any] = {}      # what else the case file says then
 
-    def stage(call: Any, name: str, n: int, level: str, model: str, **given: Any) -> Any:
-        models.append({"stage": f"round {n} {name}", "level": level, "model": model})
-        debug._update(root, [case["id"]], models=models)   # SR-328: the model per stage
+    def stage(call: Any, name: str, n: int, **given: Any) -> Any:
+        models.append({"stage": f"round {n} {name}" if n else name, "level": level,
+                       "model": model})
+        debug._update(root, [case_id], models=models)   # SR-328: the model per stage
         with _out(guard):
             return call(round=n, case=case, worktree=wt, model=model, previous=list(tried),
                         **given)
 
+    def limited(kind: str, why: str) -> Outcome:
+        """SR-655: a limit is waited for and never counted; the same time limit twice in a row
+        is the same failure twice, so it stops the case."""
+        text = f"{why}; not counted as a round"
+        if kind == "time" and caseflow.same_failure(str(saved.get("limit") or ""), why):
+            tried.append(text)
+            return stop(why)
+        after.update(waiting=f"the limit it met: {why}", limit=why)
+        return Outcome("waiting", branch, f"{text}, the case stays open and runs again when it "
+                       "is gone", rounds=tried)
+
+    def stop(why: str) -> Outcome:
+        """SR-656: no more runs before the owner's pick; the chooser is saved in the case file,
+        and asked with the other stopped cases at the owner's next turn."""
+        row = {**saved, **case, "tried": tried, "level": level, "model": model}
+        ask = caseflow.question([row], benchmark)
+        nxt = LEVELS[LEVELS.index(level) + 1] if level in LEVELS[:-1] else None
+        word = (f"no larger model is set: the {nxt} size names {model} too"
+                if nxt and model_of(cfg, nxt) == model else f"the rounds on {model} failed")
+        if ask is None:     # SR-514 EX-3: said, and no defect report
+            word = f"{word} and no larger model is reachable here"
+        after.update(stopped=True, question=ask, waiting="" if ask else caseflow.NO_LARGER,
+                     level=level, model=model, benchmark=benchmark, resume_pick="", limit="")
+        return Outcome("waiting" if ask else "owner", branch,
+                       f"{word}: {why}. The attempts are commits on {branch}", rounds=tried,
+                       question=ask)
+
     with _job_env():
+        n = 0
         try:
-            for n in range(start, rounds + 1):
-                debug._update(root, [case["id"]], stage="fix", round=n, pid=os.getpid())
-                if n == start:
-                    level, model = first, model_of(cfg, first)
-                    if pick:    # the owner's pick (SR-514); shortcut: its provider is not routed
-                        model = pick.split(":", 1)[-1]
-                        if benchmark and benchmark.get("free_only") and not any(
-                                o["model"] == model for o in _larger("haiku", "", benchmark,
-                                                                     strict=False)):
-                            end, why = "owner", (f"{model} is not a free model; a free-only "
-                                                 "run never uses a paid one")
-                            debug._update(root, [case["id"]], waiting=why, resume_pick="",
-                                          question=saved.get("question"))
-                            return Outcome("waiting", branch, why, rounds=tried,
-                                           question=saved.get("question"))
-                        level = next((o["size"] for o in _larger("haiku", "", None, strict=False)
-                                      if o["model"] == model), first)
-                        if saved.get("question"):   # the round has started: the wait is over
-                            debug._update(root, [case["id"]], waiting="", question=None)
-                    elif benchmark and (benchmark.get("provider") or benchmark.get("free_only")):
-                        up = _larger(LEVELS[base], "", benchmark, strict=False)
-                        if up:
-                            level, model = up[0]["size"], up[0]["model"]
-                        elif benchmark.get("free_only"):     # never a paid model to start with
-                            state, why = "fail", "no free model is reachable"
-                            break
-                    elif benchmark is None and (owned := modelmenu.pick("fixer")):
-                        model = owned[1]    # SR-481: the menu's pick; its provider routes
-                        level = next((o["size"] for o in _larger("haiku", "", None, strict=False)
-                                      if o["model"] == model), first)
-                else:
-                    up = _larger(level, model, benchmark)
-                    pre = (benchmark or {}).get("next")     # an unattended run's pre-pick
-                    if pre is None and benchmark is not None:   # SR-545: else the settings pane's
+            debug._update(root, [case_id], stage="fix", round=start, pid=os.getpid(), on=None,
+                          duplicate_of=None, asked=None, waiting="", question=None)
+            checked = saved.get("check")
+            if not (checked or tried or pick):
+                try:
+                    done, checked = _check_first(
+                        core, wt, case, saved, lambda older: stage(
+                            checker, "check", 0, evidence=evidence, older_cases=older), runner)
+                except Exception as exc:  # noqa: BLE001 - a check that breaks closes nothing
+                    if kind := _limit(exc):
+                        return limited(kind, str(exc))
+                    done, checked = None, {"happens": "cannot",
+                                           "why": f"{type(exc).__name__}: {exc}"[:300]}
+                    debug._update(root, [case_id], check=checked)
+                if done:
+                    return done
+            retry = next((c for c in debug.all_cases(root) if c["id"] == case_id),
+                         {}).get("retry")
+            if retry:       # the check's failing test, ready for the fixer
+                checked = {**(checked or {}), "test": retry["test"]}
+            for n in range(start, last + 1):
+                debug._update(root, [case_id], stage="fix", round=n)
+                if n > start:       # an unattended run's pick made up front (SR-514, SR-545)
+                    pre = (benchmark or {}).get("next")
+                    if pre is None and benchmark is not None:
                         from iaso.settingspane import self_fix
 
                         pre = self_fix()
-                    moved = ""
-                    if pre == "stay" or (pre == "up" and up):
-                        # SR-514: the owner's pick made up front; the run goes on and logs it
-                        if pre == "up":
+                    up = _larger(level, model, benchmark) if pre == "up" else []
+                    if pre == "up" and not up:
+                        return stop(tried[-1])
+                    if pre in ("up", "stay"):
+                        if up:
                             level, model = up[0]["size"], up[0]["model"]
-                        moved = (f"stays on {model}" if pre == "stay" else
-                                 f"moved up to {up[0]['provider']}:{model}")
+                        moved = (f"moved up to {up[0]['provider']}:{model}" if up
+                                 else f"stays on {model}")
                         models.append({"stage": f"round {n} model", "level": level,
                                        "model": model, "by": f"the run's pre-pick: {moved}"})
-                        debug._update(root, [case["id"]], models=models)
-                        print(f"iaso: debug case {case['id']}: round {n} {moved} "
+                        debug._update(root, [case_id], models=models)
+                        print(f"iaso: debug case {case_id}: round {n} {moved} "
                               "(the run's pre-pick)")
-                    if not moved:
-                        # SR-514: with no pre-pick, every run, benchmark or not, waits for the pick
-                        last = level == LEVELS[-1]
-                        nxt = None if last else LEVELS[LEVELS.index(level) + 1]
-                        if not up:      # SR-514 EX-3: say so and stop; no defect report
-                            end, why = "owner", (f"the round on {model} failed and no larger "
-                                                 "model is reachable here; the case stops; "
-                                                 f"the attempts are commits on {branch}")
-                            debug._update(root, [case["id"]], waiting=why, question=None,
-                                          tried=[], next_round=0, resume_pick="",
-                                          benchmark=None)
-                            return Outcome("owner", branch, why, rounds=tried)
-                        word = (f"no larger model is set: the {nxt} size names {model} too"
-                                if nxt and model_of(cfg, nxt) == model else
-                                f"the round on {model} failed")
-                        end = "owner"
-                        ask = {"question": f"iaso debug case {case['id']}: {word}. Which "
-                                           "larger model should the next round use?",
-                               "options": [{"label": f"{o['provider']}:{o['model']}",
-                                            "description": o.get("reason")
-                                            or f"a {o['size']} model"} for o in up]}
-                        # readable from the case file, not only the returned Outcome
-                        debug._update(root, [case["id"]], stage="owner", waiting=f"{word}; choose "
-                                      "the model of the next round", question=ask, tried=tried,
-                                      next_round=n, benchmark=benchmark, resume_pick="")
-                        return Outcome("waiting", branch, f"{word}; choose the model of the next "
-                                       "round", rounds=tried, question=ask)
+                why_not = ""        # what the review says went wrong
                 try:
-                    before = _staged(wt)
-                    said = stage(diagnoser, "diagnosis", n, level, model, evidence=evidence)
-                    slip = ""   # DEC-777: the stage's slip, not the fix's failure: undo, go on
-                    if _staged(wt) != before:
-                        _undo(wt)
-                        slip = "the read-only diagnosis changed a file; the change was undone"
-                    cause = {"cause": str(said.get("cause") or ""),
-                             "path": str(said.get("path") or "")}
-                    got = stage(fixer, "fix", n, level, model, evidence=evidence,
-                                diagnosis=cause)
-                    test = str(got.get("test") or "")
-                    state, why = ("", "") if test else ("fail", "the fixer named no test")
-                    note = _noted(slip, _put_back(core, wt, case) if not state else "")
+                    slip = ""
+                    if cause is None:
+                        before = _staged(wt)
+                        said = stage(diagnoser, "diagnosis", n, evidence=evidence, check=checked)
+                        if _staged(wt) != before:   # DEC-777: the stage's slip, not the fix's
+                            _undo(wt)
+                            slip = ("the read-only diagnosis changed a file; the change was "
+                                    "undone")
+                        verdict = caseflow.verdict_of(said)
+                        if verdict and verdict != "fixable":
+                            end, text = caseflow.set_aside(core, root, case, said, session)
+                            end, state = ("owner", "owner") if end == "owner" else ("", "aside")
+                            return Outcome(state, branch, text, rounds=tried)
+                        if verdict:
+                            cause = {"cause": str(said.get("cause") or ""),
+                                     "path": str(said.get("path") or "")}
+                            debug._update(root, [case_id], cause=cause)
+                    state, why, note, test = "", "", slip, ""
+                    if cause is None:       # SR-654 EX-5: no fixer runs on it
+                        state, why = "fail", "the diagnosis gave no usable verdict"
+                    else:
+                        before = begun = _staged(wt)    # a held or cut run left its work
+                        if retry and caseflow.put(wt, retry):
+                            before = _staged(wt)
+                        got = stage(fixer, "fix", n, evidence=evidence, diagnosis=cause,
+                                    check=checked)
+                        test = str(got.get("test") or "")
+                        if not begun and _staged(wt) == before:     # SR-655 EX-5
+                            state, why = "fail", "the fixer changed no file"
+                        elif not test:
+                            state, why = "fail", "the fixer named no test"
+                        else:
+                            note = _noted(slip, _put_back(core, wt, case))
                     if not state:
-                        seen = stage(reviewer, "review", n, level, model, cause=cause,
-                                     change=_staged(wt), records=_touched(wt_core, wt))
+                        seen = stage(reviewer, "review", n, cause=cause,
+                                     change=_staged(wt, _base(wt)), records=_touched(wt_core, wt))
                         if not seen.get("ok"):
+                            why_not = str(seen.get("why") or "wrong-fix")
                             state, why = "fail", "the review found: " + "; ".join(
                                 map(str, seen.get("findings") or ["it is not ok"]))
                     if not state:
-                        debug._update(root, [case["id"]], stage="tests")
+                        debug._update(root, [case_id], stage="tests")
                         state, why = _verify(core, wt_core, wt, test, runner, judge, baseline,
                                              session, case)
                     why = _noted(note, why)
                     if not state:       # a refused commit fails the round with its cause
+                        retry = retry or caseflow.test_of(wt, test)
                         _commit(wt, wt_core, case, model)
                 except Exception as exc:  # noqa: BLE001 - a round that crashes is a failed round
-                    # report-1515dad2: only the run's own failure (DispatchError, not the
-                    # findings of a round) says the host cannot serve
-                    if (isinstance(exc, DispatchError) and is_infra(str(exc))) \
-                            or getattr(exc, "errno", 0) == 28:
-                        return Outcome("waiting", branch, f"{exc}; not counted as a round, "
-                                       "the case stays open and runs again when it is gone",
-                                       rounds=tried)
+                    if kind := _limit(exc):
+                        return limited(kind, str(exc))
                     state, why = "fail", f"{type(exc).__name__}: {exc}"
+                kept = _git(wt, "rev-parse", "HEAD").strip()
                 if state == "owner":
                     end = "owner"
                     keep_round(wt, f"round {n} asks the owner: {why}")   # SR-326 EX-3, SR-534
+                    _take_out(wt, kept, f"round {n} taken out: the owner decides on it")
+                    after.update(tried=[*tried, f"round {n}: {why}"])
                     return Outcome("owner", branch, why, rounds=tried)
                 if state == "held":
                     end = "held"
                     line = waiting_line(root, "self-debug", why) or ""
                     return Outcome("held", branch, why, line, tried)
-                if not state:
-                    # DEC-317: ready to land
-                    debug._update(root, [case["id"]], branch=branch, waiting="", question=None,
-                                  tried=[], next_round=0, resume_pick="", benchmark=None)
-                    debug.resolve(root, [case["id"]])
+                if state == "late":
+                    return limited("time", why)
+                if not state:       # DEC-317: ready to land
+                    after.update(branch=branch, waiting="", question=None, tried=[], cause=None,
+                                 resume_pick="", benchmark=None, stopped=False, limit="",
+                                 retry=retry)
+                    debug.resolve(root, [case_id])
                     return Outcome("fixed", branch, _noted(f"fixed on {branch}", why),
                                    rounds=tried)
-                if state == "late":     # the environment's: no failed round, no level up
-                    break
                 tried.append(f"round {n}: {why}")
-                debug._update(root, [case["id"]], tried=tried)
+                if why_not in ("wrong-cause", "not-here"):  # diagnosed again before any fix
+                    cause = None
+                debug._update(root, [case_id], tried=tried, cause=cause, limit="",
+                              failed=why_not or "wrong-fix")
                 keep_round(wt, f"round {n} failed: {why}")   # SR-534: a failed round is a commit
+                if cause is None:
+                    _take_out(wt, kept, f"round {n} taken out: it fixed the wrong cause")
+                if len(tried) > 1 and caseflow.same_failure(tried[-1], tried[-2]):
+                    return stop(f"the same failure twice: {tried[-1]}")
+            return stop(tried[-1])
         finally:
-            debug._update(root, [case["id"]], stage=end, round=0, pid=0)
-    said = [*tried, f"not counted as a round: {why}"] if state == "late" else tried
-    text = "; ".join(said) + f". Missing: {why}. The attempts are commits on {branch}."
-    debug.report(root, case["id"], text)
-    # the resume (if any) is over: a later plain fix() starts fresh, not at the old round
-    debug._update(root, [case["id"]], resume_pick="", next_round=0, tried=[], benchmark=None)
-    return Outcome("reported", branch, text, rounds=tried)
+            debug._update(root, [case_id], stage=end, round=0, pid=0, **after)
 
 
 def handle(core: Any, case: dict[str, Any], **kw: Any) -> Outcome:

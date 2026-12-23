@@ -148,6 +148,7 @@ def open_case(root: Path | str, *, id: str, kind: str, target: str, detail: str,
             return _write_case(root, row, queue=True)
         if old is not None and (old.get("state") == "open"
                                 or (old.get("branch") and not old.get("landed"))):
+            _seen_again(root, old, detail, log)
             return str(old["id"])  # still open, or its fix waits to land: nothing new
         landed = (old or {}).get("landed") or (issue or {}).get("fix")
         if landed and build.outdated(root)[0]:   # SR-357 EX-2: fixed in main, not loaded here
@@ -159,7 +160,9 @@ def open_case(root: Path | str, *, id: str, kind: str, target: str, detail: str,
                "landed": landed}
         was = {k: str(v) for k, v in was.items() if v}
         kept = {k: v for k, v in row.items() if k not in (
-            "branch", "landed", "proven", "closed", "report", "stage", "round", "pid")}
+            "branch", "landed", "proven", "closed", "report", "stage", "round", "pid", "tried",
+            "cause", "stopped", "parked", "on", "waiting", "question", "asked", "duplicate_of",
+            "check")}
         return _write_case(root, {**kept, "state": "open", "session": where, "detail": detail,
                                   "came_back": where,
                                   "history": [*prior.get("history", []), was]},
@@ -222,6 +225,44 @@ def _write_case(root: Path | str, row: dict[str, Any], queue: bool = False) -> s
     return str(row["id"])
 
 
+def _seen_again(root: Path | str, row: dict[str, Any], detail: str, log: str) -> None:
+    """A failure seen again takes up the case that waited for it: one with too little evidence
+    is diagnosed again with the new one (SR-654 EX-4), a parked one goes back to the owner's
+    next question, saying so (SR-656 EX-4)."""
+    if (row.get("on") or {}).get("kind") in ("evidence", "tool"):
+        release(root, str(row["id"]), detail=detail, log=log or row.get("log", ""))
+    elif row.get("parked"):
+        _update(root, [str(row["id"])], parked=False, again=True, waiting="", stopped=True)
+
+
+def release(root: Path | str, case_id: str, **fields: Any) -> None:
+    """What the case waited on is there: it is taken up again."""
+    _update(root, [case_id], **{"on": None, "waiting": "", "stage": "", "check": None,
+                                "cause": None, **fields})
+    _queue_fix(root, case_id)
+
+
+def finish(root: Path | str, case_id: str, **how: str) -> None:
+    """SR-653 EX-2, SR-654: end a case (``closed`` with the reason, or ``proven`` with the date)
+    and, with it, the cases that are the same defect and the report all of whose parts have
+    ended; a case that waited on it is taken up again."""
+    _update(root, [case_id], state="resolved", waiting="", question=None, asked=None, on=None,
+            stage="", stopped=False, parked=False, **how)
+    rows = {str(r["id"]): r for r in all_cases(root)}
+    said = how.get("closed") or "its fix is confirmed"
+    for other, row in rows.items():
+        if state(row) in casestate.DONE:
+            continue
+        on = row.get("on") or {}
+        if row.get("duplicate_of") == case_id:
+            finish(root, other, closed=f"the same defect as {case_id}: {said}")
+        elif on.get("kind") == "parts" and case_id in on["what"] and all(
+                p not in rows or state(rows[p]) in casestate.DONE for p in on["what"]):
+            finish(root, other, closed="each of its parts has ended")
+        elif on.get("kind") == "case" and on.get("what") == case_id:
+            release(root, other)
+
+
 TRIAGE_SCHEMA = {"type": "object", "required": ["verdict"], "additionalProperties": False,
                  "properties": {"verdict": {"type": "string", "enum": ["fault", "new-behaviour"]}}}
 TRIAGE_SYSTEM = ("You read one report filed against iaso. Answer fault when it says iaso does "
@@ -268,7 +309,9 @@ def _triaged(root: Path | str, row: dict[str, Any]) -> bool:
         return False
     text = (f'You asked for something new: "{row.get("detail")}". It is not a fault, so it is '
             "not sent to the fixer. Open an intent loop on it, or drop it?")
-    judge.add_question(core, str(row.get("session") or stale.current_session(root)), {
+    from iaso import caseflow
+
+    asked = {
         "key": judge.question_key(text), "job": f"debug:{row['id']}", "records": [],
         "principle": "", "blocking": False, "diagram": False, "reword": False,
         "question": text, "header": "Report",
@@ -278,8 +321,9 @@ def _triaged(root: Path | str, row: dict[str, Any]) -> bool:
                                     "request adds behaviour, which an intent loop builds."},
                     {"label": "Drop it",
                      "description": "Does: the report is set aside. Leaves undone: the "
-                                    "behaviour is not built."}]})
-    _update(root, [row["id"]], stage="owner")
+                                    "behaviour is not built."}]}
+    judge.add_question(core, str(row.get("session") or stale.current_session(root)), asked)
+    _update(root, [row["id"]], stage="owner", asked=caseflow.ask_of(asked, "drop"))
     return False
 
 
@@ -533,6 +577,16 @@ def landed(root: Path | str, head: str) -> None:
                 ["git", "merge-base", "--is-ancestor", str(row["branch"]), head], cwd=root,
                 capture_output=True).returncode == 0:
             _update(root, [row["id"]], landed=head)
+    from iaso import caseflow
+
+    caseflow.landed_since(Path(root))       # SR-654 EX-1: a cause that has landed
+
+
+def in_main(root: Path | str, branch: str) -> bool:
+    """The branch has work of its own and its tip is in the main checkout's head."""
+    from iaso import selfdebug, workcopy
+
+    return selfdebug.landed(workcopy.main_root(Path(root)), branch)
 
 
 def merge_duplicates(root: Path | str) -> list[str]:
@@ -794,7 +848,7 @@ def _fix(core: Any, ids: list[str], proof_evaluator: bool = False) -> int:
                 report(core.root, case_id, text)
                 unverified += 1
     return 0 if outcomes and not unverified and all(
-        o.state == "fixed" for _, o in outcomes) else 1
+        o.state in ("fixed", "closed") for _, o in outcomes) else 1
 
 
 def on_branch(core: Any, work: Any, *, dry_run: bool = False) -> tuple[Any, str]:
