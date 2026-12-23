@@ -153,7 +153,7 @@ def _in_progress(tree: Path) -> str:
 def _busy(tree: Path, serves: dict[str, Any]) -> str:
     """Why a copy is in use: a live session (its folder has no ``ended.json``) or process, a
     job not marked finished, an open debug case or loop, or any process working inside it."""
-    from iaso import debug, progress, selfdebug
+    from iaso import casestate, debug, progress, selfdebug
     from iaso.boundary.landing import _loop_reason
 
     main = main_root(tree)
@@ -172,7 +172,7 @@ def _busy(tree: Path, serves: dict[str, Any]) -> str:
                 return "a process works in it"
         except OSError:
             pass
-    for case in (c for c in debug.all_cases(main) if debug.state(c) != "resolved"):
+    for case in (c for c in debug.all_cases(main) if debug.state(c) not in casestate.DONE):
         if case["id"] == serves.get("case") or tree.name == f"debug-{selfdebug._slug(case['id'])}":
             return "an open debug case needs it"
     branch = _git(tree, "branch", "--show-current").strip()

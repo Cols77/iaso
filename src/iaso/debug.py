@@ -26,6 +26,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from iaso import casestate
 from iaso.paths import state_dir
 
 LINE = "iaso: debug: {n} cases, {resolved} resolved, {open} still in debugging"
@@ -48,7 +49,7 @@ PROVEN = ("iaso: the iaso defect you hit is proven fixed ({kind}: {detail}): not
 BACK_ELSEWHERE = ("iaso: the iaso defect you hit came back in another session ({kind}: "
                   "{detail}): the case is reopened there with its history ({n} earlier); "
                   "iaso debug lists it")
-LANDED = "landed, not proven"
+LANDED = casestate.LANDED
 LOCK_STALE_S = 30   # a case file is written in milliseconds
 REGISTER = ("known-issues.json",)  # under the records folder
 RECENT_DAYS = 14
@@ -348,13 +349,8 @@ def open_cases(root: Path | str) -> list[dict[str, Any]]:
 
 
 def state(row: dict[str, Any]) -> str:
-    """SR-356: ``open``, ``landed, not proven`` (its fix is in main, not yet checked live in a
-    session running that build) or ``resolved``; SR-520: a closed one is resolved, never proven."""
-    if row.get("state") == "open":
-        return "open"
-    if row.get("closed"):
-        return "resolved"
-    return LANDED if row.get("landed") and not row.get("proven") else "resolved"
+    """SR-657: the case's one state (``casestate``), the same wherever a case is shown."""
+    return casestate.state(row)
 
 
 def _update(root: Path | str, ids: list[str], **fields: Any) -> int:
@@ -369,7 +365,10 @@ def _update(root: Path | str, ids: list[str], **fields: Any) -> int:
             except (OSError, ValueError):
                 continue
             if any(row.get(k) != v for k, v in fields.items()):
-                _save(path, {**row, **fields})
+                new = {**row, **fields}
+                if state(new) != state(row):    # SR-658: since when it is in this state
+                    new["since"] = round(time.time(), 3)
+                _save(path, new)
                 changed += 1
     if changed:
         _touch(root)
@@ -385,8 +384,6 @@ def _touch(root: Path | str) -> None:
 def loop_rows(root: Path | str) -> list[dict[str, Any]]:
     """SR-391: one loop-list row per case iaso is fixing and not done with (a resolved,
     proven one is not listed); read only."""
-    from iaso.progress import _alive
-
     titles = {r["id"]: str(r.get("title") or "") for r in known_issues(root)}
     out: list[dict[str, Any]] = []
     plain: dict[str, dict[str, Any]] = {}     # symptom -> its one "fix not started" row
@@ -394,17 +391,19 @@ def loop_rows(root: Path | str) -> list[dict[str, Any]]:
         stage, live = str(row.get("stage") or ""), False
         left = ["the fix", "tests", "landing", "the live check"]
         waits, words = "", "open, fix not started"
-        if row.get("state") == "open" and (row.get("report") or stage == "owner"):
-            words, left, waits = "waits for the owner", ["the owner's answer"], "the owner"
-        elif row.get("state") == "open" and stage == "held":
-            words, left, waits = "held: no judge model", left, "a judge model"
-        elif row.get("branch") and not row.get("landed"):
-            words, left = "fix committed, waits to land", ["landing", "the live check"]
-        elif state(row) == LANDED:
-            words, left = "landed, not checked live", ["the live check"]
-        elif state(row) == "resolved":
+        now = state(row)
+        if now in casestate.DONE:
             continue
-        elif stage in ("fix", "tests") and _alive(row.get("pid")):
+        if now == casestate.OWNER:
+            words, left, waits = "waits for the owner", ["the owner's answer"], "the owner"
+        elif now == casestate.WAITING:
+            waits = casestate.waits_on(row)
+            words = "held: no judge model" if stage == "held" else f"waits on {waits}"[:200]
+        elif now == casestate.READY:
+            words, left = "fix committed, waits to land", ["landing", "the live check"]
+        elif now == LANDED:
+            words, left = "landed, not checked live", ["the live check"]
+        elif now == casestate.FIXING:
             live = True
             words, left = (f"fix being written (round {row.get('round')})", left[1:]) \
                 if stage == "fix" else ("fix written, tests running", left[2:])
@@ -615,7 +614,9 @@ def _store_cases(root: Path | str, found: list[dict[str, str]],
                 row["state"] = "resolved"
             if mine:
                 continue  # listed with the links
-        out.append({"case": row["id"], "state": state(row), "what": what(row),
+        # SR-519 EX-3: a rerun lists a case as resolved or open
+        out.append({"case": row["id"], "what": what(row),
+                    "state": "resolved" if state(row) in casestate.DONE else "open",
                     "filed_by": str(row.get("filed_by") or "unknown")})  # SR-507: old cases
     return out
 
@@ -639,8 +640,8 @@ def _list(root: Path | str, as_json: bool) -> int:
     found = [{"case": r["id"], "state": state(r),
               "what": what(r), "filed_by": str(r.get("filed_by") or "unknown")}  # SR-507
              for r in all_cases(root)]
-    still = sum(c["state"] == "open" for c in found)
-    resolved = sum(c["state"] == "resolved" for c in found)
+    resolved = sum(c["state"] in casestate.DONE for c in found)
+    still = len(found) - resolved
     if as_json:
         from iaso.cliutil import emit
 
@@ -663,7 +664,7 @@ def _done(root: Path | str, ids: list[str], reason: str = "") -> int:
     if reason:
         from iaso.progress import _alive
 
-        busy = [str(r["id"]) for r in all_cases(root) if r["id"] in ids and state(r) == "open"
+        busy = [str(r["id"]) for r in all_cases(root) if r["id"] in ids and r.get("state") == "open"
                 and _alive(r.get("pid"))]
         for case_id in busy:
             print(f"iaso: debug: {case_id} is not closed: its fixer is running (pid "
@@ -677,8 +678,9 @@ def _done(root: Path | str, ids: list[str], reason: str = "") -> int:
     held = [r["id"] for r in all_cases(root)
             if late and r["id"] in ids and state(r) == LANDED]
     for case_id in held:
-        print(f"iaso: debug: {case_id} stays {LANDED}: this session runs another build "
-              f"({built}); check it again once it runs the fix, then iaso debug done {case_id}")
+        print(f"iaso: debug: {case_id} stays {LANDED}: this session runs another "
+              f"build ({built}); check it again once it runs the fix, then iaso debug done "
+              f"{case_id}")
     done = _update(root, [i for i in ids if i not in held], state="resolved",
                    proven=datetime.date.today().isoformat())
     print(f"iaso: debug: {done} cases marked resolved")
@@ -903,7 +905,7 @@ def run(command: str, argv: list[str]) -> int:
         found += _store_cases(core.root, found, args.dry_run)
         if not args.dry_run:
             _elsewhere(core, {c["case"] for c in found if c["state"] == "open"})
-    resolved = sum(c["state"] not in ("open", LANDED) for c in found)
+    resolved = sum(c["state"] != "open" for c in found)
     if args.as_json:
         emit({"cases": found, "resolved": resolved}, True)
     else:

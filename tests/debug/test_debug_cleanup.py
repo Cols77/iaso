@@ -106,7 +106,7 @@ def close_as_stale(root: Path) -> dict:
 def test_sr520_ex1_done_with_a_reason_closes_the_case_listed_with_it_never_proven(
         repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     row = close_as_stale(repo)
-    assert debug.state(row) == "resolved" and row.get("closed") == REASON
+    assert debug.state(row) == "closed" and row.get("closed") == REASON      # SR-657
     assert "proven" not in row
     assert not any(key.startswith("proven:") for key, _ in debug.lines(repo, "s1"))
     capsys.readouterr()
