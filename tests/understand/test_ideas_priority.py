@@ -58,7 +58,7 @@ def test_648_ex3_an_agent_cannot_change_the_owners_ranking(repo, capsys) -> None
     assert '"x"' in asked["question"] and "it blocks us" in asked["question"]
     assert asked["options"][0]["label"] == "Now (Recommended)"
     pick(repo, "I-1", "rank", "Now (Recommended)")
-    assert run(repo, "rank", "I-1", "--owner") == 0
+    assert run(repo, "answer", "I-1") == 0
     assert (one(repo)["priority"], one(repo)["rated_by"]) == ("now", "owner")
     capsys.readouterr()
     assert run(repo, "rank", "I-1", "later", "--reason", "b") != 0
@@ -66,14 +66,14 @@ def test_648_ex3_an_agent_cannot_change_the_owners_ranking(repo, capsys) -> None
     # the owner changes their mind through the same question
     run(repo, "rank", "I-1", "later", "--reason", "less urgent", "--ask")
     pick(repo, "I-1", "rank", "Next")
-    assert run(repo, "rank", "I-1", "--owner") == 0 and one(repo)["priority"] == "next"
+    assert run(repo, "answer", "I-1") == 0 and one(repo)["priority"] == "next"
 
 
 def test_648_only_the_answer_to_iasos_own_question_ranks_for_the_owner(repo) -> None:
     ideas.add(repo, "x", why="w")
 
     def refused() -> bool:
-        return run(repo, "rank", "I-1", "--owner") != 0 and one(repo)["rated_by"] == ""
+        return run(repo, "answer", "I-1") != 0 and one(repo)["rated_by"] == ""
 
     assert refused()                                        # nothing was asked
     answer(repo, 'Is "x" important now?', "Now", ["Now", "Later"])      # the agent's question
@@ -86,8 +86,8 @@ def test_648_only_the_answer_to_iasos_own_question_ranks_for_the_owner(repo) -> 
     pick(repo, "I-1", "rank", "Now", via="read")            # not the question tool
     assert refused()
     pick(repo, "I-1", "rank", "Now")
-    assert run(repo, "rank", "I-1", "--owner") == 0
-    assert run(repo, "rank", "I-1", "--owner") != 0         # an answer is used once
+    assert run(repo, "answer", "I-1") == 0
+    assert run(repo, "answer", "I-1") != 0         # an answer is used once
 
 
 def test_648_the_latest_answer_counts(repo) -> None:
@@ -95,7 +95,7 @@ def test_648_the_latest_answer_counts(repo) -> None:
     run(repo, "rank", "I-1", "now", "--reason", "r", "--ask")
     pick(repo, "I-1", "rank", "Now")
     pick(repo, "I-1", "rank", "Later")
-    run(repo, "rank", "I-1", "--owner")
+    run(repo, "answer", "I-1")
     assert one(repo)["priority"] == "later"
 
 

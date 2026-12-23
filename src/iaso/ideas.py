@@ -13,7 +13,7 @@ import json
 import re
 import sys
 from collections.abc import Iterator, Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
@@ -26,6 +26,7 @@ PRIORITIES = ("now", "next", "later", "none")   # the order the list shows them 
 # shortcut: first guesses, to be tuned on the ideas gathered after the landing
 NEAR = 0.6
 SAME = 0.9
+KEPT_DAYS = 60
 
 
 class Unreadable(ValueError):
@@ -106,6 +107,8 @@ def new(rows: list[dict[str, Any]], text: str, *, by: str = "agent", why: str = 
 def _touch(row: dict[str, Any], **fields: Any) -> None:
     """Change an idea's own words, rating, research, links or state: its 60 days start again."""
     if any(row.get(k) != v for k, v in fields.items()):
+        if "text" in fields and row["text"] != fields["text"]:
+            row.pop("asked", None)   # a question about the old words decides nothing now
         row.update(fields, touched=_now())
 
 
@@ -181,6 +184,154 @@ def rank_question(row: dict[str, Any], priority: str, reason: str) -> dict[str, 
     because = f"\n\nSuggested: {priority}, because {reason}" if reason.strip() else ""
     return ask(row, "rank", f"How soon should this idea be done? {row['id']}: "
                             f"\"{row['text']}\"{because}", options, reason=reason)
+
+
+def _again(row: dict[str, Any]) -> None:
+    """The owner keeps the idea: its 60 days start again."""
+    row["touched"] = _now()
+
+
+def close(row: dict[str, Any], reason: str) -> None:
+    if not reason.strip():
+        raise ValueError(f"{row['id']} is closed with a reason only (--reason or --repeats)")
+    if row["state"] == "started":
+        raise ValueError(f"{row['id']} is started: its loop is given up first, by the owner")
+    row.pop("asked", None)
+    row.pop("yes", None)
+    _touch(row, state="closed", closed={"reason": " ".join(reason.split()), "at": _now()})
+
+
+def restore(row: dict[str, Any]) -> None:
+    """Bring a closed or stuck idea back whole."""
+    if row["state"] == "open":
+        raise ValueError(f"{row['id']} is open already")
+    for key in ("closed", "started", "asked", "yes"):
+        row.pop(key, None)
+    _touch(row, state="open")
+
+
+def old_question(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The one question about every idea of the owner untouched for 60 days, kept on the first;
+    None when there is none."""
+    old = _old(rows, "owner")
+    if not old:
+        return None
+    said = "\n".join(f"{r['id']}: \"{r['text']}\"" for r in old)
+    return ask(old[0], "old", f"These ideas of yours have not changed for {KEPT_DAYS} days. Do "
+               f"you still want them?\n\n{said}", [
+                   ("Keep them all", f"They stay on the list for another {KEPT_DAYS} days."),
+                   ("Close them all", "They leave the list; a closed idea can come back."),
+                   ("Choose one by one", "Each is asked about on its own.")],
+               ideas=[r["id"] for r in old])
+
+
+def _old(rows: list[dict[str, Any]], by: str) -> list[dict[str, Any]]:
+    since = (datetime.now(UTC) - timedelta(days=KEPT_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return [r for r in rows if r["state"] == "open" and r["by"] == by and r["touched"] < since]
+
+
+def due(rows: list[dict[str, Any]], root: Path | str) -> list[tuple[dict[str, Any], str]]:
+    """The ideas the next landing closes or asks about, each with why."""
+    from iaso.api import open_core
+    from iaso.workcopy import main_root
+
+    started = [r for r in rows if r["state"] == "started" and r["started"].get("intent")]
+    held = open_core(main_root(Path(root))).index() if started else {}
+    out = [(r, f"built by {r['started']['intent']}") for r in started
+           if r["started"]["intent"] in held]
+    out += [(r, f"nobody touched it for {KEPT_DAYS} days") for r in _old(rows, "agent")]
+    return out + [(r, f"the owner is asked whether to keep it: untouched for {KEPT_DAYS} days")
+                  for r in _old(rows, "owner")]
+
+
+def clean(root: Path | str) -> list[str]:
+    """SR-649: what a landing closes by itself: the ideas whose loop has landed and the agents'
+    ideas nobody touched for 60 days. The owner's old ideas are only asked about."""
+    out = []
+    if not path(root).exists():
+        return out
+    with change(root) as rows:
+        for row, why in due(rows, root):
+            if row["by"] == "owner" and row["state"] == "open":
+                continue
+            row["state"] = "open"      # its loop is over: nothing left to give up
+            close(row, why)
+            out.append(f"{row['id']} ({why})")
+    return out
+
+
+def landing_note(root: Path | str, landed: list[str]) -> str:
+    """What the session that landed is given: the open ideas with what landed, to close those
+    that repeat another or no longer apply, and the question about the owner's old ones."""
+    rows = load(root)
+    listed = [f"  {r['id']} (the {r['by']}'s, {r['priority']}): {r['text']}"
+              for r in ordered(rows)]
+    if not listed:
+        return ""
+    out = ["iaso: this landing brought " + ("; ".join(landed) or "no new intent")
+           + ". Close each open idea that repeats another (iaso ideas close <id> --repeats <id>) "
+           "or that no longer applies (--reason <why>); leave the others:", *listed]
+    if _old(rows, "owner"):
+        out.append("iaso: ideas of the owner's are old: run iaso ideas old and ask what it "
+                   "prints")
+    return "\n".join(out)
+
+
+def dropped(root: Path | str, idea: str) -> list[str]:
+    """SR-649: the owner gave up the loop started on ``idea``: it is open again, and they are
+    asked at once whether it stays."""
+    with change(root) as rows:
+        row = find(rows, idea)
+        if row["state"] != "started":
+            return []
+        restore(row)
+        return _question(ask(row, "dropped", (
+            f"You gave up the work on this idea. What should happen to it?\n\n{row['id']}: "
+            f"\"{row['text']}\""), [
+                ("Back on the list", "It stays open and can be started again."),
+                ("Close it", "It leaves the list; a closed idea can come back.")]),
+            f"iaso ideas answer {row['id']}")
+
+
+def answer(root: Path | str, rows: list[dict[str, Any]], idea: str) -> list[str]:
+    """Do what the owner picked in iaso's questions about ``idea`` (but the one that starts it)."""
+    row = find(rows, idea)
+    kinds = [k for k in row.get("asked") or {} if k != "start"]
+    if not kinds:
+        raise ValueError(f"nothing was asked of the owner about {idea}")
+    out: list[str] = []
+    problem = None
+    for kind in kinds:
+        try:
+            said, asked, _ = picked(root, row, kind)
+        except ValueError as exc:
+            problem = exc
+            continue
+        if kind == "rank":
+            rank(row, said.lower(), asked["reason"] or "the owner's pick", by="owner")
+            out.append(f"{idea} is at {row['priority']}, set by the owner")
+            continue
+        many = [find(rows, i) for i in asked.get("ideas", [idea])]
+        for one in (r for r in many if r["state"] == "open"):
+            if said == "Choose one by one":
+                out += _question(ask(one, "keep", (
+                    f"Do you still want this idea of yours?\n\n{one['id']}: "
+                    f"\"{one['text']}\""), [
+                        ("Keep it", f"It stays on the list for another {KEPT_DAYS} days."),
+                        ("Close it", "It leaves the list; a closed idea can come back.")]),
+                    f"iaso ideas answer {one['id']}")
+            elif said.startswith("Close"):
+                close(one, "the owner gave up its loop" if kind == "dropped"
+                      else "the owner no longer wants it")
+                out.append(f"{one['id']} is closed")
+            else:
+                _again(one)
+                out.append(f"{one['id']} stays on the list")
+        if row["state"] == "closed":
+            break
+    if not out and problem:
+        raise problem
+    return out
 
 
 def checked_research(raw: Any) -> dict[str, Any]:
@@ -538,13 +689,23 @@ def _parser() -> argparse.ArgumentParser:
     one = sub.add_parser("show", parents=[common], help="one idea in full")
     one.add_argument("idea")
     one = sub.add_parser("rank", parents=[common], help=(
-        "rate an idea as the agent; --ask: put it to the owner; --owner: apply their pick"))
+        "rate an idea as the agent; --ask: put it to the owner instead"))
     one.add_argument("idea")
     one.add_argument("priority", nargs="?", choices=PRIORITIES)
     one.add_argument("--reason", default="", help="why, in one line")
-    how = one.add_mutually_exclusive_group()
-    how.add_argument("--ask", action="store_true")
-    how.add_argument("--owner", action="store_true")
+    one.add_argument("--ask", action="store_true")
+    one = sub.add_parser("answer", parents=[common], help=(
+        "do what the owner picked in iaso's question about an idea"))
+    one.add_argument("idea")
+    one = sub.add_parser("close", parents=[common], help="close an idea with its reason")
+    one.add_argument("idea")
+    one.add_argument("--reason", default="")
+    one.add_argument("--repeats", help="the idea it repeats")
+    one = sub.add_parser("restore", parents=[common], help=(
+        "bring a closed idea back whole, when the owner asks for it"))
+    one.add_argument("idea")
+    sub.add_parser("old", parents=[common], help=(
+        "the one question about the owner's ideas untouched for 60 days"))
     one = sub.add_parser("research", parents=[common], help=(
         "save what was found: {findings: [{fact, source}], effort, risk, verdict}"))
     one.add_argument("idea")
@@ -565,15 +726,11 @@ def _question(question: Mapping[str, Any], then: str) -> list[str]:
 def _rank(root: Path, args: argparse.Namespace) -> list[str]:
     with change(root) as rows:
         row = find(rows, args.idea)
-        if args.owner:
-            answer, asked, _ = picked(root, row, "rank")
-            rank(row, answer.lower(), asked["reason"] or "the owner's pick", by="owner")
-            return [f"{row['id']} is at {row['priority']}, set by the owner"]
         if args.priority is None:
             raise ValueError(f"name the priority: {', '.join(PRIORITIES)}")
         if args.ask:
             return _question(rank_question(row, args.priority, args.reason),
-                             f"iaso ideas rank {row['id']} --owner")
+                             f"iaso ideas answer {row['id']}")
         rank(row, args.priority, args.reason)
         return [f"{row['id']} is at {row['priority']}"]
 
@@ -587,6 +744,37 @@ def _link(root: Path, args: argparse.Namespace) -> list[str]:
             _touch(row, links=[x for x in row["links"] if x["to"] != args.to])
             return [f"{row['id']} is no longer linked to {args.to}"]
         return [f"{row['id']} is linked to the {link(root, row, args.to)} {args.to}"]
+
+
+def _answer(root: Path, args: argparse.Namespace) -> list[str]:
+    with change(root) as rows:
+        return answer(root, rows, args.idea)
+
+
+def _close(root: Path, args: argparse.Namespace) -> list[str]:
+    with change(root) as rows:
+        row = find(rows, args.idea)
+        if args.repeats:
+            find(rows, args.repeats)
+            if args.repeats == row["id"]:
+                raise ValueError("an idea does not repeat itself")
+        close(row, ": ".join(filter(None, [args.repeats and f"repeats {args.repeats}",
+                                           args.reason])))
+    return [f"{row['id']} is closed: {row['closed']['reason']}"]
+
+
+def _restore(root: Path, args: argparse.Namespace) -> list[str]:
+    with change(root) as rows:
+        restore(find(rows, args.idea))
+    return [f"{args.idea} is open again"]
+
+
+def _old_ones(root: Path, args: argparse.Namespace) -> list[str]:
+    with change(root) as rows:
+        question = old_question(rows)
+        if question is None:
+            return ["nothing of the owner's is old"]
+        return _question(question, f"iaso ideas answer {question['header']}")
 
 
 def _research(root: Path, args: argparse.Namespace) -> list[str]:
@@ -607,7 +795,8 @@ def run(command: str, argv: list[str]) -> int:
                                 recheck(root, [row]).get(row["id"], [])]
         elif args.action:
             out = {"add": _add, "rank": _rank, "research": _research,
-                   "link": _link}[args.action](root, args)
+                   "link": _link, "answer": _answer, "close": _close, "restore": _restore,
+                   "old": _old_ones}[args.action](root, args)
         else:
             nothing = "no closed idea" if args.closed else "no open idea"
             rows = load(root)

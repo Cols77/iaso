@@ -1162,6 +1162,13 @@ def cmd_drop(core: Any, args: argparse.Namespace) -> int:
             gate.open(open_core(r), held_by, held.message_digest, "handover",
                       "the owner dropped the loop")
     print(f"iaso: {data.get('intent') or 'the loop'} of session {path.parent.parent.name} dropped")
+    if data.get("idea"):   # SR-649: what becomes of the idea is the owner's to say
+        from iaso import ideas
+
+        try:
+            print("\n".join(ideas.dropped(root, data["idea"]["id"])))
+        except (OSError, ValueError) as exc:
+            print(f"iaso: its idea is not back on the list: {exc}", file=sys.stderr)
     return 0
 
 
