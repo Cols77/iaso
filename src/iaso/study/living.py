@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,14 @@ def draft(loop: str) -> str:
 
 def final(loop: str) -> str:
     return f"design-{loop}"
+
+
+def now(root: Path, slug: str) -> str:
+    """The name a page goes by today: a page open on a finished loop's draft follows it to the
+    final design."""
+    name = "design-" + slug.removeprefix("draft-")
+    gone = slug.startswith("draft-") and not (study.folder(root) / f"{slug}.md").is_file()
+    return name if gone and _held(root, name) else slug
 
 
 def _held(root: Path, slug: str) -> dict[str, Any]:
@@ -67,7 +76,7 @@ def publish(root: Path, *, loop: str, stage: str, title: str, body: str,
 
     require_change(root, loop, stage, body)
     slug = draft(loop)
-    held = _held(root, slug)
+    held = _held(root, slug) or _held(root, final(loop))     # planned again after delivery
     version = hashlib.sha256(f"{stage}\n{body.strip()}\n{(presentation or {}).get('revision')}"
                              .encode()).hexdigest()[:16]
     if held.get("version") == version:
@@ -84,6 +93,29 @@ def publish(root: Path, *, loop: str, stage: str, title: str, body: str,
     _hide_drafts(root)
     study._publish(root, fields, body, records)
     return slug
+
+
+def keep_answer(root: Path, loop: str, answer: dict[str, Any]) -> None:
+    """The owner's answer to one sketch, kept on the design page and in the final design
+    (SR-631 EX-8); a later answer to the same sketch replaces it."""
+    held = _held(root, draft(loop))
+    kept = [a for a in held.get("answers") or [] if a["sketch"] != answer["sketch"]]
+    if not held or [*kept, answer] == held.get("answers"):
+        return
+    fields = {**study._fields(held), "status": held["status"], "answers": [*kept, answer]}
+    study._write(study.folder(root) / f"{held['slug']}.md", study._front(fields) + held["body"])
+
+
+def carry(old: Path, new: Path, loop: str) -> None:
+    """The draft goes on in the checkout that takes the loop over; a page open on the old copy
+    stays readable."""
+    source, target = study.folder(old), study.folder(new)
+    found = list(source.glob(f"{draft(loop)}.*"))
+    if found:
+        _hide_drafts(new)
+        target.mkdir(parents=True, exist_ok=True)
+    for path in found:
+        shutil.copy2(path, target / path.name)
 
 
 def finish(root: Path, loop: str) -> str:

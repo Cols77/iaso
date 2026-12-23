@@ -8,7 +8,7 @@ from iaso import study
 from iaso.api import open_core
 from iaso.cli import commit_records
 from iaso.mod.session import refuse_under_marker
-from iaso.study import preview, video
+from iaso.study import living, preview, video
 
 
 class BrowserService:
@@ -39,7 +39,7 @@ class BrowserService:
     def open_study(self, slug):
         """The owner reads a study: it is opened, and the band's study line goes (SR-294)."""
         with self.lock:
-            opened = study.mark(self.root, slug, "opened")
+            opened = study.mark(self.root, living.now(self.root, slug), "opened")
             commit_records()
             return self._written(opened)
 

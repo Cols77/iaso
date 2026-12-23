@@ -60,6 +60,13 @@ def records(core: Any, intent: str) -> list[dict[str, str]]:
             for rid in [*required, *decisions]]
 
 
+def identity(root: Path, path: Path, loop: dict[str, Any]) -> str:
+    """The name of the loop's one design page, kept when another checkout takes the loop over."""
+    return str(loop.get("preview_loop") or digest([
+        root.resolve().as_posix(), path.parent.parent.name, loop["digest"],
+        loop["opened_at"]])[:24])
+
+
 def candidate(core: Any, path: Path, loop: dict[str, Any], args: Any) -> dict[str, Any]:
     from iaso.study import living
 
@@ -83,10 +90,9 @@ def candidate(core: Any, path: Path, loop: dict[str, Any], args: Any) -> dict[st
             snapshot = baseline or "an unknown baseline"
             raise ValueError(f"no baseline evidence at {name} in {snapshot}")
         sources.append({"path": name, "object": object_id})
-    identity = loop.get("preview_loop") or digest([
-        root.as_posix(), path.parent.parent.name, loop["digest"], loop["opened_at"]])[:24]
-    living.require_change(root, identity, "plan", body)
-    data = {"loop": identity, "message": loop["digest"], "worktree": root.as_posix(),
+    ident = identity(root, path, loop)
+    living.require_change(root, ident, "plan", body)
+    data = {"loop": ident, "message": loop["digest"], "worktree": root.as_posix(),
             "intent": args.intent, "baseline": baseline, "sources": sources,
             "plan": text(args.plan_file), "records": records(core, args.intent), "body": body}
     inputs = digest(data)
@@ -106,7 +112,8 @@ def publish(root: Path, data: dict[str, Any], title: str) -> dict[str, str]:
 
     keys = ("intent", "baseline", "sources", "plan", "previous", "revision", "earlier")
     fields = {key: data[key] for key in keys}
-    if fields["previous"] == living.draft(data["loop"]):    # one name: it supersedes nothing
+    # one page under two names, before and after delivery: it supersedes nothing
+    if fields["previous"] in (living.draft(data["loop"]), living.final(data["loop"])):
         fields["previous"] = ""
     slug = living.publish(root, loop=data["loop"], stage="plan", title=title, body=data["body"],
                           records=data["records"], presentation=fields)
@@ -118,12 +125,17 @@ def delivery_path(root: Path, slug: str) -> Path:
     return study.folder(root) / f"{slug}.delivery.json"
 
 
-def save_delivery(core: Any, held: dict[str, Any], body: str, paths: list[str]) -> None:
-    root = Path(core.root)
+def committed(root: Path, paths: list[str]) -> tuple[str, dict[str, str]]:
     ref = commit(root, "HEAD")
     objects = {name: blob(root, ref, name) for name in paths}
     if not ref or not objects or not all(objects.values()):
         raise ValueError("commit the implementation before recording delivery and its evidence")
+    return ref, objects
+
+
+def save_delivery(core: Any, held: dict[str, Any], body: str, paths: list[str]) -> None:
+    root = Path(core.root)
+    ref, objects = committed(root, paths)
     data = {"revision": held["revision"], "commit": ref, "body": body, "paths": objects}
     files.write_json_atomic(delivery_path(root, held["slug"]), data)
 

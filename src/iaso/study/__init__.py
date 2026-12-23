@@ -23,7 +23,6 @@ chooses nothing (DEC-154).
 from __future__ import annotations
 
 import ast
-import hashlib
 import json
 import os
 import re
@@ -449,30 +448,6 @@ def add(root: Path, slug: str, body: str, records: list[dict[str, str]] | None =
         raise ValueError(f"the study {found['title']} is not accepted by the owner"
                          + (" yet: propose it and wait" if found["status"] == "idea" else ""))
     _publish(root, found, body, records)
-    return slug
-
-
-def publish_preview(root: Path, *, loop: str, title: str, body: str,
-                    records: list[dict[str, str]],
-                    presentation: dict[str, Any] | None = None) -> str:
-    """Publish the reviewed design directly. The same content in the same loop is one study."""
-    from iaso.study import video
-
-    revision = (presentation["revision"][:16] if presentation else
-                hashlib.sha256(body.strip().encode("utf-8")).hexdigest()[:16])
-    slug = f"design-preview-{loop}-{revision}"
-    path = folder(root) / f"{slug}.md"
-    if not path.exists():
-        depth = ("video" if video.clips_in(body) else
-                 "diagrams" if not presentation or "```mermaid" in body else "md")
-        fields = {"slug": slug, "title": title, "topic": title, "loop": loop,
-                  "step": "plan", "depth": depth, "design_preview": "yes"}
-        if presentation:
-            fields["presentation"] = presentation
-        try:
-            _publish(root, fields, body, records, new=True)
-        except FileExistsError:
-            pass
     return slug
 
 
