@@ -39,7 +39,8 @@ class Turn:
     role: str            # owner | agent
     text: str
     request: int         # 1-based index of the scripted request this turn belongs to
-    source: str = ""     # owner: "script" | "scripted-owner"; agent: "" | "capped" | "error"
+    # owner: "script" | "scripted-owner"; agent: "" | "question" | "capped" | "error"
+    source: str = ""
 
 
 @dataclass
@@ -194,9 +195,18 @@ def claude_turn(binary: str, scratch: Path, message: str, *, model: str, session
     the scripted owner answers (DEC-407, SR-345)."""
     with tempfile.TemporaryDirectory(prefix="iaso-ask-") as folder:
         extra, tools, stand_in = _stand_in(Path(folder), ask)
-        return _claude_call(binary, scratch, message, model=model, session_id=session_id,
-                            system=system + stand_in, timeout_s=timeout_s, env=env,
-                            max_turns=max_turns, extra=extra, tools=tools)
+        got = _claude_call(binary, scratch, message, model=model, session_id=session_id,
+                           system=system + stand_in, timeout_s=timeout_s, env=env,
+                           max_turns=max_turns, extra=extra, tools=tools)
+        return {**got, "asked": _asked(Path(folder))}
+
+
+def _asked(folder: Path) -> list[dict[str, str]]:
+    """The questions the stand-in question tool answered in this call, as the owner saw them."""
+    log = folder / ask_server.ASKED
+    if not log.exists():
+        return []
+    return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
 
 
 def _stand_in(folder: Path, ask: dict[str, str] | None) -> tuple[list[str], list[str], str]:
@@ -233,9 +243,10 @@ def codex_turn(binary: str, scratch: Path, message: str, *, model: str, session_
             system += (f"\n\nTo ask the owner a question, call the {ask_gate.STAND_IN_NAME} tool "
                        "of the iaso_ask server; the owner answers at once. Never write a "
                        "question for the owner into your reply.")
-        return _codex_call(binary, scratch, message, model=model, resume=bool(session_id),
-                           system=system, timeout_s=timeout_s, env=env, extra=extra,
-                           answer=config / "answer.txt")
+        got = _codex_call(binary, scratch, message, model=model, resume=bool(session_id),
+                          system=system, timeout_s=timeout_s, env=env, extra=extra,
+                          answer=config / "answer.txt")
+        return {**got, "asked": _asked(config)}
 
 
 def _toml(value: Any) -> str:
@@ -591,6 +602,9 @@ def _run_task(root: Path, task: Any, home: Path, *, model: str, owner: Any,
             state["session"] = got.get("session_id") or state["session"]
             _log_turn((root, scratch), f"{run_dir.name}-turn-{len(transcript)}", host, model,
                       str(got.get("error") or ""))
+            for q in got.get("asked") or ():   # before the reply they led to
+                transcript.append(Turn("agent", q["question"], n, "question"))
+                transcript.append(Turn("owner", q["answer"], n, "scripted-owner"))
             turn = Turn("agent", got.get("text") or got.get("error") or "", n,
                         "capped" if got.get("capped") else "error" if got.get("error") else "")
         transcript.append(turn)

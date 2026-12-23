@@ -312,3 +312,18 @@ def test_a_new_run_folder_removes_the_older_runs_of_its_series(tmp_path: Path) -
     new = run._new_run_dir(tmp_path, "20260101T000004-proof-SR-1")
     assert sorted(d.name for d in tmp_path.iterdir()) == [
         "20260101T000001-proof-SR-2", "20260101T000003-proof-SR-1", new.name]
+
+
+@pytest.mark.sr("SR-346")
+def test_a_question_put_through_the_tool_is_in_the_transcript_and_the_score(tmp_path):
+    """A live agent asked three times through the tool and its score said 0 questions."""
+    class Asks(Claude):
+        def __call__(self, *args, **kw):
+            return {**super().__call__(*args, **kw),
+                    "asked": [{"question": "Colour?\\n- red", "answer": "red"}]}
+
+    result = go(tmp_path, Asks())
+    turns = [json.loads(x) for x in (result.run_dir / "transcript.jsonl").read_text().splitlines()]
+    assert [(t["role"], t["source"]) for t in turns[:4]] == [
+        ("owner", "script"), ("agent", "question"), ("owner", "scripted-owner"), ("agent", "")]
+    assert (result.score["questions_asked"], result.score["questions_answered"]) == (2, 2)

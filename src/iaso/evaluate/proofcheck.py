@@ -33,7 +33,8 @@ Write an evaluation case and run it. When the proof needs a session of the agent
 write a case folder (requests.json, owner.md, agent.md, checks/test_*.py) and run \
 `iaso evaluate case <folder> --runs-dir runs`: it makes a scratch repository with this tree's \
 iaso set up, sends each request as a headless turn, lets the scripted owner answer the \
-questions, runs the checks and leaves transcript.jsonl, score.json and the scratch \
+questions, runs the checks and leaves transcript.jsonl (every question put through the \
+question tool and its answer included), score.json and the scratch \
 repository's .iaso/ in the run folder. Otherwise run the proof's command yourself.
 
 Your case must reach what each example's "given" states before it can judge the "then": read \
