@@ -131,7 +131,7 @@ def test_edits_under_the_log(tool: str) -> None:
                  "/home/me/r/.iaso/log/approval/a.json"):
         key = "notebook_path" if tool == "NotebookEdit" else "file_path"
         assert guard.denied(tool, {key: path}) == guard.LOG_REASON
-    assert guard.denied(tool, {"file_path": ".iaso/requirements/SR-001.md"}) is None
+    assert guard.denied(tool, {"file_path": ".iaso/requirements/SR-001.md"}) == guard.RECORD_REASON
     assert guard.denied(tool, {"file_path": "src/log/x.py"}) is None
 
 

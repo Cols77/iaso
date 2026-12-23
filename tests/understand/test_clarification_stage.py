@@ -167,10 +167,10 @@ def test_sr568_ex5_no_gap_passes_the_coverage_part(
     assert len(models.ran("coverage")) == 1               # it ran, and found nothing
 
 
-@pytest.mark.sr("SR-634")
-def test_sr634_ex1_the_coverage_judge_reads_the_owners_question_tool_answers(
+@pytest.mark.sr("SR-568")
+def test_sr568_the_coverage_judge_reads_the_owners_question_tool_answers(
         intent: Path, models: FakeDispatcher, tmp_path: Path) -> None:
-    """EX-1: an answer the owner picked in the loop reaches the judge with its question, so it
+    """An answer the owner picked in the loop reaches the judge with its question, so it
     is not named as beyond what they asked; another session's answer does not."""
     answer = {"via": "question-tool", "session": SESSION, "question": "Which pane?",
               "answer": "A tabbed pane", "options": [
@@ -186,8 +186,8 @@ def test_sr634_ex1_the_coverage_judge_reads_the_owners_question_tool_answers(
                       "meaning": "One tab per setting."}]
 
 
-@pytest.mark.sr("SR-634")
-def test_sr634_the_coverage_judge_sees_the_intents_scope_lists(
+@pytest.mark.sr("SR-568")
+def test_sr568_the_coverage_judge_sees_the_intents_scope_lists(
         intent: Path, models: FakeDispatcher, tmp_path: Path) -> None:
     """The problem answers and the scope live in the intent's will, won't and assumptions: the
     judge is given them, so what they settle is not named as uncovered."""
@@ -202,8 +202,8 @@ def test_sr634_the_coverage_judge_sees_the_intents_scope_lists(
         ["pick a model"], ["no chat"], ["for the owner"])
 
 
-@pytest.mark.sr("SR-634")
-def test_sr634_the_coverage_judge_sees_the_decisions_on_the_intent(
+@pytest.mark.sr("SR-568")
+def test_sr568_the_coverage_judge_sees_the_decisions_on_the_intent(
         intent: Path, models: FakeDispatcher, tmp_path: Path, write_record: Any) -> None:
     """A choice the owner made is recorded as a decision on the intent or its requirements: the
     judge is given it, so the point it settles is not raised again."""

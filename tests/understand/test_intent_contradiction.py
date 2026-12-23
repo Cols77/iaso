@@ -120,9 +120,11 @@ def test_capture_lets_a_new_intent_supersede_an_earlier_one(
     assert early.intent_conflicts(open_core(repo), new_int) == ([], [])
 
 
-def test_a_judge_that_cannot_run_is_said_and_holds_nothing(
+@pytest.mark.sr("SR-594")
+def test_a_judge_that_cannot_run_is_said_and_holds_the_gate(
         repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
-    """INT-029: no rule stands in for the judge; the gate says what it did not check."""
+    """INT-029: no rule stands in for the judge; the gate says what it did not check and, by
+    SR-594, refuses at once naming the next step (retry, or the owner's /iaso go)."""
     from iaso.capture.capture import capture
 
     capture(open_core(repo), RECUR)
@@ -130,6 +132,7 @@ def test_a_judge_that_cannot_run_is_said_and_holds_nothing(
     cmd_intent.open_loop(repo, SESSION, DIGEST)
     capsys.readouterr()
     assert _run(repo, "gate", "clarify", "--intent", new_int,
-                "--findings", _clean_findings(tmp_path)) == 0
+                "--findings", _clean_findings(tmp_path)) == 1
     err = capsys.readouterr().err
     assert f"{new_int} not checked against" in err and "INT-001" in err
+    assert "retry" in err and "/iaso go" in err

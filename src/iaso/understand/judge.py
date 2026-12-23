@@ -30,7 +30,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import UTC, datetime
 from functools import cached_property
 from pathlib import Path
@@ -43,7 +43,7 @@ from iaso.guards import NORMAL_GUARDS
 from iaso.judgment.verdict import BY
 from iaso.paths import state_dir
 from iaso.present import owner_text
-from iaso.understand import backlog, files, premise
+from iaso.understand import backlog, evidence, files, premise
 from iaso.understand import verdict as verdict_cascade
 from iaso.understand import words as wording
 
@@ -152,15 +152,27 @@ def _related(core: Any, record: Any, index: Mapping[str, Any],
 
 
 def entry_for(core: Any, record: Any, statuses: Mapping[str, Any],
-              known: Mapping[str, Mapping[str, Any]] | None = None) -> dict[str, Any]:
+              known: Mapping[str, Mapping[str, Any]] | None = None,
+              sources: evidence.Sources | None = None) -> dict[str, Any]:
     """The judge input of one record."""
     index = core.index()
+    text = record_text(record)
+    given = premise.premise_of(core, record, statuses=statuses, known=known,
+                               verified_only=True).as_input()
+    if sources is not None:
+        given.pop("answers", None)
+        linked = sources.linked(record)
+        if linked:
+            given["answers"] = linked
+        candidates = sources.select(text, given)
+        if candidates:
+            given["review_candidates"] = candidates
+            given["source_times"] = sources.source_times(given)
     return {"id": record.id, "hash": record.hash, "kind": record.kind,
-            "text": record_text(record),
+            "text": text,
             "assumptions": _items(record.fields.get("assumptions")),
             "guards": list(NORMAL_GUARDS),     # SR-496: the list a new path is read against
-            "premise": premise.premise_of(core, record, statuses=statuses,
-                                          known=known).as_input(),
+            "premise": given,
             "related": _related(core, record, index, statuses)}
 
 
@@ -171,7 +183,8 @@ def entries_for(core: Any, ids: Sequence[str]) -> list[dict[str, Any]]:
         return []
     statuses = core.status()
     known = premise.committed(core)
-    return [entry_for(core, index[i], statuses, known) for i in wanted]
+    sources = evidence.Sources(core)
+    return [entry_for(core, index[i], statuses, known, sources) for i in wanted]
 
 
 # --------------------------------------------------------------------------- the kind
@@ -194,7 +207,41 @@ def build(core: Any, session: str, **context: Any) -> Job | None:
 
     for record in records if core.paths.question_store() is not None else ():
         questionedit.mark_judging(core.root, str(record["id"]))
+    if recheck := _rechecked(core, ids):
+        inputs["recheck"] = recheck
     return files.make_job(kind, session, SCHEMA_ID, inputs)
+
+
+def _rechecked(core: Any, ids: Sequence[str]) -> list[str]:
+    """SR-609: the stored open questions that ask about one of ``ids`` at an older version: the
+    job checks each again (``_close_rechecked``), without waiting for the judge to raise it."""
+    from iaso import questions
+
+    if core.paths.question_store() is None:
+        return []
+    index = core.index()
+    now = {i: index[i].hash for i in ids if i in index}
+    return [questions.ident(q) for q in questions.open_(core.root)
+            if any(isinstance(r, Mapping) and str(r.get("id")) in now
+                   and r.get("hash") != now[str(r.get("id"))] for r in q.get("records") or ())]
+
+
+def _close_rechecked(core: Any, job: Job) -> None:
+    """SR-609: a question this job re-checked that the judge did not raise again (its record
+    still at the older version) is closed; one raised again was replaced in the store."""
+    from iaso import questions
+
+    judged = {str(r.get("id")) for r in job.inputs.get("records") or ()
+              if isinstance(r, Mapping)}
+    stale = set(_rechecked(core, sorted(judged)))
+    for ident in job.inputs.get("recheck") or ():
+        q = questions.get(core.root, str(ident)) or {}
+        # a loop's own question is not the judge's to close; a question is closed only when
+        # the judge judged every record it asks about again
+        if ident in stale and not str(q.get("job") or "").startswith(OWN_LIFE) \
+                and questions.ids(q) <= judged:
+            questions.close(core.root, str(ident),
+                            "its record changed; the judge no longer asks it")
 
 
 def recompute(core: Any, job: Job) -> Mapping[str, Any] | None:
@@ -280,6 +327,8 @@ def _approve(core: Any, job: Job, ids: Sequence[str], item: Mapping[str, Any], b
                "auto": dict(auto), "trail": _trail([item], _pre_intents(core)), **extra}
     if answers:
         payload["answers"] = list(answers)
+        payload["answer_lineage"] = 1
+        payload["answer_branch"] = _branch_of(core.root)
     out.append({"kind": "approval", "payload": payload})
     return out
 
@@ -448,7 +497,7 @@ def _clear_before(core: Any, record: Any) -> tuple[float, list[str]] | None:
     (a set waits for its other records across jobs)."""
     from iaso.understand.recheck_model import accept_bar
 
-    now = [e.digest for e in premise.answer_entries(core, record)]
+    now = [e.digest for e in premise.answer_entries(core, record, verified_only=True)]
     for e in reversed(core.events()):
         p = e.payload
         if e.kind == "verdict" and p.get("id") == record.id and p.get("hash") == record.hash \
@@ -479,8 +528,15 @@ def _set_approvals(core: Any, job: Job, rounds: Mapping[str, tuple[Any, ...]],
         except SpecError:
             whole = []
         clear = {i: (rounds[i][1]["confidence"], rounds[i][2]) for i in whole if i in rounds}
-        clear.update({i: c for i in whole if i not in clear
-                      and (c := _clear_before(core, index[i])) is not None})
+        # A prior verdict cannot clear a set member whose current evidence needs review
+        # or no longer fits. The record hash can stay the same when the owner speaks again.
+        for item in entries_for(core, [i for i in whole if i not in clear]):
+            if (item["premise"].get("review_candidates")
+                    or verdict_cascade.input_size(job, item) > verdict_cascade.INPUT_MAX):
+                continue
+            rid = item["id"]
+            if (previous := _clear_before(core, index[rid])) is not None:
+                clear[rid] = previous
         if not whole or set(whole) - set(clear):
             held.update({i: anchor for i in whole if i in rounds})
             continue
@@ -504,12 +560,28 @@ def questions_path(root: Any, session: str) -> Path:
     return files.session_dir(Path(root), session) / QUESTIONS_FILE
 
 
-def _logged_questions(root: Any, session: str) -> list[Mapping[str, Any]]:
-    raw = files.read_json(questions_path(root, session))
-    if not isinstance(raw, list):
-        return []
-    asked = [q for q in raw if isinstance(q, Mapping)]
-    gone = _gone_branches(Path(root), {str(q["branch"]) for q in asked if q.get("branch")})
+def _resolved(root: Any, raw: Any) -> list[tuple[Mapping[str, Any], Mapping[str, Any]]]:
+    """SR-609: ``(entry, question)`` for each entry of a session's file: a pointer (``{id}``)
+    names the one question kept whole in the shared store; an older entry is the question."""
+    from iaso import questions
+
+    out: list[tuple[Mapping[str, Any], Mapping[str, Any]]] = []
+    for q in raw if isinstance(raw, list) else ():
+        if not isinstance(q, Mapping):
+            continue
+        whole = questions.get(root, str(q["id"])) if "id" in q and "question" not in q else q
+        if whole is not None and "archived" not in whole:   # a closed question is asked no more
+            out.append((q, whole))
+    return out
+
+
+def _logged_questions(root: Any, session: str, *,
+                      heads: Callable[[], set[str] | None] | None = None,
+                      ) -> list[Mapping[str, Any]]:
+    asked = list({id(w) if "id" not in w else w["id"]: w for _, w in _resolved(
+        root, files.read_json(questions_path(root, session)))}.values())
+    gone = _gone_branches({str(q["branch"]) for q in asked if q.get("branch")},
+                          heads or (lambda: _heads(Path(root))))
     return [q for q in asked if str(q.get("branch")) not in gone]
 
 
@@ -519,14 +591,19 @@ def _git(root: Path, *args: str) -> str | None:
     return run(root, *args)
 
 
-def _gone_branches(root: Path, branches: set[str]) -> set[str]:
-    """SR-216 EX-6: those of ``branches`` that no local ref names any more (merged and deleted,
-    a squash merge included), by one ``git for-each-ref``, none when no question has a branch;
-    when git cannot answer nothing is gone."""
-    if not branches:
-        return set()
+def _heads(root: Path) -> set[str] | None:
+    """The repository's local branches, the same from each of its checkouts; None when git
+    cannot answer."""
     out = _git(root, "for-each-ref", "--format=%(refname:short)", "refs/heads")
-    return branches - set(out.split()) if out is not None else set()
+    return set(out.split()) if out is not None else None
+
+
+def _gone_branches(branches: set[str], heads: Callable[[], set[str] | None]) -> set[str]:
+    """SR-216 EX-6: those of ``branches`` that no local ref names any more (merged and deleted,
+    a squash merge included); ``heads`` is not asked when no question has a branch, and when
+    git cannot answer nothing is gone."""
+    known = heads() if branches else None
+    return branches - known if known is not None else set()
 
 
 def _stamp(question: dict[str, Any], branch: str) -> dict[str, Any]:
@@ -540,6 +617,19 @@ def _stamp(question: dict[str, Any], branch: str) -> dict[str, Any]:
     return question
 
 
+def question_targets(question: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Verified targets of a delivered question at the versions it actually asks about."""
+    if question.get("scope") == "unresolved":
+        return []
+    records = [dict(item) for item in question.get("records") or ()
+               if isinstance(item, Mapping)]
+    if question.get("scope") == "targeted":
+        for item in records:
+            item["branch"] = question.get("branch")
+            item["key"] = question.get("key")
+    return records
+
+
 def _branch_of(root: Any) -> str:
     return (_git(Path(root), "symbolic-ref", "--short", "-q", "HEAD") or "").strip()
 
@@ -547,6 +637,18 @@ def _branch_of(root: Any) -> str:
 # SR-216, SR-218: the reasons a ``question-withdrawn`` entry closes a question, which only
 # ``iaso question reopen`` takes back; "link" and "branch" only log what removed it from its file.
 WITHDRAWN_CLOSES = ("replaced", "answered", "duplicate", "settled")
+
+
+# the jobs whose questions outlive a judge job on their records (they are not its verdicts)
+OWN_LIFE = ("stale:", "loop:")
+
+# built-in principles that name no point of their own: never a link between two versions
+GENERIC = {"narrowing assumption", "unsure reading of a large request"}
+
+
+def _named_topic(q: Mapping[str, Any]) -> str:
+    topic = " ".join(str(q.get("principle") or "").lower().split())
+    return "" if topic in GENERIC else topic
 
 
 def withdraw(core: Any, session: str, key: str, reason: str, **detail: Any) -> None:
@@ -559,12 +661,13 @@ def _ids_of(question: Mapping[str, Any]) -> set[str]:
     return {str(r.get("id")) for r in question.get("records") or () if isinstance(r, Mapping)}
 
 
-def unanswered(core: Any, session: str, *, closures: Any = None) -> list[Mapping[str, Any]]:
+def unanswered(core: Any, session: str, *, closures: Any = None,
+               heads: Any = None) -> list[Mapping[str, Any]]:
     """The session's judge questions no question-answer entry answers yet, by its question's
     key or the keys it was matched to (``asked.key``, ``asked.keys``: SR-362, the agent's
     wording covering several); 'Study it first' answers nothing (SR-336). Reads no record (the hook
     calls it)."""
-    asked = _logged_questions(core.root, session)
+    asked = _logged_questions(core.root, session, heads=heads)
     if not asked:
         return []
     keys, topics = closures() if closures is not None else _closures(core)
@@ -574,9 +677,9 @@ def unanswered(core: Any, session: str, *, closures: Any = None) -> list[Mapping
 def unanswered_anywhere(core: Any) -> list[Mapping[str, Any]]:
     """Every session folder's unanswered judge questions, once per key: an answer given in a
     live session settles a question an ended session or the CLI ("cli") filed."""
-    (keys, topics), out = _closures(core), {}
+    (keys, topics), out, read = _closures(core), {}, QuestionRead(core)
     for path in sorted((state_dir(Path(core.root)) / "session").glob(f"*/{QUESTIONS_FILE}")):
-        for q in _logged_questions(core.root, path.parent.name):
+        for q in _logged_questions(core.root, path.parent.name, heads=lambda: read.heads):
             if not _closed(q, keys, topics):
                 out.setdefault(q.get("key"), q)
     return list(out.values())
@@ -601,16 +704,18 @@ def unanswered_siblings(core: Any, session: str) -> list[tuple[Any, Mapping[str,
     from iaso.api import open_core
 
     out: list[tuple[Any, Mapping[str, Any], bool]] = []
-    for root in log.sibling_roots(core.paths):
-        if not list((Path(root) / ".iaso" / "session").glob(f"*/{QUESTIONS_FILE}")):
-            continue
-        try:
-            other = open_core(root)
-            mine = {q.get("key") for q in unanswered(other, session)}
-            out += [(other, q, q.get("key") in mine) for q in unanswered_anywhere(other)]
-            out += [(other, {"reworded": w}, True) for w in reworded(root, session)]
-        except Exception:  # noqa: BLE001 - a broken checkout never loses the owner's answer
-            continue
+    with log.shared_reads():
+        for root in log.sibling_roots(core.paths):
+            if not list((Path(root) / ".iaso" / "session").glob(f"*/{QUESTIONS_FILE}")):
+                continue
+            try:
+                other = open_core(root)
+                mine = {q.get("key") for q in unanswered(other, session)}
+                out += [(other, q, q.get("key") in mine) for q in unanswered_anywhere(other)]
+                out += [(other, {"reworded": w}, True) for w in reworded(root, session)
+                        if not w.get("unchecked")]
+            except Exception:  # noqa: BLE001 - a broken checkout never loses the owner's answer
+                continue
     return out
 
 
@@ -644,7 +749,8 @@ def answers_by_key(core: Any) -> dict[str, str]:
                 and not e.payload.get("study") and not e.payload.get("non_answer"):
             answer = str(e.payload.get("answer") or "")
             said[str(e.digest)] = answer
-            out[question_key(str(e.payload.get("question") or ""))] = answer
+            if not e.payload.get("lineage"):
+                out[question_key(str(e.payload.get("question") or ""))] = answer
             asked = e.payload.get("asked")
             if isinstance(asked, Mapping):
                 for key in (asked.get("key"), *(asked.get("keys") or ())):
@@ -693,8 +799,9 @@ def _closures(core: Any) -> tuple[set[str], dict[Topic, list[set[str]]]]:
         # whichever session asked or answered: the owner's answer closes the question
         if e.kind == "question-answer" and not e.payload.get("study") \
                 and not e.payload.get("non_answer"):
-            close(e.payload.get("asked"), question_key(str(e.payload.get("question") or "")),
-                  topic=not e.payload.get("free_text"))
+            presentation = () if e.payload.get("lineage") else (
+                question_key(str(e.payload.get("question") or "")),)
+            close(e.payload.get("asked"), *presentation, topic=not e.payload.get("free_text"))
         elif e.kind == "answer-bound" and isinstance(e.payload.get("asked"), Mapping):
             close(e.payload["asked"])
         elif e.kind == "question-withdrawn" and e.payload.get("reason") in WITHDRAWN_CLOSES:
@@ -717,7 +824,8 @@ def _closed(question: Mapping[str, Any], keys: set[str],
             topics: Mapping[Topic, Any]) -> bool:
     """The owner's answer closed ``question``: by its key, or by an answer to the same
     principle about one of its records at the version this question asks about."""
-    return question.get("key") in keys or any(t in topics for t in _topics_of(question))
+    return any(k in keys for k in (question.get("key"), *(question.get("earlier") or ()))) \
+        or any(t in topics for t in _topics_of(question))
 
 
 def _answered_keys(core: Any) -> set[str]:
@@ -733,6 +841,10 @@ class QuestionRead:
     @cached_property
     def closures(self):
         return _closures(self.core)
+
+    @cached_property
+    def heads(self):
+        return _heads(Path(self.core.root))
 
     @cached_property
     def statuses(self):
@@ -754,7 +866,7 @@ def open_questions(core: Any, session: str, *, statuses: Mapping[str, Any] | Non
     answered since by a decision recording the owner's choice (the owner answered in a typed
     message and the agent captured it): never ask what was said."""
     read = QuestionRead(core) if read is None else read
-    asked = unanswered(core, session, closures=lambda: read.closures)
+    asked = unanswered(core, session, closures=lambda: read.closures, heads=lambda: read.heads)
     if not asked:
         return []
     from iaso.capture.clarify import superseded_ids
@@ -765,19 +877,22 @@ def open_questions(core: Any, session: str, *, statuses: Mapping[str, Any] | Non
     closed = superseded_ids(index)   # a superseded record's question is answered by its successor
 
     def settled(q: Mapping[str, Any]) -> bool:
+        if q.get("scope") == "unresolved":
+            return False
         # the owner answered it by capture after it was logged: a decision records the answer
         ids = [str(r.get("id")) for r in q.get("records") or () if isinstance(r, Mapping)]
         labels = [_MARKER.sub("", str(o.get("label") or "")) for o in q.get("options") or ()
                   if isinstance(o, Mapping)]
-        key = str(q.get("key") or "")
+        key = str(q.get("point_key") or q.get("key") or "")
         return bool((labels or key) and (
             _answered_by(core, index, ids, labels, key, statuses=statuses, read=read)
             or _answered_elsewhere(core, ids, labels, key, read=read)))
 
     # a stale link's question (job ``stale:<link>``) lives as long as the link is stale
-    # (``drop_settled_questions``), whether or not its record is confirmed
+    # (``drop_settled_questions``), and a loop's own (``loop:``, a reopen or a model
+    # disagreement) until it is answered, whether or not its record is confirmed
     return [q for q in asked if not settled(q) and (
-        str(q.get("job") or "").startswith("stale:") or any(
+        str(q.get("job") or "").startswith(OWN_LIFE) or any(
             str(r.get("id")) in index and index[str(r.get("id"))].hash == r.get("hash")
             and str(r.get("id")) not in closed
             and str(r.get("id")) in statuses
@@ -793,38 +908,50 @@ def to_ask(core: Any, session: str) -> list[Mapping[str, Any]]:
 
     later = study.first_keys(Path(core.root), session) | _typed_unread(core)
     ours = work_ids(core)
+    read = QuestionRead(core)   # SR-592: every record's status and the log read once
     shared = core.paths.question_store() is not None
     mine = {q["key"] for q in questions.for_session(core.root, session, ours)} if shared else None
     owner = {q["key"]: q["session"] for q in questions.open_(core.root)} if shared else {}
-    asked = [q for q in open_questions(core, session)
+    asked = [q for q in open_questions(core, session, read=read)
              if owner.get(q.get("key"), session) == session]
     # SR-540: what an ended session left on this branch's records, read from its own file
-    for other in sorted(mine or ()):
-        if not any(q.get("key") == other for q in asked):
-            asked += [q for s in (state_dir(Path(core.root)) / "session").glob("*")
-                      if s.name != session
-                      for q in open_questions(core, s.name) if q.get("key") == other]
+    left = sorted((mine or set()) - {q.get("key") for q in asked})
+    if left:   # each session folder once, however many questions were left
+        others = [q for s in (state_dir(Path(core.root)) / "session").glob("*")
+                  if s.name != session for q in open_questions(core, s.name, read=read)]
+        asked += [q for key in left for q in others if q.get("key") == key]
     if ours and session != files.CLI_SESSION:
         have = {q.get("key") for q in asked} | set(owner)   # owned ones are their session's
-        asked += [q for q in _cli_questions(core) if q.get("key") not in have]
-    return [q for q in asked if q.get("key") not in later and _ids_of(q) & ours]
+        asked += [q for q in _cli_questions(core, ours, read) if q.get("key") not in have]
+    return [q for q in asked if q.get("key") not in later and askable(q, ours)]
 
 
-def _cli_questions(core: Any) -> list[Mapping[str, Any]]:
+def askable(q: Mapping[str, Any], ours: set[str]) -> bool:
+    """Whether an open question (``open_questions``) is put to the owner in this checkout: it
+    asks about a record this branch changes, or it is a loop's own. The gates hold on exactly
+    these (``cmd_intent._questions_open``), so none holds on a question nobody asks."""
+    return bool(_ids_of(q) & ours) or str(q.get("job") or "").startswith("loop:")
+
+
+def _cli_questions(core: Any, ours: set[str],
+                   read: QuestionRead) -> list[Mapping[str, Any]]:
     """The open questions of the ``cli`` session, here and in the repository's other checkouts:
     a landing's judge files them there, where no agent session asks them, yet they hold every
     merge on their records (``premerge.open_questions_on``). The session working on one of
-    their records asks them; its answer closes them wherever they were filed (``_closures``)."""
+    their records asks them; its answer closes them wherever they were filed (``_closures``).
+    SR-592: a checkout is opened only when one of its questions is on ``ours``, and every
+    checkout's questions are judged with this command's one read (``read``: statuses, log)."""
     from iaso import log
     from iaso.api import open_core
 
     out: list[Mapping[str, Any]] = []
     for root in (Path(core.root), *log.sibling_roots(core.paths)):
-        if not questions_path(root, files.CLI_SESSION).is_file():
+        if not any(_ids_of(q) & ours for q in _logged_questions(
+                root, files.CLI_SESSION, heads=lambda: read.heads)):
             continue
         try:
             out += open_questions(core if root == Path(core.root) else open_core(root),
-                                  files.CLI_SESSION)
+                                  files.CLI_SESSION, read=read)
         except Exception:  # noqa: BLE001 - another checkout never fails this one's asking
             continue
     return out
@@ -833,15 +960,26 @@ def _cli_questions(core: Any) -> list[Mapping[str, Any]]:
 def _typed_unread(core: Any) -> set[str]:
     """SR-212: the questions the owner replied to in their own words that the tidy job has not
     read yet. Such a reply closes the question it answers (``_closures``); this keeps a copy
-    on its topic, which it does not close, from being put to them before the reading."""
-    waiting: set[str] = set()
+    on its topic, which it does not close, from being put to them before the reading. A mark
+    names the replies it read: one logged later at the earlier time it was given
+    (``log.append_many``'s ``at``) sorts before the mark and was not read."""
+    return {key for keys in _typed_replies(core).values() for key in keys}
+
+
+def _typed_replies(core: Any) -> dict[str, set[str]]:
+    """The digest of each own-words reply still to read, with the question keys it answers."""
+    waiting: dict[str, set[str]] = {}
     for e in core.events():
         if e.kind == "question-answer" and e.payload.get("free_text") \
                 and isinstance(e.payload.get("asked"), Mapping):
-            waiting.add(str(e.payload["asked"].get("key")))
-            waiting.update(map(str, e.payload["asked"].get("keys") or ()))
-        elif e.kind == "answer-read":
-            waiting.difference_update(map(str, e.payload.get("keys") or ()))
+            waiting[e.digest] = {str(e.payload["asked"].get("key")),
+                                 *map(str, e.payload["asked"].get("keys") or ())}
+        elif e.kind == "answer-read" and "answers" in e.payload:
+            for digest in e.payload["answers"]:
+                waiting.pop(str(digest), None)
+        elif e.kind == "answer-read":       # an older mark names the keys alone
+            for keys in waiting.values():
+                keys.difference_update(map(str, e.payload.get("keys") or ()))
     return waiting
 
 
@@ -1034,7 +1172,8 @@ def _answered_before(core: Any, index: Mapping[str, Any], made: Mapping[str, Any
     reading = set(map(str, job.inputs.get("answered") or ()))
     for r in made.get("records") or ():
         rec = index.get(r["id"]) if principle else None
-        for e in premise.answer_entries(core, rec) if rec is not None else ():
+        for e in (premise.answer_entries(core, rec, verified_only=True)
+                  if rec is not None else ()):
             p = e.payload
             if (p.get("asked") or {}).get("principle") != principle:
                 continue
@@ -1093,7 +1232,8 @@ def _shaped(core: Any, raw: Any, job: Job, judged: Mapping[str, str], index: Map
     if not isinstance(raw, Mapping):
         return None, "a question is out of schema"
     ids = [i for i in dict.fromkeys(str(r) for r in raw.get("records") or ()) if i in judged]
-    ids = ids or list(judged)    # SR-299: a question naming none settles the records of its job
+    unresolved = not ids
+    ids = ids or list(judged)    # route the open question to the job without binding its answer
     options = [o for o in raw.get("options") or () if isinstance(o, Mapping)]
     request = raw.get("request") if isinstance(raw.get("request"), Mapping) else {}
     words, date = _flat(request.get("words")), _flat(request.get("date"))
@@ -1116,7 +1256,15 @@ def _shaped(core: Any, raw: Any, job: Job, judged: Mapping[str, str], index: Map
                 if older else text)
     pairs = [(_MARKER.sub("", label).strip(), c)
              for label, c in zip(rest[::2], rest[1::2], strict=True)]
+    premises = [job.inputs.get("premise") or {}]
+    premises.extend(item.get("premise") or {} for item in job.inputs.get("records") or ()
+                    if isinstance(item, Mapping) and item.get("id") in ids)
+    requested = {str(item["digest"]) for given in premises
+                 for item in given.get("messages") or ()
+                 if isinstance(item, Mapping) and item.get("digest")}
     return {"key": question_key(question), "job": job.id,
+            "request": next(iter(requested)) if len(requested) == 1 else None,
+            "scope": "unresolved" if unresolved else "targeted",
             "records": [{"id": i, "hash": judged[i]} for i in ids],
             # SR-361 EX-3: one answer settles the questions sharing a principle
             "principle": _flat(raw.get("principle")).lower(),
@@ -1138,13 +1286,26 @@ def _questions(core: Any, job: Job, answer: Mapping[str, Any], judged: Mapping[s
     why) each (SR-359 EX-2)."""
     shaped: list[dict[str, Any]] = []
     why: list[tuple[str, str]] = []
-    for raw in answer.get("questions") or ():
-        made, reason = _shaped(core, raw, job, judged, index)
+    raw_questions = answer.get("questions") or ()
+    made_all = [_shaped(core, raw, job, judged, index) for raw in raw_questions]
+    # the same words about different records are different questions; about the same, one
+    sets: dict[str, set[tuple[str, ...]]] = {}
+    for m, _ in made_all:
+        if m:
+            sets.setdefault(question_key(m["question"]), set()).add(
+                tuple(r["id"] for r in m["records"]))
+    for slot, (raw, (made, reason)) in enumerate(zip(raw_questions, made_all, strict=True)):
+        point_key = question_key(_flat(raw.get("question"))) if made else ""
+        if made:
+            made["point_key"] = point_key
+            if len(sets[question_key(made["question"])]) > 1:
+                made["key"] = files.digest_of([job.id, slot])
         ids = [r["id"] for r in made["records"]] if made else []
         labels = [_MARKER.sub("", o["label"]) for o in made["options"]] if made else []
-        done = made and (_answered_by(core, index, ids, labels)
-                         or _answered_before(core, index, made, job)
-                         or _answered_elsewhere(core, ids, labels))
+        done = made and made.get("scope") != "unresolved" and (
+            _answered_by(core, index, ids, labels, point_key)
+            or _answered_before(core, index, made, job)
+            or _answered_elsewhere(core, ids, labels, point_key))
         if made is None or done:   # shortcut: an answered question is dropped, its records wait
             asked = _flat(raw.get("question")) if isinstance(raw, Mapping) else ""
             why.append((asked, reason or f"the owner already answered it ({done})"))
@@ -1153,19 +1314,24 @@ def _questions(core: Any, job: Job, answer: Mapping[str, Any], judged: Mapping[s
     return shaped, why
 
 
-def _share(core: Any, session: str, asked: Sequence[Mapping[str, Any]]) -> None:
-    """SR-540: list the questions in the one store in git's shared folder, so a session that
-    ended, or a command-line run, leaves them to the session that must ask them."""
+def _share(core: Any, session: str, asked: Sequence[Mapping[str, Any]],
+           kept: Sequence[Mapping[str, Any]] = ()) -> list[Mapping[str, Any]]:
+    """SR-540, SR-609: keep the new questions ``asked`` whole in the one store in git's shared
+    folder, so a session that ended, or a command-line run, leaves them to the session that
+    must ask them; what the session's file holds: a pointer to each, once (``kept``, already
+    stored, stays as it is)."""
     from iaso import questions
 
     if core.paths.question_store() is None:     # no git checkout: nothing to share
-        return
+        return [*kept, *asked]
     if session == files.CLI_SESSION:    # a command-line run belongs to the session that ran it
         from iaso.stale import current_session
         session = current_session(core.root)
+    out = [{"id": q["id"]} if "id" in q else q for q in kept]
     for q in asked:
-        questions.raise_(core.root, session, str(q["key"]), sorted(_ids_of(q)),
-                         at=str(q.get("at") or "") or None)
+        out.append({"id": questions.raise_(core.root, session, str(q["key"]), sorted(_ids_of(q)),
+                                           at=str(q.get("at") or "") or None, whole=dict(q))})
+    return list({json.dumps(q, sort_keys=True): q for q in out}.values())
 
 
 def _write_questions(core: Any, job: Job, judged: set[str], new: list[dict[str, Any]]) -> None:
@@ -1179,10 +1345,70 @@ def _write_questions(core: Any, job: Job, judged: set[str], new: list[dict[str, 
         if same is not None:
             same["records"] += [r for r in q.get("records") or () if isinstance(r, Mapping)
                                 and str(r.get("id")) not in judged | _ids_of(same)]
-    kept = [q for q in old if q.get("key") not in by_key and not _ids_of(q) <= judged]
+    def own_life(q: Mapping[str, Any]) -> bool:
+        return str(q.get("job") or "").startswith(OWN_LIFE)
+
+    kept = [q for q in old if q.get("key") not in by_key
+            and (own_life(q) or not _ids_of(q) <= judged)]
+    gone = [q for q in old if q.get("key") not in by_key and not own_life(q)
+            and _ids_of(q) <= judged]
+    # SR-362: a replaced question on the same principle about one of the same records is an
+    # earlier version of the new one: an answer to it closes the new one too, until a newer
+    # version of one of its records is confirmed (SR-612: that version needs fresh support)
+    confirmed = _confirmed_since(core, gone) if gone and by_key else set()
+    for q in by_key.values():
+        topic = _named_topic(q)
+        q["earlier"] = list(dict.fromkeys([*(q.get("earlier") or ()), *(
+            k for o in gone if topic and _named_topic(o) == topic and _ids_of(o) & _ids_of(q)
+            and o.get("key") not in confirmed
+            for k in (*(o.get("earlier") or ()), o.get("key")) if k and k != q["key"])]))
+        if not q["earlier"]:
+            del q["earlier"]
+    # SR-609: the judge judged these records again, so its earlier questions on them are
+    # replaced by what it asks now (or settled): closed in the store too, never left open;
+    # before the new ones are stored, so closing one never reaches the version linking it
+    for q in gone:
+        _close_stored(core, q)
+        # not a closure of its words (``WITHDRAWN_CLOSES``): raised again later, they are
+        # asked again
+        withdraw(core, job.session, str(q.get("key")), "re-judged")
     if new or len(kept) != len(old):
-        files.write_json_atomic(questions_path(core.root, job.session), [*kept, *new])
-    _share(core, job.session, new)
+        files.write_json_atomic(questions_path(core.root, job.session),
+                                _share(core, job.session, new, kept))
+
+
+def _confirmed_since(core: Any, asked: list[dict[str, Any]]) -> set[str]:
+    """The keys of ``asked`` one of whose records has, since it was asked, a newer version that
+    is confirmed (SR-612): no answer to them carries to a question asked now."""
+    index = core.index()
+    moved = {str(r.get("id")) for q in asked for r in q.get("records") or ()
+             if isinstance(r, Mapping) and str(r.get("id")) in index
+             and r.get("hash") and r.get("hash") != index[str(r.get("id"))].hash}
+    status = core.status(sorted(moved)) if moved else {}
+    newer = {i for i in moved if getattr(status.get(i), "confirmation", "") == "confirmed"}
+    return {str(q.get("key")) for q in asked
+            if any(isinstance(r, Mapping) and str(r.get("id")) in newer
+                   and r.get("hash") != index[str(r.get("id"))].hash
+                   for r in q.get("records") or ())}
+
+
+def earlier_applied(core: Any, session: str) -> list[tuple[str, str]]:
+    """SR-362: the session's questions an answer to an earlier version closed when they were
+    filed, so they are never asked: (the question, the answer applied), for the owner to hear."""
+    asked = [q for q in _logged_questions(core.root, session) if q.get("earlier")]
+    if not asked:
+        return []
+    keys, _ = _closures(core)
+    said: dict[str, str] = {}
+    for e in core.log_read("events", ["question-answer"]):
+        if e.payload.get("non_answer") or e.payload.get("study"):
+            continue
+        for k in (question_key(str(e.payload.get("question") or "")),
+                  str((e.payload.get("asked") or {}).get("key") or "")):
+            said[k] = str(e.payload.get("answer") or "")
+    return [(str(q.get("question") or q["key"]), said[k]) for q in asked
+            if q.get("key") not in keys
+            for k in [next((k for k in q["earlier"] if k in keys and k in said), "")] if k]
 
 
 def add_question(core: Any, session: str, question: Mapping[str, Any]) -> None:
@@ -1191,9 +1417,8 @@ def add_question(core: Any, session: str, question: Mapping[str, Any]) -> None:
     question replaces the earlier one about the same link instead of piling up beside it."""
     kept = [q for q in _logged_questions(core.root, session)
             if q.get("job") != question.get("job")]
-    files.write_json_atomic(questions_path(core.root, session),
-                            [*kept, _stamp(dict(question), _branch_of(core.root))])
-    _share(core, session, [question])
+    files.write_json_atomic(questions_path(core.root, session), _share(
+        core, session, [_stamp(dict(question), _branch_of(core.root))], kept))
 
 
 def reworded(root: Any, session: str) -> list[Mapping[str, Any]]:
@@ -1210,11 +1435,43 @@ def reword(core: Any, session: str, covers: Sequence[str], question: str, header
     owner's answer to it. The same wording registered again replaces the earlier one."""
     worded = {"key": question_key(question), "question": question, "header": header,
               "options": [dict(o) for o in options], "covers": list(covers)}
+    from iaso.understand import queue, rewordcheck
+
+    # SR-609 EX-2: the judge checks the meaning before the wording is registered (shown)
+    job = rewordcheck.build(core, session, worded=worded)
+    same = rewordcheck.check_now(core, job) if job is not None else True
+    if same is False:
+        withdraw(core, session, worded["key"], "reword-refused")
+        return {**worded, "refused": True}
+    if same is None and job is not None:   # unchecked: it answers none of what it covers yet
+        worded["unchecked"] = True
     kept = [w for w in reworded(core.root, session) if w.get("key") != worded["key"]]
     files.write_json_atomic(files.session_dir(Path(core.root), session) / REWORDED_FILE,
                             [*kept, worded])
-    _bind_earlier_answer(core, session, worded)
+    if same is None and job is not None:    # the judge is down: its queued job checks it, and
+        queue.enqueue(core, job)            # binds an earlier answer only once it is the same
+    else:
+        _bind_earlier_answer(core, session, worded)
     return worded
+
+
+def bind_checked(core: Any, session: str, key: str) -> None:
+    """SR-609 EX-2: the queued check found the agent's wording ``key`` asks the same thing: an
+    answer the owner already gave to it now binds."""
+    held = reworded(core.root, session)
+    worded = next((w for w in held if w.get("key") == key), None)
+    if worded is not None:
+        worded = {k: v for k, v in worded.items() if k != "unchecked"}
+        files.write_json_atomic(files.session_dir(Path(core.root), session) / REWORDED_FILE,
+                                [worded if w.get("key") == key else w for w in held])
+        _bind_earlier_answer(core, session, worded)
+
+
+def drop_reworded(root: Any, session: str, key: str) -> None:
+    """SR-609 EX-2: the judge found the agent's wording asks something else: it goes, and the
+    questions it covered are asked in the judge's own words."""
+    path = files.session_dir(Path(root), session) / REWORDED_FILE
+    files.write_json_atomic(path, [w for w in reworded(root, session) if w.get("key") != key])
 
 
 def _bind_earlier_answer(core: Any, session: str, worded: Mapping[str, Any]) -> None:
@@ -1224,7 +1481,9 @@ def _bind_earlier_answer(core: Any, session: str, worded: Mapping[str, Any]) -> 
     left = [q for q in unanswered_anywhere(core) if q.get("key") in worded["covers"]]
     said = next((e for e in reversed(core.events()) if e.kind == "question-answer"
                  and e.payload.get("session") == session and not e.payload.get("asked")
-                 and not e.payload.get("non_answer")
+                 and not e.payload.get("non_answer") and not e.payload.get("proof")
+                 and not e.payload.get("study") and e.payload.get("purpose") != "workflow"
+                 and not e.payload.get("unassigned")
                  and question_key(str(e.payload.get("question") or "")) == worded["key"]), None)
     if said is None:
         return
@@ -1241,7 +1500,7 @@ def _bind_earlier_answer(core: Any, session: str, worded: Mapping[str, Any]) -> 
              # one principle, and an option picked: the answer closes every copy on its topic
              "principle": principles.pop() if picked and len(principles) == 1 else "",
              "records": list({(r.get("id"), r.get("hash")): r for q in left
-                              for r in q.get("records") or () if isinstance(r, Mapping)}.values())}
+                              for r in question_targets(q)}.values())}
     core.log_append_many("events", [("answer-bound", {"session": session, "answer": said.digest,
                                                       "asked": asked})])
     from iaso.understand import queue
@@ -1275,15 +1534,23 @@ def drop_settled_questions(core: Any, still_stale: Collection[str]) -> None:
     relinked or removed, so the question no longer stands (INT-079). Each is logged (SR-216)."""
     for path in (state_dir(Path(core.root)) / "session").glob(f"*/{QUESTIONS_FILE}"):
         raw = files.read_json(path)
-        if not isinstance(raw, list):
-            continue
-        gone = [q for q in raw if isinstance(q, Mapping)
-                and str(q.get("job") or "").startswith(("debug:", "stale:"))
+        gone = [(e, q) for e, q in _resolved(core.root, raw)
+                if str(q.get("job") or "").startswith(("debug:", "stale:"))
                 and str(q["job"])[6:] not in still_stale]
         if gone:
-            files.write_json_atomic(path, [q for q in raw if q not in gone])
-            for q in gone:
+            files.write_json_atomic(path, [e for e in raw if all(e is not g for g, _ in gone)])
+            for _, q in gone:
+                _close_stored(core, q)
                 withdraw(core, path.parent.name, str(q.get("key")), "link", link=str(q["job"])[6:])
+
+
+def _close_stored(core: Any, q: Mapping[str, Any]) -> None:
+    """SR-609: a withdrawn question is closed in the shared store too: none stays open there
+    with no way to answer it."""
+    from iaso import questions
+
+    if core.paths.question_store() is not None:
+        questions.answer(core.root, str(q.get("key")))
 
 
 def drop_merged_branch_questions(core: Any, merged: Collection[str]) -> None:
@@ -1293,11 +1560,11 @@ def drop_merged_branch_questions(core: Any, merged: Collection[str]) -> None:
     for tree in (Path(x[9:]) for x in out.splitlines() if x.startswith("worktree ")):
         for path in (state_dir(tree) / "session").glob(f"*/{QUESTIONS_FILE}"):
             raw = files.read_json(path)
-            gone = [q for q in raw if isinstance(q, Mapping) and q.get("branch") in merged] \
-                if isinstance(raw, list) else []
+            gone = [(e, q) for e, q in _resolved(core.root, raw) if q.get("branch") in merged]
             if gone:
-                files.write_json_atomic(path, [q for q in raw if q not in gone])
-                for q in gone:
+                files.write_json_atomic(path, [e for e in raw if all(e is not g for g, _ in gone)])
+                for _, q in gone:
+                    _close_stored(core, q)
                     withdraw(core, path.parent.name, str(q.get("key")), "branch",
                              branch=str(q["branch"]))
 
@@ -1487,8 +1754,9 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
         if not current:
             notes.append(f"{item['id']} changed while it was judged; it is judged again")
             continue
-        if given.get("answers") and cited != [e.digest for e in
-                                              premise.answer_entries(core, record)]:
+        if given.get("answers") and cited != [
+            e.digest for e in premise.answer_entries(core, record, verified_only=True)
+        ]:
             # an answer logged since the job was built queued its own judge job
             notes.append(f"{item['id']} has an answer the judge was not shown; it is judged "
                          "again")
@@ -1545,6 +1813,7 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
                                       *([_weak_set_question(weak)] if weak else [])]}
     shaped, refused = _questions(core, job, answer, askable, index) if askable else ([], [])
     _write_questions(core, job, set(judged), shaped)
+    _close_rechecked(core, job)
     from iaso.judgment import set_aside
 
     set_aside(core.root, refused)

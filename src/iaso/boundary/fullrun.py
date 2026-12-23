@@ -16,6 +16,7 @@ run, the tree and the environment (concept 7.5 evidence promotion).
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
@@ -77,6 +78,8 @@ def clean_pass(payload: Mapping[str, Any], core: Any | None = None) -> bool:
     frozen part counts for nothing: DEC-404)."""
     from iaso.verify.evidence import GOOD_OUTCOMES
 
+    if isinstance(payload.get("external"), Mapping):   # SR-627: GitHub CI or the cloud runner
+        return payload["external"].get("passed") is True and not payload.get("discarded")
     nodes = _live_nodes(payload, core)
     return bool(nodes and payload.get("exit_status") in (0, 1)
                 and not payload.get("collection_errors") and not payload.get("aborted")
@@ -89,6 +92,8 @@ def completed_red(payload: Mapping[str, Any], core: Any | None = None) -> bool:
     the frozen parts (DEC-404)."""
     from iaso.verify.evidence import GOOD_OUTCOMES
 
+    if isinstance(payload.get("external"), Mapping):   # SR-627
+        return payload["external"].get("passed") is False and not payload.get("discarded")
     nodes = _live_nodes(payload, core)
     return bool(nodes and not payload.get("collection_errors") and not payload.get("aborted")
                 and not payload.get("timeout") and not payload.get("discarded")
@@ -228,7 +233,9 @@ def _delta_selection(core: Any, verify: Any, paths: Sequence[str]) -> Any:
 
 
 def _same_env(verify: Any, payload: Mapping[str, Any], env_now: dict[str, Any] | None
-              ) -> tuple[bool, dict[str, Any]]:
+              ) -> tuple[bool, dict[str, Any] | None]:
+    if isinstance(payload.get("external"), Mapping):
+        return True, env_now   # SR-627: an outside run counts on whatever machine it ran
     if env_now is None:
         env_now = {"env_key": verify.env_key(), "identity": verify.identity(compute=True)}
     env = payload.get("env") or {}
@@ -381,10 +388,8 @@ def _run_of_merged_tree(core: Any, verify: Any, why: list[str]) -> Mapping[str, 
         first = False
         if _evidence_tree(core, tree.get("head_tree")) != merged:
             continue
-        if env_now is None:
-            env_now = {"env_key": verify.env_key(), "identity": verify.identity(compute=True)}
-        env = payload.get("env") or {}
-        if any(env.get(key) != value for key, value in env_now.items()):
+        same, env_now = _same_env(verify, payload, env_now)
+        if not same:
             other_env = True
             continue
         if clean_pass(payload, core):
@@ -463,6 +468,9 @@ def record_merge_evidence(core: Any, payload: Mapping[str, Any]) -> str | None:
     """Append one ``merge-evidence`` entry unless the latest one pins the same merge.
     Returns the entry digest (the existing one when it is a repeat)."""
     keys = ("base", "fork", "head", "head_tree", "dirty", "full_run", "touched", "confirmed")
+    from iaso.normalize import scrub_paths
+
+    payload = scrub_paths(dict(payload), core.root)   # what is stored is what is compared
     last = None
     for entry in core.log_read("evidence", kinds=["merge-evidence"]):
         last = entry
@@ -470,3 +478,95 @@ def record_merge_evidence(core: Any, payload: Mapping[str, Any]) -> str | None:
         return last.digest
     entry = core.log_append("evidence", "merge-evidence", dict(payload))
     return getattr(entry, "digest", None)
+
+
+def record_external(core: Any, commit: str, *, source: str, run: str, passed: bool,
+                    failed: Sequence[str] = ()) -> dict[str, Any]:
+    """SR-627, DEC-931, DEC-933: record a full run made outside this machine (``source``:
+    github or runner) of ``commit`` as a full run of its tree, for the merge check. No test
+    rows: the outside run's tests count only as this one verdict."""
+    from iaso.normalize import canonical_json, sha256_bytes
+    from iaso.verify.evidence import _git
+
+    sha = (_git(core.root, "rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}") or "")
+    tree = (_git(core.root, "rev-parse", "--verify", "--quiet", f"{commit}^{{tree}}") or "")
+    if not sha.strip() or not tree.strip():
+        raise ValueError(f"no commit {commit} in this repository")
+    payload = {"run_id": f"{source}-{run}", "full": True,
+               "tree": {"head": sha.strip(), "head_tree": tree.strip(),
+                        "dirty": sha256_bytes(canonical_json([]))},
+               "env": {"external": source},
+               "external": {"source": source, "run": str(run), "commit": sha.strip(),
+                            "passed": bool(passed), "failed": list(failed)[:50]},
+               "nodes": [], "exit_status": 0 if passed else 1, "collection_errors": []}
+    core.log_append("evidence", "test-run", payload)
+    return payload
+
+
+def github_verdict(root: Any, commit: str) -> tuple[str, bool, list[str]]:
+    """``(run, passed, failed jobs)`` of GitHub's checks of ``commit``, read with ``gh``;
+    ValueError when there are none or one has not finished (DEC-931: every job must pass)."""
+    import json
+    import subprocess
+
+    out = subprocess.run(["gh", "api", f"repos/{{owner}}/{{repo}}/commits/{commit}/check-runs",
+                          "--paginate", "--jq", ".check_runs[]"], cwd=root, capture_output=True,
+                         text=True, timeout=60)
+    if out.returncode != 0:
+        raise ValueError(f"gh could not read the checks of {commit}: {out.stderr.strip()[:200]}")
+    runs = [json.loads(line) for line in out.stdout.splitlines() if line.strip()]
+    if not runs:
+        raise ValueError(f"GitHub has no checks of {commit}")
+    waiting = [r.get("name") for r in runs if r.get("status") != "completed"]
+    if waiting:
+        raise ValueError(f"GitHub's run of {commit} has not finished: {', '.join(waiting)}")
+    failed = [str(r.get("name")) for r in runs if r.get("conclusion") != "success"]
+    run = str(max(r.get("id") or 0 for r in runs))
+    return run, not failed, failed
+
+
+RUNNER_RUN = re.compile(r"vm-run\.[A-Za-z0-9]+")
+_RUNNER_HEAD = re.compile(r'test "\$\(git rev-parse HEAD\)" = "([0-9a-f]{40})"')
+_RUNNER_SPLIT = "==iaso-runner-output=="
+
+
+def runner_fetch(root: Any, run: str) -> tuple[str, str]:
+    """``(commit, the run's log and pytest output)`` of the cloud runner's run ``run``, read by
+    iaso itself from the runner (DEC-933, owner: "iaso fetches it itself"): the commit from the
+    run's own script, which checks it out, and the log and output beside it. The command that
+    reaches the runner is this machine's ``git config iaso.runner`` (a prefix taking the remote
+    command last), never a file a session hands over."""
+    import shlex
+    import subprocess
+
+    if not RUNNER_RUN.fullmatch(run):
+        raise ValueError(f"not a runner run id: {run!r} (vm-run.<letters and digits>)")
+    prefix = subprocess.run(["git", "config", "--get", "iaso.runner"], cwd=root,
+                            capture_output=True, text=True).stdout.strip()
+    if not prefix:
+        raise ValueError("no runner set: the owner sets git config iaso.runner '<command that "
+                         "runs its last argument on the runner>'")
+    out = subprocess.run([*shlex.split(prefix),
+                          f"cat {run}.sh && echo {_RUNNER_SPLIT} && cat {run}.log {run}.out"],
+                         cwd=root, capture_output=True, text=True, timeout=300)
+    script, sep, text = out.stdout.partition(_RUNNER_SPLIT)
+    if out.returncode != 0 or not sep:
+        raise ValueError(f"could not read {run} from the runner: {out.stderr.strip()[-200:]}")
+    head = _RUNNER_HEAD.search(script)
+    if head is None:
+        raise ValueError(f"{run}'s script names no commit it checked out")
+    return head.group(1), text
+
+
+def runner_verdict(text: str) -> tuple[bool, list[str]]:
+    """``(passed, failed tests)`` of a runner run's log and output: the run's own line
+    ``took N min, exit N`` decides (a quiet green pytest run prints no summary line), the
+    FAILED and ERROR lines name the failures; ValueError when that line is missing (the run
+    did not finish)."""
+    ended = re.search(r"took \d+ min, exit (\d+)", text)
+    if ended is None:
+        raise ValueError("the run has no 'took N min, exit N' line: it did not finish")
+    failed = list(dict.fromkeys(line.split(" ", 1)[1].split(" - ")[0]
+                                for line in text.splitlines()
+                                if line.startswith(("FAILED ", "ERROR "))))
+    return ended.group(1) == "0" and not failed, failed

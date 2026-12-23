@@ -216,7 +216,8 @@ def after_round(core: Core, record: Any, decider: Mapping[str, Any]) -> dict[str
 def recheck(entry: LogEntry, config: Mapping[str, Any] | None,
             calibrations: Mapping[str, LogEntry], prompts: set[str],
             approved: set[str], escalated: Collection[str] = (),
-            answers: Mapping[str, Mapping[str, Any]] | None = None) -> str | None:
+            answers: Mapping[str, Mapping[str, Any]] | None = None, *,
+            confirmed: Collection[tuple[str, str]] = (), history: Any = None) -> str | None:
     """Why an ``auto-judge`` approval fails its re-check, or None (sp2 8.2): the calibration it
     cites, if any, passing for the same model version (DEC-143: none is needed), a score
     strictly above the recorded thresholds and 0.9, the owner's minimum confidence label and
@@ -253,7 +254,8 @@ def recheck(entry: LogEntry, config: Mapping[str, Any] | None,
         if threshold is None:
             return f"auto-judge approval of claim kind {kind} without a passing calibration"
     if after_answers:
-        why = cited_answers_problem(payload, answers or {}, "auto-judge")
+        versions = confirmed if payload.get("answer_lineage") else ()
+        why = cited_answers_problem(payload, answers or {}, "auto-judge", versions, history=history)
         if why:
             return why
     elif payload.get("prompt_digest") not in prompts:

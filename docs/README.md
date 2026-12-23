@@ -12,10 +12,12 @@ Start with [getting-started.md](getting-started.md) if you are new. The project'
 | how-it-works.md | current | How IASO records intent, checks evidence and holds a merge |
 | hosts.md | current, partly; Hermes runtime activation unverified | Capability tables for each host |
 | deliveries/INT-162.md | historical | How the settings pane (INT-162) compares with its opening example |
+| deliveries/int-170-delivery.md | historical | How the stage freeze (INT-170) compares with its opening example |
 | deliveries/int-159-delivery.md | historical | How the delivered work of INT-159 compares with its opening example |
 | concept.md | historical | Original design spec; cards, settle, relay and confirm passages are history |
 | browser-api.md | current, internal | Reference for the local browser API behind `iaso ui` |
 | hook-latency.md | current, internal | Hook latency targets and measurements |
+| answer-lineage.md | internal | Proposed interface of answer lineage for the judge evidence stage |
 | reference/understanding.md | current, internal | How IASO builds the owner's understanding |
 | codex-parity-review.md | internal, historical | Claude plugin versus Codex review, 2026-11-09 |
 | fork-plan.md | internal, historical | Plan for forking the earlier agent-factory project |
@@ -34,3 +36,6 @@ Start with [getting-started.md](getting-started.md) if you are new. The project'
 | superpowers/plans/2026-10-21-evaluate-benchmark.md | internal, historical | Plan: evaluate benchmark |
 | superpowers/plans/2026-10-24-int110-questions-on-the-spot.md | internal, historical | Plan: questions on the spot |
 | superpowers/plans/2026-10-25-video-studies.md | internal, historical | Plan: video studies |
+| diagnostics/judge-evidence/README.md | historical | How the judge evidence baseline was measured |
+| diagnostics/judge-evidence/plan.md | internal | Acceptance plan of judge evidence selection |
+| diagnostics/judge-evidence/results.md | historical | Measurements of evidence selection when it was built |

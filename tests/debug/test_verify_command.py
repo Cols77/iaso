@@ -95,6 +95,5 @@ def test_ex3_a_meaning_change_is_one_owner_question_and_not_resolved(
                         Judge(Meaning(False, "the sum is now rounded to two decimals")))
     assert _verify(root, wt) == 1
     assert "question" in capsys.readouterr().out
-    asked = judge.questions_path(root, stale.current_session(root)).read_text("utf-8")
-    assert asked.count('"key"') == 1
+    assert len(judge._logged_questions(root, stale.current_session(root))) == 1
     assert [c["state"] for c in debug.all_cases(root) if c["id"] == CASE] in ([], ["open"])

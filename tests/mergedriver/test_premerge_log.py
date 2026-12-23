@@ -56,6 +56,21 @@ def test_ex4_an_archived_entry_is_not_refused(tmp_path: Path) -> None:
 
 
 @pytest.mark.sr("SR-322")
+def test_ex4_an_entry_archived_in_the_staged_result_is_not_refused_without_log_files_on_disk(
+        tmp_path: Path) -> None:
+    """A work copy keeps no log files on disk (SR-400): the staged archive counts."""
+    root, other, rel = _setup(tmp_path)
+    log.archive(IasoPaths(other), [rel.removeprefix(".iaso/log/")])
+    commit_all(other, "compact")
+    run_git(root, "merge", "--no-edit", "--no-verify", "--no-commit", "feat-x", check=False)
+    kind_dir = root / Path(rel).parent
+    for part in log.segment_parts(kind_dir):
+        part.unlink()                      # staged, not on disk, as in a work copy
+    report = check(open_core(root))
+    assert not any(rel in row for row in report.validate_errors)
+
+
+@pytest.mark.sr("SR-322")
 def test_ex5_an_entry_the_result_ignores_left_git_on_purpose(tmp_path: Path) -> None:
     """DEC-597: untracked and named by the ignore rules, the entry stays on disk."""
     from iaso.merge import log_integrity

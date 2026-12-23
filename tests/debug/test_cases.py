@@ -102,7 +102,7 @@ def test_ex2_a_judged_meaning_change_goes_to_the_owner_not_to_a_debug_case(
     monkeypatch.setattr(meaning_check, "open_decider_tier", lambda core: None)
     core = open_core(stale_link)
     stale.settle_drift(core, "s1", [SimpleNamespace(record="DEC-001")])
-    asked = json.loads(judge_mod.questions_path(stale_link, "s1").read_text(encoding="utf-8"))
+    asked = judge_mod._logged_questions(stale_link, "s1")   # SR-609: whole, from the store
     assert [q["job"] for q in asked] == [f"debug:{LINK}"]
     assert debug.open_cases(stale_link) == []
 

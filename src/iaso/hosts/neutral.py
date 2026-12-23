@@ -249,6 +249,6 @@ def run_question_answer(data: dict[str, Any], selected: dict[str, str], *,
                         root: str | None, start: float) -> int:
     from iaso.hosts.claude_code import question_answer
 
-    wire = {**data, "tool_name": "AskUserQuestion", "tool_response": {"answers": selected}}
+    wire = {**data, "tool_name": "AskUserQuestion", "tool_response": {"answers_by_id": selected}}
     return question_answer.main(stdin=io.StringIO(json.dumps(wire)), root=root,
                                 watchdog=True, start=start)

@@ -74,6 +74,47 @@ def test_install_idempotent_preserves_foreign(project: Path) -> None:
             assert Path(program).is_absolute()       # no PATH lookup by the host
 
 
+@pytest.mark.sr("SR-619")
+def test_session_start_refreshes_an_old_hook_file(project: Path, monkeypatch) -> None:
+    codex.install(project)
+    path = project / ".codex" / "hooks.json"
+    data = json.loads(path.read_text("utf-8"))
+    for event in ("PreToolUse", "PostToolUse"):
+        data["hooks"].pop(event)
+    path.write_text(json.dumps(data), "utf-8")
+    assert codex.refresh(project) is True
+    assert "PreToolUse" in codex.installed_events(project)
+    assert codex.refresh(project) is False                        # fresh: left alone
+    data = json.loads(path.read_text("utf-8"))
+    data["hooks"]["Stop"][-1]["hooks"][-1]["command"] = "old-launcher hook stop --host codex"
+    path.write_text(json.dumps(data), "utf-8")                   # an older command: also stale
+    assert codex.refresh(project) is True and codex.refresh(project) is False
+
+
+@pytest.mark.sr("SR-619")
+def test_refresh_through_the_hook_is_stable_when_the_hooks_path_differs(
+        project: Path, tmp_path: Path, monkeypatch, capsys) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "iaso").write_text("#!/bin/sh\n", "utf-8")
+    (bin_dir / "iaso").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    codex.install(project)                       # the owner's shell finds iaso on its PATH
+    path = project / ".codex" / "hooks.json"
+    data = json.loads(path.read_text("utf-8"))
+    data["hooks"].pop("PreToolUse")              # an old file: refresh has work to do
+    path.write_text(json.dumps(data), "utf-8")
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))   # the host's hook runs with another PATH
+    monkeypatch.chdir(project)
+    for _ in range(2):
+        assert main(["hook", "session-start", "--host", "codex", "--root", str(project)]) == 0
+        capsys.readouterr()
+        after = path.read_text("utf-8")
+    assert "PreToolUse" in after and str(bin_dir / "iaso") in after   # launcher kept
+    assert main(["hook", "session-start", "--host", "codex", "--root", str(project)]) == 0
+    assert path.read_text("utf-8") == after and "refreshed" not in capsys.readouterr().err
+
+
 def test_hook_program_is_absolute(project: Path) -> None:
     """The app-server daemon runs hooks with systemd's PATH: a bare uv exits 127."""
     found = {"uv": "/home/me/.local/bin/uv"}
@@ -241,3 +282,27 @@ def test_windows_hook_command_refuses_what_cmd_and_powershell_cannot_both_run() 
         ".venv\\Scripts\\python.exe -m iaso"
     with pytest.raises(InstallError, match="cmd and PowerShell"):
         shell_command(["C:/Program Files/py/python.exe", "-m", "iaso"], windows=True)
+
+
+@pytest.mark.sr("SR-611")
+def test_native_question_batch_duplicate_wording_and_retry(project: Path) -> None:
+    from iaso.api import open_core
+
+    _link_running_venv(project)
+    codex.install(project, launcher="venv")
+    args = {"questions": [
+        {"id": key, "question": "Which setting?", "options": [
+            {"label": "First", "description": "The first setting"},
+            {"label": "Second", "description": "The second setting"},
+        ]} for key in ("a", "b", "c")
+    ]}
+    response = {"answers": {"a": {"answers": ["First"]}, "b": {"answers": ["Second"]}}}
+    for _ in range(2):
+        _installed_hook(project, "PostToolUse", "request_user_input", args,
+                        tool_response=response, tool_use_id="test-batch")
+    events = [entry.payload for entry in open_core(project).events()
+              if entry.kind == "question-answer"]
+    assert {event["host_question_id"]: event["answer"] for event in events} == {
+        "a": "First", "b": "Second",
+    }
+    assert len(events) == len({event["question_id"] for event in events}) == 2

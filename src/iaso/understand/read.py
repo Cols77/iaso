@@ -455,15 +455,17 @@ def _answer_judge_question(work: Any, job: Job, item: Mapping[str, Any],
                   if str(q.get("key")) == str(item.get("question"))), None)
     if asked is None:
         return
-    records = [{"id": str(r.get("id")), "hash": str(r.get("hash"))}
-               for r in asked.get("records") or () if isinstance(r, Mapping)]
+    records = judge.question_targets(asked)
     work.entries.append({"kind": "pre-intent", "payload": {
         "source": work.digest, "session": job.session, "text": work.message,
         "question": str(asked.get("question") or ""),
+        "question_id": asked.get("key"), "request": asked.get("request"),
+        "point": asked.get("principle") or asked.get("question"), "purpose": "intent",
         "options": [dict(o) for o in asked.get("options") or () if isinstance(o, Mapping)],
         "option": raw.get("option") if raw.get("option") in item.get("resolutions", ()) else None,
         "context": judge.context_of(work.core, work.digest), "via": "read",
         "asked": {"job": asked.get("job"), "key": asked.get("key"),
+                  "scope": asked.get("scope", "targeted"),
                   "principle": asked.get("principle") or "", "records": records}}})
     if records:
         queue.enqueue(work.core, files.make_job(

@@ -31,12 +31,13 @@ import sys
 import time
 import uuid
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
 from iaso.contracts import LogEntry, LogStream, MigrationReport
 from iaso.legacy_settings import OLD_SETUP_KIND, read_old_payload
-from iaso.normalize import canonical_json, sha256_bytes
+from iaso.normalize import canonical_json, scrub_paths, sha256_bytes
 from iaso.paths import IasoPaths, state_dir
 
 SCHEMA = 1
@@ -266,18 +267,40 @@ def segment_digests(directory: Path | str) -> set[str]:
     out: set[str] = set()
     for part in segment_parts(directory):
         try:
-            data = part.read_bytes()
+            out |= _digests_in(part.read_bytes())
         except OSError:
             continue
-        for line in data.splitlines():
-            if not line.strip():
-                continue
-            try:
-                raw = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(raw, dict) and isinstance(raw.get("digest"), str):
-                out.add(raw["digest"])
+    return out
+
+
+def _digests_in(data: bytes) -> set[str]:
+    out: set[str] = set()
+    for line in data.splitlines():
+        if not line.strip():
+            continue
+        try:
+            raw = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(raw, dict) and isinstance(raw.get("digest"), str):
+            out.add(raw["digest"])
+    return out
+
+
+def kept_digests(root: Path | str, kind: str) -> set[str]:
+    """``segment_digests`` of ``kind``, with the segments git has staged: a work copy keeps no
+    log files on disk (SR-400), so an archived entry read there as lost (report-fb25649a)."""
+    import subprocess
+
+    def git(*args: str) -> bytes:
+        return subprocess.run(["git", *args], cwd=root, capture_output=True).stdout
+
+    folder = state_dir(Path(root)) / "log" / kind
+    out = segment_digests(folder)
+    listed = git("ls-files", "-z", "--", str(folder)).decode("utf-8", "replace")
+    for name in filter(None, listed.split("\0")):
+        if is_segment(name.rsplit("/", 1)[-1]):
+            out |= _digests_in(git("show", f":./{name}"))
     return out
 
 
@@ -665,6 +688,40 @@ def _worktree_roots(paths: IasoPaths) -> list[Path]:
     return sorted(sibling_roots(paths), key=last_words, reverse=True)[:SIBLING_MAX]
 
 
+_shared: ContextVar[dict[str, LogEntry | None] | None] = ContextVar("iaso_shared", default=None)
+
+
+@contextlib.contextmanager
+def shared_reads() -> Iterator[None]:
+    """Inside, ``other_checkouts`` reads each entry file once however many checkouts ask: a
+    pass over N checkouts read every other one's words N times, minutes on a loaded machine
+    (case hook-question-answer-e98405d1). Entry files never change; the reads go at the end
+    of the outermost block."""
+    held = _shared.get()
+    token = _shared.set({} if held is None else held)
+    try:
+        yield
+    finally:
+        _shared.reset(token)
+
+
+def _words_entry(folder: Path, name: str) -> LogEntry | None:
+    """One entry file of another checkout; None when unreadable or not matching its digest."""
+    path = str(folder / name)
+    held = _shared.get()
+    if held is not None and path in held:
+        return held[path]
+    try:
+        raw = _parse_entry(_read_file(path))
+    except OSError:
+        return None
+    entry = _to_entry("events", raw, -1, f"{folder.name}/{name}") \
+        if raw is not None and raw.get("digest") == entry_digest(raw) else None
+    if held is not None and entry is not None:   # one caught half-written is read again
+        held[path] = entry
+    return entry
+
+
 def other_checkouts(paths: IasoPaths, kinds: Collection[str] | None = None) -> list[LogEntry]:
     """The owner's-words entries (``OWNER_WORDS_KINDS``) the repository's other checkouts
     logged: read-only, from their entry files, found through git's own files (DEC-116). They
@@ -683,15 +740,11 @@ def other_checkouts(paths: IasoPaths, kinds: Collection[str] | None = None) -> l
             except OSError:
                 continue
             for name in names:
-                try:
-                    raw = _parse_entry(_read_file(str(folder / kind / name)))
-                except OSError:
+                entry = _words_entry(folder / kind, name)
+                if entry is None or entry.digest in seen:
                     continue
-                digest = str(raw.get("digest", "")) if raw else ""
-                if raw is None or digest in seen or digest != entry_digest(raw):
-                    continue
-                seen.add(digest)
-                out.append(_to_entry("events", raw, -1, f"{kind}/{name}"))
+                seen.add(entry.digest)
+                out.append(entry)
     return out
 
 
@@ -1632,12 +1685,17 @@ OWNER_HOOK = False   # SR-537: true while the prompt or answer hook runs
 
 
 def append_many(paths: IasoPaths, stream: LogStream,
-                entries: Sequence[tuple[str, Mapping[str, Any]]]) -> list[LogEntry]:
+                entries: Sequence[tuple[str, Mapping[str, Any]]], *,
+                at: float | None = None) -> list[LogEntry]:
     """Append separate entries, with one lock and head publication per bounded chunk.
 
     Validate the whole request before writing. A failed chunk can persist a prefix: the
     head is removed BEFORE its first write, so even a process interruption forces the next
     writer to recover from the entry files instead of trusting an obsolete pointer.
+
+    ``at``: the owner said it then, and it could not be logged before now. Every reader orders
+    by that time; the entries start a chain of their own and the head stays where it is, since
+    an entry never sorts before the one it chains to.
     """
     if stream not in STREAMS:
         raise ValueError(f"unknown log stream: {stream}")
@@ -1647,6 +1705,8 @@ def append_many(paths: IasoPaths, stream: LogStream,
         kept, held = split_owner_words(kind, payload)
         pending.extend(("owner-words", words) for words in held)   # the words first
         asked.add(len(pending))
+        if kind != "test-run":   # summed before the append: scrubbed at its source
+            kept = scrub_paths(kept, paths.root)     # no machine path in a new entry
         pending.append((kind, slim_test_run(kept) if kind == "test-run" else kept))
     for kind, payload in pending:
         _validate_append(paths, stream, kind, payload)
@@ -1664,11 +1724,13 @@ def append_many(paths: IasoPaths, stream: LogStream,
                         prev = recovered
             else:
                 prev = _head(paths, stream, data)
+            if at is not None:
+                prev = None
             # An inability to invalidate must abort before persisting any entry.
             paths.log_head.unlink(missing_ok=True)
             for position in range(offset, min(offset + APPEND_BATCH_SIZE, len(pending))):
                 kind, payload = pending[position]
-                now = time.time()
+                now = time.time() if at is None else at
                 entry: dict[str, Any] = {
                     "v": SCHEMA, "kind": kind,
                     "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
@@ -1680,7 +1742,8 @@ def append_many(paths: IasoPaths, stream: LogStream,
                 name = f"{kind}/{file_name}"
                 _WRITTEN.setdefault(os.path.realpath(paths.root), []).append(name)
                 prev = entry["digest"]
-                data[stream] = {"digest": prev, "name": name}
+                if at is None:
+                    data[stream] = {"digest": prev, "name": name}
                 if OWNER_HOOK:
                     from iaso import ownerstore
 

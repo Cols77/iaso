@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from iaso.capture.records import CaptureError
+from iaso.normalize import scrub_paths
 
 if TYPE_CHECKING:
     from iaso.api import Core
@@ -866,7 +867,7 @@ def _where(core: Core, where: str) -> str:
     repository, as ``<name> (not kept)``."""
     where = where.strip()
     if "://" in where:
-        return where
+        return scrub_paths(where, core.root)
     path = Path(where)
     if not path.is_absolute():
         path = Path(core.root) / path
@@ -917,7 +918,7 @@ def set_evidence(core: Core, sr_id: str, where: str, summary: str, passed: bool,
         raise CaptureError(f"{sr_id}: the evaluator said not verified; passing evidence "
                            "recorded by hand does not overrule it. Fix it and run the "
                            "evaluator again")
-    summary = _flat(summary)
+    summary = scrub_paths(_flat(summary), core.root)
     if not summary:
         raise CaptureError("--summary says what the evidence shows")
     fields = record_fields(record)

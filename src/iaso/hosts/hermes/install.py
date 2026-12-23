@@ -277,10 +277,11 @@ def _remove_plugin(root: Path, base: Path, report: InstallReport, dry_run: bool)
             remove_file(root, target, report, dry_run, stop=stop)
 
 
-def install(root: Path, *, launcher: str = "auto", dry_run: bool = False) -> InstallReport:
+def install(root: Path, *, launcher: str = "auto", dry_run: bool = False,
+            argv: list[str] | None = None) -> InstallReport:
     root = Path(root)
     report = InstallReport()
-    argv = launcher_argv(root, launcher)
+    argv = list(argv) if argv else launcher_argv(root, launcher)
     base = plugin_dir()
     bound = bound_root(base)
     if bound is not None and bound.resolve() != root.resolve():
@@ -304,6 +305,33 @@ def install(root: Path, *, launcher: str = "auto", dry_run: bool = False) -> Ins
         "parent metadata is supplied. Desktop/cron provenance is not yet certified."
     )
     return report
+
+
+def _installed_argv(base: Path) -> list[str] | None:
+    try:
+        found = _ARGV_LINE.search((base / "plugin.py").read_text("utf-8"))
+        value = ast.literal_eval(found.group(0).split("=", 1)[1].split("  #")[0].strip())
+    except (OSError, AttributeError, ValueError, SyntaxError):
+        return None
+    return value if isinstance(value, list) and value else None
+
+
+def refresh(root: Path) -> bool:
+    """At Hermes's session start: when this iaso would write different plugin files than the
+    installed ones, reinstall (the plugin is bound to this project or untouched). True when
+    it rewrote them; a Hermes restart is needed to load the new plugin."""
+    base = plugin_dir()
+    bound = bound_root(base)
+    if bound is None or bound.resolve() != Path(root).resolve():
+        return False
+    argv = _installed_argv(base)    # keep the launcher: `auto` depends on the caller's PATH
+    try:
+        if not install(root, dry_run=True, argv=argv).changed:
+            return False
+        install(root, argv=argv)
+    except InstallError:
+        return False
+    return True
 
 
 def uninstall(root: Path, *, dry_run: bool = False) -> InstallReport:

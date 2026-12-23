@@ -474,14 +474,16 @@ def check_live_rows(core: Any, ids: Sequence[str], *, exclude: Sequence[str] = (
 
 
 def intent_conflicts(core: Any, intent_id: str, *, backend: Any = None,
-                     limit: int = LIVE_LIMIT) -> tuple[list[dict[str, str]], list[str]]:
+                     limit: int = LIVE_LIMIT, verdicts: list[dict[str, Any]] | None = None,
+                     ) -> tuple[list[dict[str, str]], list[str]]:
     """report-0ac085dc: the live intents and requirements, confirmed or not, that ``intent_id``
     or a requirement deriving from it contradicts and that nothing settles yet, as
     ``{new, old, why, kind}`` (kind: contradicts or
     overlaps, SR-569), with the lines saying what could not be judged. Settled: the old
     record is superseded, or a decision of this intent decides it (the owner was asked). The
     clarify gate refuses while one is left, so a contradicting intent never passes on the
-    agent's own findings alone."""
+    agent's own findings alone. SR-608: each verdict given is appended to ``verdicts``
+    with the judge's model and version, for the gate's check record."""
     from iaso import query
 
     index = core.index()
@@ -518,6 +520,12 @@ def intent_conflicts(core: Any, intent_id: str, *, backend: Any = None,
                 continue
             judge = judge if judge is not None else _backend(core, backend)
             verdict, why, _sure = _judge(judge, query.record_text(index[old_id]), new)
+            if verdicts is not None and judge is not None:
+                verdicts.append({"new": new.id, "old": old_id, "verdict": verdict,
+                                 "model": str(getattr(judge, "name", "")),
+                                 "version": str(getattr(judge, "version", "")
+                                                or getattr(judge, "resolved_version", "")),
+                                 "why": why})
             if verdict in ("contradicts", "overlaps"):   # SR-569: an overlap is asked like a clash
                 found.append({"new": new.id, "old": old_id, "why": why, "kind": verdict})
             elif why.startswith(("judging unavailable", "no judgment")):
