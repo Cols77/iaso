@@ -141,7 +141,8 @@ class _Plan:
             try:
                 self.later = ideas.later_items(doc["later"])
                 if any(i.get("same_as") for i in self.later):
-                    ideas.check_same(core.root, self.later, self.intent_ref)
+                    ideas.check_same(core.root, self.later,
+                                     [self.intent_ref, *self.intent_supersedes])
             except ValueError as exc:
                 raise CaptureError(str(exc)) from exc
         self.requirements: list[dict[str, Any]] = []
@@ -527,7 +528,7 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
         from iaso import ideas
 
         try:
-            lines += ideas.put_off(core.root, plan.later, str(intent_id))
+            lines += ideas.put_off(core.root, plan.later, str(intent_id), plan.intent_supersedes)
         except (OSError, ValueError) as exc:   # the records are written: say it, undo nothing
             lines.append(f"iaso: the parts put off are not in the ideas: {exc}")
     result = CaptureResult(written=tuple(written), updated=tuple(updated),

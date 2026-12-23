@@ -165,7 +165,13 @@ def test_646_an_idea_typed_inside_a_loop_leaves_the_loop_as_it_was(repo) -> None
 
     say(repo, "/iaso intent add a shout command")
     held = gate.state(repo, "s1")
+    turn = next((repo / ".iaso" / "session").glob("s1/turn.json"))
+    began = turn.read_text("utf-8")
+    (turn.parent / "touched.txt").write_text("src/a.py\n", "utf-8")
     say(repo, f"/iaso idea {WORDS}")
+    # an answer that follows still belongs to the loop's request, and its edits stay listed
+    assert turn.read_text("utf-8") == began
+    assert (turn.parent / "touched.txt").read_text("utf-8") == "src/a.py\n"
     core = open_core(repo)
     assert cmd_clarify.latest_prompt(core, "s1")["text"] == "/iaso intent add a shout command"
     assert gate.state(repo, "s1") == held

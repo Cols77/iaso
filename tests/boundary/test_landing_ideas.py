@@ -126,16 +126,17 @@ def test_649_ex5_closing_a_duplicate_names_it_and_needs_a_reason(repo, capsys) -
 
 
 def test_649_ex8_ranking_restarts_the_60_days_and_reading_does_not(repo) -> None:
-    for text in ("ranked", "read", "ranked the same"):
+    for text in ("ranked", "read", "ranked the same", "same rank, new reason"):
         ideas.add(repo, text, why="w")
-    for idea in ("I-1", "I-2", "I-3"):
+    for idea in ("I-1", "I-2", "I-3", "I-4"):
         aged(repo, idea, 61, priority="later", reason="r", rated_by="agent")
     run(repo, "rank", "I-1", "next", "--reason", "sooner")
     run(repo, "show", "I-2")
     run(repo)
     run(repo, "rank", "I-3", "later", "--reason", "r")      # no change is no touch
+    run(repo, "rank", "I-4", "later", "--reason", "three people ask now")
     land(repo)
-    assert state(repo) == {"I-1": "open", "I-2": "closed", "I-3": "closed"}
+    assert state(repo) == {"I-1": "open", "I-2": "closed", "I-3": "closed", "I-4": "open"}
 
 
 def test_649_the_landing_session_gets_the_open_ideas_and_what_landed(repo) -> None:

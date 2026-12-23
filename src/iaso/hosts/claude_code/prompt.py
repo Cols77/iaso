@@ -105,6 +105,10 @@ def log_prompt(ctx: HookContext, text: str, origin: str = "") -> str:
     if origin not in ("owner", "iaso"):   # a peer's message starts no turn
         return digest
     turn_path = ctx.session_dir / ctx.session_id / "turn.json"
+    from iaso import ideas
+
+    if ideas.words_of(text) is not None and turn_path.is_file():
+        return digest   # SR-646: an idea is no request: the work under way keeps its turn
     try:  # a new turn: the touched list holds this turn's edits only
         (turn_path.parent / "touched.txt").unlink()
     except OSError:

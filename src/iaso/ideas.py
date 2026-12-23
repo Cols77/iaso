@@ -12,7 +12,7 @@ import contextlib
 import json
 import re
 import sys
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -25,7 +25,6 @@ VERDICTS = ("worth building", "not worth building", "unclear")
 PRIORITIES = ("now", "next", "later", "none")   # the order the list shows them in
 # shortcut: first guesses, to be tuned on the ideas gathered after the landing
 NEAR = 0.6
-SAME = 0.9
 KEPT_DAYS = 60
 
 
@@ -73,6 +72,14 @@ def change(root: Path | str) -> Iterator[list[dict[str, Any]]]:
 
 def _flat(text: str) -> str:
     return " ".join(text.lower().split())
+
+
+def _same(a: str, b: str) -> bool:
+    """The same words, but for case, punctuation and articles. One other word may be another
+    idea ("for Claude", "for Codex"), so it is never taken for the same one."""
+    first, second = ([w for w in re.findall(r"\w+", t.lower()) if w not in ("a", "an", "the")]
+                     for t in (a, b))
+    return first == second
 
 
 def likeness(a: str, b: str) -> float:
@@ -170,8 +177,8 @@ def rank(row: dict[str, Any], priority: str, reason: str, by: str = "agent") -> 
         raise ValueError(f"{row['id']} stays at {row['priority']}: the owner set it, and only "
                          "they change it (--ask puts the question)")
     _rated(priority, reason)
-    _touch(row, priority=priority, rated_by=by if by == "owner" or priority != "none" else "")
-    row["reason"] = reason
+    _touch(row, priority=priority, reason=reason,
+           rated_by=by if by == "owner" or priority != "none" else "")
 
 
 def rank_question(row: dict[str, Any], priority: str, reason: str) -> dict[str, Any]:
@@ -422,7 +429,8 @@ def _brief(row: Mapping[str, Any], holder: str) -> str:
 def start(root: Path, idea: str, here: bool = False) -> list[str]:
     """Open a session on ``idea``, on the owner's yes to iaso's question about it: a new work
     copy, the loop open there on the owner's words, a window (or this terminal, ``here``). With
-    no window nothing is made and the yes still stands for the command given."""
+    no window nothing is made and the yes still stands for the command given. The idea is marked
+    started first and the ledger let go: making a copy can outlast a lock others wait on."""
     import os
     import subprocess
     import uuid
@@ -434,10 +442,18 @@ def start(root: Path, idea: str, here: bool = False) -> list[str]:
     made: list[tuple[Path, str]] = []
 
     def undo() -> None:
-        for path_, branch_ in made:
+        while made:
+            path_, branch_ = made.pop()
             subprocess.run(["git", "worktree", "remove", "--force", str(path_)], cwd=main,
                            capture_output=True)
             subprocess.run(["git", "branch", "-D", branch_], cwd=main, capture_output=True)
+
+    def back() -> None:
+        undo()
+        with change(root) as rows:
+            row = find(rows, idea)
+            row.clear()
+            row.update(before)
 
     def taken(slug: str) -> bool:
         return (main / ".iaso" / "wt" / f"intent-{slug}").exists() or subprocess.run(
@@ -463,38 +479,39 @@ def start(root: Path, idea: str, here: bool = False) -> list[str]:
         copy = main / ".iaso" / "wt" / f"intent-{slug}"
         command = loops.agent_command(main, holder, new_session, f"iaso: {row['text'][:40]}",
                                       _brief(row, holder))
+        _touch(row, state="started", started={"session": holder, "branch": branch,
+                                              "root": str(copy)})
 
-        def prepare() -> Any:
-            made.append((copy, branch))
-            try:
-                loops._exclude_worktrees(main)
-                workcopy.make(main, "intent", slug, {"loop": opening["digest"]}, branch=branch)
-                loop = cmd_intent.open_loop(copy, holder, opening["digest"])
-                cmd_intent.save(loop, {**cmd_intent.files.read_json(loop), "opening": opening,
-                                       "idea": {"id": idea, "text": row["text"], "by": row["by"],
-                                                "why": row["why"], "from": row["loop"]}})
-            except BaseException:
-                undo()
-                raise
-            return undo
+    def prepare() -> Any:
+        made.append((copy, branch))
+        try:
+            loops._exclude_worktrees(main)
+            workcopy.make(main, "intent", slug, {"loop": opening["digest"]}, branch=branch)
+            loop = cmd_intent.open_loop(copy, holder, opening["digest"])
+            cmd_intent.save(loop, {**cmd_intent.files.read_json(loop), "opening": opening,
+                                   "idea": {"id": idea, "text": before["text"],
+                                            "by": before["by"], "why": before["why"],
+                                            "from": before["loop"]}})
+        except BaseException:
+            undo()
+            raise
+        return undo
 
+    try:
         if here:
             prepare()
         elif not loops.launch(command, copy, prepare=prepare):   # call-time lookup
             raise ValueError(f"no window can be opened here, so nothing was started and {idea} "
                              "stays open. The owner starts it by hand, in a terminal of their "
-                             f"own, with: cd {main} && iaso ideas start {idea} --here")
-        _touch(row, state="started", started={"session": holder, "branch": branch,
-                                              "root": str(copy)})
+                             f"own, with: cd {root} && iaso ideas start {idea} --here")
+    except BaseException:
+        back()
+        raise
     if here:
         try:
             subprocess.run(command, cwd=copy, env=loops.own_env(os.environ))
         except OSError:
-            undo()
-            with change(root) as rows:
-                row = find(rows, idea)
-                row.clear()
-                row.update(before)
+            back()
             raise
     return [f"{idea} is started in a new session, on {branch}"]
 
@@ -630,13 +647,21 @@ def recheck(root: Path | str, rows: list[dict[str, Any]]) -> dict[str, list[str]
 
 
 def trail(root: Path | str, digest: str | None) -> dict[str, str] | None:
-    """The idea the loop of the message ``digest`` was started on, as its intent keeps it."""
+    """The idea the loop of the message ``digest`` was started on, as its intent keeps it. An
+    intent recorded from a later message (a reply to a question) comes from it too, while the
+    idea of this work copy's loop has no intent yet."""
     from iaso.understand import cmd_intent
 
-    if not digest:
-        return None
-    return next((data["idea"] for _, data in cmd_intent.loops(Path(root))
-                 if data.get("digest") == digest and data.get("idea")), None)
+    held = [d for _, d in cmd_intent.loops(Path(root)) if d.get("idea")]
+    found = next((d["idea"] for d in held if digest and d.get("digest") == digest), None)
+    if found or not held:
+        return found
+    rows: list[dict[str, Any]] = []
+    with contextlib.suppress(OSError, ValueError):   # its own readers say it cannot be read
+        rows = load(root)
+    waiting = {r["id"] for r in rows
+               if r["state"] == "started" and not r["started"].get("intent")}
+    return next((d["idea"] for d in reversed(held) if d["idea"]["id"] in waiting), None)
 
 
 def recorded(root: Path | str, idea: str, intent: str) -> None:
@@ -672,33 +697,35 @@ def later_items(raw: Any) -> list[dict[str, str]]:
     return [{k: str(v).strip() for k, v in item.items()} for item in raw]
 
 
-def check_same(root: Path | str, items: list[dict[str, str]], loop: str | None) -> None:
-    """``same_as`` names an idea of this loop only: no loop rewords another's."""
+def check_same(root: Path | str, items: list[dict[str, str]],
+               loops: Sequence[str | None]) -> None:
+    """``same_as`` names an idea of this loop only (its intent, or one that intent replaces): no
+    loop rewords another's."""
     wanted = {i["same_as"] for i in items if i.get("same_as")}
-    if missing := wanted - {r["id"] for r in load(root) if loop and r["loop"] == loop}:
+    if missing := wanted - {r["id"] for r in load(root) if r["loop"] and r["loop"] in loops}:
         raise ValueError(f"later: {', '.join(sorted(missing))} is no idea of this loop")
 
 
-def put_off(root: Path | str, items: list[dict[str, str]], loop: str) -> list[str]:
-    """SR-647: each part the loop ``loop`` puts off is an idea. The same part again updates its
-    idea; one only close to another is added and names it, for the clean-up to sort out."""
+def put_off(root: Path | str, items: list[dict[str, str]], loop: str,
+            replaces: Sequence[str] = ()) -> list[str]:
+    """SR-647: each part the loop ``loop`` puts off is an idea. The same part again, from it or
+    from an intent it ``replaces``, updates its idea; one only close to another is added and
+    names it, for the clean-up to sort out."""
     out = []
     with change(root) as rows:
         for item in items:
-            mine = [r for r in rows if r["loop"] == loop]
-            row = next((r for r in mine if r["id"] == item.get("same_as")), None)
-            near = nearest(mine, item["idea"])
-            if row is None and near and likeness(near["text"], item["idea"]) >= SAME:
-                row = near
+            mine = [r for r in rows if r["loop"] in (loop, *replaces)]
+            row = next((r for r in mine if r["id"] == item.get("same_as")), None) \
+                or next((r for r in mine if _same(r["text"], item["idea"])), None)
             if row is None:
-                near = near or nearest(rows, item["idea"])
+                near = nearest(mine, item["idea"]) or nearest(rows, item["idea"])
                 row = new(rows, item["idea"], why=item["why"], loop=loop, near=near)
                 out += [f"{row['id']} added to the ideas: {row['text']}",
                         *filter(None, [near_line(near)])]
             elif row["state"] == "open":
                 if row["text"] != item["idea"]:
                     row["earlier"] = [*row.get("earlier", []), row["text"]]
-                _touch(row, text=item["idea"], why=item["why"])
+                _touch(row, text=item["idea"], why=item["why"], loop=loop)
                 out.append(f"{row['id']} is that idea already: kept once")
     return out
 

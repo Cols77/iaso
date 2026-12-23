@@ -98,3 +98,20 @@ def test_647_a_ledger_that_cannot_be_read_is_said_and_the_records_stay(repo) -> 
     ideas.path(repo).write_text("{", "utf-8")
     got = capture(open_core(repo), doc({"idea": PANE, "why": "w"}))
     assert got.written and any("iaso-ideas.json" in line for line in got.lines)
+
+
+def test_647_an_intent_that_replaces_the_first_keeps_one_idea(repo, loop) -> None:
+    got = capture(open_core(repo), doc({"idea": PANE, "why": "still later"}, supersedes=[loop]))
+    new = next(i for i in got.written if i.startswith("INT-"))
+    [idea] = ideas.load(repo)
+    assert (idea["loop"], idea["why"]) == (new, "still later")
+    capture(open_core(repo), doc({"idea": "show drafts beside the chat", "why": "later",
+                                  "same_as": idea["id"]}, supersedes=[new]))
+    assert [i["text"] for i in ideas.load(repo)] == ["show drafts beside the chat"]
+
+
+def test_647_two_parts_that_differ_by_one_word_are_two_ideas(repo, loop) -> None:
+    parts = [f"show what each loop has cost so far in tokens for {who} sessions"
+             for who in ("Claude", "Codex")]
+    put_off(repo, loop, *({"idea": part, "why": "later"} for part in parts))
+    assert [i["text"] for i in ideas.load(repo)] == [PANE, *parts]

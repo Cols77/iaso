@@ -367,3 +367,40 @@ def test_650_from_yes_to_clarify_gate(repo, window, monkeypatch, tmp_path, write
     assert cmd_intent.run("intent", [
         "gate", "clarify", "--intent", intent, "--findings", str(findings),
         "--root", str(copy), "--session", "new"]) == 0
+
+
+def test_650_the_command_by_hand_runs_where_the_yes_was_given(
+        ledger, no_window, tmp_path, capsys) -> None:
+    copy = tmp_path / "coordinator"
+    git(ledger, "worktree", "add", "-q", "-b", "coordinator", str(copy))
+    said_yes(copy)
+    assert run(copy, "start", "I-1") != 0
+    assert f"cd {copy} && iaso ideas start I-1 --here" in capsys.readouterr().err
+
+
+def test_650_an_idea_added_while_the_work_copy_is_made_is_kept(
+        ledger, window, monkeypatch) -> None:
+    said_yes(ledger)
+    make = workcopy.make
+
+    def slow(*a, **k):      # the ledger is free meanwhile: this add would wait for ever
+        ideas.add(ledger, "typed meanwhile", why="w")
+        return make(*a, **k)
+
+    monkeypatch.setattr(workcopy, "make", slow)
+    assert run(ledger, "start", "I-1") == 0
+    assert [i["state"] for i in ideas.load(ledger)] == ["started", "open"]
+
+
+def test_651_an_intent_recorded_from_a_later_message_keeps_the_idea(ledger, window) -> None:
+    said_yes(ledger)
+    assert run(ledger, "start", "I-1") == 0
+    copy = Path(one(ledger)["started"]["root"])
+    digest = log_prompt(copy, "only the ones we publish")
+    doc = {"intent": {"quote": "only the ones we publish", "readback": "Sign what we publish."}}
+    got = capture(open_core(copy), doc, prompt_digest=digest)
+    intent = next(i for i in got.written if i.startswith("INT-"))
+    assert one(ledger)["started"]["intent"] == intent
+    # another intent of the same work copy is not the idea's
+    got = capture(open_core(copy), doc, prompt_digest=log_prompt(copy, "only the ones we publish "))
+    assert one(ledger)["started"]["intent"] == intent
