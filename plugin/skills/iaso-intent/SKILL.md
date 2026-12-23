@@ -47,10 +47,11 @@ Stage A, clarify and integrate, until `iaso intent gate clarify` passes:
   gaps are derived from it. Explore first, before any record is written, as iaso-records
   says (its references/exploring.md); a labelled assumption is recorded with
   `iaso decide --question Q --chosen <it> --alt B --recommend <it>`.
-- The problem comes first, then the design sketch before the clarify gate: when the loop has
-  three or more requirements, adds a feature, or touches a screen or another host, draw it as
-  [the design presentation guide](references/design-presentation.md) says under "Sketch". Else
-  pass the gate with `--no-sketch "<why, in one line>"`.
+- The problem comes first, one question per question-tool call, then the design sketch before
+  the clarify gate: when the loop has three or more requirements, adds a feature, or touches a
+  screen or another host, draw it as [the design presentation
+  guide](references/design-presentation.md) says under "Sketch". Else pass the gate with
+  `--no-sketch "<why, in one line>"`.
 - Check each candidate against every live record, confirmed or still proposed:
   `iaso brief --all` lists them, `iaso show <ID>` gives the examples it
   touches, `iaso inflight` the same intent on another branch, and capture prints "may
@@ -90,9 +91,10 @@ Stage A, clarify and integrate, until `iaso intent gate clarify` passes:
   is about structure or flow). The band shows it; the owner accepts it at a depth or says not
   now, and chooses, not you.
 - Findings for the gate, in a file: open conflicts (high), unanswered blocking questions
-  (high), "may change" flags with no decision and no supersedes link (medium), weak edges
-  from `iaso align` (low). Fix and judge again until only low remain, then
-  `iaso intent gate clarify --findings <file>`.
+  (high), "may change" flags with no decision and no supersedes link (medium), weak edges from
+  `iaso align` (low). Fix and judge again until only low remain, then `iaso intent gate
+  clarify --findings <file>`. A suggestion it prints is asked before you go on, even though the
+  gate passed.
 
 Stage B, update records and plans, only once `iaso intent status` shows clarify passed,
 until `iaso intent gate plan` passes: apply the record updates (`iaso relink` moves

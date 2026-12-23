@@ -97,3 +97,18 @@ def test_ex2_ex7_the_sketch_shows_the_options_and_a_clip_only_where_it_helps():
 @pytest.mark.sr("SR-633")
 def test_ex2_a_choice_a_comment_raises_is_asked_through_the_question_tool():
     assert "ask any choice it raises through the question tool, never on the page" in SKETCH
+
+
+@pytest.mark.sr("SR-567")
+@pytest.mark.sr("SR-630")
+def test_the_problem_topics_are_asked_one_per_question_tool_call():
+    """The live run of 2026-12-23: a list of topics was asked as one batch."""
+    skill = " ".join((TEMPLATES / "skills/iaso-intent/SKILL.md").read_text("utf-8").split())
+    assert "never several topics in one" in EXPLORING
+    assert "The problem comes first, one question per question-tool call" in skill
+
+
+@pytest.mark.sr("SR-570")
+def test_a_suggestion_is_asked_even_though_the_gate_passed():
+    skill = " ".join((TEMPLATES / "skills/iaso-intent/SKILL.md").read_text("utf-8").split())
+    assert "A suggestion it prints is asked before you go on, even though the gate passed" in skill

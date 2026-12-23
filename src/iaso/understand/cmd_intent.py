@@ -617,8 +617,9 @@ def _critic(core: Any, args: argparse.Namespace, path: Path, data: dict[str, Any
     for s in fresh:
         raised.append(s.get("point"))
         options = [*map(str, s.get("options") or []), critic.KEEP]
-        print(f"iaso: suggestion (does not hold the gate; ask the owner, keep-my-choice is an "
-              f"option): {s.get('question')} options: {' | '.join(options)}")
+        print("iaso: suggestion: ask the owner this now through the question tool, before you go "
+              "on; the gate does not wait for it, and keeping their choice is an option: "
+              f"{s.get('question')} options: {' | '.join(options)}")
 
 
 # --------------------------------------------------------------------------- SR-608 check record
