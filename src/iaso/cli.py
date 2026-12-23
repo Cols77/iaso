@@ -76,7 +76,7 @@ ROUTES: dict[str, str] = {
     "study": "iaso.study.cli",
     "evaluate": "iaso.evaluate.cli",   # INT-105: the benchmark
     "heavy": "iaso.heavy", "landing": "iaso.landing",   # SR-386: sessions
-    "ideas": "iaso.ideas",   # INT-182: the ledger of draft ideas
+    "ideas": "iaso.ideas", "overview": "iaso.overview",   # INT-182: draft ideas; the state
     "workcopy": "iaso.workcopy",   # SR-532: the one command that makes a work copy
 }
 
@@ -101,6 +101,7 @@ records and integrity:
   heavy        run a command under the one-heavy-job lock: iaso heavy -- <command...>
   landing      the landing queue and board: add|wait|ready|next|done <branch>
   ideas        the draft ideas by priority: ideas [--closed] | add <words> --why WHY
+  overview     where the project stands: intents, landings, questions, faults and ideas
   status       counts, drift, what awaits you, judge approvals (--card: the card)
   brief        the short intent brief
   explain      why a behaviour, file or record exists, in plain terms (plain words, a path

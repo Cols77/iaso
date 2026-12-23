@@ -777,6 +777,11 @@ def land(root: Path, head: str, before: str, session: str | None = None,
         closed.extend(ideas.clean(root))
         notes.extend(filter(None, [ideas.landing_note(root, landed_intents(root, before, head))]))
 
+    def do_overview() -> None:
+        from iaso import overview
+
+        notes.append("iaso: " + overview.text(overview.read(root, last=head)))
+
     swept: list[str] = []
 
     def do_worktrees() -> None:
@@ -800,6 +805,7 @@ def land(root: Path, head: str, before: str, session: str | None = None,
     step("ideas", do_ideas)
     step("backlog", do_queue)
     step("counts", lambda: cases.extend(status_cases(open_core(root), session, queued_line)))
+    step("overview", do_overview)
     from iaso import log as iaso_log
 
     # a path under a kind's folder that is no part of its segment is a moved entry
