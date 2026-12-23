@@ -367,28 +367,6 @@ def test_the_case_file_lock_is_taken_by_token_and_only_a_stale_one_is_broken(
     lock.unlink()
 
 
-def test_a_fix_hosted_elsewhere_keeps_the_wait_and_shows_it_in_the_host_case_file(
-        iaso_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
-    from types import SimpleNamespace
-
-    from iaso import selfdebug
-
-    host = tmp_path / "host"
-    (host / ".iaso").mkdir(parents=True)
-    debug.open_case(host, id=CASE, kind="hook-error", target="t", detail="d")
-    ask = {"question": "q?", "options": [{"label": "claude-code:opus", "description": "d"}]}
-    debug._update(iaso_repo, [CASE], question=ask, tried=["round 1: x"], stopped=True)
-    core = SimpleNamespace(root=host, config=SimpleNamespace(debug=SimpleNamespace(
-        self_fix=True, source=str(iaso_repo))))
-    monkeypatch.setattr(selfdebug, "fix", lambda src, case, **kw: selfdebug.Outcome(
-        "waiting", "b", "w", question=ask))
-    selfdebug.handle(core, {"id": CASE, "kind": "hook-error", "target": "t", "detail": "d"})
-    src = row(iaso_repo)
-    assert src["question"] == ask and src["tried"] == ["round 1: x"] and src["stopped"]
-    mine = next(c for c in debug.all_cases(host) if c["id"] == CASE)
-    assert mine["question"] == ask and mine["tried"] == ["round 1: x"]   # announced from here
-
-
 def test_a_failed_pick_is_asked_about_again_and_nothing_is_left_to_resume(
         iaso_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     bench = _hermes(tmp_path, monkeypatch)

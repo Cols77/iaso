@@ -416,14 +416,21 @@ def known_pane(root: Path | str) -> dict[str, Any]:
 def _queue_fix(root: Path | str, case_id: str, again: bool = False) -> None:
     """SR-326: in iaso's own repository the case also becomes a background self-debug job. A
     case taken up ``again``, or filed inside a job (a job queues none, SR-104), is marked and
-    queued at the next turn of a session, under a job of its own."""
-    from iaso import selfdebug, stale
+    queued at the next turn of a session, under a job of its own; one passed on by another
+    project waits for that turn too: nothing runs here on behalf of a session there. In another
+    project the case is passed on (SR-660)."""
+    from iaso import elsewhere, selfdebug, stale
     from iaso.api import open_core
     from iaso.understand import queue
     from iaso.understand import selfdebug as kind
 
     core = open_core(Path(root))
+    row = next((r for r in all_cases(root) if r["id"] == case_id), {})
     if selfdebug.applies(core) is not None:
+        elsewhere.pass_on(root, row)
+        return
+    if row.get("filed_by") == elsewhere.BY and not again:
+        _update(root, [case_id], take_up=str(time.time_ns()))
         return
     session = stale.current_session(core.root)
     if again or os.environ.get("IASO_JOB"):
@@ -576,20 +583,21 @@ def hook_error(root: Path | None, name: str, detail: str) -> None:
 def from_landing(root: Path | str, found: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """DEC-316: where self-debug runs, iaso's own defects a landing found (a failed step, a
     validate error) open real cases, queued for the background fix like hook errors; the
-    cases left (stale links, judge questions, tests) stay with the agent (SR-300)."""
-    from iaso import selfdebug
+    cases left (stale links, judge questions, tests) stay with the agent (SR-300). In another
+    project whose owner named iaso's checkout, a failed step of the landing is passed on."""
+    from iaso import elsewhere, selfdebug
     from iaso.api import open_core
 
     try:
-        if selfdebug.applies(open_core(Path(root))) is not None:
-            return found
+        own = OWN_KINDS if selfdebug.applies(open_core(Path(root))) is None else \
+            OWN_KINDS & set(elsewhere.KINDS) if elsewhere.source() else frozenset()
     except Exception:  # noqa: BLE001 - the landing's cases are never lost
         return found
     for c in found:
-        if c["kind"] in OWN_KINDS:
+        if c["kind"] in own:
             open_case(root, id=f"{c['id']}-{_same(str(c['detail']))}", kind=c["kind"],
                       target=str(c["target"]), detail=str(c["detail"]), by="hook")
-    return [c for c in found if c["kind"] not in OWN_KINDS]
+    return [c for c in found if c["kind"] not in own]
 
 
 def landed(root: Path | str, head: str) -> None:
@@ -900,8 +908,13 @@ def _fix(core: Any, ids: list[str], proof_evaluator: bool = False) -> int:
     from iaso import selfdebug
 
     if (why := selfdebug.applies(core)) is not None:
-        print(f"iaso: debug fix: {why}: no fix runs here; {selfdebug.route(core)}")
-        return 1
+        ended = [selfdebug.handle(core, c) for c in open_cases(core.root)
+                 if not ids or c["id"] in ids]
+        if passed := [o.line for o in ended if o.state == "passed"]:
+            print("\n".join(passed))
+        else:
+            print(f"iaso: debug fix: {why}: no fix runs here; {selfdebug.route(core)}")
+        return 0 if ended and len(passed) == len(ended) else 1
     todo = [c for c in open_cases(core.root) if not ids or c["id"] in ids]
     outcomes = [(c["id"], selfdebug.fix(core, c)) for c in todo]
     unverified = 0

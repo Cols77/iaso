@@ -35,8 +35,11 @@ nothing else is needed.
    `iaso debug backlog` tries every older case once on today's main and only lists its new
    state and why; show the owner that list, and on their word run it with `--apply`.
 3. A case with a report: read it to the owner in their terms (what failed, what is missing).
-   Elsewhere, with `debug.report_issues` on and `gh` installed, iaso files one issue per case
-   with no records or code in it.
+   In another project no fix runs. When the owner's own settings on that machine name iaso's
+   checkout (`iaso_source` under `understand:` in the `config.yaml` of iaso's home folder), a
+   failure of iaso's own goes there by itself; with `post_defects: true` there and `gh`
+   installed, it is filed once as an issue. Either way it carries only iaso's own error and
+   version. A report in someone's words never leaves: read it to the owner.
 4. A fix the judge reads as changing a requirement's meaning is not committed. It reaches the
    owner as one question through the question tool, with options and what each one does;
    pass their answer on and rerun `iaso debug run`. Ask the owner nothing any other way.

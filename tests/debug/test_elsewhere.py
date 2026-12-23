@@ -1,11 +1,11 @@
 """SR-327: outside iaso's own repository a debug case whose rerun fails again ends with a
-defect report and changes nothing, unless the configuration turns self-debug on and names
-iaso's source checkout (then the fix lands on a branch there); issue reporting files one
-issue per case through gh. gh is a fake executable on PATH; the fixer and the runner are
-scripted; git is real."""
+defect report and changes nothing, unless the owner's settings name iaso's source checkout
+(then it goes there, stripped, and is fixed there); posting files one issue per case through
+gh. gh is a fake executable on PATH; the fixer and the runner are scripted; git is real."""
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -107,11 +107,25 @@ def test_ex1_self_debug_off_ends_with_a_defect_report_and_changes_no_code(
     assert not (case_repo / ".iaso" / "wt").exists()
 
 
-def test_ex2_self_debug_on_with_a_source_lands_the_fix_on_a_branch_of_the_source(
-        case_repo: Path, source: Path) -> None:
-    _config(case_repo, f"debug:\n  self_fix: true\n  source: '{source.as_posix()}'\n")
+def _settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, **own) -> None:
+    """The owner's own settings on this machine."""
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    (home / "config.yaml").write_text(json.dumps({"understand": own}), "utf-8")
+    monkeypatch.setenv("IASO_HOME", str(home))
+
+
+def test_ex2_a_case_whose_rerun_fails_goes_stripped_to_the_source_and_is_fixed_there(
+        case_repo: Path, source: Path, tmp_path: Path, monkeypatch) -> None:
+    from debug.staged import ok_stages  # SR-388: the diagnosis and the review, scripted
+
+    _settings(monkeypatch, tmp_path, iaso_source=str(source))
     head = _git(case_repo, "rev-parse", "HEAD")
-    calc = source / ".iaso" / "wt" / f"debug-{CASE}" / "src" / "iaso" / "calc.py"
+    assert _debug(case_repo) == 1
+    (row,) = debug.all_cases(source)
+    assert debug.state(row) == "found" and "boom" not in json.dumps(row)
+    assert _case(case_repo)["closed"] == f"passed on to IASO's own checkout as {row['id']}"
+    calc = source / ".iaso" / "wt" / f"debug-{selfdebug._slug(row['id'])}" / "src/iaso/calc.py"
 
     def fixer(**kw) -> dict:
         wt = kw["worktree"]
@@ -122,20 +136,12 @@ def test_ex2_self_debug_on_with_a_source_lands_the_fix_on_a_branch_of_the_source
                                                       "utf-8")
         return {"test": TEST}
 
-    def runner(paths):
-        return "return a + b" in calc.read_text("utf-8"), "ran"
-
-    core = open_core(case_repo)
-    assert selfdebug.applies(core) is None
-    from debug.staged import ok_stages  # SR-388: the diagnosis and the review, scripted
-
-    out = selfdebug.handle(core, _case(case_repo), fixer=fixer, runner=runner, **ok_stages())
+    out = selfdebug.fix(open_core(source), row, fixer=fixer, runner=lambda paths: (
+        "return a + b" in calc.read_text("utf-8"), "ran"), **ok_stages())
     assert out.state == "fixed", out.detail
-    assert "return a + b" in _git(source, "show", f"debug/{CASE}:src/iaso/calc.py")
-    assert _git(source, "show", f"debug/{CASE}:tests/test_calc.py")
+    assert "return a + b" in _git(source, "show", f"{out.branch}:src/iaso/calc.py")
     assert [e.payload["case"] for e in open_core(source).log_read(
-        "events", ["selfdebug-review"])] == [CASE]
-    assert _case(case_repo)["state"] == "resolved"
+        "events", ["selfdebug-review"])] == [row["id"]]
     assert _git(case_repo, "rev-parse", "HEAD") == head
     assert _git(case_repo, "status", "--porcelain", "--untracked-files=no") == ""
     assert (case_repo / "app.py").read_text("utf-8") == f"# {SECRET}\n"
@@ -145,16 +151,16 @@ def test_ex3_self_debug_on_without_a_source_says_once_what_is_missing_and_report
         case_repo: Path, capsys) -> None:
     _config(case_repo, "debug:\n  self_fix: true\n")
     assert _debug(case_repo) == 1
-    assert capsys.readouterr().out.count("debug.source names no iaso checkout") == 1
-    assert "debug.source" in _case(case_repo)["report"]
+    assert capsys.readouterr().out.count("your settings name no iaso checkout") == 1
+    assert "name no iaso checkout" in _case(case_repo)["report"]
     assert selfdebug.report_elsewhere(open_core(case_repo), _case(case_repo)).line == ""
 
 
-def test_ex4_issue_reporting_files_one_issue_with_the_case_and_log_and_never_the_repository(
-        case_repo: Path, gh: Path) -> None:
-    _config(case_repo, "debug:\n  report_issues: true\n")
-    (case_repo / ".iaso" / "intents" / "INT-001.md").write_text(
-        f"---\nid: INT-001\n---\n{SECRET}\n", "utf-8")
+def test_ex4_issue_reporting_files_one_issue_with_iasos_own_error_and_never_the_repository(
+        case_repo: Path, gh: Path, tmp_path: Path, monkeypatch) -> None:
+    from iaso import __version__
+
+    _settings(monkeypatch, tmp_path, post_defects=True)
     debug.resolve(case_repo, [CASE])
     debug.hook_error(case_repo, "stop", f'Traceback:\n    print("{SECRET}")\nValueError: {SECRET}')
     assert _debug(case_repo) == 1
@@ -162,20 +168,18 @@ def test_ex4_issue_reporting_files_one_issue_with_the_case_and_log_and_never_the
     assert row["issue"] == "https://github.com/Cols77/iaso/issues/1"
     sent = gh.read_text("utf-8")
     assert sent.count("issue create -R Cols77/iaso") == 1
-    for part in ("hook-error", f"Local case reference: {row['id']}.json", "Repro: iaso debug"):
-        assert part in sent
-    assert SECRET not in sent
-    assert "Traceback" not in sent
-    assert SECRET in row["report"]
+    assert "hook-error" in sent and "ValueError" in sent and __version__ in sent
+    assert SECRET not in sent and case_repo.name not in sent
+    assert SECRET in row["report"]                      # the report here keeps it all
     selfdebug.report_elsewhere(open_core(case_repo), row)
     assert gh.read_text("utf-8").count("issue create") == 1
 
 
 def test_ex5_issue_reporting_off_or_without_gh_files_no_issue(
-        case_repo: Path, gh: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        case_repo: Path, gh: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert _debug(case_repo) == 1
     assert not gh.exists() and "issue" not in _case(case_repo)
-    _config(case_repo, "debug:\n  report_issues: true\n")
+    _settings(monkeypatch, tmp_path, post_defects=True)
     monkeypatch.setattr("shutil.which", lambda name, *a, **k: None)
     selfdebug.report_elsewhere(open_core(case_repo), _case(case_repo))
     assert not gh.exists() and "issue" not in _case(case_repo)
@@ -183,17 +187,18 @@ def test_ex5_issue_reporting_off_or_without_gh_files_no_issue(
 
 
 def test_ex6_a_reported_case_here_says_where_it_goes_not_that_a_fix_runs(
-        repo: Path, gh: Path, capsys) -> None:
+        repo: Path, gh: Path, tmp_path: Path, monkeypatch, capsys) -> None:
     """Issue #4: outside iaso's own repository no fix runs, so ``debug report`` ends the case
     with its report at once and names the route; ``debug fix`` says the same."""
     assert main(["debug", "--root", str(repo), "report", "the band shows no version"]) == 0
     out = capsys.readouterr().out
     assert "the fix runs in the background" not in out
-    assert "no fix runs here" in out and "debug.report_issues: true" in out
+    assert "no fix runs here" in out and "post_defects: true" in out
     row = next(c for c in debug.all_cases(repo) if c["kind"] == "report")
     assert "the band shows no version" in row["report"] and not gh.exists()
     assert main(["debug", "--root", str(repo), "fix", row["id"]]) == 1
-    assert "debug.self_fix: true with debug.source" in capsys.readouterr().out
-    _config(repo, "debug:\n  report_issues: true\n")
+    assert "iaso_source: <an iaso checkout>" in capsys.readouterr().out
+    _settings(monkeypatch, tmp_path, iaso_source="/nowhere", post_defects=True)
     assert main(["debug", "--root", str(repo), "report", "another wrong result"]) == 0
-    assert "filed as https://github.com/Cols77/iaso/issues/1" in capsys.readouterr().out
+    out = capsys.readouterr().out                       # words of someone: they stay here
+    assert "no fix runs here" in out and "report is filed" not in out and not gh.exists()

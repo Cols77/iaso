@@ -258,12 +258,10 @@ def model_of(config: Config, level: str, provider: str | None = None) -> str:
 
 @dataclass(frozen=True)
 class DebugConfig:
-    """SR-327: self-debug outside iaso's own repository, and issue reporting, both off."""
+    """SR-327: self-debug outside iaso's own repository, off. Where iaso's checkout is and
+    whether a defect may be posted are the owner's own settings (``iaso.elsewhere``)."""
 
     self_fix: bool = False
-    source: str = ""             # iaso's source checkout, where the fix lands on a branch
-    report_issues: bool = False
-    issues_repo: str = ""        # owner/name; empty: iaso's own GitHub repository
 
 
 @dataclass(frozen=True)

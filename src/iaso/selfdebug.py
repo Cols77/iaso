@@ -91,10 +91,6 @@ def _larger(size: str, model: str, bench: dict[str, Any] | None, *,
     return sorted(keep, key=lambda o: LEVELS.index(o["size"]))
 
 
-WAIT_KEYS = ("waiting", "question", "tried", "benchmark", "resume_pick", "stopped", "parked",
-             "level", "model", "cause", "on")
-
-
 def picked(core: Any, case: dict[str, Any]) -> tuple[str, str]:
     """``(label, digest)`` of the owner's answer to the case's saved question: the latest
     question-tool answer (one of its labels) to exactly that question that no run has taken yet
@@ -123,21 +119,21 @@ def _own(root: Path) -> bool:
 
 
 def applies(core: Any) -> str | None:
-    """None in iaso's own repository, or elsewhere with ``debug.self_fix`` on and
-    ``debug.source`` set (SR-327); else why self-debug does not run here."""
-    cfg = core.config.debug
-    if _own(Path(core.root)) or (cfg.self_fix and cfg.source):
+    """None in iaso's own repository, else why no fix runs here (SR-327)."""
+    if _own(Path(core.root)):
         return None
-    return ("self-debug is on but debug.source names no iaso checkout" if cfg.self_fix
+    return ("self-debug is on but your settings name no iaso checkout" if core.config.debug.self_fix
             else "this is not iaso's own repository")
 
 
 def route(core: Any) -> str:
     """Issue #4: where a case of this repository can go when no fix runs here."""
-    repo = core.config.debug.issues_repo or ISSUES_REPO
-    return ("its defect report is on the case (iaso debug lists it); to hand it to iaso, set "
-            f"debug.report_issues: true in .iaso/config.yaml (files it as an issue on {repo}) "
-            "or debug.self_fix: true with debug.source: <an iaso checkout> (fixes it there)")
+    from iaso.launcher import iaso_home
+
+    return ("its defect report is on the case (iaso debug lists it); to hand IASO's own errors on, "
+            f"name in {iaso_home() / 'config.yaml'}, under understand:, iaso_source: <an iaso "
+            "checkout> (they are passed to it), or post_defects: true (each is filed as an issue "
+            f"on {ISSUES_REPO}, with nothing of this project)")
 
 
 def _git(cwd: Path, *args: str, check: bool = True) -> str:
@@ -1013,9 +1009,7 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
 
     root = Path(core.root)
     if not _own(root):
-        return handle(core, case, rounds=rounds, fixer=fixer, runner=runner, judge=judge,
-                      diagnoser=diagnoser, reviewer=reviewer, checker=checker, guard=guard,
-                      pick=pick, benchmark=benchmark)
+        return handle(core, case)
     case_id = str(case["id"])
     saved = next((c for c in debug.all_cases(root) if c["id"] == case_id), {})
     branch = _own_branch({**case, **saved})
@@ -1267,47 +1261,29 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
             debug._update(root, [case_id], stage=end, round=0, pid=0, **after)
 
 
-def handle(core: Any, case: dict[str, Any], **kw: Any) -> Outcome:
-    """SR-327: outside iaso's own repository, the fix in the configured source checkout
-    (the repository itself is never written), else a defect report."""
-    root = Path(core.root)
-    cfg = core.config.debug
-    if not (cfg.self_fix and cfg.source):
-        return report_elsewhere(core, case)
-    from iaso.api import open_core
+def handle(core: Any, case: dict[str, Any]) -> Outcome:
+    """SR-327, SR-660: outside iaso's own repository a defect of iaso goes, stripped, to iaso's
+    checkout named in the owner's settings, and through the same flow there; else it ends with a
+    defect report. The repository itself is never written."""
+    from iaso import elsewhere
 
-    src = open_core(Path(cfg.source))
-    path = debug._case_path(src.root, case["id"])
-    path.parent.mkdir(parents=True, exist_ok=True)
-    kept = {}   # a wait the source checkout saved (question, tried, next_round...) is kept
-    if path.exists():
-        try:
-            kept = {k: v for k, v in json.loads(path.read_text("utf-8")).items()
-                    if k in WAIT_KEYS}
-        except (OSError, ValueError):
-            kept = {}
-    with debug._locked(path):
-        debug._save(path, {**case, **kept, "state": "open"})
-    out = fix(src, case, **kw)
-    # the owner's session reads this checkout's case file: the wait is shown here too
-    now = next((c for c in debug.all_cases(src.root) if c["id"] == case["id"]), {})
-    debug._update(root, [case["id"]], **{k: now.get(k) for k in WAIT_KEYS if k in now})
-    if out.state == "fixed":
-        debug.resolve(root, [case["id"]])
-    elif out.state == "reported":
-        debug.report(root, case["id"], out.detail)
-    return out
+    if new := elsewhere.pass_on(core.root, case):
+        text = f"passed on to IASO's own checkout as {new}"
+        return Outcome("passed", detail=text, line=f"iaso: debug: {case['id']}: {text}")
+    return report_elsewhere(core, case)
 
 
 def report_elsewhere(core: Any, case: dict[str, Any]) -> Outcome:
     """SR-327: the defect report for the agent (the case, iaso's log entry, the repro, what
-    is missing), nothing changed; with ``debug.report_issues`` and gh, one issue per case
-    carrying only that (DEC-247), its url stored on the case."""
+    is missing), nothing changed. When this machine's owner turned posting on and gh is there,
+    one issue per case carries what ``elsewhere.stripped`` lets through, its url kept on the
+    case."""
     import shutil
 
+    from iaso import elsewhere
     from iaso.judgment import notice_once
 
-    root, cfg = Path(core.root), core.config.debug
+    root = Path(core.root)
     missing = applies(core) or "the fix did not run"
     repro = "iaso debug run" + (f" {case['target']}" if case.get("kind") == "stale-refused" else "")
     text = (f"Defect in iaso, case {case['id']} ({case['kind']}): {case.get('detail', '')}\n"
@@ -1316,16 +1292,12 @@ def report_elsewhere(core: Any, case: dict[str, Any]) -> Outcome:
     line = notice_once(root, f"selfdebug:{missing}", f"iaso: self-debug: {missing}; "
                        "the defect is reported, nothing was changed") or ""
     gh = shutil.which("gh")
-    if cfg.report_issues and gh and not case.get("issue"):
-        # The local detail and log can contain project source, paths and owner text.
-        case_file = debug._case_path(root, case["id"]).name
-        public_report = (f"IASO defect ({case['kind']}).\n"
-                         f"Local case reference: {case_file}\n"
-                         "Repro: iaso debug run\n")
+    if gh and not case.get("issue") and elsewhere.posts() \
+            and (what := elsewhere.stripped(case)) is not None:
         done = subprocess.run(
-            [gh, "issue", "create", "-R", cfg.issues_repo or ISSUES_REPO, "--title",
-             f"iaso defect: {case['kind']}", "--body-file", "-"],
-            input=public_report, capture_output=True, text=True,
+            [gh, "issue", "create", "-R", ISSUES_REPO, "--title",
+             f"iaso defect: {what['kind']} {what['target']}", "--body-file", "-"],
+            input=f"{what['detail']}\n\n{what['log']}\n", capture_output=True, text=True,
             encoding="utf-8")
         if done.returncode == 0 and done.stdout.strip():
             debug._update(root, [case["id"]], issue=done.stdout.strip().splitlines()[-1])
