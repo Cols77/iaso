@@ -267,3 +267,4 @@ code { overflow-wrap:anywhere; }
 .concept-link { padding:0; border:0; background:transparent; color:var(--accent,#c9a227); text-align:left; text-decoration:underline dotted; text-underline-offset:3px; }
 .concept-field { display:block; width:100%; max-width:76ch; margin:6px 0 14px; }.concept-back { display:block; margin-bottom:16px; }
 .concept-list { padding:0; list-style:none; line-height:1.5; }.concept-list li { padding:9px 0; border-bottom:1px solid var(--line); }
+.comment-here { display:block; margin:4px 0 14px; padding:2px 8px; font-size:.8rem; }.comments { margin:28px 0; padding-top:18px; border-top:1px solid var(--line); }.comments li { margin-bottom:8px; }

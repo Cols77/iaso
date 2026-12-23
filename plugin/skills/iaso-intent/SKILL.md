@@ -47,6 +47,10 @@ Stage A, clarify and integrate, until `iaso intent gate clarify` passes:
   gaps are derived from it. Explore first, before any record is written, as iaso-records
   says (its references/exploring.md); a labelled assumption is recorded with
   `iaso decide --question Q --chosen <it> --alt B --recommend <it>`.
+- The problem comes first, then the design sketch before the clarify gate: when the loop has
+  three or more requirements, adds a feature, or touches a screen or another host, draw it as
+  [the design presentation guide](references/design-presentation.md) says under "Sketch". Else
+  pass the gate with `--no-sketch "<why, in one line>"`.
 - Check each candidate against every live record, confirmed or still proposed:
   `iaso brief --all` lists them, `iaso show <ID>` gives the examples it
   touches, `iaso inflight` the same intent on another branch, and capture prints "may

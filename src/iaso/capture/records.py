@@ -120,10 +120,23 @@ def is_short_answer(quote: Any) -> bool:
     return all(len(w) == 1 for w in words) or " ".join(words) in SHORT_ANSWERS
 
 
+# SR-630: the problem answers an intent keeps; one left out is the coverage judge's to name
+PROBLEM = ("who", "situation", "hurts", "success", "out_of_scope")
+
+
+def problem_answers(value: Any) -> dict[str, str]:
+    if not isinstance(value or {}, Mapping) or (unknown := set(value or {}) - set(PROBLEM)):
+        raise CaptureError("problem holds only " + ", ".join(PROBLEM)
+                           + (f"; not {', '.join(sorted(map(str, unknown)))}"
+                              if isinstance(value, Mapping) else ""))
+    said = {k: " ".join(str((value or {}).get(k) or "").split()) for k in PROBLEM}
+    return {k: v for k, v in said.items() if v}
+
+
 def intent_fields(quote: str, readback: str, *, will: Any = (), wont: Any = (),
                   assumptions: Any = (), mode: str = "incremental", title: str = "",
                   members: Sequence[str] = (), prompt: str | None = None,
-                  question: str | None = None) -> dict[str, Any]:
+                  question: str | None = None, problem: Any = None) -> dict[str, Any]:
     quote = str(quote or "").strip()
     if not quote:
         raise CaptureError("an intent needs the owner's verbatim words (quote)")
@@ -140,6 +153,8 @@ def intent_fields(quote: str, readback: str, *, will: Any = (), wont: Any = (),
         fields["prompt"] = prompt.removeprefix("sha256:")[:16]
     if question and str(question).strip():
         fields["question"] = " ".join(str(question).split())
+    if answers := problem_answers(problem):
+        fields["problem"] = answers
     return fields
 
 

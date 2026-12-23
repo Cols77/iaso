@@ -59,3 +59,41 @@ def test_ex1_a_missing_note_is_written_with_a_diagram_first():
     assert "Never list concepts at the end" in GUIDE
     assert "Draw first. One mermaid diagram" in WRITER
     assert "write nothing and report that name" in WRITER  # an existing note is reused (EX-2)
+
+
+EXPLORING = " ".join((TEMPLATES / "skills/iaso-records/references/exploring.md").read_text(
+    encoding="utf-8").split())
+SKETCH = " ".join(GUIDE.split())
+
+
+@pytest.mark.sr("SR-630")
+def test_ex1_ex3_ex5_the_problem_is_asked_first_on_every_loop_with_no_limit():
+    for words in ("On every loop, small and clear ones too, the first questions are about the "
+                  "problem", "who it is for", "what hurts today", "what success looks like",
+                  "what is out of scope", "They are topics, not a number of questions",
+                  "never fill it yourself"):
+        assert words in EXPLORING, words
+
+
+@pytest.mark.sr("SR-635")
+def test_ex1_ex2_the_questions_and_the_sketch_use_no_record_number_or_unexplained_term():
+    assert "no record number, and no word of iaso's they were never told" in EXPLORING
+    assert "a word of iaso's only where it is explained" in SKETCH
+
+
+@pytest.mark.sr("SR-637")
+def test_ex1_ex3_a_new_or_changed_meaning_is_asked_and_a_known_one_is_not():
+    assert "ask the owner which meaning holds, then write or correct the note" in EXPLORING
+    assert "Every word used as its note says: ask nothing" in EXPLORING
+
+
+@pytest.mark.sr("SR-631")
+def test_ex2_ex7_the_sketch_shows_the_options_and_a_clip_only_where_it_helps():
+    for words in ("options you weighed", "how each thing it promises will be checked",
+                  "clip only where a complex idea is clearer moving", "ask why"):
+        assert words in SKETCH, words
+
+
+@pytest.mark.sr("SR-633")
+def test_ex2_a_choice_a_comment_raises_is_asked_through_the_question_tool():
+    assert "ask any choice it raises through the question tool, never on the page" in SKETCH

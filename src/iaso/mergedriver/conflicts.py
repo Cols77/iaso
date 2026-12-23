@@ -35,6 +35,7 @@ TAKES = ("ours", "theirs", "combined")
 _FIELD_NAMES = {
     "statement": "What it says", "title": "Its name", "body": "Its notes",
     "will": "What it will do", "wont": "What it won't do", "assumptions": "Assumed",
+    "problem": "The problem it solves",
     "quote": "Your words", "readback": "The read-back", "question": "The question",
     "chosen": "The choice", "alternatives": "The other options", "rationale": "Why",
     "matters": "Whether it matters", "description": "What it covers", "domain": "Its area",

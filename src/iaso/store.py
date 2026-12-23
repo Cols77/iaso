@@ -27,7 +27,7 @@ INDEX_CACHE_VERSION = 2
 _RACY_S = 2.0
 
 FIELD_ORDER: Mapping[str, tuple[str, ...]] = {
-    "intent": ("quote", "readback", "will", "wont", "assumptions", "mode", "source"),
+    "intent": ("quote", "readback", "problem", "will", "wont", "assumptions", "mode", "source"),
     "requirement": ("feature", "statement", "domain", "examples"),
     "decision": ("question", "chosen", "alternatives", "rationale", "matters"),
     "feature": ("description", "requirements"),

@@ -429,3 +429,42 @@ def test_sr570_ex2_the_critic_suggests_at_the_plan_gate_and_never_blocks(
     out = capsys.readouterr()
     assert "Reuse the existing Picker?" in out.out + out.err
     assert "new Selector component" in json.dumps(models.ran("critic")[-1].inputs)
+
+
+@pytest.mark.sr("SR-634")
+def test_sr634_every_kind_the_judge_is_told_of_is_one_its_answer_may_hold() -> None:
+    """An unknown kind would discard the whole answer and leave the gate unjudged."""
+    import re
+
+    here = Path(__file__).resolve().parents[2] / "src/iaso/understand"
+    told = re.findall(r"^- ([a-z-]+):", (here / "agents/coverage.md").read_text("utf-8"), re.M)
+    schema = json.loads((here / "schemas/coverage.json").read_text("utf-8"))
+    held = schema["properties"]["findings"]["items"]["properties"]["kind"]["enum"]
+    assert told and sorted(told) == sorted(held)
+
+
+@pytest.mark.sr("SR-634")
+@pytest.mark.parametrize("kind", ["problem-uncovered", "no-check", "undefined-term"])
+def test_sr634_ex2_ex3_the_judge_reads_the_design_and_its_finding_reaches_the_owner(
+        intent: Path, models: FakeDispatcher, tmp_path: Path, kind: str,
+        capsys: pytest.CaptureFixture) -> None:
+    from iaso.study import living
+    from iaso.understand import cmd_intent, files
+
+    folder = intent / ".iaso" / "concepts"
+    folder.mkdir()
+    (folder / "pane.md").write_text(
+        "---\ntitle: Pane\nsummary: One part of the screen.\nexplains: []\nnames: [panel]\n---\n",
+        encoding="utf-8")
+    path = cmd_intent.loops(intent, SESSION)[-1][0]
+    cmd_intent.save(path, {**files.read_json(path), "intent": "INT-001", "preview_loop": "p1"})
+    living.publish(intent, loop="p1", stage="sketch", title="It", records=[],
+                   body="```mermaid\nflowchart LR\n    A --> B\n```\nThe pane folds.")
+    models.script = {"coverage": {"findings": [
+        {"kind": kind, "what": "adopters", "question": "Who opens it?", "options": ["Both"]}]}}
+    assert _clarify(intent, tmp_path) != 0
+    assert "Who opens it?" in capsys.readouterr().err
+    given = models.ran("coverage")[0].inputs
+    assert "The pane folds." in given["design"]
+    assert given["vocabulary"] == [
+        {"term": "Pane", "also": ["panel"], "meaning": "One part of the screen."}]

@@ -67,6 +67,20 @@ def require_change(root: Path, loop: str, stage: str, body: str) -> None:
                          f"{STAGES[before].lower()}")
 
 
+def parts(body: str) -> list[str]:
+    """What the owner can comment on: each section, and each diagram in it (DEC-987)."""
+    out: list[str] = []
+    title, drawn = "", 0
+    for m in re.finditer(r"^## (.+?)\s*$|^```(\w*).*?^```", body, re.M | re.S):
+        if m.group(1):
+            title, drawn = m.group(1), 0
+            out.append(title)
+        elif m.group(2) == "mermaid" and title:
+            drawn += 1
+            out.append(f"Diagram {drawn} in {title}")
+    return out
+
+
 def publish(root: Path, *, loop: str, stage: str, title: str, body: str,
             records: list[dict[str, str]], presentation: dict[str, Any] | None = None,
             **where: str) -> str:

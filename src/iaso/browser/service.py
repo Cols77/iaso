@@ -8,7 +8,7 @@ from iaso import study
 from iaso.api import open_core
 from iaso.cli import commit_records
 from iaso.mod.session import refuse_under_marker
-from iaso.study import living, preview, video
+from iaso.study import comments, living, preview, video
 
 
 class BrowserService:
@@ -26,7 +26,8 @@ class BrowserService:
         with self.lock:
             return {
                 "studies": [
-                    self._video({k: v for k, v in s.items() if k != "body"})
+                    self._video({**{k: v for k, v in s.items() if k != "body"},
+                                 **self._comments(s)})
                     for s in study.studies(self.root)
                     if s["status"] in study.WRITTEN    # an idea has no page (DEC-207)
                 ],
@@ -42,6 +43,18 @@ class BrowserService:
             opened = study.mark(self.root, living.now(self.root, slug), "opened")
             commit_records()
             return self._written(opened)
+
+    def _comments(self, s):
+        """What the owner may comment on, and whether the agent read each comment (SR-633)."""
+        return {"parts": living.parts(s["body"]),
+                "comments": comments.of(self.root, s["loop"])} if s.get("stage") else {}
+
+    def comment_study(self, slug, payload):
+        refuse_under_marker("comment")
+        with self.lock:
+            comments.add(self.root, living.now(self.root, slug), payload.get("part"),
+                         payload.get("text"))
+            return self._comments(study.get(self.root, living.now(self.root, slug)))
 
     def concepts(self):
         """Every concept in one line, with the names that find it (SR-638 EX-1)."""
@@ -79,6 +92,7 @@ class BrowserService:
                               for to in targets if to in titles]}
 
     def _written(self, found):
+        found = {**found, **self._comments(found)}
         if found.get("presentation"):
             found = {**found, "body": preview.view(open_core(self.root), found)}
         elif found.get("preview_of"):

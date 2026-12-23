@@ -31,7 +31,7 @@ from iaso.links import live_examples
 if TYPE_CHECKING:
     from iaso.api import Core
 
-UPDATABLE = {"intent": ("readback", "will", "wont", "assumptions", "title"),
+UPDATABLE = {"intent": ("readback", "will", "wont", "assumptions", "title", "problem"),
              "requirement": ("statement", "title", "examples", "add_examples", "proof"),
              "decision": ("chosen", "alternatives", "rationale", "title")}
 
@@ -122,7 +122,7 @@ class _Plan:
                 assumptions=raw_intent.get("assumptions"),
                 mode=str(raw_intent.get("mode") or "incremental"),
                 title=str(raw_intent.get("title") or ""),
-                question=raw_intent.get("question"))
+                question=raw_intent.get("question"), problem=raw_intent.get("problem"))
             # report-0ac085dc: a new intent replaces an earlier one by naming it
             self.intent_supersedes = [str(o) for o in _as_list(raw_intent.get("supersedes"),
                                                               "intent.supersedes")]
@@ -275,6 +275,10 @@ class _Plan:
                 out["examples"] = raw + _examples(value, f"{record.id}.add_examples", start)
             elif key in ("will", "wont", "assumptions", "alternatives"):
                 out[key] = [" ".join(str(v).split()) for v in _as_list(value, key)]
+            elif key == "problem":     # one answer corrected leaves the others as they are
+                from iaso.capture.records import problem_answers
+
+                out[key] = {**(record.fields.get("problem") or {}), **problem_answers(value)}
             elif key == "title":
                 out[key] = short_title(str(value))
             elif key == "proof":

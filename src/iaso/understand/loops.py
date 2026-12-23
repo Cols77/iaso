@@ -701,8 +701,12 @@ def take_inbox(root: Path, session: str) -> list[dict[str, Any]]:
 
 def message_label(got: list[Mapping[str, Any]]) -> str:
     """What the target reads: the owner's words, labelled as sent through the loop list."""
-    return ("iaso: the owner sent you a message through iaso's loop list: "
-            + " ".join(f"\u00ab{m['text']}\u00bb" for m in got))
+    from iaso.study import comments
+
+    sent = [m for m in got if m.get("via") != comments.VIA]
+    told = ["iaso: the owner sent you a message through iaso's loop list: "
+            + " ".join(f"\u00ab{m['text']}\u00bb" for m in sent)] if sent else []
+    return " ".join([*told, *comments.label([m for m in got if m.get("via") == comments.VIA])])
 
 
 def message_state(root: Path | None, session: str, loop: str) -> dict[str, str] | None:

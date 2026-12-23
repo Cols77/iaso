@@ -872,8 +872,12 @@ def cmd_adopt(core: Any, args: argparse.Namespace) -> int:
                                                          "session": session, "at": _now()}})
     from iaso.understand.loops import touch
 
-    if data.get("preview_loop") and old_root.resolve() != root.resolve():
-        living.carry(old_root, root, data["preview_loop"])
+    if data.get("preview_loop"):
+        from iaso.study import comments
+
+        if old_root.resolve() != root.resolve():
+            living.carry(old_root, root, data["preview_loop"])
+        comments.hand_over(root, data["preview_loop"], old_session, session)
     touch(root)
     held = gate.state(old_root, old_session)
     if held.state == "closed":

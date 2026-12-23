@@ -57,14 +57,41 @@ term's one agreed meaning, in one line), `explains` (the record IDs it comes fro
 then one mermaid diagram and the text that adds what it cannot show. No two notes share a
 name. The room opens the note when the owner clicks the link.
 
+## Sketch, before the clarify gate
+
+The sketch is the first stage of the loop's one design page. It uses the sections above, with the
+options you weighed under the part they change, and says how each thing it promises will be
+checked. Write it in the project's own words and the owner's: no record number, and a word of
+iaso's only where it is explained. Add a short clip only where a complex idea is clearer moving.
+
+Say in one line why this loop gets a sketch, then run
+`iaso intent sketch --intent <intent> --file <markdown> --reason "<that line>"`. It opens the
+page the first time only, and prints the question to ask: ask it through the question tool in
+those exact words, the parts most likely to be wrong as options.
+
+- It matches: run the clarify gate.
+- A correction: change the sketch and run the command again; the new one is asked again.
+- The wrong design: ask why through the question tool, then draw another from the reasons.
+- The owner asks to skip it: `--no-sketch "<why>" --owner-said "<their words, as typed>"` at the
+  gate. They ask for one on a small loop: draw it.
+
+The owner can comment on a section or a diagram of the page. The comment reaches you before your
+next step, in their words. Revise the design on it, and ask any choice it raises through the
+question tool, never on the page.
+
+## What changed since the last stage
+
+The plan and the delivery update the same page. From the plan on, add
+`## What changed since the last stage`: what differs from what the owner last saw, and why.
+
 ## Writing and review
 
 The loop agent writes the presentation. Before it is published it starts the
 `concept-note-writer` subagent once per missing note, all in parallel, then the
 `design-brief-reviewer` subagent for an independent two-pass read. Plain code checks at
-`intent gate plan` refuse a presentation whose sections are out of order or missing, with no
-mermaid diagram that parses, with a concept link that has no note, or with text cut by an
-ellipsis; the refusal names what is missing.
+`intent sketch` and `intent gate plan` refuse a presentation whose sections are out of order or
+missing, with no mermaid diagram that parses, with a concept link that has no note, or with
+text cut by an ellipsis; the refusal names what is missing.
 
 Diagram colours: the room draws diagrams on a dark page with light text. Mark changed
 boxes with these classes only, each with its text colour, so a highlight never hides its
@@ -104,5 +131,6 @@ Use that set. This extension applies only to studies attached to a reviewed desi
 For delivery, return to the opening input. State the actual result, each material deviation
 and any future work. After committing the implementation use `iaso intent delivery --intent
 <intent> --revision <full revision> --file <comparison> --source <committed path>`, repeating
-`--source` for consequential implementation evidence. Commit the delivery record and reviewed
-brief with the change. The room reads proof and landing evidence when the owner reopens it.
+`--source` for consequential implementation evidence. It turns the draft into the one design the
+project keeps. Commit that design and its delivery record with the change; drafts never are.
+The room reads proof and landing evidence when the owner reopens it.
