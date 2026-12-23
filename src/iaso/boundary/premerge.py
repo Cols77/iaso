@@ -652,7 +652,7 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     proofs = delivered_proofs(core, messages, base=base, paths=paths) if main else []
     from iaso.boundary.report import _unapproved_sets
 
-    sets = _unapproved_sets(core, touched, paths) if main else []   # SR-516
+    sets = _unapproved_sets(core, base, paths) if main else []   # SR-516
     # report-4901add3: a hidden-regression flag is never a question; it holds as a failing
     # test (``failing_tests_of``) with the work the judge cascade left
     # a settled conflict holds once: git wrote this commit's tree before its hook ran, so
@@ -1136,7 +1136,7 @@ def hold_lines(report: Any, into: str) -> list[str]:
         out.extend(_capped([owner_text.PREMERGE_QUESTION.format(title=title)
                             for q in questions for title in q.get("titles") or q["records"]]))
     sets = getattr(report, "unapproved_sets", ())
-    if sets:    # SR-516: an escalated set the judge has not approved whole holds the landing
+    if sets:    # SR-516: what the landing changes in an escalated set waits for the judge
         out.append(owner_text.PREMERGE_SETS_HEADER)
         out.extend(_capped([owner_text.PREMERGE_SET.format(
             title=r["title"], waiting=", ".join(r["waiting"])) for r in sets]))
