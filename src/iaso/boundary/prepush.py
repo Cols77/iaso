@@ -94,8 +94,9 @@ def hook_bases(root: Path, lines: Iterable[str], default_base: str) -> list[tupl
     """``[(local ref, base)]`` for every pushed ref (SR-539), HEAD or not.
 
     git gives ``<local ref> <local sha> <remote ref> <remote sha>`` per line. The base is the
-    remote sha when this repository knows it, else (a new branch, or a remote ahead) the
-    merge base of the pushed sha with ``default_base``. A deleted ref is skipped."""
+    remote sha; for a new branch, the merge base of the pushed sha with ``default_base``; and
+    "" when the remote holds a commit this repository lacks: nothing can be compared, so the
+    caller refuses the push (it once compared main with itself). A deleted ref is skipped."""
     out: list[tuple[str, str]] = []
     for line in lines:
         parts = line.split()
@@ -105,10 +106,11 @@ def hook_bases(root: Path, lines: Iterable[str], default_base: str) -> list[tupl
         if local_sha == ZERO:
             continue
         base = None
-        if remote_sha != ZERO and _git(root, "cat-file", "-e", f"{remote_sha}^{{commit}}") \
-                is not None:
-            base = remote_sha
-        elif _git(root, "rev-parse", "--verify", "--quiet", default_base) is not None:
+        if remote_sha != ZERO:
+            known = _git(root, "cat-file", "-e", f"{remote_sha}^{{commit}}") is not None
+            out.append((local_ref, remote_sha if known else ""))
+            continue
+        if _git(root, "rev-parse", "--verify", "--quiet", default_base) is not None:
             base = _git(root, "merge-base", default_base, local_sha)
         if base:
             out.append((local_ref, base))

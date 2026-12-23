@@ -70,7 +70,10 @@ def landed(root: Path, base: str) -> Coverage:
         sha, *parents = line.split()
         rows.append((sha, parents))
     resolved_base = (_git(root, "rev-parse", "--verify", f"{base}^{{commit}}") or "").strip()
-    if not rows or rows[-1][1][:1] != [resolved_base]:
+    # the line starts at the base, or before it when the base was merged in (commits made on
+    # GitHub, taken in by a merge)
+    start = rows[-1][1][0] if rows and rows[-1][1] else ""
+    if not start or _git(root, "merge-base", "--is-ancestor", start, resolved_base) is None:
         return Coverage(base=base)
     subjects: dict[str, str] = {}
     for line in (_git(root, "log", "--first-parent", "--format=%H%x1f%s", f"{base}..HEAD")
@@ -79,18 +82,21 @@ def landed(root: Path, base: str) -> Coverage:
         subjects[sha] = subject
     marks = markers(root)
     positions = {sha: i for i, (sha, _) in enumerate(rows)}
-    positions[resolved_base] = len(rows)
+    positions[start] = len(rows)
     covered: set[str] = set()
     tidy_head = ""
     for i in reversed(range(len(rows))):
         sha, parents = rows[i]
         mark = marks.get(sha)
-        if mark is not None:
+        # a landing its check did not let through is judged here; a marker from before
+        # ``checked`` was recorded says nothing about it and still counts
+        if mark is not None and mark.get("checked", True):
             before = mark.get("before")
             if before is None:
                 until = i + 1
             elif isinstance(before, str):
-                until = positions.get(before, -1)
+                # ORIG_HEAD can be stale: a merge's own check covers it against its first parent
+                until = positions.get(before, i + 1 if mark.get("checked") else -1)
             else:
                 until = -1
             if until > i:

@@ -1348,7 +1348,7 @@ def run_post_merge(root: Path) -> int:
     for line in report.lines:
         print(line)
     if not report.exit:
-        return _start_landing(root)
+        return _start_landing(root, checked=True)
     action = os.environ.get("GIT_REFLOG_ACTION")     # git merge set it to its own name
     os.environ["GIT_REFLOG_ACTION"] = HELD_MOVE      # so ``held_work`` knows this reset
     try:
@@ -1372,9 +1372,32 @@ def run_post_commit(root: Path) -> int:
     return _start_landing(Path(root), "HEAD^1")
 
 
-def _start_landing(root: Path, before_ref: str = "ORIG_HEAD") -> int:
+def _passed_path(root: Path) -> Path:
+    return state_dir(root) / "cache" / "merge_passed"
+
+
+def _note_passed(root: Path) -> None:
+    """The tree the merge check just let through: only a landing of exactly that tree counts as
+    checked at the next push (a switched-off hold or ``--no-verify`` leaves no note)."""
+    tree = (_git(root, "write-tree") or "").strip()
+    if tree:
+        path = _passed_path(root)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(tree, encoding="utf-8")
+
+
+def _passed(root: Path) -> bool:
+    tree = (_git(root, "rev-parse", "HEAD^{tree}") or "").strip()
+    try:
+        return bool(tree) and _passed_path(root).read_text(encoding="utf-8") == tree
+    except OSError:
+        return False
+
+
+def _start_landing(root: Path, before_ref: str = "ORIG_HEAD", checked: bool = False) -> int:
     """SR-296: work that landed on the default branch (a merge commit or a fast-forward)
-    starts the landing job, detached, so the hook stays within its time limit."""
+    starts the landing job, detached, so the hook stays within its time limit. ``checked``: a
+    fast-forward the check just passed; a merge commit is looked up (``_passed``)."""
     try:
         here = (_git(root, "symbolic-ref", "--short", "-q", "HEAD") or "").strip()
         if here == default_branch_of(root):
@@ -1384,7 +1407,7 @@ def _start_landing(root: Path, before_ref: str = "ORIG_HEAD") -> int:
             if moved and _git(root, "merge-base", "--is-ancestor", before, head) is not None:
                 from iaso.boundary import landing
 
-                landing.spawn(root, head, before)
+                landing.spawn(root, head, before, checked or _passed(root))
     except Exception:  # noqa: BLE001 - advisory: never fails the hook
         pass
     return 0
@@ -1396,4 +1419,9 @@ def run_hook(core: Any, hook: str = HOOK) -> int:
     report = check(core, hook=hook)
     for line in report.lines or render(report):
         print(line)
+    if not report.exit:
+        try:
+            _note_passed(Path(core.root))
+        except OSError:   # the landing then counts as unchecked: the next push judges it
+            pass
     return report.exit
