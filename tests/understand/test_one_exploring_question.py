@@ -3,11 +3,13 @@ batched them although the skill says one per call, so the hook refuses it."""
 
 from __future__ import annotations
 
+import io
+import json
 from pathlib import Path
 
 import pytest
 
-from iaso.hosts.claude_code import ask_gate, pretool
+from iaso.hosts.claude_code import ask_gate, pretool, question_answer
 from iaso.understand import cmd_intent, files, judge
 
 pytestmark = pytest.mark.sr("SR-567")
@@ -37,6 +39,29 @@ def test_the_judges_questions_still_come_all_at_once(repo: Path) -> None:
     data = files.read_json(path)
     cmd_intent.save(path, {**data, "intent": "INT-001"})   # a gate has run
     assert "one per call" not in _ask(repo, 2)
+
+
+@pytest.mark.parametrize("said, ends", [("go", True), ("Go.", True), ("/iaso go", True),
+                                         ("go with the first one", False), ("Me", False)])
+def test_go_as_an_answer_ends_the_exploring_questions(
+        repo: Path, hook_input, said: str, ends: bool) -> None:
+    """vm-run.1WBm: answered go, the agent asked the same question four times and got stuck."""
+    asked = {"questions": [{"question": "Who is it for?", "header": "Who", "multiSelect": False,
+                            "options": [{"label": "Me", "description": ""}]}]}
+
+    def told() -> str:
+        out = io.StringIO()
+        payload = hook_input("PostToolUse", tool_name="AskUserQuestion", tool_input=asked,
+                             tool_response={**asked, "answers": {"Who is it for?": said}})
+        assert question_answer.main(stdin=io.StringIO(payload), stdout=out, root=repo) == 0
+        return out.getvalue()
+
+    assert "ends the exploring" not in told()      # no loop: an ordinary answer
+    session = json.loads(hook_input("PostToolUse"))["session_id"]
+    path = cmd_intent.open_loop(repo, session, DIGEST)
+    assert ("ends the exploring" in told()) is ends
+    cmd_intent.save(path, {**files.read_json(path), "intent": "INT-001"})
+    assert "ends the exploring" not in told()      # past exploring: the gates own what is next
 
 
 @pytest.mark.sr("SR-630")
