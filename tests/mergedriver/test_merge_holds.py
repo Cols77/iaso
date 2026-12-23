@@ -485,5 +485,5 @@ def test_the_quick_check_holds_a_landing_on_an_unapproved_escalated_set(
     report = check(open_core(root))
     assert report.exit == 4, report.lines
     assert [s["set"] for s in report.unapproved_sets] == ["INT-002"]
-    assert '"Escalated spec" waits for the judge to approve its whole set: SR-001' in \
+    assert '"Escalated spec" waits for the judge to approve: SR-001' in \
         "\n".join(report.lines)
