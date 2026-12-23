@@ -537,11 +537,13 @@ def _coverage(core: Any, args: argparse.Namespace, path: Path, data: dict[str, A
 
     held = data["stages"]["clarify"].get("coverage")
     go = getattr(args, "go", False)
+    raised = data.setdefault("coverage_raised", [])
     if go and held is not None:
         found = held
-    else:
+    else:   # a judge that forgot its earlier rounds found something else each time (2026-12-23)
         found = coverage.judge(core, path.parent.parent.name, args.intent,
-                               requirements_of(core, args.intent), _since(core, data))
+                               requirements_of(core, args.intent), _since(core, data),
+                               extra={"raised_before": list(raised)} if raised else None)
         if found is None:
             print("iaso: the coverage judge could not run; the records were not checked "
                   "against the owner's words", file=sys.stderr)
@@ -553,6 +555,7 @@ def _coverage(core: Any, args: argparse.Namespace, path: Path, data: dict[str, A
     data["stages"]["clarify"] = {**data["stages"]["clarify"], "coverage": found}
     if not found:
         return False
+    raised += [{"what": f.get("what"), "question": f.get("question")} for f in found]
     _stop(path, data, f"the clarify gate: {len(found)} question(s) for the owner")
     print(f"iaso: the clarify gate does not pass: the records leave {len(found)} part(s) "
           "uncovered, under-specified or beyond the owner's words. Ask the owner these in ONE "

@@ -484,3 +484,18 @@ def test_sr630_ex4_the_judge_sees_which_problem_answer_is_missing(
     assert models.ran("coverage")[0].inputs["intent"]["problem"] == {"who": "adopters"}
     prompt = (REPO_SRC / "understand/agents/coverage.md").read_text("utf-8")
     assert "each of the five problem answers that is missing" in " ".join(prompt.split())
+
+
+@pytest.mark.sr("SR-568")
+def test_sr568_a_later_round_is_told_what_was_already_raised(
+        intent: Path, models: FakeDispatcher, tmp_path: Path) -> None:
+    """The live run of 2026-12-23: each round named something else and the gate never passed."""
+    models.script = {"coverage": {"findings": [
+        {"kind": "uncovered", "what": "the save", "question": "Saved where?",
+         "options": ["Here"]}]}}
+    assert _clarify(intent, tmp_path) != 0
+    assert "raised_before" not in models.ran("coverage")[0].inputs
+    models.script = {"coverage": {"findings": []}}
+    assert _clarify(intent, tmp_path) == 0
+    assert models.ran("coverage")[1].inputs["raised_before"] == [
+        {"what": "the save", "question": "Saved where?"}]

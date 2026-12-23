@@ -29,6 +29,11 @@ With a `design`, also:
 - undefined-term: a word of this project the design uses that has no entry in `vocabulary`, or
   uses with another meaning than its entry. Ordinary words and names of files are not terms.
 
+`raised_before`, when given, holds what you named in this loop's earlier rounds. This round then
+names only: an earlier point the owner's answer or the records still leave open; what the records
+changed since bring in; and a gap that would have the wrong thing built. A point the owner
+answered, or one you could have named before and that changes nothing built, is not a finding.
+
 Each finding has a short "what" in the owner's terms, a plain "question" for the owner, and
 two or three "options" (the recommended one first). Name only what is really missing or extra;
 no findings at all is a good answer. Answer only with the JSON the schema asks for.
