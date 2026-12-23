@@ -23,9 +23,10 @@ nothing else is needed.
 2. In iaso's own repository a case is worked on in the background, in a worktree and a branch
    of its own (`debug/<case>`), never in the main checkout; `iaso debug fix [<id>]` runs it
    now. It is first tried on today's main, then diagnosed: a case that cannot be fixed there
-   gets its real next step and no fixer runs. At most three rounds run at the Sonnet-like
-   level; a usage, machine or time limit is waited for and not counted. After that only the
-   owner's pick of a larger model goes on.
+   gets its real next step and no fixer runs. The evidence stage runs at the Haiku-like level,
+   the cause, test and fix stages at the Sonnet-like level, for at most three rounds; a usage,
+   machine or time limit is waited for and not counted. After that only the owner's pick of a
+   larger model goes on.
    `iaso debug next` lists every unfinished case with its next step, who acts and since when.
    The session the owner named coordinator (they type `/iaso coordinator`) gets that list at
    each turn and moves each step on: `iaso debug land <case>` puts a reviewed fix into main
