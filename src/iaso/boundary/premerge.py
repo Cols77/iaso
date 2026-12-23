@@ -896,6 +896,20 @@ def delivered_proofs(core: Any, messages: Sequence[tuple[str, str]], *, base: st
     return [r for r in rows if _behaviour_changed(core, base, r["id"], index, deadline)]
 
 
+def _title_alone(before: str, record: Any) -> bool:
+    """Whether only the title changed (owner 2026-12-23): it asks for nothing, so no judge is
+    needed. 77 rewritten titles could not all be judged in one check's ``JUDGE_S``."""
+    from iaso.model import UNHASHED, parse_record
+
+    def rest(r: Any) -> tuple[Any, str]:
+        return {k: v for k, v in r.fields.items() if k not in (*UNHASHED, "title")}, r.body.strip()
+
+    try:
+        return rest(parse_record(before, record.path)) == rest(record)
+    except Exception:  # noqa: BLE001 - unreadable at base: judge it
+        return False
+
+
 def _behaviour_changed(core: Any, base: str, rid: str, index: Mapping[str, Any],
                        deadline: float) -> bool:
     """DEC-628: whether the reworded requirement ``rid`` owes an evaluator run. Only one the
@@ -905,6 +919,9 @@ def _behaviour_changed(core: Any, base: str, rid: str, index: Mapping[str, Any],
     from iaso.understand.repin import open_judge
 
     record = index[rid]
+    before = _git(Path(core.root), "show", f"{base}:{record.path}")
+    if before is not None and _title_alone(before, record):
+        return False
     decided = [f"{d.id}: {d.fields.get('question') or ''} Chosen: {d.fields.get('chosen') or ''}"
                for d in index.values()
                if d.kind == "decision" and any(
@@ -913,7 +930,6 @@ def _behaviour_changed(core: Any, base: str, rid: str, index: Mapping[str, Any],
     if left <= 0:
         return True
     try:
-        before = _git(Path(core.root), "show", f"{base}:{record.path}")
         judge = None if before is None else open_judge(core)
         if judge is None:
             return True
