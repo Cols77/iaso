@@ -69,7 +69,6 @@ def of(root: Path, page: str) -> list[dict[str, Any]]:
 
     roots = _trees(root)
     found = {e.payload["id"]: e.payload for r in roots
-             if IasoPaths(r).log_kind_dir(COMMENT).is_dir()
              for e in log.read(IasoPaths(r), "events", kinds=[COMMENT])
              if e.marker == "none" and e.payload.get("loop") == page}
     if not found:

@@ -59,10 +59,11 @@ name. The room opens the note when the owner clicks the link.
 
 ## Sketch, before the clarify gate
 
-The sketch is the first stage of the loop's one design page. It uses the sections above, with the
-options you weighed under the part they change, and says how each thing it promises will be
+The sketch is the first stage of the loop's one design page. It uses the sections above, with
+the options you weighed under the part they change, and says how each thing it promises will be
 checked. Write it in the project's own words and the owner's: no record number, and a word of
-iaso's only where it is explained. Add a short clip only where a complex idea is clearer moving.
+iaso's only where it is explained. Add a short clip only where a complex idea is clearer
+moving.
 
 Say in one line why this loop gets a sketch, then run
 `{iaso} intent sketch --intent <intent> --file <markdown> --reason "<that line>"`. It opens the
@@ -72,12 +73,12 @@ those exact words, the parts most likely to be wrong as options.
 - It matches: run the clarify gate.
 - A correction: change the sketch and run the command again; the new one is asked again.
 - The wrong design: ask why through the question tool, then draw another from the reasons.
-- The owner asks to skip it: `--no-sketch "<why>" --owner-said "<their words, as typed>"` at the
-  gate. They ask for one on a small loop: draw it.
+- The owner asks to skip it: `--no-sketch "<why>" --owner-said "<their words, as typed>"` at
+  the gate. They ask for one on a small loop: draw it.
 
-The owner can comment on a section or a diagram of the page. The comment reaches you before your
-next step, in their words. Revise the design on it, and ask any choice it raises through the
-question tool, never on the page.
+The owner can comment on a section or a diagram of the page. The comment reaches you before
+your next step, in their words. Revise the design on it, and ask any choice it raises through
+the question tool, never on the page.
 
 ## What changed since the last stage
 
@@ -128,9 +129,9 @@ owner chooses video, using the study-video skill. For this linked study, `study 
 the exact reviewed design, archived plan and validated historical Git sources to the records.
 Use that set. This extension applies only to studies attached to a reviewed design.
 
-For delivery, return to the opening input. State the actual result, each material deviation
-and any future work. After committing the implementation use `{iaso} intent delivery --intent
+For delivery, return to the opening input. State the actual result, each material deviation and
+any future work. After committing the implementation use `{iaso} intent delivery --intent
 <intent> --revision <full revision> --file <comparison> --source <committed path>`, repeating
-`--source` for consequential implementation evidence. It turns the draft into the one design the
-project keeps. Commit that design and its delivery record with the change; drafts never are.
-The room reads proof and landing evidence when the owner reopens it.
+`--source` for consequential implementation evidence. It turns the draft into the one design
+the project keeps. Commit that design and its delivery record with the change; drafts never
+are. The room reads proof and landing evidence when the owner reopens it.

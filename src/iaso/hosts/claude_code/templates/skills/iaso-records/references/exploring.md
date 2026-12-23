@@ -12,12 +12,12 @@ no more exploring questions: the remaining unknowns become labelled assumptions 
 ## The problem comes first
 
 On every loop, small and clear ones too, the first questions are about the problem, before any
-detail of what to build. Five topics: who it is for; the situation they are in; what hurts today;
-what success looks like; what is out of scope. They are topics, not a number of questions: while
-an answer leaves two readings, ask about that topic again, however many times you have. What the
-opening request already answers, say back as the recommended answer instead of asking it cold.
-Ask in the project's own words and the owner's: no record number, and no word of iaso's they
-were never told.
+detail of what to build. Five topics: who it is for; the situation they are in; what hurts
+today; what success looks like; what is out of scope. They are topics, not a number of
+questions: while an answer leaves two readings, ask about that topic again, however many times
+you have. What the opening request already answers, say back as the recommended answer instead
+of asking it cold. Ask in the project's own words and the owner's: no record number, and no
+word of iaso's they were never told.
 
 Keep the answers in the intent you capture: `"problem": {"who": "...", "situation": "...",
 "hurts": "...", "success": "...", "out_of_scope": "..."}`. Leave out a topic the owner did not
