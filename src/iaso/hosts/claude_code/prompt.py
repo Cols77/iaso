@@ -428,6 +428,12 @@ def handle(ctx: HookContext, *, verify: Any = LAZY, backend: Any = LAZY) -> Hook
     got = loops.take_inbox(ctx.root, ctx.session_id)
     if got:
         out.text = "\n".join(filter(None, [loops.message_label(got), out.text]))
+    try:   # SR-592: the agent learns its stage at the turn's start, not from a refusal
+        from iaso import stages
+
+        out.text = "\n".join(filter(None, [out.text, stages.describe(ctx.root)]))
+    except Exception:  # noqa: BLE001 - a hook never fails on the stage line
+        pass
     return out
 
 

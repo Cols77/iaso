@@ -1,10 +1,10 @@
 export const meta = {
   name: 'intent-build',
-  description: "Build an intent that passed its clarify gate: write the plan's acceptance tests and pass the plan gate, build each plan item, then prove it and close the intent",
+  description: "Build an intent that passed its clarify gate: name the plan's acceptance tests and pass the plan gate, then write them (failing) and build each plan item, then prove it and close the intent",
   whenToUse: "Run after stage A of /iaso intent passed and the owner opted in to a workflow. args: {intent, plan: [{id, sr, summary}], worktree, session, notes, models}. notes (optional) is what every agent should know from the main session. models (optional) sets the model of a level: {haiku, sonnet, opus, fable}. It asks the owner nothing: a changed meaning comes back as a question.",
   phases: [
-    { title: 'Plan', detail: 'failing acceptance tests, then the plan gate' },
-    { title: 'Build', detail: 'implement each plan item, then test and review it' },
+    { title: 'Plan', detail: 'the plan names an acceptance test per example, then the plan gate' },
+    { title: 'Build', detail: 'failing acceptance tests, then each plan item, tested and reviewed' },
     { title: 'Prove', detail: 'covering tests, repin, proofs, intent done' },
   ],
 }
@@ -71,15 +71,16 @@ const GATE = {
   required: ['exitCode', 'finding'],
 }
 
-// Plan: failing tests, then the gate
+// Plan: the tests named, then the gate (SR-589: tests and code are frozen until it passes)
 phase('Plan')
 const tests = await agent([
   STATE, '', WORKTREE, '', HEAVY, '', QUESTION, '',
   'The plan:', planText, '',
-  'Write the acceptance tests of these items, from the examples of each requirement ({iaso} show <SR>), each marked with its requirement. Run them: they must FAIL now for the right reason (the feature is missing), never for a typo.',
+  'Until the plan gate passes, code and tests are frozen (the loop is at its plan stage): write no test and no code; a throwaway probe goes in a temporary folder outside the worktree.',
+  'In the plan, name one acceptance test for each example of each requirement ({iaso} show <SR>): its id SR-###/EX-#, the test file and the test name it will have. The tests are written once the gate passes.',
   'Read the iaso-intent design presentation guide. Save the supplied plan and a Markdown design brief in temporary files in the worktree. Prepare the brief for a cold reader, citing current behaviour at the baseline and proposed effects when the branch lands.',
   'Use {iaso} intent status --json' + SESSION + ' to find the loop and its baseline. Run {iaso} intent review-plan --intent ' + intent + SESSION + ' with --plan-file <plan> --preview-file <markdown> and any --baseline-source flags. Save the output separately.',
-  'Write no implementation. Return ok and a finding naming the test files, planArgs with the quoted plan, preview and evidence flags, and candidate with the review-plan output path.',
+  'Write no implementation. Return ok and a finding naming the planned test files, planArgs with the quoted plan, preview and evidence flags, and candidate with the review-plan output path.',
 ].join('\n'), { label: 'plan tests', phase: 'Plan', model: LEVEL.sonnet, schema: STEP })
 if (!tests || !tests.ok) {
   return { built: [], failed: [], questions: tests && tests.question ? [tests.question] : [], done: false, stopped: 'plan tests: ' + (tests ? tests.finding : 'no result') }
@@ -89,7 +90,7 @@ const gate = await agent([
   tests.candidate && tests.planArgs
     ? 'Read the iaso-intent design presentation guide. First read the brief by itself, then check the plan and evidence in the review snapshot at ' + tests.candidate + '. Use the same review turn for both passes.'
     : 'The planning step did not return the review snapshot and its file arguments. Report a refused plan gate and identify the missing handoff. Do not run a plan gate without a reviewed revision.',
-  'Write the revision from that snapshot and findings as {revision, findings: [{level, what}]}. Include any material cold-reader defects, open conflicts, unanswered questions and plan items without a failing test.',
+  'Write the revision from that snapshot and findings as {revision, findings: [{level, what}]}. Include any material cold-reader defects, open conflicts, unanswered questions and examples without a named acceptance test.',
   'When the brief and plan are ready, {iaso} intent gate plan --intent ' + intent + ' --findings <file> ' + (tests.planArgs || '') + SESSION,
   'If motion would teach a difficult transition, offer {iaso} study propose --for-preview <slug> at recommended depth video using the owning session. A waiting question or previously offered study does not hold the build. Do not render media in this workflow.',
   'Then report it to the owner band: {iaso} intent progress --task "plan gate passed" (or "plan gate failed") --done 1 --total 3' + SESSION,
@@ -100,8 +101,17 @@ if (!gate || gate.exitCode !== 0) {
   return { built: [], failed: [], questions: [], done: false, stopped: 'plan gate: ' + (gate ? gate.finding : 'no result') }
 }
 
-// Build: one pipeline per item
+// Build: the acceptance tests first, now that the build stage allows them, then one pipeline per item
 phase('Build')
+const accept = await agent([
+  STATE, '', WORKTREE, '', HEAVY, '', QUESTION, '',
+  'The plan gate passed: the loop is at build, where code and tests may change. The plan:', planText, '',
+  'Write the acceptance tests the reviewed plan names, from the examples of each requirement ({iaso} show <SR>), each marked with its requirement. Run them under the lock: they must FAIL now for the right reason (the feature is missing), never for a typo. Write no implementation.',
+  'Return ok and a finding naming the test files.',
+].join('\n'), { label: 'acceptance tests', phase: 'Build', model: LEVEL.sonnet, schema: STEP })
+if (!accept || !accept.ok) {
+  return { built: [], failed: [], questions: accept && accept.question ? [accept.question] : [], done: false, stopped: 'acceptance tests: ' + (accept ? accept.finding : 'no result') }
+}
 // SR-514: a failed stage never reruns on a larger model by itself, in a benchmark run too; the main session opens the model chooser
 const FREE = !!input.free_only
 const chooser = (finding) => ({
