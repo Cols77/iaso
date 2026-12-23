@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import re
 import sys
 from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime
@@ -20,6 +21,7 @@ from typing import Any
 from iaso.heavy import common_dir
 
 FILE = "iaso-ideas.json"
+VERDICTS = ("worth building", "not worth building", "unclear")
 PRIORITIES = ("now", "next", "later", "none")   # the order the list shows them in
 # shortcut: first guesses, to be tuned on the ideas gathered after the landing
 NEAR = 0.6
@@ -105,6 +107,100 @@ def _touch(row: dict[str, Any], **fields: Any) -> None:
     """Change an idea's own words, rating, research, links or state: its 60 days start again."""
     if any(row.get(k) != v for k, v in fields.items()):
         row.update(fields, touched=_now())
+
+
+def find(rows: list[dict[str, Any]], idea: str) -> dict[str, Any]:
+    row = next((r for r in rows if r["id"] == idea), None)
+    if row is None:
+        raise ValueError(f"no idea {idea} in the ledger")
+    return row
+
+
+# ------------------------------------------------------------------- the owner's own decisions
+
+
+def ask(row: dict[str, Any], kind: str, question: str, options: list[tuple[str, str]],
+        **keep: Any) -> dict[str, Any]:
+    """Put one question to the owner: exactly this text and these options are stored, and only
+    an answer to it decides (``picked``). Returns it in the question tool's form."""
+    row.setdefault("asked", {})[kind] = {
+        "question": question, "options": [label for label, _ in options], "at": _now(), **keep}
+    return {"question": question, "header": row["id"], "multiSelect": False,
+            "options": [{"label": label, "description": text} for label, text in options]}
+
+
+def _bare(label: Any) -> str:
+    """An option's words without the mark put after them ("(Recommended)")."""
+    return re.sub(r"\s*\([^()]*\)\s*$", "", " ".join(str(label or "").split()))
+
+
+def picked(root: Path | str, row: dict[str, Any], kind: str) -> tuple[str, dict[str, Any], Any]:
+    """The owner's latest answer to the question ``ask`` put for ``kind``: the option's words,
+    the stored question and the logged answer. The question is used up. ``ValueError`` when
+    nothing they picked answers it."""
+    from iaso.api import open_core
+    from iaso.understand.cmd_intent import _checkouts
+    from iaso.words import events_of
+
+    asked = (row.get("asked") or {}).get(kind)
+    if asked is None:
+        raise ValueError(f"nothing was asked of the owner about {row['id']}: put the question "
+                         "first (--ask)")
+    wanted = " ".join(asked["question"].split())
+    said = [e for w in _checkouts(Path(root)) for e in events_of(open_core(w), ("question-answer",))
+            if e.payload.get("via") == "question-tool" and not e.payload.get("non_answer")
+            and str(e.at) >= asked["at"]
+            and " ".join(str(e.payload.get("question") or "").split()) == wanted
+            and _bare(e.payload.get("answer")) in map(_bare, asked["options"])]
+    if not said:
+        raise ValueError(f"the owner has not answered iaso's question about {row['id']}: only "
+                         "their pick of one of its options decides")
+    last = sorted(said, key=lambda e: str(e.at))[-1]   # stable: in one second, the later one
+    del row["asked"][kind]
+    return _bare(last.payload["answer"]), asked, last
+
+
+def rank(row: dict[str, Any], priority: str, reason: str, by: str = "agent") -> None:
+    """Rate an idea. The owner's rating stays until the owner changes it (SR-648)."""
+    if by != "owner" and row["rated_by"] == "owner":
+        raise ValueError(f"{row['id']} stays at {row['priority']}: the owner set it, and only "
+                         "they change it (--ask puts the question)")
+    _rated(priority, reason)
+    _touch(row, priority=priority, rated_by=by if by == "owner" or priority != "none" else "")
+    row["reason"] = reason
+
+
+def rank_question(row: dict[str, Any], priority: str, reason: str) -> dict[str, Any]:
+    """The one question that lets the owner rate an idea; ``priority`` is suggested first."""
+    _rated(priority, reason)
+    what = {"now": "It is proposed before the others.", "next": "It comes after those at now.",
+            "later": "It waits behind now and next.", "none": "It stays on the list, unrated."}
+    order = sorted(PRIORITIES, key=lambda p: p != priority)
+    options = [(p.capitalize() + (" (Recommended)" if p == priority else ""), what[p])
+               for p in order]
+    because = f"\n\nSuggested: {priority}, because {reason}" if reason.strip() else ""
+    return ask(row, "rank", f"How soon should this idea be done? {row['id']}: "
+                            f"\"{row['text']}\"{because}", options, reason=reason)
+
+
+def checked_research(raw: Any) -> dict[str, Any]:
+    """Research as it is kept: ``{findings: [{fact, source}], effort, risk, verdict}``, whole."""
+    raw = raw if isinstance(raw, Mapping) else {}
+    findings = raw.get("findings")
+    if not isinstance(findings, list) or not findings:
+        raise ValueError("the research needs findings: a list of {fact, source}")
+    for n, item in enumerate(findings, 1):
+        for key in ("fact", "source"):
+            if not isinstance(item, Mapping) or not str(item.get(key) or "").strip():
+                raise ValueError(f"finding {n} of the research has no {key}")
+    for key in ("effort", "risk"):
+        if not str(raw.get(key) or "").strip():
+            raise ValueError(f"the research needs its rough {key}")
+    if raw.get("verdict") not in VERDICTS:
+        raise ValueError(f"the research needs a verdict: {', '.join(VERDICTS)}")
+    return {"findings": [{"fact": str(f["fact"]), "source": str(f["source"])} for f in findings],
+            "effort": str(raw["effort"]), "risk": str(raw["risk"]), "verdict": raw["verdict"],
+            "at": _now()}
 
 
 def later_items(raw: Any) -> list[dict[str, str]]:
@@ -241,6 +337,23 @@ def lines(rows: list[dict[str, Any]], closed: bool = False) -> list[str]:
     return out
 
 
+def shown(row: Mapping[str, Any]) -> list[str]:
+    """One idea in full."""
+    rated = f"{row['priority']} ({row['reason']}; {row['rated_by']})" if row["rated_by"] \
+        else "none yet"
+    out = [f"{row['id']}  {row['text']}", f"written by: the {row['by']}, {row['at'][:10]}",
+           f"state: {row['state']}", f"priority: {rated}"]
+    out += [f"{name}: {row[key]}" for name, key in (("why", "why"), ("from", "loop"))
+            if row[key]]
+    if research := row["research"]:
+        out += [f"research, {research['at'][:10]}: {research['verdict']}",
+                f"  rough effort: {research['effort']}; rough risk: {research['risk']}"]
+        out += [f"  - {f['fact']} (source: {f['source']})" for f in research["findings"]]
+    if closed := row.get("closed"):
+        out.append(f"closed {closed['at'][:10]}: {closed['reason']}")
+    return out
+
+
 def ordered(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The open ideas in the order they are proposed."""
     return sorted((r for r in rows if r["state"] == "open"),
@@ -320,15 +433,60 @@ def _parser() -> argparse.ArgumentParser:
     one.add_argument("--reason", default="", help="why that priority, in one line")
     one.add_argument("--file", help="a JSON list of {idea, why, priority, reason}, or built")
     one.add_argument("--owner", action="store_true", help=argparse.SUPPRESS)
+    one = sub.add_parser("show", parents=[common], help="one idea in full")
+    one.add_argument("idea")
+    one = sub.add_parser("rank", parents=[common], help=(
+        "rate an idea as the agent; --ask: put it to the owner; --owner: apply their pick"))
+    one.add_argument("idea")
+    one.add_argument("priority", nargs="?", choices=PRIORITIES)
+    one.add_argument("--reason", default="", help="why, in one line")
+    how = one.add_mutually_exclusive_group()
+    how.add_argument("--ask", action="store_true")
+    how.add_argument("--owner", action="store_true")
+    one = sub.add_parser("research", parents=[common], help=(
+        "save what was found: {findings: [{fact, source}], effort, risk, verdict}"))
+    one.add_argument("idea")
+    one.add_argument("--file", required=True)
     return parser
+
+
+def _question(question: Mapping[str, Any], then: str) -> list[str]:
+    return [f"iaso: ask the owner this with the question tool, exactly as given; then {then}",
+            json.dumps(question, ensure_ascii=False, indent=1)]
+
+
+def _rank(root: Path, args: argparse.Namespace) -> list[str]:
+    with change(root) as rows:
+        row = find(rows, args.idea)
+        if args.owner:
+            answer, asked, _ = picked(root, row, "rank")
+            rank(row, answer.lower(), asked["reason"] or "the owner's pick", by="owner")
+            return [f"{row['id']} is at {row['priority']}, set by the owner"]
+        if args.priority is None:
+            raise ValueError(f"name the priority: {', '.join(PRIORITIES)}")
+        if args.ask:
+            return _question(rank_question(row, args.priority, args.reason),
+                             f"iaso ideas rank {row['id']} --owner")
+        rank(row, args.priority, args.reason)
+        return [f"{row['id']} is at {row['priority']}"]
+
+
+def _research(root: Path, args: argparse.Namespace) -> list[str]:
+    found = checked_research(json.loads(Path(args.file).read_text("utf-8")))
+    with change(root) as rows:
+        row = find(rows, args.idea)
+        _touch(row, research=found)
+    return [f"{row['id']}: the research is saved ({found['verdict']})"]
 
 
 def run(command: str, argv: list[str]) -> int:
     args = _parser().parse_args(argv)
     root = Path(getattr(args, "root", None) or Path.cwd())
     try:
-        if args.action == "add":
-            out = _add(root, args)
+        if args.action == "show":
+            out = shown(find(load(root), args.idea))
+        elif args.action:
+            out = {"add": _add, "rank": _rank, "research": _research}[args.action](root, args)
         else:
             nothing = "no closed idea" if args.closed else "no open idea"
             out = lines(load(root), args.closed) or [nothing]
