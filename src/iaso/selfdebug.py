@@ -942,6 +942,7 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                     state, why = "fail", f"{type(exc).__name__}: {exc}"
                 if state == "owner":
                     end = "owner"
+                    keep_round(wt, f"round {n} asks the owner: {why}")   # SR-326 EX-3, SR-534
                     return Outcome("owner", branch, why, rounds=tried)
                 if state == "held":
                     end = "held"

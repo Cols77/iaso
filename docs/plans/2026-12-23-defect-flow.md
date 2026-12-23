@@ -1,6 +1,9 @@
+Status: internal: the build plan of the redesigned defect flow.
+
 # Defect flow: every defect reaches a true end (INT-184)
 
-Draft. It is reviewed again once main holds the coverage fix and is merged here.
+Reviewed on 2026-12-23 against main 616afa9c0 (merged here). The before-and-after design is in
+`2026-12-23-defect-flow-brief.md`.
 
 ## What changes
 
@@ -34,10 +37,12 @@ fixer never merges, no permanent process, no new store.
 4. **The reason of a failed round is data.** A round ends with one of `limit`, `wrong-fix`,
    `wrong-cause`, `not-here`, plus its text. The review's answer gains `why`; code decides the
    rest (a limit from the dispatcher's own error, no change from an empty diff). The next step
-   is a table lookup, not a model's choice.
+   is a table lookup, not a model's choice. A wrong cause is a failed round, so new diagnoses
+   stay inside the three rounds. Two failures are the same when the failing step and its error
+   text, cleaned of paths, times and numbers that change, are equal (DEC-1064).
 5. **Landed is worked out when main moves, then stored.** The landing job reads it: the branch
    tip is in main, or a commit in main has the same change, or main holds the test the fix added
-   together with its change to the source. The listing reads the stored value, so it runs no git
+   together with its change to the source. A case name in a message never counts (DEC-1063). The listing reads the stored value, so it runs no git
    per case.
 6. **The owner names the coordinator by typing it.** `/iaso coordinator`, as the whole message in
    that session, handled by the prompt hook as `/iaso go` is. The guard refuses the command form
@@ -61,11 +66,14 @@ fixer never merges, no permanent process, no new store.
 | 12 | GitHub issues read and grouped | SR-661 | `understand/issues.py` (new), `agents/issuereader.md` |
 | 13 | The three planted defects, end to end | SR-663 | tests only |
 
+Item 6: the grouped question comes at the owner's next turn, with every case stopped so far
+(DEC-1065).
+
 Items 1 to 10 are the core. Items 11 and 12 come after the core works.
 
 Item 11: posting on GitHub is off at first and is turned on by a project's own owner for their
-machine (DEC-1046). Today the switch is in the project's shared settings, so it moves to the owner's
-settings and the shared one stops counting.
+machine (DEC-1046); one in shared settings turns nothing on (SR-660/EX-6, DEC-1066). Where IASO's own code is on the machine moves there too
+(DEC-1062); a machine without it passes nothing on.
 
 ## Acceptance tests
 
@@ -132,6 +140,7 @@ Models, GitHub and the judge are stubbed; git is real, in throwaway repositories
 - SR-660/EX-3: no source checkout and issue reporting off: nothing leaves
 - SR-660/EX-4: the same defect twice files one issue
 - SR-660/EX-5: text that cannot be cleaned with certainty is left out, and the case says so
+- SR-660/EX-6: posting switched on only in shared settings posts nothing
 
 ### `tests/debug/test_defect_issues.py`
 - SR-661/EX-1: a real defect and a question: one owner question, the other listed as no defect
