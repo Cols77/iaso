@@ -151,6 +151,12 @@ def entry_problem(entry: LogEntry, prompt_digests: set[str],
         if entry.kind == "approval" and affirmation_in(quote, affirmations) is None:
             return "agent-relayed approval quote contains no affirmation"
         return None
+    if by == "owner-answer":   # SR-259: re-checked against the logged answer (checked_entries)
+        answer = payload.get("answer")
+        if entry.kind != "approval" or not isinstance(answer, Mapping) \
+                or not answer.get("digest"):
+            return f"owner-answer {entry.kind} cites no logged question-tool answer"
+        return None
     if by == "auto-judge":
         if entry.kind != "approval":
             return f"auto-judge {entry.kind}: only the owner revokes"
@@ -172,6 +178,29 @@ def _split_set(payload: Mapping[str, Any], escalated: Collection[str]) -> str | 
     return None
 
 
+def owner_answer_problem(payload: Mapping[str, Any], answers: Mapping[str, Mapping[str, Any]],
+                         used: dict[str, str], core: Any = None) -> str | None:
+    """SR-259: an approval the question-answer hook wrote (under the agent session marker)
+    counts only when the question-tool answer it cites was logged before it, is an answer,
+    has confirmed no other decision (``used``: answer digest -> the decision it confirmed),
+    and is the owner's pick to the question iaso filed for that decision
+    (``answer.answer_problem``)."""
+    from iaso.awareness.answer import answer_problem
+
+    digest = str((payload.get("answer") or {}).get("digest"))
+    logged = answers.get(digest)
+    if logged is None or logged.get("non_answer"):
+        return "owner-answer approval cites no earlier question-tool answer"
+    decision = ",".join(sorted(str(r.get("id")) for r in payload.get("records") or ()
+                               if isinstance(r, Mapping)))
+    if used.get(digest, decision) != decision:
+        return f"owner-answer approval cites an answer that already confirmed {used[digest]}"
+    problem = answer_problem(core, payload, logged)
+    if problem is None:
+        used[digest] = decision
+    return problem
+
+
 def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
                     escalated: Collection[str] = (), core: Any = None
                     ) -> list[tuple[LogEntry, str | None]]:
@@ -188,6 +217,7 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
     )
 
     answers: dict[str, Mapping[str, Any]] = {}   # the owner's question-tool answers so far
+    used: dict[str, str] = {}   # SR-259: answer digest -> the decision its approval confirmed
     bound: dict[str, Mapping[str, Any]] = {}     # SR-362: answer digest -> its bound 'asked'
     history = EvidenceHistory()
     prompts: set[str] = set()
@@ -238,6 +268,8 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
         elif entry.kind in ("approval", "revocation"):
             problem = entry_problem(entry, prompts, affirmations, core)
             by = entry.payload.get("by")
+            if problem is None and by == "owner-answer":
+                problem = owner_answer_problem(entry.payload, answers, used, core)
             cited: Mapping[str, Mapping[str, Any]] = answers
             if problem is None and by in ("auto-judge", "auto-model") \
                     and entry.kind == "approval":
