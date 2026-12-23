@@ -39,9 +39,7 @@ def test_ex1_a_repin_is_a_commit_on_a_debug_branch_announced_and_main_is_unchang
                 "--", ":!.iaso/wt") == ""
     assert all(s.state == "current" for s in open_core(
         iaso_repo / ".iaso" / "wt" / "debug-repin").link_states(["DEC-001"]))
-    (key, text), = debug.lines(iaso_repo, "s1")
-    assert key.startswith("ready:repin-") and "debug/repin" in text
-    assert "reviewed" not in text
+    assert "land debug/repin" in [c["next"] for c in debug.next_steps(debug.all_cases(iaso_repo))]
 
 
 @pytest.fixture
@@ -54,6 +52,11 @@ def stale_dec(iaso_repo: Path, write_record, monkeypatch) -> Path:
     return iaso_repo
 
 
+def _to_land(root: Path) -> list[str]:
+    return [c["next"] for c in debug.next_steps(debug.all_cases(root))
+            if c["next"].startswith("land ")]
+
+
 def test_a_second_pass_after_main_moved_replaces_the_first_announcement(stale_dec: Path) -> None:
     debug.run("debug", ["--root", str(stale_dec), "run"])
     (stale_dec / "note.txt").write_text("x", "utf-8")
@@ -63,7 +66,7 @@ def test_a_second_pass_after_main_moved_replaces_the_first_announcement(stale_de
     assert _git(stale_dec, "rev-list", "--count", "main..debug/repin").strip() == "1"
     assert _git(stale_dec, "merge-base", "main", "debug/repin").strip() == _git(
         stale_dec, "rev-parse", "main").strip()
-    assert len(debug.lines(stale_dec, "s1")) == 1
+    assert _to_land(stale_dec) == ["land debug/repin"]
 
 
 def test_a_pass_that_changes_nothing_keeps_the_branch_and_its_announcement(
@@ -71,7 +74,7 @@ def test_a_pass_that_changes_nothing_keeps_the_branch_and_its_announcement(
     debug.run("debug", ["--root", str(stale_dec), "run"])
     tip = _git(stale_dec, "rev-parse", "debug/repin")
     assert debug.on_branch(open_core(stale_dec), lambda c: None) == (None, "")
-    assert len(debug.lines(stale_dec, "s1")) == 1
+    assert _to_land(stale_dec) == ["land debug/repin"]
     assert _git(stale_dec, "rev-parse", "debug/repin") == tip
 
 

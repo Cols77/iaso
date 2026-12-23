@@ -32,10 +32,6 @@ LINE = "iaso: debug: {n} cases, {resolved} resolved, {open} still in debugging"
 STORE = ("cache", "debug")  # under the records folder
 DANGLING = "its target no longer exists, so there is nothing to repin to: relink it"
 OWN_KINDS = frozenset({"landing-step", "validate"})   # DEC-316: iaso's own, at a landing
-READY_REPIN = ("iaso: the repins of {branch} ({detail}) are committed, tests passed: ready to "
-               "land; merge it like any branch, through the merge check")
-READY = ("iaso: self-fix {branch} ({kind}: {detail}) is committed and reviewed: ready to "
-         "land; merge it like any branch, through the merge check")
 FIXED = ("iaso: the iaso defect you hit is fixed in main ({kind}: {detail}); retry {retry}: "
          "until that works the case reads landed, not proven (then iaso debug done {id})")
 RELOAD = ("iaso: the iaso defect you hit ({kind}: {detail}) is fixed in main, reload plugins: "
@@ -649,18 +645,72 @@ def merge_duplicates(root: Path | str) -> list[str]:
     return linked
 
 
-def lines(root: Path | str, session: str) -> list[tuple[str, str]]:
-    """``(key, text)`` for the agent's next prompt: each committed, reviewed self-fix not yet
-    in main is ready to land (DEC-317: iaso never merges it); a case this session detected
+def _ago(at: float) -> str:
+    s = max(time.time() - at, 0)
+    return (f"{int(s // 86400)} d" if s >= 86400 else f"{int(s // 3600)} h" if s >= 3600
+            else f"{int(s // 60)} min") if at > 0 else "an unknown time"
+
+
+def next_steps(rows: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """SR-658: every unfinished case in order, each with its state, next step, who acts and
+    since when. Read from the case files alone: no test, no model, no git."""
+    out = []
+    for row in casestate.order(rows):
+        step, who = casestate.next_step(row)
+        out.append({"case": str(row["id"]), "state": state(row), "next": step, "who": who,
+                    "since": _ago(casestate.since(row)),
+                    "what": (str(row.get("detail") or row.get("kind")).splitlines() or [""])[0]})
+    return out
+
+
+def _step_line(n: int, c: dict[str, str]) -> str:
+    return (f"{n}. {c['case']}: {c['state']} for {c['since']}; next: {c['next'][:110]} "
+            f"({c['who']}); {c['what'][:80]}")
+
+
+def _next(root: Path | str, as_json: bool) -> int:
+    todo = next_steps(all_cases(root))
+    if as_json:
+        from iaso.cliutil import emit
+
+        emit({"cases": todo}, True)
+        return 0
+    print(f"iaso: debug: {len(todo)} unfinished cases")
+    for n, case in enumerate(todo, 1):
+        print("  " + _step_line(n, case))
+    return 0
+
+
+def _for_coordinator(rows: list[dict[str, Any]]) -> list[tuple[str, str]]:
+    """The coordinator's list at every turn; what the owner has to answer is asked apart."""
+    from iaso.coordinator import SHOWN
+
+    todo = next_steps(rows)
+    if not todo:
+        return []
+    more = f"\n  and {len(todo) - SHOWN} more: iaso debug next" if len(todo) > SHOWN else ""
+    return [("coordinator", f"iaso: you coordinate: {len(todo)} unfinished iaso cases, in order; "
+             "get each next step moving, land a fix ready like any branch, through the merge "
+             "check:\n" + "\n".join("  " + _step_line(n, c) for n, c in
+                                    enumerate(todo[:SHOWN], 1)) + more)]
+
+
+def lines(root: Path | str, session: str,
+          rows: list[dict[str, Any]] | None = None) -> list[tuple[str, str]]:
+    """``(key, text)`` for the agent's next prompt. SR-658: the session the owner named
+    coordinator gets the list of every unfinished case, a fix ready to land among them
+    (DEC-317: iaso never merges it); any other hears of its own cases only. A case it detected
     whose fix is in main is fixed, with what to retry (DEC-318: nothing held it). SR-356: it
     reads landed, not proven, or says to reload plugins when this session runs an older build;
     a case that came back in this session says so, with its history. SR-367: the session that
     owns a case is told when it is proven, or when it came back in another session."""
-    from iaso import build
+    from iaso import build, coordinator
 
-    out: list[tuple[str, str]] = []
+    rows = all_cases(root) if rows is None else rows
+    leads = bool(session) and coordinator.named(root) == session
+    out = _for_coordinator(rows) if leads else []
     late: tuple[bool, str] | None = None
-    for row in all_cases(root):
+    for row in rows:
         what = {k: str(row.get(k) or "") for k in ("id", "branch", "kind", "detail", "target")}
         n = len(row.get("history") or [])
         before = (row.get("history") or [{}])[-1]
@@ -670,8 +720,7 @@ def lines(root: Path | str, session: str) -> list[tuple[str, str]]:
                 before, dict) and before.get("session") == session:
             out.append((f"back:{row['id']}:{n}", BACK_ELSEWHERE.format(n=n, **what)))
         elif row.get("branch") and not row.get("landed"):
-            out.append((f"ready:{row['id']}",
-                        (READY_REPIN if what["kind"] == "repin" else READY).format(**what)))
+            continue                    # its next step is the coordinator's: the list names it
         elif state(row) == LANDED and row.get("session") == session:
             retry = RETRY.get(what["kind"], "what failed ({target})").format(**what)
             late = late or build.outdated(root)
@@ -962,9 +1011,10 @@ def run(command: str, argv: list[str]) -> int:
                     "iaso debug run [<ID>...] reruns the cases once (stale links through "
                     "tests and the meaning cascade) and says what each did and what it still "
                     "needs. Never confirms.",
-        epilog="also: iaso debug fix [<case id>...] runs the self-debug workflow on open "
-               "cases; iaso debug usage totals the tokens of the model calls; iaso debug prune "
-               "removes the unused work copies; iaso debug done <case id>... "
+        epilog="also: iaso debug next lists every unfinished case in order, with its next step, "
+               "who acts and since when; iaso debug fix [<case id>...] runs the self-debug "
+               "workflow on open cases; iaso debug usage totals the tokens of the model calls; "
+               "iaso debug prune removes the unused work copies; iaso debug done <case id>... "
                "[--reason <words>] closes cases settled by hand (with a reason: stale or "
                "duplicate, never proven); iaso debug "
                "report <words> opens a case from a description")
@@ -989,6 +1039,8 @@ def run(command: str, argv: list[str]) -> int:
         return _verify(core, args.selector[1:], args.worktree, args.test)
     if args.selector[:1] == ["done"]:
         return _done(core.root, args.selector[1:], args.reason.strip())
+    if args.selector == ["next"]:
+        return _next(core.root, args.as_json)
     if args.selector[:1] == ["prune"]:
         return _prune(core.root)
     if args.selector[:1] == ["usage"]:

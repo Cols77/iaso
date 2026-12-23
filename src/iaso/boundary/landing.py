@@ -836,7 +836,8 @@ def _picked(root: Path, case: dict[str, Any]) -> str:
         return ""
 
 
-def lines(root: Path, workflow: str = "", session: str = "") -> list[tuple[str, str]]:
+def lines(root: Path, workflow: str = "", session: str = "",
+          rows: list[dict[str, Any]] | None = None) -> list[tuple[str, str]]:
     """``(key, text)`` for the next turn: the latest landing's line, then the open debug cases
     (SR-300) with how many were resolved; ``workflow`` names the shipped workflow (SR-385)."""
     from iaso.understand import summary
@@ -858,7 +859,7 @@ def lines(root: Path, workflow: str = "", session: str = "") -> list[tuple[str, 
     for ask_of, words in ((caseflow.ask_stopped, "the defects iaso stopped on wait for the "
                            "owner's pick"), (caseflow.ask_screen, "landed fixes only the owner "
                                              "can see wait for their look")):
-        ask = ask_of(Path(root), session, lambda case: bool(_picked(root, case)))
+        ask = ask_of(Path(root), session, lambda case: bool(_picked(root, case)), rows)
         if ask:
             labels = "; ".join(f"{o['label']} ({o['description']})" for o in ask["options"])
             key = hashlib.sha256(ask["question"].encode()).hexdigest()[:12]

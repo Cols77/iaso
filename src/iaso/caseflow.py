@@ -342,12 +342,13 @@ ALL_WORK, SOME_FAIL = "They all work now", "At least one still fails"
 WORKS, FAILS, NOT_YET = "It works now", "It still fails", "I have not looked yet"
 
 
-def ask_screen(root: Path, session: str,
-               answered: Callable[[dict[str, Any]], bool]) -> dict[str, Any] | None:
+def ask_screen(root: Path, session: str, answered: Callable[[dict[str, Any]], bool],
+               every: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
     """SR-657 EX-6: one question about every landed fix that shows only on the owner's screen,
     saying where to look. After "at least one still fails" they are asked one by one. Not
     looked yet: never asked again."""
-    rows = [r for r in debug.all_cases(root) if debug.state(r) == debug.LANDED
+    every = debug.all_cases(root) if every is None else every
+    rows = [r for r in every if debug.state(r) == debug.LANDED
             and r.get("screen") and not r.get("not_looked")
             and not (r.get("question") and answered(r))]
     asked, free = _asker(root, rows, session)
@@ -408,14 +409,18 @@ def _ended(root: Path, session: str) -> bool:
 def _asker(root: Path, rows: list[dict[str, Any]],
            session: str) -> tuple[dict[str, Any] | None, bool]:
     """``(the question this session already asks about these cases, whether it may ask one)``:
-    one session asks, the others wait until it has ended."""
+    one session asks (the coordinator, when the owner named one and it is open), the others
+    wait until it has ended."""
+    from iaso import coordinator
+
     for row in rows:
         ask = row.get("question") or {}
         if ask.get("session") == session:
             return ask, True
         if ask.get("session") and not _ended(root, str(ask["session"])):
             return None, False
-    return None, True
+    lead = coordinator.open_now(root) if rows else ""
+    return None, not lead or lead == session
 
 
 def _claim(root: Path, rows: list[dict[str, Any]], session: str,
@@ -464,11 +469,13 @@ def question(rows: list[dict[str, Any]], bench: dict[str, Any] | None = None
                                                        "again."}]}
 
 
-def ask_stopped(root: Path, session: str,
-                answered: Callable[[dict[str, Any]], bool]) -> dict[str, Any] | None:
+def ask_stopped(root: Path, session: str, answered: Callable[[dict[str, Any]], bool],
+                every: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
     """The question ``session`` asks at this turn: every case stopped so far in one (DEC-1065),
     asked by one session only and kept word for word until it is answered."""
-    rows = [r for r in debug.open_cases(root) if r.get("stopped") and not r.get("parked")
+    every = debug.all_cases(root) if every is None else every
+    rows = [r for r in every if r.get("state") == "open" and r.get("stopped")
+            and not r.get("parked")
             and not r.get("resume_pick")
             and not (r.get("question") and answered(r))]
     asked, free = _asker(root, rows, session)
