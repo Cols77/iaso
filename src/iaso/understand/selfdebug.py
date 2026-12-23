@@ -64,11 +64,12 @@ def resume_picked(core: Any, session: str) -> list[str]:
     session runs again, from the round it waited at, on the model they picked (``pick``). The
     next job is a new one (its inputs name the pick); a case nobody answered stays as it is.
     SR-656: the cases they leave parked run no more; SR-654: an answer about a behaviour gives
-    its case the next step."""
+    its case the next step; SR-661: an issue of GitHub's they accept is taken up."""
     from iaso import caseflow
-    from iaso.understand import queue
+    from iaso.understand import issues, queue
 
     take_up(core, session)
+    issues.queue_read(core, session)
     out: list[str] = []
     for case in _live(core.root):
         pick, digest = selfdebug.picked(core, case)
@@ -76,6 +77,8 @@ def resume_picked(core: Any, session: str) -> list[str]:
             caseflow.seen(core.root, case, pick, digest)
         elif pick and case.get("asked"):
             caseflow.answered(core.root, case, pick, digest)
+        elif pick and case.get("offered"):
+            caseflow.accepted(core.root, case, pick, digest)
         elif pick == caseflow.PARK:
             debug._update(core.root, [case["id"]], parked=True, question=None, waiting="",
                           again=False, consumed=[*(case.get("consumed") or ()), digest])

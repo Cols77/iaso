@@ -37,7 +37,8 @@ def _todo(root: Path, found: dict[str, Any]) -> list[dict[str, Any]]:
     gave its next step, is no part of the backlog."""
     return [dict(r) for r in casestate.order(debug.all_cases(root))
             if r["id"] not in found and not r.get("check") and not r.get("on")
-            and not r.get("asked") and not r.get("parked") and not r.get("duplicate_of")
+            and not (r.get("asked") or r.get("offered"))
+            and not (r.get("parked") or r.get("duplicate_of"))
             and casestate.state(r) != casestate.FIXING]
 
 

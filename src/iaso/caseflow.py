@@ -38,7 +38,7 @@ def older_open(root: Path, case_id: str) -> dict[str, str]:
     rows, written = debug.open_cases(root), debug._written(root)
     when = {str(r["id"]): debug.opened(r, written) for r in rows}
     return {str(r["id"]): str(r.get("detail") or "")[:120] for r in rows
-            if not r.get("duplicate_of")
+            if not (r.get("duplicate_of") or r.get("offered"))
             and when[str(r["id"])] < when.get(case_id, 0)}
 
 
@@ -233,6 +233,8 @@ def held_by(root: Path, row: dict[str, Any]) -> str:
         return ""
     if row.get("asked"):
         return "the owner's answer to its question"
+    if row.get("offered"):
+        return "the owner's yes: it comes from an issue on GitHub"
     return cs.waits_on(row) if on or row.get("parked") else ""
 
 
@@ -452,6 +454,54 @@ def seen(root: Path, case: dict[str, Any], label: str, digest: str) -> None:
         debug.finish(root, case_id, proven=datetime.date.today().isoformat())
     elif label == FAILS:
         debug.reopen(root, case_id, "the owner still sees it fail on the landed build")
+
+
+# --- the issues opened on GitHub (SR-661) --------------------------------------------------
+
+
+FIX_THEM, FIX_IT = "Yes, fix them all (Recommended)", "Yes, fix it (Recommended)"
+SOME, LEAVE = "Only some of them", "No, leave it"
+
+
+def ask_issues(root: Path, session: str, answered: Callable[[dict[str, Any]], bool],
+               every: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
+    """One question about every issue found to be a real defect. After "only some of them" they
+    are asked one by one."""
+    every = debug.all_cases(root) if every is None else every
+    rows = [r for r in every if r.get("state") == "open" and r.get("offered")
+            and not (r.get("question") and answered(r))]
+    asked, free = _asker(root, rows, session)
+    if asked or not free or not rows:
+        return asked
+    if any(r.get("alone") for r in rows):
+        rows = [next(r for r in rows if r.get("alone"))]
+    one = len(rows) == 1
+    shown = "; ".join(f"{r['target']}: {_first_line(r).rstrip('.')}" for r in rows)
+    why = "Recommended: an agent that only reads found the cause in IASO's own code. "
+    return _claim(root, rows, session, {
+        "question": f"{'An issue' if one else f'{len(rows)} issues'} opened on IASO's GitHub page "
+                    f"{'is a real defect' if one else 'are real defects'}: {shown}. Should IASO "
+                    f"fix {'it' if one else 'them'}?",
+        "options": [{"label": FIX_IT if one else FIX_THEM,
+                     "description": f"{why}Nothing is written on GitHub."},
+                    *([] if one else [{"label": SOME,
+                                       "description": "They are then asked about one by one."}]),
+                    {"label": LEAVE if one else "No, leave them",
+                     "description": "Closed here as left by you; the issue stays on GitHub."}]})
+
+
+def accepted(root: Path, case: dict[str, Any], label: str, digest: str) -> None:
+    """The owner's answer about an issue: only a yes lets a run start on it."""
+    case_id = str(case["id"])
+    base = {"question": None, "alone": label == SOME,
+            "consumed": [*(case.get("consumed") or ()), digest]}
+    if label in (FIX_IT, FIX_THEM):
+        debug._update(root, [case_id], **base, offered=False)
+        debug.release(root, case_id)
+    else:
+        debug._update(root, [case_id], **base)
+        if label != SOME:
+            debug.finish(root, case_id, closed="the owner left it")
 
 
 # --- a failed round (SR-655) ------------------------------------------------------------

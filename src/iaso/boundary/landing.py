@@ -862,7 +862,9 @@ def lines(root: Path, workflow: str = "", session: str = "",
             (caseflow.ask_screen, "seen", "landed fixes only the owner can see wait for their "
                                           "look"),
             (caseflow.ask_behaviour, "behaviour", "a defect cannot be fixed without the owner's "
-                                                  "word")):
+                                                  "word"),
+            (caseflow.ask_issues, "issues", "defects reported on GitHub wait for the owner's "
+                                            "yes")):
         ask = ask_of(Path(root), session, lambda case: bool(_picked(root, case)), rows)
         if ask:
             labels = "; ".join(f"{o['label']} ({o['description']})" for o in ask["options"])

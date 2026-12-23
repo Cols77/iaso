@@ -729,6 +729,10 @@ def lines(root: Path | str, session: str,
             late = late or build.outdated(root)
             out.append((f"reload:{row['id']}", RELOAD.format(retry=retry, built=late[1], **what))
                        if late[0] else (f"fixed:{row['id']}", FIXED.format(retry=retry, **what)))
+        elif row.get("kind") == "github-issue" and row.get("session") == session \
+                and row.get("closed") and not row.get("consumed"):
+            out.append((f"issue:{row['id']}", f"iaso: issue {what['target']} on GitHub needs no "
+                        f"fix: {row['closed']}. Tell the owner in one line."))
         elif row.get("proven") and row.get("session") == session:
             out.append((f"proven:{row['id']}", PROVEN.format(**what)))
     return out

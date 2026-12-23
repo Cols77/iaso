@@ -13,6 +13,7 @@ KIND_MODULES: dict[str, str] = {"read": "iaso.understand.read",
                                 "question": "iaso.understand.question",
                                 "rewordcheck": "iaso.understand.rewordcheck",
                                 "selfdebug": "iaso.understand.selfdebug",
+                                "issues": "iaso.understand.issues",
                                 "testchange": "iaso.understand.testchange"}
 
 
