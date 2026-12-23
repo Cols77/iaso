@@ -257,11 +257,13 @@ def propose(root: Path, *, title: str, why: str, depth: str, loop: str, step: st
                          for s in studies(root)):
         raise ValueError(f"the owner declined a study of {topic}: it is not proposed again")
     slug = slug_of(root, title)
+    reviewed = (get(root, preview_of).get("presentation") or {}) if preview_of else {}
     _write(folder(root) / f"{slug}.md", _front({
         "title": title.strip(), "topic": topic, "step": step, "loop": loop,
         "why": " ".join(why.split()), "recommend": depth, "depth": "", "status": "idea",
         **({"serves": list(serves)} if serves else {}),
-        **({"preview_of": preview_of} if preview_of else {})}))
+        **({"preview_of": preview_of, "preview_revision": reviewed.get("revision", "")}
+           if preview_of else {})}))
     return slug
 
 

@@ -61,13 +61,11 @@ def records(core: Any, intent: str) -> list[dict[str, str]]:
 
 
 def candidate(core: Any, path: Path, loop: dict[str, Any], args: Any) -> dict[str, Any]:
-    from iaso.study import video
+    from iaso.study import living
 
     root = Path(core.root).resolve()
     body = text(args.preview_file)
     brief_check.check(root, body)
-    if video.clips_in(body):
-        raise ValueError("offer a narrated walkthrough as an optional study at the owner's depth")
     baseline = loop.get("baseline") or ""
     if args.baseline:
         historical = commit(root, args.baseline)
@@ -87,26 +85,32 @@ def candidate(core: Any, path: Path, loop: dict[str, Any], args: Any) -> dict[st
         sources.append({"path": name, "object": object_id})
     identity = loop.get("preview_loop") or digest([
         root.as_posix(), path.parent.parent.name, loop["digest"], loop["opened_at"]])[:24]
+    living.require_change(root, identity, "plan", body)
     data = {"loop": identity, "message": loop["digest"], "worktree": root.as_posix(),
             "intent": args.intent, "baseline": baseline, "sources": sources,
             "plan": text(args.plan_file), "records": records(core, args.intent), "body": body}
     inputs = digest(data)
     previous = loop.get("presentation") or {}
     predecessor = previous.get("slug", "")
+    earlier = [*previous.get("earlier", ()), *filter(None, [previous.get("revision")])]
     if inputs == previous.get("inputs"):
         predecessor = previous.get("previous", "")
-    return {**data, "inputs": inputs, "previous": predecessor,
+        earlier = previous.get("earlier", [])
+    return {**data, "inputs": inputs, "previous": predecessor, "earlier": earlier,
             "revision": digest([inputs, predecessor])}
 
 
 def publish(root: Path, data: dict[str, Any], title: str) -> dict[str, str]:
-    # The brief is immutable. Later evidence is attached to this revision separately.
-    # The worktree stays in the untracked loop state: a tracked file holds no machine path.
-    keys = ("intent", "baseline", "sources", "plan", "previous", "revision")
+    # SR-632: the loop's one draft becomes the plan stage. The worktree stays in the loop state.
+    from iaso.study import living
+
+    keys = ("intent", "baseline", "sources", "plan", "previous", "revision", "earlier")
     fields = {key: data[key] for key in keys}
-    slug = study.publish_preview(root, loop=data["loop"], title=title, body=data["body"],
-                                 records=data["records"], presentation=fields)
-    binding = {key: data[key] for key in ("inputs", "previous", "revision", "worktree")}
+    if fields["previous"] == living.draft(data["loop"]):    # one name: it supersedes nothing
+        fields["previous"] = ""
+    slug = living.publish(root, loop=data["loop"], stage="plan", title=title, body=data["body"],
+                          records=data["records"], presentation=fields)
+    binding = {key: data[key] for key in ("inputs", "previous", "revision", "earlier", "worktree")}
     return {**binding, "slug": slug}
 
 
@@ -140,9 +144,22 @@ def current(root: Path, found: dict[str, Any]) -> bool:
     slug = found.get("preview_of") or found["slug"]
     if not study._SLUG.fullmatch(slug):
         return False
+    if pinned := found.get("preview_revision"):     # a walkthrough of an earlier plan revision
+        try:
+            if (study.get(root, slug).get("presentation") or {}).get("revision") != pinned:
+                return False
+        except LookupError:
+            return False
     family = slug.rsplit("-", 1)[0]
+    revision = (found.get("presentation") or {}).get("revision")
     checkouts = dict.fromkeys([root, *(w.path for w in gitfiles.worktrees(root))])
     for checkout in checkouts:
+        # SR-632: one name per loop; a draft left in the checkout the loop moved from is older
+        # than one that lists its revision
+        same = study.folder(checkout) / f"{slug}.md"
+        shown = ((study._parse(same) or {}).get("presentation") or {}) if same.is_file() else {}
+        if revision and revision in shown.get("earlier", ()):
+            return False
         for source in study.folder(checkout).glob(f"{family}-*.md"):
             other = study._parse(source)
             fields = (other or {}).get("presentation")

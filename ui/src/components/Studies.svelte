@@ -13,6 +13,9 @@
   let trail = $state<Concept[]>([]); const note = $derived(trail.at(-1));
   let concepts = $state<ConceptRow[]>([]); let problems = $state<string[]>([]); let find = $state('');
   let editing = $state(false); let meaning = $state(''); let text = $state('');
+  // SR-632: a newer stage of the open design; the page offers it and never moves by itself
+  let newer = $state<Study>();
+  const STAGE = {sketch: 'The sketch', plan: 'The planned design', delivery: 'The delivered design'};
   const UNDERSTANDING = '#understanding'; const CONCEPTS = '#concepts';
   const found = $derived(concepts.filter((c) => [c.title, c.slug.replaceAll('-', ' '), ...c.names].some((n) => n.toLowerCase().includes(find.trim().toLowerCase()))));
   let bodyEl = $state<HTMLElement>();
@@ -33,12 +36,13 @@
   async function load() {
     try { const data = await api<StudyList>('/api/studies', capability); studies = data.studies; understanding = data.understanding; if (selected === UNDERSTANDING && !busy) draft = understanding.text; error = '';
       // a clip that finished rendering shows without reopening the study (SR-316 EX-2)
-      const fresh = studies.find((s) => s.slug === open?.slug);
+      const fresh = studies.find((s) => s.slug === open?.slug) ?? (open?.stage ? studies.find((s) => s.stage && s.loop === open?.loop) : undefined);
+      newer = open?.stage && fresh?.version !== open.version ? fresh : undefined;
       if (open && fresh && JSON.stringify(fresh.clips ?? {}) !== JSON.stringify(open.clips ?? {})) open = {...open, clips: fresh.clips}; }
     catch (cause) { error = cause instanceof Error ? cause.message : 'Unable to load the studies.'; }
   }
   async function choose(slug: string) {
-    selected = slug; saved = ''; open = undefined; trail = []; editing = false;
+    selected = slug; saved = ''; open = undefined; newer = undefined; trail = []; editing = false;
     // the URL names the open study, so a reload onto a newer build (SR-342) comes back to it
     const url = new URL(location.href); url.searchParams.set('study', slug); history.replaceState(history.state, '', url);
     if (slug === UNDERSTANDING) { draft = understanding.text; return; }
@@ -87,6 +91,7 @@
   </nav>
   <main class="issue-detail" aria-live="polite">
     {#if error}<div class="action-error" role="alert">{error}</div>{/if}
+    {#if newer?.stage}{@const next = newer}<div class="receipt" role="status">{STAGE[newer.stage]} {newer.stage === open?.stage ? 'was redrawn' : 'is ready'}. <button onclick={() => void choose(next.slug)}>Show it</button></div>{/if}
     {#if selected === UNDERSTANDING}
       <span class="eyebrow">Your understanding</span><h1>What you know of the system</h1>
       <p class="muted">One line each: <span class="mono">- knows: …</span> or <span class="mono">- needs: …</span>. Studies follow it: none on what you know, deeper ones on what you need.</p>
