@@ -94,10 +94,12 @@ def _raised_words(frame: tuple[str, int, str], said: str) -> str:
 
 
 def _type(name: str) -> str:
-    top = name.partition(".")[0]
-    known = hasattr(builtins, name) or ("." in name and (
-        top == "iaso" or top in sys.stdlib_module_names))
-    return name if known else "an error"
+    """The error's type when it is Python's or iaso's own, looked up: a project's module can be
+    named like one of Python's."""
+    module, _, cls = name.rpartition(".")
+    owner = sys.modules.get(module) if module else builtins
+    own = not module or module.partition(".")[0] in {"iaso", *sys.stdlib_module_names}
+    return name if own and hasattr(owner, cls) else "an error"
 
 
 def _error(text: str, frames: list[tuple[str, int, str]]) -> str:

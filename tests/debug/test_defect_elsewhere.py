@@ -84,6 +84,8 @@ def test_ex2_no_path_file_name_or_code_line_of_the_project_arrives(
 
 def test_ex2_iasos_own_message_arrives_without_the_values_in_it(
         here: Path, source: Path) -> None:  # noqa: F811
+    import iaso.hosts.claude_code.install  # noqa: F401 - loaded where its error is raised
+
     file = "hosts/claude_code/install.py"
     line = _raise_line(file, "is not a JSON object; nothing was written")
     error = f"iaso.hosts.claude_code.install.InstallError: {here}/a.json is not a JSON object; " \
@@ -122,14 +124,16 @@ def test_ex4_the_same_defect_in_the_owners_projects_is_one_case_there(
     assert len(debug.all_cases(source)) == 1
 
 
+@pytest.mark.parametrize("module", ["acme.billing", "platform.acme", "acme"])
 def test_ex5_a_text_that_cannot_be_cleaned_is_left_out_and_the_case_says_so(
-        here: Path, source: Path) -> None:  # noqa: F811
+        here: Path, source: Path, module: str) -> None:  # noqa: F811
     debug.hook_error(here, "stop", _trace(
-        here / "x.py", "y", f"acme.billing.LedgerError: {SECRET} is wrong"))
+        here / "x.py", "y", f"{module}.LedgerError: {SECRET} is wrong"))
     row = _there(source)
     assert "an error (its text was left out" in row["detail"]
     assert "Missing: nothing shows where in IASO it failed" in row["log"]
-    assert SECRET not in json.dumps(row) and "acme" not in json.dumps(row)
+    for word in (SECRET, "acme", "LedgerError"):
+        assert word not in json.dumps(row)
 
 
 @pytest.mark.parametrize("error", [
