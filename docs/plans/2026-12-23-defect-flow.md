@@ -63,6 +63,10 @@ fixer never merges, no permanent process, no new store.
 
 Items 1 to 10 are the core. Items 11 and 12 come after the core works.
 
+Item 11: posting on GitHub is off at first and is turned on by a project's own owner for their
+machine (DEC-1046). Today the switch is in the project's shared settings, so it moves to the owner's
+settings and the shared one stops counting.
+
 ## Acceptance tests
 
 Models, GitHub and the judge are stubbed; git is real, in throwaway repositories.
@@ -88,6 +92,7 @@ Models, GitHub and the judge are stubbed; git is real, in throwaway repositories
 - SR-655/EX-5: a round that changed nothing is not reviewed and counts as failed
 - SR-656/EX-1: four stopped cases give one question; nothing ran on a larger model
 - SR-656/EX-2: a parked case stays listed and is not asked about again
+- SR-656/EX-4: a parked case whose failure is seen again comes back in the grouped question
 - SR-656/EX-3: round two starts with no question
 
 ### `tests/debug/test_defect_states.py`
