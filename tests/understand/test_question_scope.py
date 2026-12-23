@@ -5,11 +5,13 @@ checkout is told to ask none (DEC-420, DEC-421)."""
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from conftest import git
 
 from iaso.api import open_core
+from iaso.hosts.claude_code import stop
 from iaso.present import insights
 from iaso.understand import files, judge
 from understand.test_judge_job import SESSION, requirement_text
@@ -121,3 +123,35 @@ def test_the_questions_ended_sessions_left_are_read_in_one_pass_over_the_session
     assert asked == sorted(left[i % 3]["key"] for i in range(5)), "each left question, in order"
     assert max(read.values()) == 1 and len(read) >= 6, f"a session was read again: {read}"
     assert git_calls.count("for-each-ref") == 1, git_calls
+
+
+def test_another_checkouts_questions_are_not_judged_unless_one_is_on_this_branchs_records(
+        two_records: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Judging a checkout's questions computes record statuses and reads every log: a turn's
+    end paid it for each of 80 checkouts and then dropped what it read."""
+    index = open_core(two_records).index()
+    files.write_json_atomic(judge.questions_path(two_records, files.CLI_SESSION), [
+        {"key": judge.question_key(ASK_2), "job": "judge-0000000000000001",
+         "records": [{"id": "SR-002", "hash": index["SR-002"].hash}], "question": ASK_2,
+         "header": "Totals", "options": [{"label": "Up", "description": ""}]}])
+    wt = _branch_changing_sr001(two_records, tmp_path)
+    judged, real = [], judge.open_questions
+    monkeypatch.setattr(judge, "open_questions", lambda core, session, **kw: (
+        judged.append(session) or real(core, session, **kw)))
+    assert judge.to_ask(open_core(wt), SESSION) == []
+    assert files.CLI_SESSION not in judged
+
+
+@pytest.mark.sr("SR-310")
+def test_the_waiting_questions_are_not_counted_past_the_hooks_budget(
+        two_records: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    wt = _branch_changing_sr001(two_records, tmp_path)
+    _asks(wt)
+    ctx, skipped = SimpleNamespace(root=wt, session_id=SESSION), []
+    monkeypatch.setattr(stop, "time_left_s", lambda ctx: 5.0)
+    assert stop._questions_in_time(ctx, open_core(wt), skipped) and not skipped
+    monkeypatch.setattr(stop, "time_left_s", lambda ctx: 0.0)
+    monkeypatch.setattr(judge, "to_ask", lambda *a: pytest.fail("counted past the budget"))
+    assert stop._questions_in_time(ctx, open_core(wt), skipped) == []
+    assert skipped == ["judge questions"]
+
