@@ -55,9 +55,10 @@ Stage A, clarify and integrate, until `{iaso} intent gate clarify` passes:
 - Check each candidate against every live record, confirmed or still proposed:
   `{iaso} brief --all` lists them, `{iaso} show <ID>` gives the examples it
   touches, `{iaso} inflight` the same intent on another branch, and capture prints "may
-  change" and "contradicts" lines. A contradiction or an extension is a question to the
-  owner, naming the earlier intent or requirement and its example, asked before the
-  candidate is written; never a silent choice. On the answer that the new one replaces it,
+  change" and "contradicts" lines. A contradiction, an overlap or an extension is a question
+  to the owner, naming the earlier intent or requirement by title and its example, with
+  replace, keep both and merge as options, asked before the candidate is written; never a
+  silent choice, nor a plain "is this the same?". On the answer that the new one replaces it,
   capture with `"supersedes": ["INT-###"]` in the intent (and in each requirement that
   replaces one); on the answer that both stand, capture a decision with `"decides"` naming
   the earlier record. The clarify gate judges the records itself and refuses while a

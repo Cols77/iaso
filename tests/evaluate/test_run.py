@@ -251,6 +251,17 @@ def test_the_scratch_repository_hears_the_stand_in_tool(tmp_path):
     assert heard["hooks"][0]["command"].endswith("hook question-answer")
 
 
+@pytest.mark.sr("SR-567")
+def test_the_scratch_repository_checks_a_stand_in_call_first(tmp_path):
+    """As the plugin's hooks.json: a question a real session is refused is refused here too."""
+    from iaso.hosts.claude_code import ask_gate
+
+    scratch = run.scratch_repo(tmp_path)
+    groups = json.loads((scratch / ".claude" / "settings.json").read_text())["hooks"]["PreToolUse"]
+    (checked,) = [g for g in groups if g["matcher"] == ask_gate.STAND_IN_TOOL]
+    assert checked["hooks"][0]["command"].endswith("hook pre-tool")
+
+
 @pytest.mark.sr("SR-396")
 def test_the_stand_in_answer_is_logged_before_the_agent_goes_on(tmp_path):
     """report-787ac9d0: the scripted owner answers at once and the agent's next step captures
