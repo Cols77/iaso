@@ -32,6 +32,8 @@ nothing else is needed.
    without asking the owner when every check is green and no requirement changed, else it says
    what holds it. Clear that yourself (a missing full test run: run it, never ask for a
    waiver), then run it again. It lands no other branch: an intent branch lands as before.
+   `iaso debug backlog` tries every older case once on today's main and only lists its new
+   state and why; show the owner that list, and on their word run it with `--apply`.
 3. A case with a report: read it to the owner in their terms (what failed, what is missing).
    Elsewhere, with `debug.report_issues` on and `gh` installed, iaso files one issue per case
    with no records or code in it.

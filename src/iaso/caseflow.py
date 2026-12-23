@@ -35,11 +35,11 @@ def _git(cwd: Path, *args: str, check: bool = True) -> str:
 
 def older_open(root: Path, case_id: str) -> dict[str, str]:
     """The older cases still open that are no copy themselves: ``{id: what failed}``."""
-    rows = debug.open_cases(root)
-    mine = next((float(r.get("opened") or 0) for r in rows if r["id"] == case_id), 0)
+    rows, written = debug.open_cases(root), debug._written(root)
+    when = {str(r["id"]): debug.opened(r, written) for r in rows}
     return {str(r["id"]): str(r.get("detail") or "")[:120] for r in rows
-            if r["id"] != case_id and not r.get("duplicate_of")
-            and float(r.get("opened") or 0) < mine}
+            if not r.get("duplicate_of")
+            and when[str(r["id"])] < when.get(case_id, 0)}
 
 
 def recorded(core: Any, row: dict[str, Any]) -> bool | None:

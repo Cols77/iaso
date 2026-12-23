@@ -62,6 +62,11 @@ def _written(root: Path | str) -> dict[str, float]:
     return out
 
 
+def opened(row: dict[str, Any], written: dict[str, float]) -> float:
+    """When a case was filed: stored since then; an older case falls back to its file's time."""
+    return float(row.get("opened") or written.get(_name(str(row["id"])), 0.0))
+
+
 def _name(case_id: str) -> str:
     return re.sub(r"[^\w.-]", "_", case_id) + ".json"
 
@@ -615,14 +620,9 @@ def merge_duplicates(root: Path | str) -> list[str]:
     linked. Returns the ids newly linked."""
     written = _written(root)
 
-    def age(row: dict[str, Any]) -> float:
-        if row.get("opened"):   # stored at filing; older cases fall back to the file time
-            return float(row["opened"])
-        return written.get(_name(str(row["id"])), 0.0)
-
     keepers: dict[str, dict[str, Any]] = {}
     linked: list[str] = []
-    for row in sorted(open_cases(root), key=age):
+    for row in sorted(open_cases(root), key=lambda r: opened(r, written)):
         symptom = _symptom_of(row)
         keeper = keepers.setdefault(symptom, row) if symptom else row
         if keeper is row:
@@ -1008,7 +1008,8 @@ def run(command: str, argv: list[str]) -> int:
                     "needs. Never confirms.",
         epilog="also: iaso debug next lists every unfinished case in order, with its next step, "
                "who acts and since when; iaso debug land <case id> lands a reviewed fix when every "
-               "check is green and no requirement changed, or says what holds it; "
+               "check is green and no requirement changed, or says what holds it; iaso debug "
+               "backlog checks every older case on today's main and shows its new state; "
                "iaso debug fix [<case id>...] runs the self-debug workflow on open cases; "
                "iaso debug usage totals the tokens of the model calls; iaso debug prune removes "
                "the unused work copies; iaso debug done <case id>... "
@@ -1017,6 +1018,9 @@ def run(command: str, argv: list[str]) -> int:
                "report <words> opens a case from a description")
     add_common(parser)
     parser.add_argument("selector", nargs="*", help="record IDs or link ids; default: all")
+    parser.add_argument("--apply", action="store_true",
+                        help="iaso debug backlog: do what the pass showed (without it, the pass "
+                             "only shows each old case's new state and why)")
     parser.add_argument("--dry-run", action="store_true",
                         help="iaso debug run: ask the models only: no tests, no repin, "
                              "no owner question")
@@ -1038,6 +1042,10 @@ def run(command: str, argv: list[str]) -> int:
         return _done(core.root, args.selector[1:], args.reason.strip())
     if args.selector == ["next"]:
         return _next(core.root, args.as_json)
+    if args.selector == ["backlog"]:
+        from iaso import backlog
+
+        return backlog.apply(core) if args.apply else backlog.show(core)
     if args.selector[:1] == ["land"] and len(args.selector) == 2:
         from iaso import caseflow, stale
 

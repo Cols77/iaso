@@ -40,15 +40,23 @@ def _live(root: Any) -> list[dict[str, Any]]:
             if c.get("state") == "open" or debug.state(c) == debug.LANDED]
 
 
+FEW = 3     # the fixes of a session that wait or run at one time (SR-659)
+
+
 def take_up(core: Any, session: str) -> None:
-    """Queue the cases marked to be taken up again (``debug._queue_fix``), each once."""
+    """Queue the cases marked to be taken up again (``debug._queue_fix``), each once and a few at
+    a time, in the order of the list; the rest at a later turn."""
+    from iaso import casestate
     from iaso.understand import queue
 
-    for case in _live(core.root):
-        if case.get("take_up"):
-            job = build(core, session, case=case["id"], again=case["take_up"])
-            debug._update(core.root, [case["id"]], take_up="")
-            queue.enqueue(core, job)
+    marked = [c for c in casestate.order(_live(core.root)) if c.get("take_up")]
+    results = files.results_dir(core.root, session)
+    busy = sum(not (results / p.name).exists()
+               for p in files.jobs_dir(core.root, session).glob(f"{kind}-*.json")) if marked else 0
+    for case in marked[:max(FEW - busy, 0)]:
+        job = build(core, session, case=case["id"], again=case["take_up"])
+        debug._update(core.root, [case["id"]], take_up="")
+        queue.enqueue(core, job)
 
 
 def resume_picked(core: Any, session: str) -> list[str]:
