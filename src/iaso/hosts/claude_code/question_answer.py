@@ -191,29 +191,36 @@ def finish_kept(ctx: HookContext) -> list[str]:
     from iaso import ownerstore
     from iaso.hosts.claude_code.stop import queue_notes
     from iaso.paths import holds_records
-    from iaso.understand import files
 
     said: list[str] = []
     before = list(ctx.kept.lines)
     for path in ownerstore.kept_answers(ctx.root):
         if not time_left_s(ctx):
             break
-        taken = ownerstore.take_answer(path)
-        held = files.read_json(taken[0]) if taken else None
-        if taken is None or not isinstance(held, dict):
-            continue
-        root = Path(held["root"])
-        # its own limit and lines: a cut here is told as this hook's, the answer kept again
-        own = HookContext(ctx.name, {"tool_input": {"questions": held["questions"]}},
-                          root if holds_records(root) else ctx.root, held["session"],
-                          ctx.deadline, extra={"kept_answer": taken[0]})
-        ctx.keep([*before, owner_text.ANSWER_KEPT])
-        answers = "; ".join(f'"{e["answer"]}" to "{e["question"]}"' for e in held["entries"])
         try:
-            lines = _process(own, held["entries"], min(KEPT_S, time_left_s(ctx))
-                             if taken[1] < KEPT_TRIES - 1 else 0.0, since=time.strftime(
-                                 "%Y-%m-%dT%H:%M:%SZ",
-                                 time.gmtime(int(path.name.split(".")[0]) // 10**9)))
+            given = ownerstore.given_at(path)
+            taken = ownerstore.take_answer(path)
+            if taken is None:
+                continue
+            path, tries = taken
+            held = json.loads(path.read_text(encoding="utf-8"))
+            root, entries = Path(held["root"]), held["entries"]
+            # its own limit and lines: a cut here is told as this hook's, the answer kept again
+            own = HookContext(ctx.name, {"tool_input": {"questions": held["questions"]}},
+                              root if holds_records(root) else ctx.root, held["session"],
+                              ctx.deadline, extra={"kept_answer": path})
+            answers = "; ".join(f'"{e["answer"]}" to "{e["question"]}"' for e in entries)
+        except OSError:
+            continue        # gone or busy: the next hook looks again
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            log_error(ctx.root, ctx.name, f"a kept answer file cannot be read: {path.name}: "
+                                          f"{exc!r}; it is set aside")
+            ownerstore.set_aside(path)
+            continue
+        ctx.keep([*before, owner_text.ANSWER_KEPT])
+        limit = min(KEPT_S, time_left_s(ctx)) if tries < KEPT_TRIES - 1 else 0.0
+        try:
+            lines = _process(own, entries, limit, given)
         except Exception:  # noqa: BLE001 - it stays kept, and this hook's own work goes on
             import traceback
 
@@ -231,9 +238,10 @@ def finish_kept(ctx: HookContext) -> list[str]:
 
 
 def _process(ctx: HookContext, entries: list[dict], limit_s: float,
-             since: str = "") -> list[str]:
-    """Log the answers not logged yet and do what they settle, in ``limit_s``. ``since``: when
-    a kept answer was given; one the host gave no call id is known by its words after that.
+             given: float | None = None) -> list[str]:
+    """Log the answers not logged yet and do what they settle, in ``limit_s``. ``given``: when
+    the owner gave a kept answer. It is logged at that time, so it never reads as newer than
+    what they said after it; one the host gave no call id is known by its words since then.
     Returns the lines for the agent."""
     from iaso import timebox
 
@@ -245,6 +253,8 @@ def _process(ctx: HookContext, entries: list[dict], limit_s: float,
         if entries:
             from iaso.api import open_core
 
+            since = "" if given is None else time.strftime("%Y-%m-%dT%H:%M:%SZ",
+                                                           time.gmtime(given))
             prior = open_core(ctx.root).events_of(("question-answer",)) \
                 if since or any(entry["delivery"] for entry in entries) else ()
 
@@ -259,7 +269,7 @@ def _process(ctx: HookContext, entries: list[dict], limit_s: float,
             ctx.mark("already logged")
         if not entries:
             _settled(ctx)
-        matched = _log_answers(ctx, entries, skipped, lines) if entries else []
+        matched = _log_answers(ctx, entries, skipped, lines, given) if entries else []
         _step(ctx, skipped, "close-shared", lambda: _close_shared(ctx, matched))
         _step(ctx, skipped, "note-asked", lambda: _note_asked(ctx, matched))
         if skipped:
@@ -402,7 +412,7 @@ def _read_replies(core: Any, ctx: HookContext, entries: list[dict], lines: list[
 
 
 def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
-                 lines: list[str]) -> list[str]:
+                 lines: list[str], given: float | None = None) -> list[str]:
     """Case hook-question-answer-e98405d1: the owner's answers are logged whatever time is
     left. Before the log write, the matching and the three steps that rewrite pending question
     files each start only with time left (an answer logged unmatched leaves its question open,
@@ -439,7 +449,8 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
                                           lines, explained), [])
     _step(ctx, skipped, "waivers", lambda: _tag_waivers(core, ctx.session_id, live, key_of))
     _say_uncounted([e for e in live if not any(e is x for x in explained)], lines)
-    logged = core.log_append_many("events", [("question-answer", e) for e in entries])
+    logged = core.log_append_many("events", [("question-answer", e) for e in entries],
+                                  at=given)
     for path, still_asked in closing:
         files.write_json_atomic(path, still_asked)
     _settled(ctx)

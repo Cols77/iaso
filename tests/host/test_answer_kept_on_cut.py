@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -159,7 +160,13 @@ def test_an_agent_cannot_plant_a_kept_answer(repo: Path, tool: str) -> None:
     store = IasoPaths(repo).owner_store()
     assert store is not None
     planted = str(store / ownerstore.KEPT / "1.1.0.json")
-    assert guard.denied(tool, {"file_path": planted}) == guard.OWNER_REASON
+    name = store.name
+    for path in (planted, f"{name}/{ownerstore.KEPT}/1.1.0.json", f"{name}\\kept\\1.1.0.json",
+                 f".git/./{name.upper()}/x", f".git/hooks/../{name}/x"):
+        assert guard.denied(tool, {"file_path": path}) == guard.OWNER_REASON, path
+    for path in (".iaso/log/x.json", ".iaso/./log/x.json", ".iaso/session/../log/x.json"):
+        assert guard.denied(tool, {"file_path": path}) == guard.LOG_REASON, path
+    assert guard.denied(tool, {"file_path": f"docs/{name}.md"}) is None
     assert guard.denied("Bash", {"command": f"cp x {planted}"}) == guard.STORE_REASON
     assert guard.denied(tool, {"file_path": str(repo / "src" / "a.py")}) is None
 
@@ -215,3 +222,61 @@ def test_a_proof_answer_cut_before_the_log_write_still_confirms_later(
     monkeypatch.setattr(ownerstore, "_running", lambda pid: False)
     _type(repo, hook_input)
     assert _logged(repo) == [proof.YES] and proof.owner_confirmed(open_core(repo), "SR-001")
+
+
+def test_a_kept_answer_is_logged_at_the_time_it_was_given(repo: Path, hook_input) -> None:
+    """Answer A, cut, then the owner says B: A never reads as their latest word, whether B was
+    typed or picked in another session before A was finished."""
+    _cut(repo, _payload(hook_input, "now"))
+    (left,) = _kept(repo)
+    given = int(left.name.split(".")[0]) // 10**9
+    time.sleep(max(0.0, given + 1.1 - time.time()))
+    # B, picked elsewhere, reaches the log while A still waits
+    asked = {"key": judge.question_key(QUESTION), "keys": []}
+    b = open_core(repo).log_append_many("events", [("question-answer", {
+        "session": "other", "question": QUESTION, "answer": "later", "asked": asked})])[0]
+
+    _type(repo, hook_input)
+
+    a, last = open_core(repo).log_read("events", ["question-answer"])
+    assert (a.payload["answer"], last.payload["answer"]) == ("now", "later")
+    assert a.at == time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(given)) < b.at
+    prompts = (state_dir(repo) / "session" / "prompts.jsonl").read_text(encoding="utf-8")
+    assert a.at < json.loads(prompts.splitlines()[-1])["at"]     # the typed reversal is later
+    newest = log.last_of(open_core(repo).paths, "events", ("question-answer",), lambda e: True)
+    assert newest is not None and newest.payload["answer"] == "later"
+    assert judge.answers_by_key(open_core(repo))[asked["key"]] == "later"
+    assert log.verify_chain(open_core(repo).paths, "events") == []
+
+
+def test_a_kept_answer_whose_process_id_was_reused_is_taken_over(
+        repo: Path, hook_input) -> None:
+    """Its number now belongs to a program that never ends (here: this test)."""
+    _cut(repo, _payload(hook_input))
+    (left,) = _kept(repo)
+    stamp, _pid, tries, _ = left.name.split(".")
+    held = left.rename(left.with_name(f"{stamp}.{os.getpid()}.{tries}.json"))
+    _type(repo, hook_input)
+    assert _logged(repo) == []                      # taken seconds ago: maybe still at work
+    old = time.time() - ownerstore.TAKEN_S - 1
+    os.utime(held, (old, old))
+    taken = ownerstore.take_answer(held)
+    assert taken is not None
+    assert ownerstore.take_answer(taken[0]) is None     # the takeover has its own time
+    os.utime(taken[0], (old, old))
+    _type(repo, hook_input)
+    assert _logged(repo) == ["later"] and _kept(repo) == []
+
+
+@pytest.mark.parametrize("name, text", [
+    ("1.4194305.0.json", "{}"), ("2.4194305.0.json", "not json"), ("3.4194305.0.json", "[1]"),
+    ("4.x.0.json", "{}"), ("5.json", "{}"),
+    ("6.4194305.0.json", '{"root": 1, "session": "s", "questions": [], "entries": [2]}')])
+def test_a_malformed_kept_file_stops_neither_the_prompt_nor_the_other_answers(
+        repo: Path, hook_input, name: str, text: str) -> None:
+    _cut(repo, _payload(hook_input))
+    (good,) = _kept(repo)
+    (good.parent / name).write_text(text, encoding="utf-8")
+    assert "check skipped" not in _type(repo, hook_input)
+    assert _logged(repo) == ["later"]
+    assert _kept(repo) == [] and len(list(good.parent.iterdir())) == 1   # set aside, not deleted

@@ -8,6 +8,7 @@ unless a store had it, and another clone or developer has no store of this machi
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import os
 import subprocess
@@ -58,7 +59,15 @@ def keep_answer(root: Path | str, answer: Mapping[str, Any]) -> Path | None:
 def kept_answers(root: Path | str) -> list[Path]:
     """The kept answers of every session and work copy, oldest first."""
     store = IasoPaths(Path(root)).owner_store()
-    return [] if store is None else sorted((store / KEPT).glob("[0-9]*.json"))
+    return [] if store is None else sorted((store / KEPT).glob("*.json"))
+
+
+def given_at(path: Path) -> float:
+    """When the owner gave the kept answer, in seconds."""
+    return int(path.name.split(".")[0]) / 1e9
+
+
+TAKEN_S = 300.0     # no hook lives that long: past it the process id is another program's
 
 
 def _running(pid: int) -> bool:
@@ -69,9 +78,14 @@ def _running(pid: int) -> bool:
 
 def take_answer(path: Path) -> tuple[Path, int] | None:
     """Take over a kept answer whose process is gone: ``(its new path, tries before this)``.
-    None when that process still runs or another hook took it first (one rename wins)."""
+    None when that process still runs or another hook took it first (one rename wins). The
+    file's mtime is the time of its last takeover."""
     stamp, pid, tries, _ = path.name.split(".")
-    if _running(int(pid)):
+    try:
+        if _running(int(pid)) and time.time() - path.stat().st_mtime < TAKEN_S:
+            return None
+        os.utime(path)      # before the rename: no other hook sees it under its new name, old
+    except OSError:
         return None
     mine = path.with_name(f"{stamp}.{os.getpid()}.{int(tries) + 1}.json")
     try:
@@ -79,6 +93,12 @@ def take_answer(path: Path) -> tuple[Path, int] | None:
     except OSError:
         return None
     return mine, int(tries)
+
+
+def set_aside(path: Path) -> None:
+    """A kept file nothing can read: no hook tries it again, and it is not deleted."""
+    with contextlib.suppress(OSError):
+        path.replace(path.with_name(path.name + ".unreadable"))
 
 
 @functools.lru_cache(maxsize=8)

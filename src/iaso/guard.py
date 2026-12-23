@@ -24,6 +24,7 @@ Standard library only: the hook imports it on every guarded tool call."""
 
 from __future__ import annotations
 
+import posixpath
 import re
 import shlex
 from collections.abc import Iterable, Mapping, Sequence
@@ -358,9 +359,11 @@ def _paths(tool_input: Mapping[str, Any]) -> Iterable[str]:
             yield edit["file_path"]
 
 
-def _under_log(path: str) -> bool:
-    norm = "/" + path.replace("\\", "/")
-    return any(f"/{d}/log/" in norm or norm.endswith(f"/{d}/log") for d in (".iaso",))
+def _inside(path: str, folder: str) -> bool:
+    """``path``, absolute or relative, names ``folder`` or something in it, however it is
+    spelled (``./``, ``../``, ``\\``, other case: two of the platforms ignore it)."""
+    norm = posixpath.normpath("/" + path.replace("\\", "/")).lower() + "/"
+    return f"/{folder}/" in norm
 
 
 def denied(tool: str, tool_input: Mapping[str, Any] | None) -> str | None:
@@ -370,9 +373,9 @@ def denied(tool: str, tool_input: Mapping[str, Any] | None) -> str | None:
     if tool == "Bash" or tool == "PowerShell":
         return denied_command(str(tool_input.get("command") or ""))
     if tool in EDIT_TOOLS:
-        if any(_under_log(p) for p in _paths(tool_input)):
+        if any(_inside(p, ".iaso/log") for p in _paths(tool_input)):
             return LOG_REASON
-        if any("/iaso-owner/" in p.replace("\\", "/") for p in _paths(tool_input)):   # SR-537
+        if any(_inside(p, "iaso-owner") for p in _paths(tool_input)):   # SR-537
             return OWNER_REASON
     return None
 

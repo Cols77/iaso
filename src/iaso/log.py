@@ -1660,12 +1660,17 @@ OWNER_HOOK = False   # SR-537: true while the prompt or answer hook runs
 
 
 def append_many(paths: IasoPaths, stream: LogStream,
-                entries: Sequence[tuple[str, Mapping[str, Any]]]) -> list[LogEntry]:
+                entries: Sequence[tuple[str, Mapping[str, Any]]], *,
+                at: float | None = None) -> list[LogEntry]:
     """Append separate entries, with one lock and head publication per bounded chunk.
 
     Validate the whole request before writing. A failed chunk can persist a prefix: the
     head is removed BEFORE its first write, so even a process interruption forces the next
     writer to recover from the entry files instead of trusting an obsolete pointer.
+
+    ``at``: the owner said it then, and it could not be logged before now. Every reader orders
+    by that time; the entries start a chain of their own and the head stays where it is, since
+    an entry never sorts before the one it chains to.
     """
     if stream not in STREAMS:
         raise ValueError(f"unknown log stream: {stream}")
@@ -1694,11 +1699,13 @@ def append_many(paths: IasoPaths, stream: LogStream,
                         prev = recovered
             else:
                 prev = _head(paths, stream, data)
+            if at is not None:
+                prev = None
             # An inability to invalidate must abort before persisting any entry.
             paths.log_head.unlink(missing_ok=True)
             for position in range(offset, min(offset + APPEND_BATCH_SIZE, len(pending))):
                 kind, payload = pending[position]
-                now = time.time()
+                now = time.time() if at is None else at
                 entry: dict[str, Any] = {
                     "v": SCHEMA, "kind": kind,
                     "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
@@ -1710,7 +1717,8 @@ def append_many(paths: IasoPaths, stream: LogStream,
                 name = f"{kind}/{file_name}"
                 _WRITTEN.setdefault(os.path.realpath(paths.root), []).append(name)
                 prev = entry["digest"]
-                data[stream] = {"digest": prev, "name": name}
+                if at is None:
+                    data[stream] = {"digest": prev, "name": name}
                 if OWNER_HOOK:
                     from iaso import ownerstore
 
