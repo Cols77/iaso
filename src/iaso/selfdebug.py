@@ -759,6 +759,7 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
     from iaso import stale
     from iaso.api import open_core
     from iaso.judgment import waiting_line
+    from iaso.progress import _alive
 
     root = Path(core.root)
     if not _own(root):
@@ -775,6 +776,9 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
         return Outcome("waiting", branch, f"{claude_missing()}; "
                        "the case stays open and runs again when it is found")
     saved = next((c for c in debug.all_cases(root) if c["id"] == case["id"]), {})
+    if saved.get("stage") in ("fix", "tests") and saved.get("pid") != os.getpid() \
+            and _alive(saved.get("pid")):      # SR-658: every checkout's worker sees every case
+        return Outcome("refused", branch, "another worker is fixing this case")
     pick = pick or saved.get("resume_pick") or None     # a resume that was cut off goes on
     waiting = bool(saved.get("question") or saved.get("resume_pick"))   # a wait is open
     if benchmark is None and waiting and saved.get("benchmark"):    # a free-only run stays so

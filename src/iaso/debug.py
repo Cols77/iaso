@@ -57,8 +57,44 @@ RETRY = {"hook-error": "what ran the {target} hook", "landing-step": "the landin
          "validate": "iaso validate", "report": "what you flagged", "job-failed": "the job"}
 
 
+def _written(root: Path | str) -> dict[str, float]:
+    """When each case file was last written, by file name, in one scan of every checkout."""
+    out: dict[str, float] = {}
+    for home in _homes(root):
+        for path in _folder(home).glob("*.json"):
+            with contextlib.suppress(OSError):
+                out.setdefault(path.name, path.stat().st_mtime)
+    return out
+
+
+def _name(case_id: str) -> str:
+    return re.sub(r"[^\w.-]", "_", case_id) + ".json"
+
+
+def _folder(root: Path | str) -> Path:
+    return state_dir(Path(root)).joinpath(*STORE)
+
+
+def _homes(root: Path | str) -> list[Path]:
+    """SR-658: the repository's checkouts that may hold case files, the main one first: new
+    cases are written there, so removing a work copy loses none; a copy's older ones are read
+    beside them. Git's own files are read, no process runs."""
+    from iaso import log
+    from iaso.paths import IasoPaths
+
+    def is_main(path: Path) -> bool:
+        top = next((d for d in (path, *path.parents) if (d / ".git").exists()), None)
+        return top is not None and (top / ".git").is_dir() and state_dir(path).is_dir()
+
+    here = Path(root)
+    every = [here, *log.sibling_roots(IasoPaths(here))]
+    return sorted(every, key=lambda r: not is_main(r))      # stable: ``root`` is next
+
+
 def _case_path(root: Path | str, case_id: str) -> Path:
-    return state_dir(Path(root)).joinpath(*STORE, re.sub(r"[^\w.-]", "_", case_id) + ".json")
+    """The file of a case: where it already is, else in the main checkout."""
+    paths = [_folder(home) / _name(case_id) for home in _homes(root)]
+    return next((p for p in paths if p.exists()), paths[0])
 
 
 def _same(text: str) -> str:
@@ -332,9 +368,10 @@ def _queue_fix(root: Path | str, case_id: str) -> None:
         queue.enqueue(core, kind.build(core, stale.current_session(core.root), case=case_id))
 
 
-def all_cases(root: Path | str) -> list[dict[str, Any]]:
+def cases_in(root: Path | str) -> list[dict[str, Any]]:
+    """The cases whose file is in this one checkout."""
     out: list[dict[str, Any]] = []
-    for path in sorted(state_dir(Path(root)).joinpath(*STORE).glob("*.json")):
+    for path in sorted(_folder(root).glob("*.json")):
         try:
             row = json.loads(path.read_text("utf-8"))
         except (OSError, ValueError):
@@ -342,6 +379,16 @@ def all_cases(root: Path | str) -> list[dict[str, Any]]:
         if isinstance(row, dict) and row.get("id"):
             out.append(row)
     return out
+
+
+def all_cases(root: Path | str) -> list[dict[str, Any]]:
+    """Every case of the repository once, whichever checkout holds it (SR-658); the main
+    checkout's file wins over an older one in a work copy."""
+    out: dict[str, dict[str, Any]] = {}
+    for home in _homes(root):
+        for row in cases_in(home):
+            out.setdefault(str(row["id"]), row)
+    return list(out.values())
 
 
 def open_cases(root: Path | str) -> list[dict[str, Any]]:
@@ -387,6 +434,7 @@ def loop_rows(root: Path | str) -> list[dict[str, Any]]:
     titles = {r["id"]: str(r.get("title") or "") for r in known_issues(root)}
     out: list[dict[str, Any]] = []
     plain: dict[str, dict[str, Any]] = {}     # symptom -> its one "fix not started" row
+    written = _written(root)
     for row in all_cases(root):
         stage, live = str(row.get("stage") or ""), False
         left = ["the fix", "tests", "landing", "the live check"]
@@ -409,10 +457,7 @@ def loop_rows(root: Path | str) -> list[dict[str, Any]]:
                 if stage == "fix" else ("fix written, tests running", left[2:])
         goal = titles.get(str(row.get("issue"))) or (str(row.get("detail") or "").splitlines()
                                                      or [""])[0]
-        try:
-            mtime = _case_path(root, row["id"]).stat().st_mtime
-        except OSError:
-            mtime = 0
+        mtime = written.get(_name(str(row["id"])), 0)
         last = datetime.datetime.fromtimestamp(mtime, datetime.UTC).strftime(
             "%Y-%m-%dT%H:%M:%SZ")
         if words == "open, fix not started":
@@ -495,13 +540,12 @@ def merge_duplicates(root: Path | str) -> list[str]:
     linked to the oldest one (``duplicate_of``; the oldest lists them in ``duplicates``).
     Nothing is closed: closing is ``iaso debug done --reason``. Resolved cases are never
     linked. Returns the ids newly linked."""
+    written = _written(root)
+
     def age(row: dict[str, Any]) -> float:
         if row.get("opened"):   # stored at filing; older cases fall back to the file time
             return float(row["opened"])
-        try:
-            return _case_path(root, row["id"]).stat().st_mtime
-        except OSError:
-            return 0.0
+        return written.get(_name(str(row["id"])), 0.0)
 
     keepers: dict[str, dict[str, Any]] = {}
     linked: list[str] = []

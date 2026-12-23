@@ -619,7 +619,7 @@ def _held(root: Path, tree: Path) -> str:
         if other != tree and other.is_relative_to(tree) and other.exists():
             return (f"another worktree sits inside it ({other.name}): move it out "
                     f"(git worktree move); a later landing removes this one")
-    ids = [str(c["id"]) for c in debug.open_cases(tree)]
+    ids = [str(c["id"]) for c in debug.cases_in(tree) if c.get("state") == "open"]
     return (f"it holds open debug cases ({', '.join(ids[:3])}): let their fixer finish; "
             "a later landing copies their records into main and removes it") if ids else ""
 
