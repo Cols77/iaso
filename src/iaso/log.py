@@ -672,8 +672,10 @@ _shared: ContextVar[dict[str, LogEntry | None] | None] = ContextVar("iaso_shared
 def shared_reads() -> Iterator[None]:
     """Inside, ``other_checkouts`` reads each entry file once however many checkouts ask: a
     pass over N checkouts read every other one's words N times, minutes on a loaded machine
-    (case hook-question-answer-e98405d1). Entry files never change; the reads go at the end."""
-    token = _shared.set({})
+    (case hook-question-answer-e98405d1). Entry files never change; the reads go at the end
+    of the outermost block."""
+    held = _shared.get()
+    token = _shared.set({} if held is None else held)
     try:
         yield
     finally:
@@ -692,7 +694,7 @@ def _words_entry(folder: Path, name: str) -> LogEntry | None:
         return None
     entry = _to_entry("events", raw, -1, f"{folder.name}/{name}") \
         if raw is not None and raw.get("digest") == entry_digest(raw) else None
-    if held is not None:
+    if held is not None and entry is not None:   # one caught half-written is read again
         held[path] = entry
     return entry
 

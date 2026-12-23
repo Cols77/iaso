@@ -427,7 +427,8 @@ def run_hook(name: str, handler: Callable[[HookContext], HookOutput | None], *,
                           deadline=Deadline(budget, start), kept=kept)
         if lane is not None:
             lane.HOOK_SESSION = (str(found), ctx.session_id)
-        result = handler(ctx)
+        with iaso_log.shared_reads():   # the hook's readers each ask for the other checkouts
+            result = handler(ctx)
         writer.write(result.render() if result is not None else "")
     except BudgetExceeded as exc:
         log_error(found, name, f"budget exceeded at step: {exc}")
