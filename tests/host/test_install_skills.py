@@ -196,8 +196,7 @@ def test_command_allows_exactly_what_it_runs_and_no_owner_command() -> None:
     git = [r for r in allowed if r.startswith("git ")]
     for rule in git:
         assert rule.split(":")[0] in runs, rule
-    assert git and all(not r.startswith(("git push", "git reset --hard")) for r in git)
-    assert "git add .iaso:*" in git and "git reset --keep ORIG_HEAD" in git
+    assert git == ["git add .iaso:*"]
 
 
 @pytest.mark.sr("SR-202")
