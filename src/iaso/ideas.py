@@ -203,6 +203,103 @@ def checked_research(raw: Any) -> dict[str, Any]:
             "at": _now()}
 
 
+# ------------------------------------------------------------------------- what it is about
+
+
+def _now_of(root: Path, core: Any, to: str) -> tuple[str, str] | None:
+    """What ``to`` is in this checkout and its state now: a record or a file with its hash, a
+    fault or a known issue open or fixed. None: nothing here has that name."""
+    from iaso import debug
+    from iaso.contracts import Target
+
+    if to in core.index():
+        return "record", str(core.hash_target(Target(record=to)))
+    cases = {str(r["id"]): r for r in debug.all_cases(root)}
+    for row in debug.known_issues(root):
+        if row["id"] == to:
+            return "known issue", "open" if debug._is_open(row, cases) else "fixed"
+    if to in cases:
+        return "fault", "open" if debug.state(cases[to]) == "open" else "fixed"
+    held = core.hash_target(Target(path=to)) if (root / to).is_file() else None
+    return ("file", str(held)) if held else None
+
+
+def link(root: Path | str, row: dict[str, Any], to: str) -> str:
+    """Link an idea to what it is about, as that is in main now (only on this branch: as it is
+    here). Linking it again takes its present state. Returns what kind of thing it is."""
+    from iaso.api import open_core
+    from iaso.workcopy import main_root
+
+    main = main_root(Path(root))
+    found = _now_of(main, open_core(main), to)
+    in_main = found is not None
+    found = found or _now_of(Path(root), open_core(Path(root)), to)
+    if found is None:
+        raise ValueError(f"{to} is no record, file, fault or known issue here")
+    made = {"to": to, "kind": found[0], "was": found[1], "main": in_main}
+    _touch(row, links=[*(x for x in row["links"] if x["to"] != to), made])
+    return found[0]
+
+
+def recheck(root: Path | str, rows: list[dict[str, Any]]) -> dict[str, list[str]]:
+    """The open ideas whose link's target was replaced, changed or fixed since, with what
+    happened to it. Compared with main when read; nothing is stored, nothing is closed."""
+    linked = [r for r in rows if r["state"] == "open" and r["links"]]
+    if not linked:
+        return {}
+    from iaso.api import open_core
+    from iaso.workcopy import main_root
+
+    main = main_root(Path(root))
+    core = open_core(main)
+    by = {x.target.record: record.id for record in core.index().values() for x in record.links
+          if x.kind == "supersedes" and x.target.record}
+    out: dict[str, list[str]] = {}
+    for row in linked:
+        for x in row["links"]:
+            now = _now_of(main, core, x["to"])
+            what = ""
+            if x["to"] in by:
+                what = f"{x['to']} was replaced by {by[x['to']]}"
+            elif now is None:
+                what = f"{x['to']} is gone" if x["main"] else ""   # else: its branch has not landed
+            elif now[1] != x["was"] and x["kind"] in ("record", "file"):
+                what = f"{x['to']} changed"
+            elif now[1] == "fixed" != x["was"]:
+                what = f"{x['to']} is fixed"
+            if what:
+                out.setdefault(row["id"], []).append(what)
+    return out
+
+
+def trail(root: Path | str, digest: str | None) -> dict[str, str] | None:
+    """The idea the loop of the message ``digest`` was started on, as its intent keeps it."""
+    from iaso.understand import cmd_intent
+
+    if not digest:
+        return None
+    return next((data["idea"] for _, data in cmd_intent.loops(Path(root))
+                 if data.get("digest") == digest and data.get("idea")), None)
+
+
+def recorded(root: Path | str, idea: str, intent: str) -> None:
+    """The started idea ``idea`` became ``intent``."""
+    with change(root) as rows:
+        row = find(rows, idea)
+        row["started"] = {**row.get("started", {}), "intent": intent}
+
+
+def trail_line(fields: Mapping[str, Any]) -> str:
+    """Which idea an intent comes from, in one line; "" for one that comes from none."""
+    idea = fields.get("idea")
+    if not isinstance(idea, Mapping):
+        return ""
+    who = "the owner" if idea.get("by") == "owner" else "an agent"
+    return (f"from an idea {who} wrote: \"{idea.get('text')}\""
+            + (f", because {idea['why']}" if idea.get("why") else "")
+            + (f" (in {idea['from']})" if idea.get("from") else ""))
+
+
 def later_items(raw: Any) -> list[dict[str, str]]:
     """The parts a capture document puts off, checked: ``[{idea, why, same_as?}]``."""
     if raw is None:
@@ -320,9 +417,10 @@ def _keep_in_main(root: Path | str, entry: Mapping[str, Any]) -> None:
 # ------------------------------------------------------------------------------ the commands
 
 
-def lines(rows: list[dict[str, Any]], closed: bool = False) -> list[str]:
+def lines(rows: list[dict[str, Any]], closed: bool = False,
+          marks: Mapping[str, list[str]] | None = None) -> list[str]:
     """The open ideas by priority, the oldest first within one, then the started ones; or the
-    closed ones with their reason."""
+    closed ones with their reason. ``marks``: what to recheck (``recheck``)."""
     if closed:
         return [f"{r['id']}  {r['text']}\n      closed {r['closed']['at'][:10]}: "
                 f"{r['closed']['reason']}" for r in rows if r["state"] == "closed"]
@@ -333,6 +431,7 @@ def lines(rows: list[dict[str, Any]], closed: bool = False) -> list[str]:
         why = f": {r['why']}" if r["why"] else ""
         near = f" (close to {r['near']})" if r.get("near") else ""
         out.append(f"{r['id']}  [{rated}] {r['text']}\n      by the {r['by']}{came}{why}{near}")
+        out += [f"      recheck: {what}" for what in (marks or {}).get(r["id"], [])]
     out += [f"{r['id']}  [started] {r['text']}" for r in rows if r["state"] == "started"]
     return out
 
@@ -349,6 +448,7 @@ def shown(row: Mapping[str, Any]) -> list[str]:
         out += [f"research, {research['at'][:10]}: {research['verdict']}",
                 f"  rough effort: {research['effort']}; rough risk: {research['risk']}"]
         out += [f"  - {f['fact']} (source: {f['source']})" for f in research["findings"]]
+    out += [f"about: {x['to']} ({x['kind']})" for x in row["links"]]
     if closed := row.get("closed"):
         out.append(f"closed {closed['at'][:10]}: {closed['reason']}")
     return out
@@ -387,7 +487,9 @@ def _loop_here(root: Path) -> str:
     from iaso import stages
 
     got = stages.active(root)
-    return got[0] if got else ""
+    if got is None:
+        return ""
+    return got[0] or "a loop with no intent yet"
 
 
 def _add(root: Path, args: argparse.Namespace) -> list[str]:
@@ -447,6 +549,11 @@ def _parser() -> argparse.ArgumentParser:
         "save what was found: {findings: [{fact, source}], effort, risk, verdict}"))
     one.add_argument("idea")
     one.add_argument("--file", required=True)
+    one = sub.add_parser("link", parents=[common], help=(
+        "link an idea to the record, file, fault or known issue it is about"))
+    one.add_argument("idea")
+    one.add_argument("to")
+    one.add_argument("--remove", action="store_true", help="take that link away")
     return parser
 
 
@@ -471,6 +578,17 @@ def _rank(root: Path, args: argparse.Namespace) -> list[str]:
         return [f"{row['id']} is at {row['priority']}"]
 
 
+def _link(root: Path, args: argparse.Namespace) -> list[str]:
+    with change(root) as rows:
+        row = find(rows, args.idea)
+        if args.remove:
+            if all(x["to"] != args.to for x in row["links"]):
+                raise ValueError(f"{row['id']} has no link to {args.to}")
+            _touch(row, links=[x for x in row["links"] if x["to"] != args.to])
+            return [f"{row['id']} is no longer linked to {args.to}"]
+        return [f"{row['id']} is linked to the {link(root, row, args.to)} {args.to}"]
+
+
 def _research(root: Path, args: argparse.Namespace) -> list[str]:
     found = checked_research(json.loads(Path(args.file).read_text("utf-8")))
     with change(root) as rows:
@@ -484,12 +602,16 @@ def run(command: str, argv: list[str]) -> int:
     root = Path(getattr(args, "root", None) or Path.cwd())
     try:
         if args.action == "show":
-            out = shown(find(load(root), args.idea))
+            row = find(load(root), args.idea)
+            out = shown(row) + [f"recheck: {what}" for what in
+                                recheck(root, [row]).get(row["id"], [])]
         elif args.action:
-            out = {"add": _add, "rank": _rank, "research": _research}[args.action](root, args)
+            out = {"add": _add, "rank": _rank, "research": _research,
+                   "link": _link}[args.action](root, args)
         else:
             nothing = "no closed idea" if args.closed else "no open idea"
-            out = lines(load(root), args.closed) or [nothing]
+            rows = load(root)
+            out = lines(rows, args.closed, recheck(root, rows)) or [nothing]
     except (OSError, ValueError) as exc:
         print(f"iaso: {exc}", file=sys.stderr)
         return 1

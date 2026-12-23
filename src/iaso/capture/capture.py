@@ -10,6 +10,7 @@ queues the judge job; judge and the fast track run there (SR-242, SR-248).
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -427,7 +428,15 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
         fields = dict(plan.intent)
         if prompt_digest:
             fields["prompt"] = prompt_digest.removeprefix("sha256:")[:16]
+        from iaso import ideas  # SR-651: the intent keeps the idea its loop was started on
+
+        idea = ideas.trail(core.root, prompt_digest)
+        if idea:
+            fields["idea"] = {k: v for k, v in idea.items() if k != "id" and v}
         intent_id = new_record(core, "intent", fields).id
+        if idea:
+            with contextlib.suppress(OSError, ValueError):   # the record holds the trail itself
+                ideas.recorded(core.root, idea["id"], intent_id)
         written.append(intent_id)
         for gone in plan.intent_supersedes:
             links.append(core.add_link(intent_id, "supersedes", Target(record=gone)).id)
