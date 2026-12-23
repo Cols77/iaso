@@ -397,7 +397,7 @@ def handle(ctx: HookContext, *, verify: Any = LAZY, unjudged: Any = LAZY) -> Hoo
     if not changed:
         if not active:
             queue_notes(ctx, early_asks(ctx, core, turn))
-        return (None if active else _ask_block(ctx, core)) or _unchanged(ctx, core, turn,
+        return (None if active else _ask_block(ctx, core, skipped)) or _unchanged(ctx, core, turn,
                                                                          skipped)
     index = core.index()
     by_path = core.records_for_paths(changed)
@@ -442,7 +442,7 @@ def handle(ctx: HookContext, *, verify: Any = LAZY, unjudged: Any = LAZY) -> Hoo
     aware = at_stop(core, changed, touched_ids, capped_deadline(ctx))
     ctx.mark("awareness")
     out, stale_notes = _next_action(ctx, core, index, turn, turn_path, active,
-                                    v, changed, asked, queued, turn_start)
+                                    v, changed, asked, queued, turn_start, skipped)
     ctx.mark("next action")
     queue_notes(ctx, [*stale_notes, *(line.text for line in aware),
                       *([] if active else early_asks(ctx, core, turn)),
@@ -474,7 +474,7 @@ def _behaviour(core: Any, index: Mapping[str, Any], nodes: Iterable[str],
 def _next_action(ctx: HookContext, core: Any, index: Any, turn: Mapping[str, Any], turn_path: Path,
                  active: bool, v: Verified,
                  changed: Sequence[str], asked: dict[str, Any],
-                 queued: Sequence[str], turn_start: float
+                 queued: Sequence[str], turn_start: float, skipped: list[str]
                  ) -> tuple[HookOutput | None, list[str]]:
     """SR-373: ``(the block naming the one next action, or None; the stale notes to queue)``.
 
@@ -519,7 +519,7 @@ def _next_action(ctx: HookContext, core: Any, index: Any, turn: Mapping[str, Any
     if not reasons:
         reasons, notes = stale_hold(ctx, core, index, turn, turn_start)
     if not reasons:
-        reasons = emitter.add(_questions_line(core, ctx.session_id))
+        reasons = emitter.add(_questions_in_time(ctx, core, skipped))
     emitter.close()
     if not reasons:
         return None, notes
@@ -567,9 +567,19 @@ def _questions_line(core: Any, session: str) -> list[Any]:
     return out
 
 
-def _ask_block(ctx: HookContext, core: Any) -> HookOutput | None:
+def _questions_in_time(ctx: HookContext, core: Any, skipped: list[str]) -> list[Any]:
+    """SR-310: counting the waiting questions reads every checkout's words: like any step, it
+    does not start past the budget, where a watchdog cut would lose the hook's whole answer."""
+    if not time_left_s(ctx):
+        skipped.append("judge questions")
+        note_skipped(ctx.root, skipped)
+        return []
+    return _questions_line(core, ctx.session_id)
+
+
+def _ask_block(ctx: HookContext, core: Any, skipped: list[str]) -> HookOutput | None:
     """A turn with no edit still stops on judge questions nobody asked (SR-361 EX-5)."""
-    lines = _questions_line(core, ctx.session_id)
+    lines = _questions_in_time(ctx, core, skipped)
     if not lines:
         return None
     from iaso.present.delta import open_emitter
