@@ -868,24 +868,9 @@ def _contradictions(core: Any, intent: str, path: Path, data: dict[str, Any],
           "replace, keep both and merge; then record the answer and judge again:",
           file=sys.stderr)
     for item in found:
-        old = index[item["old"]]
-        what = "overlaps" if item.get("kind") == "overlaps" else "contradicts"
-        print(f"  {item['new']} {what} {old.id} ({old.title}; {item['why']}); its example: "
-              f"{_example_of(index, old)}. replace: capture \"supersedes\": [\"{old.id}\"] "
-              f"on the new {old.kind} (or iaso link <new {old.kind}> supersedes {old.id}); "
-              f'keep both: a decision of {intent} with "decides": ["{old.id}"]; merge: reword '
-              f"the new one to extend {old.id} and keep both", file=sys.stderr)
+        print("  " + early.settle_line(index, item["new"], index[item["old"]], item["kind"],
+                                       item["why"]), file=sys.stderr)
     return True
-
-
-def _example_of(index: Mapping[str, Any], record: Any) -> str:
-    """One example of ``record``, or of the first requirement derived from it (SR-569)."""
-    for rec in (record, *(r for r in index.values() if any(
-            link.kind == "derives_from" and link.target.record == record.id
-            for link in r.links))):
-        for e in rec.examples:
-            return f"given {e.given}, when {e.when}, then {e.then}"
-    return "none written"
 
 
 def _study_hint(root: Path, path: Path, data: Mapping[str, Any]) -> None:

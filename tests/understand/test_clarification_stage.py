@@ -315,6 +315,24 @@ def test_sr569_a_requirement_added_under_the_earlier_intent_is_checked_too(
 
 
 @pytest.mark.sr("SR-569")
+def test_sr569_capture_already_gives_the_whole_question(repo: Path) -> None:
+    """vm-run.7A3M: capture said only "supersede, reword, or leave it", so the owner was offered
+    two of the three answers and no example, before the gate ever ran."""
+    from iaso.capture.capture import capture
+
+    old_sr = capture(open_core(repo), OLD).written[1]
+    close = {**OLD["requirements"][0], "title": "A recurring task shows its next date",
+             "statement": "A recurring task done today is created again N days after it is "
+                          "done, and the list shows the next date beside its name."}
+    said = capture(open_core(repo), {**NEW, "requirements": [close]},
+                   backend=_Judge("overlaps")).lines
+    asked = next(line for line in said if f"overlaps {old_sr}" in line)
+    for part in ("ask the owner now", "it is created again on Thursday",
+                 "replace", "keep both", "merge"):
+        assert part in asked
+
+
+@pytest.mark.sr("SR-569")
 def test_sr569_ex3_no_overlap_no_fit_question(
         repo: Path, models: FakeDispatcher, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture) -> None:

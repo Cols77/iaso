@@ -420,6 +420,30 @@ LIVE_OVERLAP = 1.5
 LIVE_LIMIT = 8   # judged per new requirement: a related pair can rank 4th by words alone
 
 
+def _example_of(index: Mapping[str, Any], record: Any) -> str:
+    """One example of ``record``, or of the first requirement derived from it (SR-569)."""
+    for rec in (record, *(r for r in index.values() if any(
+            link.kind == "derives_from" and link.target.record == record.id
+            for link in r.links))):
+        for e in rec.examples:
+            return f"given {e.given}, when {e.when}, then {e.then}"
+    return "none written"
+
+
+def settle_line(index: Mapping[str, Any], new_id: str, old: Any, kind: str, why: str) -> str:
+    """SR-569: one clash or overlap with ``old`` as the agent asks it, the same words at capture
+    and at the clarify gate: the earlier record's title, its example and the three answers."""
+    return (f"{new_id} {kind} {old.id} ({old.title}; {why}); its example: "
+            f"{_example_of(index, old)}. replace: capture \"supersedes\": [\"{old.id}\"] "
+            f"on the new {old.kind} (or iaso link <new {old.kind}> supersedes {old.id}); "
+            f'keep both: a decision of the new intent with "decides": ["{old.id}"]; merge: '
+            f"reword the new one to extend {old.id} and keep both")
+
+
+ASK_NOW = ("iaso: ask the owner now with the question tool, quoting the earlier record's title "
+           "and its example, with three options: replace, keep both and merge: ")
+
+
 def check_live(core: Any, ids: Sequence[str], *, exclude: Sequence[str] = (),
                backend: Any = None, limit: int = LIVE_LIMIT, note: bool = False) -> list[str]:
     """SR-165: the live requirements whose meaning the new requirements ``ids`` may change
@@ -433,7 +457,8 @@ def check_live_rows(core: Any, ids: Sequence[str], *, exclude: Sequence[str] = (
                     backend: Any = None, limit: int = LIVE_LIMIT,
                     note: bool = False) -> list[tuple[str, bool]]:
     """``check_live`` with, per line, whether the verdict is confident (judge above its bar).
-    ``note`` (capture): a pair the judge could not answer on is kept (``note_unjudged``)."""
+    ``note`` (capture): a pair the judge could not answer on is kept (``note_unjudged``), and a
+    clash or an overlap is given as the question to ask (SR-569)."""
     try:
         from iaso import query
 
@@ -453,7 +478,10 @@ def check_live_rows(core: Any, ids: Sequence[str], *, exclude: Sequence[str] = (
             judge = judge if judge is not None else _backend(core, backend)
             for rank, (_, old_id) in enumerate(hits):
                 verdict, why, sure = _judge(judge, query.record_text(index[old_id]), new)
-                if verdict == "contradicts":
+                if note and verdict in ("contradicts", "overlaps"):
+                    out.append((ASK_NOW + settle_line(index, new_id, index[old_id], verdict,
+                                                      why), sure))
+                elif verdict == "contradicts":
                     out.append((f"{new_id} contradicts {old_id} ({why}): supersede {old_id} "
                                 f"(supersedes: [{old_id}]) or reword it (updates), or bring "
                                 "it to the owner", sure))

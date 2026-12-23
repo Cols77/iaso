@@ -11,6 +11,7 @@ import pytest
 
 from iaso import study
 from iaso.api import open_core
+from iaso.awareness import early
 from iaso.browser import launch
 from iaso.study import living
 from iaso.understand import cmd_intent, coverage, files, sketch
@@ -47,6 +48,7 @@ def loop(intent: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(launch, "_start", lambda root, token: "http://127.0.0.1:51820")
     monkeypatch.setattr(launch.webbrowser, "open", lambda url: urls.append(url) or True)
     monkeypatch.setattr(coverage, "judge", lambda *a, **k: [])
+    monkeypatch.setattr(early, "intent_conflicts", lambda *a, **k: ([], []))   # SR-569's own
     findings = tmp_path / "findings.json"
     findings.write_text("[]", encoding="utf-8")
     body = tmp_path / "sketch.md"
