@@ -466,6 +466,13 @@ def _handle(ctx: HookContext, *, verify: Any = LAZY, backend: Any = LAZY) -> Hoo
         return HookOutput(text="")
     if origin != "owner":   # SR-168: logged with its origin, nothing else
         return HookOutput(text="")
+    from iaso import ideas
+
+    if ideas.words_of(text) is not None:   # SR-646: saved, and no request: nothing reads it
+        entry = {"digest": digest, "session": ctx.session_id, "at": _utc_now(), "text": text,
+                 "via": str(ctx.extra.get("via") or "hook"), "origin": origin,
+                 "host": str(ctx.extra.get("host") or "claude-code")}
+        return HookOutput(text="\n".join(ideas.typed(ctx.root, entry)))
     from iaso.api import open_core
 
     escalations: list[str] = []

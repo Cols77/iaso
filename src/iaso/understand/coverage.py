@@ -14,7 +14,9 @@ from iaso.contracts import Job
 KIND = "coverage"
 
 
-def _inputs(core: Any, session: str, intent: str, requirements: list[str], since: str) -> dict:
+def owner_words(core: Any, session: str, since: str) -> list[str]:
+    """The owner's messages of the loop; an idea typed in passing is no part of it (SR-646)."""
+    from iaso import ideas
     from iaso.approvals import is_owner_entry
 
     words = []
@@ -24,8 +26,13 @@ def _inputs(core: Any, session: str, intent: str, requirements: list[str], since
         except ValueError:
             continue
         if isinstance(entry, dict) and entry.get("session") == session and is_owner_entry(entry) \
-                and str(entry.get("at") or "") >= since:
+                and str(entry.get("at") or "") >= since and not ideas.in_passing(entry):
             words.append(str(entry.get("text") or ""))
+    return words
+
+
+def _inputs(core: Any, session: str, intent: str, requirements: list[str], since: str) -> dict:
+    words = owner_words(core, session, since)
     answers = _answers(core, session, since)
     index = core.index()
 
