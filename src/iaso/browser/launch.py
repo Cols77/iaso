@@ -87,6 +87,14 @@ def open_study(root: Path, session: str, key: str, slug: str) -> dict[str, Any]:
     return {"origin": origin, "slug": slug, "status": opened["status"]}
 
 
+def open_overview(root: Path, session: str, key: str) -> dict[str, Any]:
+    """Open the room on the overview page (SR-665), starting it when it is not running."""
+    origin, token = _room(root, session, key)
+    if not webbrowser.open(f"{origin}/?page=overview#token={token}"):
+        raise OSError("the default browser did not open")
+    return {"origin": origin, "page": "overview"}
+
+
 def open_design_preview(root: Path, slug: str) -> None:
     """Open the newly published preview once, using a fresh local room capability."""
     found = study.get(root, slug)

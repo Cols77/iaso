@@ -120,6 +120,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, self.server.service.workspace())
                 return
             service = self.server.service
+            if path == "/api/overview" and self.command == "GET":
+                self._send(200, service.overview())
+                return
             if path == "/api/studies" and self.command == "GET":
                 self._send(200, service.studies())
                 return

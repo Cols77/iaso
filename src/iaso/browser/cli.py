@@ -37,6 +37,8 @@ def run(command, argv):
         link = server.origin + "/#token=" + server.token
         # The launch capability is printed once to the owner's terminal; never request logs.
         print("Iaso: " + link, flush=True)
+        if not args.token_stdin:    # the band's press reads one line and opens the page itself
+            print(f"Overview: {server.origin}/?page=overview#token={server.token}", flush=True)
         if not (assets / "index.html").is_file():
             print(
                 "Browser assets missing. Build the browser app or pass --assets PATH; "

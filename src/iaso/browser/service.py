@@ -19,6 +19,12 @@ class BrowserService:
     def workspace(self):
         return {"project": {"name": self.root.name, "root": str(self.root)}}
 
+    def overview(self):
+        """Where the project stands now (SR-664, SR-665): read again at each request."""
+        from iaso import overview
+
+        return overview.read(self.root)
+
     # Studies and the understanding picture (DEC-151): the room's one section. Its
     # buttons correct the picture only; nothing reaches a session as an answer (DEC-152).
     def studies(self):
