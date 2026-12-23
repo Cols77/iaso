@@ -853,15 +853,20 @@ def lines(root: Path, workflow: str = "", session: str = "") -> list[tuple[str, 
         pass
     from iaso import caseflow
 
-    # SR-656: every case iaso stopped on, in one question at the owner's next turn
-    ask = caseflow.ask_stopped(Path(root), session, lambda case: bool(_picked(root, case)))
-    if ask:
-        labels = "; ".join(f"{o['label']} ({o['description']})" for o in ask["options"])
-        out.append((f"model-pick:{hashlib.sha256(ask['question'].encode()).hexdigest()[:12]}",
-                    "iaso: the defects iaso stopped on wait for the owner's pick. Ask once with "
-                    f"the question tool, the question text exactly as: {ask['question']} "
-                    f"Options (label exactly, with its description): {labels}. Nothing else "
-                    "to do: iaso goes on by itself on the answer."))
+    # SR-656, SR-657: the cases iaso stopped on, then the landed fixes only the owner's screen
+    # shows, each kind in one question at the owner's next turn
+    for ask_of, words in ((caseflow.ask_stopped, "the defects iaso stopped on wait for the "
+                           "owner's pick"), (caseflow.ask_screen, "landed fixes only the owner "
+                                             "can see wait for their look")):
+        ask = ask_of(Path(root), session, lambda case: bool(_picked(root, case)))
+        if ask:
+            labels = "; ".join(f"{o['label']} ({o['description']})" for o in ask["options"])
+            key = hashlib.sha256(ask["question"].encode()).hexdigest()[:12]
+            out.append((f"model-pick:{key}" if ask_of is caseflow.ask_stopped else f"seen:{key}",
+                        f"iaso: {words}. Ask once with the question tool, the question text "
+                        f"exactly as: {ask['question']} Options (label exactly, with its "
+                        f"description): {labels}. Nothing else to do: iaso goes on by itself on "
+                        "the answer."))
     open_rows, resolved = summary.open_cases(root)
     if open_rows:
         out.append((f"cases:{len(open_rows)}:{resolved}",

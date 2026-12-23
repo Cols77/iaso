@@ -30,7 +30,7 @@ def verdict(name: str, **more) -> dict:
 
 def _queued(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     ids: list[str] = []
-    monkeypatch.setattr(debug, "_queue_fix", lambda root, case_id: ids.append(case_id))
+    monkeypatch.setattr(debug, "_queue_fix", lambda root, case_id, **_: ids.append(case_id))
     return ids
 
 

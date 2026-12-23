@@ -173,7 +173,7 @@ def _busy(tree: Path, serves: dict[str, Any]) -> str:
         except OSError:
             pass
     for case in (c for c in debug.all_cases(main) if debug.state(c) not in casestate.DONE):
-        if case["id"] == serves.get("case") or tree.name == f"debug-{selfdebug._slug(case['id'])}":
+        if case["id"] == serves.get("case") or tree.name == f"debug-{selfdebug._copy_slug(case)}":
             return "an open debug case needs it"
     branch = _git(tree, "branch", "--show-current").strip()
     return _loop_reason(main, tree, branch) if branch else ""

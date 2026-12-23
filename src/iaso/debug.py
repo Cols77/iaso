@@ -17,7 +17,6 @@ import hashlib
 import json
 import os
 import re
-import subprocess
 import sys
 import tempfile
 import time
@@ -155,20 +154,37 @@ def open_case(root: Path | str, *, id: str, kind: str, target: str, detail: str,
             return _write_case(root, {**row, "state": "resolved", "landed": str(landed),
                                       "session": where})
         prior = old or {"state": "fixed"}   # a known issue fixed before any case of it here
-        was = {**{k: prior.get(k) for k in ("state", "proven", "closed", "session", "detail",
-                                            "report")},
-               "landed": landed}
-        was = {k: str(v) for k, v in was.items() if v}
-        kept = {k: v for k, v in row.items() if k not in (
-            "branch", "landed", "proven", "closed", "report", "stage", "round", "pid", "tried",
-            "cause", "stopped", "parked", "on", "waiting", "question", "asked", "duplicate_of",
-            "check")}
-        return _write_case(root, {**kept, "state": "open", "session": where, "detail": detail,
-                                  "came_back": where,
-                                  "history": [*prior.get("history", []), was]},
+        return _write_case(root, _opened_again({**row, "detail": detail}, prior, landed, where),
                            queue=True)
     except Exception:  # noqa: BLE001 - recording a case never fails the step that failed
         return None
+
+
+# what a case keeps when it opens again: what it is, how to try it, and its history
+KEPT = ("id", "kind", "target", "detail", "log", "symptom", "filed_by", "opened", "issue", "retry",
+        "screen", "where", "duplicates", "origin")
+
+
+def _opened_again(row: dict[str, Any], prior: dict[str, Any], landed: Any,
+                  session: str) -> dict[str, Any]:
+    was = {**{k: prior.get(k) for k in ("state", "proven", "closed", "session", "detail",
+                                        "report")},
+           "landed": landed}
+    return {**{k: row[k] for k in KEPT if k in row}, "state": "open", "session": session,
+            "came_back": session, "since": round(time.time(), 3),
+            "history": [*prior.get("history", []), {k: str(v) for k, v in was.items() if v}]}
+
+
+def reopen(root: Path | str, case_id: str, why: str) -> None:
+    """SR-657 EX-7: what first failed fails again on the landed build: the same case is open
+    again, with its history, and is taken up."""
+    row = next(r for r in all_cases(root) if r["id"] == case_id)
+    new = _opened_again(row, {**row, "report": why}, row.get("landed"), str(row.get("session")))
+    path = _case_path(root, case_id)
+    with _locked(path):
+        _save(path, new)
+    _touch(root)
+    _queue_fix(root, case_id, again=True)
 
 
 def _save(path: Path, row: dict[str, Any]) -> None:
@@ -239,15 +255,16 @@ def release(root: Path | str, case_id: str, **fields: Any) -> None:
     """What the case waited on is there: it is taken up again."""
     _update(root, [case_id], **{"on": None, "waiting": "", "stage": "", "check": None,
                                 "cause": None, **fields})
-    _queue_fix(root, case_id)
+    _queue_fix(root, case_id, again=True)
 
 
-def finish(root: Path | str, case_id: str, **how: str) -> None:
+def finish(root: Path | str, case_id: str, **how: str) -> int:
     """SR-653 EX-2, SR-654: end a case (``closed`` with the reason, or ``proven`` with the date)
     and, with it, the cases that are the same defect and the report all of whose parts have
-    ended; a case that waited on it is taken up again."""
-    _update(root, [case_id], state="resolved", waiting="", question=None, asked=None, on=None,
-            stage="", stopped=False, parked=False, **how)
+    ended; a case that waited on it is taken up again. Returns how many cases changed (0 or
+    1)."""
+    done = _update(root, [case_id], state="resolved", waiting="", question=None, asked=None,
+                   on=None, stage="", stopped=False, parked=False, **how)
     rows = {str(r["id"]): r for r in all_cases(root)}
     said = how.get("closed") or "its fix is confirmed"
     for other, row in rows.items():
@@ -261,6 +278,7 @@ def finish(root: Path | str, case_id: str, **how: str) -> None:
             finish(root, other, closed="each of its parts has ended")
         elif on.get("kind") == "case" and on.get("what") == case_id:
             release(root, other)
+    return done
 
 
 TRIAGE_SCHEMA = {"type": "object", "required": ["verdict"], "additionalProperties": False,
@@ -400,16 +418,25 @@ def known_pane(root: Path | str) -> dict[str, Any]:
     return {"open": sum(r["state"] == "open" for r in rows), "issues": rows}
 
 
-def _queue_fix(root: Path | str, case_id: str) -> None:
-    """SR-326: in iaso's own repository the case also becomes a background self-debug job."""
+def _queue_fix(root: Path | str, case_id: str, again: bool = False) -> None:
+    """SR-326: in iaso's own repository the case also becomes a background self-debug job. A
+    case taken up ``again``, or filed inside a job (a job queues none, SR-104), is marked and
+    queued at the next turn of a session, under a job of its own."""
     from iaso import selfdebug, stale
     from iaso.api import open_core
     from iaso.understand import queue
     from iaso.understand import selfdebug as kind
 
     core = open_core(Path(root))
-    if selfdebug.applies(core) is None:
-        queue.enqueue(core, kind.build(core, stale.current_session(core.root), case=case_id))
+    if selfdebug.applies(core) is not None:
+        return
+    session = stale.current_session(core.root)
+    if again or os.environ.get("IASO_JOB"):
+        _update(root, [case_id], take_up=str(time.time_ns()))
+        if not os.environ.get("IASO_JOB"):
+            kind.take_up(core, session)
+    else:
+        queue.enqueue(core, kind.build(core, session, case=case_id))
 
 
 def cases_in(root: Path | str) -> list[dict[str, Any]]:
@@ -571,14 +598,16 @@ def from_landing(root: Path | str, found: list[dict[str, Any]]) -> list[dict[str
 
 
 def landed(root: Path | str, head: str) -> None:
-    """DEC-318: at a landing, a fixed case whose branch is now in main is marked landed."""
-    for row in all_cases(root):
-        if row.get("branch") and not row.get("landed") and subprocess.run(
-                ["git", "merge-base", "--is-ancestor", str(row["branch"]), head], cwd=root,
-                capture_output=True).returncode == 0:
-            _update(root, [row["id"]], landed=head)
+    """DEC-318, SR-657: at a landing, a fixed case whose fix is now in main is marked landed,
+    naming main's commit, and tried again there in the background."""
     from iaso import caseflow
 
+    for row in all_cases(root):
+        if row.get("branch") and not row.get("landed") and (
+                at := caseflow.landed_as(Path(root), str(row["branch"]), head)):
+            _update(root, [row["id"]], landed=at)
+            if row.get("kind") != "repin":
+                _queue_fix(root, str(row["id"]), again=True)
     caseflow.landed_since(Path(root))       # SR-654 EX-1: a cause that has landed
 
 
@@ -768,7 +797,7 @@ def _done(root: Path | str, ids: list[str], reason: str = "") -> int:
             print(f"iaso: debug: {case_id} is not closed: its fixer is running (pid "
                   f"{next(r['pid'] for r in all_cases(root) if r['id'] == case_id)}); "
                   "close it after it ends")
-        done = _update(root, [i for i in ids if i not in busy], state="resolved", closed=reason)
+        done = sum(finish(root, i, closed=reason) for i in ids if i not in busy)
         print(f"iaso: debug: {done} cases closed: {reason}")
         return 0
 
@@ -779,8 +808,8 @@ def _done(root: Path | str, ids: list[str], reason: str = "") -> int:
         print(f"iaso: debug: {case_id} stays {LANDED}: this session runs another "
               f"build ({built}); check it again once it runs the fix, then iaso debug done "
               f"{case_id}")
-    done = _update(root, [i for i in ids if i not in held], state="resolved",
-                   proven=datetime.date.today().isoformat())
+    done = sum(finish(root, i, proven=datetime.date.today().isoformat())
+               for i in ids if i not in held)
     print(f"iaso: debug: {done} cases marked resolved")
     return 1 if held else 0
 

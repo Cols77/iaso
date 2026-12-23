@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime
 import re
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -252,6 +253,135 @@ def landed_since(root: Path) -> list[str]:
     return out
 
 
+# --- the landing and after it (SR-657) ---------------------------------------------------
+
+
+def _patch_ids(root: Path, text: str) -> dict[str, str]:
+    """``{patch id: commit}`` of the diffs in ``text`` (a ``git log -p`` or one diff)."""
+    done = subprocess.run(["git", "patch-id", "--stable"], cwd=root, input=text, text=True,
+                          capture_output=True, encoding="utf-8", errors="replace")
+    return {line.split()[0]: line.split()[1] for line in done.stdout.splitlines()}
+
+
+def _blocks(diff: str) -> dict[str, tuple[list[str], list[str]]]:
+    """``{file: (the blocks of lines added, the blocks taken out)}`` of a diff without context."""
+    out: dict[str, tuple[list[str], list[str]]] = {}
+    name, last = "", ""
+    for line in diff.splitlines():
+        if line.startswith("diff --git "):
+            name, last = line.rpartition(" b/")[2], ""
+            out[name] = ([], [])
+        elif line.startswith("@@"):
+            last = ""
+        elif line[:1] in "+-" and line[:1] and not line.startswith(("+++ ", "--- ")):
+            side = out[name][0 if line[0] == "+" else 1]
+            if line[0] == last:
+                side[-1] += "\n" + line[1:]
+            else:
+                side.append(line[1:])
+            last = line[0]
+    return out
+
+
+def landed_as(root: Path, branch: str, head: str) -> str:
+    """SR-657, DEC-1063: the commit of main that holds the branch's fix, or ``""``. Read from
+    the change alone, never from a message: the branch itself is in main; or a commit of main
+    makes the same change to the same files; or main holds the test the fix added together with
+    everything the fix added to and took out of the source."""
+    tip = _git(root, "rev-parse", "-q", "--verify", f"{branch}^{{commit}}", check=False)
+    main = _git(root, "rev-parse", head)
+    base = _git(root, "merge-base", tip, main, check=False) if tip else ""
+    if not base:
+        return ""
+    if base == tip:
+        return main
+    records = f":(exclude){state_dir(root).name}"
+    files = _git(root, "diff", "--name-only", base, tip, "--", ".", records).splitlines()
+    if not files:
+        return ""
+    from iaso.selfdebug import _git as raw  # a diff keeps its last line's end
+
+    fix = raw(root, "diff", base, tip, "--", *files)
+    since = raw(root, "log", "-p", "--no-merges", "--format=commit %H", f"{base}..{main}", "--",
+                *files)
+    mine = next(iter(_patch_ids(root, fix)), "")
+    if same := _patch_ids(root, since).get(mine):
+        return same
+    blocks = _blocks(_git(root, "diff", "-U0", base, tip, "--", *files))
+    tests = [m for f, (added, _) in blocks.items() if f.startswith("tests/")
+             for text in added for m in re.findall(r"^\s*(?:async )?def (test_\w+)", text, re.M)]
+    if not tests or not any(f.startswith("src/") for f in files):
+        return ""
+    for name, (added, gone) in blocks.items():
+        now = _git(root, "show", f"{main}:{name}", check=False)
+        then = _git(root, "show", f"{tip}:{name}", check=False)
+        if any(t.strip() not in now for t in added) or any(
+                t.strip() and now.count(t.strip()) > then.count(t.strip()) for t in gone):
+            return ""
+    return _git(root, "log", "--reverse", "--format=%H", f"-S{tests[0]}", f"{base}..{main}",
+                "--", "tests").partition("\n")[0] or main
+
+
+def added_test(root: Path, branch: str, head: str) -> dict[str, str] | None:
+    """The test a fix's branch added, as main holds it: what shows the defect of an older case
+    that kept no step of its own."""
+    base = _git(root, "rev-list", "-1", "--invert-grep", "--grep=^iaso fixer: round",
+                f"{branch}^", check=False)
+    if not base:
+        return None
+    for name, (added, _) in _blocks(_git(root, "diff", "-U0", base, branch, "--", "tests",
+                                         check=False)).items():
+        found = re.search(r"^def (test_\w+)", "\n".join(added), re.M)
+        text = _git(root, "show", f"{head}:{name}", check=False)
+        if found and f"def {found[1]}" in text:
+            return {"test": f"{name}::{found[1]}", "text": text + "\n"}
+    return None
+
+
+ALL_WORK, SOME_FAIL = "They all work now", "At least one still fails"
+WORKS, FAILS, NOT_YET = "It works now", "It still fails", "I have not looked yet"
+
+
+def ask_screen(root: Path, session: str,
+               answered: Callable[[dict[str, Any]], bool]) -> dict[str, Any] | None:
+    """SR-657 EX-6: one question about every landed fix that shows only on the owner's screen,
+    saying where to look. After "at least one still fails" they are asked one by one. Not
+    looked yet: never asked again."""
+    rows = [r for r in debug.all_cases(root) if debug.state(r) == debug.LANDED
+            and r.get("screen") and not r.get("not_looked")
+            and not (r.get("question") and answered(r))]
+    asked, free = _asker(root, rows, session)
+    if asked or not free or not rows:
+        return asked
+    if any(r.get("alone") for r in rows):
+        rows = [next(r for r in rows if r.get("alone"))]
+    shown = "; ".join(f"{n}. {_first_line(r)}: look at {r.get('where') or 'your screen'}"
+                      for n, r in enumerate(rows, 1))
+    one = len(rows) == 1
+    return _claim(root, rows, session, {
+        "question": f"{'One fix' if one else f'{len(rows)} fixes'} of IASO's own defects "
+                    f"{'is' if one else 'are'} in main and can only be seen on your screen: "
+                    f"{shown}. {'Does it' if one else 'Do they all'} work now?",
+        "options": [{"label": WORKS if one else ALL_WORK,
+                     "description": "Closed as confirmed."},
+                    {"label": FAILS if one else SOME_FAIL,
+                     "description": "Opened again with its history." if one else
+                                    "They are then asked about one by one."},
+                    {"label": NOT_YET, "description": "Stays landed and not confirmed. It is not "
+                                                      "asked about again."}]})
+
+
+def seen(root: Path, case: dict[str, Any], label: str, digest: str) -> None:
+    """The owner's answer about a landed fix they looked at."""
+    case_id = str(case["id"])
+    debug._update(root, [case_id], question=None, alone=label == SOME_FAIL,
+                  not_looked=label == NOT_YET, consumed=[*(case.get("consumed") or ()), digest])
+    if label in (WORKS, ALL_WORK):
+        debug.finish(root, case_id, proven=datetime.date.today().isoformat())
+    elif label == FAILS:
+        debug.reopen(root, case_id, "the owner still sees it fail on the landed build")
+
+
 # --- a failed round (SR-655) ------------------------------------------------------------
 
 
@@ -275,9 +405,33 @@ def _ended(root: Path, session: str) -> bool:
     return not folder.is_dir() or (folder / "ended.json").exists()
 
 
+def _asker(root: Path, rows: list[dict[str, Any]],
+           session: str) -> tuple[dict[str, Any] | None, bool]:
+    """``(the question this session already asks about these cases, whether it may ask one)``:
+    one session asks, the others wait until it has ended."""
+    for row in rows:
+        ask = row.get("question") or {}
+        if ask.get("session") == session:
+            return ask, True
+        if ask.get("session") and not _ended(root, str(ask["session"])):
+            return None, False
+    return None, True
+
+
+def _claim(root: Path, rows: list[dict[str, Any]], session: str,
+           ask: dict[str, Any]) -> dict[str, Any]:
+    ask["session"] = session
+    debug._update(root, [str(r["id"]) for r in rows], question=ask, waiting="")
+    return ask
+
+
+def _first_line(row: dict[str, Any]) -> str:
+    return (str(row.get("detail") or row["id"]).splitlines() or [""])[0][:110]
+
+
 def _account(row: dict[str, Any]) -> str:
     """A case in one line for the owner: what fails, and why the last round did not hold."""
-    what = (str(row.get("detail") or row["id"]).splitlines() or [""])[0][:110]
+    what = _first_line(row)
     tried = [str(t) for t in row.get("tried") or ()]
     why = re.sub(r"^round \d+: ", "", tried[-1])[:140] if tried else "no round could run"
     again = "it happened again; " if row.get("again") else ""
@@ -317,12 +471,9 @@ def ask_stopped(root: Path, session: str,
     rows = [r for r in debug.open_cases(root) if r.get("stopped") and not r.get("parked")
             and not r.get("resume_pick")
             and not (r.get("question") and answered(r))]
-    for row in rows:
-        ask = row.get("question") or {}
-        if ask.get("session") == session:
-            return ask
-        if ask.get("session") and not _ended(root, str(ask["session"])):
-            return None                 # another session is asking; the rest wait their turn
+    asked, free = _asker(root, rows, session)
+    if asked or not free:
+        return asked
     rows = casestate.order(rows)
     # an unattended run limits its own models: its cases are asked about apart
     rows = [r for r in rows if r.get("benchmark") == rows[0].get("benchmark")]
@@ -330,6 +481,4 @@ def ask_stopped(root: Path, session: str,
     if ask is None:
         debug._update(root, [str(r["id"]) for r in rows], question=None, waiting=NO_LARGER)
         return None
-    ask["session"] = session
-    debug._update(root, [str(r["id"]) for r in rows], question=ask, waiting="")
-    return ask
+    return _claim(root, rows, session, ask)

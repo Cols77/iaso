@@ -26,9 +26,29 @@ def build(core: Any, session: str, **context: Any) -> Job | None:
     case = context.get("case")
     if not case:
         return None
-    given = {"case": case, **({"pick": context["pick"], "answer": context.get("answer", "")}
-                              if context.get("pick") else {})}
+    given = {"case": case}
+    if context.get("again"):
+        given["again"] = context["again"]
+    if context.get("pick"):
+        given.update(pick=context["pick"], answer=context.get("answer", ""))
     return files.make_job(kind, session, SCHEMA_ID, given)
+
+
+def _live(root: Any) -> list[dict[str, Any]]:
+    """The cases a run can still do something for: open, or landed and not tried again there."""
+    return [c for c in debug.all_cases(root)
+            if c.get("state") == "open" or debug.state(c) == debug.LANDED]
+
+
+def take_up(core: Any, session: str) -> None:
+    """Queue the cases marked to be taken up again (``debug._queue_fix``), each once."""
+    from iaso.understand import queue
+
+    for case in _live(core.root):
+        if case.get("take_up"):
+            job = build(core, session, case=case["id"], again=case["take_up"])
+            debug._update(core.root, [case["id"]], take_up="")
+            queue.enqueue(core, job)
 
 
 def resume_picked(core: Any, session: str) -> list[str]:
@@ -40,10 +60,13 @@ def resume_picked(core: Any, session: str) -> list[str]:
     from iaso import caseflow
     from iaso.understand import queue
 
+    take_up(core, session)
     out: list[str] = []
-    for case in debug.open_cases(core.root):
+    for case in _live(core.root):
         pick, digest = selfdebug.picked(core, case)
-        if pick and case.get("asked"):
+        if pick and debug.state(case) == debug.LANDED:
+            caseflow.seen(core.root, case, pick, digest)
+        elif pick and case.get("asked"):
             caseflow.answered(core.root, case, pick, digest)
         elif pick == caseflow.PARK:
             debug._update(core.root, [case["id"]], parked=True, question=None, waiting="",
@@ -58,7 +81,7 @@ def resume_picked(core: Any, session: str) -> list[str]:
 def recompute(core: Any, job: Job) -> dict[str, Any] | None:
     """Nothing left to do once the case is resolved (or no longer exists)."""
     return dict(job.inputs) if any(c["id"] == job.inputs.get("case")
-                                   for c in debug.open_cases(core.root)) else None
+                                   for c in _live(core.root)) else None
 
 
 def describe(job: Job) -> str:
@@ -66,7 +89,7 @@ def describe(job: Job) -> str:
 
 
 def cascade(core: Any, job: Job, guard: Any = None, **context: Any) -> Cascaded:
-    case = next((c for c in debug.open_cases(core.root) if c["id"] == job.inputs["case"]), None)
+    case = next((c for c in _live(core.root) if c["id"] == job.inputs["case"]), None)
     if case is None or (job.inputs.get("pick") and not (
             case.get("question") or case.get("resume_pick"))):
         # settled meanwhile, or an earlier answer already resumed it: nothing to run

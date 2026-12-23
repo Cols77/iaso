@@ -224,9 +224,9 @@ def test_sr545_ex3_wait_ends_an_unattended_failed_round_as_waiting_for_the_pick(
     machine(tmp_path, monkeypatch, "claude")
     assert pane.save(iaso_repo, "self-fix", value="up") is None
     assert pane.save(iaso_repo, "self-fix", value="wait") is None
-    fixer = Fixer(fixes_nothing, fixes_add)
+    fixer = Fixer(fixes_nothing)        # SR-656: once its rounds on the usual model are used up
     out, _, _ = _fix(iaso_repo, fixer, SAME, benchmark={})
-    assert out.question is not None and fixer.models == ["sonnet"]
+    assert out.question is not None and set(fixer.models) == {"sonnet"}
 
 
 @pytest.mark.sr("SR-545")

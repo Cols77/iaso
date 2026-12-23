@@ -60,7 +60,8 @@ LATE = f"the covering tests {TIME_LIMIT} {TIME_LIMIT_TRIES} times"
 
 @dataclass
 class Outcome:
-    # fixed | landed | closed | aside | owner | held | reported | refused | waiting
+    # fixed | landed | confirmed | reopened | closed | aside | owner | held | reported |
+    # refused | waiting
     state: str
     branch: str = ""
     detail: str = ""
@@ -151,6 +152,13 @@ def _slug(case_id: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", case_id.lower()).strip("-")[:40]
 
 
+def _copy_slug(case: dict[str, Any]) -> str:
+    """The name of the case's copy and branch. A case that came back after its fix landed gets
+    new ones: the old branch is in main, and is kept."""
+    n = sum(1 for h in case.get("history") or () if isinstance(h, dict) and h.get("landed"))
+    return _slug(str(case["id"])) + (f"-again{n}" if n else "")
+
+
 def _checked_out(root: Path, branch: str) -> Path | None:
     """The worktree that has ``branch`` checked out, if any."""
     path = None
@@ -184,8 +192,8 @@ def landed(root: Path, branch: str) -> bool:
 FLOOR_GB = 5   # SR-402: refuse a new work copy below this free space (fixed; a setting if asked)
 
 
-def _worktree(root: Path, case_id: str) -> tuple[Path, str]:
-    slug = _slug(case_id)
+def _worktree(root: Path, case_id: str, slug: str = "") -> tuple[Path, str]:
+    slug = slug or _slug(case_id)
     path, branch = state_dir(root) / "wt" / f"debug-{slug}", f"debug/{slug}"
     there = _checked_out(root, branch)
     if there is not None and there.resolve() != root.resolve():   # checked out once: reuse
@@ -845,35 +853,85 @@ def _first_model(cfg: Any, benchmark: dict[str, Any] | None) -> tuple[str, str]:
     return first, model_of(cfg, first)
 
 
+def _step_to_try(root: Path, wt: Path, case_id: str, main: str,
+                 call: Callable[[], dict[str, Any]]) -> tuple[dict[str, Any], Any]:
+    """The checker's answer, given today's main to read, and the test it wrote (or None)."""
+    from iaso import caseflow
+
+    branch = _git(wt, "branch", "--show-current").strip()
+    _git(wt, "checkout", "-q", "--detach", main)
+    try:
+        said = call()
+        retry = caseflow.test_of(wt, str(said.get("test") or ""))
+        debug._update(root, [case_id], screen=bool(said.get("screen")),
+                      where=str(said.get("where") or ""))
+        return said, retry
+    finally:
+        _undo(wt)
+        _git(wt, "checkout", "-q", branch)
+
+
+def _confirm(core: Any, wt: Path, row: dict[str, Any], call: Callable[[], dict[str, Any]],
+             runner: Runner) -> Outcome:
+    """SR-657: what first failed is tried again on main, where the fix is now: the case is
+    confirmed, or opens again with its history. What cannot be tried stays landed and says so."""
+    import datetime
+
+    from iaso import caseflow
+
+    root, case_id, branch = Path(core.root), str(row["id"]), str(row.get("branch") or "")
+    main = _git(root, "rev-parse", "HEAD").strip()
+    fails, why = caseflow.recorded(core, row), "its own step"
+    screen, retry = bool(row.get("screen")), row.get("retry")
+    if fails is None and not screen:
+        keep_round(wt, "round 0: work found in the copy")   # nothing there is lost
+        if retry := retry or caseflow.added_test(root, branch, main):
+            passes = caseflow.tried_at(wt, main, retry, runner)
+            fails, why = None if passes is None else not passes, retry["test"]
+            _git(wt, "checkout", "-q", _own_branch(row))
+        else:       # an older case that kept no step
+            said, retry = _step_to_try(root, wt, case_id, main, call)
+            screen = bool(said.get("screen"))
+            if not screen:
+                got = caseflow.check(wt, main, row, retry, str(said.get("why") or ""), runner)
+                fails, why = {"yes": True, "no": False}.get(got["happens"]), got["why"]
+    if fails is None:
+        why = "only the owner's screen shows it" if screen else f"it could not be tried: {why}"
+        debug._update(root, [case_id], check={"happens": "cannot", "why": why})
+        return Outcome("landed", branch, why)
+    if fails:
+        debug.reopen(root, case_id, f"{why} fails again on the landed build ({main[:9]})")
+        return Outcome("reopened", branch, f"{why} fails again on the landed build")
+    debug._update(root, [case_id], check={"happens": "no", "why": f"{why} passes on {main[:9]}"})
+    debug.finish(root, case_id, proven=datetime.date.today().isoformat())
+    return Outcome("confirmed", branch, f"{why} passes on the landed build ({main[:9]})")
+
+
+def _own_branch(row: dict[str, Any]) -> str:
+    return f"debug/{_copy_slug(row)}"
+
+
 def _check_first(core: Any, wt: Path, case: dict[str, Any], row: dict[str, Any], call: Any,
                  runner: Runner) -> tuple[Outcome | None, dict[str, Any]]:
     """SR-653: before any diagnosis, whether the case still fails on main and whether it is an
     older case again: ``(the outcome that ends the run, or None; the check)``."""
     from iaso import caseflow
 
-    root, branch, case_id = Path(core.root), f"debug/{_slug(case['id'])}", str(case["id"])
+    root, case_id = Path(core.root), str(case["id"])
     main = _git(root, "rev-parse", "HEAD").strip()
+    branch = _git(wt, "branch", "--show-current").strip()
     retry, why = row.get("retry"), ""
     fails = caseflow.recorded(core, row) if row else None
     if fails is None:
         keep_round(wt, "round 0: work found in the copy")   # nothing there is lost
         if not retry:
-            _git(wt, "checkout", "-q", "--detach", main)    # the agent reads today's main
-            try:
-                older = caseflow.older_open(root, case_id)
-                said = call(older)
-                why = str(said.get("why") or "")
-                same = str(said.get("same_as") or "")
-                if same in older:
-                    debug._update(root, [case_id], duplicate_of=same)
-                    return Outcome("aside", branch, f"the same defect as {same}: it ends "
-                                   "with it"), {}
-                retry = caseflow.test_of(wt, str(said.get("test") or ""))
-                debug._update(root, [case_id], screen=bool(said.get("screen")),
-                              where=str(said.get("where") or ""))
-            finally:
-                _undo(wt)
-                _git(wt, "checkout", "-q", branch)
+            older = caseflow.older_open(root, case_id)
+            said, retry = _step_to_try(root, wt, case_id, main, lambda: call(older))
+            why, same = str(said.get("why") or ""), str(said.get("same_as") or "")
+            if same in older:
+                debug._update(root, [case_id], duplicate_of=same)
+                return Outcome("aside", branch, f"the same defect as {same}: it ends "
+                               "with it"), {}
         got = caseflow.check(wt, main, row or case, retry, why, runner)
     else:
         got = {"happens": "yes" if fails else "no", "why": "its own step "
@@ -907,21 +965,26 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
         return handle(core, case, rounds=rounds, fixer=fixer, runner=runner, judge=judge,
                       diagnoser=diagnoser, reviewer=reviewer, checker=checker, guard=guard,
                       pick=pick, benchmark=benchmark)
-    case_id, branch = str(case["id"]), f"debug/{_slug(case['id'])}"
-    if landed(root, branch):        # an earlier fix is in HEAD: nothing to run, nothing to merge
+    case_id = str(case["id"])
+    saved = next((c for c in debug.all_cases(root) if c["id"] == case_id), {})
+    branch = _own_branch({**case, **saved})
+    confirming = debug.state(saved) == debug.LANDED if saved else False
+    if not confirming and landed(root, branch):     # an earlier fix is in HEAD: nothing to merge
         debug.resolve(root, [case_id])
+        debug._update(root, [case_id], branch=branch,
+                      landed=_git(root, "rev-parse", "HEAD").strip())
+        debug._queue_fix(root, case_id, again=True)     # tried again there, in its turn
         return Outcome("landed", branch, f"already landed: {branch}")
     from iaso.hosts.claude_code import claude_binary, claude_missing
 
     if claude_binary() is None and fixer is None:   # no work copy for a missing command
         return Outcome("waiting", branch, f"{claude_missing()}; "
                        "the case stays open and runs again when it is found")
-    saved = next((c for c in debug.all_cases(root) if c["id"] == case_id), {})
     if saved.get("stage") in ("fix", "tests") and saved.get("pid") != os.getpid() \
             and _alive(saved.get("pid")):      # SR-658: every checkout's worker sees every case
         return Outcome("refused", branch, "another worker is fixing this case")
     pick = pick or saved.get("resume_pick") or None     # a resume that was cut off goes on
-    if idle := _idle(root, saved, branch, pick):
+    if not confirming and (idle := _idle(root, saved, branch, pick)):
         return idle
     if benchmark is None and saved.get("benchmark"):    # a free-only run stays so
         benchmark = saved["benchmark"]
@@ -931,7 +994,7 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
         debug._update(root, [case_id], waiting=why, resume_pick="")
         return Outcome("waiting", branch, why, rounds=tried, question=saved.get("question"))
     try:
-        wt, branch = _worktree(root, case_id)
+        wt, branch = _worktree(root, case_id, _copy_slug({**case, **saved}))
     except workcopy.Refused as exc:
         return Outcome("refused", branch, str(exc), line=f"iaso: debug: {exc}")
     wt_core = open_core(wt)
@@ -1009,6 +1072,16 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                        f"{word}: {why}. The attempts are commits on {branch}", rounds=tried,
                        question=ask)
 
+    if confirming:
+        with _job_env():
+            try:
+                return _confirm(core, wt, saved, lambda: stage(
+                    checker, "check", 0, evidence=evidence, older_cases={}), runner)
+            except Exception as exc:  # noqa: BLE001 - a check that breaks confirms nothing
+                if _limit(exc):
+                    return Outcome("waiting", branch, str(exc))
+                debug._update(root, [case_id], check={"happens": "cannot", "why": str(exc)[:300]})
+                return Outcome("landed", branch, f"it could not be tried: {exc}")
     with _job_env():
         n = 0
         try:
