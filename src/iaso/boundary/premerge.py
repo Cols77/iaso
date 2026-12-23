@@ -652,7 +652,7 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     proofs = delivered_proofs(core, messages, base=base, paths=paths) if main else []
     from iaso.boundary.report import _unapproved_sets
 
-    sets = _unapproved_sets(core, touched, paths) if main else []   # SR-516
+    sets = _unapproved_sets(core, base, paths) if main else []   # SR-516
     # report-4901add3: a hidden-regression flag is never a question; it holds as a failing
     # test (``failing_tests_of``) with the work the judge cascade left
     # a settled conflict holds once: git wrote this commit's tree before its hook ran, so
@@ -1136,7 +1136,7 @@ def hold_lines(report: Any, into: str) -> list[str]:
         out.extend(_capped([owner_text.PREMERGE_QUESTION.format(title=title)
                             for q in questions for title in q.get("titles") or q["records"]]))
     sets = getattr(report, "unapproved_sets", ())
-    if sets:    # SR-516: an escalated set the judge has not approved whole holds the landing
+    if sets:    # SR-516: what the landing changes in an escalated set waits for the judge
         out.append(owner_text.PREMERGE_SETS_HEADER)
         out.extend(_capped([owner_text.PREMERGE_SET.format(
             title=r["title"], waiting=", ".join(r["waiting"])) for r in sets]))
@@ -1317,6 +1317,21 @@ def _withdraw_merged(root: Path) -> None:
                        "--format=%(refname:short)", "refs/heads") or "").split()) - {here}
     if merged:
         judge.drop_merged_branch_questions(open_core(root), merged)
+        _close_landed_loops(root, merged)
+
+
+def _close_landed_loops(root: Path, merged: set[str]) -> None:
+    """SR-589 EX-5: the loop of each work copy whose branch just landed closes, lifting every
+    lock in that copy."""
+    from iaso import stages
+
+    path = None
+    for line in (_git(root, "worktree", "list", "--porcelain") or "").splitlines():
+        if line.startswith("worktree "):
+            path = line.removeprefix("worktree ")
+        elif line.startswith("branch refs/heads/") and path \
+                and line.removeprefix("branch refs/heads/") in merged:
+            stages.close(path)
 
 
 def run_post_merge(root: Path) -> int:

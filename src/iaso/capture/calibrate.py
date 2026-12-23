@@ -197,7 +197,7 @@ def labelled_set(core: Core) -> list[Item]:
             items.append(Item(record_id, kind, "no", "edited-after-auto", premise, parts,
                               record.hash, thin))
         elif status.confirmation == "confirmed" and latest and \
-                latest[-1][1] in ("owner", "agent-relayed", "owner-words"):
+                latest[-1][1] in ("owner", "agent-relayed", "owner-words", "owner-answer"):
             items.append(Item(record_id, kind, "yes", "owner", premise, parts, record.hash, thin))
         elif status.confirmation == "confirmed" and latest and \
                 latest[-1][1] in ("auto-judge", "auto-model") and \

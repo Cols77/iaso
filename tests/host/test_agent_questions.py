@@ -29,6 +29,15 @@ from iaso.understand import cmd_clarify, cmd_question, judge
 
 pytestmark = pytest.mark.sr("SR-362")
 
+
+@pytest.fixture(autouse=True)
+def _same_meaning(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The reword check finds the agent's wording asks the same thing (SR-609 EX-2: an
+    unchecked wording answers nothing it covers)."""
+    from iaso.understand import rewordcheck
+
+    monkeypatch.setattr(rewordcheck, "check_now", lambda core, job: True)
+
 OTHER = "Should the faster pages also work offline?"
 WORDED = "Should only the public pages get faster?"
 SAID = "only the public pages, the others can wait"
