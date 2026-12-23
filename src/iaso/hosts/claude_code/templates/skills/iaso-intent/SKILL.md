@@ -98,7 +98,8 @@ each link of a superseded requirement to the new one with a note;
 `{iaso} repin --after-tests` pins it once the linked tests pass;
 `{iaso} unlink --note` drops the test of a retired example, deleted at build),
 run `{iaso} stale` for what the new and reworded requirements leave uncovered, write the plan
-(one acceptance test named per example, written at build; the code the proof needs), review it against the intent,
+(one acceptance test named per example, written at build; the code the proof needs),
+review it against the intent,
 the requirements and staleness, and fix until only low findings remain. At plan authoring and
 review, use [the design presentation guide](references/design-presentation.md). Write a brief
 showing current behaviour and what would happen if the branch lands. Keep it with the plan.
