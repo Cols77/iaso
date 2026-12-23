@@ -66,6 +66,12 @@ def test_ex7_missing_status_section_is_named_and_not_published(plan, capsys):
     refused(plan[0], plan, capsys, brief(drop="Status"), "status")
 
 
+@pytest.mark.sr("SR-511")
+def test_a_presentation_without_its_cost_is_named_and_not_published(plan, capsys):
+    note(plan[0])
+    refused(plan[0], plan, capsys, brief(drop="Cost and limits"), "cost and limits")
+
+
 @pytest.mark.sr("SR-602")
 def test_ex7_link_to_no_note_is_named_and_not_published(plan, capsys):
     refused(plan[0], plan, capsys, brief(link="concept:nowhere"), "nowhere")

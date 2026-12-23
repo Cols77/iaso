@@ -5,11 +5,12 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-# The fixed order (DEC-892: an empty section may be absent, so only the first three below
-# are required). "Changed part: <name>" repeats once per changed part.
+# The fixed order (DEC-892: an empty section may be absent, so only REQUIRED must be there;
+# SR-511 EX-1: cost, status and evidence always show).
+# "Changed part: <name>" repeats once per changed part.
 SECTIONS = ("Which loop", "Change at a glance", "Where it sits", "Changed part",
             "Cost and limits", "Status")
-REQUIRED = ("Which loop", "Change at a glance", "Status")
+REQUIRED = ("Which loop", "Change at a glance", "Cost and limits", "Status")
 _KINDS = {"flowchart", "graph", "sequenceDiagram", "classDiagram", "stateDiagram",
           "stateDiagram-v2", "erDiagram", "journey", "gantt", "timeline", "gitGraph",
           "mindmap", "block-beta", "quadrantChart", "xychart-beta", "pie"}

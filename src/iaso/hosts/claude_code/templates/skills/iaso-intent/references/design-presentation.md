@@ -40,8 +40,8 @@ order or timing matters.
 3. `## Where it sits`: the components it touches and the other intents it touches.
 4. `## Changed part: <name>`, repeated once per changed part: a before and after diagram,
    what changes and why.
-5. `## Cost and limits`.
-6. `## Status`: a timeline, the evidence and what comes next.
+5. `## Cost and limits`: what each change costs. Always there; no cost is said as such.
+6. `## Status`: a timeline, whether the review passed, the evidence and what comes next.
 
 There is no "concepts used" section: concepts are linked inline (see "Concept notes").
 
