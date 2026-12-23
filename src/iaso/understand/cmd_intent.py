@@ -1092,6 +1092,14 @@ def cmd_adopt(core: Any, args: argparse.Namespace) -> int:
         return EXIT_FINDINGS
     old_root, path, data = found[0]
     old_session = path.parent.parent.name
+    if data.get("opening"):   # SR-650: started on an idea: its opening words come along
+        from iaso import ideas
+
+        try:
+            ideas.taken_over(core, session, data)
+        except (OSError, ValueError) as exc:
+            print(f"iaso: {exc}; nothing taken over", file=sys.stderr)
+            return EXIT_FINDINGS
     mine = loop_path(root, session, data["digest"])
     files.write_json_atomic(mine, {**data, "intent": data.get("intent") or args.intent,
                                 "adopted_from": {"root": old_root.as_posix(),

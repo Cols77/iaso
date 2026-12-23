@@ -413,17 +413,22 @@ _LINUX = (("ptyxis", lambda cwd, cmd: ["--new-window", "-d", cwd, "--", *cmd]),
           ("xterm", lambda cwd, cmd: ["-e", *cmd]))
 
 
+def own_env(have: Mapping[str, str]) -> dict[str, str]:
+    """``have`` without the session identity of the caller."""
+    from iaso.hosts.common import MARKER_NAME
+
+    return {k: v for k, v in have.items() if not k.startswith("CLAUDE") and k != MARKER_NAME}
+
+
 def launch(argv: list[str], cwd: Path, *, prepare: Any = None, which: Any = shutil.which,
            spawn: Any = subprocess.Popen, env: Mapping[str, str] | None = None,
            platform: str = sys.platform) -> bool:
     """Open ``argv`` in a new terminal window in ``cwd``, detached, with no session identity of
     the caller's. ``prepare`` (makes the worktree) runs once a window program is found and
     returns an undo for a spawn that fails. False when no window could be opened."""
-    from iaso.hosts.common import MARKER_NAME
-
     cwd_s = str(cwd)
     have = env if env is not None else os.environ
-    clean = {k: v for k, v in have.items() if not k.startswith("CLAUDE") and k != MARKER_NAME}
+    clean = own_env(have)
     if platform == "darwin":
         script = f"cd {shlex.quote(cwd_s)} && {shlex.join(argv)}".replace("\\", "\\\\").replace(
             '"', '\\"')

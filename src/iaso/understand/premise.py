@@ -124,7 +124,9 @@ def message_for(core: Any, prefix: Any, known: Mapping[str, Mapping[str, Any]] |
 
     try:
         found = find_prompt(core, wanted)
-        return {"digest": str(found["digest"]), "text": str(found["text"])}
+        return {"digest": str(found["digest"]), "text": str(found["text"]),
+                # SR-650: the owner's yes that started an idea, with what it answered
+                **({"question": str(found["question"])} if found.get("question") else {})}
     except Refused:
         pass
     held = committed(core) if known is None else known
@@ -492,7 +494,8 @@ def premise_of(core: Any, record: Any, *, statuses: Mapping[str, Any] | None = N
         if message is not None and all(message["digest"] != m["digest"] for m in messages):
             messages.append(message)
     question = " ".join(" ".join(str(s.fields.get("question") or "").split())
-                        for s in sources).strip()
+                        for s in sources).strip() or " ".join(
+        " ".join(m["question"].split()) for m in messages if m.get("question"))
     parent = None
     if record.kind != "intent":
         states = statuses if statuses is not None else core.status(

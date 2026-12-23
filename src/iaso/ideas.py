@@ -109,6 +109,7 @@ def _touch(row: dict[str, Any], **fields: Any) -> None:
     if any(row.get(k) != v for k, v in fields.items()):
         if "text" in fields and row["text"] != fields["text"]:
             row.pop("asked", None)   # a question about the old words decides nothing now
+        row.get("asked", {}).pop("start", None)   # a yes is to the idea as it was shown
         row.update(fields, touched=_now())
 
 
@@ -197,7 +198,6 @@ def close(row: dict[str, Any], reason: str) -> None:
     if row["state"] == "started":
         raise ValueError(f"{row['id']} is started: its loop is given up first, by the owner")
     row.pop("asked", None)
-    row.pop("yes", None)
     _touch(row, state="closed", closed={"reason": " ".join(reason.split()), "at": _now()})
 
 
@@ -205,7 +205,7 @@ def restore(row: dict[str, Any]) -> None:
     """Bring a closed or stuck idea back whole."""
     if row["state"] == "open":
         raise ValueError(f"{row['id']} is open already")
-    for key in ("closed", "started", "asked", "yes"):
+    for key in ("closed", "started", "asked"):
         row.pop(key, None)
     _touch(row, state="open")
 
@@ -274,6 +274,7 @@ def landing_note(root: Path | str, landed: list[str]) -> str:
     if _old(rows, "owner"):
         out.append("iaso: ideas of the owner's are old: run iaso ideas old and ask what it "
                    "prints")
+    out.append("iaso: once the list is clean, run iaso ideas next and ask what it prints")
     return "\n".join(out)
 
 
@@ -332,6 +333,211 @@ def answer(root: Path | str, rows: list[dict[str, Any]], idea: str) -> list[str]
     if not out and problem:
         raise problem
     return out
+
+
+# ---------------------------------------------------------------- starting an idea (SR-650)
+
+
+def _touching(root: Path, row: Mapping[str, Any]) -> list[str]:
+    """What is already under way on the records and faults ``row`` is about, one line each."""
+    from iaso import debug, landing
+    from iaso.api import open_core
+    from iaso.awareness import inflight
+    from iaso.awareness.publish import default_branch
+
+    about = {x["to"]: x for x in row["links"]}
+    core = open_core(root)
+    default = default_branch(core)
+    _oid, data = inflight.read(root, allow_git=True)
+    waiting = {r["branch"] for r in landing.load(root) if not landing._finished(root, r)}
+    out = []
+    for claim in inflight.active(root, data, default=default, allow_git=True):
+        shared = sorted(about.keys() & (claim.get("records") or {}).keys())
+        if not shared or claim["branch"] == default:
+            continue
+        what = ", ".join(f"{i} ({claim['records'][i].get('title') or i})" for i in shared)
+        intent = claim.get("intent")
+        who = f"{intent}, {claim.get('summary')}" if intent else claim.get("summary") or "work"
+        state = "a branch waiting to land" if claim["branch"] in waiting else "in progress"
+        out.append(f"{who} ({state}, on {claim['branch']}) already changes {what}")
+    open_faults = {c["id"] for c in debug.open_cases(root)}
+    out += [f"the open fault {to} is about it" for to in sorted(about.keys() & open_faults)]
+    return out
+
+
+def start_question(root: Path, row: dict[str, Any]) -> dict[str, Any]:
+    """The one question whose yes starts ``row``; the option names it, so a yes given to another
+    idea is never a yes to this one."""
+    touching = _touching(root, row)
+    who = "you" if row["by"] == "owner" else "an agent"
+    rated = f"priority {row['priority']}, because {row['reason']}" if row["rated_by"] \
+        else "it has no priority yet"
+    found = row["research"]
+    said = [f"Should this idea be started next? {row['id']}, written by {who}: \"{row['text']}\"",
+            f"Why this one: {rated}, and it is the first in order."]
+    said += [f"Why it was written: {row['why']}"] if row["why"] else []
+    said += [f"Research: {found['verdict']}; rough effort: {found['effort']}; rough risk: "
+             f"{found['risk']}"] if found else []
+    said += ["Already touching it:\n" + "\n".join(f"- {t}" for t in touching)] if touching else []
+    yes = (f"Yes, start idea {row['id']}", "A new session opens in its own work copy and asks "
+           "you its questions there" + ("." if touching else
+                                        ", because nothing else is on the same thing."))
+    no = ("Not now", "It stays on the list and nothing opens" + (
+        ", because other work already touches the same thing." if touching else "."))
+    first, second = (no, yes) if touching else (yes, no)
+    return ask(row, "start", "\n\n".join(said),
+               [(f"{first[0]} (Recommended)", first[1]), second])
+
+
+def _opening(row: Mapping[str, Any], asked: Mapping[str, Any], yes: Any) -> dict[str, Any]:
+    """The owner's words a loop on ``row`` opens on: their typed idea, else their yes with the
+    question it answers. An agent's text is only ever inside ``question``."""
+    if row["by"] == "owner" and row.get("said"):
+        said = row["said"]
+        return {"text": said["text"], "digest": said["digest"], "said_at": said["at"],
+                "via": "hook", "from": said["session"]}
+    from iaso.approvals import prompt_digest
+
+    text = str(yes.payload["answer"])
+    return {"text": text, "digest": prompt_digest(text), "said_at": str(yes.at),
+            "via": "question-tool", "from": yes.digest, "question": asked["question"]}
+
+
+def _brief(row: Mapping[str, Any], holder: str) -> str:
+    """The first message of the new session, in iaso's own words: never the owner's."""
+    who = "the owner" if row["by"] == "owner" else "an agent, not the owner"
+    found = row["research"]
+    return "\n".join([
+        "<iaso-loop-brief>",
+        "iaso opened this session to work on one idea of the ledger; the owner agreed to start it.",
+        f"First take the loop over: iaso intent adopt --from-session {holder}",
+        "Then run it from its first step, following the iaso-intent skill: the owner has "
+        "answered nothing about this idea yet but that it may start.",
+        f"Idea {row['id']}, written by {who}: {' '.join(row['text'].split())}",
+        *([f"Why it was written: {' '.join(row['why'].split())}"] if row["why"] else []),
+        *([f"Priority: {row['priority']}, because {row['reason']}"] if row["rated_by"] else []),
+        *([f"Research: {json.dumps(found, ensure_ascii=False)}"] if found else [])])
+
+
+def start(root: Path, idea: str, here: bool = False) -> list[str]:
+    """Open a session on ``idea``, on the owner's yes to iaso's question about it: a new work
+    copy, the loop open there on the owner's words, a window (or this terminal, ``here``). With
+    no window nothing is made and the yes still stands for the command given."""
+    import os
+    import subprocess
+    import uuid
+
+    from iaso import workcopy
+    from iaso.understand import cmd_intent, loops
+
+    main = workcopy.main_root(root)
+    made: list[tuple[Path, str]] = []
+
+    def undo() -> None:
+        for path_, branch_ in made:
+            subprocess.run(["git", "worktree", "remove", "--force", str(path_)], cwd=main,
+                           capture_output=True)
+            subprocess.run(["git", "branch", "-D", branch_], cwd=main, capture_output=True)
+
+    def taken(slug: str) -> bool:
+        return (main / ".iaso" / "wt" / f"intent-{slug}").exists() or subprocess.run(
+            ["git", "rev-parse", "--verify", "-q", f"refs/heads/intent/{slug}"], cwd=main,
+            capture_output=True).returncode == 0
+
+    with change(root) as rows:
+        row = find(rows, idea)
+        if row["state"] == "started":
+            raise ValueError(f"{idea} is started already, by session {row['started']['session']} "
+                             f"on {row['started']['branch']}")
+        if row["state"] != "open":
+            raise ValueError(f"{idea} is closed: bring it back first")
+        before = json.loads(json.dumps(row))
+        said, asked, yes = picked(root, row, "start")
+        if said != f"Yes, start idea {idea}":
+            raise ValueError(f"the owner said not now to {idea}; nothing opened")
+        opening, holder = _opening(row, asked, yes), f"idea-{idea}"
+        base = f"idea-{idea.lower()}"
+        slug = next(s for n in range(1, 1000)
+                    if not taken(s := base if n == 1 else f"{base}-{n}"))
+        branch, new_session = f"intent/{slug}", str(uuid.uuid4())
+        copy = main / ".iaso" / "wt" / f"intent-{slug}"
+        command = loops.agent_command(main, holder, new_session, f"iaso: {row['text'][:40]}",
+                                      _brief(row, holder))
+
+        def prepare() -> Any:
+            made.append((copy, branch))
+            try:
+                loops._exclude_worktrees(main)
+                workcopy.make(main, "intent", slug, {"loop": opening["digest"]}, branch=branch)
+                loop = cmd_intent.open_loop(copy, holder, opening["digest"])
+                cmd_intent.save(loop, {**cmd_intent.files.read_json(loop), "opening": opening,
+                                       "idea": {"id": idea, "text": row["text"], "by": row["by"],
+                                                "why": row["why"], "from": row["loop"]}})
+            except BaseException:
+                undo()
+                raise
+            return undo
+
+        if here:
+            prepare()
+        elif not loops.launch(command, copy, prepare=prepare):   # call-time lookup
+            raise ValueError(f"no window can be opened here, so nothing was started and {idea} "
+                             "stays open. The owner starts it by hand, in a terminal of their "
+                             f"own, with: cd {main} && iaso ideas start {idea} --here")
+        _touch(row, state="started", started={"session": holder, "branch": branch,
+                                              "root": str(copy)})
+    if here:
+        try:
+            subprocess.run(command, cwd=copy, env=loops.own_env(os.environ))
+        except OSError:
+            undo()
+            with change(root) as rows:
+                row = find(rows, idea)
+                row.clear()
+                row.update(before)
+            raise
+    return [f"{idea} is started in a new session, on {branch}"]
+
+
+def taken_over(core: Any, session: str, data: Mapping[str, Any]) -> None:
+    """The session ``session`` takes over a loop started on an idea: the owner's words it opened
+    on are put in main's message log for it, once they are found again where they were first
+    logged. ``ValueError`` when they are not: nobody's say-so stands in for them."""
+    from iaso.approvals import is_owner_entry
+    from iaso.hosts.claude_code.prompt import _append_jsonl
+    from iaso.paths import state_dir
+    from iaso.words import events_of
+    from iaso.workcopy import main_root
+
+    said = data["opening"]
+    if said["via"] == "hook":
+        entries = []
+        for line in core.paths.prompt_lines():
+            with contextlib.suppress(ValueError):
+                entries.append(json.loads(line))
+        found = any(e.get("digest") == said["digest"] and e.get("session") == said["from"]
+                    and e.get("at") == said["said_at"] and e.get("text") == said["text"]
+                    and e.get("via") == "hook" and is_owner_entry(e)
+                    for e in entries if isinstance(e, dict))
+    else:
+        found = any(e.digest == said["from"] and e.payload.get("via") == "question-tool"
+                    and e.payload.get("answer") == said["text"]
+                    and e.payload.get("question") == said["question"]
+                    for e in events_of(core, ("question-answer",)))
+    if not found:
+        raise ValueError("the owner's words this loop opened on are not in the log")
+    main = main_root(Path(core.root))
+    _append_jsonl(state_dir(main) / "session" / "prompts.jsonl",
+                  {**said, "session": session, "at": _now(), "origin": "owner"})
+    turn = state_dir(Path(core.root)) / "session" / session / "turn.json"
+    if turn.exists():   # the answers of this turn are to the loop's request, not to the brief
+        from iaso.understand import files
+
+        files.write_json_atomic(turn, {**files.read_json(turn), "prompt_digest": said["digest"]})
+    with change(main) as rows:
+        row = find(rows, data["idea"]["id"])
+        if row["state"] == "started":
+            row["started"]["session"] = session
 
 
 def checked_research(raw: Any) -> dict[str, Any]:
@@ -704,6 +910,13 @@ def _parser() -> argparse.ArgumentParser:
     one = sub.add_parser("restore", parents=[common], help=(
         "bring a closed idea back whole, when the owner asks for it"))
     one.add_argument("idea")
+    sub.add_parser("next", parents=[common], help=(
+        "the question that proposes the first idea in order"))
+    one = sub.add_parser("start", parents=[common], help=(
+        "open a session on the idea the owner said yes to"))
+    one.add_argument("idea")
+    one.add_argument("--here", action="store_true", help=(
+        "in this terminal, where no window can be opened (for the owner)"))
     sub.add_parser("old", parents=[common], help=(
         "the one question about the owner's ideas untouched for 60 days"))
     one = sub.add_parser("research", parents=[common], help=(
@@ -777,6 +990,25 @@ def _old_ones(root: Path, args: argparse.Namespace) -> list[str]:
         return _question(question, f"iaso ideas answer {question['header']}")
 
 
+def _next(root: Path, args: argparse.Namespace) -> list[str]:
+    with change(root) as rows:
+        first = next(iter(ordered(rows)), None)
+        if first is None:
+            return ["no open idea to propose"]
+        with contextlib.suppress(ValueError):   # answered and not acted on yet: not asked twice
+            if picked(root, json.loads(json.dumps(first)), "start")[0].startswith("Yes"):
+                return [f"the owner said yes to {first['id']} already: iaso ideas start "
+                        f"{first['id']}"]
+        from iaso.workcopy import main_root
+
+        return _question(start_question(main_root(root), first),
+                         f"on their yes only, iaso ideas start {first['id']}")
+
+
+def _start(root: Path, args: argparse.Namespace) -> list[str]:
+    return start(root, args.idea, args.here)
+
+
 def _research(root: Path, args: argparse.Namespace) -> list[str]:
     found = checked_research(json.loads(Path(args.file).read_text("utf-8")))
     with change(root) as rows:
@@ -796,7 +1028,7 @@ def run(command: str, argv: list[str]) -> int:
         elif args.action:
             out = {"add": _add, "rank": _rank, "research": _research,
                    "link": _link, "answer": _answer, "close": _close, "restore": _restore,
-                   "old": _old_ones}[args.action](root, args)
+                   "old": _old_ones, "next": _next, "start": _start}[args.action](root, args)
         else:
             nothing = "no closed idea" if args.closed else "no open idea"
             rows = load(root)
