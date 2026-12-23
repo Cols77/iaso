@@ -23,6 +23,7 @@ FILE = "iaso-ideas.json"
 PRIORITIES = ("now", "next", "later", "none")   # the order the list shows them in
 # shortcut: first guesses, to be tuned on the ideas gathered after the landing
 NEAR = 0.6
+SAME = 0.9
 
 
 class Unreadable(ValueError):
@@ -87,21 +88,73 @@ def nearest(rows: list[dict[str, Any]], text: str) -> dict[str, Any] | None:
 
 def new(rows: list[dict[str, Any]], text: str, *, by: str = "agent", why: str = "",
         loop: str = "", said: Mapping[str, Any] | None = None, priority: str = "none",
-        reason: str = "") -> dict[str, Any]:
-    """Add one idea to ``rows`` and return it."""
+        reason: str = "", near: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Add one idea to ``rows`` and return it; ``near``: the one its words are close to."""
     number = max((int(str(r["id"]).removeprefix("I-")) for r in rows), default=0) + 1
     at = _now()
     row = {"id": f"I-{number}", "text": text, "by": by, "why": why, "loop": loop, "at": at,
            "touched": at, "priority": priority, "reason": reason,
            "rated_by": by if priority != "none" else "", "links": [], "research": None,
-           "state": "open", **({"said": dict(said)} if said else {})}
+           "state": "open", **({"said": dict(said)} if said else {}),
+           **({"near": near["id"]} if near else {})}
     rows.append(row)
     return row
 
 
+def _touch(row: dict[str, Any], **fields: Any) -> None:
+    """Change an idea's own words, rating, research, links or state: its 60 days start again."""
+    if any(row.get(k) != v for k, v in fields.items()):
+        row.update(fields, touched=_now())
+
+
+def later_items(raw: Any) -> list[dict[str, str]]:
+    """The parts a capture document puts off, checked: ``[{idea, why, same_as?}]``."""
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise ValueError("later must be a list of {idea, why}")
+    for n, item in enumerate(raw):
+        if not isinstance(item, Mapping) or set(item) - {"idea", "why", "same_as"} \
+                or not all(isinstance(item.get(k), str) and item[k].strip()
+                           for k in ("idea", "why")):
+            raise ValueError(f"later[{n}] needs idea (the part put off) and why, and may name "
+                             "with same_as the idea it says again")
+    return [{k: str(v).strip() for k, v in item.items()} for item in raw]
+
+
+def check_same(root: Path | str, items: list[dict[str, str]], loop: str | None) -> None:
+    """``same_as`` names an idea of this loop only: no loop rewords another's."""
+    wanted = {i["same_as"] for i in items if i.get("same_as")}
+    if missing := wanted - {r["id"] for r in load(root) if loop and r["loop"] == loop}:
+        raise ValueError(f"later: {', '.join(sorted(missing))} is no idea of this loop")
+
+
+def put_off(root: Path | str, items: list[dict[str, str]], loop: str) -> list[str]:
+    """SR-647: each part the loop ``loop`` puts off is an idea. The same part again updates its
+    idea; one only close to another is added and names it, for the clean-up to sort out."""
+    out = []
+    with change(root) as rows:
+        for item in items:
+            mine = [r for r in rows if r["loop"] == loop]
+            row = next((r for r in mine if r["id"] == item.get("same_as")), None)
+            near = nearest(mine, item["idea"])
+            if row is None and near and likeness(near["text"], item["idea"]) >= SAME:
+                row = near
+            if row is None:
+                near = near or nearest(rows, item["idea"])
+                row = new(rows, item["idea"], why=item["why"], loop=loop, near=near)
+                out += [f"{row['id']} added to the ideas: {row['text']}",
+                        *filter(None, [near_line(near)])]
+            elif row["state"] == "open":
+                if row["text"] != item["idea"]:
+                    row["earlier"] = [*row.get("earlier", []), row["text"]]
+                _touch(row, text=item["idea"], why=item["why"])
+                out.append(f"{row['id']} is that idea already: kept once")
+    return out
+
+
 def add(root: Path | str, text: str, *, by: str = "agent", why: str = "", loop: str = "",
-        said: Mapping[str, Any] | None = None, priority: str = "none",
-        reason: str = "") -> dict[str, Any]:
+        said: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Save one idea. The same owner message seen twice (a hook run again) stays one idea."""
     with change(root) as rows:
         if said:
@@ -109,8 +162,7 @@ def add(root: Path | str, text: str, *, by: str = "agent", why: str = "", loop: 
             for row in rows:
                 if [(row.get("said") or {}).get(k) for k in ("digest", "session", "at")] == key:
                     return row
-        return new(rows, text, by=by, why=why, loop=loop, said=said, priority=priority,
-                   reason=reason)
+        return new(rows, text, by=by, why=why, loop=loop, said=said, near=nearest(rows, text))
 
 
 def near_line(row: Mapping[str, Any] | None) -> str:
@@ -149,13 +201,13 @@ def typed(root: Path | str, entry: Mapping[str, Any]) -> list[str]:
         return ["iaso: idea not saved: this message was recorded by the agent, not by the tool's "
                 "own hook, so iaso cannot tell the owner typed it"]
     try:
-        near = nearest(load(root), words)
         _keep_in_main(root, entry)
         row = add(root, words, by="owner", said=entry)
+        near = next((r for r in load(root) if r["id"] == row.get("near")), None)
     except (OSError, ValueError) as exc:
         return [f"iaso: idea not saved: {exc}"]
     said = f"iaso: saved as the owner's idea {row['id']}; it starts nothing: say so and go on"
-    return [said, *filter(None, [near_line(near if near != row else None)])]
+    return [said, *filter(None, [near_line(near)])]
 
 
 def _keep_in_main(root: Path | str, entry: Mapping[str, Any]) -> None:
@@ -183,7 +235,8 @@ def lines(rows: list[dict[str, Any]], closed: bool = False) -> list[str]:
         rated = f"{r['priority']} ({r['reason']}; {r['rated_by']})" if r["rated_by"] else "none yet"
         came = f", from {r['loop']}" if r["loop"] else ""
         why = f": {r['why']}" if r["why"] else ""
-        out.append(f"{r['id']}  [{rated}] {r['text']}\n      by the {r['by']}{came}{why}")
+        near = f" (close to {r['near']})" if r.get("near") else ""
+        out.append(f"{r['id']}  [{rated}] {r['text']}\n      by the {r['by']}{came}{why}{near}")
     out += [f"{r['id']}  [started] {r['text']}" for r in rows if r["state"] == "started"]
     return out
 
@@ -246,7 +299,7 @@ def _add(root: Path, args: argparse.Namespace) -> list[str]:
             near = nearest(rows, str(item["idea"]))
             row = new(rows, str(item["idea"]).strip(), why=str(item["why"]).strip(),
                       loop=str(item.get("loop") or loop), priority=str(item["priority"]),
-                      reason=str(item.get("reason") or "").strip())
+                      reason=str(item.get("reason") or "").strip(), near=near)
             out += [f"{row['id']} added, marked as the agent's: {row['text']}",
                     *filter(None, [near_line(near)])]
     return out

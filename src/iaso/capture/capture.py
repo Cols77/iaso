@@ -101,7 +101,8 @@ class _Plan:
     def __init__(self, core: Core, doc: Mapping[str, Any]) -> None:
         if not isinstance(doc, Mapping):
             raise CaptureError("the capture document must be a mapping")
-        unknown = set(doc) - {"intent", "requirements", "decisions", "updates", "answer_links"}
+        unknown = set(doc) - {"intent", "requirements", "decisions", "updates", "answer_links",
+                              "later"}
         if unknown:
             raise CaptureError("unknown keys in the capture document: "
                                + ", ".join(sorted(unknown)))
@@ -130,6 +131,18 @@ class _Plan:
                     raise CaptureError(f"intent: supersedes {gone} is not an existing intent")
         elif raw_intent is not None:
             raise CaptureError("intent must be a mapping or an INT ID")
+        from iaso import ideas  # SR-647: the parts the owner agreed to put off
+
+        self.later: list[dict[str, str]] = []
+        if doc.get("later") is not None:
+            if raw_intent is None:
+                raise CaptureError("later needs the intent that puts the parts off")
+            try:
+                self.later = ideas.later_items(doc["later"])
+                if any(i.get("same_as") for i in self.later):
+                    ideas.check_same(core.root, self.later, self.intent_ref)
+            except ValueError as exc:
+                raise CaptureError(str(exc)) from exc
         self.requirements: list[dict[str, Any]] = []
         for n, item in enumerate(_as_list(doc.get("requirements"), "requirements")):
             if not isinstance(item, Mapping):
@@ -396,6 +409,7 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
         lines += [f"DEC (new) would be proposed: {d['fields']['title']}" for d in plan.decisions]
         lines += [f"{rid} would be updated" for rid, _ in plan.updates]
         lines += [f"iaso: {m}" for m in plan.merged]
+        lines += [f"idea (new) would be added: {i['idea']}" for i in plan.later]
         if _lacks_question(core, plan):
             lines.append(ANSWER_NEEDS_QUESTION)
         lines += _inflight_preview(core, plan, backend)
@@ -500,6 +514,13 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
             lines.append(f"{plan.intent_ref} is an escalated spec: {', '.join(joined)} joined "
                          "its set, which waits for the owner's set approval (iaso spec show "
                          f"{plan.intent_ref})")
+    if plan.later:
+        from iaso import ideas
+
+        try:
+            lines += ideas.put_off(core.root, plan.later, str(intent_id))
+        except (OSError, ValueError) as exc:   # the records are written: say it, undo nothing
+            lines.append(f"iaso: the parts put off are not in the ideas: {exc}")
     result = CaptureResult(written=tuple(written), updated=tuple(updated),
                            needs_owner_again=tuple(again), links=tuple(links),
                            lines=tuple(lines))
