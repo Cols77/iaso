@@ -71,6 +71,13 @@ class Flow:
             judge=Judge(Meaning(True, "same", 0.9)), **kw)
 
 
+def owner_asked(repo: Path, session: str) -> list[str]:
+    """What ``session`` is told at its next turn to ask the owner about a case's behaviour."""
+    from iaso.boundary import landing
+
+    return [t for k, t in landing.lines(repo, session=session) if k.startswith("behaviour:")]
+
+
 def commit(repo: Path, path: str, text: str, message: str) -> str:
     (repo / path).parent.mkdir(parents=True, exist_ok=True)
     (repo / path).write_text(text, "utf-8")

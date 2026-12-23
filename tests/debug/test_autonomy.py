@@ -81,7 +81,7 @@ def test_dec317_a_committed_reviewed_self_fix_is_ready_to_land_in_the_coordinato
     assert debug.lines(own, "another session") == []
     ((key, text),) = debug.lines(own, "lead")
     assert key == "coordinator" and f"land {branch}" in text and "fix ready" in text
-    assert "merge check" in text
+    assert "iaso debug land" in text
     assert run_git(own, "rev-list", "--count", f"main..{branch}").stdout.strip() == "1"
 
 

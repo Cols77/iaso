@@ -307,14 +307,11 @@ def _triaged(root: Path | str, row: dict[str, Any]) -> bool:
     verdict = classify_report(root, str(row.get("detail")))
     if verdict == "fault":
         return True
-    from iaso import stale
-    from iaso.api import open_core
-    from iaso.understand import judge
-
-    core = open_core(Path(root))
     if verdict is None:
+        from iaso.api import open_core
         from iaso.understand.dispatch import providers
 
+        core = open_core(Path(root))
         said = f"{row['id']}: waits for the judge"
         if not providers.said_before(core, "triage-said", said):
             providers.remember_said(core, "triage-said", said)
@@ -326,9 +323,7 @@ def _triaged(root: Path | str, row: dict[str, Any]) -> bool:
     from iaso import caseflow
 
     asked = {
-        "key": judge.question_key(text), "job": f"debug:{row['id']}", "records": [],
-        "principle": "", "blocking": False, "diagram": False, "reword": False,
-        "question": text, "header": "Report",
+        "question": text,
         "options": [{"label": "Open an intent loop (Recommended)",
                      "description": "Does: starts an intent loop on this request. Leaves undone: "
                                     "nothing is fixed in the background. Recommended: the "
@@ -336,7 +331,6 @@ def _triaged(root: Path | str, row: dict[str, Any]) -> bool:
                     {"label": "Drop it",
                      "description": "Does: the report is set aside. Leaves undone: the "
                                     "behaviour is not built."}]}
-    judge.add_question(core, str(row.get("session") or stale.current_session(root)), asked)
     _update(root, [row["id"]], stage="owner", asked=caseflow.ask_of(asked, "drop"))
     return False
 
@@ -690,8 +684,9 @@ def _for_coordinator(rows: list[dict[str, Any]]) -> list[tuple[str, str]]:
         return []
     more = f"\n  and {len(todo) - SHOWN} more: iaso debug next" if len(todo) > SHOWN else ""
     return [("coordinator", f"iaso: you coordinate: {len(todo)} unfinished iaso cases, in order; "
-             "get each next step moving, land a fix ready like any branch, through the merge "
-             "check:\n" + "\n".join("  " + _step_line(n, c) for n, c in
+             "get each next step moving. iaso debug land <case> lands a fix that is ready "
+             "without asking the owner, or says what holds it; any other branch lands as "
+             "before:\n" + "\n".join("  " + _step_line(n, c) for n, c in
                                     enumerate(todo[:SHOWN], 1)) + more)]
 
 
@@ -984,7 +979,7 @@ def on_branch(core: Any, work: Any, *, dry_run: bool = False) -> tuple[Any, str]
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"id": f"repin-{sha}", "kind": "repin", "target": branch,
                                 "detail": f"repinned {', '.join(names)}", "state": "resolved",
-                                "branch": branch}, indent=1), encoding="utf-8")
+                                "branch": branch, "reviewed": ""}, indent=1), encoding="utf-8")
     return result, ""
 
 
@@ -1012,9 +1007,11 @@ def run(command: str, argv: list[str]) -> int:
                     "tests and the meaning cascade) and says what each did and what it still "
                     "needs. Never confirms.",
         epilog="also: iaso debug next lists every unfinished case in order, with its next step, "
-               "who acts and since when; iaso debug fix [<case id>...] runs the self-debug "
-               "workflow on open cases; iaso debug usage totals the tokens of the model calls; "
-               "iaso debug prune removes the unused work copies; iaso debug done <case id>... "
+               "who acts and since when; iaso debug land <case id> lands a reviewed fix when every "
+               "check is green and no requirement changed, or says what holds it; "
+               "iaso debug fix [<case id>...] runs the self-debug workflow on open cases; "
+               "iaso debug usage totals the tokens of the model calls; iaso debug prune removes "
+               "the unused work copies; iaso debug done <case id>... "
                "[--reason <words>] closes cases settled by hand (with a reason: stale or "
                "duplicate, never proven); iaso debug "
                "report <words> opens a case from a description")
@@ -1041,6 +1038,12 @@ def run(command: str, argv: list[str]) -> int:
         return _done(core.root, args.selector[1:], args.reason.strip())
     if args.selector == ["next"]:
         return _next(core.root, args.as_json)
+    if args.selector[:1] == ["land"] and len(args.selector) == 2:
+        from iaso import caseflow, stale
+
+        ok, said = caseflow.land(core.root, args.selector[1], stale.current_session(core.root))
+        print(f"iaso: debug: {said}")
+        return 0 if ok else 1
     if args.selector[:1] == ["prune"]:
         return _prune(core.root)
     if args.selector[:1] == ["usage"]:
@@ -1060,7 +1063,7 @@ def run(command: str, argv: list[str]) -> int:
         # SR-357: a known issue's symptom is that issue; SR-507: who filed it
         case_id = flag(core.root, words, by="owner" if args.owner else "agent")
         said = [text for key, text in lines(core.root, stale.current_session(core.root))
-                if key.split(":")[1] == case_id]
+                if f"{key}:".partition(":")[2].startswith(f"{case_id}:")]
         if said:
             print("\n".join(said))
         elif (why := selfdebug.applies(core)) is None:

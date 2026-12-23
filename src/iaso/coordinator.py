@@ -45,10 +45,17 @@ def named(root: Path | str) -> str:
         return ""
 
 
+def ended(root: Path | str, session: str) -> bool:
+    """Whether a session is over, whichever work copy it ran in: it left its mark there, or no
+    copy knows it any more."""
+    from iaso.debug import _homes
+
+    folders = [f for home in _homes(root)
+               if (f := state_dir(home) / "session" / session).is_dir()]
+    return not folders or any((f / "ended.json").exists() for f in folders)
+
+
 def open_now(root: Path | str) -> str:
     """The coordinator's session while it is open, or ``""``."""
-    from iaso import workcopy
-
     session = named(root)
-    folder = state_dir(workcopy.main_root(Path(root))) / "session" / session
-    return "" if not session or (folder / "ended.json").exists() else session
+    return "" if not session or ended(root, session) else session

@@ -6,13 +6,12 @@ once. The judge is stubbed at ``debug.classify_report(core, words)``, which answ
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
+from debug.flow import owner_asked
 
-from iaso import debug, stale
-from iaso.understand import judge
+from iaso import debug
 
 pytestmark = pytest.mark.sr("SR-508")
 
@@ -31,8 +30,8 @@ def _judge(monkeypatch, answer: str | None) -> None:
     monkeypatch.setattr(debug, "classify_report", lambda *a, **k: answer, raising=False)
 
 
-def _asked(repo: Path) -> list[dict]:
-    return [dict(q) for q in judge._logged_questions(repo, stale.current_session(repo))]
+def _asked(repo: Path) -> list[str]:
+    return owner_asked(repo, "s1")
 
 
 def test_ex1_a_fault_is_queued_for_the_fixer_as_today(repo: Path, queued, monkeypatch) -> None:
@@ -46,8 +45,7 @@ def test_ex2_a_request_for_new_behaviour_is_not_queued_and_asks_the_owner_once(
     _judge(monkeypatch, "new-behaviour")
     debug.flag(repo, WANT)
     assert queued == []
-    [question] = _asked(repo)
-    text = json.dumps(question)
+    [text] = _asked(repo)
     assert "intent loop" in text and "drop" in text.lower()
     debug.flag(repo, WANT)          # the same report again asks nothing more
     assert len(_asked(repo)) == 1 and queued == []

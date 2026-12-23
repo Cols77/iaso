@@ -3,11 +3,10 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
-from debug.flow import Flow
+from debug.flow import Flow, owner_asked
 from debug.staged import diagnosis
 from debug.test_selffix import (  # noqa: F401 - fixtures
     CASE,
@@ -17,8 +16,7 @@ from debug.test_selffix import (  # noqa: F401 - fixtures
     no_real_models,
 )
 
-from iaso import debug, stale
-from iaso.understand import judge
+from iaso import debug
 from iaso.understand import selfdebug as kind
 
 pytestmark = pytest.mark.sr("SR-654")
@@ -103,11 +101,14 @@ def test_ex3_a_requirement_that_must_change_is_one_question_and_the_answer_ends_
     out = flow.run()
     assert out.state == "owner" and "fix" not in flow.ran
     assert debug.state(flow.row) == "needs the owner"
-    asked = json.dumps(judge._logged_questions(iaso_repo, stale.current_session(iaso_repo)))
-    assert asked.count('"key"') == 1 and "rounded to two decimals" in asked
+    (iaso_repo / ".iaso" / "session" / "s1").mkdir(parents=True, exist_ok=True)
+    (text,) = owner_asked(iaso_repo, "s1")              # it reaches the owner, by one session
+    assert "rounded to two decimals" in text and label in text
+    assert owner_asked(iaso_repo, "s1") == [text] and owner_asked(iaso_repo, "s2") == []
     assert flow.run().state == "aside" and flow.ran.count("diagnosis") == 1     # asked once
     _answer(iaso_repo, label)
     assert debug.state(flow.row) == "waiting" and then in debug.casestate.waits_on(flow.row)
+    assert owner_asked(iaso_repo, "s1") == []
 
 
 def test_ex4_not_enough_evidence_says_what_is_missing_and_the_next_time_takes_it_up(

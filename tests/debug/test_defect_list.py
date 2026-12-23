@@ -173,14 +173,17 @@ def test_ex6_the_command_run_by_an_agent_as_a_turn_names_nobody(copies) -> None:
 def test_the_owners_questions_go_to_the_coordinator_while_it_is_open(copies) -> None:
     from iaso.boundary import landing
 
-    main, *_ = copies
+    main, a, _ = copies
     _name(main, "lead")
     _file(main, "screen", state="resolved", branch="debug/x", landed="abc", screen=True)
 
-    def asked(session: str) -> list[str]:
-        return [k for k, _ in landing.lines(main, session=session) if k.startswith("seen:")]
+    def asked(root: Path, session: str) -> list[str]:
+        return [k for k, _ in landing.lines(root, session=session) if k.startswith("seen:")]
 
-    assert asked("other") == [] and len(asked("lead")) == 1
+    assert asked(a, "other") == [] and len(asked(main, "lead")) == 1
+    assert asked(a, "other") == []                      # asked by a session of another copy
+    (main / ".iaso" / "session" / "lead" / "ended.json").write_text("{}", "utf-8")
+    assert len(asked(a, "other")) == 1                  # it ended unanswered: another asks
 
 
 def test_ex2_five_hundred_cases_reach_the_coordinator_within_the_turns_start(

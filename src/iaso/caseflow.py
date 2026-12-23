@@ -150,8 +150,7 @@ def verdict_of(said: dict[str, Any]) -> str:
     return "" if verdict == "several" and len(said["parts"]) < 2 else verdict
 
 
-def set_aside(core: Any, root: Path, case: dict[str, Any], said: dict[str, Any],
-              session: str) -> tuple[str, str]:
+def set_aside(root: Path, case: dict[str, Any], said: dict[str, Any]) -> tuple[str, str]:
     """Give a case that cannot be fixed here its next step: ``(owner|aside, the step in
     words)``."""
     case_id, verdict = str(case["id"]), said["verdict"]
@@ -174,20 +173,16 @@ def set_aside(core: Any, root: Path, case: dict[str, Any], said: dict[str, Any],
         on, words = {"kind": "evidence", "what": str(said["missing"])}, \
             f"more evidence: {said['missing']}"
     else:
-        return "owner", _ask_behaviour(core, root, case, str(said["behaviour"]), session)
+        return "owner", _ask_behaviour(root, case, str(said["behaviour"]))
     debug._update(root, [case_id], on=on, waiting=words)
     return "aside", f"not fixable here: it waits on {words}"
 
 
-def _ask_behaviour(core: Any, root: Path, case: dict[str, Any], behaviour: str,
-                   session: str) -> str:
-    from iaso.understand import judge
-
+def _ask_behaviour(root: Path, case: dict[str, Any], behaviour: str) -> str:
     text = (f"A fault in IASO can only be fixed by changing how it behaves: {behaviour}. "
             "Should that behaviour change?")
     asked = {
-        "key": judge.question_key(text), "job": f"selfdebug:{case['id']}", "records": [],
-        "question": text, "header": "Behaviour",
+        "question": text,
         "options": [{"label": "Keep the behaviour (Recommended)",
                      "description": "The fault stays listed and nothing is changed. Recommended: "
                                     "a fix repairs a fault; a new behaviour comes through an "
@@ -195,7 +190,6 @@ def _ask_behaviour(core: Any, root: Path, case: dict[str, Any], behaviour: str,
                     {"label": "Open an intent loop on it",
                      "description": "You decide the new behaviour in an intent loop; the fault "
                                     "stays until then."}]}
-    judge.add_question(core, session, asked)
     debug._update(root, [str(case["id"])], waiting="", asked=ask_of(asked, "park"))
     return f"not fixable here: one question asked: {text}"
 
@@ -322,6 +316,83 @@ def landed_as(root: Path, branch: str, head: str) -> str:
                 "--", "tests").partition("\n")[0] or main
 
 
+def change_of(root: Path, main: str, branch: str) -> str:
+    """One id for what the branch changes outside the records: the one its review read stays
+    the same when main is merged into the branch or a link is repinned there."""
+    from iaso.selfdebug import _git as raw
+
+    base = _git(root, "merge-base", main, branch)
+    return next(iter(_patch_ids(root, raw(root, "diff", base, branch, "--", ".",
+                                          f":(exclude){state_dir(root).name}"))), "")
+
+
+def land(root: Path | str, case_id: str, session: str) -> tuple[bool, str]:
+    """SR-662: put the reviewed fix of a case into main with no question to the owner, or say
+    why it does not land. The merge check runs here whatever hooks are installed; what holds
+    the landing is kept on the case until the next try."""
+    from iaso import casestate, coordinator, selfdebug, workcopy
+    from iaso.api import open_core
+    from iaso.boundary import premerge
+    from iaso.present import owner_text
+
+    root = workcopy.main_root(Path(root))
+    row = next((r for r in debug.all_cases(root) if r["id"] == case_id), {})
+    branch = str(row.get("branch") or "")
+    if debug.state(row) != casestate.READY or not branch.startswith("debug/") or not _git(
+            root, "rev-parse", "-q", "--verify", f"refs/heads/{branch}", check=False):
+        return False, (f"{case_id} is no fix ready to land; only the fix of a debug case lands "
+                       "without asking the owner")
+    if not session or coordinator.named(root) != session:
+        return False, ("only the session the owner named coordinator lands a fix (they type "
+                       "/iaso coordinator there)")
+    if _git(root, "branch", "--show-current") != premerge.default_branch_of(root) \
+            or _git(root, "rev-parse", "-q", "--verify", "MERGE_HEAD", check=False) \
+            or _git(root, "diff", "--cached", "--name-only"):
+        return False, "the main checkout is busy with another merge or change: try again later"
+
+    def held(why: str) -> tuple[bool, str]:
+        debug._update(root, [case_id], held=why)
+        return False, f"{branch} did not land: {why}"
+
+    base = _git(root, "merge-base", "HEAD", branch)
+    if reworded := selfdebug._rewritten(root, base, branch):
+        why = selfdebug._ask_rewording(open_core(root), session, row, reworded)
+        debug._update(root, [case_id], state="open", stage="owner")
+        return False, f"{branch} did not land: {why}"
+    if row.get("reviewed") != change_of(root, "HEAD", branch):
+        return held("its code is not what the independent review read")
+    srs = sorted({s.strip() for line in _git(root, "log", "--format=%B",
+                                             f"HEAD..{branch}").splitlines()
+                  if line.startswith("SR:") for s in line[3:].split(",") if s.strip()})
+    if subprocess.run(["git", "merge", "-q", "--no-ff", "--no-commit", branch], cwd=root,
+                      capture_output=True).returncode:
+        files = _git(root, "diff", "--name-only", "--diff-filter=U").splitlines()
+        _git(root, "merge", "--abort", check=False)
+        return held(f"it conflicts with main in {', '.join(files)}" if files
+                    else "git could not merge it")
+    try:
+        report = premerge.check(open_core(root))
+        if report.exit or report.skipped:
+            tests = set(report.verify_lines)        # those offer the owner a waiver: not here
+            lines = ["the full test run of its last commit is missing or failed: run iaso tests "
+                     "run --full in its work copy, and never ask for a waiver"] if tests else []
+            lines += [ln.strip() for ln in premerge.render(report)[0 if report.skipped else 1:]
+                      if ln.strip() and ln not in tests and ln != owner_text.MERGE_HELD]
+            return held("; ".join(lines[:3])[:400])
+        premerge._note_passed(root)
+        done = subprocess.run(
+            ["git", "commit", "-q", "-m", f"Merge {branch}: the reviewed fix of {case_id}"
+             + (f"\n\nSR: {', '.join(srs)}" if srs else "")],
+            cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if done.returncode:
+            return held((done.stderr or done.stdout).strip()[-300:])
+    finally:
+        if _git(root, "rev-parse", "-q", "--verify", "MERGE_HEAD", check=False):
+            _git(root, "merge", "--abort")
+    debug.landed(root, "HEAD")
+    return True, f"{branch} is in main; what first failed is tried again there"
+
+
 def added_test(root: Path, branch: str, head: str) -> dict[str, str] | None:
     """The test a fix's branch added, as main holds it: what shows the defect of an older case
     that kept no step of its own."""
@@ -401,11 +472,6 @@ def same_failure(one: str, other: str) -> bool:
 # --- the one question about the cases iaso stopped on (SR-656) ---------------------------
 
 
-def _ended(root: Path, session: str) -> bool:
-    folder = state_dir(root) / "session" / session
-    return not folder.is_dir() or (folder / "ended.json").exists()
-
-
 def _asker(root: Path, rows: list[dict[str, Any]],
            session: str) -> tuple[dict[str, Any] | None, bool]:
     """``(the question this session already asks about these cases, whether it may ask one)``:
@@ -414,13 +480,29 @@ def _asker(root: Path, rows: list[dict[str, Any]],
     from iaso import coordinator
 
     for row in rows:
-        ask = row.get("question") or {}
+        ask = row.get("question") or row.get("asked") or {}
         if ask.get("session") == session:
             return ask, True
-        if ask.get("session") and not _ended(root, str(ask["session"])):
+        if ask.get("session") and not coordinator.ended(
+                root, str(ask["session"])):
             return None, False
     lead = coordinator.open_now(root) if rows else ""
     return None, not lead or lead == session
+
+
+def ask_behaviour(root: Path, session: str, answered: Callable[[dict[str, Any]], bool],
+                  every: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
+    """The question a case asked about a behaviour or a requirement, one case at a time: no
+    record of the owner's waits on it, so nothing else would bring it to them."""
+    every = debug.all_cases(root) if every is None else every
+    rows = casestate.order(r for r in every if r.get("state") == "open" and r.get("asked")
+                           and not answered(r))
+    asked, free = _asker(root, rows, session)
+    if asked or not free or not rows:
+        return asked
+    ask = {**rows[0]["asked"], "session": session}
+    debug._update(root, [str(rows[0]["id"])], asked=ask)
+    return ask
 
 
 def _claim(root: Path, rows: list[dict[str, Any]], session: str,

@@ -595,18 +595,21 @@ def _ends(record: dict[str, Any]) -> set[tuple[str, str]]:
             for link in record.get("links") or () if isinstance(link, dict)}
 
 
-def _rewritten(wt: Path) -> list[tuple[str, str]]:
+def _rewritten(wt: Path, base: str = "", head: str = "") -> list[tuple[str, str]]:
     """SR-499 EX-3: the requirements and intents the fix rewords, removes or unlinks by editing
-    their files; a record the guard step writes is new, so not in HEAD, and not counted."""
+    their files; a record the guard step writes is new, so not in HEAD, and not counted. With
+    ``head``, the change of a branch since ``base``, read from git alone (SR-662)."""
     out = []
-    base = _base(wt)
-    for path in _changed(wt, base):
+    base = base or _base(wt)
+    for path in (_git(wt, "diff", "--name-only", "--no-renames", base, head).splitlines()
+                 if head else _changed(wt, base)):
         if not re.match(r"\.iaso/(requirements|intents)/[^/]+\.md$", path):
             continue
         before = _front(_git(wt, "show", f"{base}:{path}", check=False))
         if not before:
             continue
-        after = _front((wt / path).read_text("utf-8")) if (wt / path).exists() else {}
+        after = _front(_git(wt, "show", f"{head}:{path}", check=False)) if head else \
+            _front((wt / path).read_text("utf-8")) if (wt / path).exists() else {}
         if any(before.get(k) != after.get(k) for k in WORDS) or _ends(before) - _ends(after):
             said = (f'"{before.get("title")}": then "{before.get("statement")}", now '
                     + (f'"{after.get("statement")}"' if after else "removed"))
@@ -684,22 +687,7 @@ def _checked(core: Any, wt_core: Any, wt: Path, test: str, runner: Runner, judge
     if src and not (ran := covering(src))[0]:
         return ("late", LATE) if late else ("fail", f"the covering tests do not pass ({ran[1]})")
     if rewritten := _rewritten(wt):     # SR-499 EX-3: only the owner changes what a record says
-        names = ", ".join(r for r, _ in rewritten)
-        text = (f"The automatic fix of iaso's fault {case['id']} would change what a "
-                "requirement says, or drop its link to the code: "
-                + "; ".join(said for _, said in rewritten) + ". Should the fix change it?")
-        asked = {
-            "key": judges.question_key(text), "job": f"selfdebug:{case['id']}",
-            "records": [{"id": r} for r, _ in rewritten], "question": text, "header": "Self-fix",
-            "options": [{"label": "Keep the record as it is (Recommended)",
-                         "description": "The fix is not committed; the fault stays open for a "
-                                        "fix within what the record says. Recommended: a fix "
-                                        "never changes your intent on its own."},
-                        {"label": "Change it",
-                         "description": "The record is changed as the fix needs and reviewed "
-                                        "like any change you ask for."}]}
-        _ask(core, session, case, [asked])
-        return "owner", f"the fix would change {names}: one question asked"
+        return "owner", _ask_rewording(core, session, case, rewritten)
     guarded = _trace_new_code(core, wt_core, wt, case, judge)    # SR-499
     if guarded:     # an unreachable judge holds the step, as anywhere else (INT-096 A-1)
         return ("held" if guarded.startswith(UNJUDGED) else "fail"), guarded
@@ -725,15 +713,35 @@ def _checked(core: Any, wt_core: Any, wt: Path, test: str, runner: Runner, judge
     return "", ""
 
 
+def _ask_rewording(core: Any, session: str, case: dict[str, Any],
+                   rewritten: list[tuple[str, str]]) -> str:
+    names = ", ".join(r for r, _ in rewritten)
+    text = (f"The automatic fix of iaso's fault {case['id']} would change what a "
+            "requirement says, or drop its link to the code: "
+            + "; ".join(said for _, said in rewritten) + ". Should the fix change it?")
+    asked = {
+        "question": text,
+        "options": [{"label": "Keep the record as it is (Recommended)",
+                     "description": "The fix is not committed; the fault stays open for a "
+                                    "fix within what the record says. Recommended: a fix "
+                                    "never changes your intent on its own."},
+                    {"label": "Change it",
+                     "description": "The record is changed as the fix needs and reviewed "
+                                    "like any change you ask for."}]}
+    _ask(core, session, case, [asked])
+    return f"the fix would change {names}: one question asked"
+
+
 def _ask(core: Any, session: str, case: dict[str, Any], asked: list[dict[str, Any]]) -> None:
-    """The questions of a round, on the case too: the answer takes it up again
-    (``caseflow.answered``)."""
+    """The first question of a round is the case's own: it reaches the owner from there
+    (``caseflow.ask_behaviour``) and the answer takes the case up again (``caseflow.answered``).
+    Any further one is about a record of its own."""
     from iaso import caseflow
     from iaso.understand import judge as judges
 
-    for question in asked:
+    kept = debug._update(core.root, [case["id"]], asked=caseflow.ask_of(asked[0], "again"))
+    for question in asked[1:] if kept else asked:       # a fault with no case file: as before
         judges.add_question(core, session, question)
-    debug._update(core.root, [case["id"]], asked=caseflow.ask_of(asked[0], "again"))
 
 
 def _meaning_questions(wt_core: Any, left: list[dict[str, Any]],
@@ -1138,7 +1146,7 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                                     "undone")
                         verdict = caseflow.verdict_of(said)
                         if verdict and verdict != "fixable":
-                            end, text = caseflow.set_aside(core, root, case, said, session)
+                            end, text = caseflow.set_aside(root, case, said)
                             end, state = ("owner", "owner") if end == "owner" else ("", "aside")
                             return Outcome(state, branch, text, rounds=tried)
                         if verdict:
@@ -1196,7 +1204,8 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                 if not state:       # DEC-317: ready to land
                     after.update(branch=branch, waiting="", question=None, tried=[], cause=None,
                                  resume_pick="", benchmark=None, stopped=False, limit="",
-                                 retry=retry)
+                                 retry=retry, held="",
+                                 reviewed=caseflow.change_of(root, "HEAD", branch))
                     debug.resolve(root, [case_id])
                     return Outcome("fixed", branch, _noted(f"fixed on {branch}", why),
                                    rounds=tried)

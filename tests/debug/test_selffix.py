@@ -7,7 +7,6 @@ git is real."""
 
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 import time
@@ -218,9 +217,10 @@ def test_ex3_a_changed_meaning_is_one_owner_question_and_no_commit(
     # SR-534: the attempt is kept as a commit, then taken out of the branch's code
     assert _git(iaso_repo, "rev-list", "--count", f"main..{BRANCH}").strip() == "2"
     assert _git(iaso_repo, "diff", "main", BRANCH) == ""
-    text = json.dumps(judge._logged_questions(iaso_repo, stale.current_session(iaso_repo)))
-    assert text.count('"key"') == 1 and "rounded to two decimals" in text
-    assert "SR-001" not in text.split('"records"')[0]
+    from debug.flow import owner_asked
+
+    (text,) = owner_asked(iaso_repo, "s1")
+    assert "rounded to two decimals" in text and "SR-001" not in text
 
 
 def test_ex4_rounds_used_up_wait_for_the_owners_pick_and_ask_the_judge_nothing(

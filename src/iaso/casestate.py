@@ -66,7 +66,8 @@ def next_step(row: Mapping[str, Any], alive: Callable[[Any], bool] = _alive) -> 
     return {FOUND: ("check it and find its cause", "IASO"),
             WAITING: (f"waits on {waits_on(row)}", "IASO"),
             OWNER: ("answer its question", "the owner"),
-            READY: (f"land {row.get('branch')}", "the coordinator"),
+            READY: (f"clear what holds {row.get('branch')}: {row['held']}" if row.get("held")
+                    else f"land {row.get('branch')}", "the coordinator"),
             LANDED: ("try again what first failed, on the landed build", "an agent"),
             }.get(now, ("", ""))
 
