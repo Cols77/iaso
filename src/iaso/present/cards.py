@@ -13,7 +13,8 @@ from typing import Any
 from iaso.paths import state_dir
 
 BY = {"owner": "you", "agent-relayed": "you (relayed)", "auto-judge": "judge", "import": "import",
-      "owner-words": "you", "auto-model": "the judge model"}
+      "owner-words": "you", "auto-model": "the judge model",
+      "owner-answer": "you"}
 INTENT_FILE = "intent.json"
 
 

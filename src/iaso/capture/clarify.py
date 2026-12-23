@@ -290,7 +290,7 @@ def view_lines(view: ClarifyView) -> list[str]:
     for suggestion in view.escalation:
         lines.append(suggestion.line)
     if view.questions:
-        lines.append("questions that matter, ask the first, one per message:")
+        lines.append("questions that matter, ask them all at once with the question tool:")
         for n, q in enumerate(view.questions, start=1):
             options = " / ".join(_option_label(o) for o in q.get("options") or [])
             rec = f" (recommended: {q['recommended']})" if q.get("recommended") else ""

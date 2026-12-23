@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from iaso.api import Core
 
 WORDS = {"owner": "you", "agent-relayed": "you (relayed)", "auto-judge": "judge",
-         "import": "import", "owner-words": "you"}
+         "import": "import", "owner-words": "you", "owner-answer": "you"}
 
 
 def standing(core: Core) -> dict[str, tuple[str, str, Any]]:

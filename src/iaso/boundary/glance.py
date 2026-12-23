@@ -18,7 +18,8 @@ from iaso.confirm import judge_auto
 from iaso.present.cards import judge_label
 
 # Rows in this order: what the owner did not type in their own terminal comes first.
-GROUP_ORDER = ("agent-relayed", "auto-judge", "auto-model", "owner-words", "owner", "import")
+GROUP_ORDER = ("agent-relayed", "auto-judge", "auto-model", "owner-words", "owner-answer", "owner",
+               "import")
 SELF_RECORDED_VIA = frozenset({"turn", "turn-start", "cli", "agent", "self"})
 SELF_RECORDED_HOSTS = frozenset({"cli"})
 

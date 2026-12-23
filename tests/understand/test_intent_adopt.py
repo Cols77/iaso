@@ -126,3 +126,17 @@ def test_sr291_ex10_main_copy_keeps_step_with_the_worktree_once_it_is_gone(
     assert main_copy["step"] == "build"
     assert main_copy["tasks"]["label"] == "building"
     assert main_copy["handed_to"]["session"] == NEW
+
+
+@pytest.mark.sr("SR-589")
+def test_the_stage_goes_with_a_loop_adopted_from_main(repo: Path, tmp_path: Path) -> None:
+    """Review 2026-12-22: a loop opened in main (no stage there) and adopted into a work copy
+    is frozen there at its stage; main keeps no stage."""
+    from iaso import stages
+
+    _opened(repo)                                   # clarify passed: the loop is at plan
+    wt = tmp_path / "wt"
+    git(repo, "worktree", "add", "-q", "-b", "impl/y", str(wt))
+    assert _adopt(wt) == 0
+    assert stages.current(wt, "INT-001") == "plan"
+    assert stages.active(repo) is None, "main got a stage"
