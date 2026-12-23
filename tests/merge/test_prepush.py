@@ -107,7 +107,7 @@ def _landing(repo: Path, branch: str, build, message: str, *, ff: bool = False) 
         branch)
     # a shared entry the landing's own process writes: its tidy commit takes it (SR-329)
     open_core(repo).log_append("events", "waiver", {"landing": branch})
-    landing.land(repo, head(repo), before)
+    landing.land(repo, head(repo), before, checked=True)   # its merge check let it through
 
 
 def _question_on(repo: Path, record_id: str) -> None:
