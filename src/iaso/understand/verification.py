@@ -5,6 +5,7 @@ plan gate holds while the plan was not shown after its last change."""
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,11 @@ from typing import Any
 BY = ("tests", "probe", "evaluator", "owner")
 WHEN = ("before planning", "at build", "before landing")
 RUNS_ON = ("this-machine", "cloud-vm", "docker", "unavailable")
+BY_WORDS = {"tests": "automated tests", "probe": "a try in the real environment",
+            "evaluator": "an independent evaluator", "owner": "you"}
+WHEN_WORDS = {"before planning": "before anything is built", "at build": "while it is built",
+              "before landing": "before it lands"}
+PLAN_YES, PLAN_CHANGE = "Yes, check it this way", "Change a check"
 SKIP_YES, SKIP_NO = "Yes, skip this probe", "No, the probe must run"
 
 
@@ -42,13 +48,18 @@ def _rows(core: Any, intent: str) -> dict[str, str]:
     return rows
 
 
+def _line(check: str, held: Mapping[str, Any]) -> dict[str, Any]:
+    row = {"check": check, "by": "tests", "when": "at build", **held}
+    if row.get("env"):      # SR-622: depends on the real environment, so a probe first
+        row.update(by="probe", when="before planning")
+    return row
+
+
 def lines(core: Any, intent: str, data: Mapping[str, Any]) -> list[str]:
     held = (data.get("verification") or {}).get("lines") or {}
     out = []
     for rid, check in _rows(core, intent).items():
-        row = {"check": check, "by": "tests", "when": "at build", **held.get(rid, {})}
-        if row.get("env"):      # SR-622: depends on the real environment, so a probe first
-            row.update(by="probe", when="before planning")
+        row = _line(check, held.get(rid, {}))
         line = f"{rid}: {row['check']} | by {row['by']} | when {row['when']}"
         if row.get("env") is False:   # said to the owner, who can disagree
             line += " | needs no real environment"
@@ -92,22 +103,53 @@ def _skipped(core: Any, row: Mapping[str, Any]) -> bool:
         for e in core.events())
 
 
-def _answers(core: Any, session: str) -> int:
-    """How many question-tool answers ``session`` gave in any checkout (a loop opened in main
-    keeps its answers in main's log), as ``capture.proof.require_pick`` reads them."""
+def question(core: Any, intent: str, data: Mapping[str, Any]) -> dict[str, Any]:
+    """The question-tool question that puts the whole plan to the owner, in their words: one
+    line per requirement and assumption (what, by what, when, and what a try showed)."""
+    index = core.index()
+    held = (data.get("verification") or {}).get("lines") or {}
+    rows = []
+    for rid, check in _rows(core, intent).items():
+        row = _line(check, held.get(rid, {}))
+        record = index[rid.split("/")[0]]
+        what = str(record.title if record.kind == "requirement" else
+                   check if record.kind == "intent" else record.fields.get("question") or check)
+        text = what if record.kind == "requirement" else f"Assumed: {what}"
+        if row["check"] != what:
+            text += f" - check: {row['check']}"
+        text += f" ({BY_WORDS[row['by']]}, {WHEN_WORDS[row['when']]})"
+        if row.get("summary"):
+            text += f" - seen: {row['summary']}"
+        rows.append(f"- {text}")
+    return {"questions": [{
+        "question": "Is this how each thing should be checked?\n" + "\n".join(rows),
+        "header": "Checks", "multiSelect": False,
+        "options": [{"label": PLAN_YES, "description": "these checks are the plan"},
+                    {"label": PLAN_CHANGE, "description": "say which check, and how you want it "
+                                                          "checked instead"}]}]}
+
+
+def _answer(core: Any, session: str, asked: str) -> str | None:
+    """The owner's last question-tool answer in ``session`` to exactly ``asked``, in any checkout
+    (a loop opened in main keeps its answers in main's log)."""
     from iaso.api import open_core
     from iaso.understand import cmd_intent
 
-    return sum(1 for n, checkout in enumerate(cmd_intent._checkouts(Path(core.root)))
-               for e in (core if n == 0 else open_core(checkout)).events()
-               if e.kind == "question-answer" and e.payload.get("session") == session
-               and not e.payload.get("non_answer") and e.payload.get("via") == "question-tool")
+    found = [(str(e.at), str(e.payload.get("answer")))
+             for n, checkout in enumerate(cmd_intent._checkouts(Path(core.root)))
+             for e in (core if n == 0 else open_core(checkout)).events()
+             if e.kind == "question-answer" and e.payload.get("session") == session
+             and not e.payload.get("non_answer") and e.payload.get("via") == "question-tool"
+             and str(e.payload.get("question")).split() == asked.split()]
+    return sorted(found, key=lambda row: row[0])[-1][1] if found else None   # a tie: the later
 
 
-def show(core: Any, intent: str, data: dict[str, Any], session: str) -> list[str]:
+def show(core: Any, intent: str, data: dict[str, Any]) -> list[str]:
     shown = lines(core, intent, data)
-    data.setdefault("verification", {}).update(shown=shown, answers_at_show=_answers(core, session))
-    return shown
+    asked = question(core, intent, data)
+    data.setdefault("verification", {}).update(
+        shown=shown, question=asked["questions"][0]["question"])
+    return [*shown, json.dumps(asked)]
 
 
 def unchecked(core: Any, intent: str, data: Mapping[str, Any]) -> list[tuple[str, str]]:
@@ -142,10 +184,14 @@ def holds(core: Any, intent: str, data: Mapping[str, Any], session: str) -> list
     if held["shown"] != lines(core, intent, data):
         return ["the verification plan is not agreed: it changed since the owner saw it "
                 "(iaso intent verify --show)"]
-    if _answers(core, session) <= held.get("answers_at_show", 0):
-        return ["the verification plan is not agreed: the owner has not answered through the "
-                "question tool since it was shown (put the plan in a question, then --show "
-                "again after any change)"]
+    said = _answer(core, session, held.get("question") or "")
+    if said is None:
+        return ["the verification plan is not agreed: the owner has not answered it. Put the "
+                "question verify --show prints to them in the question tool, word for word"]
+    if said != PLAN_YES:
+        return [f"the verification plan is not agreed: the owner answered {said!r}. Make the "
+                "change they want (verify --line <ID> --check --by --when), then --show and put "
+                "the new question to them"]
     return [f"{rid}: the probe before planning has no recorded result (run it in that "
             "environment itself: for a terminal, one that draws, not output sent to a file)"
             for rid, row in rows.items()

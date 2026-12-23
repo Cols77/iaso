@@ -115,13 +115,15 @@ screen, another host such as Codex or Hermes, another operating system):
 makes it a probe before planning. Run the probe in that environment itself, in a throwaway: for a
 terminal, one that draws (a tmux pane read back with `capture-pane -e`; where tmux is missing or
 refused, a small script on Python's `pty` module with the window size set), never output sent to
-a file; the plan gate refuses until its result is recorded
+a file. Try what the project draws today too, in a window of 80 columns by 24 lines, and record
+everything that looks wrong there, not only the assumption. Change no source before the plan
+gate passes; the gate refuses until the result is recorded
 (`--probe-summary`, `--probe-output`, `--runs-on this-machine|cloud-vm|docker|unavailable`).
-Showing the plan means putting its lines to the owner in the question tool, where they can
-change any check; there is no separate approval. Make each change they ask for with
+`--show` ends with a question: put exactly that question to the owner in the question tool,
+word for word, never one of your own; it is where they change any check, and there is no other
+approval. Make each change they ask for with
 `verify --line <ID> --check --by --when`, then `--show` again and put the new plan through the
-question tool again: the plan gate refuses unless the owner answered a question after the last
-`--show`. A probe is skipped only on the owner's yes: `verify --line <ID> --ask-skip --reason
+question tool again: the plan gate passes only on their yes to that question. A probe is skipped only on the owner's yes: `verify --line <ID> --ask-skip --reason
 --cost --unchecked` prints the question to put to the owner.
 
 Pass the revision-bound findings through

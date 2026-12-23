@@ -26,7 +26,7 @@ import pytest
 from iaso.api import open_core
 from iaso.capture import records
 from iaso.hosts.claude_code import question_answer
-from understand.fakes import FakeDispatcher
+from understand.fakes import FakeDispatcher, owner_answers_plan
 from understand.test_clarification_stage import (  # noqa: F401 - the fixtures of the loop
     BOTH,
     SESSION,
@@ -94,14 +94,10 @@ def _answer(root: Path, question: dict[str, Any], label: str) -> None:
                          root=root)
 
 
-def _show(repo: Path) -> int:
-    """``verify --show`` and the owner's answer through the question tool to the plan put to
-    them (the plan is shown through the question tool, where they can change it)."""
+def _show(repo: Path, answer: str = "Yes, check it this way") -> int:
+    """``verify --show`` and the owner's answer to the question it made."""
     code = _verify(repo, "--show")
-    _answer(repo, {"question": "Is this verification plan right?", "header": "Plan",
-                   "multiSelect": False, "options": [{"label": "Yes", "description": ""},
-                                                     {"label": "Change", "description": ""}]},
-            "Yes")
+    owner_answers_plan(repo, SESSION, answer=answer)
     return code
 
 
@@ -355,3 +351,29 @@ def test_sr621_a_probe_result_or_a_decision_result_settles_the_assumption_at_don
     records.record_result(open_core(intent), assumption, "the pane drew")
     assert _run(intent, "done", "--intent", "INT-001") == 1
     assert unchecked not in capsys.readouterr().err
+
+
+@pytest.mark.sr("SR-620")
+def test_sr620_only_the_owners_yes_to_the_plan_itself_passes_the_gate(
+        intent: Path, assumption: str, gate: list[str], capsys: pytest.CaptureFixture) -> None:
+    """A live loop passed on an answer to 'Is this the right way to check it?': the owner never
+    saw the plan. A change they ask for holds the gate until the changed plan is put to them."""
+    assert _verify(intent, "--line", assumption, "--no-env") == 0
+    capsys.readouterr()
+    assert _verify(intent, "--show") == 0
+    asked = json.loads(capsys.readouterr().out.splitlines()[-1])["questions"][0]
+    index = open_core(intent).index()
+    for words in (index["SR-040"].title, index["SR-041"].title, "Does the pane draw",
+                  "draw the pane in a real terminal session", "automated tests", "is built"):
+        assert words in asked["question"], words
+    assert "SR-040" not in asked["question"]            # the owner's words, no record IDs
+    prose = {**asked, "question": "Is this the right way to check it?"}
+    _answer(intent, prose, asked["options"][0]["label"])
+    assert _run(intent, *gate) == 1
+    assert "word for word" in capsys.readouterr().err
+    _answer(intent, asked, "Change a check")
+    assert _run(intent, *gate) == 1
+    assert "Change a check" in capsys.readouterr().err
+    assert _verify(intent, "--line", "SR-041", "--by", "evaluator") == 0
+    assert _show(intent) == 0
+    assert _run(intent, *gate) == 0

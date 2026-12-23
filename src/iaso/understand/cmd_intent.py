@@ -384,7 +384,7 @@ def cmd_verify(core: Any, args: argparse.Namespace) -> int:
                                          args.cost or "", args.unchecked or "")
         print(json.dumps(question))
     if args.show:
-        print("\n".join(verification.show(core, args.intent, data, path.parent.parent.name)))
+        print("\n".join(verification.show(core, args.intent, data)))
     save(path, data)
     return 0
 
