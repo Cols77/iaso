@@ -765,7 +765,7 @@ def open_questions_on(core: Any, required: Sequence[str]) -> list[dict[str, Any]
                              "titles": [index[i].title for i in ids if i in index],
                              "header": question.get("header"),
                              "options": list(question.get("options") or ()),
-                             "session": path.parent.name})
+                             "session": path.parent.name, "at": question.get("at")})
     return rows
 
 
@@ -1378,7 +1378,9 @@ def _passed_path(root: Path) -> Path:
 
 def _note_passed(root: Path) -> None:
     """The tree the merge check just let through: only a landing of exactly that tree counts as
-    checked at the next push (a switched-off hold or ``--no-verify`` leaves no note)."""
+    checked at the next push (a switched-off hold or ``--no-verify`` leaves no note). It guards
+    against a landing nobody checked, not against forgery: this file and the landing markers
+    are plain files in ``.iaso/cache``."""
     tree = (_git(root, "write-tree") or "").strip()
     if tree:
         path = _passed_path(root)
@@ -1419,7 +1421,8 @@ def run_hook(core: Any, hook: str = HOOK) -> int:
     report = check(core, hook=hook)
     for line in report.lines or render(report):
         print(line)
-    if not report.exit:
+    # into another branch the check is lighter (DEC-271), and its tree can be the one that lands
+    if not (report.exit or report.skipped) and report.operation == "merge" and report.into_default:
         try:
             _note_passed(Path(core.root))
         except OSError:   # the landing then counts as unchecked: the next push judges it

@@ -3,7 +3,9 @@ took once (owner, 2026-12-23: accept the past, strict from now)."""
 
 from __future__ import annotations
 
+import json
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -16,6 +18,7 @@ from iaso.api import open_core
 from iaso.boundary import backlog, landing, premerge
 from iaso.boundary.landed import landed
 from iaso.boundary.prepush import ZERO, hook_bases
+from iaso.claims import install_commit_msg_hook
 
 pytestmark = pytest.mark.sr("SR-260")
 
@@ -123,7 +126,22 @@ def _held_past(repo: Path) -> tuple[str, str]:
         _branch(repo, n, title)
         git(repo, "merge", "-q", "--no-verify", "--no-ff", "-m", f"land {n}", f"feat-{n}")
     _question_on(repo, "SR-001")
-    return base, _head(repo)
+    at = _head(repo)
+    _ask(repo, at=_filed(repo, at))
+    return base, at
+
+
+def _filed(repo: Path, commit: str, seconds: int = 0) -> str:
+    """The filing time ``seconds`` after ``commit``, as a question carries it."""
+    made = int(git(repo, "show", "-s", "--format=%ct", commit))
+    return datetime.fromtimestamp(made + seconds, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _ask(repo: Path, **changes: str) -> None:
+    """The question on SR-001 with ``changes``, an empty one taken out."""
+    path = repo / ".iaso" / "session" / "s1" / "judge_questions.json"
+    asked = {**json.loads(path.read_text(encoding="utf-8"))[0], **changes}
+    path.write_text(json.dumps([{k: v for k, v in asked.items() if v}]), encoding="utf-8")
 
 
 def test_the_backlog_the_owner_took_lets_the_past_through_until_it_changes(
@@ -131,6 +149,7 @@ def test_the_backlog_the_owner_took_lets_the_past_through_until_it_changes(
     base, at = _held_past(repo)
     assert _push(repo, base, monkeypatch, capsys)[0] == 5
     assert cli.main(["merge-check", "--take-backlog", at, base, "--root", str(repo)]) == 0
+    assert 'question waiting for you: "Is it new?"' in capsys.readouterr().out   # before the y/N
     listed = backlog.taken(open_core(repo))
     assert listed["at"] == at and listed["proofs"] == ["SR-001", "SR-002"]
     assert len(listed["questions"]) == 1 and "new" not in str(listed["questions"])
@@ -156,6 +175,18 @@ def test_the_backlog_the_owner_took_lets_the_past_through_until_it_changes(
     # taken once: it never grows
     assert cli.main(["merge-check", "--take-backlog", _head(repo), base,
                      "--root", str(repo)]) == 1
+
+
+@pytest.mark.parametrize("filed", ["later", "unknown"])
+def test_a_question_not_known_to_be_asked_by_then_is_left_out(
+        repo: Path, monkeypatch, capsys, filed: str) -> None:
+    base, at = _held_past(repo)
+    _ask(repo, at=_filed(repo, at, 60) if filed == "later" else "")
+    assert cli.main(["merge-check", "--take-backlog", at, base, "--root", str(repo)]) == 0
+    assert "Is it new?" not in capsys.readouterr().out
+    listed = backlog.taken(open_core(repo))
+    assert listed["questions"] == [] and listed["proofs"] == ["SR-001", "SR-002"]
+    assert _push(repo, base, monkeypatch, capsys)[0] == 4   # the question still holds
 
 
 def test_only_the_owner_takes_the_backlog(repo: Path, monkeypatch, capsys) -> None:
@@ -184,3 +215,41 @@ def test_a_merge_its_own_check_let_through_lands_as_checked(repo: Path, landings
     git(repo, "commit", "-q", "--no-verify", "-m", "land docs")
     premerge.run_post_commit(repo)
     assert landings == [True]
+
+
+def test_a_check_that_checked_no_landing_is_not_noted(repo: Path) -> None:
+    write(repo, "notes.md", "n\n")
+    git(repo, "add", "-A")
+    assert premerge.run_hook(open_core(repo)) == 0   # no merge in progress: skipped
+    assert not premerge._passed_path(repo).exists()
+    git(repo, "commit", "-q", "--no-verify", "-m", "notes")
+    git(repo, "checkout", "-q", "-b", "feat", "HEAD^")
+    write(repo, "feat.md", "f\n")
+    commit(repo, "feat")
+    git(repo, "merge", "-q", "--no-verify", "--no-ff", "--no-commit", "main")
+    assert premerge.run_hook(open_core(repo)) == 0   # into a branch: the lighter check
+    assert not premerge._passed_path(repo).exists()
+
+
+@pytest.mark.parametrize("two_step", [True, False])
+def test_an_honest_landing_through_the_real_hooks_counts_as_checked(
+        repo: Path, tmp_path: Path, monkeypatch, two_step: bool) -> None:
+    """Nothing is staged between the check and the commit: the noted tree is the landed one."""
+    monkeypatch.setenv("PYTHONPATH", str(Path(premerge.__file__).parents[2]))
+    git(repo, "checkout", "-q", "-b", "docs")
+    write(repo, "notes.md", "n\n")
+    commit(repo, "notes")
+    git(repo, "checkout", "-q", "main")
+    for install in (premerge.install_hook, premerge.install_commit_hook,
+                    premerge.install_post_hook, premerge.install_land_hook,
+                    premerge.install_pre_commit_hook, install_commit_msg_hook):
+        install(repo, sys.executable)
+    if two_step:
+        message = tmp_path / "message.txt"
+        message.write_text("land docs\n", encoding="utf-8")
+        git(repo, "merge", "-q", "--no-ff", "--no-commit", "docs")
+        git(repo, "commit", "-q", "-F", str(message))
+    else:
+        git(repo, "merge", "-q", "--no-ff", "-m", "land docs", "docs")
+    assert git(repo, "rev-parse", "HEAD^2") == git(repo, "rev-parse", "docs")
+    assert premerge._passed(repo)

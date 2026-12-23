@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -109,8 +110,9 @@ def split(core: Any, proofs: Sequence[Mapping[str, Any]], sets: Sequence[Mapping
             }, {"at": listed["at"], **let}
 
 
-def lines(core: Any, let: Mapping[str, Any]) -> list[str]:
-    """What was let through, by title, so the owner sees it at every push."""
+def lines(core: Any, let: Mapping[str, Any], questions: Sequence[str] = ()) -> list[str]:
+    """What was let through, by title, so the owner sees it at every push; the ``questions``'
+    own words only where the owner is asked (``take``)."""
     if not let or not any(let[k] for k in KINDS):
         return []
     index = core.index()
@@ -118,9 +120,22 @@ def lines(core: Any, let: Mapping[str, Any]) -> list[str]:
            "hold this push, and an item holds again once its records change:"]
     out += [f"  proof to show: \"{index[i].title}\"" for i in let["proofs"]]
     out += [f"  set the judge has not approved whole: \"{index[i].title}\"" for i in let["sets"]]
-    if let["questions"]:
+    if questions:
+        out += [f"  question waiting for you: \"{' '.join(q.split())}\"" for q in questions]
+    elif let["questions"]:
         out.append(f"  {len(let['questions'])} question(s) waiting for you")
     return out
+
+
+def _asked_by(core: Any, question: Mapping[str, Any], commit: str) -> bool:
+    """Whether the question was filed no later than ``commit``; one with no readable filing
+    time was not: later work can raise a question on a record that stands."""
+    made = _git(Path(core.root), "show", "-s", "--format=%ct", commit)
+    try:
+        asked = datetime.fromisoformat(str(question.get("at")))
+        return asked.tzinfo is not None and asked.timestamp() <= int(made or "")
+    except ValueError:
+        return False
 
 
 def take(core: Any, commit: str, base: str) -> Any:
@@ -145,14 +160,14 @@ def take(core: Any, commit: str, base: str) -> Any:
     if not report.into_default:
         raise ValueError("run it in the checkout of the default branch")
     records = _set_records(core)
+    questions = [q for q in report.questions if stands(q["records"]) and _asked_by(core, q, at)]
     listed = {"at": at,
               "proofs": [r["id"] for r in report.proofs if stands([r["id"]])],
               "sets": [r["set"] for r in report.unapproved_sets if stands(records[r["set"]])],
-              "questions": [question_id(q["key"]) for q in report.questions
-                            if stands(q["records"])]}
+              "questions": [question_id(q["key"]) for q in questions]}
     if not any(listed[k] for k in KINDS):
         return None
-    for line in lines(core, listed):
+    for line in lines(core, listed, [str(q["question"] or q["key"]) for q in questions]):
         print(line)
     require_owner(COMMAND, "let exactly these through the push check, as yourself (by: owner)?")
     entry = core.log_append("events", "config", {KEY: listed, "by": "owner"})
