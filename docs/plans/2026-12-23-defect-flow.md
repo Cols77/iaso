@@ -57,7 +57,7 @@ fixer never merges, no permanent process, no new store.
 | 3 | The check before any diagnosis | SR-653 | `selfdebug.py`, `agents/checker.md` |
 | 4 | Diagnosis verdicts and their next steps | SR-654, SR-328 | `selfdebug.py`, `agents/diagnoser.md` |
 | 5 | Failed rounds explained; rounds on one model; stop on a repeat | SR-655, SR-326, SR-388 | `selfdebug.py`, `agents/reviewer.md`, `understand/selfdebug.py` |
-| 6 | One grouped question for stopped cases | SR-656, SR-514, SR-545 | `selfdebug.py`, `understand/selfdebug.py`, `settingspane.py` |
+| 6 | One grouped question for stopped cases | SR-656, SR-514, SR-545 | `selfdebug.py`, `understand/selfdebug.py` |
 | 7 | Landed through a batch or rebuilt branch; tried again; confirmed | SR-657, SR-343 | `debug.py`, `boundary/landing.py` |
 | 8 | The list, and the coordinator who gets it | SR-658, SR-343 | `debug.py`, `hosts/neutral.py`, `guard.py` |
 | 9 | A green fix lands with no question | SR-662, SR-499 | `casestate.py`, `debug.py`, skill text |
