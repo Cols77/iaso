@@ -182,9 +182,10 @@ class Core:
                 self.forget_log()
 
     def log_append_many(self, stream: LogStream,
-                        entries: Sequence[tuple[str, Mapping[str, Any]]]) -> list[LogEntry]:
+                        entries: Sequence[tuple[str, Mapping[str, Any]]], *,
+                        at: float | None = None) -> list[LogEntry]:
         try:
-            return _log.append_many(self.paths, stream, entries)
+            return _log.append_many(self.paths, stream, entries, at=at)
         finally:
             # A failed batch can have persisted a prefix, which subsequent jobs must see.
             if stream == "events":

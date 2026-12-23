@@ -383,6 +383,12 @@ REPLY_NOT_READ_AGAIN = ('The owner replied to the question "{question}" in their
                         "offering only the options to pick.")
 STEPS_SKIPPED = ("iaso ran out of time answering the owner's reply and did not run: {steps}. "
                  "What they said is logged; what it closes may stay open and be asked again.")
+ANSWER_KEPT = ("iaso: the owner's answer is kept, but not processed yet: iaso could not finish "
+               "now. It does so by itself at the owner's next message or answer; do not ask the "
+               "question again.")
+KEPT_LOGGED = ("iaso: the owner's earlier answer, kept when iaso could not finish, is logged "
+               "now: "
+               "{answers}. Do not ask it again unless a line below says so.")
 CONFIRM_YOU_SAID = "you said: {evidence}"
 JUDGE_APPROVED = "approved on your behalf by the judge"   # SR-251: "N approved on ..."
 AWAITS_QUESTIONS = ("awaits you: {n} question{s} about what you asked ({said}); the agent asks "

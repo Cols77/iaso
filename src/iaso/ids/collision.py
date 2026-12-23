@@ -7,8 +7,9 @@
    one record path since their merge base as two records, resolved by hand to a
    single file (``kept-one``): the other record is lost from the tree, so the path is still
    a collision until ``iaso merge-fix`` renumbers the incoming record (its ``renumber``
-   event names it). Every entry point (``iaso check --merge``, ``iaso merge-check``, the
-   pre-push hook, ``iaso merge-fix``) reads collisions through ``collisions`` only.
+   event names it), or it was renumbered by hand (``_by_hand``). Every entry point
+   (``iaso check --merge``, ``iaso merge-check``, the pre-push hook, ``iaso merge-fix``)
+   reads collisions through ``collisions`` only.
 4. ``preview(core, ref)``: records added on both ``HEAD`` and ``ref`` since their merge base
    with the same ID holding two records (read only).
 
@@ -157,23 +158,24 @@ def _rev(root: Path, name: str) -> str | None:
     return result.stdout.decode().strip() or None if result.returncode == 0 else None
 
 
-def merges(root: Path, base: str | None) -> list[tuple[str, str]]:
-    """``(first parent, incoming parent)`` of the merge in progress (``MERGE_HEAD``) and of
+def merges(root: Path, base: str | None) -> list[tuple[str, str, str]]:
+    """``(first parent, incoming parent, result)`` of the merge in progress (``MERGE_HEAD``) and of
     every merge commit after ``base`` (``base..HEAD``); without ``base``, the merge in
-    progress, else ``HEAD`` when it is a merge commit (the pair ``iaso merge-fix`` fixes)."""
-    out: list[tuple[str, str]] = []
+    progress, else ``HEAD`` when it is a merge commit (the pair ``iaso merge-fix`` fixes). The
+    result is the merge commit, or ``""`` (the index) while the merge is in progress."""
+    out: list[tuple[str, str, str]] = []
     merge_head = _rev(root, "MERGE_HEAD")
     if merge_head:
-        out.append(("HEAD", merge_head))
+        out.append(("HEAD", merge_head, ""))
     if base is None:
         second = None if merge_head else _rev(root, "HEAD^2")
         if second:
-            out.append(("HEAD^1", second))
+            out.append(("HEAD^1", second, "HEAD"))
         return out
     listed = git(root, "rev-list", "--merges", "--parents", f"{base}..HEAD")
     for line in listed.stdout.decode().splitlines():
         parts = line.split()
-        out.extend((parts[1], other) for other in parts[2:])
+        out.extend((parts[1], other, parts[0]) for other in parts[2:])
     return out
 
 
@@ -210,6 +212,29 @@ def same_record(first: str | None, second: str | None) -> bool:
     return first_hash is not None and first_hash == _hash(second)
 
 
+def _hash_without_id(text: str) -> str | None:
+    from iaso.ids.rewrite import parse
+    from iaso.model import record_hash
+
+    parsed = parse(text)
+    return record_hash({**parsed[0], "id": None}, parsed[1]) if parsed is not None else None
+
+
+def _by_hand(core: Any, kept: str, incoming: str, merged: str | None) -> bool:
+    """Whether one record was renumbered by hand, with no ``renumber`` event, and none is lost:
+    it stands under another ID, unchanged but for ID and links, and the other one stands too or
+    is what the merge gave the ID to (``merged``; it may have been reworded since)."""
+    root, taken = Path(core.root), id_of(kept, "")
+    standing: dict[str | None, set[str]] = {}
+    for record_id, record in core.index().items():
+        text = (root / record.path).read_text(encoding="utf-8", errors="replace")
+        standing.setdefault(_hash_without_id(text), set()).add(record_id)
+    standing.pop(None, None)
+    return any(standing.get(_hash_without_id(moved), set()) - {taken}
+               and (_hash_without_id(other) in standing or same_record(merged, other))
+               for moved, other in ((incoming, kept), (kept, incoming)))
+
+
 def kept_one(core: Any, base: str | None, reported: set[str]) -> list[Collision]:
     """Record paths both parents of a merge added as two records that the merge
     resolved to one file, unless a ``renumber`` already moved the incoming record."""
@@ -220,7 +245,7 @@ def kept_one(core: Any, base: str | None, reported: set[str]) -> list[Collision]
     fixed = renumbered(core)
     out: list[Collision] = []
     seen = set(reported)
-    for ours, theirs in pairs:
+    for ours, theirs, result in pairs:
         fork = git(root, "merge-base", ours, theirs)
         if fork.returncode != 0:
             continue
@@ -234,12 +259,13 @@ def kept_one(core: Any, base: str | None, reported: set[str]) -> list[Collision]
             root, "ls-tree", "-r", "--name-only", "-z", start).stdout.decode(
                 "utf-8", "replace").split("\0")}
         both = [p for p in both if p.rsplit("/", 1)[-1] not in held]
-        texts = blobs(root, [f"{side}:{p}" for p in both for side in (ours, theirs)])
+        texts = blobs(root, [f"{side}:{p}" for p in both for side in (ours, theirs, result)])
         for n, path in enumerate(both):
-            kept, incoming = texts[2 * n], texts[2 * n + 1]
+            kept, incoming = texts[3 * n], texts[3 * n + 1]
             if kept is None or incoming is None or same_record(kept, incoming):
                 continue
-            if (id_of(incoming, path), _hash(incoming)) in fixed:
+            if (id_of(incoming, path), _hash(incoming)) in fixed \
+                    or _by_hand(core, kept, incoming, texts[3 * n + 2]):
                 continue
             seen.add(path)
             out.append(Collision(id=id_of(kept, path), paths=(path,),

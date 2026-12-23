@@ -24,6 +24,7 @@ Standard library only: the hook imports it on every guarded tool call."""
 
 from __future__ import annotations
 
+import posixpath
 import re
 import shlex
 from collections.abc import Iterable, Mapping, Sequence
@@ -90,6 +91,8 @@ MARKER_REASON = ("iaso: refused: the command names the agent session marker; the
                  "reads, changes or removes it.")
 LOG_REASON = ("iaso: refused: iaso's log under .iaso/log/ is written by iaso alone; the agent "
               "never edits it.")
+OWNER_REASON = ("iaso: refused: the owner store holds the owner's own words, written by iaso's "
+                "hooks alone; the agent never edits it.")
 # a record written by hand never reaches the judge, so its loop waits forever (SR-593, SR-595)
 RECORD_REASON = ("iaso: refused: records (intents, requirements, decisions, features) are "
                  "written only through `iaso capture --prompt <digest> --file <doc.json>`, "
@@ -361,6 +364,11 @@ def _paths(tool_input: Mapping[str, Any]) -> Iterable[str]:
             yield edit["file_path"]
 
 
+def _inside(path: str, folder: str) -> bool:
+    """``path``, absolute or relative, names ``folder`` or something in it, however it is
+    spelled (``./``, ``../``, ``\\``, other case: two of the platforms ignore it)."""
+    norm = posixpath.normpath("/" + path.replace("\\", "/")).lower() + "/"
+    return f"/{folder}/" in norm
 def _under_log(path: str) -> bool:
     from iaso import access  # SR-593: the log is a row of the access table
 
@@ -382,8 +390,10 @@ def denied(tool: str, tool_input: Mapping[str, Any] | None) -> str | None:
     if tool == "Bash" or tool == "PowerShell":
         return denied_command(str(tool_input.get("command") or ""))
     if tool in EDIT_TOOLS:
-        if any(_under_log(p) for p in _paths(tool_input)):
+        if any(_inside(p, ".iaso/log") for p in _paths(tool_input)):
             return LOG_REASON
+        if any(_inside(p, "iaso-owner") for p in _paths(tool_input)):   # SR-537
+            return OWNER_REASON
         if any(is_record_file(p) for p in _paths(tool_input)):
             return RECORD_REASON
     return None

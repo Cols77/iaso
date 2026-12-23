@@ -30,7 +30,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import UTC, datetime
 from functools import cached_property
 from pathlib import Path
@@ -574,10 +574,13 @@ def _resolved(root: Any, raw: Any) -> list[tuple[Mapping[str, Any], Mapping[str,
     return out
 
 
-def _logged_questions(root: Any, session: str) -> list[Mapping[str, Any]]:
+def _logged_questions(root: Any, session: str, *,
+                      heads: Callable[[], set[str] | None] | None = None,
+                      ) -> list[Mapping[str, Any]]:
     asked = list({id(w) if "id" not in w else w["id"]: w for _, w in _resolved(
         root, files.read_json(questions_path(root, session)))}.values())
-    gone = _gone_branches(Path(root), {str(q["branch"]) for q in asked if q.get("branch")})
+    gone = _gone_branches({str(q["branch"]) for q in asked if q.get("branch")},
+                          heads or (lambda: _heads(Path(root))))
     return [q for q in asked if str(q.get("branch")) not in gone]
 
 
@@ -587,14 +590,19 @@ def _git(root: Path, *args: str) -> str | None:
     return run(root, *args)
 
 
-def _gone_branches(root: Path, branches: set[str]) -> set[str]:
-    """SR-216 EX-6: those of ``branches`` that no local ref names any more (merged and deleted,
-    a squash merge included), by one ``git for-each-ref``, none when no question has a branch;
-    when git cannot answer nothing is gone."""
-    if not branches:
-        return set()
+def _heads(root: Path) -> set[str] | None:
+    """The repository's local branches, the same from each of its checkouts; None when git
+    cannot answer."""
     out = _git(root, "for-each-ref", "--format=%(refname:short)", "refs/heads")
-    return branches - set(out.split()) if out is not None else set()
+    return set(out.split()) if out is not None else None
+
+
+def _gone_branches(branches: set[str], heads: Callable[[], set[str] | None]) -> set[str]:
+    """SR-216 EX-6: those of ``branches`` that no local ref names any more (merged and deleted,
+    a squash merge included); ``heads`` is not asked when no question has a branch, and when
+    git cannot answer nothing is gone."""
+    known = heads() if branches else None
+    return branches - known if known is not None else set()
 
 
 def _stamp(question: dict[str, Any], branch: str) -> dict[str, Any]:
@@ -652,12 +660,13 @@ def _ids_of(question: Mapping[str, Any]) -> set[str]:
     return {str(r.get("id")) for r in question.get("records") or () if isinstance(r, Mapping)}
 
 
-def unanswered(core: Any, session: str, *, closures: Any = None) -> list[Mapping[str, Any]]:
+def unanswered(core: Any, session: str, *, closures: Any = None,
+               heads: Any = None) -> list[Mapping[str, Any]]:
     """The session's judge questions no question-answer entry answers yet, by its question's
     key or the keys it was matched to (``asked.key``, ``asked.keys``: SR-362, the agent's
     wording covering several); 'Study it first' answers nothing (SR-336). Reads no record (the hook
     calls it)."""
-    asked = _logged_questions(core.root, session)
+    asked = _logged_questions(core.root, session, heads=heads)
     if not asked:
         return []
     keys, topics = closures() if closures is not None else _closures(core)
@@ -667,9 +676,9 @@ def unanswered(core: Any, session: str, *, closures: Any = None) -> list[Mapping
 def unanswered_anywhere(core: Any) -> list[Mapping[str, Any]]:
     """Every session folder's unanswered judge questions, once per key: an answer given in a
     live session settles a question an ended session or the CLI ("cli") filed."""
-    (keys, topics), out = _closures(core), {}
+    (keys, topics), out, read = _closures(core), {}, QuestionRead(core)
     for path in sorted((state_dir(Path(core.root)) / "session").glob(f"*/{QUESTIONS_FILE}")):
-        for q in _logged_questions(core.root, path.parent.name):
+        for q in _logged_questions(core.root, path.parent.name, heads=lambda: read.heads):
             if not _closed(q, keys, topics):
                 out.setdefault(q.get("key"), q)
     return list(out.values())
@@ -694,17 +703,18 @@ def unanswered_siblings(core: Any, session: str) -> list[tuple[Any, Mapping[str,
     from iaso.api import open_core
 
     out: list[tuple[Any, Mapping[str, Any], bool]] = []
-    for root in log.sibling_roots(core.paths):
-        if not list((Path(root) / ".iaso" / "session").glob(f"*/{QUESTIONS_FILE}")):
-            continue
-        try:
-            other = open_core(root)
-            mine = {q.get("key") for q in unanswered(other, session)}
-            out += [(other, q, q.get("key") in mine) for q in unanswered_anywhere(other)]
-            out += [(other, {"reworded": w}, True) for w in reworded(root, session)
-                    if not w.get("unchecked")]
-        except Exception:  # noqa: BLE001 - a broken checkout never loses the owner's answer
-            continue
+    with log.shared_reads():
+        for root in log.sibling_roots(core.paths):
+            if not list((Path(root) / ".iaso" / "session").glob(f"*/{QUESTIONS_FILE}")):
+                continue
+            try:
+                other = open_core(root)
+                mine = {q.get("key") for q in unanswered(other, session)}
+                out += [(other, q, q.get("key") in mine) for q in unanswered_anywhere(other)]
+                out += [(other, {"reworded": w}, True) for w in reworded(root, session)
+                        if not w.get("unchecked")]
+            except Exception:  # noqa: BLE001 - a broken checkout never loses the owner's answer
+                continue
     return out
 
 
@@ -832,6 +842,10 @@ class QuestionRead:
         return _closures(self.core)
 
     @cached_property
+    def heads(self):
+        return _heads(Path(self.core.root))
+
+    @cached_property
     def statuses(self):
         return self.core.status()
 
@@ -851,7 +865,7 @@ def open_questions(core: Any, session: str, *, statuses: Mapping[str, Any] | Non
     answered since by a decision recording the owner's choice (the owner answered in a typed
     message and the agent captured it): never ask what was said."""
     read = QuestionRead(core) if read is None else read
-    asked = unanswered(core, session, closures=lambda: read.closures)
+    asked = unanswered(core, session, closures=lambda: read.closures, heads=lambda: read.heads)
     if not asked:
         return []
     from iaso.capture.clarify import superseded_ids
@@ -900,11 +914,11 @@ def to_ask(core: Any, session: str) -> list[Mapping[str, Any]]:
     asked = [q for q in open_questions(core, session, read=read)
              if owner.get(q.get("key"), session) == session]
     # SR-540: what an ended session left on this branch's records, read from its own file
-    for other in sorted(mine or ()):
-        if not any(q.get("key") == other for q in asked):
-            asked += [q for s in (state_dir(Path(core.root)) / "session").glob("*")
-                      if s.name != session
-                      for q in open_questions(core, s.name, read=read) if q.get("key") == other]
+    left = sorted((mine or set()) - {q.get("key") for q in asked})
+    if left:   # each session folder once, however many questions were left
+        others = [q for s in (state_dir(Path(core.root)) / "session").glob("*")
+                  if s.name != session for q in open_questions(core, s.name, read=read)]
+        asked += [q for key in left for q in others if q.get("key") == key]
     if ours and session != files.CLI_SESSION:
         have = {q.get("key") for q in asked} | set(owner)   # owned ones are their session's
         asked += [q for q in _cli_questions(core, ours, read) if q.get("key") not in have]
@@ -931,7 +945,8 @@ def _cli_questions(core: Any, ours: set[str],
 
     out: list[Mapping[str, Any]] = []
     for root in (Path(core.root), *log.sibling_roots(core.paths)):
-        if not any(_ids_of(q) & ours for q in _logged_questions(root, files.CLI_SESSION)):
+        if not any(_ids_of(q) & ours for q in _logged_questions(
+                root, files.CLI_SESSION, heads=lambda: read.heads)):
             continue
         try:
             out += open_questions(core if root == Path(core.root) else open_core(root),
@@ -944,15 +959,26 @@ def _cli_questions(core: Any, ours: set[str],
 def _typed_unread(core: Any) -> set[str]:
     """SR-212: the questions the owner replied to in their own words that the tidy job has not
     read yet. Such a reply closes the question it answers (``_closures``); this keeps a copy
-    on its topic, which it does not close, from being put to them before the reading."""
-    waiting: set[str] = set()
+    on its topic, which it does not close, from being put to them before the reading. A mark
+    names the replies it read: one logged later at the earlier time it was given
+    (``log.append_many``'s ``at``) sorts before the mark and was not read."""
+    return {key for keys in _typed_replies(core).values() for key in keys}
+
+
+def _typed_replies(core: Any) -> dict[str, set[str]]:
+    """The digest of each own-words reply still to read, with the question keys it answers."""
+    waiting: dict[str, set[str]] = {}
     for e in core.events():
         if e.kind == "question-answer" and e.payload.get("free_text") \
                 and isinstance(e.payload.get("asked"), Mapping):
-            waiting.add(str(e.payload["asked"].get("key")))
-            waiting.update(map(str, e.payload["asked"].get("keys") or ()))
-        elif e.kind == "answer-read":
-            waiting.difference_update(map(str, e.payload.get("keys") or ()))
+            waiting[e.digest] = {str(e.payload["asked"].get("key")),
+                                 *map(str, e.payload["asked"].get("keys") or ())}
+        elif e.kind == "answer-read" and "answers" in e.payload:
+            for digest in e.payload["answers"]:
+                waiting.pop(str(digest), None)
+        elif e.kind == "answer-read":       # an older mark names the keys alone
+            for keys in waiting.values():
+                keys.difference_update(map(str, e.payload.get("keys") or ()))
     return waiting
 
 

@@ -90,6 +90,8 @@ class MergeReport:
     # report-ba903806 (the pre-push hook): the first-parent commits of the range a landing's
     # own merge check already covered; left out of every section above
     landed: tuple[str, ...] = ()
+    # the listed backlog the pre-push hook let through (``backlog``): {at, proofs, sets, questions}
+    backlog: Mapping[str, Any] = field(default_factory=dict)
 
 
 def as_dict(report: MergeReport) -> dict[str, Any]:
@@ -437,6 +439,12 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
         asked_on += required_records(core, held)
     questions = open_questions_on(core, asked_on)
     sets = _unapproved_sets(core, fork, paths) if into_default else []
+    let_through: dict[str, Any] = {}
+    if hook and into_default:
+        from iaso.boundary.backlog import split
+
+        held, let_through = split(core, proofs, sets, questions)
+        proofs, sets, questions = held["proofs"], held["sets"], held["questions"]
     # report-4901add3: a hidden-regression flag is never a question to the owner; it holds
     # as a failing test, naming the work the judge cascade left (``merge.failing_line``)
 
@@ -455,7 +463,7 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
         not_shown=tuple(_not_shown(core, touched)),
         questions=tuple(questions), proofs=tuple(proofs),
         into_default=into_default, unapproved_sets=tuple(sets),
-        landed=() if coverage is None else tuple(coverage.covered))
+        landed=() if coverage is None else tuple(coverage.covered), backlog=let_through)
     unmerged, conflicts = _merge_state(core, hook, settle)
     report = _replace(report, unmerged=tuple(unmerged), intent_conflicts=tuple(conflicts),
                       uncommitted=tuple(unstaged_iaso(Path(core.root))))

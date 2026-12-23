@@ -422,6 +422,7 @@ def handle(ctx: HookContext, *, verify: Any = LAZY, backend: Any = LAZY) -> Hook
     hard = hard_limit_s(ctx.root)
     with timebox.until(hard - ctx.deadline.elapsed_s() - min(10.0, hard / 2)):
         out = _handle(ctx, verify=verify, backend=backend)
+    out.text = "\n".join(filter(None, [*ctx.kept.retained, out.text]))
     from iaso.understand import loops
 
     got = loops.take_inbox(ctx.root, ctx.session_id)
@@ -452,6 +453,13 @@ def _handle(ctx: HookContext, *, verify: Any = LAZY, backend: Any = LAZY) -> Hoo
             return HookOutput(text="")
         text = owned
     digest = log_prompt(ctx, text)
+    from iaso import ownerstore
+
+    # an answer a cut hook left is finished before anything reads the open questions
+    if ownerstore.kept_answers(ctx.root):
+        from iaso.hosts.claude_code.question_answer import finish_kept
+
+        ctx.kept.retained += finish_kept(ctx)
     origin = prompt_origin(text)[0]
     if origin == "iaso":   # SR-394: a turn of iaso's own words: the build check, no intent
         write_build(ctx)
