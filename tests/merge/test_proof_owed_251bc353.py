@@ -64,6 +64,14 @@ def test_the_question_shows_what_the_run_printed(repo: Path) -> None:
     assert "SR-001 add returns the sum: 3" in asked and "What it printed" in asked
 
 
+def test_the_question_names_a_picture_instead_of_printing_its_bytes(repo: Path) -> None:
+    (repo / "proof").mkdir(exist_ok=True)
+    (repo / "proof" / "shot.png").write_bytes(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\xff")
+    _repo_with_proof(repo, "proof/shot.png")
+    asked = proof.ask(open_core(repo), "SR-001", "s1")["questions"][0]["question"]
+    assert asked.endswith("Open it: proof/shot.png") and "PNG" not in asked
+
+
 @pytest.mark.parametrize("where", ["src/pkg/mod.py", "tests/test_mod.py"])
 def test_no_question_when_the_evidence_is_the_requirements_own_text(repo: Path,
                                                                     where: str) -> None:
