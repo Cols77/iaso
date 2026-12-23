@@ -1028,13 +1028,7 @@ def _deleted_entries(root: Path, base: str) -> list[str]:
     for path in gone:
         kind = path.split("/")[2]
         if kind not in kept:
-            lines: list[bytes] = []
-            for part in log.segment_parts(state_dir(root) / "log" / kind):
-                try:
-                    lines.extend(part.read_bytes().splitlines())
-                except OSError:
-                    pass
-            kept[kind] = {m for m in (_digest_of(line) for line in lines) if m}
+            kept[kind] = log.kept_digests(root, kind)
         if _digest_of(_git(root, "show", f"{base}:{path}") or "") not in kept[kind]:
             rows.append(f"  [log] {path}: committed log entry deleted by this merge and "
                         "kept in no archive segment")

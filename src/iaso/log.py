@@ -266,18 +266,40 @@ def segment_digests(directory: Path | str) -> set[str]:
     out: set[str] = set()
     for part in segment_parts(directory):
         try:
-            data = part.read_bytes()
+            out |= _digests_in(part.read_bytes())
         except OSError:
             continue
-        for line in data.splitlines():
-            if not line.strip():
-                continue
-            try:
-                raw = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(raw, dict) and isinstance(raw.get("digest"), str):
-                out.add(raw["digest"])
+    return out
+
+
+def _digests_in(data: bytes) -> set[str]:
+    out: set[str] = set()
+    for line in data.splitlines():
+        if not line.strip():
+            continue
+        try:
+            raw = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(raw, dict) and isinstance(raw.get("digest"), str):
+            out.add(raw["digest"])
+    return out
+
+
+def kept_digests(root: Path | str, kind: str) -> set[str]:
+    """``segment_digests`` of ``kind``, with the segments git has staged: a work copy keeps no
+    log files on disk (SR-400), so an archived entry read there as lost (report-fb25649a)."""
+    import subprocess
+
+    def git(*args: str) -> bytes:
+        return subprocess.run(["git", *args], cwd=root, capture_output=True).stdout
+
+    folder = state_dir(Path(root)) / "log" / kind
+    out = segment_digests(folder)
+    listed = git("ls-files", "-z", "--", str(folder)).decode("utf-8", "replace")
+    for name in filter(None, listed.split("\0")):
+        if is_segment(name.rsplit("/", 1)[-1]):
+            out |= _digests_in(git("show", f":./{name}"))
     return out
 
 
