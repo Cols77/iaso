@@ -167,6 +167,55 @@ def test_sr568_ex5_no_gap_passes_the_coverage_part(
     assert len(models.ran("coverage")) == 1               # it ran, and found nothing
 
 
+@pytest.mark.sr("SR-568")
+def test_sr568_the_coverage_judge_reads_the_owners_question_tool_answers(
+        intent: Path, models: FakeDispatcher, tmp_path: Path) -> None:
+    """An answer the owner picked in the loop reaches the judge with its question, so it
+    is not named as beyond what they asked; another session's answer does not."""
+    answer = {"via": "question-tool", "session": SESSION, "question": "Which pane?",
+              "answer": "A tabbed pane", "options": [
+                  {"label": "A tabbed pane", "description": "One tab per setting."},
+                  {"label": "One list", "description": "Every setting in one list."}]}
+    other = {**answer, "session": "s2", "answer": "Not mine"}
+    open_core(intent).log_append_many("events", [("question-answer", answer),
+                                                 ("question-answer", other)])
+    models.script = {"coverage": {"findings": []}}
+    assert _clarify(intent, tmp_path) == 0
+    given = models.ran("coverage")[0].inputs["owner_answers"]
+    assert given == [{"question": "Which pane?", "answer": "A tabbed pane",
+                      "meaning": "One tab per setting."}]
+
+
+@pytest.mark.sr("SR-568")
+def test_sr568_the_coverage_judge_sees_the_intents_scope_lists(
+        intent: Path, models: FakeDispatcher, tmp_path: Path) -> None:
+    """The problem answers and the scope live in the intent's will, won't and assumptions: the
+    judge is given them, so what they settle is not named as uncovered."""
+    path = intent / ".iaso" / "intents" / "INT-001.md"
+    path.write_text(path.read_text(encoding="utf-8").replace(
+        "status: proposed\n", "status: proposed\nwill:\n- pick a model\nwont:\n- no chat\n"
+        "assumptions:\n- for the owner\n"), encoding="utf-8")
+    models.script = {"coverage": {"findings": []}}
+    assert _clarify(intent, tmp_path) == 0
+    shown = models.ran("coverage")[0].inputs["intent"]
+    assert (shown["will"], shown["wont"], shown["assumptions"]) == (
+        ["pick a model"], ["no chat"], ["for the owner"])
+
+
+@pytest.mark.sr("SR-568")
+def test_sr568_the_coverage_judge_sees_the_decisions_on_the_intent(
+        intent: Path, models: FakeDispatcher, tmp_path: Path, write_record: Any) -> None:
+    """A choice the owner made is recorded as a decision on the intent or its requirements: the
+    judge is given it, so the point it settles is not raised again."""
+    write_record(intent, "---\nid: DEC-001\ntitle: Which pane?\nstatus: proposed\n"
+                         "question: Which pane?\nchosen: A tabbed pane\n---\n")
+    open_core(intent).add_link("DEC-001", "decides", Target(record="SR-040"))
+    models.script = {"coverage": {"findings": []}}
+    assert _clarify(intent, tmp_path) == 0
+    assert {"question": "Which pane?", "chosen": "A tabbed pane", "why": None} in \
+        models.ran("coverage")[0].inputs["decisions"]
+
+
 # SR-569: fit with the live records ---------------------------------------------------------
 
 OLD = {"intent": {"quote": "tasks can recur every 3 days", "title": "Recurring tasks",
