@@ -18,6 +18,7 @@ from iaso.api import open_core
 from iaso.boundary import backlog, landing, premerge
 from iaso.boundary.landed import landed
 from iaso.boundary.prepush import ZERO, hook_bases
+from iaso.boundary.report import merge_report
 from iaso.claims import install_commit_msg_hook
 
 pytestmark = pytest.mark.sr("SR-260")
@@ -187,6 +188,34 @@ def test_a_question_not_known_to_be_asked_by_then_is_left_out(
     listed = backlog.taken(open_core(repo))
     assert listed["questions"] == [] and listed["proofs"] == ["SR-001", "SR-002"]
     assert _push(repo, base, monkeypatch, capsys)[0] == 4   # the question still holds
+
+
+def test_a_set_let_through_holds_again_on_its_changed_and_added_records_only(
+        repo: Path, monkeypatch) -> None:
+    base = _head(repo)
+    git(repo, "checkout", "-q", "-b", "set")
+    write(repo, ".iaso/intents/INT-002.md", "---\nid: INT-002\ntitle: Big one\nquote: q\n"
+          "readback: r\nmode: escalated\nmembers: [SR-001, SR-002]\n---\n")
+    for n, title in ((1, "First"), (2, "Second")):
+        write(repo, f".iaso/requirements/SR-00{n}.md", _sr(n, title))
+    commit(repo, "set\n\nSR: SR-001")
+    git(repo, "checkout", "-q", "main")
+    git(repo, "merge", "-q", "--no-verify", "--no-ff", "-m", "land set", "set")
+
+    def waiting() -> list[list[str]]:
+        report = merge_report(open_core(repo), base, run_full=False, hook=True)
+        assert bool(report.unapproved_sets) != bool(report.backlog.get("sets"))
+        return [sorted(set(r["waiting"]) - {"INT-002"}) for r in report.unapproved_sets]
+
+    assert waiting() == [["SR-001", "SR-002"]]
+    assert cli.main(["merge-check", "--take-backlog", "HEAD", base, "--root", str(repo)]) == 0
+    assert waiting() == []
+    write(repo, ".iaso/requirements/SR-002.md", _sr(2, "Second", "does it otherwise"))
+    write(repo, ".iaso/requirements/SR-003.md", _sr(3, "Third").replace(
+        "title:", "links:\n- {kind: derives_from, to: INT-002}\ntitle:"))
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "--no-verify", "-m", "change the set\n\nSR: SR-002")
+    assert waiting() == [["SR-002", "SR-003"]]
 
 
 def test_only_the_owner_takes_the_backlog(repo: Path, monkeypatch, capsys) -> None:

@@ -3,9 +3,9 @@
 The owner takes the list in their own terminal (``iaso merge-check --take-backlog COMMIT``):
 their ``config`` event names the commit and the items, and counts only while the owner store
 holds it (SR-537), so nothing an agent writes lets anything through. An item holds no push
-while every record it is about reads as it did at that commit; once one is changed, or a set
-gains a member, it holds again. The list never grows by itself. Only the pre-push hook reads
-it: a landing is held by its own merge check as before.
+while every record it is about reads as it did at that commit; once one is changed it holds
+again, a set on its changed or added records only (SR-516). The list never grows by itself.
+Only the pre-push hook reads it: a landing is held by its own merge check as before.
 """
 
 from __future__ import annotations
@@ -99,12 +99,16 @@ def split(core: Any, proofs: Sequence[Mapping[str, Any]], sets: Sequence[Mapping
     let = {
         "proofs": [r["id"] for r in unconfirmed_proofs(core, sorted(asked["proofs"]))
                    if stands([r["id"]])],
-        "sets": [i for i in sorted(asked["sets"] & set(records))
-                 if stands(records[i]) and not _set_confirmed(core, records[i])],
+        "sets": [],
         "questions": [question_id(q["key"]) for q in open_questions_on(core, list(core.index()))
                       if question_id(q["key"]) in asked["questions"] and stands(q["records"])]}
+    sets = [{**r, "waiting": [m for m in r["waiting"] if not stands([m])]}
+            if r["set"] in asked["sets"] else r for r in held["sets"]]
+    sets = [r for r in sets if r["waiting"]]
+    let["sets"] = [i for i in sorted(asked["sets"] & set(records) - {r["set"] for r in sets})
+                   if not all(_set_confirmed(core, [m]) for m in records[i])]
     return {"proofs": [r for r in held["proofs"] if r["id"] not in let["proofs"]],
-            "sets": [r for r in held["sets"] if r["set"] not in let["sets"]],
+            "sets": sets,
             "questions": [q for q in held["questions"]
                           if question_id(q["key"]) not in let["questions"]],
             }, {"at": listed["at"], **let}
@@ -159,11 +163,11 @@ def take(core: Any, commit: str, base: str) -> Any:
         raise ValueError(report.error)
     if not report.into_default:
         raise ValueError("run it in the checkout of the default branch")
-    records = _set_records(core)
     questions = [q for q in report.questions if stands(q["records"]) and _asked_by(core, q, at)]
     listed = {"at": at,
               "proofs": [r["id"] for r in report.proofs if stands([r["id"]])],
-              "sets": [r["set"] for r in report.unapproved_sets if stands(records[r["set"]])],
+              "sets": [r["set"] for r in report.unapproved_sets
+                       if any(stands([m]) for m in r["waiting"])],
               "questions": [question_id(q["key"]) for q in questions]}
     if not any(listed[k] for k in KINDS):
         return None
