@@ -151,6 +151,8 @@ def open_loop(root: Path, session: str, digest: str, at: str = "") -> Path:
         save(path, {
             "digest": digest, "intent": None, "opened_at": _now(),
             "baseline": design.commit(root, "HEAD"),
+            # SR-569: the requirements already there, also those of an intent this loop extends
+            "earlier": sorted(p.stem for p in state_dir(Path(root)).glob("requirements/SR-*.md")),
             "stages": {stage: {"state": "open"} for stage in STAGES}, "tasks": None,
             "stopped": None})
         _set_stage(root, "", "clarify")
@@ -838,7 +840,8 @@ def _contradictions(core: Any, intent: str, path: Path, data: dict[str, Any],
     from iaso.awareness import early
 
     try:
-        found, notes = early.intent_conflicts(core, intent, verdicts=verdicts)
+        found, notes = early.intent_conflicts(core, intent, verdicts=verdicts,
+                                              earlier=data.get("earlier") or ())
     except Exception as exc:  # noqa: BLE001 - a broken check is said, never a crash of the gate
         print(f"iaso: {intent} was not checked against the live records ({exc})",
               file=sys.stderr)

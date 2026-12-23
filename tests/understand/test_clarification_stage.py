@@ -291,6 +291,30 @@ def test_sr569_ex2_an_overlap_is_a_question_until_answered(
 
 
 @pytest.mark.sr("SR-569")
+def test_sr569_a_requirement_added_under_the_earlier_intent_is_checked_too(
+        repo: Path, models: FakeDispatcher, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture) -> None:
+    """vm-run.SFd6: the agent added its requirement to the intent that was already there, so the
+    earlier requirement passed as the loop's own and the owner was never asked."""
+    from iaso.awareness import early
+    from iaso.capture.capture import capture
+
+    old_int, old_sr = capture(open_core(repo), OLD).written[:2]
+    digest = log_prompt(repo, "/iaso intent tasks repeat", session=SESSION)
+    cmd_intent.open_loop(repo, SESSION, digest)
+    _loop.digest = digest   # type: ignore[attr-defined]
+    capture(open_core(repo), {"intent": old_int, "requirements": NEW["requirements"]})
+    monkeypatch.setattr(early, "_backend", lambda core, backend: _Judge("overlaps"))
+    capsys.readouterr()
+    assert _gate(repo, tmp_path, old_int) == 1
+    assert f"overlaps {old_sr}" in capsys.readouterr().err
+    # answered: both stand
+    capture(open_core(repo), {"intent": old_int, "decisions": [
+        {"question": "Keep both?", "chosen": "Keep both", "decides": [old_sr]}]})
+    assert _gate(repo, tmp_path, old_int) == 0
+
+
+@pytest.mark.sr("SR-569")
 def test_sr569_ex3_no_overlap_no_fit_question(
         repo: Path, models: FakeDispatcher, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture) -> None:
