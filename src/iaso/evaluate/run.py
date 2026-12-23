@@ -156,7 +156,8 @@ def scratch_repo(parent: Path, host: Path | None = None, *, agent: str = "claude
         return root
     from iaso.hosts.claude_code import install
 
-    install.install(root)
+    # the one command ALLOWED_TOOLS lets the agent run; every turn's PATH holds it
+    install.install(root, launcher="path")
     _hear_stand_in(root)
     return root
 
@@ -180,7 +181,7 @@ def _hear_stand_in(root: Path) -> None:
     from iaso.hosts.claude_code import install
 
     settings = install.read_settings(root)
-    prefix = install.choose_launcher(root).hook_prefix
+    prefix = install.choose_launcher(root, "path").hook_prefix
     settings.setdefault("hooks", {}).setdefault("PostToolUse", []).append({
         "matcher": ask_gate.STAND_IN_TOOL,
         "hooks": [{"type": "command", "command": f"{prefix} hook question-answer"}]})

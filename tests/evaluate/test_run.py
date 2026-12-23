@@ -327,3 +327,15 @@ def test_a_question_put_through_the_tool_is_in_the_transcript_and_the_score(tmp_
     assert [(t["role"], t["source"]) for t in turns[:4]] == [
         ("owner", "script"), ("agent", "question"), ("owner", "scripted-owner"), ("agent", "")]
     assert (result.score["questions_asked"], result.score["questions_answered"]) == (2, 2)
+
+
+@pytest.mark.sr("SR-344")
+def test_the_agent_is_told_the_iaso_command_it_may_run(tmp_path, monkeypatch):
+    """With no iaso on the PATH the skills said ``uv run --no-sync iaso``: every step refused."""
+    import shutil
+
+    monkeypatch.setenv("PATH", str(Path(shutil.which("git")).parent))
+    scratch = run.scratch_repo(tmp_path)
+    skill = scratch / ".claude" / "skills" / "iaso-intent" / "SKILL.md"
+    assert "`iaso intent open --wait`" in skill.read_text(encoding="utf-8")
+    assert "uv run --no-sync" not in (scratch / ".claude" / "settings.json").read_text(encoding="utf-8")
