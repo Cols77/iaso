@@ -338,4 +338,5 @@ def test_the_agent_is_told_the_iaso_command_it_may_run(tmp_path, monkeypatch):
     scratch = run.scratch_repo(tmp_path)
     skill = scratch / ".claude" / "skills" / "iaso-intent" / "SKILL.md"
     assert "`iaso intent open --wait`" in skill.read_text(encoding="utf-8")
-    assert "uv run --no-sync" not in (scratch / ".claude" / "settings.json").read_text(encoding="utf-8")
+    settings = scratch / ".claude" / "settings.json"
+    assert "uv run --no-sync" not in settings.read_text(encoding="utf-8")
