@@ -20,7 +20,9 @@ A call of any other tool, the stand-in outside the evaluator's stand-in session
 (``ask_gate.STAND_IN_ENV`` not ``1``) included, is ignored: an agent's own server under that name
 must not speak for the owner (SR-210). The hook approves nothing. During a merge, rebase,
 cherry-pick or revert the entries are staged (``conflicts.stage_choice``) so the commit that
-finishes it carries them (SR-260 EX-28). A dismissed or unanswered question logs nothing. The answer
+finishes it carries them (SR-260 EX-28). The answers are kept on disk before anything slow and
+until they are logged; the next owner hook finishes what a cut left (``finish_kept``).
+A dismissed or unanswered question logs nothing. The answer
 "Study it first" judges nothing either: its entry carries ``study`` (the study serving the
 question), the band's study line names that study and the question waits until it is read
 (``study.study_first``, SR-336).
@@ -31,6 +33,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, TextIO
@@ -143,27 +146,137 @@ def handle(ctx: HookContext) -> HookOutput | None:
             entries[-1].update(unassigned=True, presentations=possible, host_question_id=None)
         if item.get("response_question_id") is not None:
             entries[-1]["response_question_id"] = item["response_question_id"]
-    if any(entry["delivery"] for entry in entries):
-        from iaso.api import open_core
+    if entries:     # on disk before anything slow: a cut from here on loses no answer
+        _keep(ctx, entries, questions)
+    lines = finish_kept(ctx)    # an earlier answer first: the latest one stays the latest
+    lines += _process(ctx, entries, time_left_s(ctx))
+    return HookOutput(additional_context="\n".join(lines)) if lines else None
 
-        prior = {e.payload["delivery"] for e in open_core(ctx.root).events()
-                 if e.kind == "question-answer" and e.payload.get("delivery")}
-        entries = [entry for entry in entries if entry["delivery"] not in prior]
+
+def _keep(ctx: HookContext, entries: list[dict], questions: list) -> None:
+    """Case hook-question-answer-e98405d1: the answers wait in the owner store until they are
+    logged (``_settled``); a cut or an error says so, to the owner and the agent."""
+    from iaso import ownerstore
+
+    try:
+        path = ownerstore.keep_answer(ctx.root, {
+            "root": str(ctx.root), "session": ctx.session_id, "entries": entries,
+            "questions": questions})
+    except OSError as exc:
+        log_error(ctx.root, ctx.name, f"the answer could not be kept before logging it: {exc}")
+        return
+    if path is not None:
+        ctx.extra["kept_answer"] = path
+        ctx.kept.agent = True
+        ctx.keep([owner_text.ANSWER_KEPT])
+
+
+def _settled(ctx: HookContext) -> None:
+    """The answers are in the log: nothing is kept for them any more."""
+    path = ctx.extra.pop("kept_answer", None)
+    if path is not None:
+        path.unlink(missing_ok=True)
+        ctx.keep([])
+
+
+KEPT_TRIES = 3      # then a kept answer is logged with no other step: it never waits for ever
+KEPT_S = 30.0       # the hook that finishes kept answers has its own work to do after them
+
+
+def finish_kept(ctx: HookContext) -> list[str]:
+    """Finish the answers a cut question-answer hook left (``_keep``), in any session and work
+    copy. Only the prompt and question-answer hooks call it: what is logged is the owner's
+    word (SR-537). Returns the lines for this session's agent; another's wait for its next
+    message (``agent_notes.json``). One that fails stays kept for the next hook."""
+    from iaso import ownerstore
+    from iaso.hosts.claude_code.stop import queue_notes
+    from iaso.paths import holds_records
+
+    said: list[str] = []
+    before = list(ctx.kept.lines)
+    for path in ownerstore.kept_answers(ctx.root):
+        if not time_left_s(ctx):
+            break
+        try:
+            given = ownerstore.given_at(path)
+            taken = ownerstore.take_answer(path)
+            if taken is None:
+                continue
+            path, tries = taken
+            held = json.loads(path.read_text(encoding="utf-8"))
+            root, entries = Path(held["root"]), held["entries"]
+            # its own limit and lines: a cut here is told as this hook's, the answer kept again
+            own = HookContext(ctx.name, {"tool_input": {"questions": held["questions"]}},
+                              root if holds_records(root) else ctx.root, held["session"],
+                              ctx.deadline, extra={"kept_answer": path})
+            answers = "; ".join(f'"{e["answer"]}" to "{e["question"]}"' for e in entries)
+        except OSError:
+            continue        # gone or busy: the next hook looks again
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            log_error(ctx.root, ctx.name, f"a kept answer file cannot be read: {path.name}: "
+                                          f"{exc!r}; it is set aside")
+            ownerstore.set_aside(path)
+            continue
+        ctx.keep([*before, owner_text.ANSWER_KEPT])
+        limit = min(KEPT_S, time_left_s(ctx)) if tries < KEPT_TRIES - 1 else 0.0
+        try:
+            lines = _process(own, entries, limit, given)
+        except Exception:  # noqa: BLE001 - it stays kept, and this hook's own work goes on
+            import traceback
+
+            log_error(ctx.root, ctx.name, "a kept answer could not be finished; it stays kept\n"
+                      + traceback.format_exc())
+            continue
+        lines = [owner_text.KEPT_LOGGED.format(answers=answers), *lines]
+        if own.session_id == ctx.session_id:
+            said += lines
+        else:
+            queue_notes(own, lines)
+    ctx.keep(before)
+    ctx.mark("kept answers")
+    return said
+
+
+def _process(ctx: HookContext, entries: list[dict], limit_s: float,
+             given: float | None = None) -> list[str]:
+    """Log the answers not logged yet and do what they settle, in ``limit_s``. ``given``: when
+    the owner gave a kept answer. It is logged at that time, so it never reads as newer than
+    what they said after it; one the host gave no call id is known by its words since then.
+    Returns the lines for the agent."""
     from iaso import timebox
 
     # one limit for the whole run: no step starts once it has passed, and no git call made
     # under it outlasts it (``timebox.cap``)
-    with timebox.until(time_left_s(ctx)):
+    with timebox.until(limit_s):
         skipped: list[str] = []
         lines: list[str] = []
-        matched = _log_answers(ctx, entries, skipped, lines) if entries else []
+        if entries:
+            from iaso.api import open_core
+
+            since = "" if given is None else time.strftime("%Y-%m-%dT%H:%M:%SZ",
+                                                           time.gmtime(given))
+            prior = open_core(ctx.root).events_of(("question-answer",)) \
+                if since or any(entry["delivery"] for entry in entries) else ()
+
+            def is_logged(entry: dict) -> bool:
+                if entry["delivery"]:
+                    return any(e.payload.get("delivery") == entry["delivery"] for e in prior)
+                return bool(since) and any(e.at >= since and all(
+                    e.payload.get(k) == entry[k] for k in ("session", "question", "answer"))
+                    for e in prior)
+
+            entries = [entry for entry in entries if not is_logged(entry)]
+            ctx.mark("already logged")
+        if not entries:
+            _settled(ctx)
+        matched = _log_answers(ctx, entries, skipped, lines, given) if entries else []
         _step(ctx, skipped, "close-shared", lambda: _close_shared(ctx, matched))
         _step(ctx, skipped, "note-asked", lambda: _note_asked(ctx, matched))
         if skipped:
             lines.append(owner_text.STEPS_SKIPPED.format(steps=", ".join(skipped)))
             log_error(ctx.root, ctx.name, "no time left under the hard limit; steps not "
                                           "started: " + ", ".join(skipped))
-    return HookOutput(additional_context="\n".join(lines)) if lines else None
+    return lines
 
 
 def _close_shared(ctx: HookContext, keys: list[str]) -> None:
@@ -299,7 +412,7 @@ def _read_replies(core: Any, ctx: HookContext, entries: list[dict], lines: list[
 
 
 def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
-                 lines: list[str]) -> list[str]:
+                 lines: list[str], given: float | None = None) -> list[str]:
     """Case hook-question-answer-e98405d1: the owner's answers are logged whatever time is
     left. Before the log write, the matching and the three steps that rewrite pending question
     files each start only with time left (an answer logged unmatched leaves its question open,
@@ -310,7 +423,7 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     ``note_asked`` runs after the log write, when they are no longer open."""
     from iaso.api import open_core
     from iaso.mergedriver.conflicts import stage_choice
-    from iaso.understand import gate, judge
+    from iaso.understand import files, gate, judge
 
     core = open_core(ctx.root)
     key_of = judge.question_key
@@ -324,18 +437,29 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     # a reply that is no answer is logged as the owner's words, flagged ``non_answer``, and
     # closes nothing: every reader of question-answer entries skips the flag (SR-468)
     live = [e for e in assigned if not e.get("non_answer")]
-    matched = _step(ctx, skipped, "match", lambda: _match(core, ctx, live), [])
+    matched = _step(ctx, skipped, "match", lambda: _match(core, ctx, live, lines), [])
     _step(ctx, skipped, "conflicts",
           lambda: _apply_conflicts(core, ctx.session_id, live, key_of, lines,
                                    (ctx.data.get("tool_input") or {}).get("questions") or []))
-    _step(ctx, skipped, "early", lambda: lines.extend(_early_answers(core, ctx.session_id, live)))
+    closing: list[tuple[Path, list]] = []   # what the proof answers close, once logged
     explained: list[dict] = []    # proof answers _tag_proofs already said were not counted
     elsewhere = _step(ctx, skipped, "proofs",
-                      lambda: _tag_proofs(core, ctx.session_id, live, key_of, lines,
-                                          explained), [])
+                      lambda: _tag_proofs(core, ctx.session_id, live, key_of, closing,
+                                          lines, explained), [])
     _step(ctx, skipped, "waivers", lambda: _tag_waivers(core, ctx.session_id, live, key_of))
     _say_uncounted([e for e in live if not any(e is x for x in explained)], lines)
-    logged = core.log_append_many("events", [("question-answer", e) for e in entries])
+    logged = core.log_append_many("events", [("question-answer", e) for e in entries],
+                                  at=given)
+    for path, still_asked in closing:
+        files.write_json_atomic(path, still_asked)
+    _settled(ctx)
+    # SR-259: after the log write, so the decision's approval cites the logged answer
+    digest_of = {id(e): x.digest for x, e in zip(logged, entries, strict=True)}
+    _step(ctx, skipped, "early", lambda: lines.extend(_early_answers(
+        core, ctx.session_id, live, [digest_of.get(id(e), "") for e in live])))
+    # after the answers are logged: a store it cannot read never costs an answer its entry
+    _step(ctx, skipped, "replaced",
+          lambda: _say_replaced(core, live, set(matched or ()), key_of, lines))
     from iaso.awareness import edit_conflict
 
     edit_conflict.apply_answers(core, ctx.session_id, live)
@@ -373,7 +497,13 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     return matched
 
 
-def _match(core: Any, ctx: HookContext, entries: list[dict]) -> list[str]:
+EARLIER_APPLIED = ("iaso: the owner's answer \"{answer}\" to an earlier version was applied to "
+                   "the question asked now: \"{new}\". Tell the owner, so they can object if "
+                   "it does not fit.")
+
+
+def _match(core: Any, ctx: HookContext, entries: list[dict],
+           lines: list[str] | None = None) -> list[str]:
     """Tag each entry that answers a judge question (``asked``) or asks for its study first.
     Returns the keys of the questions matched."""
     from iaso.present import owner_text
@@ -386,7 +516,10 @@ def _match(core: Any, ctx: HookContext, entries: list[dict]) -> list[str]:
     left = own + [q for q in judge.unanswered_anywhere(core)
                   if q.get("key") not in {o.get("key") for o in own}]
     key_of = judge.question_key
-    worded = {w.get("key"): w for w in judge.reworded(core.root, ctx.session_id)}
+    # SR-609 EX-2: a wording the judge has not found to ask the same thing answers nothing it
+    # covers; the owner's answer to it binds once the check passes (``judge.bind_checked``)
+    worded = {w.get("key"): w for w in judge.reworded(core.root, ctx.session_id)
+              if not w.get("unchecked")}
     # a question a worktree's judge raised (and the agent's wording of it, made there) is
     # answered by the owner's answer given where the hook root is another checkout
     here = {q.get("key") for q in left}
@@ -406,10 +539,13 @@ def _match(core: Any, ctx: HookContext, entries: list[dict]) -> list[str]:
         covers = (worded.get(key) or {}).get("covers") or ()
         found = next((q for q in left if q.get("key") == entry.get("host_question_id")), None)
         if found is None:
-            candidates = [q for q in left if key_of(str(q.get("question") or "")) == key]
+            # one identity pointed to from several sessions is one candidate
+            candidates = list({str(q.get("key")): q for q in left
+                               if key in (q.get("key"), *(q.get("earlier") or ()))
+                               or key_of(str(q.get("question") or "")) == key}.values())
             if len(candidates) == 1:
                 found = candidates[0]
-            elif covers:
+            elif covers:     # SR-362: the agent's wording
                 found = next((q for q in left if q.get("key") in covers), None)
         if found is not None and entry["answer"] == owner_text.STUDY_FIRST:
             from iaso import study
@@ -421,6 +557,11 @@ def _match(core: Any, ctx: HookContext, entries: list[dict]) -> list[str]:
                 study.study_first(ctx.root, ctx.session_id, served["slug"])
                 entry["study"] = served["slug"]
         elif found is not None:
+            if lines is not None and key != found.get("key") \
+                    and key in (found.get("earlier") or ()):   # SR-362: said, never silent
+                lines.append(EARLIER_APPLIED.format(
+                    answer=" ".join(str(entry["answer"]).split())[:120],
+                    new=" ".join(str(found.get("question") or found["key"]).split())[:200]))
             # SR-362 EX-1: an answer to the agent's wording answers every question it covers
             merged = [found, *(q for q in left if q is not found and q.get("key") in covers)]
             if str(found.get("job") or "").startswith("reply:"):
@@ -638,6 +779,34 @@ def _say_uncounted(entries: list[dict], lines: list[str]) -> None:
             lines.append(WAIVE_NOT_COUNTED.format(waive=WAIVE, question=short))
 
 
+REPLACED_NOT_COUNTED = ("iaso: the owner's answer to \"{old}\" was not counted: iaso has since "
+                        "replaced that question. Tell the owner, then ask what it asks now: "
+                        "{new}")
+
+
+def _say_replaced(core: Any, entries: list[dict], matched: set[str], key_of: Any,
+                  lines: list[str]) -> None:
+    """SR-609: an answer to a question the judge replaced (it judged the records again) closes
+    nothing; it is said, with the questions asked now, never dropped silently."""
+    from iaso import questions
+
+    # every answer matched to no question, linked to the questions now asked or not (one
+    # question the judge split in two matches neither): never lost without a word
+    entries = [e for e in entries if not e.get("asked") and not e.get("study")]
+    if not entries:
+        return
+    replaced = {str(e.payload.get("key")) for e in core.log_read("events", ["question-withdrawn"])
+                if e.payload.get("reason") == "re-judged"}
+    for entry in entries:
+        key = key_of(str(entry.get("question") or ""))
+        now = questions.replacing(core.root, key) if key in replaced else []
+        if now:
+            lines.append(REPLACED_NOT_COUNTED.format(
+                old=" ".join(str(entry["question"]).split())[:120],
+                new="; ".join(f'"{" ".join(str(q.get("question") or q["key"]).split())[:200]}"'
+                              for q in now)))
+
+
 NOT_APPLIED = ("iaso: your answer on {ic} was not applied ({why}): the conflict stays open; "
                "its question is closed, ask it again with iaso conflict ask {ic}")
 WITHOUT_VERSIONS = ("iaso: no answer was applied to {ic}: the question was asked without the two "
@@ -647,11 +816,11 @@ NOT_FILED = ("iaso: no answer was applied to {ic}: that question was not filed w
              "conflict stays open, file its question with iaso conflict ask {ic} and ask it")
 
 
-def _early_answers(core, session: str, entries: list[dict]) -> list[str]:
+def _early_answers(core, session: str, entries: list[dict], digests: list[str]) -> list[str]:
     """SR-259: the owner's pick to an early conflict question ``iaso conflict ask`` filed."""
     from iaso.awareness.answer import ASKED_FILE, apply_asked
 
-    return apply_asked(core, _pending_files(core, session, ASKED_FILE), entries)
+    return apply_asked(core, _pending_files(core, session, ASKED_FILE), entries, digests)
 
 
 def _apply_conflicts(core, session: str, entries: list[dict], key_of,
@@ -762,15 +931,15 @@ PROOF_NOT_COUNTED = ("iaso: the answer to the proof question of {record} confirm
 
 
 def _tag_proofs(core, session: str, entries: list[dict], key_of,
-                lines: list[str] | None = None,
+                closing: list[tuple[Path, list]], lines: list[str] | None = None,
                 explained: list[dict] | None = None) -> list[tuple[Any, dict]]:
     """DEC-257: each entry answering a pending proof question gets ``proof`` (when
     ``proof.confirmation`` rebuilds that very question from the record, in the checkout that
-    filed it) and that question leaves its ``proof_questions.json``. Returns ``(core, entry)``
-    for the entries tagged from another checkout."""
+    filed it) and that question leaves its ``proof_questions.json``: the caller writes
+    each file in ``closing`` after the log write, so a cut before it never loses the yes.
+    Returns ``(core, entry)`` for the entries tagged from another checkout."""
     from iaso.api import open_core
     from iaso.capture import proof
-    from iaso.understand import files
 
     elsewhere: list[tuple[Any, dict]] = []
     for root, path in _proof_files(core, session):
@@ -816,7 +985,7 @@ def _tag_proofs(core, session: str, entries: list[dict], key_of,
                 entry["proof"] = tag
                 if where is not core:
                     elsewhere.append((where, entry))
-        files.write_json_atomic(path, asked)
+        closing.append((path, asked))
     return elsewhere
 
 

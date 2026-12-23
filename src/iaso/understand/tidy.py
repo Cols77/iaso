@@ -306,15 +306,11 @@ def _read_typed(core: Any, job: Job) -> None:
     from iaso.understand import judge
 
     given = {str(a.get("id")) for a in job.inputs.get("answers") or ()}
-    keys: set[str] = set()
-    for e in _answer_entries(core):
-        asked = e.payload.get("asked")
-        if e.payload.get("free_text") and e.digest in given and isinstance(asked, Mapping):
-            keys.update(map(str, (asked.get("key"), *(asked.get("keys") or ()))))
-    keys &= judge._typed_unread(core)
-    if keys:
-        core.log_append_many("events", [("answer-read", {"session": job.session,
-                                                         "keys": sorted(keys)})])
+    now = {d: keys for d, keys in judge._typed_replies(core).items() if keys and d in given}
+    if now:
+        core.log_append_many("events", [("answer-read", {
+            "session": job.session, "answers": sorted(now),
+            "keys": sorted({key for keys in now.values() for key in keys})})])
 
 
 def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:

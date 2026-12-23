@@ -1,7 +1,12 @@
-"""SR-540, SR-542: the judge's questions, one JSON file each in ``<git common dir>/iaso-questions``.
+"""SR-540, SR-542, SR-609: the judge's questions, one JSON file each in
+``<git common dir>/iaso-questions``.
 
-A question unanswered for 14 days, or all of whose records are superseded, moves to the
-``archive`` subfolder and is never asked again; its records stay unconfirmed."""
+SR-609: each question is kept once, whole, under one identity (``id``): its wording and
+options and the records at the versions asked; a session's file only points to it
+(``judge.questions_path``). An answer moves
+it to the ``answered`` subfolder. A question unanswered for 14 days, or all of whose records are
+superseded, moves to the ``archive`` subfolder and is never asked again; its records stay
+unconfirmed."""
 
 from __future__ import annotations
 
@@ -26,34 +31,91 @@ def _store(root: Path | str) -> Path:
 
 
 def _name(key: str) -> str:
-    """A judge question's key is its wording: the file is named by its hash."""
+    """A question's identity is the hash of the first wording it was raised in."""
     return hashlib.sha1(key.encode("utf-8")).hexdigest()[:16] + ".json"
 
 
+def ident(q: dict[str, Any]) -> str:
+    """The identity a stored question is kept under."""
+    return str(q.get("id") or _name(q["key"])[:-5])
+
+
+def _path(store: Path, q: dict[str, Any]) -> Path:
+    return store / f"{ident(q)}.json"
+
+
 def _read(folder: Path) -> list[dict[str, Any]]:
-    out = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(folder.glob("*.json"))]
-    for q in out:     # a record entry may be stored as a {"id": ...} dict: keep the id string
-        q["records"] = [r["id"] if isinstance(r, dict) else r for r in q.get("records", [])
-                        if not isinstance(r, dict) or "id" in r]
-    return out
+    # records stay as stored ({id, hash} or a bare id): read them through ``ids``
+    return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(folder.glob("*.json"))]
 
 
-def raise_(root: Path | str, session: str, key: str, records: list[str],
-           at: str | None = None) -> None:
+def ids(q: dict[str, Any]) -> set[str]:
+    """The record ids a stored question asks about (an id, or ``{id, hash}``)."""
+    return {str(r.get("id") if isinstance(r, dict) else r) for r in q.get("records") or ()}
+
+
+def raise_(root: Path | str, session: str, key: str, records: list[Any],
+           at: str | None = None, whole: dict[str, Any] | None = None) -> str:
+    """Keep a question (``whole``: the judge's question, wording, options and records at their
+    version) once, under its key: raised again in the same words, it stays the one question
+    (the first session to raise it keeps it). A point re-raised in other words is a question
+    of its own; the judge's job that re-raises it closes the earlier one
+    (``judge._write_questions``), so two different points are never merged by a guess."""
     store = _store(root)
     store.mkdir(parents=True, exist_ok=True)
     when = at or datetime.now(UTC).strftime(_TIME)
     path = store / _name(key)
     if path.exists():
-        return          # asked already: the first session to raise it keeps it, no double asking
-    path.write_text(json.dumps(
-        {"key": key, "session": session, "records": list(records), "at": when}),
-        encoding="utf-8")
+        if whole is not None:
+            kept = json.loads(path.read_text(encoding="utf-8"))
+            kept.update({k: v for k, v in whole.items() if k not in ("at", "session")},
+                        id=path.stem, key=key)
+            path.write_text(json.dumps(kept), encoding="utf-8")
+        return path.stem   # asked already: no double asking
+    entry = {**(whole or {}), "id": path.stem, "key": key, "session": session,
+             "records": list(records if whole is None else whole.get("records") or records),
+             "at": when}
+    path.write_text(json.dumps(entry), encoding="utf-8")
+    return path.stem
+
+
+def replacing(root: Path | str, key: str) -> list[dict[str, Any]]:
+    """The open questions now asked on the records of the closed question ``key`` (the judge
+    replaced it by judging its records again), or [] when ``key`` names no closed question."""
+    gone = next((q for q in _read(_store(root) / "answered") if q.get("key") == key), None)
+    return [q for q in open_(root) if ids(q) & ids(gone)] if gone is not None else []
+
+
+def get(root: Path | str, ident: str) -> dict[str, Any] | None:
+    """The question kept under ``ident``, open, answered or archived."""
+    store = _store(root)
+    for folder in (store, store / "answered", store / "archive"):
+        path = folder / f"{ident}.json"
+        if path.is_file():
+            return json.loads(path.read_text(encoding="utf-8"))
+    return None
 
 
 def answer(root: Path | str, key: str) -> None:
-    """An answer given in any session closes the question."""
-    (_store(root) / _name(key)).unlink(missing_ok=True)
+    """An answer given in any session closes the question, by any of its wordings."""
+    store = _store(root)
+    for q in open_(root):
+        if key in (q.get("key"), *(q.get("earlier") or ())):   # SR-362: or an earlier version
+            (store / "answered").mkdir(exist_ok=True)
+            shutil.move(_path(store, q), store / "answered" / _path(store, q).name)
+
+
+def close(root: Path | str, ident_: str, reason: str) -> None:
+    """SR-609: an open question the judge no longer asks (its record changed) is closed into
+    the archive, noting ``reason``."""
+    store = _store(root)
+    path = store / f"{ident_}.json"
+    if path.is_file():
+        (store / "archive").mkdir(exist_ok=True)
+        q = json.loads(path.read_text(encoding="utf-8"))
+        (store / "archive" / path.name).write_text(json.dumps({**q, "archived": reason}),
+                                                   encoding="utf-8")
+        path.unlink()
 
 
 def end_session(root: Path | str, session: str) -> None:
@@ -70,11 +132,11 @@ def for_session(root: Path | str, session: str,
     store, touched, mine = _store(root), set(records_touched), []
     for q in open_(root):
         if q["session"] != session and (
-                not (store / "ended" / q["session"]).exists() or not set(q["records"]) & touched):
+                not (store / "ended" / q["session"]).exists() or not ids(q) & touched):
             continue
         if q["session"] != session:
             q["session"] = session
-            (store / _name(q["key"])).write_text(json.dumps(q), encoding="utf-8")
+            _path(store, q).write_text(json.dumps(q), encoding="utf-8")
         mine.append(q)
     return mine
 
@@ -103,11 +165,11 @@ def archive_old(root: Path | str, now: datetime) -> None:
     closed = superseded_ids(open_core(Path(root)).index())
     store = _store(root)
     for q in waiting:
-        if judge_pending(root, q["records"]):
+        if judge_pending(root, sorted(ids(q))):
             continue     # an answer is being closed: the judge still reads these records
-        if _age(q, now) > MAX_WAIT or (q["records"] and set(q["records"]) <= closed):
+        if _age(q, now) > MAX_WAIT or (q["records"] and ids(q) <= closed):
             (store / "archive").mkdir(exist_ok=True)
-            shutil.move(store / _name(q["key"]), store / "archive" / _name(q["key"]))
+            shutil.move(_path(store, q), store / "archive" / _path(store, q).name)
 
 
 def archive_keys(root: Path | str, keys: list[str], reason: str) -> list[str]:
@@ -116,12 +178,12 @@ def archive_keys(root: Path | str, keys: list[str], reason: str) -> list[str]:
     store, found = _store(root), {q["key"]: q for q in open_(root)}
     todo = [found[k] for k in keys if k in found]
     for q in todo:
-        if judge_pending(root, q["records"]):
-            raise ValueError(f"the judge is still reading {q['records']}: {q['key'][:60]}")
+        if judge_pending(root, sorted(ids(q))):
+            raise ValueError(f"the judge is still reading {sorted(ids(q))}: {q['key'][:60]}")
     (store / "archive").mkdir(exist_ok=True)
     for q in todo:
-        target = store / "archive" / _name(q["key"])
-        shutil.move(store / _name(q["key"]), target)
+        target = store / "archive" / _path(store, q).name   # kept under its identity
+        shutil.move(_path(store, q), target)
         target.write_text(json.dumps({**q, "archived": reason}), encoding="utf-8")
     return [q["key"] for q in todo]
 

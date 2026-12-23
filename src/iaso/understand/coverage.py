@@ -26,17 +26,55 @@ def _inputs(core: Any, session: str, intent: str, requirements: list[str], since
         if isinstance(entry, dict) and entry.get("session") == session and is_owner_entry(entry) \
                 and str(entry.get("at") or "") >= since:
             words.append(str(entry.get("text") or ""))
+    answers = _answers(core, session, since)
     index = core.index()
 
     def show(rid: str) -> dict[str, Any]:
         rec = index[rid]
+        # SR-634: the intent's will, won't and assumptions hold the problem answers and scope
+        lists = {k: rec.fields[k] for k in ("will", "wont", "assumptions") if rec.fields.get(k)}
         return {"id": rid, "title": rec.title, "statement": rec.fields.get("statement"),
-                "body": rec.body, "examples": [
+                "body": rec.body, **lists, "examples": [
                     {"id": e.id, "given": e.given, "when": e.when, "then": e.then}
                     for e in rec.examples]}
 
-    return {"owner_words": words, "intent": show(intent),
-            "requirements": [show(r) for r in requirements]}
+    # SR-634: the decisions that record the owner's choices on this intent and its requirements
+    mine = {intent, *requirements}
+    decisions = [{"question": d.fields.get("question"), "chosen": d.fields.get("chosen"),
+                  "why": d.fields.get("rationale")}
+                 for d in index.values() if d.kind == "decision"
+                 and any(link.target.record in mine for link in d.links)]
+    return {"owner_words": words, "owner_answers": answers, "intent": show(intent),
+            "requirements": [show(r) for r in requirements], "decisions": decisions}
+
+
+def _answers(core: Any, session: str, since: str) -> list[dict[str, str]]:
+    """SR-634 EX-1: the owner's question-tool answers of the loop, each with its question, read
+    in this checkout and in main's (a loop taken over into a worktree keeps its earlier answers
+    there). A reply flagged as no answer is still the owner's words."""
+    from iaso.api import open_core
+    from iaso.understand.cmd_intent import _checkouts
+    from iaso.words import events_of
+
+    seen: set[tuple[str, str, str]] = set()
+    out: list[dict[str, str]] = []
+    for checkout in _checkouts(Path(core.root)):
+        source = core if checkout == Path(core.root) else open_core(checkout)
+        for e in events_of(source, ("question-answer",)):
+            p = e.payload
+            key = (str(p.get("question") or ""), str(p.get("answer") or ""), str(e.at))
+            if p.get("via") != "question-tool" or p.get("session") != session \
+                    or str(e.at) < since or key in seen:
+                continue
+            seen.add(key)
+            # the picked option's description says what the owner agreed to; the label alone
+            # had the judge raise settled details again
+            meant = [str(o.get("description")) for o in p.get("options") or ()
+                     if isinstance(o, dict) and o.get("label") and o.get("description")
+                     and str(o["label"]) in (key[1], *key[1].split(", "))]
+            out.append({"question": key[0], "answer": key[1],
+                        **({"meaning": " ".join(meant)} if meant else {})})
+    return out
 
 
 def judge(core: Any, session: str, intent: str, requirements: list[str],

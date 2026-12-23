@@ -91,3 +91,33 @@ def test_a_landing_question_filed_in_cli_is_asked_by_the_session_working_on_its_
     wt = _branch_changing_sr001(two_records, tmp_path)
     assert [q["question"] for q in judge.to_ask(open_core(wt), SESSION)] == [ASK_1]
     assert judge.to_ask(open_core(two_records), SESSION) == []   # main's checkout: no work
+
+
+def test_the_questions_ended_sessions_left_are_read_in_one_pass_over_the_sessions(
+        two_records: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Case hook-question-answer-e98405d1: each question left over read every session's folder
+    and git's branch list again, 76 s at each turn's end in a checkout with 126 sessions."""
+    from collections import Counter
+
+    from iaso import questions
+
+    wt = _branch_changing_sr001(two_records, tmp_path)
+    version = open_core(wt).index()["SR-001"].hash
+    left = [{"key": judge.question_key(text), "job": "judge-0000000000000000", "branch": "work",
+             "records": [{"id": "SR-001", "hash": version}], "question": text, "header": "Totals",
+             "options": [{"label": "Up", "description": ""}]}
+            for text in ("Round the tax?", "Round the total?", "Round each line?")]
+    for i in range(5):      # the session's own by the store, held only in the ended ones' files
+        files.write_json_atomic(judge.questions_path(wt, f"ended-{i}"), left[i % 3:i % 3 + 1])
+    for q in left:
+        questions.raise_(wt, SESSION, q["key"], ["SR-001"])
+    read, git_calls = Counter(), []
+    real_open, real_git = judge.open_questions, judge._git
+    monkeypatch.setattr(judge, "open_questions", lambda core, session, **kw: (
+        read.update([session]) or real_open(core, session, **kw)))
+    monkeypatch.setattr(judge, "_git", lambda root, *a: (
+        git_calls.append(a[0]) or real_git(root, *a)))
+    asked = [q["key"] for q in judge.to_ask(open_core(wt), SESSION)]
+    assert asked == sorted(left[i % 3]["key"] for i in range(5)), "each left question, in order"
+    assert max(read.values()) == 1 and len(read) >= 6, f"a session was read again: {read}"
+    assert git_calls.count("for-each-ref") == 1, git_calls

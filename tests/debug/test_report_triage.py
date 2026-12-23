@@ -32,8 +32,7 @@ def _judge(monkeypatch, answer: str | None) -> None:
 
 
 def _asked(repo: Path) -> list[dict]:
-    path = judge.questions_path(repo, stale.current_session(repo))
-    return json.loads(path.read_text("utf-8")) if path.exists() else []
+    return [dict(q) for q in judge._logged_questions(repo, stale.current_session(repo))]
 
 
 def test_ex1_a_fault_is_queued_for_the_fixer_as_today(repo: Path, queued, monkeypatch) -> None:

@@ -176,12 +176,13 @@ def test_ex5_a_fast_forward_starts_the_landing(repo: Path,
                                                monkeypatch: pytest.MonkeyPatch) -> None:
     from iaso.boundary.premerge import run_post_merge
 
-    started: list[tuple[str, str]] = []
-    monkeypatch.setattr(landing, "spawn", lambda root, h, b: started.append((h, b)))
+    started: list[tuple[str, str, bool]] = []
+    monkeypatch.setattr(landing, "spawn",
+                        lambda root, h, b, checked: started.append((h, b, checked)))
     run_git(repo, "config", "iaso.mergeHold", "false")
     sha, before = land_branch(repo, lambda root: docs(root, "x.txt"), ff=True)
     assert run_post_merge(repo) == 0
-    assert started == [(sha, before)]
+    assert started == [(sha, before, False)]   # the hold was off: not a checked landing
 
 
 @pytest.mark.sr("SR-296")

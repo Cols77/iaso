@@ -253,6 +253,68 @@ def shell_writes(command: str, root: Path | str = ".") -> str:
                        lambda m: m.group(0) if m.group(0)[0] in "\"'" else ">", command))
 
 
+def _in_place_files(rest: list[str]) -> list[str]:
+    """The files a ``sed -i`` (awk, perl) edits: its words without options and the script,
+    which is the first plain word unless ``-e``/``-f`` gave it."""
+    kept: list[str] = []
+    script_given = False
+    words = iter(rest)
+    for word in words:
+        if word in ("-e", "-f", "--expression", "--file"):
+            next(words, None)
+            script_given = True
+        elif word.startswith(("--expression=", "--file=")):
+            script_given = True
+        elif not word.startswith("-"):
+            kept.append(word)
+    return kept if script_given else kept[1:]
+
+
+def _copy_dest(rest: list[str]) -> list[str]:
+    """The ``-t DIR`` (``--target-directory``) of a cp or install, the one path it writes."""
+    for i, word in enumerate(rest):
+        if word in ("-t", "--target-directory") and i + 1 < len(rest):
+            return [rest[i + 1]]
+        if word.startswith("--target-directory="):
+            return [word.split("=", 1)[1]]
+        if word.startswith("-t") and not word.startswith("--") and len(word) > 2:
+            return [word[2:]]
+    return []
+
+
+def shell_targets(root: Path | str, command: str) -> list[str]:
+    """SR-591: the checkout paths a command writes: redirect targets, and the path words of a
+    writing command (sed -i, tee, cp, mv, rm, touch ...). Relative paths resolve against the
+    folder a plain ``cd`` earlier in the chain moved to; when where a ``cd`` lands is unclear
+    (a subshell anywhere in the command, ``cd -``, a ``$`` word), they resolve against the
+    checkout, so an unclear scope never lets a frozen file through."""
+    from iaso.guard import _base, _segments, _without_heredocs, _words
+
+    found: list[str] = []
+    here = Path(root)
+    trust_cd = "(" not in command     # the segments lose a subshell's bounds
+    for seg in _segments(_without_heredocs(command)):
+        words = _unwrap(_words(seg))
+        name = _base(words[0]).lower() if words else ""
+        rest = words[1:]
+        if name == "cd":
+            target = next((w for w in rest if w != "--" and not w.startswith("-")),
+                          "-" if "-" in rest else "~")
+            clear = trust_cd and target != "-" and "$" not in target
+            here = here / Path(target).expanduser() if clear else Path(root)
+            continue
+        writes = name in _WRITE_ANY or name in _WRITE_DEST or name in ("patch", "dd") or (
+            name in _IN_PLACE and any(re.fullmatch(r"-[A-Za-z]*i.*|--in-place", w) for w in rest))
+        paths = [w.removeprefix("of=") for w in rest if not w.startswith("-")] if writes else []
+        if writes and name in _IN_PLACE:
+            paths = _in_place_files(rest)
+        elif paths and name in ("cp", "rsync", "install"):   # they only read their sources
+            paths = (name != "rsync" and _copy_dest(rest)) or paths[-1:]   # rsync -t keeps times
+        found += [str(here / Path(w).expanduser()) for w in _redirects(seg) + paths
+                  if w and "$" not in w]
+    return [_rel(root, w) for w in found]
+
+
 def decide(root: Path | str, session: str, tool: str,
            tool_input: dict[str, Any] | None = None,
            data: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -265,7 +327,7 @@ def decide(root: Path | str, session: str, tool: str,
 
         reason = denied(tool, tool_input)
         if reason:
-            return _deny(reason)
+            return _deny(_guard_row(reason, tool, tool_input))
     if tool_input is not None and (tool == "Bash" or tool in EDIT_TOOLS):
         from iaso import main_guard
 
@@ -279,11 +341,26 @@ def decide(root: Path | str, session: str, tool: str,
         reason = scriptjudge.ask(root, command) if scriptjudge.runs_code(command) else None
         if reason:
             return _deny(reason)
-    if tool in EDIT_TOOLS and tool_input is not None and session:   # SR-541
-        from iaso import questionedit
+    if tool in EDIT_TOOLS and tool_input is not None:   # SR-589: the stage and the path only
+        from iaso import stages
 
         try:
-            reason = questionedit.blocks_edit(root, session, _edit_path(tool_input))
+            rel = _rel(root, _edit_path(tool_input))
+            reason = _row_named(stages.frozen(root, rel), rel)
+        except Exception:  # noqa: BLE001 - a hook never blocks on its own failure
+            reason = ""
+        if reason:
+            return _deny(reason)
+    if tool == "Bash" and tool_input is not None:   # SR-591: the same freeze for a shell command
+        from iaso import stages
+        from iaso.guard import RECORD_REASON, is_record_file
+
+        try:
+            targets = shell_targets(root, str(tool_input.get("command") or ""))
+            # SR-593, DEC-876: a record is written through iaso capture alone, at any stage
+            record = next((rel for rel in targets if is_record_file(rel)), None)
+            reason = _row_named(RECORD_REASON, record) if record is not None else next(
+                filter(None, (_row_named(stages.frozen(root, rel), rel) for rel in targets)), "")
         except Exception:  # noqa: BLE001 - a hook never blocks on its own failure
             reason = ""
         if reason:
@@ -328,6 +405,36 @@ def decide(root: Path | str, session: str, tool: str,
             root, session, state.message_digest)))
     return _deny(SHELL_REASON.format(command=shell, reason=reason) if shell
                  else REASON.format(reason=reason))
+
+
+def _row_named(reason: str, rel: str) -> str:
+    """SR-593: ``reason`` with the access row and owner of ``rel`` that refused it ("" stays "")."""
+    from iaso import access
+
+    row = access.row_for(re.sub(r"^\.iaso/wt/[^/]+/", "", rel)) if reason else None
+    if row is None or "access row:" in reason:
+        return reason
+    return f"{reason} (access row: {row.name}, owner: {row.owner})"
+
+
+def _guard_row(reason: str, tool: str, tool_input: dict[str, Any]) -> str:
+    """SR-593: the guard's refusal as the access table words it, row and owner named; the
+    guard's own text stays first, word for word (RECORD_REASON, INT-168 SR-595)."""
+    from iaso import access
+    from iaso.guard import _paths
+
+    if tool in ("Bash", "PowerShell"):
+        got = access.decide_command(str(tool_input.get("command") or ""))
+        return got.message if got.message.startswith(reason) else reason
+    return next((d.message for d in map(access.decide, _paths(tool_input))
+                 if not d.allowed and d.message.startswith(reason)), reason)
+
+
+def _rel(root: Path | str, path: str) -> str:
+    try:
+        return Path(path).resolve().relative_to(Path(root).resolve()).as_posix()
+    except ValueError:
+        return "" if Path(path).is_absolute() else path   # outside the checkout: not frozen
 
 
 def _edit_path(tool_input: dict[str, Any]) -> str:

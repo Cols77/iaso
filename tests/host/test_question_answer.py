@@ -98,8 +98,8 @@ def test_a_stand_in_call_is_logged_like_an_askuserquestion_call(
     assert first.payload["answer"] == "now" and first.payload["via"] == "question-tool"
 
 
-def test_an_answer_in_main_reaches_a_worktrees_judge_question(repo: Path, hook_input,
-                                                              tmp_path: Path) -> None:
+def test_an_answer_in_main_reaches_a_worktrees_judge_question(
+        repo: Path, hook_input, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """report-955ebdc4: a judge question raised in a worktree, which the agent put in its own
     words there (``iaso question reword``), is answered by the owner's question-tool answer
     given in a session whose hook root is the main checkout."""
@@ -115,7 +115,10 @@ def test_an_answer_in_main_reaches_a_worktrees_judge_question(repo: Path, hook_i
         "key": judge.question_key(raised), "question": raised, "job": "j",
         "options": [{"label": "now"}, {"label": "later"}],
         "records": [{"id": "SR-001", "hash": "h"}]}])
+    from iaso.understand import rewordcheck
+
     worded = ASKED["questions"][0]
+    monkeypatch.setattr(rewordcheck, "check_now", lambda core, job: True)   # same meaning
     judge.reword(open_core(wt), "test-session", [judge.question_key(raised)],
                  worded["question"], worded["header"], worded["options"])
     assert judge.unanswered(open_core(wt), "test-session") != []

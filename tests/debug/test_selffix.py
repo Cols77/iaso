@@ -7,6 +7,7 @@ git is real."""
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -208,8 +209,7 @@ def test_ex3_a_changed_meaning_is_one_owner_question_and_no_commit(
     out, _, _ = _fix(iaso_repo, fixer, Meaning(False, "the sum is now rounded to two decimals"))
     assert out.state == "owner" and _state(iaso_repo) == "open"
     assert _fix_commits(iaso_repo) == "0"
-    asked = judge.questions_path(iaso_repo, stale.current_session(iaso_repo))
-    text = asked.read_text("utf-8")
+    text = json.dumps(judge._logged_questions(iaso_repo, stale.current_session(iaso_repo)))
     assert text.count('"key"') == 1 and "rounded to two decimals" in text
     assert "SR-001" not in text.split('"records"')[0]
 

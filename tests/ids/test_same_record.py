@@ -104,3 +104,46 @@ def test_a_record_both_sides_moved_and_reworded_is_not(tmp_path: Path) -> None:
     run_git(root, "add", "-A")
     run_git(root, "commit", "-q", "--no-verify", "--no-edit")
     assert ids.collisions(open_core(root), "HEAD^1") == ()
+
+
+@pytest.mark.parametrize("moved", ["theirs", "ours"])
+@pytest.mark.parametrize("change", ["", "s"])
+def test_a_record_renumbered_by_hand_is_not_unless_a_word_changed(
+        tmp_path: Path, moved: str, change: str) -> None:
+    """The merge gave SR-009 to one side and wrote the other's record again as SR-010."""
+    root = make_repo(tmp_path / "r")
+    run_git(root, "checkout", "-q", "-b", "side")
+    write(root, "SR-009", "export csv", links=LINKS)
+    commit_all(root, "side")
+    run_git(root, "checkout", "-q", "main")
+    write(root, "SR-009", "relay checks")
+    commit_all(root, "main")
+    run_git(root, "merge", "--no-edit", "side", check=False)
+    stays, goes = (("relay checks", "export csv") if moved == "theirs"
+                   else ("export csv", "relay checks"))
+    write(root, "SR-009", stays)
+    write(root, "SR-010", goes + change)
+    run_git(root, "add", "-A")
+    run_git(root, "commit", "-q", "--no-verify", "--no-edit")
+    base = run_git(root, "rev-parse", "HEAD^1").strip()
+    held = ["kept-one"] if change else []
+    assert [c.how for c in ids.collisions(open_core(root), base)] == held
+    write(root, "SR-009", "reworded since")   # the one that kept the ID may change later
+    commit_all(root, "reword")
+    assert [c.how for c in ids.collisions(open_core(root), base)] == held
+
+
+def test_a_record_the_merge_dropped_is_held_though_the_other_stands_twice(tmp_path: Path) -> None:
+    root = make_repo(tmp_path / "r")
+    run_git(root, "checkout", "-q", "-b", "side")
+    write(root, "SR-009", "export csv")
+    commit_all(root, "side")
+    run_git(root, "checkout", "-q", "main")
+    write(root, "SR-009", "relay checks")
+    commit_all(root, "main")
+    run_git(root, "merge", "--no-edit", "side", check=False)
+    write(root, "SR-009", "a third text")
+    write(root, "SR-010", "export csv")
+    run_git(root, "add", "-A")
+    run_git(root, "commit", "-q", "--no-verify", "--no-edit")
+    assert [c.how for c in ids.collisions(open_core(root), "HEAD^1")] == ["kept-one"]
