@@ -191,8 +191,9 @@ def _step(data: Mapping[str, Any], name: str, current: str, i: int) -> dict[str,
             "left": [str(x) for x in stage.get("left") or ()]}
 
 
-def intent_rows(root: Path, agents: Mapping[str, Any] | None,
-                now: datetime) -> list[dict[str, Any]]:
+def intent_rows(root: Path, agents: Mapping[str, Any] | None, now: datetime,
+                proofs: bool = True) -> list[dict[str, Any]]:
+    """``proofs``: name in ``left`` the proofs not shown yet, which reads every log entry."""
     from iaso.api import open_core
     from iaso.capture import proof
     from iaso.understand import clarify, cmd_intent, gate
@@ -216,7 +217,7 @@ def intent_rows(root: Path, agents: Mapping[str, Any] | None,
         tasks = data.get("tasks") if isinstance(data.get("tasks"), Mapping) else {}
         left = [str(x) for x in tasks.get("left") or ()]
         left_tasks = list(left)         # the current step's own tasks, before the proofs and steps
-        if step == "build" and intent:
+        if proofs and step == "build" and intent:
             core = cores[tree.path] = cores.get(tree.path) or open_core(tree.path)
             left += ["proof: " + r["title"] for r in proof.not_shown(
                 core, cmd_intent.requirements_of(core, intent))]

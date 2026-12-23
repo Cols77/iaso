@@ -138,3 +138,13 @@ def test_664_a_message_never_computes_it(busy, monkeypatch) -> None:
     monkeypatch.setattr(overview, "read", lambda *a, **k: pytest.fail("computed in the hook"))
     handle_event(TurnEvent(kind="prompt", root=busy, session_id="s1", host="claude-code",
                            text="where are we?"))
+
+
+def test_664_the_proofs_still_owed_are_not_worked_out_for_it(busy, monkeypatch) -> None:
+    from iaso.capture import proof
+
+    _loop(busy, "s9", "sha256:" + "9" * 64, intent="INT-001",
+          stages={**_passed("clarify", "plan"), "build": {"state": "open"}})
+    monkeypatch.setattr(proof, "not_shown", lambda *a: pytest.fail("reads every log entry"))
+    assert shown(busy)["intents"]["error"] == ""
+    assert any(r["state"].startswith("build") for r in shown(busy)["intents"]["rows"])

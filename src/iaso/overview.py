@@ -41,7 +41,7 @@ def _intents(main: Path, _last: str) -> tuple[list[dict[str, str]], str]:
     from iaso.understand import loops
 
     now = datetime.now(UTC)
-    rows = loops.intent_rows(main, loops.claude_sessions(), now)
+    rows = loops.intent_rows(main, loops.claude_sessions(), now, proofs=False)
     rows.sort(key=lambda r: (not r["live"], [-ord(c) for c in r["last"]]))
     bad = _whole((f for tree in loops.checkouts(main)
                   for f in (tree.path / ".iaso" / "session").glob("*/intent/*.json")), "loop files")
