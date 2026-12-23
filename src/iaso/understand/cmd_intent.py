@@ -49,6 +49,15 @@ BLOCKING = ("high", "medium")
 GATE_OPEN_REASON = "the intent loop reached a clear intent"
 # what a ready check says once the loop is open: its gates are still open, so the next action is
 # capture and the judge, never building (report-26082d0f)
+EXPLORE = (
+    "The check has no question of its own; yours come first. Build nothing yet, and before you "
+    "write any record ask the owner about the problem through the question tool, one question "
+    "per call: who it is for, the situation, what hurts today, what success looks like, what is "
+    "out of scope. Ask them on a small or clear request too, and when an earlier record says the "
+    "same (ask about that overlap after them), before any detail of what to build and before the "
+    "proof. Stop when the problem is clear or the owner says go. Next, capture the intent and "
+    "its requirements as proposed records and submit them for judgment (iaso intent gate clarify "
+    "--intent INT-### --findings FILE); build only after the clarify and plan gates pass.")
 READY_LOOP = ("Nothing in your request needs asking. Build nothing yet: the intent loop's gates "
               "are open. Next, capture the intent and its requirements as proposed records and "
               "submit them for judgment (iaso intent gate clarify --intent INT-### --findings "
@@ -216,7 +225,8 @@ def ready_in_loop(root: Path, session: str, outcome: Any) -> Any:
             and not d.get("handed_to") and not _passed(d, "build")]
     if outcome.state != "ready" or not live or _passed(live[-1], "plan"):
         return outcome
-    told = READY_PLAN if _passed(live[-1], "clarify") else READY_LOOP
+    told = (READY_PLAN if _passed(live[-1], "clarify") else
+            READY_LOOP if live[-1].get("intent") else EXPLORE)   # SR-630: no record yet
     return dataclasses.replace(outcome, lines=[
         told if line == cmd_clarify.READY else line for line in outcome.lines])
 

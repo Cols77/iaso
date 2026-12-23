@@ -37,3 +37,23 @@ def test_the_judges_questions_still_come_all_at_once(repo: Path) -> None:
     data = files.read_json(path)
     cmd_intent.save(path, {**data, "intent": "INT-001"})   # a gate has run
     assert "one per call" not in _ask(repo, 2)
+
+
+@pytest.mark.sr("SR-630")
+def test_a_new_loop_is_told_to_ask_about_the_problem_first(repo: Path) -> None:
+    """A live run went straight to the records: the ready line said nothing needs asking."""
+    from iaso.understand import cmd_clarify
+    from iaso.understand.cmd_clarify import Outcome
+
+    path = cmd_intent.open_loop(repo, "s1", DIGEST)
+
+    def told() -> str:
+        ready = Outcome(state="ready", digest=DIGEST, lines=[cmd_clarify.READY])
+        return " ".join(cmd_intent.ready_in_loop(repo, "s1", ready).lines)
+
+    first = told()
+    for topic in ("who it is for", "situation", "hurts", "success", "out of scope"):
+        assert topic in first
+    assert "Nothing in your request needs asking" not in first
+    cmd_intent.save(path, {**files.read_json(path), "intent": "INT-001"})
+    assert "who it is for" not in told()      # its records are written: on to the gate
