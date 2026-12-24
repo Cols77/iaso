@@ -3,6 +3,7 @@ after the owner's yes. GitHub is a fake ``gh`` on PATH and the reading agent is 
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import sys
@@ -17,7 +18,7 @@ from iaso import coordinator, debug, selfdebug
 from iaso.api import open_core
 from iaso.boundary import landing
 from iaso.contracts import DispatchError
-from iaso.understand import issues, jobs, queue, worker
+from iaso.understand import files, issues, jobs, worker
 from iaso.understand import selfdebug as kind
 
 pytestmark = pytest.mark.sr("SR-661")
@@ -37,6 +38,7 @@ class GitHub:
         self.answers: dict[int, Any] = {}
         self.given: list[dict[str, Any]] = []
         self.commands: list[list[str]] = []
+        self.over: set[str] = set()         # the sessions that ended
 
     def has(self, *found: tuple[int, str, Any]) -> None:
         self.file.write_text(json.dumps(
@@ -51,9 +53,27 @@ class GitHub:
             raise got
         return got
 
-    def look(self) -> Any:
-        job = issues.build(open_core(self.repo), LEAD)
+    def look(self, session: str = LEAD) -> Any:
+        """The check itself, as the owner's yes starts it."""
+        job = issues.build(open_core(self.repo), session, step="read")
         return issues.cascade(open_core(self.repo), job)
+
+    def opens(self, session: str) -> None:
+        """A new session starts, and its worker does what waits."""
+        files.session_dir(self.repo, session).mkdir(parents=True, exist_ok=True)
+        issues.queue_look(open_core(self.repo), session)
+        worker.run_once(open_core(self.repo), session)
+
+    def offer(self, session: str) -> list[str]:
+        return [t for k, t in landing.lines(self.repo, session=session) if k.startswith("look:")]
+
+    def says(self, session: str, label: str) -> None:
+        core = open_core(self.repo)
+        core.log_append_many("events", [("question-answer", {
+            "session": session, "answer": label, "via": "question-tool",
+            "question": "Some issues opened on IASO's GitHub page have not been looked at yet. "
+                        "Should this session look at them?"})])
+        kind.resume_picked(core, session)
 
     def rows(self) -> dict[str, dict[str, Any]]:
         return {c["target"]: c for c in debug.all_cases(self.repo) if c["kind"] == issues.CASE}
@@ -90,8 +110,7 @@ def github(iaso_repo: Path, tmp_path: Path, monkeypatch) -> GitHub:  # noqa: F81
     monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setattr(selfdebug.FixerDispatcher, "__call__",
                         lambda agent, **given: page.answer(agent, **given))
-    monkeypatch.setattr(coordinator, "named", lambda root: LEAD)
-    monkeypatch.setattr(coordinator, "ended", lambda root, session: False)
+    monkeypatch.setattr(coordinator, "ended", lambda root, session: session in page.over)
     monkeypatch.setattr(worker, "start_detached", lambda *a, **k: None)
     return page
 
@@ -180,25 +199,75 @@ def test_only_some_are_asked_one_by_one_and_one_left_is_closed(github: GitHub) -
 def test_an_issue_is_read_once_and_a_limit_keeps_what_was_read(github: GitHub) -> None:
     limit = DispatchError("run", "You've hit your usage limit")
     github.has((4, "a", REAL), (5, "b", limit), (6, "c", QUESTION))
-    assert "1 of 3 read" in github.look().answer["state"]
+    with pytest.raises(issues.Waiting, match="1 of 3 read"):    # it goes on when the limit is over
+        github.look()
     github.has((4, "a", REAL), (5, "b", QUESTION), (6, "c", QUESTION))
     github.look()
     assert [g["issue"]["number"] for g in github.given] == [4, 5, 5, 6]
 
 
-def test_only_the_coordinators_turn_looks_and_once_an_hour(github: GitHub, monkeypatch) -> None:
-    core, made = open_core(github.repo), []
-    monkeypatch.setattr(queue, "enqueue", lambda core, job: made.append(job))
-    issues.queue_read(core, "another session")
-    assert made == []
-    kind.resume_picked(core, LEAD)
-    (job,) = made
-    path = jobs.job_path(github.repo, LEAD, job.id)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("{}", "utf-8")
-    kind.resume_picked(core, LEAD)
-    assert len(made) == 1
-    monkeypatch.setattr(selfdebug, "_own", lambda root: False)      # another project
-    path.unlink()
-    issues.queue_read(core, LEAD)
-    assert len(made) == 1
+def test_ex5_a_new_session_asks_first_and_checks_only_after_the_yes(github: GitHub) -> None:
+    github.has((4, "sums are wrong", REAL), (7, "how?", QUESTION))
+    github.opens("one")
+    (text,) = github.offer("one")
+    assert "Should this session look at them?" in text and "2 to check" in text
+    kind.resume_picked(open_core(github.repo), "one")
+    worker.run_once(open_core(github.repo), "one")
+    assert github.given == [] and github.rows() == {}           # nothing is read before the yes
+    github.says("one", issues.LOOK)
+    worker.run_once(open_core(github.repo), "one")
+    assert [g["issue"]["number"] for g in github.given] == [4, 7]
+    assert github.asked("two") == [] and len(github.asked("one")) == 1   # it asks about them
+    assert github.offer("one") == []
+    github.over.add("one")
+    assert len(github.asked("two")) == 1
+
+
+def test_ex6_no_session_is_asked_while_another_is_at_it(github: GitHub) -> None:
+    github.has((4, "sums are wrong", REAL))
+    github.opens("one")
+    github.opens("two")
+    assert github.offer("one") and github.offer("two")
+    github.says("one", issues.LOOK)
+    assert github.offer("two") == []
+    github.says("two", issues.LOOK)                             # both said yes: one check
+    worker.run_once(open_core(github.repo), "two")
+    assert github.given == []
+    github.over.add("one")                  # it ended before the check: the other yes counts
+    kind.resume_picked(open_core(github.repo), "two")
+    worker.run_once(open_core(github.repo), "two")
+    assert len(github.given) == 1 and list(github.rows()) == ["#4"]
+
+
+def test_not_now_holds_for_that_session_only(github: GitHub) -> None:
+    github.has((4, "sums are wrong", REAL))
+    github.opens("one")
+    github.says("one", issues.NOT_NOW)
+    worker.run_once(open_core(github.repo), "one")
+    assert github.offer("one") == [] and github.given == []
+    github.opens("two")
+    assert len(github.offer("two")) == 1
+
+
+def test_nothing_new_or_another_project_asks_nothing(github: GitHub, monkeypatch) -> None:
+    github.has()
+    github.opens("one")
+    assert github.offer("one") == []
+    monkeypatch.setattr(selfdebug, "_own", lambda root: False)
+    github.has((4, "sums are wrong", REAL))
+    github.opens("two")
+    assert github.offer("two") == []
+    assert jobs.result(github.repo, "two", issues.build(None, "two").id) is None
+
+
+def test_only_a_new_session_looks_not_one_that_goes_on(github: GitHub, hook_input) -> None:
+    from iaso.hosts.claude_code import session_start
+
+    looked = []
+    for source in ("startup", "resume", "compact"):
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(session_start, "hook_budget", lambda name: (lambda root: 60000.0))
+            patch.setattr(issues, "queue_look", lambda core, sid, s=source: looked.append(s))
+            session_start.main(stdin=io.StringIO(hook_input("SessionStart", source=source)),
+                               stdout=io.StringIO(), root=github.repo)
+    assert looked == ["startup"]

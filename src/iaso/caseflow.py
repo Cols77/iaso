@@ -470,7 +470,8 @@ def ask_issues(root: Path, session: str, answered: Callable[[dict[str, Any]], bo
     every = debug.all_cases(root) if every is None else every
     rows = [r for r in every if r.get("state") == "open" and r.get("offered")
             and not (r.get("question") and answered(r))]
-    asked, free = _asker(root, rows, session)
+    # the session that had them checked asks about them
+    asked, free = _asker(root, rows, session, str(rows[-1].get("session") or "") if rows else "")
     if asked or not free or not rows:
         return asked
     if any(r.get("alone") for r in rows):
@@ -522,11 +523,11 @@ def same_failure(one: str, other: str) -> bool:
 # --- the one question about the cases iaso stopped on (SR-656) ---------------------------
 
 
-def _asker(root: Path, rows: list[dict[str, Any]],
-           session: str) -> tuple[dict[str, Any] | None, bool]:
+def _asker(root: Path, rows: list[dict[str, Any]], session: str,
+           first: str = "") -> tuple[dict[str, Any] | None, bool]:
     """``(the question this session already asks about these cases, whether it may ask one)``:
-    one session asks (the coordinator, when the owner named one and it is open), the others
-    wait until it has ended."""
+    one session asks (``first``, else the coordinator the owner named, while it is open), the
+    others wait until it has ended."""
     from iaso import coordinator
 
     for row in rows:
@@ -536,7 +537,8 @@ def _asker(root: Path, rows: list[dict[str, Any]],
         if ask.get("session") and not coordinator.ended(
                 root, str(ask["session"])):
             return None, False
-    lead = coordinator.open_now(root) if rows else ""
+    lead = "" if not rows else first if first and not coordinator.ended(root, first) \
+        else coordinator.open_now(root)
     return None, not lead or lead == session
 
 

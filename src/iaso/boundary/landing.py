@@ -853,6 +853,7 @@ def lines(root: Path, workflow: str = "", session: str = "",
     except (OSError, ValueError, AttributeError):
         pass
     from iaso import caseflow
+    from iaso.understand import issues
 
     # SR-656, SR-657: the cases iaso stopped on, then the landed fixes only the owner's screen
     # shows, each kind in one question at the owner's next turn; SR-654: a case's own question
@@ -864,7 +865,8 @@ def lines(root: Path, workflow: str = "", session: str = "",
             (caseflow.ask_behaviour, "behaviour", "a defect cannot be fixed without the owner's "
                                                   "word"),
             (caseflow.ask_issues, "issues", "defects reported on GitHub wait for the owner's "
-                                            "yes")):
+                                            "yes"),
+            (issues.ask_look, "look", "issues on iaso's GitHub page wait for somebody to look")):
         ask = ask_of(Path(root), session, lambda case: bool(_picked(root, case)), rows)
         if ask:
             labels = "; ".join(f"{o['label']} ({o['description']})" for o in ask["options"])

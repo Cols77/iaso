@@ -106,6 +106,7 @@ def picked(core: Any, case: dict[str, Any]) -> tuple[str, str]:
     hit = last_of(core.paths, "events", ("question-answer",), lambda e: (
         e.payload.get("via") == "question-tool" and not e.payload.get("non_answer")
         and e.payload.get("question") == ask["question"] and e.payload.get("answer") in labels
+        and (not ask.get("here") or e.payload.get("session") == ask["session"])
         and e.digest not in taken))
     return (str(hit.payload["answer"]), str(hit.digest)) if hit is not None else ("", "")
 

@@ -1,8 +1,9 @@
-"""SR-661: the issues people open on iaso's GitHub page, read while a coordinator works.
+"""SR-661: the issues people open on iaso's GitHub page, read by a session the owner said yes to.
 
-At the coordinator's turn, at most once an hour, one background job fetches the open issues and
-has each new one checked by an agent that only reads. Each becomes a case file at once, so no
-issue is read twice: closed with why when it is no defect, else ``offered``: no run starts on it
+A new session looks once, in the background, whether there are issues nobody checked, and asks
+the owner whether it should look at them; never while another open session is at it. On their
+yes each is checked by an agent that only reads and becomes a case file at once, so no issue is
+read twice: closed with why when it is no defect, else ``offered``: no run starts on it
 (``caseflow.held_by``) until the owner says yes to the one question about all of them. iaso
 writes nothing on GitHub, and the issue's own text is kept nowhere."""
 
@@ -27,33 +28,80 @@ kind = "issues"
 stale_check = False
 SCHEMA_ID = "issues.v1"
 schema: dict[str, Any] = {"id": SCHEMA_ID, "type": "object", "required": ["state"],
-                          "properties": {"state": {"type": "string"}}}
+                          "properties": {"state": {"type": "string"},
+                                         "new": {"type": "array", "items": {"type": "integer"}}}}
 VERDICTS = ("defect", "not-a-defect", "unclear", "suspicious")
 READ_SCHEMA = {"type": "object", "required": ["verdict", "what", "why"],
                "additionalProperties": True,
                "properties": {"verdict": {"type": "string", "enum": list(VERDICTS)},
                               **{k: {"type": "string"} for k in ("what", "cause", "steps", "why")}}}
 CASE = "github-issue"       # the case's kind
-AT_ONCE = 5                 # shortcut: the rest at the next hour; raise it if issues pile up
+LOOK, NOT_NOW = "Yes, look at them (Recommended)", "Not now"
 BODY_MAX = 8000
 
 
+def queue_look(core: Any, session: str) -> None:
+    """At the start of a session in iaso's own repository: see whether issues wait."""
+    from iaso.understand import queue
+
+    if session and selfdebug._own(Path(core.root)):
+        queue.enqueue(core, build(core, session))
+
+
 def queue_read(core: Any, session: str) -> None:
-    """Queue this hour's look, at a turn of the coordinator in iaso's own repository."""
-    from iaso import coordinator
+    """Queue the check, once the owner said yes to this session's question."""
     from iaso.understand import queue
 
     root = Path(core.root)
-    if not session or coordinator.named(root) != session or not selfdebug._own(root):
-        return
-    job = build(core, session)
-    if not jobs.job_path(root, session, job.id).exists():
-        queue.enqueue(core, job)
+    if (ask := _question(root, session)) and not _taken(root, session) \
+            and selfdebug.picked(core, {"question": ask})[0] == LOOK:
+        queue.enqueue(core, build(core, session, step="read"))
+
+
+def ask_look(root: Path, session: str, answered: Callable[[dict[str, Any]], bool],
+             every: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
+    """Whether this session should look at the issues nobody checked; None when another does."""
+    ask = _question(root, session, every)
+    return None if ask is None or answered({"question": ask}) or _taken(root, session) else ask
+
+
+def _question(root: Path, session: str,
+              every: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
+    found = jobs.result(root, session, build(None, session).id) if session else None
+    new = (found.answer or {}).get("new") if found and found.status == "ok" else None
+    if not new:
+        return None
+    known = {str(r["id"]) for r in (debug.all_cases(root) if every is None else every)}
+    left = sum(f"github-{n}" not in known for n in new)
+    return {"session": session, "here": True,
+            "question": "Some issues opened on IASO's GitHub page have not been looked at yet. "
+                        "Should this session look at them?",
+            "options": [{"label": LOOK, "description":
+                         f"{left} to check, in the background, by an agent that can only read. "
+                         "You are then asked which real defects to fix; nothing is written on "
+                         "GitHub. Recommended: nobody is on them."},
+                        {"label": NOT_NOW, "description": "This session does not ask again; the "
+                                                          "next new session does."}]
+            } if left else None
+
+
+def _taken(root: Path, session: str) -> bool:
+    """Whether another open session is checking the issues now."""
+    from iaso import coordinator
+
+    job = build(None, "", step="read").id
+    for home in debug._homes(root):
+        for path in files.session_dir(home, session).parent.glob(f"*/jobs/{job}.json"):
+            other = path.parent.parent.name
+            done = jobs.result(home, other, job)
+            if other != session and not (done and done.status == "ok") \
+                    and not coordinator.ended(root, other):
+                return True
+    return False
 
 
 def build(core: Any, session: str, **context: Any) -> Job:
-    return files.make_job(kind, session, SCHEMA_ID,
-                          {"hour": time.strftime("%Y-%m-%dT%H", time.gmtime())})
+    return files.make_job(kind, session, SCHEMA_ID, {"step": context.get("step") or "look"})
 
 
 def recompute(core: Any, job: Job) -> dict[str, Any] | None:
@@ -61,7 +109,7 @@ def recompute(core: Any, job: Job) -> dict[str, Any] | None:
 
 
 def describe(job: Job) -> str:
-    return "reading new issues on iaso's GitHub page"
+    return "reading issues on iaso's GitHub page"
 
 
 def apply(core: Any, job: Job, answer: Any) -> Applied:
@@ -81,6 +129,13 @@ def fetch() -> list[dict[str, Any]]:
     return sorted(json.loads(done.stdout or "[]"), key=lambda i: int(i["number"]))
 
 
+def unread(root: Path, guard: Any = None) -> list[dict[str, Any]]:
+    with selfdebug._out(guard):
+        issues = fetch()
+    known = {str(r["id"]) for r in debug.all_cases(root)}
+    return [i for i in issues if f"github-{int(i['number'])}" not in known]
+
+
 def read(core: Any, session: str, reader: Callable[..., dict[str, Any]] | None = None,
          guard: Any = None) -> str:
     """Check the new issues, each kept as soon as it is read; returns how it ended, in words."""
@@ -88,12 +143,9 @@ def read(core: Any, session: str, reader: Callable[..., dict[str, Any]] | None =
     reader = reader or selfdebug.FixerDispatcher(
         agent="issuereader", schema=READ_SCHEMA, mode="default", tools=selfdebug.READ_ONLY,
         session=session, root=root)
-    with selfdebug._out(guard):
-        issues = fetch()
-    known = {str(r["id"]) for r in debug.all_cases(root)}
-    new = [i for i in issues if f"github-{int(i['number'])}" not in known]
+    new = unread(root, guard)
     _, model = selfdebug._first_model(core.config, None)
-    for n, issue in enumerate(new[:AT_ONCE]):
+    for n, issue in enumerate(new):
         given = {"number": int(issue["number"]), "title": str(issue.get("title") or "")[:300],
                  "body": str(issue.get("body") or "")[:BODY_MAX]}
         try:
@@ -101,11 +153,12 @@ def read(core: Any, session: str, reader: Callable[..., dict[str, Any]] | None =
                 said = reader(round=0, worktree=root, model=model, previous=[], issue=given)
         except Exception as exc:  # noqa: BLE001 - one issue that breaks stops no other
             if selfdebug._limit(exc) == "machine":
-                return f"{n} of {len(new)} read, then a limit was met"
+                # the job waits and goes on with the rest when the limit is over
+                raise Waiting(f"{n} of {len(new)} read, then a limit was met") from exc
             continue
         if said.get("verdict") in VERDICTS:
             _keep(root, given["number"], said, session)
-    return f"{len(new)} new"
+    return f"{len(new)} read"
 
 
 def _keep(root: Path, number: int, said: dict[str, Any], session: str) -> None:
@@ -129,11 +182,14 @@ def cascade(core: Any, job: Job, guard: Any = None, **context: Any) -> Cascaded:
     from iaso.judgment import notice_once
 
     try:
-        return Cascaded({"state": read(core, job.session, guard=guard)}, kind)
+        if job.inputs.get("step") == "read":
+            return Cascaded({"state": read(core, job.session, guard=guard)}, kind)
+        new = [int(i["number"]) for i in unread(Path(core.root), guard)]
+        return Cascaded({"state": f"{len(new)} new", "new": new}, kind)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
-        # nothing waits for it: the next hour looks again (SR-661 EX-4)
+        # nothing waits for it: the next new session looks again (SR-661 EX-4)
         why = " ".join(str(exc).split())[:200]
         line = notice_once(Path(core.root), "github-issues", "iaso: the issues on iaso's GitHub "
-                           f"page could not be read ({why}); nothing waits for them, and iaso "
-                           "looks again later") or ""
+                           f"page could not be read ({why}); nothing waits for them, and the "
+                           "next new session looks again") or ""
         return Cascaded({"state": f"not read: {why}"}, kind, line=line)
