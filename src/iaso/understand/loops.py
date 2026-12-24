@@ -395,10 +395,12 @@ def text(data: Mapping[str, Any]) -> list[str]:
 def owner_answers(root: Path, session: str) -> list[tuple[str, str]]:
     """``(at, answer)`` of the owner's question-tool answers in ``session``, oldest first, from
     the log of every checkout (the agent's question is never read)."""
+    from iaso.paths import IasoPaths
+
     out = set()
     # only the answer files: the whole log of each checkout takes minutes
     for w in checkouts(root):
-        for path in (state_dir(w.path) / "log" / "question-answer").glob("*.json"):
+        for path in IasoPaths(w.path).log_kind_dir("question-answer").glob("*.json"):
             try:
                 e = json.loads(path.read_text("utf-8"))
                 p = e["payload"]

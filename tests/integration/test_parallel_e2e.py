@@ -170,11 +170,13 @@ def test_two_worktrees_propose_change_and_merge(repo: Path, tmp_path: Path) -> N
     from iaso.approvals import approve
 
     approve(open_core(wt_a), ["SR-001", sr_a])               # the owner confirms feat-a's work
+    from iaso.capture.proof import set_plan
+
     # no SR trailers: the records are touched by their files, and a trailer would deliver
     # requirements whose proofs hold a merge into main (SR-260, DEC-256)
     for sr in ("SR-001", sr_a):  # new or reworded: owes a proof, agreed as post-merge
-        ok(wt_a, "proof", sr, "--plan", "see it work", "--kind", "command", "--post-merge")
-    ok(wt_b, "proof", sr_b, "--plan", "see it work", "--kind", "command", "--post-merge")
+        set_plan(open_core(wt_a), sr, "see it work", "command", True, post_reason="needs both")
+    set_plan(open_core(wt_b), sr_b, "see it work", "command", True, post_reason="needs both")
     commit(wt_a, "relay affirms")
     commit(wt_b, "relay groups")
 

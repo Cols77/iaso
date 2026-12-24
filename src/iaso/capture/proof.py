@@ -705,8 +705,8 @@ def ask_sandbox_exception(core: Core, sr_id: str, session: str) -> dict[str, Any
 
 def sandbox_allowed(core: Core, record: Record) -> bool:
     """The owner said yes to landing ``record`` unseen, for its current words."""
-    return any(e.kind == SANDBOX_ALLOWED and e.payload.get("record") == record.id
-               and e.payload.get("hash") == record.hash for e in core.events())
+    return any(e.payload.get("record") == record.id and e.payload.get("hash") == record.hash
+               for e in core.log_read("events", kinds=[SANDBOX_ALLOWED]))
 
 
 def apply_agreed(core: Core, tag: Mapping[str, Any]) -> None:
