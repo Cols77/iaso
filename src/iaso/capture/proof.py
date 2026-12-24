@@ -537,8 +537,9 @@ def guided_question(record: Any, root: Any) -> str | None:
 
 def seen_by_owner(core: Core, record: Any) -> bool:
     """SR-472: the owner said yes to the guided check as its script and the words stand."""
-    return not evaluator_said_no(core, record) \
-        and guided_question(record, core.root) is not None and owner_confirmed(core, record.id)
+    # the guided check first: it reads one file, the other two the whole log (report-328dc393)
+    return guided_question(record, core.root) is not None \
+        and not evaluator_said_no(core, record) and owner_confirmed(core, record.id)
 
 
 def not_shown(core: Core, ids: Sequence[str]) -> list[dict[str, Any]]:
