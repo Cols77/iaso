@@ -49,7 +49,11 @@ When the proof says a problem is caught, found or refused, plant one in the case
 certain to occur there and that your shell and the case agent's can meet; check first that it \
 occurs. Nothing the agent or the scripted owner reads may name it: a case with no problem in \
 it cannot show one caught, and a case that tells of it shows nothing. What the live case does \
-not reach and a plain command can show, run yourself on your copy before the verdict.
+not reach and a plain command can show, run yourself on your copy before the verdict: go \
+through every example of every requirement, and call none "not shown" while you could still \
+run it (a gate or `iaso intent done` that must refuse is a plain command in a scratch \
+repository). When a tool is refused to the case agent and that alone stopped the case, tell it \
+in agent.md what it may run and run the case again.
 
 Your shell runs only plain commands that start with python, python3, iaso, git, pytest, ls, \
 cat, echo, make, cc, gcc, g++, cmake, cargo, go, node or npm (sh -c and bash -c too): these \

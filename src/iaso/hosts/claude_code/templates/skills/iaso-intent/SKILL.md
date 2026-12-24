@@ -23,7 +23,7 @@ What you tell the owner is in plain words: never an iaso command, flag or file n
 (`capture --prompt`), never your own steps or retries; a word of iaso's (judge, record,
 loop, repin) is explained in a few words the first time you use it.
 A command you give the owner, in a question or in your last message, is one only their eyes or
-hands can judge. Give it whole (`cd <absolute folder> && ...`), with what it shows, why it
+hands can judge. Give it whole, with its absolute path (`cd <folder> && ...`), what it shows, why it
 matters and what they asked for that it proves; never a bare `python app.py`.
 
 Open: `{iaso} intent open --wait` on the owner's words. It drafts the candidates (what will
@@ -118,7 +118,8 @@ screen, another host such as Codex or Hermes, another operating system):
 makes it a probe before planning. Run the probe in that environment itself, in a throwaway: for a
 terminal, one that draws (a tmux pane read back with `capture-pane -e`; where tmux is missing or
 refused, a small script on Python's `pty` module with the window size set), never output sent to
-a file. Try what the project draws today too, in a window of 80 columns by 24 lines, and record
+a file. Both are a real terminal: when the owner asks for one, either answers it, and a refused
+tool is no question to the owner (never ask them to change a permission); use the other way. Try what the project draws today too, in a window of 80 columns by 24 lines, and record
 everything that looks wrong there, not only the assumption. Change no source before the plan
 gate passes; the gate refuses until the result is recorded
 (`--probe-summary`, `--probe-output`, `--runs-on this-machine|cloud-vm|docker|unavailable`).

@@ -113,6 +113,7 @@ def test_sr397_ex7_fresh_session_with_only_the_subject_outside_the_repo(core) ->
 
 def test_sr397_ex8_case_folder_loads_and_iaso_evaluate_case_runs_it(tmp_path, monkeypatch) -> None:
     assert "iaso evaluate case" in proofcheck.BRIEF
+    assert "through every example of every requirement" in proofcheck.BRIEF
     folder = tmp_path / "mycase"
     folder.mkdir()
     (folder / "requests.json").write_text('["hello"]', encoding="utf-8")
