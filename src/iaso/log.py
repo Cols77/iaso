@@ -674,7 +674,11 @@ def _worktree_roots(paths: IasoPaths) -> list[Path]:
     """``sibling_roots`` up to ``SIBLING_MAX``: what a read of the log may consult. Those that
     logged the owner's words last come first (report-307d2564: an answer given in a worktree's
     session reaches the main checkout however many worktrees there are)."""
+    still = _still.get()
+
     def last_words(root: Path) -> int:
+        if still is not None and root in still:
+            return still[root]
         times = [0]
         folder = state_dir(root) / "log"
         for kind in OWNER_WORDS_KINDS:
@@ -682,12 +686,30 @@ def _worktree_roots(paths: IasoPaths) -> list[Path]:
                 times.append((folder / kind).stat().st_mtime_ns)
             except OSError:
                 continue
+        if still is not None:
+            still[root] = max(times)
         return max(times)
 
     return sorted(sibling_roots(paths), key=last_words, reverse=True)[:SIBLING_MAX]
 
 
 _shared: ContextVar[dict[str, LogEntry | None] | None] = ContextVar("iaso_shared", default=None)
+
+
+# What ``still_reads`` keeps: a checkout's last time of words, a kind folder's entries.
+_still: ContextVar[dict[Path, Any] | None] = ContextVar("iaso_still", default=None)
+
+
+@contextlib.contextmanager
+def still_reads() -> Iterator[None]:
+    """``shared_reads``, for a block that logs nothing: what the other checkouts hold is also
+    listed once, as of the first look, however many checkouts ask."""
+    token = _still.set({})
+    try:
+        with shared_reads():
+            yield
+    finally:
+        _still.reset(token)
 
 
 @contextlib.contextmanager
@@ -721,6 +743,21 @@ def _words_entry(folder: Path, name: str) -> LogEntry | None:
     return entry
 
 
+def _folder_words(folder: Path) -> list[LogEntry]:
+    """The readable entries of one kind folder of another checkout, by name."""
+    still = _still.get()
+    if still is not None and folder in still:
+        return still[folder]
+    try:
+        names = sorted(n for n in os.listdir(folder) if n.endswith(".json"))
+    except OSError:
+        names = []
+    entries = [e for n in names if (e := _words_entry(folder, n)) is not None]
+    if still is not None and len(entries) == len(names):   # one half-written is read again
+        still[folder] = entries
+    return entries
+
+
 def other_checkouts(paths: IasoPaths, kinds: Collection[str] | None = None) -> list[LogEntry]:
     """The owner's-words entries (``OWNER_WORDS_KINDS``) the repository's other checkouts
     logged: read-only, from their entry files, found through git's own files (DEC-116). They
@@ -733,14 +770,8 @@ def other_checkouts(paths: IasoPaths, kinds: Collection[str] | None = None) -> l
         for kind in sorted(OWNER_WORDS_KINDS):
             if kinds is not None and kind not in kinds:
                 continue
-            try:
-                names = sorted(n for n in os.listdir(folder / kind)
-                               if n.endswith(".json"))
-            except OSError:
-                continue
-            for name in names:
-                entry = _words_entry(folder / kind, name)
-                if entry is None or entry.digest in seen:
+            for entry in _folder_words(folder / kind):
+                if entry.digest in seen:
                     continue
                 seen.add(entry.digest)
                 out.append(entry)
