@@ -129,7 +129,7 @@ def proof_lines(root: Path, ids: Iterable[str]) -> list[tuple[str, str]]:
 # --------------------------------------------------------------------------- start
 
 
-def spawn(root: Path, head: str, before: str) -> bool:
+def spawn(root: Path, head: str, before: str, checked: bool = False) -> bool:
     """From the post-merge hook: run ``land`` in a detached process, so the hook returns at
     once. Never raises; nothing started for a landing already done."""
     if os.environ.get("PYTEST_CURRENT_TEST") and not os.environ.get("IASO_FAKE_DISPATCH"):
@@ -140,7 +140,8 @@ def spawn(root: Path, head: str, before: str) -> bool:
         from iaso.background import launch
 
         launch([sys.executable, "-m", "iaso.boundary.landing", "--head", head,
-                "--before", before], root=root, kind="landing", job="landing")
+                "--before", before, *(["--checked"] if checked else [])],
+               root=root, kind="landing", job="landing")
     except Exception:  # noqa: BLE001 - a hook calls this
         return False
     return True
@@ -704,8 +705,10 @@ def ended_sessions(root: Path, session: str) -> list[str]:
     return gone
 
 
-def land(root: Path, head: str, before: str, session: str | None = None) -> dict[str, Any]:
-    """Run the landing's steps once; the result is also the marker's content."""
+def land(root: Path, head: str, before: str, session: str | None = None,
+         checked: bool = False) -> dict[str, Any]:
+    """Run the landing's steps once; the result is also the marker's content. ``checked``: the
+    merge check let this landing through; without it the next push judges the landing."""
     from iaso import debug
     from iaso.api import open_core
     from iaso.understand import backlog, files, summary
@@ -800,7 +803,7 @@ def land(root: Path, head: str, before: str, session: str | None = None) -> dict
              f"queued {queued} records for the judge",
              f"{len(cases)} cases went to debugging"]
     line = f"iaso: landing {head[:12]}: " + "; ".join(p for p in parts if p)
-    result = {"line": line, "head": head, "before": before,
+    result = {"line": line, "head": head, "before": before, "checked": checked,
               "removed": removed, "built": built, "outside": outside, "archived": moved,
               "queued": queued, "worktrees": gone, "kept": kept, "sessions": ended,
               "cases": len(cases),
@@ -873,9 +876,10 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="python -m iaso.boundary.landing")
     parser.add_argument("--head", required=True)
     parser.add_argument("--before", required=True)
+    parser.add_argument("--checked", action="store_true")
     args = parser.parse_args(argv)
     root = Path(_git(Path.cwd(), "rev-parse", "--show-toplevel").strip())
-    land(root, args.head, args.before)
+    land(root, args.head, args.before, checked=args.checked)
     return 0
 
 

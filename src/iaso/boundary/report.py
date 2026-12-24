@@ -90,6 +90,8 @@ class MergeReport:
     # report-ba903806 (the pre-push hook): the first-parent commits of the range a landing's
     # own merge check already covered; left out of every section above
     landed: tuple[str, ...] = ()
+    # the listed backlog the pre-push hook let through (``backlog``): {at, proofs, sets, questions}
+    backlog: Mapping[str, Any] = field(default_factory=dict)
 
 
 def as_dict(report: MergeReport) -> dict[str, Any]:
@@ -149,24 +151,40 @@ def _escalated_sets(index: Mapping[str, Any]) -> dict[str, list[str]]:
     return out
 
 
-def _unapproved_sets(core: Any, touched: Sequence[str],
-                     paths: Sequence[str]) -> list[dict[str, Any]]:
-    """SR-516: require whole approval when a set member or the anchor is directly touched."""
+def _unapproved_sets(core: Any, base: str, paths: Sequence[str]) -> list[dict[str, Any]]:
+    """SR-516: a set holds a landing on the members it adds or rewords since ``base``, each
+    until an approval pins it as it reads now; on all its members when its own intent is
+    reworded. Refreshed links, and edits to the code a member covers, hold nothing here."""
     from iaso.capture.spec import escalated_sets, members
+    from iaso.ids.collision import same_record
+    from iaso.merge import GitError, _git
 
     index = core.index()
     changed = set(paths)
-    hit = set(touched) | {r.id for r in index.values() if r.path in changed}
-    sets, _ = escalated_sets(core)
+
+    def reworded(record_id: str) -> bool:
+        path = index[record_id].path if record_id in index else ""
+        if path not in changed:
+            return False
+        try:
+            before = _git(core, "show", f"{base}:{path}")
+        except (GitError, OSError):
+            return True     # not there before: added
+        return not same_record(before, (Path(core.root) / path).read_text(encoding="utf-8"))
+
     out = []
-    for anchor, linked_members in sets.items():
+    for anchor, linked_members in escalated_sets(core)[0].items():
         current = list(dict.fromkeys([*members(core, anchor), *linked_members]))
-        if not hit & {anchor, *current} or _set_confirmed(core, current):
-            continue
-        known = [m for m in current if m in index]
-        statuses = core.status(known)
-        waiting = [m for m in known if statuses[m].confirmation != "confirmed"] or current
-        out.append({"set": anchor, "title": index[anchor].title, "waiting": waiting})
+        if reworded(anchor):
+            if _set_confirmed(core, current):
+                continue
+            known = [m for m in current if m in index]
+            statuses = core.status(known)
+            waiting = [m for m in known if statuses[m].confirmation != "confirmed"] or current
+        else:
+            waiting = [m for m in current if reworded(m) and not _set_confirmed(core, [m])]
+        if waiting:
+            out.append({"set": anchor, "title": index[anchor].title, "waiting": waiting})
     return out
 
 
@@ -420,7 +438,13 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
         held = touched_requirements(core, *held_work(Path(core.root)))
         asked_on += required_records(core, held)
     questions = open_questions_on(core, asked_on)
-    sets = _unapproved_sets(core, touched, paths) if into_default else []
+    sets = _unapproved_sets(core, fork, paths) if into_default else []
+    let_through: dict[str, Any] = {}
+    if hook and into_default:
+        from iaso.boundary.backlog import split
+
+        held, let_through = split(core, proofs, sets, questions)
+        proofs, sets, questions = held["proofs"], held["sets"], held["questions"]
     # report-4901add3: a hidden-regression flag is never a question to the owner; it holds
     # as a failing test, naming the work the judge cascade left (``merge.failing_line``)
 
@@ -439,7 +463,7 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
         not_shown=tuple(_not_shown(core, touched)),
         questions=tuple(questions), proofs=tuple(proofs),
         into_default=into_default, unapproved_sets=tuple(sets),
-        landed=() if coverage is None else tuple(coverage.covered))
+        landed=() if coverage is None else tuple(coverage.covered), backlog=let_through)
     unmerged, conflicts = _merge_state(core, hook, settle)
     report = _replace(report, unmerged=tuple(unmerged), intent_conflicts=tuple(conflicts),
                       uncommitted=tuple(unstaged_iaso(Path(core.root))))

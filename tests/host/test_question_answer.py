@@ -36,11 +36,12 @@ def test_logs_question_options_and_answer(repo: Path, hook_input) -> None:  # EX
                                   "answers": {"Run the slow tests now or later?": "later"}})
     assert out == ""
     (entry,) = _answers(repo)
-    assert entry.payload == {"session": "test-session",
-                             "question": "Run the slow tests now or later?",
-                             "options": [{"label": "now", "description": ""},
-                                         {"label": "later", "description": ""}],
-                             "answer": "later", "via": "question-tool"}
+    assert entry.payload["session"] == "test-session"
+    assert entry.payload["question"] == "Run the slow tests now or later?"
+    assert entry.payload["options"] == [{"label": "now", "description": ""},
+                                        {"label": "later", "description": ""}]
+    assert entry.payload["answer"] == "later" and entry.payload["via"] == "question-tool"
+    assert entry.payload["question_id"]
 
 
 def test_an_answer_that_says_confirm_confirms_nothing(repo: Path, hook_input) -> None:  # EX-2
@@ -97,8 +98,8 @@ def test_a_stand_in_call_is_logged_like_an_askuserquestion_call(
     assert first.payload["answer"] == "now" and first.payload["via"] == "question-tool"
 
 
-def test_an_answer_in_main_reaches_a_worktrees_judge_question(repo: Path, hook_input,
-                                                              tmp_path: Path) -> None:
+def test_an_answer_in_main_reaches_a_worktrees_judge_question(
+        repo: Path, hook_input, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """report-955ebdc4: a judge question raised in a worktree, which the agent put in its own
     words there (``iaso question reword``), is answered by the owner's question-tool answer
     given in a session whose hook root is the main checkout."""
@@ -114,7 +115,10 @@ def test_an_answer_in_main_reaches_a_worktrees_judge_question(repo: Path, hook_i
         "key": judge.question_key(raised), "question": raised, "job": "j",
         "options": [{"label": "now"}, {"label": "later"}],
         "records": [{"id": "SR-001", "hash": "h"}]}])
+    from iaso.understand import rewordcheck
+
     worded = ASKED["questions"][0]
+    monkeypatch.setattr(rewordcheck, "check_now", lambda core, job: True)   # same meaning
     judge.reword(open_core(wt), "test-session", [judge.question_key(raised)],
                  worded["question"], worded["header"], worded["options"])
     assert judge.unanswered(open_core(wt), "test-session") != []
@@ -145,3 +149,33 @@ def test_a_call_of_any_other_tool_logs_nothing(repo: Path, hook_input) -> None:
     assert question_answer.main(stdin=io.StringIO(payload), stdout=io.StringIO(),
                                 root=repo) == 0
     assert list(open_core(repo).log_read("events")) == []
+
+
+@pytest.mark.sr("SR-611")
+def test_claude_preserves_an_ambiguous_reply_once(repo: Path, hook_input) -> None:
+    question = "Can this ship?"
+    questions = [
+        {"id": key, "question": question, "options": [{"label": label, "description": ""}]}
+        for key, label in (("a", "Ship A"), ("b", "Ship B"))
+    ]
+    wire = hook_input("PostToolUse", tool_name="AskUserQuestion",
+                      tool_input={"questions": questions},
+                      tool_response={"answers": {question: "Ship B"}})
+    assert question_answer.main(stdin=io.StringIO(wire), stdout=io.StringIO(), root=repo) == 0
+    (entry,) = _answers(repo)
+    assert entry.payload["answer"] == "Ship B"
+    assert entry.payload["unassigned"] is True
+    assert {shown["id"] for shown in entry.payload["presentations"]} == {"a", "b"}
+    assert "asked" not in entry.payload
+
+
+@pytest.mark.sr("SR-611")
+def test_claude_requests_separate_calls_before_identical_wording_can_collapse(repo: Path) -> None:
+    from iaso.hosts.claude_code import pretool
+
+    option = {"label": "Apply", "description": "Apply the setting"}
+    questions = [{"id": key, "question": "Apply this setting?", "options": [option]}
+                 for key in ("a", "b")]
+    decision = pretool.decide(repo, "test-session", "AskUserQuestion", {"questions": questions})
+    assert decision["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert "separate calls" in decision["hookSpecificOutput"]["permissionDecisionReason"]

@@ -185,7 +185,7 @@ class Store:
         text = "---\n" + dump_frontmatter(data) + "---\n" + body
         path.parent.mkdir(parents=True, exist_ok=True)
         _note_write(self.paths.root, path)
-        path.write_bytes(text.encode("utf-8"))
+        _own_write(self.paths.root, path, text.encode("utf-8"))
         self.invalidate()
         return self.index()[record_id]
 
@@ -204,7 +204,7 @@ class Store:
             data.pop("links", None)
         new_text = "---\n" + dump_frontmatter(data) + "---\n" + body
         _note_write(self.paths.root, path)
-        path.write_bytes(new_text.encode("utf-8"))
+        _own_write(self.paths.root, path, new_text.encode("utf-8"))
         self.invalidate()
         return self.index()[record_id]
 
@@ -218,6 +218,12 @@ def unreadable(core: Any) -> list[str]:
     except Exception:  # noqa: BLE001 - a core without a store has nothing to name
         return []
     return [str(p) for p in problems if not str(p).startswith("duplicate id ")]
+
+
+def _own_write(root: Path, path: Path, data: bytes) -> None:
+    from iaso import stages
+
+    stages.own_write(root, path, data)   # DEC-873: iaso's own write passes the stage lock
 
 
 def _note_write(root: Path, path: Path) -> None:

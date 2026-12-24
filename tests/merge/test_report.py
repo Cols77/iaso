@@ -97,18 +97,45 @@ def test_set_member_counts_only_with_full_set_approval(base) -> None:
 
 
 @pytest.mark.sr("SR-516")
-def test_ex1_a_default_branch_merge_touching_an_unapproved_set_is_held(base) -> None:
+def test_ex1_a_landing_that_rewords_an_unapproved_member_is_held_on_it(base) -> None:
     root, _ = base
     _escalated(root)
     sha = commit(root, "escalated set")
-    write(root, "src/mod.py", "x = 2\n")          # touches SR-001; SR-003 is still proposed
-    repin_all(root)
+    write(root, ".iaso/requirements/SR-003.md", SR3 + "\nReworded.\n")
     report = merge_report(open_core(root), sha, run_full=False)
     (held,) = report.unapproved_sets
-    assert held["set"] == "INT-002" and "SR-003" in held["waiting"]
+    assert held["set"] == "INT-002" and held["waiting"] == ["SR-003"]   # not SR-001
     assert report.exit == 4
     text = "\n".join(render(report))
     assert "Escalated spec" in text and "SR-003" in text
+    approvals.approve(open_core(root), ["SR-003"])      # its own approval is enough
+    assert merge_report(open_core(root), sha, run_full=False).unapproved_sets == ()
+
+
+@pytest.mark.sr("SR-516")
+def test_ex5_refreshed_links_and_covered_code_in_an_unapproved_set_do_not_hold(base) -> None:
+    root, _ = base
+    _escalated(root)
+    sha = commit(root, "escalated set")
+    write(root, "src/mod.py", "x = 2\n")          # SR-001 covers it; both members wait
+    repin_all(root)
+    report = merge_report(open_core(root), sha, run_full=False)
+    assert ".iaso/requirements/SR-001.md" in report.changed
+    assert report.unapproved_sets == () and report.exit == 0
+
+
+@pytest.mark.sr("SR-516")
+def test_ex6_a_record_the_landing_adds_to_a_set_holds_until_approved(base) -> None:
+    root, _ = base
+    _escalated(root)
+    sha = commit(root, "escalated set")
+    write(root, ".iaso/decisions/DEC-002.md",
+          "---\nid: DEC-002\ntitle: A choice\nquestion: Which choice?\nchosen: This one.\n"
+          "matters: true\n---\n")
+    open_core(root).add_link("DEC-002", "derives_from", Target(record="INT-002"))
+    report = merge_report(open_core(root), sha, run_full=False)
+    (held,) = report.unapproved_sets
+    assert held["waiting"] == ["DEC-002"] and report.exit == 4
 
 
 @pytest.mark.sr("SR-516")

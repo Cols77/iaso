@@ -58,8 +58,10 @@ def triage(root: Path | str) -> list[Row]:
     rows: list[Row] = []
     for key in dict.fromkeys([*held, *logged]):
         s, j = held.get(key), logged.get(key)
-        hashes = {str(r["id"]): r.get("hash") for r in (j or {}).get("records") or ()}
-        ids = list((s or {}).get("records") or hashes)
+        hashes = {str(r["id"]): r.get("hash")      # the store keeps {id, hash} too (SR-609)
+                  for r in [*((s or {}).get("records") or ()), *((j or {}).get("records") or ())]
+                  if isinstance(r, dict)}
+        ids = sorted(questions.ids(s)) if s else list(hashes)
         session = str((s or j or {}).get("session") or "")
         at = str((s or j or {}).get("at") or "")
         verdict, reason = LIVE, "nothing closes it"

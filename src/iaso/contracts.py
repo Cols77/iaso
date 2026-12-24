@@ -20,7 +20,8 @@ ID_RE = r"^(?:(?:INT|SR|DEC|FEAT)-\d{3,}|NC-\d{4,})$"
 LinkKind = Literal["derives_from", "decides", "upstream", "relates_to", "implemented_by",
                    "verified_by", "corrects", "supersedes"]
 Confirmation = Literal["proposed", "confirmed", "unconfirmed-edit"]
-ApprovalBy = Literal["owner", "agent-relayed", "import", "auto-judge", "owner-words", "auto-model"]
+ApprovalBy = Literal["owner", "agent-relayed", "import", "auto-judge", "owner-words", "auto-model",
+                     "owner-answer"]
 LogStream = Literal["events", "evidence"]
 
 
@@ -279,7 +280,8 @@ class CoreAPI(Protocol):
     def log_append(self, stream: LogStream, kind: str,
                    payload: Mapping[str, Any]) -> LogEntry: ...
     def log_append_many(self, stream: LogStream,
-                        entries: Sequence[tuple[str, Mapping[str, Any]]]) -> list[LogEntry]: ...
+                        entries: Sequence[tuple[str, Mapping[str, Any]]], *,
+                        at: float | None = None) -> list[LogEntry]: ...
     def log_read(self, stream: LogStream, kinds: Iterable[str] | None = None,
                  since_offset: int = 0, *,
                  since: Collection[str] | None = None) -> Iterator[LogEntry]: ...

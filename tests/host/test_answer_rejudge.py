@@ -103,10 +103,12 @@ def test_ex5_the_log_holds_the_question_both_options_and_the_answer(
            options=[{"label": "now", "description": "Slower turn."},
                     {"label": "later", "description": "Faster turn."}])
     (entry,) = logged(world)
-    assert entry == {"session": SESSION, "question": "Run the slow tests now or later?",
-                     "options": [{"label": "now", "description": "Slower turn."},
-                                 {"label": "later", "description": "Faster turn."}],
-                     "answer": "later", "via": "question-tool"}
+    assert entry["session"] == SESSION
+    assert entry["question"] == "Run the slow tests now or later?"
+    assert entry["options"] == [{"label": "now", "description": "Slower turn."},
+                                {"label": "later", "description": "Faster turn."}]
+    assert entry["answer"] == "later" and entry["via"] == "question-tool"
+    assert entry["question_id"]
     assert judge_jobs(world) == []              # no judge question asked: nothing to re-judge
 
 
@@ -290,9 +292,13 @@ def test_an_answer_given_in_another_session_closes_the_question(
 
 @pytest.mark.sr("SR-212")
 def test_a_cli_question_reworded_and_answered_in_a_live_session_is_settled(
-        world: Path, hook_input) -> None:
+        world: Path, hook_input, monkeypatch: pytest.MonkeyPatch) -> None:
     """report-c06d5563: the judge filed the question under "cli"; a live session asks it in
-    its own words, before or after registering the wording: the owner's answer settles it."""
+    its own words, before or after registering the wording: the owner's answer settles it
+    once the check finds the wording asks the same thing (SR-609 EX-2)."""
+    from iaso.understand import rewordcheck
+
+    monkeypatch.setattr(rewordcheck, "check_now", lambda core, job: True)   # same meaning
     judge_asks(world, (ASK, ["SR-001"]))
     cli = files.session_dir(world, "cli")
     cli.mkdir(parents=True, exist_ok=True)
@@ -317,20 +323,19 @@ def test_a_cli_question_is_matched_by_a_live_sessions_answer(world: Path, hook_i
 
 
 @pytest.mark.sr("SR-212")
-def test_a_reworded_question_falls_back_to_the_one_open_question(
+def test_one_open_question_does_not_capture_an_unregistered_rewording(
         world: Path, hook_input) -> None:
-    """One open question; the agent reworded it: the answer still names its records."""
+    """Preserve the reply so that registering the wording can link it later."""
     judge_asks(world, (ASK, ["SR-001"]))
     answer(world, hook_input, "Faster: every page, or the public ones only?", "Every page")
-    assert [r["id"] for r in logged(world)[0]["asked"]["records"]] == ["SR-001"]
-    assert len(judge_jobs(world)) == 1
+    assert "asked" not in logged(world)[0]
+    assert judge_jobs(world) == []
 
 
-@pytest.mark.sr("SR-212")
-def test_a_reworded_question_is_matched_by_the_one_open_question_with_that_option(
+@pytest.mark.sr("SR-611")
+def test_a_unique_option_label_does_not_bind_an_unregistered_rewording(
         world: Path, hook_input) -> None:
-    """Case eval-33509da8: two open questions with different options; the agent reworded
-    one and the owner picked an option only that question offers: the answer settles it."""
+    """A label that occurs only once still does not identify the point raised."""
     judge_asks(world, (ASK, ["SR-001"]), ("Should the admin pages load faster too?",
                                           ["INT-001"]))
     questions = judge.questions_path(world, SESSION)
@@ -341,21 +346,19 @@ def test_a_reworded_question_is_matched_by_the_one_open_question_with_that_optio
     answer(world, hook_input, "And the admin pages?", "Admin too",
            options=[{"label": "Admin too", "description": "Yes."},
                     {"label": "Public only", "description": "No."}])
-    assert [r["id"] for r in logged(world)[0]["asked"]["records"]] == ["INT-001"]
-    assert [q["question"] for q in judge.unanswered(open_core(world), SESSION)] == [ASK]
+    assert "asked" not in logged(world)[0]
+    assert len(judge.unanswered(open_core(world), SESSION)) == 2
 
 
-@pytest.mark.sr("SR-212")
-def test_a_reworded_question_is_matched_by_its_words_when_options_are_shared(
+@pytest.mark.sr("SR-611")
+def test_similar_wording_and_shared_options_do_not_bind_an_unregistered_rewording(
         world: Path, hook_input) -> None:
-    """Case eval-33509da8: two open questions offering the same options; the agent reworded
-    one close to its words: the answer settles that one, not neither."""
+    """A later registration can identify a point without treating similarity as assent."""
     judge_asks(world, (ASK, ["SR-001"]), ("Should the admin pages load faster too?",
                                           ["INT-001"]))
     answer(world, hook_input, "Should every public page load faster?", "Every page")
-    assert [r["id"] for r in logged(world)[0]["asked"]["records"]] == ["SR-001"]
-    assert [q["question"] for q in judge.unanswered(open_core(world), SESSION)] == [
-        "Should the admin pages load faster too?"]
+    assert "asked" not in logged(world)[0]
+    assert len(judge.unanswered(open_core(world), SESSION)) == 2
 
 
 @pytest.mark.sr("SR-212")

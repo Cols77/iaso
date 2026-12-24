@@ -343,7 +343,7 @@ def cmd_clarify(command: str, argv: list[str]) -> int:
 
     parser = _parser(command, "The clarification depth of a request (trivial, incremental, "
                      "escalated), what confirmed records already answer, and which drafted "
-                     "questions matter, ranked: ask the first, one per message.")
+                     "questions matter, ranked: ask them all at once.")
     parser.add_argument("request", nargs="+")
     parser.add_argument("--questions", default=None,
                         help="JSON list of {question, options, recommended}")

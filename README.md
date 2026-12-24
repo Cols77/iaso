@@ -17,6 +17,8 @@ Requests get buried in chat. Tests can pass while missing what you meant, and la
 
 IASO keeps your **intent**, your **understanding** of it, and the **implementation** tied together. It saves your words as requirements and examples, links them to code and tests, and holds a merge when the evidence for affected requirements is missing or stale.
 
+<img width="3840" height="2160" alt="IASO-Agent-Architecture" src="https://github.com/user-attachments/assets/95d993ff-c4b0-4afe-a072-297a100d53b1" />
+
 | Records | What they keep |
 | --- | --- |
 | Intent and requirement (INT, SR) | Your request, the expected behaviour and its examples |

@@ -434,8 +434,9 @@ def _hashes(core: Any, early: Early, current: str | None) -> dict[str, str]:
 
 def record_answer(core: Any, early: Early, key: str, *, by: str, quote: str | None = None,
                   prompt: Mapping[str, Any] | None = None, names: Sequence[str] = (),
-                  note: str = "") -> dict[str, Any]:
-    """Write the owner's choice into the decision and pin it with one approval."""
+                  note: str = "", answer: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Write the owner's choice into the decision and pin it with one approval. ``answer``
+    (``by="owner-answer"``): the logged question-tool answer it cites (``confirm``)."""
     from iaso.capture.records import rewrite
     from iaso.normalize import sha256_text
 
@@ -459,6 +460,8 @@ def record_answer(core: Any, early: Early, key: str, *, by: str, quote: str | No
         "choice": {"take": key, "option": chosen, "names": list(names),
                    "here": _here(early, current),
                    "there": _there(early, _here(early, current))}}
+    if answer is not None:
+        payload["answer"] = dict(answer)
     if by == "agent-relayed":
         assert prompt is not None and quote is not None
         digest = str(prompt["digest"])
@@ -527,6 +530,46 @@ def _shown(options: Any) -> list[list[str]]:
             for o in options or [] if isinstance(o, Mapping)]
 
 
+def filed_options(early: Early) -> list[dict[str, str]]:
+    """The options ``ask`` files for ``early``: each side's label and its version's words."""
+    return [{"label": option(k), "description": _short(
+                 early.texts.get(k, "") if k != BOTH else "both versions, combined", 200)}
+            for k in (early.other, early.raised_on, BOTH)]
+
+
+def answer_problem(core: Any, payload: Mapping[str, Any],
+                   logged: Mapping[str, Any]) -> str | None:
+    """SR-259: why the logged question-tool answer ``logged`` does not carry the approval
+    ``payload`` of an early decision, or None. Bound from the data, never from the approval's
+    own claims: the approval covers one early decision (checked while the decision is at the
+    version it pins; otherwise it confirms nothing current anyway); the answer is
+    to the question ``ask`` files for that decision (its words, and its options with the
+    words of the versions it chose between, so an answer to older versions does not count);
+    and the label picked is the side the approval takes."""
+    from iaso.understand.judge import question_key
+
+    items = [r for r in payload.get("records") or () if isinstance(r, Mapping)]
+    if len(items) != 1:
+        return "owner-answer approval covers more than the one decision asked about"
+    record = core.index().get(str(items[0].get("id"))) if core is not None else None
+    if record is None or record.hash != items[0].get("hash"):
+        # no records to read, the decision gone, or edited since: the approval pins a version
+        # that is not the current one, so it confirms nothing current, like any superseded
+        # approval; it is re-checked whenever the decision is at that version again
+        return None
+    early = early_of(record)
+    if early is None:
+        return "owner-answer approval is of no early decision"
+    question = " ".join(str(record.fields.get("question") or "").split())
+    if question_key(str(logged.get("question") or "")) != question_key(question) \
+            or _shown(logged.get("options")) != _shown(filed_options(early)):
+        return "owner-answer approval cites an answer to another question"
+    take = (payload.get("choice") or {}).get("take")
+    if take not in (early.raised_on, early.other, BOTH) or logged.get("answer") != option(take):
+        return "owner-answer approval takes a side the owner did not pick"
+    return None
+
+
 def ask(core: Any, ref: str, session: str) -> dict[str, Any]:
     """SR-259: the early conflict's question as question-tool JSON, filed in this session
     with what it shows (labels and descriptions), the side each label takes and the versions
@@ -544,9 +587,7 @@ def ask(core: Any, ref: str, session: str) -> dict[str, Any]:
     record = core.index()[early.dec]
     question = " ".join(str(record.fields.get("question") or "").split())
     sides = [early.other, early.raised_on, BOTH]
-    options = [{"label": option(k), "description": _short(
-                    early.texts.get(k, "") if k != BOTH else "both versions, combined", 200)}
-               for k in sides]
+    options = filed_options(early)
     path = files.session_dir(Path(core.root), session) / ASKED_FILE
     kept = [q for q in _asked(path) if q.get("dec") != early.dec]
     files.write_json_atomic(path, [*kept, {
@@ -558,12 +599,15 @@ def ask(core: Any, ref: str, session: str) -> dict[str, Any]:
 
 
 def apply_asked(core: Any, filed_at: Sequence[tuple[Any, Any]],
-                entries: Sequence[Mapping[str, Any]]) -> list[str]:
+                entries: Sequence[Mapping[str, Any]], digests: Sequence[str] = ()) -> list[str]:
     """The owner's pick to a question ``ask`` filed (``filed_at``: ``(checkout root, file)``,
     this session's first): bound to it by its key, applied in the checkout that filed it
     only while what was shown, the decision and both versions are as filed; the picked label
     takes its side (``record_answer``, by the owner) and the question is marked answered.
-    Anything else records nothing and is said; a reply not among its options leaves it open."""
+    Anything else records nothing and is said; a reply not among its options leaves it open.
+    ``digests``: the log digest of each entry (same order); the approval cites it, since the
+    hook runs under the agent session marker and an approval ``by="owner"`` there confirms
+    nothing (SR-259 EX-5)."""
     from iaso.api import open_core
     from iaso.understand import files
     from iaso.understand.judge import question_key
@@ -573,7 +617,7 @@ def apply_asked(core: Any, filed_at: Sequence[tuple[Any, Any]],
         filed = _asked(path)
         done: set[str] = set()
         where = None
-        for entry in entries:
+        for n, entry in enumerate(entries):
             key = question_key(str(entry.get("question") or ""))
             hit = next((q for q in filed if q.get("key") == key and not q.get("answered")
                         and str(q.get("dec")) not in done), None)
@@ -592,8 +636,9 @@ def apply_asked(core: Any, filed_at: Sequence[tuple[Any, Any]],
                     or _hashes(where, early, _current(where)) != hit.get("versions"):
                 lines.append(EARLY_NOT_APPLIED.format(dec=dec, answer=_short(answer, 60)))
                 continue
-            record_answer(where, early, str(take), by="owner",
-                          note="the owner's answer through the question tool")
+            record_answer(where, early, str(take), by="owner-answer",
+                          note="the owner's answer through the question tool",
+                          answer={"digest": digests[n] if n < len(digests) else ""})
             lines.append(answer_line(where, early, str(take)))
         if done:   # kept, marked: the stop's fallback reads that it was asked and answered
             files.write_json_atomic(Path(path), [

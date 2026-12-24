@@ -1,0 +1,226 @@
+"""Append-only links from owner replies to versions of particular records."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from iaso.capture.records import CaptureError
+
+
+def checked_links(core: Any, raw: Any, plan: Any, request: str | None) -> list[tuple]:
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or not request:
+        raise CaptureError("answer_links requires a list and the original request")
+    from iaso.approvals import find_prompt
+    from iaso.understand.premise import answer_source, reply_text
+
+    session = find_prompt(core, request).get("session")
+    replies = {
+        entry.digest: entry
+        for entry in core.events()
+        if answer_source(entry.kind, entry.payload)
+    }
+    positions = {digest: i for i, digest in enumerate(replies)}
+    existing = {rid for rid, _ in plan.updates}
+    targets = (existing | {"intent"} | {f"#{n + 1}" for n in range(len(plan.requirements))}
+               | {f"decision:{n + 1}" for n in range(len(plan.decisions))})
+    out = []
+    for item in raw:
+        if not isinstance(item, Mapping):
+            raise CaptureError("each answer link must be a mapping")
+        entry = replies.get(str(item.get("source")))
+        target = str(item.get("target"))
+        if (
+            entry is None
+            or target not in targets
+            or target == "intent"
+            and not (plan.intent or plan.intent_ref)
+        ):
+            raise CaptureError(
+                "answer link must name an existing reply and a record in this capture"
+            )
+        payload = entry.payload
+        known_request = payload.get("request")
+        if (known_request and known_request != request
+                or not known_request and payload.get("session") != session):
+            raise CaptureError("answer link must belong to this request")
+        if (
+            payload.get("non_answer")
+            or payload.get("proof")
+            or payload.get("study")
+            or payload.get("purpose") == "workflow"
+        ):
+            raise CaptureError("this reply cannot support a record")
+        answer = reply_text(core, payload)
+        passage = item.get("passage")
+        if passage is not None and (
+            not isinstance(passage, list)
+            or len(passage) != 2
+            or any(type(n) is not int for n in passage)
+            or not 0 <= passage[0] < passage[1] <= len(answer)
+        ):
+            raise CaptureError("passage must name a nonempty range in the original reply")
+        prior = item.get("supersedes")
+        if prior is not None and positions.get(str(prior), len(replies)) >= positions[entry.digest]:
+            raise CaptureError("supersedes must name an earlier reply")
+        if not str(item.get("point") or "").strip():
+            raise CaptureError("answer link must name the clarification point")
+        out.append((entry, target, passage, prior, str(item["point"]), request))
+    return out
+
+
+def bind_links(core: Any, links: list[tuple], intent: str | None, requirements: list[str],
+               decisions: list[str]) -> None:
+    if not links:
+        return
+    from iaso.understand.judge import _branch_of
+
+    index = core.index()
+    branch = _branch_of(core.root)
+    entries = []
+    for entry, target, passage, prior, point, request in links:
+        if target == "intent":
+            rid = intent
+        elif target.startswith("#"):
+            rid = requirements[int(target[1:]) - 1]
+        elif target.startswith("decision:"):
+            rid = decisions[int(target.split(":", 1)[1]) - 1]
+        else:
+            rid = target
+        pin = {
+            "id": rid,
+            "hash": index[rid].hash,
+            "passage": passage,
+            "supersedes": prior,
+            "point": point,
+            "request": request,
+            "branch": branch,
+        }
+        entries.append(
+            (
+                "answer-bound",
+                {
+                    "answer": entry.digest,
+                    "session": entry.payload.get("session"),
+                    "asked": {"records": [pin]},
+                },
+            )
+        )
+    core.log_append_many("events", entries)
+
+
+def evidence_for(core: Any, record: Any) -> list[dict[str, Any]]:
+    from iaso.understand.judge import _branch_of
+    from iaso.understand.premise import _answer_data, answer_entries, merge_asked, reply_text
+
+    approved, bound, answers, history = _answer_data(core.events())
+    applicable = {entry.digest for entry in answer_entries(core, record, verified_only=True)}
+    confirmed = approved.get(record.id, set())
+    branch = _branch_of(core.root) if applicable else ""
+    evidence = []
+    for entry in answers:
+        payload = entry.payload
+        asked = merge_asked(payload.get("asked"), bound.get(entry.digest) or {})
+        for target in asked["records"]:
+            version = target.get("hash")
+            renamed = history.aliases.get((record.id, record.hash)) == (target.get("id"), version)
+            if target.get("id") != record.id and not renamed:
+                continue
+            used = entry.digest in applicable and history.applies(
+                entry.digest, target, record.id, record.hash, confirmed, branch=branch
+            )
+            status = "applicable" if used else "excluded"
+            if used:
+                if renamed:
+                    reason = "same record before renumbering"
+                else:
+                    reason = "same version" if version == record.hash else "draft carried forward"
+            elif (entry.digest, record.id) in history.inactive:
+                status = (
+                    "superseded"
+                    if any(
+                        r.get("supersedes") == entry.digest and r.get("id") == record.id
+                        for item in bound.values()
+                        for r in item["records"]
+                    )
+                    else "withdrawn"
+                )
+                reason = (
+                    "corrected by a later reply" if status == "superseded" else "link withdrawn"
+                )
+            elif cutoff := history.cutoffs.get((entry.digest, record.id)):
+                reason = f"the reply was used to confirm {cutoff}, an earlier version"
+            else:
+                reason = "the reply does not apply to this version"
+            evidence.append(
+                {
+                    "source": entry.digest,
+                    "question_id": payload.get("question_id"),
+                    "question": payload.get("question"),
+                    "answer": reply_text(core, payload),
+                    "request": target.get("request") or payload.get("request"),
+                    "point": target.get("point") or asked.get("principle"),
+                    "purpose": payload.get("purpose", "intent"),
+                    "target": {"id": record.id, "hash": record.hash},
+                    "version": version,
+                    "passage": target.get("passage"),
+                    "supersedes": target.get("supersedes"),
+                    "status": status,
+                    "reason": reason,
+                }
+            )
+    return evidence
+
+
+def request_evidence(core: Any, request: str) -> list[dict[str, Any]]:
+    """Unlinked replies for a request, including scope that still needs verification."""
+    from iaso.understand.premise import _answer_index, merge_asked
+
+    _, bound, answers = _answer_index(core.events())
+    rows = []
+    for entry in answers:
+        payload = entry.payload
+        if payload.get("request") != request:
+            continue
+        asked = merge_asked(payload.get("asked"), bound.get(entry.digest) or {})
+        if asked["records"]:
+            continue
+        purpose = (
+            "workflow"
+            if payload.get("proof") or payload.get("study")
+            else payload.get("purpose", "unclassified")
+        )
+        excluded = purpose == "workflow" or payload.get("non_answer")
+        rows.append(
+            {
+                "source": entry.digest,
+                "question_id": payload.get("question_id"),
+                "request": request,
+                "point": payload.get("point"),
+                "purpose": purpose,
+                "target": None,
+                "version": None,
+                "passage": None,
+                "supersedes": None,
+                "status": "excluded" if excluded else "unresolved",
+                "reason": "reply supplies no intent evidence" if excluded else "no verified target",
+            }
+        )
+    return rows
+
+
+def evidence_lines(core: Any, record: Any) -> list[str]:
+    lines = []
+    for item in evidence_for(core, record):
+        if not item["question"] or not item["answer"]:
+            continue
+        reply = item["answer"]
+        if passage := item["passage"]:
+            reply = reply[passage[0] : passage[1]]
+        lines.append(
+            f'  Owner reply to "{item["question"]}" — "{reply}" '
+            f"({item['reason']}, source {item['source']})"
+        )
+    return lines
