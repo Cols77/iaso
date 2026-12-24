@@ -182,10 +182,11 @@ def test_no_record_ids_in_skills(installed: Path) -> None:
 @pytest.mark.sr("SR-379")
 def test_command_grants_no_destructive_git(installed: Path) -> None:
     """EX-4: git rm, git commit, git merge and git checkout --ours/--theirs are not
-    pre-approved by the /iaso command."""
+    pre-approved by the /iaso command, nor the other steps that commit or drop commits."""
     text = (installed / ".claude" / "commands" / "iaso.md").read_text(encoding="utf-8")
     allowed = next(line for line in text.splitlines() if line.startswith("allowed-tools:"))
-    for git in ("git rm", "git commit", "git merge", "git checkout"):
+    for git in ("git rm", "git commit", "git merge", "git checkout", "git reset", "git rebase",
+                "git cherry-pick", "git revert"):
         assert git not in allowed, git
     assert len(text.split("---", 2)[1].strip().splitlines()) == 3   # one-line description
 
