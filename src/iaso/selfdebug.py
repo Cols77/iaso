@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from iaso import debug, usage, workcopy
+from iaso import debug, timebox, usage, workcopy
 from iaso.contracts import DispatchError, is_infra
 from iaso.heavy import heavy
 from iaso.paths import state_dir
@@ -289,7 +289,7 @@ class FixerDispatcher:
         with usage.call(worktree, "claude-code", f"selfdebug {self.agent}", chosen, case) as seen:
             done = subprocess.run(self.command(binary, chosen), input=user, capture_output=True,
                                   text=True, encoding="utf-8", cwd=worktree,
-                                  timeout=self.timeout_s)
+                                  timeout=timebox.cap(self.timeout_s))
             seen["raw"] = done.stdout
             return dict(ClaudeCodeDispatcher.answer_of(done.stdout, done.returncode,
                                                        done.stderr, self.schema))
@@ -324,7 +324,7 @@ class FixerDispatcher:
                            *(["-m", codex_model] if codex_model else []), "-"]
                 done = subprocess.run(command, input=f"{agents.load(self.agent)}\n\n{user}",
                                       capture_output=True, text=True, encoding="utf-8",
-                                      cwd=worktree, timeout=self.timeout_s)
+                                      cwd=worktree, timeout=timebox.cap(self.timeout_s))
                 try:
                     text = (scratch / "answer.json").read_text(encoding="utf-8")
                 except OSError:

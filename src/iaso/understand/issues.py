@@ -17,8 +17,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from iaso import debug, selfdebug
-from iaso.contracts import Applied, Job
+from iaso import debug, selfdebug, timebox
+from iaso.contracts import Applied, DispatchError, Job
 from iaso.understand import files, jobs
 from iaso.understand.verdict import Cascaded, Waiting
 
@@ -145,7 +145,11 @@ def read(core: Any, session: str, reader: Callable[..., dict[str, Any]] | None =
         session=session, root=root)
     new = unread(root, guard)
     _, model = selfdebug._first_model(core.config, None)
+    whole = timebox.left()
     for n, issue in enumerate(new):
+        if n and whole and (timebox.left() or 0) < whole / 2:
+            # SR-451: the job ends within its limit; what was read is kept, the rest waits
+            raise Waiting(f"{n} of {len(new)} read, the rest next time")
         given = {"number": int(issue["number"]), "title": str(issue.get("title") or "")[:300],
                  "body": str(issue.get("body") or "")[:BODY_MAX]}
         try:
@@ -155,6 +159,8 @@ def read(core: Any, session: str, reader: Callable[..., dict[str, Any]] | None =
             if selfdebug._limit(exc) == "machine":
                 # the job waits and goes on with the rest when the limit is over
                 raise Waiting(f"{n} of {len(new)} read, then a limit was met") from exc
+            if timebox.left() == 0:
+                raise DispatchError("timeout", f"reading issue #{given['number']}") from exc
             continue
         if said.get("verdict") in VERDICTS:
             _keep(root, given["number"], said, session)

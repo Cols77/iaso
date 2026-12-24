@@ -140,6 +140,8 @@ def test_ex2_a_not_ok_review_commits_nothing(iaso_repo: Path) -> None:
     out, runner = _run(iaso_repo, Fixer(trail, fixes_add),
                        Stage("diagnosis", [diagnosis()], trail),
                        Stage("review", [not_ok(FINDING)], trail), rounds=1)
+    # the rounds are used up: the case stops with its account (EX-4), and "waiting" is only for
+    # the owner's pick of a larger model (SR-514)
     assert out.state == "waiting" and FINDING in out.detail
     assert _commits(iaso_repo) == "0" and _state(iaso_repo) == "open"
     assert runner.calls == []

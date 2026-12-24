@@ -7,6 +7,7 @@ import io
 import json
 import os
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +15,7 @@ import pytest
 from debug.flow import Flow
 from debug.test_selffix import _git, iaso_repo, no_real_models  # noqa: F401
 
-from iaso import coordinator, debug, selfdebug
+from iaso import coordinator, debug, selfdebug, timebox
 from iaso.api import open_core
 from iaso.boundary import landing
 from iaso.contracts import DispatchError
@@ -39,6 +40,7 @@ class GitHub:
         self.given: list[dict[str, Any]] = []
         self.commands: list[list[str]] = []
         self.over: set[str] = set()         # the sessions that ended
+        self.takes = 0.0                    # seconds the agent needs for one issue
 
     def has(self, *found: tuple[int, str, Any]) -> None:
         self.file.write_text(json.dumps(
@@ -48,6 +50,7 @@ class GitHub:
     def answer(self, agent: Any, **given: Any) -> Any:
         self.given.append(given)
         self.commands.append(agent.command("claude", "sonnet"))
+        time.sleep(self.takes)
         got = self.answers[given["issue"]["number"]]
         if isinstance(got, Exception):
             raise got
@@ -204,6 +207,41 @@ def test_an_issue_is_read_once_and_a_limit_keeps_what_was_read(github: GitHub) -
     github.has((4, "a", REAL), (5, "b", QUESTION), (6, "c", QUESTION))
     github.look()
     assert [g["issue"]["number"] for g in github.given] == [4, 5, 5, 6]
+
+
+def test_the_check_ends_within_the_time_of_a_background_job_and_goes_on_later(
+        github: GitHub) -> None:
+    assert issues.kind not in worker.UNLIMITED                  # SR-451
+    github.has((4, "a", REAL), (5, "b", QUESTION))
+    github.takes = 1.2
+    with timebox.until(2), pytest.raises(issues.Waiting, match="1 of 2 read"):
+        github.look()
+    assert list(github.rows()) == ["#4"]
+    github.has((5, "b", TimeoutError("cut")))                   # one issue alone takes too long
+    with timebox.until(1), pytest.raises(DispatchError, match="#5"):
+        github.look()
+    github.takes = 0.0
+    github.has((5, "b", QUESTION))
+    github.look()
+    assert list(github.rows()) == ["#4", "#5"]
+
+
+def test_a_reading_agent_is_given_no_more_than_the_time_left(tmp_path, monkeypatch) -> None:
+    given: list[float] = []
+
+    def run(command: Any, **how: Any) -> Any:
+        given.append(how["timeout"])
+        raise TimeoutError("cut")
+
+    monkeypatch.setattr(selfdebug.subprocess, "run", run)
+    monkeypatch.setattr("iaso.hosts.claude_code.claude_binary", lambda: "claude")
+    agent = selfdebug.FixerDispatcher(agent="issuereader", schema=issues.READ_SCHEMA)
+    agent.config = open_core(tmp_path).config
+    with timebox.until(30), pytest.raises(TimeoutError):
+        agent.run_claude("{}", tmp_path, "sonnet")
+    with pytest.raises(TimeoutError):
+        agent.run_claude("{}", tmp_path, "sonnet")
+    assert given[0] <= 30 and given[1] == agent.timeout_s       # a fixer keeps its own time
 
 
 def test_ex5_a_new_session_asks_first_and_checks_only_after_the_yes(github: GitHub) -> None:
