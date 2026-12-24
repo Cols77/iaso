@@ -68,6 +68,19 @@ def test_only_a_yes_releases_done_and_the_merge(root: Path) -> None:
     assert _owed(root) == ([], [])
 
 
+@pytest.mark.sr("SR-393")
+def test_without_a_guided_check_the_events_are_not_read(root: Path, monkeypatch) -> None:
+    """report-328dc393: the loop list asks this of each checkout's core; each read the whole
+    log to learn that no guided check exists."""
+    core = open_core(root)
+
+    def read() -> None:
+        raise AssertionError("the events were read")
+
+    monkeypatch.setattr(core, "events", read)
+    assert [r["why"] for r in proof.not_shown(core, ["SR-001"])] == ["not run"]
+
+
 def test_a_yes_shows_as_working_in_proof_and_readback(root: Path, capsys) -> None:
     _answer(root, _offer(root), proof.YES)
 
