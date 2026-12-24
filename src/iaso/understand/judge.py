@@ -1003,23 +1003,6 @@ def work_ids(core: Any) -> set[str]:
     return ids | set(merge.touched_requirements(core, paths, messages))
 
 
-ASKED_FILE = "asked_keys.json"     # SR-361 EX-6: the open question keys at the last question tool
-
-
-def note_asked(core: Any, session: str, also: Sequence[str] = ()) -> None:
-    """The agent called the question tool: every question open now counts as asked, answered
-    or dismissed (rule 3: a dismissed question is not asked again in a loop). ``also``: the
-    keys an answer just logged closed (the question-answer hook notes after it logs)."""
-    keys = sorted({str(q.get("key")) for q in to_ask(core, session)} | set(map(str, also))
-                  | set(asked_keys(core.root, session)))
-    files.write_json_atomic(files.session_dir(Path(core.root), session) / ASKED_FILE, keys)
-
-
-def asked_keys(root: Any, session: str) -> list[str]:
-    raw = files.read_json(files.session_dir(Path(root), session) / ASKED_FILE)
-    return [str(k) for k in raw] if isinstance(raw, list) else []
-
-
 def rejudge(core: Any, session: str, logged: Sequence[Any]) -> None:
     """SR-212: the records the logged answers were asked about go back to the judge, one bare
     job (the worker rebuilds their premise from the logs, ``recompute``)."""
