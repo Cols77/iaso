@@ -1,0 +1,9 @@
+The picture of it: .iaso/evidence/sr-610-diagram-contrast.png
+In it, the mid-grey "worker" box has a black label (4.69:1).
+
+The test, run again on 2026-12-24:
+ ✓ gives a light fill dark text
+ ✓ gives a dark fill light text, short hex and style lines too
+ ✓ uses black or white when the room colors cannot reach 4.5:1
+ ✓ keeps a text color the author chose, and lines with no fill
+ Tests  4 passed (4)
