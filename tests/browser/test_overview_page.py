@@ -28,7 +28,7 @@ def test_665_without_the_launch_link_nothing_is_read(server, monkeypatch) -> Non
     assert request(server, "POST", "/api/overview", {}, **auth(server))[0] == 404
 
 
-def test_665_the_workspace_prints_the_pages_address(repo, monkeypatch, capsys) -> None:
+def test_665_the_workspace_prints_only_its_own_link(repo, monkeypatch, capsys) -> None:
     from iaso.browser import server as module
 
     class Stub:
@@ -42,6 +42,4 @@ def test_665_the_workspace_prints_the_pages_address(repo, monkeypatch, capsys) -
 
     monkeypatch.setattr(module, "make_server", lambda service, **options: Stub())
     assert cli.main(["ui", "--root", str(repo)]) == 0
-    first, second = capsys.readouterr().out.splitlines()
-    assert first == "Iaso: http://127.0.0.1:8765/#token=demo"
-    assert second == "Overview: http://127.0.0.1:8765/?page=overview#token=demo"
+    assert capsys.readouterr().out.splitlines() == ["Iaso: http://127.0.0.1:8765/#token=demo"]
