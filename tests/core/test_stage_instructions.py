@@ -75,3 +75,26 @@ def test_592_a_probe_outside_the_checkout_is_never_frozen(repo: Path, tmp_path: 
     assert _reason(pretool.decide(repo, "s1", "Edit", {"file_path": str(probe)})) == ""
     command = f"cd {repo} && cat > {probe} <<'E'\nprint(1)\nE\npython {probe}"
     assert "frozen" not in _reason(pretool.decide(repo, "s1", "Bash", {"command": command}))
+
+
+@pytest.mark.sr("SR-592", "SR-374")
+def test_592_the_prompt_says_the_stage_once_per_stage(repo: Path, hook_input) -> None:
+    import io
+
+    from iaso import stages
+    from iaso.hosts.claude_code import prompt
+
+    def says(text: str) -> bool:
+        out = io.StringIO()
+        event = hook_input("UserPromptSubmit", prompt=text, session_id="s1")
+        assert prompt.main(stdin=io.StringIO(event), stdout=out, root=repo) == 0
+        return "frozen: " in out.getvalue()
+
+    assert not says("hello")
+    _at(repo, "clarify")
+    assert not says("/iaso idea a dark theme")     # SR-646: an idea gets its confirmation only
+    assert says("hello there")
+    assert not says("and another thing")
+    stages.advance(repo, INTENT)
+    assert says("go on")
+    assert not says("go on again")
