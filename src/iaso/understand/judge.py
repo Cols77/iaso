@@ -32,7 +32,7 @@ import os
 import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import UTC, datetime
-from functools import cached_property
+from functools import cache, cached_property
 from pathlib import Path
 from typing import Any
 
@@ -673,13 +673,15 @@ def unanswered(core: Any, session: str, *, closures: Any = None,
     return [q for q in asked if not _closed(q, keys, topics)]
 
 
-def unanswered_anywhere(core: Any) -> list[Mapping[str, Any]]:
+def unanswered_anywhere(core: Any, *, read: QuestionRead | None = None,
+                        heads: Any = None) -> list[Mapping[str, Any]]:
     """Every session folder's unanswered judge questions, once per key: an answer given in a
     live session settles a question an ended session or the CLI ("cli") filed."""
-    (keys, topics), out, read = _closures(core), {}, QuestionRead(core)
+    read, out = QuestionRead(core) if read is None else read, {}
     for path in sorted((state_dir(Path(core.root)) / "session").glob(f"*/{QUESTIONS_FILE}")):
-        for q in _logged_questions(core.root, path.parent.name, heads=lambda: read.heads):
-            if not _closed(q, keys, topics):
+        for q in _logged_questions(core.root, path.parent.name,
+                                   heads=heads or (lambda: read.heads)):
+            if not _closed(q, *read.closures):
                 out.setdefault(q.get("key"), q)
     return list(out.values())
 
@@ -703,14 +705,18 @@ def unanswered_siblings(core: Any, session: str) -> list[tuple[Any, Mapping[str,
     from iaso.api import open_core
 
     out: list[tuple[Any, Mapping[str, Any], bool]] = []
-    with log.shared_reads():
+    heads = cache(lambda: _heads(Path(core.root)))     # the checkouts share their branches
+    with log.still_reads():
         for root in log.sibling_roots(core.paths):
             if not list((Path(root) / ".iaso" / "session").glob(f"*/{QUESTIONS_FILE}")):
                 continue
             try:
                 other = open_core(root)
-                mine = {q.get("key") for q in unanswered(other, session)}
-                out += [(other, q, q.get("key") in mine) for q in unanswered_anywhere(other)]
+                read = QuestionRead(other)
+                mine = {q.get("key") for q in unanswered(
+                    other, session, closures=lambda read=read: read.closures, heads=heads)}
+                out += [(other, q, q.get("key") in mine)
+                        for q in unanswered_anywhere(other, read=read, heads=heads)]
                 out += [(other, {"reworded": w}, True) for w in reworded(root, session)
                         if not w.get("unchecked")]
             except Exception:  # noqa: BLE001 - a broken checkout never loses the owner's answer

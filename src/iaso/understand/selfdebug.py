@@ -71,8 +71,10 @@ def resume_picked(core: Any, session: str) -> list[str]:
     take_up(core, session)
     issues.queue_read(core, session)
     out: list[str] = []
-    for case in _live(core.root):
-        pick, digest = selfdebug.picked(core, case)
+    asked = [case for case in _live(core.root) if case.get("question") or case.get("asked")]
+    answers = selfdebug.owner_answers(core) if asked else []   # the log once, not once per case
+    for case in asked:
+        pick, digest = selfdebug.picked(core, case, answers)
         if pick and debug.state(case) == debug.LANDED:
             caseflow.seen(core.root, case, pick, digest)
         elif pick and case.get("asked"):

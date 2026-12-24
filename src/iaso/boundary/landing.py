@@ -16,6 +16,7 @@ and ask the owner about until the owner confirmed them."""
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import os
@@ -826,14 +827,25 @@ def _level_models(root: Path) -> dict[str, str]:
     return out
 
 
-def _picked(root: Path, case: dict[str, Any]) -> str:
+def _picked(root: Path) -> Callable[[dict[str, Any]], bool]:
+    """Whether the owner answered a case's question; their answers are read once for all the
+    cases, and only when one is asked about."""
     from iaso import selfdebug
     from iaso.api import open_core
 
-    try:
-        return selfdebug.picked(open_core(Path(root)), case)[0]
-    except Exception:  # noqa: BLE001 - a line about a question is never worth a failed turn
-        return ""
+    @functools.cache
+    def answers() -> tuple[Any, list[Any]]:
+        core = open_core(Path(root))
+        return core, selfdebug.owner_answers(core)
+
+    def said(case: dict[str, Any]) -> bool:
+        try:
+            core, read = answers()
+            return bool(selfdebug.picked(core, case, read)[0])
+        except Exception:  # noqa: BLE001 - a line about a question is never worth a failed turn
+            return False
+
+    return said
 
 
 def lines(root: Path, workflow: str = "", session: str = "",
@@ -857,6 +869,7 @@ def lines(root: Path, workflow: str = "", session: str = "",
 
     # SR-656, SR-657: the cases iaso stopped on, then the landed fixes only the owner's screen
     # shows, each kind in one question at the owner's next turn; SR-654: a case's own question
+    picked = _picked(Path(root))
     for ask_of, kind, words in (
             (caseflow.ask_stopped, "model-pick", "the defects iaso stopped on wait for the "
                                                  "owner's pick"),
@@ -867,7 +880,7 @@ def lines(root: Path, workflow: str = "", session: str = "",
             (caseflow.ask_issues, "issues", "defects reported on GitHub wait for the owner's "
                                             "yes"),
             (issues.ask_look, "look", "issues on iaso's GitHub page wait for somebody to look")):
-        ask = ask_of(Path(root), session, lambda case: bool(_picked(root, case)), rows)
+        ask = ask_of(Path(root), session, picked, rows)
         if ask:
             labels = "; ".join(f"{o['label']} ({o['description']})" for o in ask["options"])
             key = hashlib.sha256(ask["question"].encode()).hexdigest()[:12]

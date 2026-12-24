@@ -91,23 +91,31 @@ def _larger(size: str, model: str, bench: dict[str, Any] | None, *,
     return sorted(keep, key=lambda o: LEVELS.index(o["size"]))
 
 
-def picked(core: Any, case: dict[str, Any]) -> tuple[str, str]:
+def owner_answers(core: Any) -> list[Any]:
+    """This checkout's logged question-tool answers, oldest first: read once for all the cases
+    a caller asks ``picked`` about."""
+    from iaso.log import read_kinds
+
+    return read_kinds(core.paths, "events", ("question-answer",))
+
+
+def picked(core: Any, case: dict[str, Any],
+           answers: list[Any] | None = None) -> tuple[str, str]:
     """``(label, digest)`` of the owner's answer to the case's saved question: the latest
     question-tool answer (one of its labels) to exactly that question that no run has taken yet
     (``consumed`` holds the digests taken), else ``("", "")``. Asked in the owner's session;
-    the question-answer hook logged it. An old answer never answers a later, equal wait."""
-    from iaso.log import last_of
-
+    the question-answer hook logged it. An old answer never answers a later, equal wait.
+    ``answers``: the ``owner_answers`` a caller with several cases already read."""
     ask = case.get("question") or case.get("asked")
     if not isinstance(ask, dict) or not ask.get("question"):
         return "", ""
     labels = [o["label"] for o in ask.get("options") or ()]
     taken = set(case.get("consumed") or ())
-    hit = last_of(core.paths, "events", ("question-answer",), lambda e: (
-        e.payload.get("via") == "question-tool" and not e.payload.get("non_answer")
-        and e.payload.get("question") == ask["question"] and e.payload.get("answer") in labels
-        and (not ask.get("here") or e.payload.get("session") == ask["session"])
-        and e.digest not in taken))
+    hit = next((e for e in reversed(owner_answers(core) if answers is None else answers)
+                if e.payload.get("via") == "question-tool" and not e.payload.get("non_answer")
+                and e.payload.get("question") == ask["question"]
+                and e.payload.get("answer") in labels and e.digest not in taken
+                and (not ask.get("here") or e.payload.get("session") == ask["session"])), None)
     return (str(hit.payload["answer"]), str(hit.digest)) if hit is not None else ("", "")
 
 
