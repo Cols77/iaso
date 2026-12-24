@@ -268,6 +268,43 @@ def test_the_owners_answer_in_their_session_resumes_the_case_on_the_picked_model
     assert jobs.result(iaso_repo, "s", job.id).status == "ok"
 
 
+def test_the_log_is_read_once_however_many_cases_wait_for_a_pick(
+        iaso_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    """Case hook-question-answer-e98405d1: the answer hook read the log again for each waiting
+    case, 21 s of processor time with 23 of them, and was cut."""
+    from types import SimpleNamespace
+
+    from iaso import debug, log
+    from iaso.api import open_core
+    from iaso.boundary import landing
+    from iaso.understand import selfdebug as kind
+
+    options = [{"label": "claude:opus", "description": "larger"},
+               {"label": "claude:fable", "description": "largest"}]
+    cases = [{"id": f"case-{n}", "waiting": True,
+              "question": {"question": f"Which model for case {n}?", "options": options}}
+             for n in range(5)]
+    core = open_core(iaso_repo)
+    for label in ("claude:opus", "claude:fable"):       # answered twice: the latest counts
+        core.log_append("events", "question-answer", {
+            "session": "s", "question": "Which model for case 3?", "options": options,
+            "answer": label, "via": "question-tool"})
+    built, reads = [], []
+    monkeypatch.setattr(debug, "open_cases", lambda root: cases)
+    monkeypatch.setattr(kind, "build", lambda core, session, **kw: (
+        built.append(kw) or SimpleNamespace(id="job")))
+    monkeypatch.setattr("iaso.understand.queue.enqueue", lambda core, job: None)
+    real = log.chain_order
+    monkeypatch.setattr(log, "chain_order", lambda *a, **k: reads.append(a) or real(*a, **k))
+    assert kind.resume_picked(core, "s") == ["job"]
+    assert [(b["case"], b["pick"]) for b in built] == [("case-3", "claude:fable")]
+    assert len(reads) == 1
+    reads.clear()
+    waiting = [case["id"] for case in landing._unpicked(iaso_repo)]
+    assert waiting == ["case-0", "case-1", "case-2", "case-4"]
+    assert len(reads) == 1
+
+
 def _hermes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
     from iaso.understand.dispatch import catalogue
 
