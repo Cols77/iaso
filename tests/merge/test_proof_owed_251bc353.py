@@ -165,3 +165,28 @@ def test_only_a_reword_surely_changing_no_behaviour_owes_no_proof(
     mine = [(s, u) for s, u in asked if "decisions" in u and "beyond" in s]
     assert mine and "Adding behaviour" in mine[0][0]
     assert ("DEC-001: Sum? Chosen: Say sum" in mine[0][1]) is decided
+
+
+def test_a_new_title_alone_owes_no_proof_and_asks_no_judge(
+        repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Owner 2026-12-23: a title asks for nothing; any other word changed is still judged."""
+    from iaso.understand import repin
+
+    def no_judge(core: object) -> None:
+        raise AssertionError("a judge was opened for a title")
+
+    _feat(repo)
+    [path] = (repo / ".iaso").glob("requirements/SR-001*.md")
+    text = path.read_text(encoding="utf-8")
+    title = next(line for line in text.splitlines() if line.startswith("title:"))
+    path.write_text(text.replace(title, "title: A whole new title", 1), encoding="utf-8")
+    repin_all(repo)
+    commit(repo, "retitle SR-001\n\nSR: SR-001")
+    with monkeypatch.context() as m:
+        m.setattr(repin, "open_judge", no_judge)
+        assert _owed(repo) == []
+    reword(repo)
+    repin_all(repo)
+    commit(repo, "reword SR-001\n\nSR: SR-001")
+    monkeypatch.setattr(repin, "open_judge", lambda core: None)
+    assert _owed(repo) == ["SR-001"]

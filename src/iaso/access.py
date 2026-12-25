@@ -97,6 +97,8 @@ def _next_step(row: Row, stage: str | None) -> str:
         if back is None:   # the allowed stage is ahead: only the gate goes on
             return "iaso intent gate (passing the gate moves the loop to a stage that allows it)"
         return f"iaso intent reopen --to {back} --reason <why>"
+    if row.owner == "iaso":   # nothing to ask: iaso's commands read what it holds
+        return "leave it to iaso; iaso status, iaso show and iaso explain read what it holds"
     return "iaso status (this belongs to " + row.owner + "; ask the owner with iaso intent)"
 
 
