@@ -819,10 +819,22 @@ UNMATCHED = ("iaso: the owner's answer to \"{asked}\" matches no question iaso w
              "nothing added or left out:\n{waiting}")
 
 
+ALIKE = 0.6   # share of words two texts hold in common to be the same question (12-25 pass:
+              # re-askings 0.62 and up, other questions 0.59 and down)
+
+
+def _alike(asked: str, waiting: str) -> bool:
+    from iaso.text import terms
+
+    a, b = terms(asked), terms(waiting)
+    return bool(a and b) and len(a & b) >= ALIKE * min(len(a), len(b))
+
+
 def _say_unmatched(core: Any, entries: list[dict], waiting: Sequence[Any],
                    lines: list[str]) -> None:
-    """SR-609: no question stays open with no way to answer it. An answer that matched none
-    while the session's own questions wait is said at once, with the text that will match."""
+    """SR-609: no question stays open with no way to answer it. An answer to a waiting question
+    in other words is said at once to have settled nothing, with the text that will match. A
+    waiting question the owner was not just asked is not named: they may have dismissed it."""
     from iaso.understand import judge
 
     lost = [e for e in entries if not any(k in e for k in ("study", "proof", "waiver", "conflict"))
@@ -832,11 +844,16 @@ def _say_unmatched(core: Any, entries: list[dict], waiting: Sequence[Any],
     keys, topics = judge._closures(core)    # another answer of this call may have settled it
     ask = [q for q in waiting if not judge._closed(q, keys, topics)
            and not any(k in keys for k in q.get("covers") or ())]
-    if ask:
-        lines.append(UNMATCHED.format(
-            asked=" ".join(str(lost[0]["question"]).split())[:120],
-            waiting="\n".join(json.dumps({k: q.get(k) for k in ("question", "header", "options")},
-                                         ensure_ascii=False) for q in ask)))
+    for entry in lost:
+        near = [q for q in ask if _alike(str(entry["question"]),
+                                         str(q.get("bare") or q.get("question") or ""))]
+        ask = [q for q in ask if q not in near]     # each is named once
+        if near:
+            lines.append(UNMATCHED.format(
+                asked=" ".join(str(entry["question"]).split())[:120],
+                waiting="\n".join(json.dumps(
+                    {k: q.get(k) for k in ("question", "header", "options")},
+                    ensure_ascii=False) for q in near)))
 
 
 NOT_APPLIED = ("iaso: your answer on {ic} was not applied ({why}): the conflict stays open; "

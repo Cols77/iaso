@@ -133,6 +133,23 @@ def test_the_question_without_iasos_line_counts_whatever_the_options_say(
     assert entry["answer"] == shown and "free_text" not in entry
 
 
+def test_an_unrelated_answer_never_brings_back_a_question_the_owner_dismissed(
+        world: Path, hook_input) -> None:  # noqa: F811
+    """A dismissed question still waits and is logged nowhere (SR-361 EX-4, report-d68541b7)."""
+    judge_asks(world, (FILED, ["SR-001"]))
+    assert "matches no question" not in _says(
+        world, hook_input, ("Which editor theme do you want for the docs site?", "Dark"))
+
+
+def test_a_question_reworded_in_full_is_still_recognised(
+        world: Path, hook_input) -> None:  # noqa: F811
+    judge_asks(world, (FILED, ["SR-001"]))
+    said = _says(world, hook_input, (
+        "When you run --analyze on a matrix that is not square, should nlsolve analyze it as "
+        "it does today, or refuse it?", SHOWN[0]["label"]))
+    assert _to_ask(said)["question"] == FILED
+
+
 def test_the_same_text_under_two_quotes_counts_for_neither(
         world: Path, hook_input) -> None:  # noqa: F811
     _filed(world, (DBGF, 'You said: "Add a flag"', "End"), (DBGF, 'You said: "On BATCH"', "End"))
