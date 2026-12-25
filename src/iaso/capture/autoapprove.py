@@ -202,7 +202,7 @@ def fast_track(core: Core, record: Any, decider: Mapping[str, Any]) -> dict[str,
     if core.status([record.id])[record.id].confirmation != "proposed":
         return None   # an edit of a confirmed record goes to the judge model's questions
     if record.id in approved_before(core) or record.id in escalated_ids(core):
-        return None   # a set is approved whole (P6)
+        return None   # never fast-tracked: its set's own judge round
     return {**auto, "prompt_via": "hook"}
 
 

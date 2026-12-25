@@ -57,7 +57,7 @@ def request_clear(verdict: Mapping[str, Any], bar: float) -> bool:
 
 def from_request(entry: LogEntry, core: Any) -> bool:
     """Owner, 2026-12-12 ("Request at 0.90, else ask"): an auto-model approval that cites no
-    answer rests on the request text alone only when it names a real escalated set whole and,
+    answer rests on the request text alone only when it names records of a real escalated set and,
     for each record at the hash it names, the latest verdict logged before it (a worker-only
     kind) was given in that set and is ``request_clear``, no owner answer about the record is
     logged between that verdict and the approval, and no rejection or revocation of it at
@@ -79,9 +79,9 @@ def from_request(entry: LogEntry, core: Any) -> bool:
         return False
     named = {(str(r.get("id")), str(r.get("hash"))) for r in payload.get("records") or ()
              if isinstance(r, Mapping)}
-    if {i for i, _ in named} != set(whole) or len(named) != len(whole):
-        return False
     ids = {i for i, _ in named}
+    if not ids or not ids <= set(whole) or len(named) != len(ids):
+        return False
     latest: dict[str, Mapping[str, Any]] = {}
     answered: set[str] = set()   # the owner answered about it after its verdict
     undone: set[str] = set()     # the owner rejected it or took it back at that version
