@@ -389,7 +389,8 @@ def test_the_configured_build_runs_in_main_and_rides_the_tidy_commit(repo: Path)
 
     (repo / "build.py").write_text(
         "from pathlib import Path\n"
-        "p = Path('version.txt'); p.write_text(str(int(p.read_text()) + 1))\n", encoding="utf-8")
+        "p = Path('version.txt'); p.write_text(str(int(p.read_text()) + 1))\n"
+        "Path('.merge_file_a1B2c3').touch()  # another process's git merge\n", encoding="utf-8")
     (repo / "version.txt").write_text("1", encoding="utf-8")
     (repo / ".iaso" / "config.yaml").write_text(
         'merge:\n  after_landing: ["{python}", build.py]\n', encoding="utf-8")
