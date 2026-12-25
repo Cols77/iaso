@@ -341,29 +341,46 @@ def escalated(repo: Path, write_record) -> Path:
 
 
 @pytest.mark.sr("SR-248")
-def test_a_set_with_one_record_unclear_approves_nothing_then_whole(escalated: Path) -> None:
-    """A set is approved whole (P6): with SR-002 unclear nothing is approved and the clear
-    records wait for their set; once every record is clear, one approval names the set."""
+def test_ex10_a_clear_member_is_approved_while_its_set_waits(escalated: Path) -> None:
+    """The owner, 2026-12-25: "Approve each item alone". With SR-002 unclear the two clear
+    records are approved and SR-002 waits; the set is approved once SR-002 is clear too."""
     from iaso.capture.spec import set_state
 
     ids = ["INT-001", "SR-001", "SR-002"]
     owner_answers(escalated, ids)
     _, _, applied = judged(open_core(escalated), ids, None, model_says(
-        ("INT-001", 0.9, True), ("SR-001", 0.9, True), ("SR-002", 0.9, False)))
-    assert approvals(applied) == []
-    assert any("waits for its set" in n for n in applied.notes)
+        ("INT-001", 0.9, True), ("SR-001", 0.8, True), ("SR-002", 0.9, False)))
+    [approval] = approvals(applied)
+    assert approval["by"] == "auto-model" and approval["auto"]["confidence"] == 0.8
+    assert {r["id"] for r in approval["records"]} == {"INT-001", "SR-001"}
+    assert approval["set"]["anchor"] == "INT-001"
     write(escalated, applied)
-    assert {state(escalated, i)[0] for i in ids} == {"proposed"}
+    assert state(escalated, "SR-001") == ("confirmed", "auto-model")
+    assert state(escalated, "SR-002")[0] == "proposed"
+    assert set_state(open_core(escalated), "INT-001") == "unconfirmed"
     _, _, applied = judged(open_core(escalated), ["SR-002"], None,
                            model_says(("SR-002", 0.7, True)))
     [approval] = approvals(applied)
-    assert approval["by"] == "auto-model" and approval["auto"]["confidence"] == 0.7
-    assert {r["id"] for r in approval["records"]} == set(ids)
-    assert approval["set"]["anchor"] == "INT-001"
+    assert [r["id"] for r in approval["records"]] == ["SR-002"]
     write(escalated, applied)
     assert {state(escalated, i) for i in ids} == {("confirmed", "auto-model")}
     assert set_state(open_core(escalated), "INT-001") == "approved"
     assert problems(escalated) == []
+
+
+@pytest.mark.sr("SR-248", "SR-612")
+def test_judging_one_member_never_approves_another_on_an_earlier_pass(escalated: Path) -> None:
+    """The owner, 2026-12-25: never reuse an earlier pass after a later correction. A judge
+    round approves only the records it judged."""
+    ids = ["INT-001", "SR-001", "SR-002"]
+    owner_answers(escalated, ids)
+    _, _, applied = judged(open_core(escalated), ids, None, model_says(
+        ("INT-001", 0.9, True), ("SR-001", 0.9, True), ("SR-002", 0.9, False)))
+    _logged(escalated, *[e for e in applied.entries if e["kind"] == "verdict"])  # passed only
+    owner_answers(escalated, ["SR-001"], "Every page")     # then the owner corrected it
+    _, _, applied = judged(open_core(escalated), ["SR-002"], None,
+                           model_says(("SR-002", 0.9, True)))
+    assert [r["id"] for a in approvals(applied) for r in a["records"]] == ["SR-002"]
 
 
 def test_an_answer_to_the_agents_own_question_reaches_the_judge_of_the_same_session(
@@ -429,11 +446,12 @@ def test_a_quiet_set_record_below_the_bar_goes_back_to_the_agent_first(
         escalated: Path) -> None:
     """Owner, 2026-12-12 ("Agent investigates first"): 0.80 is too low to approve without an
     answer; the first time, the record goes back to the agent to reread the request, and no
-    question reaches the owner."""
+    question reaches the owner. The clear records of its set are approved (SR-248 EX-10)."""
     ids = ["INT-001", "SR-001", "SR-002"]
     _, _, applied = judged(open_core(escalated), ids, None, model_says(
         ("INT-001", 0.92, True), ("SR-001", 0.8, True), ("SR-002", 0.95, True)))
-    assert approvals(applied) == []
+    [approval] = approvals(applied)
+    assert [r["id"] for r in approval["records"]] == ["INT-001", "SR-002"]
     assert judge.open_questions(open_core(escalated), SESSION) == []
     assert any("cannot approve SR-001" in n and "reword, narrow or split" in n
                for n in applied.notes)
@@ -474,7 +492,7 @@ def _logged(repo: Path, *entries: dict[str, Any]) -> None:
 @pytest.mark.sr("SR-372")
 def test_an_approval_citing_no_answer_with_an_empty_set_is_refused(escalated: Path) -> None:
     """A hand-made auto-model approval with ``set: {}`` and its own high confidence confirms
-    nothing: the set must be a real escalated set named whole."""
+    nothing: the set must be a real escalated set."""
     ids = ["INT-001", "SR-001", "SR-002"]
     _, _, applied = judged(open_core(escalated), ids, None, model_says(
         ("INT-001", 0.95, True), ("SR-001", 0.95, True), ("SR-002", 0.95, True)))
@@ -496,9 +514,8 @@ def test_an_approval_citing_no_answer_over_a_below_bar_verdict_is_refused(
     [approval] = approvals(high)
     _, _, low = judged(open_core(escalated), ids, None, model_says(
         ("INT-001", 0.95, True), ("SR-001", 0.8, True), ("SR-002", 0.95, True)))
-    assert approvals(low) == []
-    write(escalated, low)
-    _logged(escalated, {"kind": "approval", "payload": approval})
+    _logged(escalated, *[e for e in low.entries if e["kind"] == "verdict"],
+            {"kind": "approval", "payload": approval})
     assert problems(escalated) == [NO_ROUND]
     assert {state(escalated, i)[0] for i in ids} == {"proposed"}
 
@@ -517,7 +534,8 @@ def test_a_high_score_that_contradicts_or_is_unclear_is_never_approved_from_the_
         {"id": "SR-002", "verdict": "supported", "confidence": 0.95, "beyond": [],
          "contradicts": [], "clear": False}]}})
     _, _, applied = judged(open_core(escalated), ids, None, model)
-    assert approvals(applied) == []
+    [approval] = approvals(applied)
+    assert [r["id"] for r in approval["records"]] == ["INT-001"]
     assert any("SR-001 (it contradicts the request)" in n for n in applied.notes)
     assert any("SR-002 (the judge does not read it as clear)" in n for n in applied.notes)
     assert not any("0.95 is below" in n for n in applied.notes)
@@ -538,15 +556,14 @@ def _refused(repo: Path, *entries: dict[str, Any]) -> None:
 
 
 @pytest.mark.sr("SR-372")
-@pytest.mark.parametrize("change", ["subset", "superset", "stale hash", "not an anchor"])
-def test_a_request_approval_naming_anything_but_the_whole_set_as_judged_is_refused(
+@pytest.mark.parametrize("change", ["superset", "stale hash", "not an anchor"])
+def test_a_request_approval_naming_anything_but_set_records_as_judged_is_refused(
         escalated: Path, change: str) -> None:
     """The re-check of an approval from the request: the anchor is a real escalated set, the
-    approval names its whole membership, each at the hash its verdict was given at."""
+    approval names only its records, each at the hash its verdict was given at."""
     verdicts, approval = _high_set(escalated)
     records = list(approval["records"])
-    edited = {"subset": {"records": records[:-1]},
-              "superset": {"records": [*records, {"id": "SR-099", "hash": "sha256:" + "0" * 64}]},
+    edited = {"superset": {"records": [*records, {"id": "SR-099", "hash": "sha256:" + "0" * 64}]},
               "stale hash": {"records": [*records[:-1], {**records[-1],
                                                          "hash": "sha256:" + "0" * 64}]},
               "not an anchor": {"set": {**approval["set"], "anchor": "SR-001"}}}[change]
