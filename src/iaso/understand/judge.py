@@ -163,10 +163,6 @@ def entry_for(core: Any, record: Any, statuses: Mapping[str, Any],
         linked = sources.linked(record)
         if linked:
             given["answers"] = linked
-        candidates = sources.select(text, given)
-        if candidates:
-            given["review_candidates"] = candidates
-            given["source_times"] = sources.source_times(given)
     return {"id": record.id, "hash": record.hash, "kind": record.kind,
             "text": text,
             "assumptions": _items(record.fields.get("assumptions")),
