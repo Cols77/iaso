@@ -378,7 +378,9 @@ def build_after_landing(core: Any) -> list[str]:
     if done.returncode:
         raise RuntimeError(f"{' '.join(argv)}: exit {done.returncode}: "
                            f"{(done.stderr or done.stdout).strip()[-200:]}")
-    built = sorted(p for p in _dirty(root) - before if not p.startswith(f"{state_dir(root).name}/"))
+    # .merge_file_*: git's own temporary files, from a merge another process runs meanwhile
+    built = sorted(p for p in _dirty(root) - before
+                   if not p.startswith((f"{state_dir(root).name}/", ".merge_file_")))
     if not built:
         return []
     core = open_core(root)

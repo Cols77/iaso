@@ -279,7 +279,38 @@ def frozen(root: Path | str, rel: str) -> str:
     head = (f"iaso: {rel} is frozen: {intent or 'the loop'} is at {stage}, which freezes the "
             f"{what}. ")
     if stage == "clarify":   # SR-592: nothing is earlier, so the gate is the one step on
-        return head + "Pass the gate (iaso intent gate) to move on to the stage that allows it."
+        return head + "Pass the gate (iaso intent gate clarify) to move on to the stage that " \
+                      "allows it."
     back = {"plan": "clarify", "build": "plan", "proven": "build"}[stage]
-    return (head + f"Pass the gate to move on, or run iaso intent reopen --intent "
-            f"{intent or '<INT>'} --to {back} --reason <why> to change it.")
+    reopen = (f"iaso intent reopen --intent {intent or '<INT>'} --to {back} --reason <why>")
+    if stage == "proven":   # no gate follows proven: the landing closes the loop
+        return head + f"Run {reopen} to change it."
+    return head + f"Pass the gate (iaso intent gate {stage}) to move on, or run {reopen} to " \
+                  "change it."
+
+
+# what each stage lets the agent write, and the one step on (SR-592: said before a refusal)
+_DOES = {"clarify": ("code and tests", "records (through iaso capture) and the loop's plan "
+                     "and brief files", "iaso intent gate clarify"),
+         "plan": ("code and tests", "records (through iaso capture), the plan, brief and "
+                  "findings; name each acceptance test in the plan, write it at build",
+                  "iaso intent gate plan"),
+         "build": ("the intent's records", "code and tests (acceptance tests first); iaso's "
+                   "own writes (proof, link, repin) pass", "iaso intent done"),
+         "proven": ("code, tests, docs and records", "nothing of the work: the landing "
+                    "closes the loop", "land the branch")}
+
+
+def describe(root: Path | str) -> str:
+    """One line naming this checkout's stage, what it freezes, what may change and the next
+    step, or "" with no stage."""
+    got = active(root)
+    if not got or got[1] not in _DOES:
+        return ""
+    intent, stage = got
+    frozen_, open_, nxt = _DOES[stage]
+    back = "" if stage == "clarify" else (
+        f"; to go back: iaso intent reopen --intent {intent or '<INT>'} --to "
+        f"{STAGES[STAGES.index(stage) - 1]} --reason <why>")
+    return (f"iaso: {intent or 'the loop'} is at {stage}: frozen: {frozen_}; may change: "
+            f"{open_}; next: {nxt}{back}")
