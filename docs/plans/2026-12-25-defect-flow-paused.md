@@ -45,8 +45,14 @@ test names would be missed too. That takes the pass over the older cases, which 
 
 - **report-8406fb49** (70a7e2819, not part of INT-184): merging main into a branch could drop main's
   newest log entries. It merges into b9b6ebc45 without conflict; its tests were not run there.
+  **Do not land it as it stands** (landing coordinator, from reading the code, not run): it restores
+  any log file that either parent has and the merge lacks, while the landing job now moves old
+  entries into archives and deletes the single files. Merging main into an older branch would
+  likely bring those back. The loss came from a merge commit built by hand, no longer the normal way.
+  This branch still built a held merge of main by hand, after comparing it with a clean merge.
 - **b24dcb24d**, one line in `src/iaso/selfdebug.py` and one in `tests/debug/test_selffix.py`: a fix
-  that stops to ask the owner keeps its attempt as a commit. Take those two files only.
+  that stops to ask the owner keeps its attempt as a commit. Take those two files only; the
+  landing coordinator is taking them into a later batch.
 - **97f75d594**: new case files are written in the main checkout, so removing a work copy loses
   none. Main already refuses to remove a copy with open cases, so this is a second safeguard.
 
