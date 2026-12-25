@@ -570,6 +570,21 @@ def answer_problem(core: Any, payload: Mapping[str, Any],
     return None
 
 
+def _answered(core: Any, dec: str) -> bool:
+    """Confirmed, and not only by approvals in the owner's name that the owner store lacks: a push
+    is held on those, and only the owner's answer to the same question covers them (SR-539)."""
+    from iaso import ownerstore
+
+    if core.status([dec])[dec].confirmation != "confirmed":
+        return False
+    version = core.index()[dec].hash
+    backing = [e for e in core.log_read("events", ["approval"])
+               if any(isinstance(r, Mapping) and r.get("id") == dec and r.get("hash") == version
+                      for r in e.payload.get("records") or ())]
+    return any(e.payload.get("by") != "owner" or ownerstore.recorded(core.root, e)
+               for e in backing) or not backing
+
+
 def ask(core: Any, ref: str, session: str) -> dict[str, Any]:
     """SR-259: the early conflict's question as question-tool JSON, filed in this session
     with what it shows (labels and descriptions), the side each label takes and the versions
@@ -579,10 +594,10 @@ def ask(core: Any, ref: str, session: str) -> dict[str, Any]:
     from iaso.understand.judge import question_key
 
     early = find_or_raise(core, ref)
-    if core.status([early.dec])[early.dec].confirmation == "confirmed":
+    if _answered(core, early.dec):
         # an older conflict on the record, settled: a new one this turn is raised and asked
         early = raise_shown(core, ref) or early
-        if core.status([early.dec])[early.dec].confirmation == "confirmed":
+        if _answered(core, early.dec):
             raise AnswerError(answer_line(core, early, early.chosen_key or BOTH))
     record = core.index()[early.dec]
     question = " ".join(str(record.fields.get("question") or "").split())

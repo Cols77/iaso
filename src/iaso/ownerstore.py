@@ -109,9 +109,14 @@ def _landed(root: str, tip: str) -> frozenset[str]:
     return frozenset(line.removeprefix(".iaso/log/") for line in out.stdout.splitlines())
 
 
-def holds(root: Path | str, entry: Any) -> bool:
+def recorded(root: Path | str, entry: Any) -> bool:
+    """Whether this checkout's shared owner store holds the entry's digest."""
     target = _file(root, entry)
-    if target is not None and target.is_file():
+    return target is not None and target.is_file()
+
+
+def holds(root: Path | str, entry: Any) -> bool:
+    if recorded(root, entry):
         return True
     name = getattr(entry, "name", "") or (entry.get("name", "") if isinstance(entry, Mapping)
                                            else "")

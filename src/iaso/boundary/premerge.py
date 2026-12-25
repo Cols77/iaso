@@ -64,6 +64,7 @@ iaso.mergeHold=false commit`` (or ``... rebase --continue``) bypasses that one.
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -683,30 +684,86 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     return _with_lines(report)
 
 
-def owner_holds(root: Path, base: str, tip: str = "HEAD") -> list[str]:
-    """SR-539: what ``base..tip`` adds that the owner store lacks, one line each: a log entry
-    that claims ``by: owner`` (an approval, a setting, a waiver) and a new ``freeze`` path.
-    ``tip`` is a commit or a tree."""
-    import json
+def _approval_choice(entry: dict[str, Any]) -> tuple[str, str, str, str] | None:
+    """The record pin and explicit choice of an early decision approval."""
+    from iaso.model import ID_PATTERN
 
+    if entry.get("kind") != "approval":
+        return None
+    payload = entry["payload"]
+    records, choice = payload.get("records"), payload.get("choice")
+    if not isinstance(records, list) or len(records) != 1 or not isinstance(records[0], dict) \
+            or not isinstance(choice, dict):
+        return None
+    item = records[0]
+    record, version = item.get("id"), item.get("hash")
+    take, option = choice.get("take"), choice.get("option")
+    if isinstance(record, str) and ID_PATTERN.fullmatch(record) \
+            and all(isinstance(value, str) and value for value in (version, take, option)):
+        return record, json.dumps(item, sort_keys=True), take, option
+    return None
+
+
+def owner_holds(root: Path, base: str, tip: str = "HEAD") -> list[str]:
+    """SR-539: new owner claims the store lacks and new freeze paths, one line each.
+
+    A later stored approval in the checked commit or tree can cover an older approval
+    of the same record version and choice.
+    """
     import yaml
 
-    from iaso import ownerstore
+    from iaso import log, ownerstore
 
     root = Path(root)
-    out: list[str] = []
-    added = (_git(root, "diff", "--name-only", "-z", "--diff-filter=A", base, tip,
-                  "--", ".iaso/log") or "").split("\0")
-    for path in sorted(p for p in added if p.endswith(".json")):
+
+    def read_entry(path: str) -> dict[str, Any] | None:
         try:
             entry = json.loads(_git(root, "show", f"{tip}:{path}") or "")
         except ValueError:
+            return None
+        return entry if isinstance(entry, dict) and isinstance(entry.get("payload"), dict) else None
+
+    def recorded(entry: dict[str, Any]) -> bool:
+        try:
+            digest = log.entry_digest(entry)
+        except UnicodeError:
+            return False
+        return entry.get("digest") == digest and ownerstore.recorded(root, entry)
+
+    added = (_git(root, "diff", "--name-only", "-z", "--diff-filter=A", base, tip,
+                  "--", ".iaso/log") or "").split("\0")
+    pending = {}
+    for path in sorted(p for p in added if p.endswith(".json")):
+        entry = read_entry(path)
+        if entry is not None and entry["payload"].get("by") == "owner" and not recorded(entry):
+            pending[path] = entry, _approval_choice(entry)
+
+    records = {choice[0] for _, choice in pending.values() if choice is not None}
+    latest: dict[tuple[str, str, str, str], str] = {}
+    if records:
+        # A covering approval can already be in the base. Read the checked tree, including
+        # for another pushed ref or an index tree, and only load files naming a held record.
+        patterns = [arg for record in sorted(records) for arg in ("-e", record)]
+        matches = _git(root, "grep", "--name-only", "-z", "-F", *patterns, tip,
+                       "--", ".iaso/log/approval") or ""
+        for match in filter(None, matches.split("\0")):
+            path = match.removeprefix(f"{tip}:")
+            entry = read_entry(path)
+            if entry is None or entry["payload"].get("by") not in ("owner", "owner-answer"):
+                continue
+            choice = _approval_choice(entry)
+            at = entry.get("at")
+            if choice is not None and isinstance(at, str) and recorded(entry):
+                latest[choice] = max(latest.get(choice, ""), at)
+
+    out = []
+    for path, (entry, choice) in pending.items():
+        at = entry.get("at")
+        if choice is not None and isinstance(at, str) and at and latest.get(choice, "") > at:
             continue
-        payload = entry.get("payload") if isinstance(entry, dict) else None
-        if isinstance(payload, dict) and payload.get("by") == "owner" \
-                and not ownerstore.holds(root, entry):
-            out.append(f"  {entry.get('kind')} entry {path} says it is the owner's; the owner "
-                       "store does not hold it")
+        again = f"; iaso conflict ask {choice[0]} asks the owner again" if choice else ""
+        out.append(f"  {entry.get('kind')} entry {path} says it is the owner's; the owner "
+                   f"store does not hold it{again}")
 
     def frozen(rev: str) -> set[str]:
         try:

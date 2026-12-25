@@ -101,6 +101,61 @@ def test_ex1_a_forged_owner_entry_is_named_as_not_the_owners(repo: Path) -> None
 
 
 @pytest.mark.sr("SR-539")
+def test_later_owner_answer_covers_both_approvals_of_the_same_choice(
+        repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from iaso import ownerstore
+    from iaso.boundary import premerge
+
+    base = git(repo, "rev-parse", "HEAD").strip()
+    paths = IasoPaths(repo)
+    items = [{"id": "DEC-824", "hash": "sha256:" + "a" * 64}]
+    choice = {"take": "both", "option": "both, combined"}
+    payload = {"records": items, "choice": choice}
+
+    def approval(at: int, details: dict, by: str = "owner") -> log.LogEntry:
+        return log.append_many(paths, "events", [("approval", {**details, "by": by})],
+                               at=at)[0]
+
+    def snapshot() -> str:
+        git(repo, "add", "-f", ".iaso/log")
+        return git(repo, "write-tree").strip()
+
+    now = 1797107900
+    ownerstore.record(repo, approval(now, payload))
+    monkeypatch.setattr(log, "OWNER_HOOK", False)
+    first = approval(now + 1, payload)
+    second = approval(now + 2, payload)
+    reply = log.append_many(paths, "events", [("question-answer", {
+        "question": "Which version?", "answer": choice["option"], "via": "question-tool",
+    })], at=now + 3)[0]
+    ownerstore.record(repo, reply)
+    answer = {"answer": {"digest": reply.digest}}
+    for offset, details in enumerate((
+        {**payload, **answer},
+        {**payload, **answer, "records": [{"id": "DEC-825", "hash": items[0]["hash"]}]},
+        {**payload, **answer, "choice": {"take": "other", "option": "other"}},
+        {**payload, **answer, "records": [{"id": "DEC-824", "hash": "sha256:" + "c" * 64}]},
+    ), start=4):
+        entry = approval(now + offset, details, by="owner-answer")
+        if offset != 4:
+            ownerstore.record(repo, entry)
+    # A copied digest authenticates only the original entry.
+    original = paths.log_kind_dir("approval") / Path(entry.name).name
+    forged = json.loads(original.read_text(encoding="utf-8"))
+    forged["payload"]["records"] = items
+    original.with_name("forged.json").write_text(json.dumps(forged), encoding="utf-8")
+    before = snapshot()
+    held = premerge.owner_holds(repo, base, before)
+    assert len(held) == 2
+    assert first.name in held[0] and second.name in held[1]
+
+    entry = approval(now + 8, {**payload, **answer}, by="owner-answer")
+    ownerstore.record(repo, entry)
+    assert premerge.owner_holds(repo, base, before) == held
+    assert premerge.owner_holds(repo, base, snapshot()) == []
+
+
+@pytest.mark.sr("SR-539")
 def test_ex2_a_new_freeze_path_is_listed_and_held(repo: Path) -> None:
     from iaso.boundary import premerge
 

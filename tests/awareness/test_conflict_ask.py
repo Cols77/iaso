@@ -7,6 +7,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -417,3 +418,40 @@ def test_a_missing_decision_or_no_core_is_no_error(raised: tuple[Path, Path, Any
     assert answer_problem(None, payload, logged) is None
     gone = {**payload, "records": [{"id": "DEC-999", "hash": "sha256:" + "1" * 64}]}
     assert answer_problem(core, gone, logged) is None
+
+
+@pytest.mark.sr("SR-539")
+@pytest.mark.parametrize(("pick", "freed"), [("feat-x's version", True),
+                                             ("feat-y's version", False)])
+def test_a_choice_the_owner_store_lacks_is_asked_again_and_the_answer_frees_the_push(
+        raised: tuple[Path, Path, Any], monkeypatch: pytest.MonkeyPatch, pick: str,
+        freed: bool) -> None:
+    """report-de87da57: an approval in the owner's name with no proof, already in main, both
+    confirmed the choice (so it was never asked again) and held every push."""
+    from awareness.gitrepo import run_git
+    from iaso import log
+    from iaso.awareness import answer
+    from iaso.boundary.premerge import owner_holds
+
+    _other, mine, dec = raised
+    monkeypatch.setattr(log, "OWNER_HOOK", False)      # only the answer hook writes with proof
+
+    def save() -> None:
+        run_git(mine, "add", "-A", "-f", ".iaso/log", ".iaso/decisions")
+        run_git(mine, "commit", "-q", "--no-verify", "-m", "save")
+        run_git(mine, "update-ref", "refs/heads/main", "HEAD")
+
+    base = run_git(mine, "rev-parse", "HEAD").strip()
+    core = open_core(mine)
+    answer.record_answer(core, answer.early_of(core.index()[dec.id]), "feat-x", by="owner")
+    save()
+    assert _state(mine, dec.id) == ("feat-x's version", "confirmed")
+    [held] = owner_holds(mine, base)
+    assert f"iaso conflict ask {dec.id}" in held
+
+    [q] = _asked(mine)["questions"]
+    time.sleep(1.1)                                     # the log keeps whole seconds
+    _owner_picks(mine, q, pick)
+    save()
+    assert owner_holds(mine, base) == ([] if freed else [held])    # another choice covers nothing
+    assert _run(mine, "conflict", "ask", "SR-005")[0] == 1         # proven now: nothing to ask
