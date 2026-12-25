@@ -17,9 +17,7 @@ did not approve: ``importer/recheck.py``) never confirms anything; ``iaso valida
 it as an error. So does an owner approval carrying a quote, which only a hand-written entry
 does, and an entry saying the owner answered in the study room (SR-210 EX-3): the judge
 worker's entries and iaso's reading of the owner's own answers approve. An owner approval
-with no quote stays valid: ``approvals.approve`` writes it for history and fixtures. A judge
-approval (``auto-judge``, ``auto-model``) naming one record of an escalated spec set names every
-record of the set: a set is approved whole (P6).
+with no quote stays valid: ``approvals.approve`` writes it for history and fixtures.
 """
 
 from __future__ import annotations
@@ -164,20 +162,6 @@ def entry_problem(entry: LogEntry, prompt_digests: set[str],
     return f"{entry.kind} has an unknown source by={by!r}"
 
 
-def _split_set(payload: Mapping[str, Any], escalated: Collection[str]) -> str | None:
-    """Why a judge approval splits an escalated spec set (it names a record of the set but
-    not every one), or None. ``escalated``: ``escalated_of``, record id -> its set."""
-    if not isinstance(escalated, Mapping):
-        return None
-    named = {str(r.get("id")) for r in payload.get("records") or [] if isinstance(r, Mapping)}
-    for record_id in sorted(named):
-        whole = escalated.get(record_id)
-        if whole and not set(whole) <= named:
-            return (f"{payload.get('by')} approval of {record_id} without the rest of its "
-                    "escalated spec set: a set is approved whole")
-    return None
-
-
 def owner_answer_problem(payload: Mapping[str, Any], answers: Mapping[str, Mapping[str, Any]],
                          used: dict[str, str], core: Any = None) -> str | None:
     """SR-259: an approval the question-answer hook wrote (under the agent session marker)
@@ -206,8 +190,8 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
                     ) -> list[tuple[LogEntry, str | None]]:
     """Approval and revocation entries in log order, each with its re-check problem.
     ``escalated``: the records of escalated spec sets (``escalated_of``: record id -> its
-    set), which no fast-track auto-judge approval confirms and a judge approval after a round
-    confirms only whole; callers holding a Core use ``checked``/``remaining``."""
+    set), which no fast-track auto-judge approval confirms; callers holding a Core use
+    ``checked``/``remaining``."""
     from iaso.capture.autoapprove import recheck
     from iaso.understand.premise import ANSWER_VIA, EvidenceHistory, answer_source, merge_asked
     from iaso.understand.recheck_model import (
@@ -283,8 +267,6 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
                     and not from_request(entry, core):
                 problem = cited_answers_problem(entry.payload, cited, "auto-model",
                                                 confirmed, history=history)
-            if problem is None and by in ("auto-judge", "auto-model"):
-                problem = _split_set(entry.payload, escalated)
             if problem is None and entry.kind == "approval":
                 history.confirm(entry.payload)
                 confirmed.update((str(r.get("id")), str(r.get("hash")))
