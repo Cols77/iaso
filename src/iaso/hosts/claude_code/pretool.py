@@ -321,8 +321,9 @@ def decide(root: Path | str, session: str, tool: str,
     """The hook answer for ``tool`` in ``session``: a ``deny`` when the guard refuses the call
     or, for an edit tool, while the gate is closed; else an empty mapping (allow). The judge's
     open questions never refuse a call (SR-378), and nothing here reads them: that took longer
-    than the host's 10 s, and a call whose guard is cut runs unchecked. ``data``: the hook's
-    input."""
+    than the host's 10 s, and a call whose guard is cut runs unchecked. Questions with identical
+    wording are kept apart by ``incomplete_question``, which has them asked in separate calls
+    (SR-611). ``data``: the hook's input."""
     if tool_input is not None:
         from iaso.guard import denied
 

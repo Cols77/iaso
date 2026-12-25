@@ -908,7 +908,9 @@ def open_questions(core: Any, session: str, *, statuses: Mapping[str, Any] | Non
 def to_ask(core: Any, session: str) -> list[Mapping[str, Any]]:
     """The open questions the agent is to ask now: those a study the owner reads first holds
     back wait (SR-336 EX-2), and only those on records this checkout's branch changes (SR-361:
-    the rest wait in /iaso status). One list for clarify, the stop hook and the ask gate."""
+    the rest wait in /iaso status). One list for clarify and the stop hook. The end-of-turn
+    reminder brings up an unchanged set of open questions once (``stop._questions_line``); a
+    dismissal is recorded nowhere."""
     from iaso import questions, study
 
     later = study.first_keys(Path(core.root), session) | _typed_unread(core)
