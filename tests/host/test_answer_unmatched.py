@@ -96,3 +96,47 @@ def test_nothing_is_said_when_no_question_waits_or_the_answer_matched(
     assert "matches no question" not in _says(
         world, hook_input, ("Run the slow tests now?", SHOWN[1]["label"]),
         (FILED, SHOWN[0]["label"]))
+
+
+# --- the line iaso adds ("You said ...") left out by the agent: the saved autog and dbgf cases
+
+AUTOG = "Should flowr get a validate command, or does validation happen inside run and inspect?"
+DBGF = ("Where should --ttl go on a PUT, TX_PUT or BATCH put line: at the end of the line after "
+        "the value, or right after the key?")
+
+
+def _filed(world: Path, *asked: tuple[str, str, str]) -> None:  # noqa: F811
+    """The judge's waiting questions: ``(text, iaso's added line, first option)`` each."""
+    index = open_core(world).index()
+    files.write_json_atomic(judge.questions_path(world, SESSION), [
+        {"key": judge.question_key(f"{text}\n\n{line}"), "question": f"{text}\n\n{line}",
+         "bare": text, "job": f"judge-{n:016d}", "header": "Point",
+         "records": [{"id": "SR-001", "hash": index["SR-001"].hash}],
+         "options": [{"label": first, "description": "One."},
+                     {"label": "Right after the key", "description": "Two."}]}
+        for n, (text, line, first) in enumerate(asked)])
+
+
+@pytest.mark.parametrize(("text", "filed", "shown"), [
+    (AUTOG, "No separate validate command; validation happens inside run and inspect",
+     "Inside run and inspect (recommended)"),
+    (DBGF, "At the end of the line", "End of line, after the value (recommended)")])
+def test_the_question_without_iasos_line_counts_whatever_the_options_say(
+        world: Path, hook_input, text: str, filed: str, shown: str) -> None:  # noqa: F811
+    _filed(world, (text, 'You said on 2026-12-25T08:00:38Z: "Add a flag"', filed))
+    options = [{"label": shown, "description": "x"}, {"label": "The other", "description": "y"}]
+    assert "matches no question" not in _says(world, hook_input, (text, shown), options=options)
+    assert judge.unanswered(open_core(world), SESSION) == []
+    (entry,) = logged(world)
+    # the judge reads the options the owner saw, not the ones it had written
+    assert [o["label"] for o in entry["options"]] == [shown, "The other"]
+    assert entry["answer"] == shown and "free_text" not in entry
+
+
+def test_the_same_text_under_two_quotes_counts_for_neither(
+        world: Path, hook_input) -> None:  # noqa: F811
+    _filed(world, (DBGF, 'You said: "Add a flag"', "End"), (DBGF, 'You said: "On BATCH"', "End"))
+    said = _says(world, hook_input, (DBGF, SHOWN[0]["label"]))
+    assert "matches no question" in said
+    assert len([x for x in said.splitlines() if x.startswith("{")]) == 2
+    assert len(judge.unanswered(open_core(world), SESSION)) == 2
