@@ -460,6 +460,8 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     # after the answers are logged: a store it cannot read never costs an answer its entry
     _step(ctx, skipped, "replaced",
           lambda: _say_replaced(core, live, set(matched or ()), key_of, lines))
+    _step(ctx, skipped, "unmatched",
+          lambda: _say_unmatched(core, live, ctx.extra.get("waiting") or (), lines))
     from iaso.awareness import edit_conflict
 
     edit_conflict.apply_answers(core, ctx.session_id, live)
@@ -611,6 +613,9 @@ def _match(core: Any, ctx: HookContext, entries: list[dict],
                               "records": [], "keys": list(map(str, covers))}
             if _free_text(entry):
                 entry["free_text"] = True
+    ctx.extra["waiting"] = [
+        next((w for w in worded.values() if q.get("key") in (w.get("covers") or ())), q)
+        for q in own if any(q is x for x in left)]
     return matched
 
 
@@ -805,6 +810,32 @@ def _say_replaced(core: Any, entries: list[dict], matched: set[str], key_of: Any
                 old=" ".join(str(entry["question"]).split())[:120],
                 new="; ".join(f'"{" ".join(str(q.get("question") or q["key"]).split())[:200]}"'
                               for q in now)))
+
+
+UNMATCHED = ("iaso: the owner's answer to \"{asked}\" matches no question iaso waits for, so it "
+             "settles none. If you meant to ask one of these, it is still unanswered: ask it now "
+             "with the question tool, the question and its options exactly as given here, "
+             "nothing added or left out:\n{waiting}")
+
+
+def _say_unmatched(core: Any, entries: list[dict], waiting: Sequence[Any],
+                   lines: list[str]) -> None:
+    """SR-609: no question stays open with no way to answer it. An answer that matched none
+    while the session's own questions wait is said at once, with the text that will match."""
+    from iaso.understand import judge
+
+    lost = [e for e in entries if not any(k in e for k in ("study", "proof", "waiver", "conflict"))
+            and not e.get("asked")]
+    if not lost or not waiting:
+        return
+    keys, topics = judge._closures(core)    # another answer of this call may have settled it
+    ask = [q for q in waiting if not judge._closed(q, keys, topics)
+           and not any(k in keys for k in q.get("covers") or ())]
+    if ask:
+        lines.append(UNMATCHED.format(
+            asked=" ".join(str(lost[0]["question"]).split())[:120],
+            waiting="\n".join(json.dumps({k: q.get(k) for k in ("question", "header", "options")},
+                                         ensure_ascii=False) for q in ask)))
 
 
 NOT_APPLIED = ("iaso: your answer on {ic} was not applied ({why}): the conflict stays open; "
