@@ -461,7 +461,7 @@ class Held:
                 "choice": {"take": "feat-x", "option": "feat-x's version"}, **over}
 
     def write(self, name: str, payload: dict[str, Any], digest: str = "",
-              at: str = "2026-12-20T00:00:00Z") -> tuple[dict[str, Any], Path]:
+              at: str = "2026-12-20T00:00:00Z", save: bool = True) -> tuple[dict[str, Any], Path]:
         """An approval written without iaso, naming ``digest`` as its own when given."""
         from iaso import log
         from iaso.paths import IasoPaths
@@ -472,7 +472,8 @@ class Held:
         path = IasoPaths(self.mine).log_kind_dir("approval") / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(log.canonical_json(entry) + b"\n")
-        self.save()
+        if save:
+            self.save()
         return entry, path
 
     def owners(self) -> list[str]:
@@ -640,4 +641,107 @@ def test_a_list_the_store_lacks_or_of_another_decision_sets_nothing_aside(held: 
     listed["records"] = [{"id": "DEC-999", "hash": old.payload["records"][0]["hash"]}]
     entry, _path = held.write("20261220T000000.000004Z-ffffffff.json", listed)
     ownerstore.record(held.mine, entry)             # the owner's, but about another decision
+    assert len(held.lines()) == 1
+
+
+def _listing(held: Held, old: Any, **over: Any) -> dict[str, Any]:
+    from iaso import ownerstore
+
+    return {**old.payload, "by": "owner-answer", "aside": [ownerstore.own_digest(old)],
+            "answer": {"digest": "sha256:" + "0" * 64}, **over}
+
+
+@pytest.mark.sr("SR-539")
+def test_an_approval_the_store_holds_is_never_set_aside(held: Held) -> None:
+    from iaso import ownerstore
+
+    held.claim()
+    [old] = held.approvals()
+    ownerstore.record(held.mine, old)
+    held.write("20261220T000000.000003Z-ffffffff.json", _listing(held, old))
+    assert held.owners() == [old.name]
+
+
+@pytest.mark.sr("SR-539")
+def test_the_answer_to_an_unrelated_question_sets_nothing_aside(held: Held) -> None:
+    from iaso.understand.judge import question_key
+
+    held.claim()
+    _asked(held.mine)
+    path = held.mine / ".iaso" / "session" / "s1" / "early_questions.json"
+    filed = json.loads(path.read_text(encoding="utf-8"))
+    shown = [["blue", "a"], ["green", "b"]]
+    filed[0].update(key=question_key("Which colour?"), shown=shown,
+                    takes={"blue": "feat-x", "green": "feat-y"})
+    path.write_text(json.dumps(filed), encoding="utf-8")
+    _owner_picks(held.mine, {"question": "Which colour?", "header": "c", "multiSelect": False,
+                             "options": [{"label": n, "description": d} for n, d in shown]}, "blue")
+    held.save()
+    assert len(held.lines()) == 1
+
+
+@pytest.mark.sr("SR-539")
+def test_an_archived_approval_is_not_asked_about_for_ever(held: Held) -> None:
+    from iaso import log
+    from iaso.paths import IasoPaths
+
+    held.claim()
+    [old] = held.approvals()
+    log.archive(IasoPaths(held.mine), [old.name])
+    held.save()
+    held.pick("feat-x's version")
+    assert _run(held.mine, "conflict", "ask", "SR-005")[0] == 1
+
+
+@pytest.mark.sr("SR-537")
+def test_an_entry_naming_a_stored_digest_confirms_nothing(held: Held) -> None:
+    from iaso import ownerstore
+
+    held.claim()
+    [old] = held.approvals()
+    ownerstore.record(held.mine, old)
+    (held.mine / ".iaso" / "log" / old.name).unlink()
+    held.write("20261220T000000.000005Z-abababab.json", held.fake(note="invented"),
+               digest=old.digest)
+    assert held.owners() == [] and len(held.lines()) == 1
+
+
+@pytest.mark.sr("SR-539")
+def test_only_an_answer_that_is_the_owners_sets_anything_aside(held: Held) -> None:
+    from iaso import ownerstore
+
+    held.claim()
+    [old] = held.approvals()
+    # neither stored nor landed: written in the work copy only
+    _entry, path = held.write("20261220T000000.000006Z-cdcdcdcd.json", _listing(held, old),
+                              save=False)
+    assert held.owners() == [old.name]
+    path.unlink()
+    # stored, but not the answer to a question
+    entry, _path = held.write("20261220T000000.000007Z-efefefef.json",
+                              _listing(held, old, by="agent-relayed"))
+    ownerstore.record(held.mine, entry)
+    assert held.owners() == [old.name] and len(held.lines()) == 1
+
+
+@pytest.mark.sr("SR-539")
+def test_only_an_approval_in_the_owners_name_is_set_aside(held: Held) -> None:
+    from iaso import ownerstore
+
+    entry = {"v": 1, "kind": "approval", "at": "2026-12-20T00:00:00Z", "marker": "none",
+             "payload": held.fake(by="auto-judge"), "prev": None}
+    listed = {(held.dec, ownerstore.own_digest(entry))}
+    assert not ownerstore.is_aside(held.mine, entry, listed)
+    entry["payload"]["by"] = "owner"
+    assert ownerstore.is_aside(held.mine, entry, {(held.dec, ownerstore.own_digest(entry))})
+
+
+@pytest.mark.sr("SR-539")
+def test_an_entry_no_digest_can_be_taken_of_is_held(held: Held) -> None:
+    folder = held.mine / ".iaso" / "log" / "approval"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "20261220T000000.000009Z-99999999.json").write_text(
+        '{"v":1,"kind":"approval","at":"2026-12-20T00:00:00Z","marker":"none","prev":null,'
+        '"digest":"x","payload":{"by":"owner","note":"\\ud800"}}\n', encoding="utf-8")
+    held.save()
     assert len(held.lines()) == 1

@@ -122,16 +122,30 @@ def _landed(root: str, tip: str) -> frozenset[str]:
 
 
 def own_digest(entry: Any) -> str:
-    """The digest of what a log entry says, whatever digest it names as its own."""
-    if isinstance(entry, Mapping):
+    """The digest of what a log entry says, whatever digest it names as its own; "" for text no
+    digest can be taken of."""
+    if not isinstance(entry, Mapping):
+        payload = entry.payload if entry.stored_payload is None else entry.stored_payload
+        entry = {"v": SCHEMA, "kind": entry.kind, "at": entry.at, "marker": entry.marker,
+                 "payload": payload, "prev": entry.prev}
+    try:
         return entry_digest(entry)
-    payload = entry.payload if entry.stored_payload is None else entry.stored_payload
-    return entry_digest({"v": SCHEMA, "kind": entry.kind, "at": entry.at, "marker": entry.marker,
-                         "payload": payload, "prev": entry.prev})
+    except UnicodeError:
+        return ""
+
+
+def _names_its_own(entry: Any) -> bool:
+    """False for an entry naming another one's digest: that one's proof is not its own. A bare
+    ``{"digest": ...}`` says nothing to compare."""
+    if isinstance(entry, Mapping):
+        return "payload" not in entry or entry.get("digest") == own_digest(entry)
+    return entry.digest == own_digest(entry)
 
 
 def recorded(root: Path | str, entry: Any) -> bool:
     """This machine's store itself holds the entry."""
+    if not _names_its_own(entry):
+        return False
     target = _file(root, entry)
     return target is not None and target.is_file()
 
@@ -153,19 +167,21 @@ def aside(root: Path | str | None, entries: Iterable[Any]) -> set[tuple[str, str
     return out
 
 
-def is_aside(entry: Any, listed: Collection[tuple[str, str]]) -> bool:
+def is_aside(root: Path | str | None, entry: Any, listed: Collection[tuple[str, str]]) -> bool:
+    """``entry`` is on the list (``aside``); one the store holds is the owner's, never aside."""
     payload = entry.get("payload") if isinstance(entry, Mapping) else entry.payload
     return bool(listed) and payload.get("by") == "owner" \
-        and (choice_of(entry)[0], own_digest(entry)) in listed
+        and (choice_of(entry)[0], own_digest(entry)) in listed \
+        and not (root is not None and recorded(root, entry))
 
 
 def holds(root: Path | str, entry: Any, *, pushed: bool = False) -> bool:
     """The entry is the owner's: the store holds it, or it landed on the default branch.
     ``pushed``: on the remote's default branch, when there is one, as a push sees it."""
-    if getattr(entry, "digest", "") and entry.digest != own_digest(entry):
-        return False        # it names another entry's digest: that one's proof is not its own
     if recorded(root, entry):
         return True
+    if not _names_its_own(entry):
+        return False
     name = getattr(entry, "name", "") or (entry.get("name", "") if isinstance(entry, Mapping)
                                            else "")
     if not name or ":" in name:

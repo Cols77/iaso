@@ -688,7 +688,7 @@ def _set_aside(root: Path, tip: str) -> set[tuple[str, str]]:
     entry is one line, in its own file or in an archive."""
     import json
 
-    from iaso import log, ownerstore
+    from iaso import ownerstore
 
     found = []
     for line in (_git(root, "grep", "-h", "-F", '"aside"', tip, "--",
@@ -697,8 +697,7 @@ def _set_aside(root: Path, tip: str) -> set[tuple[str, str]]:
             entry = json.loads(line)
         except ValueError:
             continue
-        if isinstance(entry, dict) and entry.get("digest") == log.entry_digest(entry) \
-                and ownerstore.recorded(root, entry):
+        if isinstance(entry, dict) and ownerstore.recorded(root, entry):
             found.append(entry)
     return ownerstore.aside(root, found)
 
@@ -711,7 +710,7 @@ def owner_holds(root: Path, base: str, tip: str = "HEAD") -> list[str]:
 
     import yaml
 
-    from iaso import log, ownerstore
+    from iaso import ownerstore
 
     root = Path(root)
     out: list[str] = []
@@ -724,13 +723,11 @@ def owner_holds(root: Path, base: str, tip: str = "HEAD") -> list[str]:
         except ValueError:
             continue
         payload = entry.get("payload") if isinstance(entry, dict) else None
-        # the digest is recomputed: an entry naming another one's digest has no proof of its own
         if isinstance(payload, dict) and payload.get("by") == "owner" \
-                and not (entry.get("digest") == log.entry_digest(entry)
-                         and ownerstore.recorded(root, entry)):
+                and not ownerstore.recorded(root, entry):
             if aside is None:
                 aside = _set_aside(root, tip)
-            if ownerstore.is_aside(entry, aside):
+            if ownerstore.is_aside(root, entry, aside):
                 continue
             dec = ownerstore.choice_of(entry)[0]
             again = f"; iaso conflict ask {dec} asks the owner again" if dec else ""

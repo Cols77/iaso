@@ -576,14 +576,14 @@ def answer_problem(core: Any, payload: Mapping[str, Any],
 
 def _unproven(core: Any, dec: str) -> list[Any]:
     """The approvals of ``dec`` in the owner's name that hold a push: neither the owner store nor
-    the remote's default branch has them (SR-539, report-de87da57)."""
+    the remote's default branch has them (SR-539, report-de87da57). An archived one holds none."""
     from iaso import ownerstore
 
     entries = list(core.log_read("events", ["approval"]))
     aside = ownerstore.aside(core.root, entries)
     return [e for e in entries
             if e.payload.get("by") == "owner" and ownerstore.choice_of(e)[0] == dec
-            and not ownerstore.is_aside(e, aside)
+            and ":" not in e.name and not ownerstore.is_aside(core.root, e, aside)
             and not ownerstore.holds(core.root, e, pushed=True)]
 
 
@@ -660,8 +660,11 @@ def apply_asked(core: Any, filed_at: Sequence[tuple[Any, Any]],
                     or _hashes(where, early, _current(where)) != hit.get("versions"):
                 lines.append(EARLY_NOT_APPLIED.format(dec=dec, answer=_short(answer, 60)))
                 continue
-            # what had no proof when it was asked, and has none now: this answer replaces it
-            old = {ownerstore.own_digest(e) for e in _unproven(where, dec)}
+            # what had no proof when it was asked, and has none now: this answer replaces it, when
+            # it answers the decision's own question, whatever the session file says was asked
+            asked = question_key(str(where.index()[dec].fields.get("question") or ""))
+            own = key == asked and _shown(entry.get("options")) == _shown(filed_options(early))
+            old = {ownerstore.own_digest(e) for e in _unproven(where, dec)} if own else set()
             record_answer(where, early, str(take), by="owner-answer",
                           aside=sorted(old.intersection(map(str, hit.get("aside") or ()))),
                           note="the owner's answer through the question tool",

@@ -205,8 +205,8 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
     )
 
     entries = list(entries)
-    aside = ownerstore.aside(None if core is None else core.root,
-                             (e for e in entries if e.kind == "approval"))
+    root = None if core is None else core.root
+    aside = ownerstore.aside(root, (e for e in entries if e.kind == "approval"))
     answers: dict[str, Mapping[str, Any]] = {}   # the owner's question-tool answers so far
     used: dict[str, str] = {}   # SR-259: answer digest -> the decision its approval confirmed
     bound: dict[str, Mapping[str, Any]] = {}     # SR-362: answer digest -> its bound 'asked'
@@ -257,7 +257,7 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
             if isinstance(asked, Mapping) and target in answers:
                 bound[target] = merge_asked(bound.get(target), asked)
         elif entry.kind in ("approval", "revocation"):
-            problem = (SET_ASIDE if ownerstore.is_aside(entry, aside)
+            problem = (SET_ASIDE if ownerstore.is_aside(root, entry, aside)
                        else entry_problem(entry, prompts, affirmations, core))
             by = entry.payload.get("by")
             if problem is None and by == "owner-answer":
