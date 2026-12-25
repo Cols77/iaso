@@ -101,6 +101,18 @@ def set_aside(path: Path) -> None:
         path.replace(path.with_name(path.name + ".unreadable"))
 
 
+def choice_of(entry: Any) -> tuple[str, str]:
+    """``(decision, side)`` of an approval of one conflict decision, else ``("", "")``."""
+    kind, payload = (entry.get("kind"), entry.get("payload")) if isinstance(entry, Mapping) \
+        else (entry.kind, entry.payload)
+    records, choice = (payload.get("records"), payload.get("choice")) \
+        if kind == "approval" and isinstance(payload, Mapping) else (None, None)
+    if not (isinstance(records, list) and len(records) == 1 and isinstance(records[0], Mapping)
+            and isinstance(choice, Mapping)):
+        return "", ""
+    return str(records[0].get("id") or ""), str(choice.get("take") or "")
+
+
 @functools.lru_cache(maxsize=8)
 def _landed(root: str, tip: str) -> frozenset[str]:
     """The log entry files tracked at the default branch's tip ``tip``."""
@@ -110,12 +122,14 @@ def _landed(root: str, tip: str) -> frozenset[str]:
 
 
 def recorded(root: Path | str, entry: Any) -> bool:
-    """Whether this checkout's shared owner store holds the entry's digest."""
+    """This machine's store itself holds the entry."""
     target = _file(root, entry)
     return target is not None and target.is_file()
 
 
-def holds(root: Path | str, entry: Any) -> bool:
+def holds(root: Path | str, entry: Any, *, pushed: bool = False) -> bool:
+    """The entry is the owner's: the store holds it, or it landed on the default branch.
+    ``pushed``: on the remote's default branch, when there is one, as a push sees it."""
     if recorded(root, entry):
         return True
     name = getattr(entry, "name", "") or (entry.get("name", "") if isinstance(entry, Mapping)
@@ -124,7 +138,10 @@ def holds(root: Path | str, entry: Any) -> bool:
         return False
     from iaso.boundary.premerge import default_branch_of
 
-    tip = subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "-q",
-                          default_branch_of(Path(root))],
-                         capture_output=True, text=True, check=False).stdout.strip()
-    return bool(tip) and name in _landed(str(root), tip)
+    branch = default_branch_of(Path(root))
+    for ref in ([f"refs/remotes/origin/{branch}"] if pushed else []) + [branch]:
+        tip = subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "-q", ref],
+                             capture_output=True, text=True, check=False).stdout.strip()
+        if tip:
+            return name in _landed(str(root), tip)
+    return False

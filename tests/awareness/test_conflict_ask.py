@@ -7,7 +7,6 @@ from __future__ import annotations
 import contextlib
 import io
 import json
-import time
 from pathlib import Path
 from typing import Any
 
@@ -420,38 +419,130 @@ def test_a_missing_decision_or_no_core_is_no_error(raised: tuple[Path, Path, Any
     assert answer_problem(core, gone, logged) is None
 
 
+class Held:
+    """report-de87da57: a choice whose only approval is in the owner's name with no proof, saved
+    in main and not pushed yet. It confirms the choice and holds every push."""
+
+    def __init__(self, mine: Path, dec: str, patch: pytest.MonkeyPatch) -> None:
+        from awareness.gitrepo import run_git
+        from iaso import log
+
+        self.mine, self.dec, self.git = mine, dec, run_git
+        self.base = run_git(mine, "rev-parse", "HEAD").strip()
+        run_git(mine, "update-ref", "refs/remotes/origin/main", self.base)
+        patch.setattr(log, "OWNER_HOOK", False)      # only the answer hook writes with proof
+
+    def save(self) -> None:
+        self.git(self.mine, "add", "-A", "-f", ".iaso/log", ".iaso/decisions")
+        self.git(self.mine, "commit", "-q", "--no-verify", "--allow-empty", "-m", "save")
+        self.git(self.mine, "update-ref", "refs/heads/main", "HEAD")
+
+    def claim(self, side: str = "feat-x") -> None:
+        from iaso.awareness import answer
+
+        core = open_core(self.mine)
+        answer.record_answer(core, answer.early_of(core.index()[self.dec]), side, by="owner")
+        self.save()
+
+    def approvals(self) -> list[Any]:
+        return [e for e in open_core(self.mine).log_read("events", ["approval"])]
+
+    def append(self, kind: str, payload: dict[str, Any], at: int | None = None) -> None:
+        from iaso import log
+        from iaso.paths import IasoPaths
+
+        log.append_many(IasoPaths(self.mine), "events", [(kind, payload)], at=at)
+        self.save()
+
+    def pick(self, label: str) -> None:
+        [q] = _asked(self.mine)["questions"]
+        _owner_picks(self.mine, q, label)
+        self.save()
+
+    def lines(self) -> list[str]:
+        from iaso.boundary.premerge import owner_holds
+
+        return owner_holds(self.mine, self.base)
+
+
+@pytest.fixture
+def held(raised: tuple[Path, Path, Any], monkeypatch: pytest.MonkeyPatch) -> Held:
+    return Held(raised[1], raised[2].id, monkeypatch)
+
+
 @pytest.mark.sr("SR-539")
-@pytest.mark.parametrize(("pick", "freed"), [("feat-x's version", True),
-                                             ("feat-y's version", False)])
-def test_a_choice_the_owner_store_lacks_is_asked_again_and_the_answer_frees_the_push(
-        raised: tuple[Path, Path, Any], monkeypatch: pytest.MonkeyPatch, pick: str,
-        freed: bool) -> None:
-    """report-de87da57: an approval in the owner's name with no proof, already in main, both
-    confirmed the choice (so it was never asked again) and held every push."""
-    from awareness.gitrepo import run_git
-    from iaso import log
-    from iaso.awareness import answer
-    from iaso.boundary.premerge import owner_holds
+def test_the_same_pick_again_frees_the_push(held: Held) -> None:
+    held.claim()
+    held.claim()
+    assert _state(held.mine, held.dec) == ("feat-x's version", "confirmed")
+    assert [f"iaso conflict ask {held.dec}" in line for line in held.lines()] == [True, True]
+    held.pick("feat-x's version")
+    assert held.lines() == []
+    assert _run(held.mine, "conflict", "ask", "SR-005")[0] == 1     # proven now: nothing to ask
 
-    _other, mine, dec = raised
-    monkeypatch.setattr(log, "OWNER_HOOK", False)      # only the answer hook writes with proof
 
-    def save() -> None:
-        run_git(mine, "add", "-A", "-f", ".iaso/log", ".iaso/decisions")
-        run_git(mine, "commit", "-q", "--no-verify", "-m", "save")
-        run_git(mine, "update-ref", "refs/heads/main", "HEAD")
+@pytest.mark.sr("SR-539")
+def test_it_also_frees_the_push_when_the_record_changed_since(held: Held) -> None:
+    held.claim()
+    requirement(held.mine, "SR-005", "relay checks", OURS + " And one more clause.",
+                feature="FEAT-002")
+    held.pick("feat-x's version")
+    assert held.lines() == []
 
-    base = run_git(mine, "rev-parse", "HEAD").strip()
-    core = open_core(mine)
-    answer.record_answer(core, answer.early_of(core.index()[dec.id]), "feat-x", by="owner")
-    save()
-    assert _state(mine, dec.id) == ("feat-x's version", "confirmed")
-    [held] = owner_holds(mine, base)
-    assert f"iaso conflict ask {dec.id}" in held
 
-    [q] = _asked(mine)["questions"]
-    time.sleep(1.1)                                     # the log keeps whole seconds
-    _owner_picks(mine, q, pick)
-    save()
-    assert owner_holds(mine, base) == ([] if freed else [held])    # another choice covers nothing
-    assert _run(mine, "conflict", "ask", "SR-005")[0] == 1         # proven now: nothing to ask
+@pytest.mark.sr("SR-539")
+def test_another_pick_keeps_the_push_held_and_can_be_asked_again(held: Held) -> None:
+    held.claim()
+    held.pick("feat-y's version")
+    assert len(held.lines()) == 1
+    held.pick("feat-x's version")
+    assert held.lines() == []
+
+
+@pytest.mark.sr("SR-539")
+def test_an_approval_forged_after_the_answer_is_held_whatever_its_date(held: Held) -> None:
+    held.pick("feat-x's version")
+    [real] = held.approvals()
+    held.append("approval", {**real.payload, "by": "owner", "note": "invented"}, at=1_000_000)
+    assert len(held.lines()) == 1
+
+
+@pytest.mark.sr("SR-539")
+def test_an_invalid_approval_beside_it_does_not_stop_the_question(held: Held) -> None:
+    held.claim()
+    [old] = held.approvals()
+    held.append("approval", {"by": "agent-relayed", "records": old.payload["records"]})
+    held.pick("feat-x's version")
+    assert held.lines() == []
+
+
+@pytest.mark.sr("SR-539")
+def test_a_choice_already_on_the_remote_is_not_asked_again(held: Held) -> None:
+    held.claim()
+    held.git(held.mine, "update-ref", "refs/remotes/origin/main", "HEAD")
+    assert _run(held.mine, "conflict", "ask", "SR-005")[0] == 1
+
+
+@pytest.mark.sr("SR-539")
+def test_an_entry_naming_a_proven_digest_as_its_own_is_held(held: Held) -> None:
+    held.pick("feat-x's version")
+    [real] = held.approvals()
+    path = held.mine / ".iaso" / "log" / real.name
+    forged = json.loads(path.read_text(encoding="utf-8"))
+    forged["payload"] = {**forged["payload"], "by": "owner", "note": "invented"}
+    path.with_name("20261201T000000.000001Z-ab.json").write_text(json.dumps(forged), "utf-8")
+    held.save()
+    assert len(held.lines()) == 1
+
+
+@pytest.mark.sr("SR-539")
+def test_the_agents_own_run_of_the_answer_step_proves_nothing(held: Held) -> None:
+    from iaso.awareness.answer import apply_asked
+
+    held.claim()
+    [q] = _asked(held.mine)["questions"]
+    filed = held.mine / ".iaso" / "session" / "s1" / "early_questions.json"
+    apply_asked(open_core(held.mine), [(held.mine, filed)], [
+        {"question": q["question"], "answer": "feat-x's version", "options": q["options"]}])
+    held.save()
+    assert len(held.lines()) == 1

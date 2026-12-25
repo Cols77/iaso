@@ -570,19 +570,18 @@ def answer_problem(core: Any, payload: Mapping[str, Any],
     return None
 
 
-def _answered(core: Any, dec: str) -> bool:
-    """Confirmed, and not only by approvals in the owner's name that the owner store lacks: a push
-    is held on those, and only the owner's answer to the same question covers them (SR-539)."""
+def _unproven(core: Any, dec: str) -> list[Any]:
+    """The approvals of ``dec`` in the owner's name that hold a push: neither the owner store nor
+    the remote's default branch has them (SR-539, report-de87da57)."""
     from iaso import ownerstore
 
-    if core.status([dec])[dec].confirmation != "confirmed":
-        return False
-    version = core.index()[dec].hash
-    backing = [e for e in core.log_read("events", ["approval"])
-               if any(isinstance(r, Mapping) and r.get("id") == dec and r.get("hash") == version
-                      for r in e.payload.get("records") or ())]
-    return any(e.payload.get("by") != "owner" or ownerstore.recorded(core.root, e)
-               for e in backing) or not backing
+    return [e for e in core.log_read("events", ["approval"])
+            if e.payload.get("by") == "owner" and ownerstore.choice_of(e)[0] == dec
+            and not ownerstore.holds(core.root, e, pushed=True)]
+
+
+def _settled(core: Any, dec: str) -> bool:
+    return core.status([dec])[dec].confirmation == "confirmed" and not _unproven(core, dec)
 
 
 def ask(core: Any, ref: str, session: str) -> dict[str, Any]:
@@ -594,10 +593,10 @@ def ask(core: Any, ref: str, session: str) -> dict[str, Any]:
     from iaso.understand.judge import question_key
 
     early = find_or_raise(core, ref)
-    if _answered(core, early.dec):
+    if _settled(core, early.dec):
         # an older conflict on the record, settled: a new one this turn is raised and asked
         early = raise_shown(core, ref) or early
-        if _answered(core, early.dec):
+        if _settled(core, early.dec):
             raise AnswerError(answer_line(core, early, early.chosen_key or BOTH))
     record = core.index()[early.dec]
     question = " ".join(str(record.fields.get("question") or "").split())
@@ -623,6 +622,7 @@ def apply_asked(core: Any, filed_at: Sequence[tuple[Any, Any]],
     ``digests``: the log digest of each entry (same order); the approval cites it, since the
     hook runs under the agent session marker and an approval ``by="owner"`` there confirms
     nothing (SR-259 EX-5)."""
+    from iaso import log, ownerstore
     from iaso.api import open_core
     from iaso.understand import files
     from iaso.understand.judge import question_key
@@ -651,6 +651,10 @@ def apply_asked(core: Any, filed_at: Sequence[tuple[Any, Any]],
                     or _hashes(where, early, _current(where)) != hit.get("versions"):
                 lines.append(EARLY_NOT_APPLIED.format(dec=dec, answer=_short(answer, 60)))
                 continue
+            if log.OWNER_HOOK:   # they picked it again: the old approvals of that side are theirs
+                for old in _unproven(where, dec):
+                    if ownerstore.choice_of(old)[1] == str(take):
+                        ownerstore.record(where.root, old)
             record_answer(where, early, str(take), by="owner-answer",
                           note="the owner's answer through the question tool",
                           answer={"digest": digests[n] if n < len(digests) else ""})
