@@ -683,6 +683,25 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     return _with_lines(report)
 
 
+def _set_aside(root: Path, tip: str) -> set[tuple[str, str]]:
+    """``ownerstore.aside`` of the answers in ``tip`` that this machine's store holds. Every log
+    entry is one line, in its own file or in an archive."""
+    import json
+
+    from iaso import ownerstore
+
+    found = []
+    for line in (_git(root, "grep", "-h", "-F", '"aside"', tip, "--",
+                      ".iaso/log/approval") or "").splitlines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict) and ownerstore.recorded(root, entry):
+            found.append(entry)
+    return ownerstore.aside(root, found)
+
+
 def owner_holds(root: Path, base: str, tip: str = "HEAD") -> list[str]:
     """SR-539: what ``base..tip`` adds that the owner store lacks, one line each: a log entry
     that claims ``by: owner`` (an approval, a setting, a waiver) and a new ``freeze`` path.
@@ -697,6 +716,7 @@ def owner_holds(root: Path, base: str, tip: str = "HEAD") -> list[str]:
     out: list[str] = []
     added = (_git(root, "diff", "--name-only", "-z", "--diff-filter=A", base, tip,
                   "--", ".iaso/log") or "").split("\0")
+    aside: set[tuple[str, str]] | None = None
     for path in sorted(p for p in added if p.endswith(".json")):
         try:
             entry = json.loads(_git(root, "show", f"{tip}:{path}") or "")
@@ -704,9 +724,15 @@ def owner_holds(root: Path, base: str, tip: str = "HEAD") -> list[str]:
             continue
         payload = entry.get("payload") if isinstance(entry, dict) else None
         if isinstance(payload, dict) and payload.get("by") == "owner" \
-                and not ownerstore.holds(root, entry):
+                and not ownerstore.recorded(root, entry):
+            if aside is None:
+                aside = _set_aside(root, tip)
+            if ownerstore.is_aside(root, entry, aside):
+                continue
+            dec = ownerstore.choice_of(entry)[0]
+            again = f"; iaso conflict ask {dec} asks the owner again" if dec else ""
             out.append(f"  {entry.get('kind')} entry {path} says it is the owner's; the owner "
-                       "store does not hold it")
+                       f"store does not hold it{again}")
 
     def frozen(rev: str) -> set[str]:
         try:
