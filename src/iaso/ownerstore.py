@@ -13,11 +13,11 @@ import functools
 import os
 import subprocess
 import time
-from collections.abc import Mapping
+from collections.abc import Collection, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from iaso.log import entry_digest
+from iaso.log import SCHEMA, entry_digest
 from iaso.paths import IasoPaths
 
 
@@ -121,15 +121,49 @@ def _landed(root: str, tip: str) -> frozenset[str]:
     return frozenset(line.removeprefix(".iaso/log/") for line in out.stdout.splitlines())
 
 
+def own_digest(entry: Any) -> str:
+    """The digest of what a log entry says, whatever digest it names as its own."""
+    if isinstance(entry, Mapping):
+        return entry_digest(entry)
+    payload = entry.payload if entry.stored_payload is None else entry.stored_payload
+    return entry_digest({"v": SCHEMA, "kind": entry.kind, "at": entry.at, "marker": entry.marker,
+                         "payload": payload, "prev": entry.prev})
+
+
 def recorded(root: Path | str, entry: Any) -> bool:
     """This machine's store itself holds the entry."""
     target = _file(root, entry)
     return target is not None and target.is_file()
 
 
+def aside(root: Path | str | None, entries: Iterable[Any]) -> set[tuple[str, str]]:
+    """``(decision, digest)`` of the approvals the owner's later answers set aside
+    (report-de87da57): approvals in the owner's name with no proof, which their answer to the same
+    question replaces. They hold no push and confirm nothing. Only an answer that is itself the
+    owner's counts, and only for its own decision; ``root`` None (no store to read) takes it."""
+    out: set[tuple[str, str]] = set()
+    for entry in entries:
+        payload = entry.get("payload") if isinstance(entry, Mapping) else entry.payload
+        listed = payload.get("aside") if isinstance(payload, Mapping) else None
+        if not isinstance(listed, list) or payload.get("by") != "owner-answer":
+            continue
+        dec, _side = choice_of(entry)
+        if dec and (root is None or holds(root, entry)):
+            out.update((dec, str(digest)) for digest in listed)
+    return out
+
+
+def is_aside(entry: Any, listed: Collection[tuple[str, str]]) -> bool:
+    payload = entry.get("payload") if isinstance(entry, Mapping) else entry.payload
+    return bool(listed) and payload.get("by") == "owner" \
+        and (choice_of(entry)[0], own_digest(entry)) in listed
+
+
 def holds(root: Path | str, entry: Any, *, pushed: bool = False) -> bool:
     """The entry is the owner's: the store holds it, or it landed on the default branch.
     ``pushed``: on the remote's default branch, when there is one, as a push sees it."""
+    if getattr(entry, "digest", "") and entry.digest != own_digest(entry):
+        return False        # it names another entry's digest: that one's proof is not its own
     if recorded(root, entry):
         return True
     name = getattr(entry, "name", "") or (entry.get("name", "") if isinstance(entry, Mapping)

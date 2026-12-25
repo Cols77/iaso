@@ -434,9 +434,11 @@ def _hashes(core: Any, early: Early, current: str | None) -> dict[str, str]:
 
 def record_answer(core: Any, early: Early, key: str, *, by: str, quote: str | None = None,
                   prompt: Mapping[str, Any] | None = None, names: Sequence[str] = (),
-                  note: str = "", answer: Mapping[str, Any] | None = None) -> dict[str, Any]:
+                  note: str = "", answer: Mapping[str, Any] | None = None,
+                  aside: Sequence[str] = ()) -> dict[str, Any]:
     """Write the owner's choice into the decision and pin it with one approval. ``answer``
-    (``by="owner-answer"``): the logged question-tool answer it cites (``confirm``)."""
+    (``by="owner-answer"``): the logged question-tool answer it cites (``confirm``). ``aside``:
+    the digests of the approvals it sets aside (``ownerstore.aside``)."""
     from iaso.capture.records import rewrite
     from iaso.normalize import sha256_text
 
@@ -462,6 +464,8 @@ def record_answer(core: Any, early: Early, key: str, *, by: str, quote: str | No
                    "there": _there(early, _here(early, current))}}
     if answer is not None:
         payload["answer"] = dict(answer)
+    if aside:
+        payload["aside"] = list(aside)
     if by == "agent-relayed":
         assert prompt is not None and quote is not None
         digest = str(prompt["digest"])
@@ -575,8 +579,11 @@ def _unproven(core: Any, dec: str) -> list[Any]:
     the remote's default branch has them (SR-539, report-de87da57)."""
     from iaso import ownerstore
 
-    return [e for e in core.log_read("events", ["approval"])
+    entries = list(core.log_read("events", ["approval"]))
+    aside = ownerstore.aside(core.root, entries)
+    return [e for e in entries
             if e.payload.get("by") == "owner" and ownerstore.choice_of(e)[0] == dec
+            and not ownerstore.is_aside(e, aside)
             and not ownerstore.holds(core.root, e, pushed=True)]
 
 
@@ -589,6 +596,7 @@ def ask(core: Any, ref: str, session: str) -> dict[str, Any]:
     with what it shows (labels and descriptions), the side each label takes and the versions
     it chooses between. The agent passes it word for word; the question-answer hook binds the
     owner's pick to it (``apply_asked``), never by reading the words."""
+    from iaso import ownerstore
     from iaso.understand import files
     from iaso.understand.judge import question_key
 
@@ -607,7 +615,8 @@ def ask(core: Any, ref: str, session: str) -> dict[str, Any]:
     files.write_json_atomic(path, [*kept, {
         "key": question_key(question), "dec": early.dec, "hash": record.hash,
         "versions": _hashes(core, early, _current(core)), "shown": _shown(options),
-        "takes": {option(k): k for k in sides}}])
+        "takes": {option(k): k for k in sides},
+        "aside": [ownerstore.own_digest(e) for e in _unproven(core, early.dec)]}])
     return {"questions": [{"question": question, "header": "Which version",
                            "multiSelect": False, "options": options}]}
 
@@ -622,7 +631,7 @@ def apply_asked(core: Any, filed_at: Sequence[tuple[Any, Any]],
     ``digests``: the log digest of each entry (same order); the approval cites it, since the
     hook runs under the agent session marker and an approval ``by="owner"`` there confirms
     nothing (SR-259 EX-5)."""
-    from iaso import log, ownerstore
+    from iaso import ownerstore
     from iaso.api import open_core
     from iaso.understand import files
     from iaso.understand.judge import question_key
@@ -651,11 +660,10 @@ def apply_asked(core: Any, filed_at: Sequence[tuple[Any, Any]],
                     or _hashes(where, early, _current(where)) != hit.get("versions"):
                 lines.append(EARLY_NOT_APPLIED.format(dec=dec, answer=_short(answer, 60)))
                 continue
-            if log.OWNER_HOOK:   # they picked it again: the old approvals of that side are theirs
-                for old in _unproven(where, dec):
-                    if ownerstore.choice_of(old)[1] == str(take):
-                        ownerstore.record(where.root, old)
+            # what had no proof when it was asked, and has none now: this answer replaces it
+            old = {ownerstore.own_digest(e) for e in _unproven(where, dec)}
             record_answer(where, early, str(take), by="owner-answer",
+                          aside=sorted(old.intersection(map(str, hit.get("aside") or ()))),
                           note="the owner's answer through the question tool",
                           answer={"digest": digests[n] if n < len(digests) else ""})
             lines.append(answer_line(where, early, str(take)))

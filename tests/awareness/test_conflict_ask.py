@@ -454,6 +454,34 @@ class Held:
         log.append_many(IasoPaths(self.mine), "events", [(kind, payload)], at=at)
         self.save()
 
+    def fake(self, **over: Any) -> dict[str, Any]:
+        from iaso.approvals import approval_items
+
+        return {"by": "owner", "records": approval_items(open_core(self.mine), [self.dec]),
+                "choice": {"take": "feat-x", "option": "feat-x's version"}, **over}
+
+    def write(self, name: str, payload: dict[str, Any], digest: str = "",
+              at: str = "2026-12-20T00:00:00Z") -> tuple[dict[str, Any], Path]:
+        """An approval written without iaso, naming ``digest`` as its own when given."""
+        from iaso import log
+        from iaso.paths import IasoPaths
+
+        entry = {"v": 1, "kind": "approval", "at": at, "marker": "none", "payload": payload,
+                 "prev": None}
+        entry["digest"] = digest or log.entry_digest(entry)
+        path = IasoPaths(self.mine).log_kind_dir("approval") / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(log.canonical_json(entry) + b"\n")
+        self.save()
+        return entry, path
+
+    def owners(self) -> list[str]:
+        """The approvals in the owner's name that confirm something."""
+        from iaso.confirm import checked
+
+        return [e.name for e, problem in checked(open_core(self.mine))
+                if problem is None and e.payload.get("by") == "owner"]
+
     def pick(self, label: str) -> None:
         [q] = _asked(self.mine)["questions"]
         _owner_picks(self.mine, q, label)
@@ -491,12 +519,17 @@ def test_it_also_frees_the_push_when_the_record_changed_since(held: Held) -> Non
 
 
 @pytest.mark.sr("SR-539")
-def test_another_pick_keeps_the_push_held_and_can_be_asked_again(held: Held) -> None:
-    held.claim()
-    held.pick("feat-y's version")
-    assert len(held.lines()) == 1
-    held.pick("feat-x's version")
-    assert held.lines() == []
+@pytest.mark.parametrize("label", ["feat-x's version", "feat-y's version", "both, combined"])
+def test_whatever_they_pick_the_old_approvals_are_set_aside_and_confirm_nothing(
+        held: Held, label: str) -> None:
+    held.claim("feat-x")
+    held.write("20261220T000000.000001Z-dddddddd.json",
+               held.fake(choice={"take": "gone-branch", "option": "x"}))    # no longer offered
+    held.pick(label)
+    assert held.lines() == [] and _state(held.mine, held.dec) == (label, "confirmed")
+    assert _run(held.mine, "conflict", "ask", "SR-005")[0] == 1
+    held.git(held.mine, "update-ref", "refs/remotes/origin/main", "HEAD")
+    assert held.owners() == []                      # on the remote too: only the answer counts
 
 
 @pytest.mark.sr("SR-539")
@@ -545,4 +578,66 @@ def test_the_agents_own_run_of_the_answer_step_proves_nothing(held: Held) -> Non
     apply_asked(open_core(held.mine), [(held.mine, filed)], [
         {"question": q["question"], "answer": "feat-x's version", "options": q["options"]}])
     held.save()
+    assert len(held.lines()) == 1
+
+
+@pytest.mark.sr("SR-539")
+def test_an_answer_never_proves_an_entry_whose_digest_a_fake_named(held: Held) -> None:
+    from iaso import log, ownerstore
+    from iaso.approvals import approval_items
+
+    held.claim()
+    other = held.fake(records=approval_items(open_core(held.mine), ["SR-005"]), choice=None)
+    raw = {"v": 1, "kind": "approval", "at": "2026-12-20T00:00:00Z", "marker": "none",
+           "payload": other, "prev": None}
+    _entry, path = held.write("20261220T000000.000001Z-aaaaaaaa.json", held.fake(),
+                              digest=log.entry_digest(raw))
+    held.pick("feat-x's version")
+    path.unlink()
+    entry, _path = held.write("20261220T000000.000002Z-bbbbbbbb.json", other)
+    assert not ownerstore.recorded(held.mine, entry)
+    assert len(held.lines()) == 1
+
+
+@pytest.mark.sr("SR-539")
+def test_a_fake_pinning_other_words_never_confirms_them(held: Held) -> None:
+    from iaso.capture.records import rewrite
+
+    core = open_core(held.mine)
+    path = Path(core.root) / core.index()[held.dec].path
+    asked = path.read_text(encoding="utf-8")
+    rewrite(core, core.index()[held.dec], {"chosen": "drop every relay check"})
+    altered, fake = path.read_text(encoding="utf-8"), held.fake()
+    path.write_text(asked, encoding="utf-8")
+    held.write("20271220T000000.000001Z-cccccccc.json", fake, at="2027-12-20T00:00:00Z")
+    held.pick("feat-x's version")
+    path.write_text(altered, encoding="utf-8")
+    held.save()
+    assert _state(held.mine, held.dec)[1] != "confirmed" and held.owners() == []
+
+
+@pytest.mark.sr("SR-539")
+def test_an_answer_sets_aside_only_what_had_no_proof_when_it_was_asked(held: Held) -> None:
+    held.claim()
+    [q] = _asked(held.mine)["questions"]
+    held.write("20261220T000000.000001Z-eeeeeeee.json", held.fake(note="written after"))
+    _owner_picks(held.mine, q, "feat-x's version")
+    held.save()
+    [line] = held.lines()
+    assert "eeeeeeee" in line
+
+
+@pytest.mark.sr("SR-539")
+def test_a_list_the_store_lacks_or_of_another_decision_sets_nothing_aside(held: Held) -> None:
+    from iaso import ownerstore
+
+    held.claim()
+    [old] = held.approvals()
+    listed = {**old.payload, "by": "owner-answer", "aside": [ownerstore.own_digest(old)],
+              "answer": {"digest": "sha256:" + "0" * 64}}
+    entry, _path = held.write("20261220T000000.000003Z-ffffffff.json", listed)
+    assert len(held.lines()) == 1
+    listed["records"] = [{"id": "DEC-999", "hash": old.payload["records"][0]["hash"]}]
+    entry, _path = held.write("20261220T000000.000004Z-ffffffff.json", listed)
+    ownerstore.record(held.mine, entry)             # the owner's, but about another decision
     assert len(held.lines()) == 1
