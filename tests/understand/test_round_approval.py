@@ -366,6 +366,19 @@ def test_a_set_with_one_record_unclear_approves_nothing_then_whole(escalated: Pa
     assert problems(escalated) == []
 
 
+@pytest.mark.sr("SR-613")
+def test_a_later_linked_correction_stops_an_earlier_pass_being_reused(escalated: Path) -> None:
+    ids = ["INT-001", "SR-001", "SR-002"]
+    owner_answers(escalated, ids)
+    _, _, applied = judged(open_core(escalated), ids, None, model_says(
+        ("INT-001", 0.9, True), ("SR-001", 0.9, True), ("SR-002", 0.9, False)))
+    write(escalated, applied)
+    owner_answers(escalated, ["SR-001"], "Every page")     # SR-001 passed before this
+    _, _, applied = judged(open_core(escalated), ["SR-002"], None,
+                           model_says(("SR-002", 0.9, True)))
+    assert approvals(applied) == []
+
+
 def test_an_answer_to_the_agents_own_question_reaches_the_judge_of_the_same_session(
         world: Path) -> None:
     """Case report-4c7b844d: the owner answered the agent's own question (no judge question,
