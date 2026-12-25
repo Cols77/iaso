@@ -876,7 +876,9 @@ def open_questions(core: Any, session: str, *, statuses: Mapping[str, Any] | Non
 def to_ask(core: Any, session: str) -> list[Mapping[str, Any]]:
     """The open questions the agent is to ask now: those a study the owner reads first holds
     back wait (SR-336 EX-2), and only those on records this checkout's branch changes (SR-361:
-    the rest wait in /iaso status). One list for clarify, the stop hook and the ask gate."""
+    the rest wait in /iaso status). One list for clarify and the stop hook. The end-of-turn
+    reminder brings up an unchanged set of open questions once (``stop._questions_line``); a
+    dismissal is recorded nowhere."""
     from iaso import questions, study
 
     later = study.first_keys(Path(core.root), session) | _typed_unread(core)
@@ -975,23 +977,6 @@ def work_ids(core: Any) -> set[str]:
     changed = set(paths)
     ids = {r.id for r in core.index().values() if r.path in changed}
     return ids | set(merge.touched_requirements(core, paths, messages))
-
-
-ASKED_FILE = "asked_keys.json"     # SR-361 EX-6: the open question keys at the last question tool
-
-
-def note_asked(core: Any, session: str, also: Sequence[str] = ()) -> None:
-    """The agent called the question tool: every question open now counts as asked, answered
-    or dismissed (rule 3: a dismissed question is not asked again in a loop). ``also``: the
-    keys an answer just logged closed (the question-answer hook notes after it logs)."""
-    keys = sorted({str(q.get("key")) for q in to_ask(core, session)} | set(map(str, also))
-                  | set(asked_keys(core.root, session)))
-    files.write_json_atomic(files.session_dir(Path(core.root), session) / ASKED_FILE, keys)
-
-
-def asked_keys(root: Any, session: str) -> list[str]:
-    raw = files.read_json(files.session_dir(Path(root), session) / ASKED_FILE)
-    return [str(k) for k in raw] if isinstance(raw, list) else []
 
 
 def rejudge(core: Any, session: str, logged: Sequence[Any]) -> None:

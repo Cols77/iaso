@@ -34,7 +34,7 @@ import json
 import re
 import subprocess
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -271,7 +271,6 @@ def _process(ctx: HookContext, entries: list[dict], limit_s: float,
             _settled(ctx)
         matched = _log_answers(ctx, entries, skipped, lines, given) if entries else []
         _step(ctx, skipped, "close-shared", lambda: _close_shared(ctx, matched))
-        _step(ctx, skipped, "note-asked", lambda: _note_asked(ctx, matched))
         if skipped:
             lines.append(owner_text.STEPS_SKIPPED.format(steps=", ".join(skipped)))
             log_error(ctx.root, ctx.name, "no time left under the hard limit; steps not "
@@ -417,10 +416,9 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     left. Before the log write, the matching and the three steps that rewrite pending question
     files each start only with time left (an answer logged unmatched leaves its question open,
     to be asked again). After it, the proof outcomes and the judge job are written at once
-    (two small writes, what the reserve is for); the gate, the staging in each checkout and
-    ``note_asked`` (the heaviest: it compares the branch with the default branch) each start
-    only with time left. Returns the keys of the judge questions the answers were matched to:
-    ``note_asked`` runs after the log write, when they are no longer open."""
+    (two small writes, what the reserve is for); the gate and the staging in each checkout
+    each start only with time left. Returns the keys of the judge questions the answers were
+    matched to."""
     from iaso.api import open_core
     from iaso.mergedriver.conflicts import stage_choice
     from iaso.understand import files, gate, judge
@@ -650,23 +648,6 @@ def _free_text(entry: dict[str, Any]) -> bool:
     for label in sorted(labels, key=len, reverse=True):
         rest = rest.replace(label, "")
     return rest.strip(" ,;\n") != ""
-
-
-def _note_asked(ctx: HookContext, matched: Sequence[str] = ()) -> None:
-    """SR-361 EX-6: the question tool ran, so the ask gate opens even in a session whose
-    pre-tool hook predates the question tool's matcher (hooks.json is read at session start).
-    It runs last, after the answers are logged: ``matched`` names the questions they closed,
-    which counted as asked when this ran first."""
-    from iaso.understand import judge
-
-    if not judge.questions_path(ctx.root, ctx.session_id).exists():
-        return
-    try:
-        from iaso.api import open_core
-
-        judge.note_asked(open_core(ctx.root), ctx.session_id, matched)
-    except Exception as exc:  # noqa: BLE001 - the answer is already recorded
-        log_error(ctx.root, ctx.name, f"could not record asked questions: {exc}")
 
 
 def _share_proofs(core, entries: list[dict], elsewhere: list[tuple[Any, dict]]) -> list[Any]:
