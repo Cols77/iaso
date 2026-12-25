@@ -458,6 +458,8 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     # after the answers are logged: a store it cannot read never costs an answer its entry
     _step(ctx, skipped, "replaced",
           lambda: _say_replaced(core, live, set(matched or ()), key_of, lines))
+    _step(ctx, skipped, "unmatched",
+          lambda: _say_unmatched(core, live, ctx.extra.get("waiting") or (), lines))
     from iaso.awareness import edit_conflict
 
     edit_conflict.apply_answers(core, ctx.session_id, live)
@@ -540,7 +542,8 @@ def _match(core: Any, ctx: HookContext, entries: list[dict],
             # one identity pointed to from several sessions is one candidate
             candidates = list({str(q.get("key")): q for q in left
                                if key in (q.get("key"), *(q.get("earlier") or ()))
-                               or key_of(str(q.get("question") or "")) == key}.values())
+                               or key in (key_of(str(q.get(k) or ""))
+                                          for k in ("question", "bare"))}.values())
             if len(candidates) == 1:
                 found = candidates[0]
             elif covers:     # SR-362: the agent's wording
@@ -609,6 +612,9 @@ def _match(core: Any, ctx: HookContext, entries: list[dict],
                               "records": [], "keys": list(map(str, covers))}
             if _free_text(entry):
                 entry["free_text"] = True
+    ctx.extra["waiting"] = [
+        next((w for w in worded.values() if q.get("key") in (w.get("covers") or ())), q)
+        for q in own if any(q is x for x in left)]
     return matched
 
 
@@ -786,6 +792,49 @@ def _say_replaced(core: Any, entries: list[dict], matched: set[str], key_of: Any
                 old=" ".join(str(entry["question"]).split())[:120],
                 new="; ".join(f'"{" ".join(str(q.get("question") or q["key"]).split())[:200]}"'
                               for q in now)))
+
+
+UNMATCHED = ("iaso: the owner's answer to \"{asked}\" matches no question iaso waits for, so it "
+             "settles none. If you meant to ask one of these, it is still unanswered: ask it now "
+             "with the question tool, the question and its options exactly as given here, "
+             "nothing added or left out:\n{waiting}")
+
+
+ALIKE = 0.6   # share of words two texts hold in common to be the same question (12-25 pass:
+              # re-askings 0.62 and up, other questions 0.59 and down)
+
+
+def _alike(asked: str, waiting: str) -> bool:
+    from iaso.text import terms
+
+    a, b = terms(asked), terms(waiting)
+    return bool(a and b) and len(a & b) >= ALIKE * min(len(a), len(b))
+
+
+def _say_unmatched(core: Any, entries: list[dict], waiting: Sequence[Any],
+                   lines: list[str]) -> None:
+    """SR-609: no question stays open with no way to answer it. An answer to a waiting question
+    in other words is said at once to have settled nothing, with the text that will match. A
+    waiting question the owner was not just asked is not named: they may have dismissed it."""
+    from iaso.understand import judge
+
+    lost = [e for e in entries if not any(k in e for k in ("study", "proof", "waiver", "conflict"))
+            and not e.get("asked")]
+    if not lost or not waiting:
+        return
+    keys, topics = judge._closures(core)    # another answer of this call may have settled it
+    ask = [q for q in waiting if not judge._closed(q, keys, topics)
+           and not any(k in keys for k in q.get("covers") or ())]
+    for entry in lost:
+        near = [q for q in ask if _alike(str(entry["question"]),
+                                         str(q.get("bare") or q.get("question") or ""))]
+        ask = [q for q in ask if q not in near]     # each is named once
+        if near:
+            lines.append(UNMATCHED.format(
+                asked=" ".join(str(entry["question"]).split())[:120],
+                waiting="\n".join(json.dumps(
+                    {k: q.get(k) for k in ("question", "header", "options")},
+                    ensure_ascii=False) for q in near)))
 
 
 NOT_APPLIED = ("iaso: your answer on {ic} was not applied ({why}): the conflict stays open; "

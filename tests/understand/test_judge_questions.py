@@ -99,6 +99,8 @@ def test_ex3_below_the_calibrated_threshold_the_judge_models_questions_are_writt
     assert question["options"][0]["description"].endswith(
         "Recommended: you spoke of pages visitors load")
     assert 'You said on 6 Oct: "I want pages to load faster"' in question["question"]
+    assert question["bare"] and "You said" not in question["bare"]   # SR-609: matched without it
+    assert question["question"].startswith(question["bare"])
     assert question["key"] == judge.question_key(question["question"])
     assert notes(world) == []                          # every record is asked: nothing waits
 

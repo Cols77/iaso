@@ -1226,6 +1226,8 @@ def _shaped(core: Any, raw: Any, job: Job, judged: Mapping[str, str], index: Map
             "diagram": raw.get("diagram") is True,     # SR-333: it offers the room
             "reword": iasoish,
             "question": question, "header": _whole_words(header),
+            # an agent that leaves the added line out still asks this question
+            **({"bare": text} if question != text else {}),
             "options": [{"label": f"{label.replace('(Recommended)', '').strip()} (Recommended)"
                          if n == 0 else label,    # the model may have marked it itself
                          "description": f"{consequence} Recommended: {reason}" if n == 0
