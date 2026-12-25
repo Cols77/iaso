@@ -5,6 +5,7 @@ nobody."""
 from __future__ import annotations
 
 import importlib
+import io
 from pathlib import Path
 
 import pytest
@@ -12,7 +13,9 @@ from host.test_answer_rejudge import ASK, judge_asks  # noqa: F401
 from host.test_stop import _block, run_stop, start_turn
 from understand.test_judge_job import SESSION
 
-from iaso.hosts.claude_code import ask_gate, stop
+from iaso.api import open_core
+from iaso.hosts.claude_code import ask_gate, question_answer, stop
+from iaso.understand import judge
 
 world = importlib.import_module("host.test_answer_rejudge").world
 
@@ -52,6 +55,25 @@ def test_ex5_open_questions_block_the_stop_once_per_set(world: Path, hook_input)
     start_turn(world, SESSION)
     assert _block(run_stop(world, hook_input, session=SESSION)) == \
         stop.ASK_WAITING.format(n=2, s="s")
+
+
+def test_ex4_a_dismissed_question_is_not_asked_again_at_the_next_stops(  # noqa: F811
+        world: Path, hook_input) -> None:
+    """SR-361 EX-4: the owner dismisses the question: it still waits, and no later turn is
+    stopped for it. The stop hook remembers what it said; nothing else keeps that."""
+    judge_asks(world, (ASK, ["SR-001"]))
+    start_turn(world, SESSION)
+    assert _block(run_stop(world, hook_input, session=SESSION)) == \
+        stop.ASK_WAITING.format(n=1, s="")
+    payload = hook_input("PostToolUse", tool_name="AskUserQuestion", session_id=SESSION,
+                         tool_input={"questions": [{"question": ASK, "options": []}]},
+                         tool_response="dismissed")
+    assert question_answer.main(stdin=io.StringIO(payload), stdout=io.StringIO(),
+                                root=world) == 0
+    assert len(judge.to_ask(open_core(world), SESSION)) == 1      # it waits
+    for _ in range(2):
+        start_turn(world, SESSION)
+        assert _block(run_stop(world, hook_input, session=SESSION)) is None
 
 
 def test_no_block_without_questions_or_after_a_block(world: Path, hook_input) -> None:  # noqa: F811
