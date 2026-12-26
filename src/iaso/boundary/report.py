@@ -176,14 +176,9 @@ def _unapproved_sets(core: Any, base: str, paths: Sequence[str]) -> list[dict[st
     out = []
     for anchor, linked_members in escalated_sets(core)[0].items():
         current = list(dict.fromkeys([*members(core, anchor), *linked_members]))
-        if reworded(anchor):
-            if _set_confirmed(core, current):
-                continue
-            known = [m for m in current if m in index]
-            statuses = core.status(known)
-            waiting = [m for m in known if statuses[m].confirmation != "confirmed"] or current
-        else:
-            waiting = [m for m in current if reworded(m) and not _set_confirmed(core, [m])]
+        # each member on its own approval: the judge approves them one by one (SR-248 EX-10)
+        whole = reworded(anchor)
+        waiting = [m for m in current if (whole or reworded(m)) and not _set_confirmed(core, [m])]
         if waiting:
             out.append({"set": anchor, "title": index[anchor].title, "waiting": waiting})
     return out
