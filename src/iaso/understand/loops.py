@@ -234,7 +234,7 @@ def intent_rows(root: Path, agents: Mapping[str, Any] | None, now: datetime,
         live = bool(running) if agents is not None else _recent(sroot, session, now)
         opening = not live and _opening(tree.path, session, now)
         waits = ("a new session to start on it" if opening
-                 else "the " + str(data["stopped"]) if data.get("stopped")
+                 else "the " + str(data["stopped"]).removeprefix("the ") if data.get("stopped")
                  else "the owner's answer" if gate.state(sroot, session).state == "closed"
                  else "")
         total = tasks.get("total")

@@ -11,12 +11,14 @@ import argparse
 import json
 import subprocess
 import sys
+import textwrap
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 SHOWN = 10   # rows of one part; the rest is counted
+WIDTH = 200  # of one line in the conversation; the page shows the whole
 
 
 def _row(text: Any, note: Any = "", state: Any = "") -> dict[str, str]:
@@ -69,10 +71,14 @@ def _landings(main: Path, last: str) -> tuple[list[dict[str, str]], str]:
 
 
 def _questions(main: Path, _last: str) -> tuple[list[dict[str, str]], str]:
-    from iaso import questions
+    from iaso import questions, questiontriage
 
+    # the store also keeps those answered, outdated or left by an ended session until a cleaning
+    waiting = questions.open_(main)
+    live = {r.key for r in questiontriage.triage(main, stored=True)
+            if r.verdict == questiontriage.LIVE} if waiting else set()
     return [_row(q.get("question") or q["key"], f"since {str(q['at'])[:10]}")
-            for q in sorted(questions.open_(main), key=lambda q: str(q["at"]))], ""
+            for q in sorted(waiting, key=lambda q: str(q["at"])) if str(q["key"]) in live], ""
 
 
 def _faults(main: Path, _last: str) -> tuple[list[dict[str, str]], str]:
@@ -160,7 +166,8 @@ def text(data: dict[str, Any]) -> str:
             out.append(f"  not read: {part['error']}")
         for row in part["rows"]:
             state = f"[{row['state']}] " if row["state"] else ""
-            out.append(f"  {state}{row['text']}" + (f" ({row['note']})" if row["note"] else ""))
+            words = textwrap.shorten(row["text"], WIDTH, placeholder=" …")
+            out.append(f"  {state}{words}" + (f" ({row['note']})" if row["note"] else ""))
         if part["more"]:
             out.append(f"  and {part['more']} more")
     return "\n".join(out)
