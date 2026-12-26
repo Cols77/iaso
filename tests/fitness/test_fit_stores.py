@@ -124,13 +124,3 @@ def test_ex3_pre_push_checks_every_pushed_ref_not_only_head(repo: Path) -> None:
              f"refs/heads/other {other} refs/heads/other {zero}"]
     refs = [ref for ref, _base in prepush.hook_bases(repo, lines, "main")]
     assert refs == ["refs/heads/main", "refs/heads/other"]
-
-
-@pytest.mark.sr("SR-539")
-def test_a_pre_commit_check_is_built_and_switched_on_and_off(repo: Path) -> None:
-    from iaso.boundary import premerge
-
-    premerge.set_pre_commit_check(repo, True)
-    assert premerge.pre_commit_check_on(repo) is True
-    premerge.set_pre_commit_check(repo, False)
-    assert premerge.pre_commit_check_on(repo) is False

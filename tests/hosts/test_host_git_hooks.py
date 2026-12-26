@@ -36,13 +36,15 @@ def test_ex1_codex_install_installs_the_git_hooks_or_says_they_are_missing(
 
 
 @pytest.mark.sr("SR-552")
-def test_ex2_hermes_install_keeps_a_foreign_hook_and_reports_it(hermes_project: Path) -> None:
-    foreign = _hook(hermes_project, "pre-merge-commit")
+@pytest.mark.parametrize("name", ["pre-merge-commit", "pre-commit"])
+def test_ex2_hermes_install_keeps_a_foreign_hook_and_reports_it(
+        hermes_project: Path, name: str) -> None:
+    foreign = _hook(hermes_project, name)
     foreign.parent.mkdir(parents=True, exist_ok=True)
     foreign.write_text("#!/bin/sh\necho mine\n", "utf-8")
     report = hermes.install(hermes_project, launcher="path")
     assert foreign.read_text("utf-8") == "#!/bin/sh\necho mine\n"
-    assert any("your own pre-merge-commit hook was kept" in line for line in report.lines), \
+    assert any(f"your own {name} hook was kept" in line for line in report.lines), \
         report.lines
 
 
