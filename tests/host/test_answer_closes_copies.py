@@ -195,3 +195,19 @@ def test_ex30_a_question_filed_in_main_is_listed_in_a_work_copy_in_its_own_words
     for place in (world, other):
         assert [row["question"] for row in premerge.open_questions_on(
             open_core(place), ["SR-001"])] == [ASK]
+
+
+@pytest.mark.sr("SR-260")
+def test_ex30_a_question_main_has_settled_holds_no_work_copy(
+        world: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    """A sparse work copy lacks main's approvals: it read 74 of main's questions as open where
+    main read 20 (2026-12-26). Main's own reading decides."""
+    _git(world, "add", "-A")
+    _git(world, "commit", "-q", "--no-verify", "-m", "records")
+    branch = tmp_path / "branch"
+    _git(world, "worktree", "add", "-q", "-b", "feat", str(branch))
+    ask(world, SESSION, ASK, "pages")
+    real = judge.open_questions
+    monkeypatch.setattr(judge, "open_questions", lambda core, session, **kw: [] if
+                        Path(core.root).resolve() == world.resolve() else real(core, session, **kw))
+    assert premerge.open_questions_on(open_core(branch), ["SR-001"]) == []
