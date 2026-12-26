@@ -485,6 +485,7 @@ def intent_conflicts(core: Any, intent_id: str, *, backend: Any = None,
     agent's own findings alone. SR-608: each verdict given is appended to ``verdicts``
     with the judge's model and version, for the gate's check record."""
     from iaso import query
+    from iaso.judgment.decider import DeciderBackend
 
     index = core.index()
     if intent_id not in index:
@@ -518,7 +519,10 @@ def intent_conflicts(core: Any, intent_id: str, *, backend: Any = None,
         for score, old_id in scored[:limit]:
             if score <= floor or old_id in settled:
                 continue
-            judge = judge if judge is not None else _backend(core, backend)
+            if judge is None:
+                judge = _backend(core, backend)
+                if isinstance(judge, DeciderBackend):
+                    judge.keep_contradictions()     # a rerun asks only what is not judged yet
             verdict, why, _sure = _judge(judge, query.record_text(index[old_id]), new)
             if verdicts is not None and judge is not None:
                 verdicts.append({"new": new.id, "old": old_id, "verdict": verdict,
