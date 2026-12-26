@@ -475,6 +475,10 @@ def git_adoption(root: Path, interpreter: str, lines: list[str], dry_run: bool) 
     _adopt_hook(root, interpreter, lines, dry_run, "the landing job of merges finished by hand",
                 premerge.land_hook_path, premerge.land_hook_text, premerge.install_land_hook,
                 owner_text.LAND_HOOK_INSTALLED, owner_text.FOREIGN_LAND_HOOK)
+    _adopt_hook(root, interpreter, lines, dry_run, "the check of owner entries at each commit",
+                lambda r: premerge.hook_path(r, premerge.PRE_COMMIT),
+                premerge.pre_commit_hook_text, premerge.install_pre_commit_hook,
+                owner_text.PRE_COMMIT_INSTALLED, owner_text.FOREIGN_PRE_COMMIT_HOOK)
     try:  # every merge into the default branch records a merge commit (R17, ff_hold)
         if premerge.ff_hold(root, dry_run=dry_run):
             lines.append(owner_text.FF_HOLD_SET.format(branch=premerge.default_branch_of(root)))

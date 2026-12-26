@@ -167,10 +167,11 @@ def _handle(ctx: HookContext, verify: Any, timer: StepTimer) -> HookOutput:
     from iaso.present.delta import Line, open_emitter, reset
 
     timer.mark("imports")
-    try:  # advisory: an older post-merge hook is brought up to date (SR-132)
-        from iaso.boundary.premerge import refresh_post_hook
+    try:  # advisory: older git hooks are brought up to date (SR-132, SR-539)
+        from iaso.boundary.premerge import refresh_post_hook, refresh_pre_commit_hook
 
         refresh_post_hook(ctx.root)
+        refresh_pre_commit_hook(ctx.root)
     except Exception:  # noqa: BLE001
         pass
     # work left in the tree from before is told only at the start of a conversation
