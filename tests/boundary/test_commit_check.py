@@ -60,12 +60,15 @@ def test_a_forged_entry_is_held_at_commit_whatever_hides_it(hooked: Path, hide: 
 
 def test_a_forged_entry_in_place_of_a_removed_one_is_held(hooked: Path) -> None:
     """Git would call it a rename of the entry it resembles."""
-    _write(hooked, ENTRY.format(n=1), json.dumps(_entry("judge")) + "\n")
+    alike = "the same words " * 40
+    _write(hooked, ENTRY.format(n=1), json.dumps(_entry("judge", note=alike)) + "\n")
     assert _commit(hooked).returncode == 0
     git(hooked, "config", "diff.renames", "true")
     (hooked / ENTRY.format(n=1)).unlink()
-    _write(hooked, ENTRY.format(n=2), json.dumps(_entry()) + "\n")
-    assert _commit(hooked).returncode == 1
+    _write(hooked, ENTRY.format(n=2), json.dumps(_entry(note=alike)) + "\n")
+    assert git(hooked, "diff", "--cached", "--name-status").startswith("R")
+    done = _commit(hooked)
+    assert done.returncode == 1 and ENTRY.format(n=2) in done.stdout + done.stderr
 
 
 def test_a_forged_entry_in_the_first_commit_is_held(hooked: Path) -> None:
