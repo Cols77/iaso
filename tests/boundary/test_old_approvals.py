@@ -213,7 +213,7 @@ def test_nothing_moves_while_a_merge_is_in_progress(world: tuple[Path, Path]) ->
     repo, _bare = world
     _approve(repo, LONG_AGO)
     _save(repo, "old")
-    git(repo, "update-ref", "MERGE_HEAD", "HEAD")
+    (repo / ".git" / "MERGE_HEAD").write_text(git(repo, "rev-parse", "HEAD"), "utf-8")
     assert not ownerstore.archive_old(open_core(repo))
 
 
