@@ -209,6 +209,18 @@ def test_only_an_old_approval_of_the_default_branch_is_archived(world: tuple[Pat
     assert not ownerstore.archive_old(open_core(repo))
 
 
+def test_one_that_a_merge_commit_itself_added_is_archived(world: tuple[Path, Path]) -> None:
+    repo, _bare = world
+    git(repo, "checkout", "-q", "-b", "side")
+    git(repo, "commit", "-q", "--no-verify", "--allow-empty", "-m", "side")
+    git(repo, "checkout", "-q", "main")
+    git(repo, "commit", "-q", "--no-verify", "--allow-empty", "-m", "main")
+    git(repo, "merge", "-q", "--no-commit", "--no-ff", "side")
+    _approve(repo, LONG_AGO)
+    _save(repo, "merged, with the approval")
+    assert ownerstore.archive_old(open_core(repo))
+
+
 def test_nothing_moves_while_a_merge_is_in_progress(world: tuple[Path, Path]) -> None:
     repo, _bare = world
     _approve(repo, LONG_AGO)

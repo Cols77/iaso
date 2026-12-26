@@ -226,13 +226,13 @@ def archive_old(core: Any) -> list[str]:
         return []
     brought: dict[str, set[str]] = {}       # entry -> who committed it, by the commits' authors
     author = ""
-    for line in (_git(root, "log", "--no-renames", "--diff-filter=A", "--format=author %ae",
+    for line in (_git(root, "log", "-c", "--no-renames", "--diff-filter=A", "--format=author %ae",
                       "--name-only", "HEAD", "--", ".iaso/log/approval") or "").splitlines():
         if line.startswith("author "):
             author = line.removeprefix("author ")
         elif line:
             brought.setdefault(line.removeprefix(".iaso/log/"), set()).add(author)
-    me = (_git(root, "config", "user.email") or "").strip()
+    me = (_git(root, "var", "GIT_AUTHOR_IDENT") or "").partition("<")[2].partition(">")[0]
     return log.archive(core.paths, [n for n in old if brought.get(n) == {me}])
 
 
