@@ -145,6 +145,27 @@ def main_checkout_is_not_guarded(request: pytest.FixtureRequest,
 
 
 @pytest.fixture(autouse=True)
+def the_stage_judges_answer(request: pytest.FixtureRequest,
+                            monkeypatch: pytest.MonkeyPatch) -> None:
+    """No model runs in the tests, and a stage change waits for its judge (SR-594): where a test
+    scripts no answer, the coverage and plan judges find nothing. ``stage_judge_away`` tests get
+    the real thing."""
+    if request.node.get_closest_marker("stage_judge_away"):
+        return
+    from iaso.judgment import JudgmentUnavailable
+    from iaso.understand import coverage
+
+    real = coverage.judge
+
+    def judge(*args: object, **kwargs: object) -> list:
+        try:
+            return real(*args, **kwargs)
+        except JudgmentUnavailable:
+            return []
+    monkeypatch.setattr(coverage, "judge", judge)
+
+
+@pytest.fixture(autouse=True)
 def the_disk_floor_is_not_the_test_machines(monkeypatch: pytest.MonkeyPatch) -> None:
     """SR-402: the scratch repositories sit in a temporary folder that may be short of space;
     only the work copy tests run the floor."""
