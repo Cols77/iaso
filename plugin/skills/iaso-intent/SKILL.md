@@ -6,6 +6,8 @@ description: Runs the intent loop the owner opened with /iaso intent <words>, st
 
 Make the owner's idea an intent that is coherent on its own and with what is confirmed, then
 build it and show it working. Three stages, each closed by a gate the next refuses to skip.
+Each stage freezes files (`iaso intent status` names them): code and tests until the plan
+gate passes, the intent's records from then on. Go back only with `iaso intent reopen`.
 Stage A runs in this session: a blocking question is asked here, with the question tool,
 never from a workflow agent. Once stage A has passed and the owner opts in to a workflow,
 stages B and C run as its phases: the workflow is iaso's shipped `iaso:intent-build`
@@ -96,9 +98,10 @@ Stage B, update records and plans, only once `iaso intent status` shows clarify 
 until `iaso intent gate plan` passes: apply the record updates (`iaso relink` moves
 each link of a superseded requirement to the new one with a note;
 `iaso repin --after-tests` pins it once the linked tests pass;
-`iaso unlink --note` drops the test of a retired example, deleted in the same commit),
+`iaso unlink --note` drops the test of a retired example, deleted at build),
 run `iaso stale` for what the new and reworded requirements leave uncovered, write the plan
-(one acceptance test per example, the code the proof needs), review it against the intent,
+(one acceptance test named per example, written at build; the code the proof needs),
+review it against the intent,
 the requirements and staleness, and fix until only low findings remain. At plan authoring and
 review, use [the design presentation guide](references/design-presentation.md). Write a brief
 showing current behaviour and what would happen if the branch lands. Keep it with the plan.

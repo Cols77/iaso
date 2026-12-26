@@ -34,7 +34,8 @@ def test_debug_cases_benchmark_run_asks_too_and_names_free_only() -> None:
 def test_intent_build_failed_item_asks_instead_of_building_on_opus() -> None:
     gate = {"exitCode": 0, "finding": "passed"}
     ran = run("intent-build", PLAN, {"plan tests": [OK], "plan gate": [gate],
-                                     "build 1": [OK], "check 1": [{"ok": False, "finding": "red"}]})
+                                     "acceptance tests": [OK], "build 1": [OK],
+                                     "check 1": [{"ok": False, "finding": "red"}]})
     assert "opus" not in [c["model"] for c in ran["calls"]]
     assert len(ran["result"]["questions"]) == 1 and ran["result"]["done"] is False
 
@@ -42,7 +43,7 @@ def test_intent_build_failed_item_asks_instead_of_building_on_opus() -> None:
 def test_intent_build_benchmark_run_asks_instead_of_retrying_on_opus() -> None:
     gate = {"exitCode": 0, "finding": "passed"}
     ran = run("intent-build", {**PLAN, "benchmark": True},
-              {"plan tests": [OK], "plan gate": [gate], "build 1": [OK],
+              {"plan tests": [OK], "plan gate": [gate], "acceptance tests": [OK], "build 1": [OK],
                "check 1": [{"ok": False, "finding": "red"}, OK], "prove": [gate]})
     assert "opus" not in [c["model"] for c in ran["calls"]]
     assert len(ran["result"]["questions"]) == 1 and ran["result"]["built"] == []

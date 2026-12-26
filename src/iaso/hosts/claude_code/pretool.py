@@ -320,8 +320,10 @@ def decide(root: Path | str, session: str, tool: str,
            data: dict[str, Any] | None = None) -> dict[str, Any]:
     """The hook answer for ``tool`` in ``session``: a ``deny`` when the guard refuses the call
     or, for an edit tool, while the gate is closed; else an empty mapping (allow). The judge's
-    open questions never refuse a call (SR-378): ``data``, the hook's input, only notes them
-    asked when the question tool ran."""
+    open questions never refuse a call (SR-378), and nothing here reads them: that took longer
+    than the host's 10 s, and a call whose guard is cut runs unchecked. Questions with identical
+    wording are kept apart by ``incomplete_question``, which has them asked in separate calls
+    (SR-611). ``data``: the hook's input."""
     if tool_input is not None:
         from iaso.guard import denied
 
@@ -376,10 +378,6 @@ def decide(root: Path | str, session: str, tool: str,
         if got:
             return _deny(loops.message_label(got) + " This step was held once so you read it "
                          "first; run it again if it still stands.")
-    if data is not None:
-        from iaso.hosts.claude_code import ask_gate
-
-        ask_gate.decide(root, session, tool, tool_input or {}, data)
     shell = tool == "Bash" and shell_writes(str((tool_input or {}).get("command") or ""), root)
     if not (tool in EDIT_TOOLS or shell) or not session:
         return {}

@@ -1019,9 +1019,15 @@ def cmd_status(core: Any, args: argparse.Namespace) -> int:
     root = Path(core.root)
     found = [(p, d) for p, d in loops(root, _session(args, root)) if not _passed(d, "build")
              and not d.get("handed_to")]
+    from iaso import stages
+
+    now = stages.describe(root)   # SR-592: the agent learns its stage before a refusal
     if args.as_json:
-        emit([{**_with_staleness(core, d), **_pane(core, d)} for _, d in found], True)
+        emit([{**_with_staleness(core, d), **_pane(core, d), "stage_now": now}
+              for _, d in found], True)
         return 0
+    if now and found:
+        print(now)
     for _, data in found:
         states = ", ".join(f"{s} {data['stages'].get(s, {}).get('state', 'open')}" for s in STAGES)
         print(f"{data.get('intent') or data['digest'].removeprefix('sha256:')[:12]}: {states}")

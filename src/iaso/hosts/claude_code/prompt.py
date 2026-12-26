@@ -380,6 +380,20 @@ def stale_before_line(ctx: HookContext) -> Any:
     return Line(text, oneshot=True) if text else None
 
 
+def stage_line(ctx: HookContext) -> Any:
+    """SR-592: the agent learns its stage before a refusal, once per stage (SR-374). None
+    outside a loop."""
+    from iaso.present.delta import Line
+
+    try:
+        from iaso import stages
+
+        text = stages.describe(ctx.root)
+    except Exception:  # noqa: BLE001 - a hook never fails on the stage line
+        return None
+    return Line(text, subject="stage", state=text, must=True) if text else None
+
+
 def agent_notes(ctx: HookContext) -> list[Any]:
     """SR-173: the warnings the stop hook queued (``stop.queue_notes``), read once."""
     from iaso.present.delta import Line
@@ -495,7 +509,7 @@ def _handle(ctx: HookContext, *, verify: Any = LAZY, backend: Any = LAZY) -> Hoo
     emitter = open_emitter(ctx, "prompt", config=core.config,
                            cap_lines=int(hooks.prompt_lines))
     trace = untraced_line(emitter, untraced_queued(ctx, core), core)
-    tail = [line for line in (trace, stale_before_line(ctx)) if line]
+    tail = [line for line in (trace, stage_line(ctx), stale_before_line(ctx)) if line]
     tail += agent_notes(ctx)
     # oneshot: escalation_lines advanced the queue offset past them already
     queued = [Line(line, oneshot=True) for line in escalations]

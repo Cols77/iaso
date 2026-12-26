@@ -38,9 +38,11 @@ def resume_picked(core: Any, session: str) -> list[str]:
     from iaso.understand import queue
 
     out: list[str] = []
-    for case in debug.open_cases(core.root):
-        pick, digest = selfdebug.picked(core, case)
-        if case.get("question") and pick:
+    asked = [case for case in debug.open_cases(core.root) if case.get("question")]
+    answers = selfdebug.owner_answers(core) if asked else []   # the log once, not once per case
+    for case in asked:
+        pick, digest = selfdebug.picked(core, case, answers)
+        if pick:
             job = build(core, session, case=case["id"], pick=pick, answer=digest)
             queue.enqueue(core, job)
             out.append(job.id)

@@ -39,7 +39,7 @@ def _run(repo: Path, hook_input, *, used_s: float) -> None:
 
 def _mid_merge_with_questions(repo: Path) -> None:
     """A branch in the middle of a merge whose session has a judge questions file: every step
-    of the hook has work (``note_asked`` compares with main, ``stage_choice`` stages the log)."""
+    of the hook has work (``stage_choice`` stages the log)."""
     git(repo, "checkout", "-q", "-b", "work")
     (repo / "notes.txt").write_text("work\n", encoding="utf-8")
     git(repo, "add", "-A")
@@ -73,7 +73,7 @@ def test_with_no_time_left_the_answer_is_logged_and_no_other_step_starts(
     from iaso.mergedriver import conflicts
     from iaso.understand import gate
 
-    for owner, name in ((judge, "note_asked"), (judge, "unanswered"),
+    for owner, name in ((judge, "unanswered"),
                         (judge, "unanswered_anywhere"), (question_answer, "_pending_files"),
                         (conflicts, "stage_choice"), (gate, "state")):
         spy(owner, name)
@@ -84,7 +84,7 @@ def test_with_no_time_left_the_answer_is_logged_and_no_other_step_starts(
     assert entry.payload["answer"] == "later"
     assert started == []
     errors = (state_dir(repo) / "session" / "errors.log").read_text(encoding="utf-8")
-    assert "no time left" in errors and "note-asked" in errors and "stage" in errors
+    assert "no time left" in errors and "stage" in errors
 
 
 @pytest.mark.work_scope
@@ -109,10 +109,9 @@ def test_every_git_call_of_the_hook_takes_no_longer_than_the_time_left(
 
     assert len(_answers(repo)) == 1
     ran = {name for name, _ in timeouts}
-    # note_asked's comparison with main and the staging of the log both ran
-    # (``add -u``: tracked entries, plus the ones the hook wrote; never the whole directory,
-    # report-5f3a5de0)
-    assert {"merge-base main", "diff --relative", "add -u"} <= ran, timeouts
+    # the staging of the log ran (``add -u``: tracked entries, plus the ones the hook wrote;
+    # never the whole directory, report-5f3a5de0)
+    assert "add -u" in ran, timeouts
     assert all(t is not None and float(t) <= left_s + 0.5 for _, t in timeouts), timeouts
     assert threads == {threading.main_thread().name}
     assert timebox.left() is None      # the limit ends with the hook
@@ -121,7 +120,7 @@ def test_every_git_call_of_the_hook_takes_no_longer_than_the_time_left(
 def test_a_step_that_uses_up_the_time_ends_the_steps_after_it(
         repo: Path, hook_input, monkeypatch: pytest.MonkeyPatch) -> None:
     """A slow match leaves no time: the steps that rewrite pending question files do not
-    start, the answer is logged, and the staging and ``note_asked`` after it are skipped."""
+    start, the answer is logged, and the staging after it is skipped."""
     _mid_merge_with_questions(repo)
     clock = {"spent": False}
     real_left = timebox.left
@@ -135,7 +134,6 @@ def test_a_step_that_uses_up_the_time_ends_the_steps_after_it(
     started: list[str] = []
     monkeypatch.setattr(question_answer, "_pending_files",
                         lambda *a, **k: started.append("pending-files") or [])
-    monkeypatch.setattr(judge, "note_asked", lambda *a, **k: started.append("note-asked"))
     from iaso.mergedriver import conflicts
 
     monkeypatch.setattr(conflicts, "stage_choice", lambda *a, **k: started.append("stage"))

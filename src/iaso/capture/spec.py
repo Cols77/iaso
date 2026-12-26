@@ -1,8 +1,8 @@
-"""The escalated spec: a set of records the owner approves by one set-hash approval (sp2 6.2,
-SR-037).
+"""The escalated spec: a set of records judged together (sp2 6.2, SR-037), each approved once
+it is clear (SR-248 EX-10).
 
-The set is anchored on an ``INT`` with ``mode: escalated`` and a ``members`` list. One
-``approval`` event confirms the anchor and every member at their hashes and carries
+The set is anchored on an ``INT`` with ``mode: escalated`` and a ``members`` list. An
+``approval`` event confirms the records of the set it names at their hashes and carries
 ``set: {anchor, hash}``, where the hash is ``sha256(canonical_json(sorted [id, hash]
 pairs))`` over the anchor and its members. An edit of any member afterwards makes that member
 an unconfirmed edit and the set ``unconfirmed``. No command writes it: the judge worker does
@@ -155,8 +155,8 @@ def set_payload(core: Core, anchor: str) -> tuple[list[dict[str, Any]], dict[str
 
 
 def show_lines(core: Core, anchor: str) -> list[str]:
-    """``iaso spec show``: every member in full, the set hash and how it is approved (P6: a
-    set is approved whole; no approve command is named, SR-267)."""
+    """``iaso spec show``: every member in full, the set hash and how it is approved (each
+    record once it is clear; no approve command is named, SR-267)."""
     from iaso.readback import record_lines
 
     index = core.index()
@@ -168,7 +168,7 @@ def show_lines(core: Core, anchor: str) -> list[str]:
         lines.append(f"{record_id} ({record.kind}, {statuses[record_id].confirmation})")
         lines.extend("  " + line for line in record_lines(record))
     lines.append(f"set hash: {current_set_hash(core, anchor)}")
-    lines.append("the judge approves the set whole on your behalf, or asks you about it")
+    lines.append("the judge approves each record for you once it is clear, or asks you about it")
     return lines
 
 

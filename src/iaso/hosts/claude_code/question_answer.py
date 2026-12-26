@@ -271,7 +271,6 @@ def _process(ctx: HookContext, entries: list[dict], limit_s: float,
             _settled(ctx)
         matched = _log_answers(ctx, entries, skipped, lines, given) if entries else []
         _step(ctx, skipped, "close-shared", lambda: _close_shared(ctx, matched))
-        _step(ctx, skipped, "note-asked", lambda: _note_asked(ctx, matched))
         if skipped:
             lines.append(owner_text.STEPS_SKIPPED.format(steps=", ".join(skipped)))
             log_error(ctx.root, ctx.name, "no time left under the hard limit; steps not "
@@ -417,10 +416,9 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     left. Before the log write, the matching and the three steps that rewrite pending question
     files each start only with time left (an answer logged unmatched leaves its question open,
     to be asked again). After it, the proof outcomes and the judge job are written at once
-    (two small writes, what the reserve is for); the gate, the staging in each checkout and
-    ``note_asked`` (the heaviest: it compares the branch with the default branch) each start
-    only with time left. Returns the keys of the judge questions the answers were matched to:
-    ``note_asked`` runs after the log write, when they are no longer open."""
+    (two small writes, what the reserve is for); the gate and the staging in each checkout
+    each start only with time left. Returns the keys of the judge questions the answers were
+    matched to."""
     from iaso.api import open_core
     from iaso.mergedriver.conflicts import stage_choice
     from iaso.understand import files, gate, judge
@@ -460,6 +458,8 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     # after the answers are logged: a store it cannot read never costs an answer its entry
     _step(ctx, skipped, "replaced",
           lambda: _say_replaced(core, live, set(matched or ()), key_of, lines))
+    _step(ctx, skipped, "unmatched",
+          lambda: _say_unmatched(core, live, ctx.extra.get("waiting") or (), lines))
     from iaso.awareness import edit_conflict
 
     edit_conflict.apply_answers(core, ctx.session_id, live)
@@ -542,7 +542,8 @@ def _match(core: Any, ctx: HookContext, entries: list[dict],
             # one identity pointed to from several sessions is one candidate
             candidates = list({str(q.get("key")): q for q in left
                                if key in (q.get("key"), *(q.get("earlier") or ()))
-                               or key_of(str(q.get("question") or "")) == key}.values())
+                               or key in (key_of(str(q.get(k) or ""))
+                                          for k in ("question", "bare"))}.values())
             if len(candidates) == 1:
                 found = candidates[0]
             elif covers:     # SR-362: the agent's wording
@@ -611,6 +612,9 @@ def _match(core: Any, ctx: HookContext, entries: list[dict],
                               "records": [], "keys": list(map(str, covers))}
             if _free_text(entry):
                 entry["free_text"] = True
+    ctx.extra["waiting"] = [
+        next((w for w in worded.values() if q.get("key") in (w.get("covers") or ())), q)
+        for q in own if any(q is x for x in left)]
     return matched
 
 
@@ -650,23 +654,6 @@ def _free_text(entry: dict[str, Any]) -> bool:
     for label in sorted(labels, key=len, reverse=True):
         rest = rest.replace(label, "")
     return rest.strip(" ,;\n") != ""
-
-
-def _note_asked(ctx: HookContext, matched: Sequence[str] = ()) -> None:
-    """SR-361 EX-6: the question tool ran, so the ask gate opens even in a session whose
-    pre-tool hook predates the question tool's matcher (hooks.json is read at session start).
-    It runs last, after the answers are logged: ``matched`` names the questions they closed,
-    which counted as asked when this ran first."""
-    from iaso.understand import judge
-
-    if not judge.questions_path(ctx.root, ctx.session_id).exists():
-        return
-    try:
-        from iaso.api import open_core
-
-        judge.note_asked(open_core(ctx.root), ctx.session_id, matched)
-    except Exception as exc:  # noqa: BLE001 - the answer is already recorded
-        log_error(ctx.root, ctx.name, f"could not record asked questions: {exc}")
 
 
 def _share_proofs(core, entries: list[dict], elsewhere: list[tuple[Any, dict]]) -> list[Any]:
@@ -805,6 +792,49 @@ def _say_replaced(core: Any, entries: list[dict], matched: set[str], key_of: Any
                 old=" ".join(str(entry["question"]).split())[:120],
                 new="; ".join(f'"{" ".join(str(q.get("question") or q["key"]).split())[:200]}"'
                               for q in now)))
+
+
+UNMATCHED = ("iaso: the owner's answer to \"{asked}\" matches no question iaso waits for, so it "
+             "settles none. If you meant to ask one of these, it is still unanswered: ask it now "
+             "with the question tool, the question and its options exactly as given here, "
+             "nothing added or left out:\n{waiting}")
+
+
+ALIKE = 0.6   # share of words two texts hold in common to be the same question (12-25 pass:
+              # re-askings 0.62 and up, other questions 0.59 and down)
+
+
+def _alike(asked: str, waiting: str) -> bool:
+    from iaso.text import terms
+
+    a, b = terms(asked), terms(waiting)
+    return bool(a and b) and len(a & b) >= ALIKE * min(len(a), len(b))
+
+
+def _say_unmatched(core: Any, entries: list[dict], waiting: Sequence[Any],
+                   lines: list[str]) -> None:
+    """SR-609: no question stays open with no way to answer it. An answer to a waiting question
+    in other words is said at once to have settled nothing, with the text that will match. A
+    waiting question the owner was not just asked is not named: they may have dismissed it."""
+    from iaso.understand import judge
+
+    lost = [e for e in entries if not any(k in e for k in ("study", "proof", "waiver", "conflict"))
+            and not e.get("asked")]
+    if not lost or not waiting:
+        return
+    keys, topics = judge._closures(core)    # another answer of this call may have settled it
+    ask = [q for q in waiting if not judge._closed(q, keys, topics)
+           and not any(k in keys for k in q.get("covers") or ())]
+    for entry in lost:
+        near = [q for q in ask if _alike(str(entry["question"]),
+                                         str(q.get("bare") or q.get("question") or ""))]
+        ask = [q for q in ask if q not in near]     # each is named once
+        if near:
+            lines.append(UNMATCHED.format(
+                asked=" ".join(str(entry["question"]).split())[:120],
+                waiting="\n".join(json.dumps(
+                    {k: q.get(k) for k in ("question", "header", "options")},
+                    ensure_ascii=False) for q in near)))
 
 
 NOT_APPLIED = ("iaso: your answer on {ic} was not applied ({why}): the conflict stays open; "

@@ -10,6 +10,7 @@ nothing the owner already said "ok" to."""
 from __future__ import annotations
 
 import io
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,7 @@ import pytest
 from iaso import approvals, ids
 from iaso.api import open_core
 from iaso.boundary import merge_report
+from iaso.boundary.report import exit_code
 from iaso.capture import proof
 from iaso.contracts import Target
 from iaso.hosts.claude_code import question_answer
@@ -99,7 +101,10 @@ def _report(origin: Path):
     merged = run_git(origin, "rev-list", "--merges", "-1", "HEAD").strip()
     report = merge_report(open_core(origin), f"{merged}^1", run_full=False)
     assert report.error is None or report.error == "", report.error
-    return report
+    # the fixture approves without the owner's hook, so SR-539 names its entries: that hold is
+    # tested in tests/boundary/test_commit_check.py; every other hold still counts here
+    report = replace(report, owner_holds=())
+    return replace(report, exit=exit_code(report))
 
 
 def test_carried_approval_covers_the_owning_ends(tmp_path: Path, hook_input: Any) -> None:
