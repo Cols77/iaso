@@ -72,13 +72,24 @@ def _landings(main: Path, last: str) -> tuple[list[dict[str, str]], str]:
 
 def _questions(main: Path, _last: str) -> tuple[list[dict[str, str]], str]:
     from iaso import questions, questiontriage
+    from iaso.understand import loops
 
     # the store also keeps those answered, outdated or left by an ended session until a cleaning
     waiting = questions.open_(main)
+    if not waiting:
+        return [], ""
     live = {r.key for r in questiontriage.triage(main, stored=True)
-            if r.verdict == questiontriage.LIVE} if waiting else set()
-    return [_row(q.get("question") or q["key"], f"since {str(q['at'])[:10]}")
-            for q in sorted(waiting, key=lambda q: str(q["at"])) if str(q["key"]) in live], ""
+            if r.verdict == questiontriage.LIVE}
+    # shortcut: one on a record approved since is still listed, as reading every approval takes
+    # over ten seconds; when a question keeps its own state (INT-188), read that
+    waiting = sorted((q for q in waiting if str(q["key"]) in live), key=lambda q: str(q["at"]))
+    running = loops.claude_sessions()
+    now = [q for q in waiting if running is None or q.get("session") in running]
+    rows = [_row(q.get("question") or q["key"], f"since {str(q['at'])[:10]}") for q in now]
+    if len(now) < len(waiting):
+        rows.insert(SHOWN - 1, _row(
+            f"{len(waiting) - len(now)} older, from sessions not running in Claude Code now"))
+    return rows, ""
 
 
 def _faults(main: Path, _last: str) -> tuple[list[dict[str, str]], str]:

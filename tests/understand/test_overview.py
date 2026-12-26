@@ -13,6 +13,7 @@ from conftest import git
 
 from iaso import debug, ideas, landing, overview, questions
 from iaso.boundary import landing as job
+from iaso.understand import loops
 from understand.ideas_help import run
 from understand.test_judge_job import intent_text
 from understand.test_loops import _loop, _passed
@@ -22,8 +23,9 @@ pytestmark = pytest.mark.sr("SR-664")
 
 
 @pytest.fixture
-def busy(repo: Path, write_record) -> Path:
+def busy(repo: Path, write_record, monkeypatch) -> Path:
     """An intent at its plan step, a branch waiting, a fault, a question and two ideas."""
+    monkeypatch.setattr(loops, "claude_sessions", lambda: {"s1": {"status": "idle"}})
     write_record(repo, intent_text(1, "q", "Shows the cost of each loop."))
     _loop(repo, intent="INT-001", stages={**_passed("clarify"), "plan": {"state": "open"},
                                           "build": {"state": "open"}})
@@ -169,3 +171,10 @@ def test_664_a_long_line_is_cut_in_the_conversation_and_whole_on_the_page(busy) 
     data = overview.read(busy)
     assert max(map(len, overview.text(data).splitlines())) < 400
     assert any(len(r["text"]) > 2000 for p in data["parts"] for r in p["rows"])
+
+
+def test_664_questions_of_sessions_no_longer_running_are_only_counted(busy) -> None:
+    questions.raise_(busy, "gone", "Should the export keep its dates?", [])
+    questions.raise_(busy, "gone", "Who may delete a report?", [])
+    assert [r["text"] for r in shown(busy)["questions"]["rows"]] == [
+        "Which colour for the totals?", "2 older, from sessions not running in Claude Code now"]
