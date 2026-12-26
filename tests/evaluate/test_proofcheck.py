@@ -296,6 +296,33 @@ def test_one_evaluators_crash_keeps_the_others_verdicts(core, write_record) -> N
     assert proof.confirmed(open_core(core.root), "SR-001")
 
 
+@pytest.mark.sr("SR-399")
+def test_sr399_the_command_leaves_the_time_cap_to_the_number_of_proofs(
+        core, write_record, monkeypatch) -> None:
+    """report-c665874c: `iaso evaluate proof` passed its own 30 minutes, so one evaluator for
+    six proofs ran out of time. Unnamed, the cap grows with the proofs; named, it wins."""
+    for n in range(4, 8):
+        i = f"SR-00{n}"
+        write_record(core.root, SR.format(id=i))
+        c = open_core(core.root)
+        c.add_link(i, "derives_from", Target(record="INT-001"))
+        proof.set_plan(c, i, f"run the {i} command", "command", evaluator=True)
+    caps: list[int] = []
+
+    def run(root, name, subject, *, minutes=30, **kw):
+        caps.append(minutes)
+        return proofcheck.Verdict(name, "verified", "ok", Path())
+
+    real = proofcheck.evaluate_proofs
+    monkeypatch.setattr(proofcheck, "evaluate_proofs",
+                        lambda c, ids, **kw: real(c, ids, run=run, **kw))
+    six = ["SR-001", "SR-002", "SR-004", "SR-005", "SR-006", "SR-007"]
+    command = ["evaluate", "proof", *six, "--root", str(core.root)]
+    cli.main(command)
+    cli.main([*command, "--max-minutes", "7"])
+    assert caps == [180, 7]     # 30 for each of the six; a named limit wins
+
+
 def test_sr396_ex2_no_pick_raises_before_any_run(core) -> None:
     fake = Fake()
     with pytest.raises(ValueError, match="SR-003"):

@@ -554,8 +554,9 @@ def evaluate_proofs(core: Any, ids: list[str], *, run: Any = evaluate,
             "Exercise this intent end to end through the proofs of its requirements below; "
             "give one verdict for the whole.\n\n")
         try:
+            # DEC-468: 30 minutes per proof unless another limit is named
             got = run(Path(core.root), name, told + "\n".join(subject(r) for r in members),
-                      **kw)
+                      **{**kw, "minutes": kw.get("minutes") or 30 * len(members)})
         except Exception as exc:  # noqa: BLE001 - one evaluator's crash keeps the others' verdicts
             got = Verdict(name, "could not check",
                           f"the evaluator's run failed: {type(exc).__name__}: {exc}", Path())
