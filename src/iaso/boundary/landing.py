@@ -378,7 +378,9 @@ def build_after_landing(core: Any) -> list[str]:
     if done.returncode:
         raise RuntimeError(f"{' '.join(argv)}: exit {done.returncode}: "
                            f"{(done.stderr or done.stdout).strip()[-200:]}")
-    built = sorted(p for p in _dirty(root) - before if not p.startswith(f"{state_dir(root).name}/"))
+    # .merge_file_*: git's own temporary files, from a merge another process runs meanwhile
+    built = sorted(p for p in _dirty(root) - before
+                   if not p.startswith((f"{state_dir(root).name}/", ".merge_file_")))
     if not built:
         return []
     core = open_core(root)
@@ -825,14 +827,22 @@ def _level_models(root: Path) -> dict[str, str]:
     return out
 
 
-def _picked(root: Path, case: dict[str, Any]) -> str:
-    from iaso import selfdebug
+def _unpicked(root: Path) -> list[dict[str, Any]]:
+    """The open cases whose model chooser waits for the owner's answer (SR-514); the answers
+    are read once for all of them."""
+    from iaso import debug, selfdebug
     from iaso.api import open_core
 
+    waiting = [case for case in debug.open_cases(root) if case.get("waiting")
+               and isinstance(case.get("question"), dict) and case["question"].get("question")]
+    if not waiting:
+        return []
     try:
-        return selfdebug.picked(open_core(Path(root)), case)[0]
+        core = open_core(Path(root))
+        answers = selfdebug.owner_answers(core)
+        return [case for case in waiting if not selfdebug.picked(core, case, answers)[0]]
     except Exception:  # noqa: BLE001 - a line about a question is never worth a failed turn
-        return ""
+        return waiting
 
 
 def lines(root: Path, workflow: str = "") -> list[tuple[str, str]]:
@@ -850,18 +860,14 @@ def lines(root: Path, workflow: str = "") -> list[tuple[str, str]]:
         out.extend(proof_lines(Path(root), data.get("post_merge") or ()))
     except (OSError, ValueError, AttributeError):
         pass
-    from iaso import debug
-
-    for case in debug.open_cases(root):     # SR-514: a model chooser waits for the owner
-        ask = case.get("question")
-        if isinstance(ask, dict) and ask.get("question") and case.get("waiting") \
-                and not _picked(root, case):
-            labels = "; ".join(f"{o['label']} ({o['description']})" for o in ask["options"])
-            out.append((f"model-pick:{case['id']}:{len(labels)}",
-                        f"iaso: {case['id']} waits for the owner's model pick. Ask it once with "
-                        f"the question tool, the question text exactly as: {ask['question']} "
-                        f"Options (label exactly, with its description): {labels}. Nothing else "
-                        "to do: iaso runs the case again on the answer."))
+    for case in _unpicked(root):     # SR-514: a model chooser waits for the owner
+        ask = case["question"]
+        labels = "; ".join(f"{o['label']} ({o['description']})" for o in ask["options"])
+        out.append((f"model-pick:{case['id']}:{len(labels)}",
+                    f"iaso: {case['id']} waits for the owner's model pick. Ask it once with "
+                    f"the question tool, the question text exactly as: {ask['question']} "
+                    f"Options (label exactly, with its description): {labels}. Nothing else "
+                    "to do: iaso runs the case again on the answer."))
     open_rows, resolved = summary.open_cases(root)
     if open_rows:
         out.append((f"cases:{len(open_rows)}:{resolved}",

@@ -13,11 +13,11 @@ import functools
 import os
 import subprocess
 import time
-from collections.abc import Mapping
+from collections.abc import Collection, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from iaso.log import entry_digest
+from iaso.log import SCHEMA, entry_digest
 from iaso.paths import IasoPaths
 
 
@@ -101,6 +101,18 @@ def set_aside(path: Path) -> None:
         path.replace(path.with_name(path.name + ".unreadable"))
 
 
+def choice_of(entry: Any) -> tuple[str, str]:
+    """``(decision, side)`` of an approval of one conflict decision, else ``("", "")``."""
+    kind, payload = (entry.get("kind"), entry.get("payload")) if isinstance(entry, Mapping) \
+        else (entry.kind, entry.payload)
+    records, choice = (payload.get("records"), payload.get("choice")) \
+        if kind == "approval" and isinstance(payload, Mapping) else (None, None)
+    if not (isinstance(records, list) and len(records) == 1 and isinstance(records[0], Mapping)
+            and isinstance(choice, Mapping)):
+        return "", ""
+    return str(records[0].get("id") or ""), str(choice.get("take") or "")
+
+
 @functools.lru_cache(maxsize=8)
 def _landed(root: str, tip: str) -> frozenset[str]:
     """The log entry files tracked at the default branch's tip ``tip``."""
@@ -109,17 +121,77 @@ def _landed(root: str, tip: str) -> frozenset[str]:
     return frozenset(line.removeprefix(".iaso/log/") for line in out.stdout.splitlines())
 
 
-def holds(root: Path | str, entry: Any) -> bool:
+def own_digest(entry: Any) -> str:
+    """The digest of what a log entry says, whatever digest it names as its own; "" for text no
+    digest can be taken of."""
+    if not isinstance(entry, Mapping):
+        payload = entry.payload if entry.stored_payload is None else entry.stored_payload
+        entry = {"v": SCHEMA, "kind": entry.kind, "at": entry.at, "marker": entry.marker,
+                 "payload": payload, "prev": entry.prev}
+    try:
+        return entry_digest(entry)
+    except UnicodeError:
+        return ""
+
+
+def _names_its_own(entry: Any) -> bool:
+    """False for an entry naming another one's digest: that one's proof is not its own. A bare
+    ``{"digest": ...}`` says nothing to compare."""
+    if isinstance(entry, Mapping):
+        return "payload" not in entry or entry.get("digest") == own_digest(entry)
+    return entry.digest == own_digest(entry)
+
+
+def recorded(root: Path | str, entry: Any) -> bool:
+    """This machine's store itself holds the entry."""
+    if not _names_its_own(entry):
+        return False
     target = _file(root, entry)
-    if target is not None and target.is_file():
+    return target is not None and target.is_file()
+
+
+def aside(root: Path | str | None, entries: Iterable[Any]) -> set[tuple[str, str]]:
+    """``(decision, digest)`` of the approvals the owner's later answers set aside
+    (report-de87da57): approvals in the owner's name with no proof, which their answer to the same
+    question replaces. They hold no push and confirm nothing. Only an answer that is itself the
+    owner's counts, and only for its own decision; ``root`` None (no store to read) takes it."""
+    out: set[tuple[str, str]] = set()
+    for entry in entries:
+        payload = entry.get("payload") if isinstance(entry, Mapping) else entry.payload
+        listed = payload.get("aside") if isinstance(payload, Mapping) else None
+        if not isinstance(listed, list) or payload.get("by") != "owner-answer":
+            continue
+        dec, _side = choice_of(entry)
+        if dec and (root is None or holds(root, entry)):
+            out.update((dec, str(digest)) for digest in listed)
+    return out
+
+
+def is_aside(root: Path | str | None, entry: Any, listed: Collection[tuple[str, str]]) -> bool:
+    """``entry`` is on the list (``aside``); one the store holds is the owner's, never aside."""
+    payload = entry.get("payload") if isinstance(entry, Mapping) else entry.payload
+    return bool(listed) and payload.get("by") == "owner" \
+        and (choice_of(entry)[0], own_digest(entry)) in listed \
+        and not (root is not None and recorded(root, entry))
+
+
+def holds(root: Path | str, entry: Any, *, pushed: bool = False) -> bool:
+    """The entry is the owner's: the store holds it, or it landed on the default branch.
+    ``pushed``: on the remote's default branch, when there is one, as a push sees it."""
+    if recorded(root, entry):
         return True
+    if not _names_its_own(entry):
+        return False
     name = getattr(entry, "name", "") or (entry.get("name", "") if isinstance(entry, Mapping)
                                            else "")
     if not name or ":" in name:
         return False
     from iaso.boundary.premerge import default_branch_of
 
-    tip = subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "-q",
-                          default_branch_of(Path(root))],
-                         capture_output=True, text=True, check=False).stdout.strip()
-    return bool(tip) and name in _landed(str(root), tip)
+    branch = default_branch_of(Path(root))
+    for ref in ([f"refs/remotes/origin/{branch}"] if pushed else []) + [branch]:
+        tip = subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "-q", ref],
+                             capture_output=True, text=True, check=False).stdout.strip()
+        if tip:
+            return name in _landed(str(root), tip)
+    return False

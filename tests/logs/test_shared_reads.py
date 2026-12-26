@@ -71,3 +71,39 @@ def test_an_entry_caught_half_written_is_read_again_in_the_same_hook(
 
     _hook(repo, handler)
     assert said == [[], [], ["later"]]
+
+
+def test_the_questions_of_all_checkouts_are_found_in_one_look_at_each(
+        repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Case hook-question-answer-e98405d1: the answer hook listed every checkout's words again
+    for each of the others, and asked git for the same branches once per checkout."""
+    from iaso.understand import files, judge
+
+    for n in range(4):
+        tree = tmp_path / f"wt{n}"
+        git(repo, "worktree", "add", "-q", "-b", f"b{n}", str(tree))
+        files.write_json_atomic(judge.questions_path(tree, "s"), [
+            {"key": key, "question": f"{key}?", "options": [], "records": [], "branch": branch}
+            for key, branch in ((f"open {n}", "main"), (f"answered {n}", "main"),
+                                (f"gone {n}", "no-such-branch"))])
+        open_core(tree).log_append("events", "question-answer", {
+            "session": "s", "question": "q?", "answer": "yes",
+            "asked": {"key": f"answered {(n + 1) % 4}"}})       # answered in another checkout
+    git(repo, "branch", "-M", "main")
+    listed: list[str] = []
+    git_calls: list[str] = []
+    real_list, real_git = log.os.listdir, judge._git
+    monkeypatch.setattr(log.os, "listdir", lambda p=".": listed.append(str(p)) or real_list(p))
+    monkeypatch.setattr(judge, "_git", lambda root, *a: (
+        git_calls.append(a[0]) or real_git(root, *a)))
+    core = open_core(repo)
+    found = judge.unanswered_siblings(core, "s")
+    assert sorted(q["key"] for _core, q, _mine in found) == [f"open {n}" for n in range(4)]
+    assert git_calls == ["for-each-ref"]
+    # each checkout lists its own folder too, for its own log's order
+    words = [p for p in listed if p.endswith("question-answer")]
+    assert max(words.count(p) for p in set(words)) <= 2, words
+    listed.clear()
+    log.other_checkouts(core.paths, ("question-answer",))
+    log.other_checkouts(core.paths, ("question-answer",))
+    assert len(listed) == 8, "outside, each look is a fresh one"

@@ -47,7 +47,8 @@ def test_docs_records_tests_and_infra_are_never_untraced(linked: Path) -> None:
     paths = ["README.md", "docs/guide.md", ".iaso/requirements/SR-001.md",
              "tests/test_other.py", "tests/conftest.py", "pyproject.toml", "uv.lock",
              ".claude/settings.json", ".github/workflows/ci.sh", "LICENSE", "data.json",
-             "src/__pycache__/mul.cpython-312.pyc", "src/pkg.egg-info/PKG-INFO"]
+             "src/__pycache__/mul.cpython-312.pyc", "src/pkg.egg-info/PKG-INFO",
+             "src/iaso/browser/static/assets/index-abc.js"]
     assert untraced_paths(core, paths) == []
 
 
@@ -93,5 +94,7 @@ def test_verify_selection_shares_the_source_definition(linked: Path) -> None:
 
     core = open_core(linked)
     for rel, expected in (("mypkg/extra.py", True), ("tool.py", True), ("README.md", False),
+                          ("src/iaso/browser/static/index.html", False),
+                          ("src/iaso/browser/static_helpers.py", True),
                           ("tests/test_x.py", False), (".iaso/config.yaml", False)):
         assert is_code_path(core.config, rel) is expected, rel

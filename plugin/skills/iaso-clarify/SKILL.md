@@ -39,7 +39,7 @@ Depth:
   success looks like first; then 2-3 approaches with trade-offs and your recommendation; then
   record the set (`capture` with `"mode": "escalated"` in its intent) and present it as an
   up-front spec: `iaso spec show INT-###`. Write no code for it until iaso's judge
-  approves the set whole, after the owner's answers.
+  approves each record once it is clear, after the owner's answers.
 
 Discipline:
 
