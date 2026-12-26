@@ -77,6 +77,8 @@ Stage A, clarify and integrate, until `{iaso} intent gate clarify` passes:
   (`"evaluator": true` in a capture document's proof). Declined: nothing changes.
 - Capture with `{iaso} capture --prompt <digest> --file <doc.json>` (`"mode": "escalated"`
   in the intent for a big one), naming in `supersedes` every record a new one replaces.
+  A part the owner agrees to put off, here or in a later stage, goes under `later` with why:
+  it becomes an idea they can come back to. What they rule out for good stays under `wont`.
 - Last, the step's study: run `{iaso} study candidates --json` and propose at most
   one study idea, none when nothing valuable stands out, none on a topic in `known` and never
   one in `declined`. Pick from: a key architectural choice being made or built, a gap in the
@@ -154,7 +156,12 @@ reads it in the room when they choose. Never open the room, and never take 'I kn
 
 A loop the owner no longer wants (a probe, an idea given up) goes on their word only:
 `{iaso} intent drop --digest <id>` (or `--from-session`, `--intent`) removes every copy, so no
-new session reopens it, and lets go the session it held.
+new session reopens it, and lets go the session it held. When the loop was started on an
+idea, it prints one question, whether the idea goes back on the list: ask it at once.
+
+A session that opens with iaso's own brief on an idea takes the loop over as the brief says,
+in place of `intent open`. The owner agreed to start it and nothing more: an idea an agent
+wrote is never their words, so explore it with them as any request.
 
 The loop's gates approve nothing. Speak in the owner's terms; paste nothing capture prints.
 

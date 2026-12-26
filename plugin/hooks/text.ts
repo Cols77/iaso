@@ -63,6 +63,8 @@ export const T = {
   studiesChip: (n: number) => `studies ${n}`,
   studiesWriting: 'studies · writing',
   settingsChip: 'settings',
+  overviewChip: 'overview',
+  overviewFailed: 'iaso could not open the overview in the browser. Try again.',
   settingsMode: (m: string) => `  evaluator checks every proof: ${m === 'always' ? 'always' : 'ask me each time'}`,
   settingsAlways: 'always',
   settingsAsk: 'ask me',

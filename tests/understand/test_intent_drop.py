@@ -39,3 +39,47 @@ def test_drop_never_guesses_between_two_loops(repo: Path, capsys: pytest.Capture
     assert one.exists() and two.exists()
     assert _drop(repo, "--from-session", "sc") == 0
     assert one.exists() and not two.exists()
+
+
+def _started(repo: Path) -> None:
+    """A loop open on a started idea."""
+    from iaso import ideas
+
+    ideas.add(repo, "colour the totals", why="w")
+    path = cmd_intent.open_loop(repo, OLD, DIGEST)
+    cmd_intent.save(path, {**dict(cmd_intent.loops(repo)[0][1]),
+                           "idea": {"id": "I-1", "text": "colour the totals", "by": "agent"}})
+    with ideas.change(repo) as rows:
+        rows[0].update(state="started", started={"session": OLD})
+
+
+@pytest.mark.sr("SR-649")
+def test_649_ex6_dropping_a_loop_asks_what_to_do_with_its_idea(
+        repo: Path, capsys: pytest.CaptureFixture) -> None:
+    from iaso import ideas
+
+    _started(repo)
+    assert _drop(repo) == 0
+    out = capsys.readouterr().out
+    assert "colour the totals" in out and "Back on the list" in out and "Close it" in out
+    [idea] = ideas.load(repo)
+    assert idea["state"] == "open" and "started" not in idea
+
+
+@pytest.mark.sr("SR-649")
+def test_649_ex7_answered_close_leaves_the_list_and_keeps_the_reason(
+        repo: Path, capsys: pytest.CaptureFixture) -> None:
+    from iaso import ideas
+    from understand.ideas_help import pick, run
+
+    _started(repo)
+    _drop(repo)
+    assert run(repo, "answer", "I-1") != 0 and ideas.load(repo)[0]["state"] == "open"
+    pick(repo, "I-1", "dropped", "Close it")
+    assert run(repo, "answer", "I-1") == 0
+    capsys.readouterr()
+    run(repo)
+    assert "colour the totals" not in capsys.readouterr().out
+    run(repo, "--closed")
+    out = capsys.readouterr().out
+    assert "colour the totals" in out and "gave up its loop" in out

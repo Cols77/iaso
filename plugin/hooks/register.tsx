@@ -461,6 +461,7 @@ function drawBand(ui: Ui, view: IasoView, band: IasoBand, known: number, loops: 
     loops.live + loops.idle > 0 ? { key: 'loops', text: T.loopsLive(loops.live, loops.idle) + (loops.updating ? ` · ${T.loopsUpdating}` : ''), color } : null,
     waiting || st?.writing ? { key: 'studies', text: waiting ? T.studiesChip(waiting) : T.studiesWriting, color: waiting ? brass : color } : null,
     { key: 'settings', text: T.settingsChip, color },
+    { key: 'overview', text: T.overviewChip, color },
     known > 0 ? { key: 'problems', text: T.problemsChip(known), color } : null,
     judgeN ? { key: 'judge', text: T.judgeChip(judgeN), color: st?.judgeLines?.length ? RED : color } : null,
     buildN ? { key: 'build', text: T.buildChip(buildN), color: st?.buildLines?.length ? RED : undefined } : null,
@@ -852,7 +853,9 @@ export const register: Register = on => {
     }
     let line = ''
     const pane = await read($, paneAtom)
-    if (key.startsWith('act:') && pane.cls === 'studies' && pane.row) {
+    if (key === 'chip:overview') {
+      line = (await iaso.openOverview(io, link)).ok ? '' : T.overviewFailed
+    } else if (key.startsWith('act:') && pane.cls === 'studies' && pane.row) {
       // SR-411: an action acts on the expanded row only; the room opens on the press alone
       const slug = pane.row
       const act = key.slice('act:'.length)

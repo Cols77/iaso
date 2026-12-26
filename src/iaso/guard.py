@@ -331,12 +331,18 @@ STORE_REASON = ("iaso: refused: a shell command naming iaso's log (.iaso/log) or
                 "store is the owner's and iaso's alone; the agent never runs one.")
 
 
+IDEAS_REASON = ("iaso: refused: the idea ledger is written by iaso alone, so nobody passes an idea "
+                "off as the owner's; read and change it with iaso ideas.")
+
+
 def denied_command(text: str) -> str | None:
     """The plain reason the shell command ``text`` is refused, or ``None``."""
     if MARKER_NAME in (text or ""):
         return MARKER_REASON
     if _OWNER_PATHS.search(_without_heredocs(text or "").replace("\\", "/")):   # SR-538
         return STORE_REASON
+    if "iaso-ideas.json" in _without_heredocs(text or ""):   # SR-646
+        return IDEAS_REASON
     for words in commands(text):
         if _worktree_make(words):
             return WORKTREE_REASON
@@ -394,6 +400,8 @@ def denied(tool: str, tool_input: Mapping[str, Any] | None) -> str | None:
             return LOG_REASON
         if any(_inside(p, "iaso-owner") for p in _paths(tool_input)):   # SR-537
             return OWNER_REASON
+        if any("iaso-ideas.json" in p for p in _paths(tool_input)):   # SR-646
+            return IDEAS_REASON
         if any(is_record_file(p) for p in _paths(tool_input)):
             return RECORD_REASON
     return None

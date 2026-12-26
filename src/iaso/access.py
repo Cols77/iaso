@@ -46,6 +46,8 @@ ROWS: tuple[Row, ...] = (
         "records are written only through iaso capture (DEC-876)"),
     Row("owner_store", "owner", (), (r"iaso-owner(?:/|$)",),
         "the owner's store is written by the owner's hooks alone"),
+    Row("ideas", "iaso", (), (r"iaso-ideas\.json",),
+        "the idea ledger is written by iaso alone: use iaso ideas (SR-646)"),
     Row("session", "agent", STAGES, (r"\.iaso/(?:session|wt)/",),
         "iaso's session scratch is never frozen (SR-592: every stage keeps one allowed action)",
         ".iaso/session/note.txt"),
@@ -137,5 +139,6 @@ def decide_command(command: str, stage: str | None = None) -> Decision:
     if reason is None:
         return Decision(True)
     text = _norm(command)
-    name = "log" if ".iaso/log" in text else "owner_store" if "iaso-owner" in text else "commands"
+    name = next((n for n, part in (("log", ".iaso/log"), ("owner_store", "iaso-owner"),
+                                   ("ideas", "iaso-ideas.json")) if part in text), "commands")
     return _refuse(next(r for r in ROWS if r.name == name), reason)

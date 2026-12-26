@@ -149,6 +149,10 @@ def record_chain(core: Any, record_id: str, statuses: Mapping[str, Any]) -> list
         quote = fields["quote"]
         quote = " / ".join(map(str, quote)) if isinstance(quote, list) else quote
         lines.append(f"  {quote_label(fields)}: \"" + _clip(quote) + "\"")
+    from iaso.ideas import trail_line  # SR-651
+
+    if came := trail_line(fields):
+        lines.append("  " + came)
     if record.kind == "decision":
         if fields.get("chosen"):
             lines.append("  chosen: " + _clip(fields["chosen"]))
@@ -166,6 +170,8 @@ def record_chain(core: Any, record_id: str, statuses: Mapping[str, Any]) -> list
             lines.append(f"  why: {target} \"{parent.title}\" ({target_state})"
                          + (f", {quote_label(parent.fields)}: \"{_clip(quote, 120)}\""
                             if quote else ""))
+            if came := trail_line(parent.fields):
+                lines.append("    " + came)
     for other in index.values():
         if other.kind != "decision":
             continue

@@ -205,6 +205,11 @@ export function room(io: Io, link: IasoLink, slug: string): Promise<Ran> {
   return iasoMod(io, link, 'room', { key: link.key }, ['--study', slug])
 }
 
+/** The owner pressed the band's overview button (SR-665): the browser room opens on that page. */
+export function openOverview(io: Io, link: IasoLink): Promise<Ran> {
+  return iasoMod(io, link, 'room', { key: link.key }, ['--overview'])
+}
+
 /** What iaso said when it refused a pane press (`iaso mod <action>: <reason>` on stderr), '' when
  * it said nothing. */
 export function refusal(ran: Ran): string {
