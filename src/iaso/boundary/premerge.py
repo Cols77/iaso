@@ -793,6 +793,7 @@ def open_questions_on(core: Any, required: Sequence[str]) -> list[dict[str, Any]
     want = set(required)
     if not want:
         return []
+    from iaso.api import open_core
     from iaso.understand import judge
     from iaso.workcopy import _git as git_out
     from iaso.workcopy import main_root
@@ -800,18 +801,27 @@ def open_questions_on(core: Any, required: Sequence[str]) -> list[dict[str, Any]
     index = core.index()
     rows: list[dict[str, Any]] = []
     seen: set[str] = set()
-    read = judge.QuestionRead(core)
     here = Path(core.root).resolve()
+    reads = {here: (core, judge.QuestionRead(core))}
     try:
         prefix = git_out(here, "rev-parse", "--show-prefix").strip()   # iaso in a subfolder
-        roots = dict.fromkeys((here, (main_root(here) / prefix).resolve()))
+        roots = list(dict.fromkeys((here, (main_root(here) / prefix).resolve())))
     except (OSError, RuntimeError):     # not a git checkout
-        roots = dict.fromkeys((here,))
+        roots = [here]
     filed = [(root, path) for root in roots
              for path in sorted((state_dir(root) / "session").glob("*/judge_questions.json"))]
     for root, path in filed:
         try:
-            asked = judge.open_questions(core, path.parent.name, read=read, root=root)
+            if root != here and root not in reads:
+                # a work copy lacks most of the log: main says which of its questions are open
+                main = open_core(root)
+                reads[root] = (main, judge.QuestionRead(main))
+            asked = judge.open_questions(reads[root][0], path.parent.name, read=reads[root][1])
+            if root != here:    # one about a wording this branch replaced holds nothing here
+                asked = [q for q in asked if str(q.get("job") or "").startswith(judge.OWN_LIFE)
+                         or any(str(r.get("id")) in index
+                                and index[str(r.get("id"))].hash == r.get("hash")
+                                for r in q.get("records") or () if isinstance(r, Mapping))]
         except Exception:  # noqa: BLE001
             continue
         for question in asked:
