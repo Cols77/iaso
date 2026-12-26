@@ -679,6 +679,11 @@ def _with_staleness(core: Any, data: Mapping[str, Any]) -> dict[str, Any]:
     return {**data, "stages": stages_}
 
 
+# the judge was asked about something else, a commit's paths, the owner's message or another
+# record's change, and only names the record: two such answers are to two questions
+ABOUT_ELSE = frozenset({"ownership", "intent-change", "dependency"})
+
+
 def _disagreeing(core: Any, path: Path, data: dict[str, Any], intent: str, stage: str) -> bool:
     """SR-608 EX-3: two models (the judge and its fallback, or the judge and the evaluator)
     that last judged a record of ``intent`` differently hold the gate as one owner question;
@@ -688,9 +693,12 @@ def _disagreeing(core: Any, path: Path, data: dict[str, Any], intent: str, stage
 
     checked, _ = _checked(core, intent, data)
     found = []
-    for (record, action, _pair), seen in _logged_verdicts(core, [c["id"] for c in checked]).items():
+    for (record, action, pair), seen in _logged_verdicts(core, [c["id"] for c in checked]).items():
+        if action in ABOUT_ELSE or (action == "contradiction" and not pair):
+            continue        # an older contradiction verdict does not say which pair it was on
         # shortcut: the last two verdicts on a record stand for the same version of it (the
-        # log names no record hash); upgrade when judgment events carry the record's hash
+        # log names no record hash, but for a contradiction's pair); upgrade when every
+        # judgment event carries the record's hash
         last = seen[-2:]
         if len(last) == 2 and last[0]["version"] != last[1]["version"] \
                 and last[0]["verdict"] != last[1]["verdict"]:
