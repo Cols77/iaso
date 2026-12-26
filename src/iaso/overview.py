@@ -82,14 +82,16 @@ def _questions(main: Path, _last: str) -> tuple[list[dict[str, str]], str]:
             if r.verdict == questiontriage.LIVE}
     # shortcut: one on a record approved since is still listed, as reading every approval takes
     # over ten seconds; when a question keeps its own state (INT-188), read that
-    waiting = sorted((q for q in waiting if str(q["key"]) in live), key=lambda q: str(q["at"]))
     running = loops.claude_sessions()
-    now = [q for q in waiting if running is None or q.get("session") in running]
-    rows = [_row(q.get("question") or q["key"], f"since {str(q['at'])[:10]}") for q in now]
-    if len(now) < len(waiting):
-        rows.insert(SHOWN - 1, _row(
-            f"{len(waiting) - len(now)} older, from sessions not running in Claude Code now"))
-    return rows, ""
+
+    def ended(q: dict[str, Any]) -> bool:
+        return running is not None and q.get("session") not in running
+
+    # those of a running session first: the owner's to answer now
+    return [_row(q.get("question") or q["key"], f"since {str(q['at'])[:10]}"
+                 + (", from a session not running in Claude Code now" if ended(q) else ""))
+            for q in sorted(waiting, key=lambda q: (ended(q), str(q["at"])))
+            if str(q["key"]) in live], ""
 
 
 def _faults(main: Path, _last: str) -> tuple[list[dict[str, str]], str]:

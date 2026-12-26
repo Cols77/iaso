@@ -173,8 +173,8 @@ def test_664_a_long_line_is_cut_in_the_conversation_and_whole_on_the_page(busy) 
     assert any(len(r["text"]) > 2000 for p in data["parts"] for r in p["rows"])
 
 
-def test_664_questions_of_sessions_no_longer_running_are_only_counted(busy) -> None:
-    questions.raise_(busy, "gone", "Should the export keep its dates?", [])
-    questions.raise_(busy, "gone", "Who may delete a report?", [])
-    assert [r["text"] for r in shown(busy)["questions"]["rows"]] == [
-        "Which colour for the totals?", "2 older, from sessions not running in Claude Code now"]
+def test_664_questions_of_running_sessions_come_first_and_none_is_hidden(busy) -> None:
+    questions.raise_(busy, "gone", "Who may delete a report?", [], at="2026-12-01T00:00:00Z")
+    rows = shown(busy)["questions"]["rows"]
+    assert [r["text"] for r in rows] == ["Which colour for the totals?", "Who may delete a report?"]
+    assert ["not running" in r["note"] for r in rows] == [False, True]
