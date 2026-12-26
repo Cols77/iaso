@@ -176,11 +176,13 @@ def land_hook_text(interpreter: str) -> str:
 
 
 # Exits at once unless the commit adds or changes a log entry that may be in the owner's name: one
-# with the word "owner" or "owner-answer", or an escaped letter that could hide it. Git failing (no
-# commit yet) starts the check. ``-a`` and ``--no-renames``: neither a "binary" attribute nor a
-# rename hides an entry.
-_NO_OWNER_ENTRY = ("git diff-index --cached --quiet -a --no-renames --no-ext-diff --no-textconv "
-                   "--diff-filter=AMT -G'\"owner(-answer)?\"|\\\\u00[2-7]' HEAD -- .iaso/log "
+# with the word "owner" or "owner-answer", or an escaped letter that could hide it. A changed entry
+# starts the check whatever it says: iaso never changes one, and ``-G`` sees changed lines only. Git
+# failing (no commit yet) starts it too. ``-a`` and ``--no-renames``: neither a "binary" attribute
+# nor a rename hides an entry.
+_DIFF = "git diff-index --cached --quiet -a --no-renames --no-ext-diff --no-textconv --diff-filter="
+_NO_OWNER_ENTRY = (_DIFF + "MT HEAD -- .iaso/log 2>/dev/null && "
+                   + _DIFF + "A -G'\"owner(-answer)?\"|\\\\u00[2-7]' HEAD -- .iaso/log "
                    "2>/dev/null && exit 0")
 
 
@@ -721,14 +723,17 @@ def _set_aside(root: Path, tip: str) -> set[tuple[str, str]]:
 
 OWNER_AGAIN = {"config": "makes the setting again in their own terminal",
                "waiver": "waives it again in their own terminal"}
-OWNER_NEXT = ("the owner takes it out with `git restore --source={base} --staged --worktree -- "
-              "{path}` and commits, and, if it was theirs, {again}")
+OWNER_NEXT = ("the owner takes it out with `git restore --source={base} --staged --worktree "
+              "--ignore-skip-worktree-bits -- {path}` on that branch and commits, and, if it was "
+              "theirs, {again}; another developer's counts once they push it to the remote's "
+              "default branch themselves")
 
 
 def owner_entries(root: Path, base: str, tip: str = "HEAD") -> dict[str, str]:
     """SR-539: the log entries ``base..tip`` adds or changes that claim to be the owner's word
-    (``ownerstore.claims_owner``) and that the owner store lacks: path -> the line that says so
-    and what to do next. ``tip`` is a commit or a tree."""
+    (``ownerstore.claims_owner``) and that neither the owner store nor the remote's default
+    branch holds: path -> the line that says so and what to do next. ``tip`` is a commit or a
+    tree."""
     import json
 
     from iaso import ownerstore
@@ -738,15 +743,23 @@ def owner_entries(root: Path, base: str, tip: str = "HEAD") -> dict[str, str]:
     fields = (_git(root, "diff", "--name-status", "-z", "--no-renames", "--diff-filter=AMT", base,
                    tip, "--", ".iaso/log") or "").split("\0")
     aside: set[tuple[str, str]] | None = None
-    for path, status in sorted(zip(fields[1::2], fields[::2], strict=False)):
-        if not path.endswith(".json"):
-            continue
+    changes = [(p, s) for p, s in zip(fields[1::2], fields[::2], strict=False)
+               if p.endswith(".json")]
+    if len(changes) > 50:    # one read of them all, not one git run each
+        found = subprocess.run(["git", "grep", "-a", "-l", "-z", "-E",
+                                r'"owner(-answer)?"|\\u00[2-7]', tip, "--", ".iaso/log"],
+                               cwd=root, capture_output=True, text=True, check=False)
+        if found.returncode in (0, 1):      # 1: none; anything else: read them one by one
+            named = set(found.stdout.split("\0"))
+            changes = [(p, s) for p, s in changes if f"{tip}:{p}" in named]
+    for path, status in sorted(changes):
         try:
             entry = json.loads(_git(root, "show", f"{tip}:{path}") or "")
         except ValueError:
             continue
         if isinstance(entry, dict) and ownerstore.claims_owner(entry) \
-                and not ownerstore.recorded(root, entry):
+                and not ownerstore.recorded(root, entry) and not ownerstore.on_remote(
+                    root, path.removeprefix(".iaso/log/"), entry):
             if aside is None:
                 aside = _set_aside(root, tip)
             if ownerstore.is_aside(root, entry, aside):

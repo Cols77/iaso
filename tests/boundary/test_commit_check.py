@@ -84,6 +84,15 @@ def test_an_invented_or_rewritten_approval_is_held(hooked: Path, hide: str) -> N
     assert done.returncode == 1 and ENTRY.format(n=1) in done.stdout + done.stderr
 
 
+def test_a_change_that_shows_no_owner_in_its_lines_is_held(hooked: Path) -> None:
+    """A rejection citing an answer claims nothing; made an approval, it does."""
+    first = {**_entry("owner-answer"), "kind": "rejection"}
+    _write(hooked, ENTRY.format(n=1), json.dumps(first, indent=1) + "\n")
+    assert _commit(hooked).returncode == 0
+    _write(hooked, ENTRY.format(n=1), json.dumps(_entry("owner-answer"), indent=1) + "\n")
+    assert _commit(hooked).returncode == 1
+
+
 @pytest.mark.parametrize(("kind", "again"), [
     ("config", "makes the setting again in their own terminal"),
     ("waiver", "waives it again in their own terminal"),
@@ -100,6 +109,7 @@ def test_a_refused_commit_says_what_to_do_next_and_that_works(hooked: Path, kind
     said = done.stdout + done.stderr
     assert done.returncode == 1 and again in said
     [command] = re.findall("`git (.+?)`", said)
+    git(hooked, "sparse-checkout", "set", "--no-cone", "/*", "!/.iaso/log/")   # a work copy
     git(hooked, *command.split())
     assert _commit(hooked).returncode == 0
     assert git(hooked, "show", "--name-only", "--format=").split() == ["work.txt"]
@@ -166,7 +176,7 @@ def test_a_repository_adopted_earlier_gets_the_hook(repo: Path) -> None:
                     '[ "$(git config --bool iaso.preCommitCheck)" = true ] || exit 0\n', "utf-8")
     premerge.refresh_pre_commit_hook(repo)
     assert hook.read_text("utf-8") == now
-    hook.write_text(now.replace("--diff-filter=AMT", "--diff-filter=A"), "utf-8")
+    hook.write_text(now.replace("--diff-filter=MT", "--diff-filter=M"), "utf-8")
     premerge.refresh_pre_commit_hook(repo)        # one that looks at added entries only
     assert hook.read_text("utf-8") == now
     hook.write_text("#!/bin/sh\necho mine\n", "utf-8")

@@ -724,7 +724,7 @@ def test_only_an_answer_that_is_the_owners_sets_anything_aside(held: Held) -> No
     entry, _path = held.write("20261220T000000.000007Z-efefefef.json",
                               _listing(held, old, by="agent-relayed"))
     ownerstore.record(held.mine, entry)
-    assert held.owners() == [old.name] and len(held.lines()) == 1
+    assert held.owners() == [old.name]
 
 
 @pytest.mark.sr("SR-539")

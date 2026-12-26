@@ -131,20 +131,24 @@ def _take_backlog(core: Any, commit: str, base: str) -> int:
 def _hook_pre_push(core: Any, run_full: bool) -> int:
     from iaso.boundary import backlog
     from iaso.boundary.landed import landed
-    from iaso.boundary.premerge import default_branch_of
-    from iaso.boundary.prepush import hook_bases
+    from iaso.boundary.premerge import default_branch_of, owner_holds
+    from iaso.boundary.prepush import hook_bases, owner_bases
 
     settings = merge_settings(core)
-    bases = hook_bases(Path(core.root), sys.stdin.read().splitlines(),
-                       str(settings["default_base"]))
+    lines = sys.stdin.read().splitlines()
+    # SR-539: every pushed ref is checked for owner words the owner store lacks
+    held = {ref: owner_holds(Path(core.root), base, ref) for ref, base in
+            owner_bases(Path(core.root), lines, str(settings["default_base"]))}
+    bases = hook_bases(Path(core.root), lines, str(settings["default_base"]))
+    for ref in [r for r in held if held[r]]:
+        print(f"iaso pre-push: {ref}", *held[ref], sep="\n")
     if not bases:
         print("iaso pre-push: no pushed ref with a known base; merge-check skipped")
-        return 0
-    from iaso.boundary.premerge import owner_holds
+        return 1 if any(held.values()) else 0
 
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=core.root, capture_output=True,
                           text=True, encoding="utf-8").stdout.strip()
-    worst = 0
+    worst = 1 if any(held.values()) else 0
     seen: set[str] = set()
     # One merge-check invocation starts at most ONE full-suite run, whatever its result
     # (sp3 4): once a report has run the suite, the remaining bases only report.
@@ -157,11 +161,6 @@ def _hook_pre_push(core: Any, run_full: bool) -> int:
                   "checked: run git fetch, take its commits in, then push again")
             worst = max(worst, 1)
             continue
-        # SR-539: every pushed ref is checked for owner words the owner store lacks
-        held = owner_holds(Path(core.root), base, ref)
-        for line in held:
-            print(line)
-        worst = max(worst, 1 if held else 0)
         # the full report reads the working tree: only the ref that is HEAD gets it
         tip = subprocess.run(["git", "rev-parse", ref], cwd=core.root, capture_output=True,
                              text=True, encoding="utf-8").stdout.strip()

@@ -106,22 +106,25 @@ def _interactive() -> bool:
         return False
 
 
-def _under_an_agent() -> bool:
-    """A process above this one carries the session marker, whatever this one's own environment
-    says: a terminal an agent made up to answer itself.
-    shortcut: Linux only (/proc), elsewhere the marker and the terminal check stand alone;
-    upgrade when iaso reads other systems' process trees."""
-    from iaso.guard import MARKER_NAME
+AGENTS = {"claude", "codex", "hermes"}    # the programs of the hosts iaso runs in
 
+
+def _under_an_agent() -> bool:
+    """An agent's program runs above this process, whatever this one's own environment says: a
+    terminal an agent made up to answer itself. Its marker is no use here: the host gives it to
+    the commands it starts and carries none itself.
+    shortcut: Linux only (/proc), and a process that left the agent's tree is not seen; there the
+    marker, the terminal check and the guard on the agent's commands stand alone. Upgrade when
+    iaso reads other systems' process trees."""
     pid = os.getppid()
     while pid > 1:
         above = Path(f"/proc/{pid}")
-        try:
-            for value in (above / "environ").read_bytes().split(b"\0"):
-                name, _, said = value.partition(b"=")
-                if name == MARKER_NAME.encode() and said:
-                    return True
-        except OSError:     # another user's process, as the login above a terminal is
+        try:    # its name, then its program and the script it runs
+            named = [(above / "comm").read_text("utf-8", "replace").strip(),
+                     *(above / "cmdline").read_text("utf-8", "replace").split("\0")[:2]]
+            if AGENTS & {Path(n).stem for n in named if n}:
+                return True
+        except OSError:
             pass
         try:
             pid = int((above / "stat").read_text("utf-8", "replace").rsplit(")", 1)[1].split()[1])

@@ -159,7 +159,7 @@ def _same_words(root: str, blob: str, entry: Any) -> bool:
     out = subprocess.run(["git", "-C", root, "cat-file", "blob", blob], capture_output=True,
                          check=False)
     try:
-        there = json.loads(out.stdout)
+        there = json.loads(out.stdout.decode("utf-8"))      # as ``log`` reads an entry
     except ValueError:
         return False
     return isinstance(there, dict) and own_digest(there) == mine
@@ -222,8 +222,11 @@ def holds(root: Path | str, entry: Any) -> bool:
         return True
     if not _names_its_own(entry):
         return False
-    name = getattr(entry, "name", "") or (entry.get("name", "") if isinstance(entry, Mapping)
-                                           else "")
+    return on_remote(root, getattr(entry, "name", ""), entry)
+
+
+def on_remote(root: Path | str, name: str, entry: Any) -> bool:
+    """The remote's default branch holds the log entry file ``name`` with ``entry``'s words."""
     if not name or ":" in name:
         return False
     from iaso.boundary.premerge import default_branch_of

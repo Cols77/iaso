@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from conftest import git
 
-from iaso import approvals, guard, log, ownerstore
+from iaso import approvals, log, ownerstore
 from iaso.api import open_core
 from iaso.boundary import premerge
 from iaso.capture import evaluatorpref, judgecmd
@@ -59,8 +59,55 @@ def test_another_developers_entry_counts_once_it_is_on_the_remote(repo: Path) ->
     git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
     _forge(repo)
     assert not _counts(repo)            # on the local main only
+    base = git(repo, "rev-parse", "HEAD~1").strip()
+    assert premerge.owner_holds(repo, base)
     git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
     assert _counts(repo)
+    assert premerge.owner_holds(repo, base) == []       # nor does it hold a pull or a merge
+
+
+@pytest.mark.sr("SR-539")
+@pytest.mark.parametrize("ref", ["main", "side"])
+@pytest.mark.parametrize("remote", [False, True])
+def test_the_first_push_of_a_ref_is_checked_from_what_the_remote_has(
+        repo: Path, monkeypatch: pytest.MonkeyPatch, capsys, ref: str, remote: bool) -> None:
+    """Not from the local main, where iaso saved the entry itself."""
+    import io
+
+    from iaso import cli
+
+    if remote:
+        git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    path = _forge(repo)
+    if ref == "side":
+        git(repo, "branch", "side")
+    tip = git(repo, "rev-parse", "HEAD").strip()
+    for zero in ("0" * 40, "0" * 64):
+        monkeypatch.setattr(sys, "stdin", io.StringIO(f"refs/heads/{ref} {tip} refs/heads/{ref} "
+                                                      f"{zero}\n"))
+        assert cli.main(["merge-check", "--hook", "pre-push", "--no-run", "--root",
+                         str(repo)]) == 1
+        assert path.name in capsys.readouterr().out
+
+
+@pytest.mark.sr("SR-539")
+def test_a_forged_entry_among_many_is_found(repo: Path) -> None:
+    core = open_core(repo)
+    log.append_many(core.paths, "events", [("config", {"by": "auto", "n": n}) for n in range(60)])
+    base = git(repo, "rev-parse", "HEAD").strip()
+    path = _forge(repo)
+    [line] = premerge.owner_holds(repo, base)
+    assert path.name in line
+
+
+@pytest.mark.sr("SR-537")
+@pytest.mark.parametrize("encoding", ["utf-8-sig", "utf-16"])
+def test_an_entry_git_cannot_search_is_no_entry(repo: Path, encoding: str) -> None:
+    path = _forge(repo)
+    path.write_text(path.read_text("utf-8"), encoding)
+    git(repo, "commit", "-q", "--no-verify", "-a", "-m", "encoded")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    assert not _counts(repo)
 
 
 @pytest.mark.sr("SR-537")
@@ -124,16 +171,18 @@ def test_a_no_or_an_agents_shell_gets_no_proof(repo: Path, monkeypatch: pytest.M
 
 @pytest.mark.sr("SR-537")
 @pytest.mark.skipif(not Path("/proc/self/environ").exists(), reason="reads /proc")
-def test_a_terminal_started_under_an_agent_is_known_without_the_marker(
-        monkeypatch: pytest.MonkeyPatch) -> None:
-    """The shell between them dropped the marker; the process above still carries it."""
-    src = str(Path(approvals.__file__).parents[1])
-    ask = "from iaso.approvals import _under_an_agent; print(_under_an_agent())"
-    drop = ("import os, subprocess, sys; os.environ.pop(sys.argv[1], None); "
-            "subprocess.run([sys.executable, '-c', sys.argv[2]])")
-    out = subprocess.run([sys.executable, "-c", drop, guard.MARKER_NAME, ask], text=True,
+@pytest.mark.parametrize("host", sorted(approvals.AGENTS))
+def test_a_terminal_an_agents_program_started_is_known_without_the_marker(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, host: str) -> None:
+    """The real shape: no marker anywhere, the host's program two processes above."""
+    program = tmp_path / host
+    program.write_text('#!/bin/sh\nsh -c \'"$0" "$@"; exit $?\' "$@"\nexit $?\n', "utf-8")
+    program.chmod(0o755)
+    ask = (f"from iaso import approvals; approvals.AGENTS &= {{'{host}'}}; "
+           "print(approvals._under_an_agent())")
+    out = subprocess.run([str(program), sys.executable, "-c", ask], text=True,
                          capture_output=True, check=True,
-                         env={**os.environ, "PYTHONPATH": src, guard.MARKER_NAME: "a-host"})
+                         env={**os.environ, "PYTHONPATH": str(Path(approvals.__file__).parents[1])})
     assert out.stdout.strip() == "True"
-    monkeypatch.setattr(guard, "MARKER_NAME", "NO_SUCH_MARKER_HERE")
+    monkeypatch.setattr(approvals, "AGENTS", {"no-such-program"})
     assert approvals._under_an_agent() is False          # the owner's own terminal
