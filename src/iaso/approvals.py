@@ -107,22 +107,27 @@ def _interactive() -> bool:
 
 
 AGENTS = {"claude", "codex", "hermes"}    # the programs of the hosts iaso runs in
+_RUNS_SCRIPTS = re.compile(r"node|bun|python[\d.]*|(ba|da|z)?sh")
 
 
 def _under_an_agent() -> bool:
     """An agent's program runs above this process, whatever this one's own environment says: a
     terminal an agent made up to answer itself. Its marker is no use here: the host gives it to
-    the commands it starts and carries none itself.
+    the commands it starts and carries none itself. A script counts by its own name, a file or
+    folder another program was opened on does not.
     shortcut: Linux only (/proc), and a process that left the agent's tree is not seen; there the
     marker, the terminal check and the guard on the agent's commands stand alone. Upgrade when
     iaso reads other systems' process trees."""
     pid = os.getppid()
     while pid > 1:
         above = Path(f"/proc/{pid}")
-        try:    # its name, then its program and the script it runs
-            named = [(above / "comm").read_text("utf-8", "replace").strip(),
-                     *(above / "cmdline").read_text("utf-8", "replace").split("\0")[:2]]
-            if AGENTS & {Path(n).stem for n in named if n}:
+        try:
+            program, *args = (above / "cmdline").read_text("utf-8", "replace").split("\0")
+            program = Path(program.lstrip("-")).name
+            named = [(above / "comm").read_text("utf-8", "replace").strip(), program]
+            if _RUNS_SCRIPTS.fullmatch(program):
+                named += [Path(a).name.removesuffix(".js") for a in args if a[:1] != "-"][:1]
+            if AGENTS & set(named):
                 return True
         except OSError:
             pass

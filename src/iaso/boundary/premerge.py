@@ -710,7 +710,7 @@ def _set_aside(root: Path, tip: str) -> set[tuple[str, str]]:
     from iaso import ownerstore
 
     found = []
-    for line in (_git(root, "grep", "-h", "-F", '"aside"', tip, "--",
+    for line in (_git(root, "grep", "--no-color", "-h", "-F", '"aside"', tip, "--",
                       ".iaso/log/approval") or "").splitlines():
         try:
             entry = json.loads(line)
@@ -746,7 +746,7 @@ def owner_entries(root: Path, base: str, tip: str = "HEAD") -> dict[str, str]:
     changes = [(p, s) for p, s in zip(fields[1::2], fields[::2], strict=False)
                if p.endswith(".json")]
     if len(changes) > 50:    # one read of them all, not one git run each
-        found = subprocess.run(["git", "grep", "-a", "-l", "-z", "-E",
+        found = subprocess.run(["git", "grep", "--no-color", "-a", "-l", "-z", "-E",
                                 r'"owner(-answer)?"|\\u00[2-7]', tip, "--", ".iaso/log"],
                                cwd=root, capture_output=True, text=True, check=False)
         if found.returncode in (0, 1):      # 1: none; anything else: read them one by one
@@ -775,11 +775,14 @@ def owner_entries(root: Path, base: str, tip: str = "HEAD") -> dict[str, str]:
 
 
 def owner_holds(root: Path, base: str, tip: str = "HEAD") -> list[str]:
-    """SR-539: ``owner_entries``, and each new ``freeze`` path, one line each."""
+    """SR-539: ``owner_entries``, and each new ``freeze`` path, one line each. From nothing (the
+    first push of a project) every path would be new: they count from the local default branch."""
     import yaml
 
     root = Path(root)
     out = list(owner_entries(root, base, tip).values())
+    if _git(root, "cat-file", "-e", f"{base}^{{commit}}") is None:
+        base = (_git(root, "merge-base", default_branch_of(root), tip) or tip).strip()
 
     def frozen(rev: str) -> set[str]:
         try:

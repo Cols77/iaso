@@ -15,7 +15,7 @@ from conftest import git
 
 from iaso import approvals, log, ownerstore
 from iaso.api import open_core
-from iaso.boundary import premerge
+from iaso.boundary import premerge, prepush
 from iaso.capture import evaluatorpref, judgecmd
 from iaso.verify import policy
 
@@ -90,8 +90,57 @@ def test_the_first_push_of_a_ref_is_checked_from_what_the_remote_has(
         assert path.name in capsys.readouterr().out
 
 
+def _push(repo: Path, monkeypatch: pytest.MonkeyPatch, *lines: str) -> int:
+    import io
+
+    from iaso import cli
+
+    monkeypatch.setattr(sys, "stdin", io.StringIO("\n".join(lines)))
+    return cli.main(["merge-check", "--hook", "pre-push", "--no-run", "--root", str(repo)])
+
+
+@pytest.mark.sr("SR-539")
+def test_a_ref_pushed_to_two_places_is_checked_for_each(
+        repo: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    old = git(repo, "rev-parse", "HEAD").strip()
+    path = _forge(repo)
+    tip = git(repo, "rev-parse", "HEAD").strip()
+    assert _push(repo, monkeypatch, f"refs/heads/main {tip} refs/heads/main {old}",
+                 f"refs/heads/main {tip} refs/heads/copy {tip}") == 1
+    assert path.name in capsys.readouterr().out
+
+
+@pytest.mark.sr("SR-539")
+def test_a_first_push_holds_a_freeze_path_of_the_branch_not_one_main_had(
+        repo: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    config = repo / ".iaso" / "config.yaml"
+    before = config.read_text("utf-8") if config.exists() else ""
+
+    def push(ref: str, *globs: str) -> str:
+        config.write_text(before + "\nfreeze:\n" + "".join(f"- {g}\n" for g in globs), "utf-8")
+        git(repo, "add", "-A", "-f")
+        git(repo, "commit", "-q", "--no-verify", "-m", "freeze")
+        tip = git(repo, "rev-parse", "HEAD").strip()
+        _push(repo, monkeypatch, f"refs/heads/{ref} {tip} refs/heads/{ref} {'0' * 40}")
+        return capsys.readouterr().out
+
+    assert "new freeze path" not in push("main", "vendor/old")
+    git(repo, "checkout", "-q", "-b", "side")
+    said = push("side", "vendor/old", "tests/mine")
+    assert "new freeze path tests/mine" in said and "new freeze path vendor/old" not in said
+
+
+@pytest.mark.sr("SR-539")
+@pytest.mark.parametrize("zeros", [40, 64])
+def test_a_new_branch_has_a_base_in_either_kind_of_repository(repo: Path, zeros: int) -> None:
+    tip = git(repo, "rev-parse", "HEAD").strip()
+    line = f"refs/heads/side {tip} refs/heads/side {'0' * zeros}"
+    assert prepush.hook_bases(repo, [line], "main") == [("refs/heads/side", tip)]
+
+
 @pytest.mark.sr("SR-539")
 def test_a_forged_entry_among_many_is_found(repo: Path) -> None:
+    git(repo, "config", "color.ui", "always")       # colour codes would hide the names
     core = open_core(repo)
     log.append_many(core.paths, "events", [("config", {"by": "auto", "n": n}) for n in range(60)])
     base = git(repo, "rev-parse", "HEAD").strip()
@@ -186,3 +235,17 @@ def test_a_terminal_an_agents_program_started_is_known_without_the_marker(
     assert out.stdout.strip() == "True"
     monkeypatch.setattr(approvals, "AGENTS", {"no-such-program"})
     assert approvals._under_an_agent() is False          # the owner's own terminal
+
+
+@pytest.mark.parametrize(("above", "found"), [("editor", "False"), ("bash", "True")])
+def test_a_file_named_like_an_agent_counts_only_as_the_script_that_runs(
+        tmp_path: Path, above: str, found: str) -> None:
+    """A terminal inside an editor opened on such a file or folder is the owner's own."""
+    named = tmp_path / "no-such-host"
+    named.write_text('"$@"\nexit $?\n', "utf-8")
+    ask = ("from iaso import approvals; approvals.AGENTS = {'no-such-host'}; "
+           "print(approvals._under_an_agent())")
+    out = subprocess.run([above, str(named), sys.executable, "-c", ask], executable="/bin/bash",
+                         text=True, capture_output=True, check=True,
+                         env={**os.environ, "PYTHONPATH": str(Path(approvals.__file__).parents[1])})
+    assert out.stdout.strip() == found

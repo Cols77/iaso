@@ -137,18 +137,19 @@ def _hook_pre_push(core: Any, run_full: bool) -> int:
     settings = merge_settings(core)
     lines = sys.stdin.read().splitlines()
     # SR-539: every pushed ref is checked for owner words the owner store lacks
-    held = {ref: owner_holds(Path(core.root), base, ref) for ref, base in
-            owner_bases(Path(core.root), lines, str(settings["default_base"]))}
+    held = [(ref, owner_holds(Path(core.root), base, ref)) for ref, base in
+            owner_bases(Path(core.root), lines, str(settings["default_base"]))]
     bases = hook_bases(Path(core.root), lines, str(settings["default_base"]))
-    for ref in [r for r in held if held[r]]:
-        print(f"iaso pre-push: {ref}", *held[ref], sep="\n")
+    held = [(ref, why) for ref, why in held if why]     # one ref may be pushed to two places
+    for ref, why in held:
+        print(f"iaso pre-push: {ref}", *why, sep="\n")
     if not bases:
         print("iaso pre-push: no pushed ref with a known base; merge-check skipped")
-        return 1 if any(held.values()) else 0
+        return 1 if held else 0
 
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=core.root, capture_output=True,
                           text=True, encoding="utf-8").stdout.strip()
-    worst = 1 if any(held.values()) else 0
+    worst = 1 if held else 0
     seen: set[str] = set()
     # One merge-check invocation starts at most ONE full-suite run, whatever its result
     # (sp3 4): once a report has run the suite, the remaining bases only report.
