@@ -827,6 +827,17 @@ def test_5b54fe3b_review_the_claude_brief_is_not_the_hermes_one(tmp_path) -> Non
 
 
 @pytest.mark.sr("SR-397")
+@pytest.mark.parametrize("host", ["claude-code", "hermes"])
+def test_the_case_command_copies_the_built_tree_only_for_a_proof_about_it(tmp_path, host) -> None:
+    """INT-168 trial, 2026-12-26: the example command always carried --built-tree, so a case
+    about a vague request got the project's whole test suite and its agent spent the case on it."""
+    text = " ".join(proofcheck.hermes_brief(tmp_path / "ws", tmp_path / "app", "m", host).split())
+    commands = [c for c in text.split("`") if c.startswith("iaso evaluate case ")]
+    assert commands and not any("--built-tree" in c for c in commands)
+    assert "Add --built-tree to the case command only when the proof is about the built" in text
+
+
+@pytest.mark.sr("SR-397")
 def test_5b54fe3b_review_a_dirty_or_uncopyable_tree_is_could_not_check(core, tmp_path) -> None:
     import subprocess
 
