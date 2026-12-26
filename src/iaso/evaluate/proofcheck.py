@@ -416,11 +416,14 @@ def _evaluate(root: Path, name: str, subject: str, model: str, minutes: int, cla
         runmod.record_use(root, f"proof {name}", chosen, time.monotonic() - began, got)
         verdict, summary, checked, limit = _read_verdict(workspace)
         if error := got.get("error"):   # the session itself, not the tree: the evaluator's own
-            # limit, unless it ran out of time or of the provider's quota: neither is a defect;
-            # a failure it found still goes to the owner
-            limit = verdict != "not verified" and not (
-                got.get("capped") or OUT_OF_QUOTA.search(str(error)))
-            verdict, summary = "could not check", f"the evaluator's session failed: {error}"
+            # limit, unless it ran out of time, disk space or the provider's quota: none is a
+            # defect; a failure it found still goes to the owner
+            full = got.get("storage_error")
+            limit = limit or (verdict != "not verified" and not (
+                got.get("capped") or full or OUT_OF_QUOTA.search(str(error))))
+            verdict, summary = "could not check", (
+                f"the evaluator ran out of disk space: {error}" if full and not limit
+                else f"the evaluator's session failed: {error}")
         elif _fingerprint(root) != before:
             verdict, summary, limit = "could not check", TREE_NOT_HELD, False
         check, expect, failure = _read_check(workspace) if verdict == "could not check" \

@@ -135,6 +135,70 @@ def test_ex1_proof_evaluator_gives_its_verdict_on_a_fresh_codex_session(
     assert claude_starts(codex_session) == 0
 
 
+_CODEX_WRITE_ERROR = 'Error: Failed to write last message file "/tmp/iaso-proof.txt"'
+_CODEX_QUOTA_CAUSE = "Quota exceeded (os error 122)"
+_CODEX_QUOTA = f"{_CODEX_WRITE_ERROR}\n\nCaused by:\n    {_CODEX_QUOTA_CAUSE}"
+_CODEX_TOKENS = "tokens used\n28,016"
+_CODEX_INDENTED_TOKENS = "tokens used\n    28,016"
+_CODEX_DENIAL = "Error: sandbox denied the write"
+
+
+def test_codex_storage_diagnostic_rejects_quota_when_stdout_reports_sandbox_denial() -> None:
+    assert run._codex_storage_diagnostic(_CODEX_DENIAL, _CODEX_QUOTA_CAUSE) == ""
+
+
+@pytest.mark.parametrize("stdout, stderr, limited", [
+    pytest.param(_CODEX_QUOTA, _CODEX_TOKENS, False, id="quota-on-stdout"),
+    pytest.param(_CODEX_QUOTA, _CODEX_INDENTED_TOKENS, False,
+                 id="quota-on-stdout-with-indented-token-count"),
+    pytest.param(_CODEX_WRITE_ERROR,
+                 f"{_CODEX_TOKENS}\n\nCaused by:\n    {_CODEX_QUOTA_CAUSE}", False,
+                 id="quota-diagnostic-split-after-header"),
+    pytest.param(_CODEX_QUOTA_CAUSE,
+                 f"{_CODEX_WRITE_ERROR}\n\nCaused by:\n{_CODEX_TOKENS}", False,
+                 id="quota-diagnostic-split-before-cause"),
+    pytest.param("The evaluator could not write verdict.json.",
+                 f"{_CODEX_TOKENS}\n{_CODEX_QUOTA}", False, id="quota-on-stderr"),
+    pytest.param(_CODEX_DENIAL, _CODEX_QUOTA_CAUSE, True, id="stdout-denial-with-stderr-quota"),
+    pytest.param(_CODEX_DENIAL,
+                 f'{_CODEX_WRITE_ERROR.replace("/tmp/", "/tmp/" + "x" * 300)}'
+                 f"\n\nCaused by:\n    {_CODEX_QUOTA_CAUSE}\n{_CODEX_INDENTED_TOKENS}", True,
+                 id="stdout-denial-with-complete-stderr-quota"),
+    pytest.param(_CODEX_QUOTA, f"{_CODEX_DENIAL}\n{_CODEX_INDENTED_TOKENS}", True,
+                 id="stderr-denial"),
+    pytest.param(f"```\n{_CODEX_QUOTA}\n```", f"{_CODEX_TOKENS}\n{_CODEX_DENIAL}", True,
+                 id="quoted-quota"),
+    pytest.param(f"{_CODEX_DENIAL}\n{_CODEX_QUOTA}", _CODEX_TOKENS, True,
+                 id="stdout-denial"),
+    pytest.param(f"```\n{_CODEX_QUOTA}\n```", _CODEX_INDENTED_TOKENS, True,
+                 id="quoted-quota-without-diagnostic"),
+    pytest.param(_CODEX_QUOTA_CAUSE, _CODEX_TOKENS, True, id="bare-quota-on-stdout"),
+    pytest.param(f"```\n{_CODEX_QUOTA_CAUSE}\n```",
+                 f"{_CODEX_WRITE_ERROR}\n\nCaused by:\n{_CODEX_TOKENS}", True,
+                 id="quoted-split-quota-cause"),
+])
+def test_codex_proof_classifies_split_stream_storage_failure(
+        built, codex_session, monkeypatch, stdout, stderr, limited) -> None:
+    from iaso import debug
+
+    codex_session.mkdir()
+    write_command(codex_session / "codex",
+                  f"import sys\nprint({stdout!r})\nsys.exit({stderr!r})\n")
+    flags = []
+    monkeypatch.setattr(debug, "flag", lambda root, detail: flags.append(detail))
+
+    (row,) = proofcheck.evaluate_proofs(open_core(built), ["SR-001"])
+
+    assert row["verdict"] == "could not check"
+    assert row["limit"] is limited, row["summary"]
+    assert bool(flags) is limited
+    if _CODEX_DENIAL in stdout or _CODEX_DENIAL in stderr:
+        assert _CODEX_DENIAL in row["summary"]
+    if not limited:
+        assert "ran out of disk space" in row["summary"]
+        assert "Quota exceeded (os error 122)" in row["summary"]
+
+
 @pytest.mark.sr("SR-466")
 def test_ex1_the_evaluator_never_borrows_claude_when_codex_cannot_run_it(
         built, codex_session) -> None:
