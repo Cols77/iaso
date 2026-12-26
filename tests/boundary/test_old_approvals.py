@@ -107,11 +107,19 @@ def test_an_old_approval_of_main_holds_no_push_and_counts_nowhere(
     assert code == 1 and "abababab" in said
 
 
+@pytest.mark.parametrize("remote", ["main landed", "a branch with it pushed", "still empty"])
 def test_with_no_landing_since_the_push_is_only_to_be_repeated(
-        world: tuple[Path, Path], tmp_path: Path) -> None:
+        world: tuple[Path, Path], tmp_path: Path, remote: str) -> None:
     repo, bare = world
     _approve(repo, LONG_AGO)
     _save(repo, "saved before iaso kept proof")
+    if remote == "a branch with it pushed":
+        git(repo, "push", "-q", "--no-verify", "origin", "main:shared")
+        git(repo, "fetch", "-q")
+    elif remote == "still empty":
+        shutil.rmtree(bare)
+        git(repo, "init", "-q", "--bare", "-b", "main", str(bare))
+        git(repo, "update-ref", "-d", "refs/remotes/origin/main")
     code, said = _push(repo, "main")
     assert code == 1 and "push again" in said
     code, said = _push(repo, "main")
@@ -154,10 +162,11 @@ def test_a_colleagues_real_approval_is_held_until_they_land_it_never_archived(
     assert not ownerstore.archive_old(open_core(mine)) and _state(mine) == "confirmed"
 
 
+@pytest.mark.parametrize("take_in", ["cherry-pick", "reset -q --hard"])
 def test_a_colleagues_real_approval_taken_in_by_hand_is_left_alone(
-        world: tuple[Path, Path], tmp_path: Path) -> None:
-    """A cherry-pick meets no merge check. Fetched from their branch, it is not taken for an old
-    one of this machine's; it counts once they push it."""
+        world: tuple[Path, Path], tmp_path: Path, take_in: str) -> None:
+    """Neither meets a merge check. Their commit brought it, so it is not taken for an old one
+    of this machine's, even with their branch gone; it counts once they push it."""
     theirs, bare = world
     mine = _clone(bare, tmp_path / "mine")
     git(theirs, "checkout", "-q", "-b", "feat")
@@ -167,7 +176,8 @@ def test_a_colleagues_real_approval_taken_in_by_hand_is_left_alone(
     ownerstore.record(mine, {"note": "proof kept here from today only"})
     prepush.install_pre_push_hook(mine, sys.executable)
     git(mine, "fetch", "-q")
-    git(mine, "cherry-pick", "origin/feat")
+    git(mine, *take_in.split(), "origin/feat")
+    git(mine, "update-ref", "-d", "refs/remotes/origin/feat")
     for _again in range(2):
         code, said = _push(mine, "main")
         assert code == 1 and "push again" not in said
@@ -196,6 +206,14 @@ def test_only_an_old_approval_of_the_default_branch_is_archived(world: tuple[Pat
     assert not ownerstore.archive_old(open_core(repo))
     git(repo, "checkout", "-q", "-b", "side")
     _save(repo, "old, on another branch")
+    assert not ownerstore.archive_old(open_core(repo))
+
+
+def test_nothing_moves_while_a_merge_is_in_progress(world: tuple[Path, Path]) -> None:
+    repo, _bare = world
+    _approve(repo, LONG_AGO)
+    _save(repo, "old")
+    git(repo, "update-ref", "MERGE_HEAD", "HEAD")
     assert not ownerstore.archive_old(open_core(repo))
 
 

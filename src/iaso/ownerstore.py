@@ -205,28 +205,35 @@ def archive_old(core: Any) -> list[str]:
     """Archive the old approvals (``is_old``) of the default branch that have no proof; the
     changed paths. An archived entry counts only with this machine's proof, never through the
     remote, and one put back is held like any new one. Left alone, and so held at the push:
-    what the default branch itself does not hold, and what any fetched branch does, since it
-    may be a colleague's real one. A remote never fetched may hold them all."""
+    what the default branch itself does not hold, and what someone else's commit brought, a
+    colleague's real one with its proof on their machine. A remote whose default branch was
+    never fetched may hold them all, unless it has none yet."""
     from iaso import log
     from iaso.boundary.premerge import _git, default_branch_of
 
     root = Path(core.root)
     main = default_branch_of(root)
-    if (_git(root, "symbolic-ref", "--short", "-q", "HEAD") or "").strip() != main or (
-            (_git(root, "remote") or "").strip()
-            and _git(root, "rev-parse", "-q", "--verify", f"refs/remotes/origin/{main}") is None):
+    if (_git(root, "symbolic-ref", "--short", "-q", "HEAD") or "").strip() != main or any(
+            (root / ".git" / name).exists() for name in log._IN_PROGRESS):
         return []
     tracked = _landed(str(root), (_git(root, "rev-parse", "HEAD") or "").strip())
     old = [e.name for e in core.log_read("events", ["approval"])
            if e.name in tracked and is_old(root, e) and not holds(root, e)]
-    if not old:
+    if not old or ((_git(root, "remote") or "").strip()
+                   and _git(root, "rev-parse", "-q", "--verify",
+                            f"refs/remotes/origin/{main}") is None
+                   and _git(root, "ls-remote", "origin", f"refs/heads/{main}") != ""):
         return []
-    fetched = _git(root, "log", "--remotes", "-m", "--format=", "--name-only", "-z", "--",
-                   *(f".iaso/log/{name}" for name in old))
-    if fetched is None:
-        return []
-    theirs = set(fetched.split("\0"))
-    return log.archive(core.paths, [n for n in old if f".iaso/log/{n}" not in theirs])
+    brought: dict[str, set[str]] = {}       # entry -> who committed it, by the commits' authors
+    author = ""
+    for line in (_git(root, "log", "--no-renames", "--diff-filter=A", "--format=author %ae",
+                      "--name-only", "HEAD", "--", ".iaso/log/approval") or "").splitlines():
+        if line.startswith("author "):
+            author = line.removeprefix("author ")
+        elif line:
+            brought.setdefault(line.removeprefix(".iaso/log/"), set()).add(author)
+    me = (_git(root, "config", "user.email") or "").strip()
+    return log.archive(core.paths, [n for n in old if brought.get(n) == {me}])
 
 
 def holds(root: Path | str, entry: Any) -> bool:
