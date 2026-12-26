@@ -149,6 +149,12 @@ def test_ex1_attempt_changing_only_the_set_is_held_too(base) -> None:
           "members: [SR-001, SR-003]\n---\n")
     report = merge_report(open_core(root), sha, run_full=False)
     assert [s["set"] for s in report.unapproved_sets] == ["INT-002"] and report.exit == 4
+    # EX-7: each member on its own approval, one at a time
+    approvals.approve(open_core(root), ["SR-001"])
+    (held,) = merge_report(open_core(root), sha, run_full=False).unapproved_sets
+    assert held["waiting"] == ["SR-003"]
+    approvals.approve(open_core(root), ["SR-003"])
+    assert merge_report(open_core(root), sha, run_full=False).unapproved_sets == ()
 
 
 @pytest.mark.sr("SR-516")

@@ -257,7 +257,7 @@ _INFO = ("full run:", "verification: no full", "confirmed but not covered",
 
 def merge(core: Any, ctx: Mapping[str, Any]) -> list[Line]:
     """(6): only what would hold the merge (EX-6); in full, the whole report."""
-    from iaso.boundary.premerge import drift_lines, hold_lines
+    from iaso.boundary.premerge import drift_lines, hold_lines, owner_lines
     from iaso.boundary.report import _verification_lines, collision_lines, render
 
     report = ctx["report"]
@@ -285,6 +285,7 @@ def merge(core: Any, ctx: Mapping[str, Any]) -> list[Line]:
 
         out += unmerged_lines([dict(r) for r in report.unmerged])
     out += drift_lines(report)
+    out += owner_lines(report)
     out += hold_lines(report, "the default branch")
     if report.into_default and report.exit == 5:
         out += [x for x in _verification_lines(report, failing_line) if not x.startswith(_INFO)]

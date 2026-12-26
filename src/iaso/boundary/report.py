@@ -90,6 +90,7 @@ class MergeReport:
     # report-ba903806 (the pre-push hook): the first-parent commits of the range a landing's
     # own merge check already covered; left out of every section above
     landed: tuple[str, ...] = ()
+    owner_holds: tuple[str, ...] = ()    # SR-539: not the owner's word (exit 1)
     # the listed backlog the pre-push hook let through (``backlog``): {at, proofs, sets, questions}
     backlog: Mapping[str, Any] = field(default_factory=dict)
 
@@ -113,7 +114,7 @@ def exit_code(report: MergeReport) -> int:
     if report.error:
         return 2
     if report.integrity or report.links or report.id_collisions or report.unmerged or \
-            report.stale_links or report.untested_links:
+            report.stale_links or report.untested_links or report.owner_holds:
         return 1
     main = report.into_default   # DEC-271: a work branch catching up holds on 1 and conflicts
     if main and (verification_holds(report.verification) or report.regressions or
@@ -175,14 +176,9 @@ def _unapproved_sets(core: Any, base: str, paths: Sequence[str]) -> list[dict[st
     out = []
     for anchor, linked_members in escalated_sets(core)[0].items():
         current = list(dict.fromkeys([*members(core, anchor), *linked_members]))
-        if reworded(anchor):
-            if _set_confirmed(core, current):
-                continue
-            known = [m for m in current if m in index]
-            statuses = core.status(known)
-            waiting = [m for m in known if statuses[m].confirmation != "confirmed"] or current
-        else:
-            waiting = [m for m in current if reworded(m) and not _set_confirmed(core, [m])]
+        # each member on its own approval: the judge approves them one by one (SR-248 EX-10)
+        whole = reworded(anchor)
+        waiting = [m for m in current if (whole or reworded(m)) and not _set_confirmed(core, [m])]
         if waiting:
             out.append({"set": anchor, "title": index[anchor].title, "waiting": waiting})
     return out
@@ -468,9 +464,15 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     report = _replace(report, unmerged=tuple(unmerged), intent_conflicts=tuple(conflicts),
                       uncommitted=tuple(unstaged_iaso(Path(core.root))))
     if not hook:   # the pre-push hook makes no live judge call; the pre-merge hook did these
-        from iaso.boundary.premerge import drift_problems
+        from iaso.boundary.premerge import drift_problems, owner_holds
 
         report = _replace(report, **drift_problems(core, fork, paths))
+        # SR-539 EX-1, EX-2: the staged tree, as at the merge hook; pre-push checks each ref itself
+        try:
+            tip = _git(core, "write-tree").strip()
+        except (GitError, OSError):   # unmerged paths, which hold already
+            tip = "HEAD"
+        report = _replace(report, owner_holds=tuple(owner_holds(Path(core.root), fork, tip)))
     code = exit_code(report)
     evidence = None
     if code == 0 and run_full and identity is not None:
@@ -641,9 +643,10 @@ def _render(report: MergeReport) -> list[str]:
     if report.links:
         out.append("links of touched requirements hold the merge:")
         out.extend(_capped([link_line(dict(row)) for row in report.links]))
-    from iaso.boundary.premerge import drift_lines
+    from iaso.boundary.premerge import drift_lines, owner_lines
 
     out.extend(drift_lines(report))
+    out.extend(owner_lines(report))
     if report.uncommitted:
         out.append("uncommitted record files in the checkout (listed, not held):")
         out.extend(_capped([f"  {path}" for path in report.uncommitted]))

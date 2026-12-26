@@ -195,6 +195,7 @@ def _premerge_install(root: Path, args: Any) -> int:
         HOOK,
         LAND_HOOK,
         POST_HOOK,
+        PRE_COMMIT,
         default_branch_of,
         ff_release,
         hook_line,
@@ -202,13 +203,15 @@ def _premerge_install(root: Path, args: Any) -> int:
         install_hook,
         install_land_hook,
         install_post_hook,
+        install_pre_commit_hook,
         uninstall_hook,
     )
     from iaso.boundary.prepush import ForeignHookError
     from iaso.cliutil import emit
     from iaso.present import owner_text
 
-    out: dict[str, Any] = {"hook": HOOK, "hooks": [HOOK, COMMIT_HOOK, POST_HOOK, LAND_HOOK]}
+    hooks = [HOOK, COMMIT_HOOK, POST_HOOK, LAND_HOOK, PRE_COMMIT]
+    out: dict[str, Any] = {"hook": HOOK, "hooks": hooks}
     lines: list[str] = []
     code = 0
     if args.install_pre_merge_commit:
@@ -216,7 +219,8 @@ def _premerge_install(root: Path, args: Any) -> int:
                 (HOOK, install_hook, owner_text.FOREIGN_HOOK),
                 (COMMIT_HOOK, install_commit_hook, owner_text.FOREIGN_COMMIT_HOOK),
                 (POST_HOOK, install_post_hook, owner_text.FOREIGN_POST_HOOK),
-                (LAND_HOOK, install_land_hook, owner_text.FOREIGN_LAND_HOOK)):
+                (LAND_HOOK, install_land_hook, owner_text.FOREIGN_LAND_HOOK),
+                (PRE_COMMIT, install_pre_commit_hook, owner_text.FOREIGN_PRE_COMMIT_HOOK)):
             try:
                 out.setdefault("paths", {})[hook] = str(install(root, args.interpreter))
             except ForeignHookError:
@@ -238,8 +242,7 @@ def _premerge_install(root: Path, args: Any) -> int:
             lines.append(owner_text.PREMERGE_INSTALLED)
     else:
         try:
-            removed = [hook for hook in (HOOK, COMMIT_HOOK, POST_HOOK, LAND_HOOK)
-                       if uninstall_hook(root, hook)]
+            removed = [hook for hook in hooks if uninstall_hook(root, hook)]
             if ff_release(root):
                 lines.append(owner_text.FF_HOLD_REMOVED.format(branch=default_branch_of(root)))
         except (OSError, subprocess.CalledProcessError) as exc:

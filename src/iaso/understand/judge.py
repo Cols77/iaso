@@ -163,10 +163,6 @@ def entry_for(core: Any, record: Any, statuses: Mapping[str, Any],
         linked = sources.linked(record)
         if linked:
             given["answers"] = linked
-        candidates = sources.select(text, given)
-        if candidates:
-            given["review_candidates"] = candidates
-            given["source_times"] = sources.source_times(given)
     return {"id": record.id, "hash": record.hash, "kind": record.kind,
             "text": text,
             "assumptions": _items(record.fields.get("assumptions")),
@@ -489,63 +485,31 @@ def _after_round(core: Any, record: Any, raw: Mapping[str, Any], payload: Mappin
     return None
 
 
-def _clear_before(core: Any, record: Any) -> tuple[float, list[str]] | None:
-    """The confidence and cited answers of the latest verdict on ``record`` at its version
-    after a round, when it is clear and cites every answer logged about it at that version;
-    with no answer logged, the latest verdict when it is clear at the accept bar; else None
-    (a set waits for its other records across jobs)."""
-    from iaso.understand.recheck_model import accept_bar
-
-    now = [e.digest for e in premise.answer_entries(core, record, verified_only=True)]
-    for e in reversed(core.events()):
-        p = e.payload
-        if e.kind == "verdict" and p.get("id") == record.id and p.get("hash") == record.hash \
-                and (p.get("answers") or not now):
-            if p.get("verdict") == "supported" and p.get("clear") is True \
-                    and not p.get("contradicts") and not p.get("beyond") \
-                    and (p.get("answers") or []) == now \
-                    and (now or _confidence(p.get("score")) >= accept_bar(core)):
-                return _confidence(p.get("score")), now
-            return None
-    return None
-
-
 def _set_approvals(core: Any, job: Job, rounds: Mapping[str, tuple[Any, ...]],
                    asked: Mapping[str, Mapping[str, Any]], known: set[Any]
                    ) -> tuple[list[Mapping[str, Any]], dict[str, str]]:
-    """The one approval of each escalated set whose every record is clear at its version,
-    and the clear records still waiting for their set (id -> anchor)."""
-    from iaso.capture.spec import SpecError, current_set_hash, escalated_sets, set_ids
+    """The approvals of the clear records of escalated sets, one per set: each record is
+    approved once it is clear, while the others of its set wait (SR-248 EX-10). And the clear
+    records of a set naming a missing member, which wait for it (id -> anchor)."""
+    from iaso.capture.spec import SpecError, current_set_hash, escalated_sets
 
-    sets, owner = escalated_sets(core)
-    index = core.index()
+    owner = escalated_sets(core)[1]
+    by_set: dict[str, list[str]] = {}
+    for i in rounds:
+        by_set.setdefault(owner.get(i, i), []).append(i)
     out: list[Mapping[str, Any]] = []
     held: dict[str, str] = {}
-    for anchor in dict.fromkeys(owner.get(i, i) for i in rounds):
+    for anchor, ids in by_set.items():
         try:
-            whole = set_ids(core, anchor)
+            set_hash = current_set_hash(core, anchor)
         except SpecError:
-            whole = []
-        clear = {i: (rounds[i][1]["confidence"], rounds[i][2]) for i in whole if i in rounds}
-        # A prior verdict cannot clear a set member whose current evidence needs review
-        # or no longer fits. The record hash can stay the same when the owner speaks again.
-        for item in entries_for(core, [i for i in whole if i not in clear]):
-            if (item["premise"].get("review_candidates")
-                    or verdict_cascade.input_size(job, item) > verdict_cascade.INPUT_MAX):
-                continue
-            rid = item["id"]
-            if (previous := _clear_before(core, index[rid])) is not None:
-                clear[rid] = previous
-        if not whole or set(whole) - set(clear):
-            held.update({i: anchor for i in whole if i in rounds})
+            held.update(dict.fromkeys(ids, anchor))
             continue
-        answers = list(dict.fromkeys(d for i in whole for d in clear[i][1]))
-        first = next(i for i in whole if i in rounds)
-        auto = {**rounds[first][1], "confidence": min(c for c, _ in clear.values())}
-        out += _approve(core, job, whole, asked[first], "auto-model", auto, known, answers,
-                        set={"anchor": anchor, "hash": current_set_hash(core, anchor)},
-                        trail=_trail([asked[i] for i in whole if i in asked],
-                                     _pre_intents(core)))
+        answers = list(dict.fromkeys(d for i in ids for d in rounds[i][2]))
+        auto = {**rounds[ids[0]][1], "confidence": min(rounds[i][1]["confidence"] for i in ids)}
+        out += _approve(core, job, ids, asked[ids[0]], "auto-model", auto, known, answers,
+                        set={"anchor": anchor, "hash": set_hash},
+                        trail=_trail([asked[i] for i in ids], _pre_intents(core)))
     return out, held
 
 
@@ -908,7 +872,9 @@ def open_questions(core: Any, session: str, *, statuses: Mapping[str, Any] | Non
 def to_ask(core: Any, session: str) -> list[Mapping[str, Any]]:
     """The open questions the agent is to ask now: those a study the owner reads first holds
     back wait (SR-336 EX-2), and only those on records this checkout's branch changes (SR-361:
-    the rest wait in /iaso status). One list for clarify, the stop hook and the ask gate."""
+    the rest wait in /iaso status). One list for clarify and the stop hook. The end-of-turn
+    reminder brings up an unchanged set of open questions once (``stop._questions_line``); a
+    dismissal is recorded nowhere."""
     from iaso import questions, study
 
     later = study.first_keys(Path(core.root), session) | _typed_unread(core)
@@ -1007,23 +973,6 @@ def work_ids(core: Any) -> set[str]:
     changed = set(paths)
     ids = {r.id for r in core.index().values() if r.path in changed}
     return ids | set(merge.touched_requirements(core, paths, messages))
-
-
-ASKED_FILE = "asked_keys.json"     # SR-361 EX-6: the open question keys at the last question tool
-
-
-def note_asked(core: Any, session: str, also: Sequence[str] = ()) -> None:
-    """The agent called the question tool: every question open now counts as asked, answered
-    or dismissed (rule 3: a dismissed question is not asked again in a loop). ``also``: the
-    keys an answer just logged closed (the question-answer hook notes after it logs)."""
-    keys = sorted({str(q.get("key")) for q in to_ask(core, session)} | set(map(str, also))
-                  | set(asked_keys(core.root, session)))
-    files.write_json_atomic(files.session_dir(Path(core.root), session) / ASKED_FILE, keys)
-
-
-def asked_keys(root: Any, session: str) -> list[str]:
-    raw = files.read_json(files.session_dir(Path(root), session) / ASKED_FILE)
-    return [str(k) for k in raw] if isinstance(raw, list) else []
 
 
 def rejudge(core: Any, session: str, logged: Sequence[Any]) -> None:
@@ -1277,6 +1226,8 @@ def _shaped(core: Any, raw: Any, job: Job, judged: Mapping[str, str], index: Map
             "diagram": raw.get("diagram") is True,     # SR-333: it offers the room
             "reword": iasoish,
             "question": question, "header": _whole_words(header),
+            # an agent that leaves the added line out still asks this question
+            **({"bare": text} if question != text else {}),
             "options": [{"label": f"{label.replace('(Recommended)', '').strip()} (Recommended)"
                          if n == 0 else label,    # the model may have marked it itself
                          "description": f"{consequence} Recommended: {reason}" if n == 0
@@ -1789,7 +1740,7 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
         elif cited:                         # SR-248 EX-4, EX-5: approved after the round
             done = _after_round(core, record, raw, payload, decider, record.id in in_sets)
             if done is not None and record.id in in_sets:
-                rounds[record.id] = (*done, cited)  # a set is approved whole (P6)
+                rounds[record.id] = (*done, cited)  # approved with its set's clear ones
             elif done is not None:
                 confirmed += _approve(core, job, [record.id], item, *done, prompts_known,
                                       cited)

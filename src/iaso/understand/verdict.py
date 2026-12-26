@@ -77,26 +77,13 @@ def _premise_text(entry: Mapping[str, Any]) -> str:
     messages = [m for m in premise.get("messages") or () if isinstance(m, Mapping)]
     if not messages or all(m.get("partial") for m in messages):
         return ""            # the owner's words are not on file: nothing to ask judge about
-    times = premise.get("source_times") or {}
-
-    def cite(source: Mapping[str, Any]) -> str:
-        digest = str(source.get("digest") or "")
-        return f"Source {digest}, {times[digest]}:\n" if digest in times else ""
-
-    parts = [cite(m) + str(m.get("text") or "") for m in messages]
+    parts = [str(m.get("text") or "") for m in messages]
     if premise.get("question"):
         parts.insert(0, f"Question: {premise['question']}")
     for answer in premise.get("answers") or ():
         options = "; ".join(_option_text(o) for o in answer.get("options") or ())
-        parts.append(cite(answer) + f"Question: {answer.get('question')}\nOptions: {options}\n"
+        parts.append(f"Question: {answer.get('question')}\nOptions: {options}\n"
                      f"Answer: {answer.get('answer')}")
-    for item in premise.get("review_candidates") or ():
-        options = "; ".join(_option_text(option) for option in item.get("options", ()))
-        context = item.get("text") or (
-            f"Question: {item.get('question')}\nOptions: {options}\nReply: {item.get('answer')}"
-        )
-        parts.append(f"Possible omitted evidence for review, not assent "
-                     f"({item['at']}, source {item['source']}):\n{context}")
     return "\n\n".join(parts)
 
 
@@ -202,10 +189,7 @@ def _fast(core: Any, entries: list[Mapping[str, Any]], scored: Mapping[str, Mapp
         record = index.get(str(entry.get("id")))
         if not decider or not decider["clears"] or record is None:
             continue
-        given = entry.get("premise") or {}
-        if given.get("review_candidates"):
-            continue
-        if given.get("answers"):
+        if (entry.get("premise") or {}).get("answers"):
             if record.id not in in_sets and after_round(core, record, decider):
                 out[record.id] = decider
         elif fast_track(core, record, decider):
@@ -345,20 +329,7 @@ def cascade(core: Any, job: Job, *, system: str, schema: Mapping[str, Any],
                 if gap:
                     raise DispatchError(
                         "start", f"{decider_cause}; {gap}" if decider_cause else gap)
-                reviews = {
-                    str(entry["id"]) for entry in part
-                    if (entry.get("premise") or {}).get("review_candidates")
-                }
-                instructions = system
-                if reviews:
-                    instructions += (
-                        "\nCheck review_candidates for omitted instructions. "
-                        "Unlinked replies and session matches do not establish assent. "
-                        "If applicable instructions conflict and neither explicitly replaces the "
-                        "other, ask a question showing both instructions, their tradeoffs, timing "
-                        "and sources."
-                    )
-                answer = _ask(core, dispatcher, sub, part, instructions, schema, on_step, user)
+                answer = _ask(core, dispatcher, sub, part, system, schema, on_step, user)
             except DispatchError as exc:     # SR-185: these records wait; the others go on
                 left, why = [e for p in parts[n:] for e in p], exc.message
                 unreachable = unreachable or not gap
@@ -367,9 +338,6 @@ def cascade(core: Any, job: Job, *, system: str, schema: Mapping[str, Any],
             sent = {str(entry.get("id")) for entry in part}
             for raw in answer.get("verdicts") or ():
                 if isinstance(raw, Mapping) and str(raw.get("id")) in sent:
-                    if str(raw.get("id")) in reviews and raw.get("verdict") == "supported":
-                        raw = {**raw, "verdict": "waiting", "clear": False,
-                               "reason": "Possible omitted owner instructions need review"}
                     got = scored.get(str(raw.get("id")))   # the judge's score is logged with it
                     verdicts.append({**raw, "by": MODEL, "judge": label, "model": model,
                                      **({"decider": dict(got)} if got else {})})

@@ -33,7 +33,8 @@ from iaso.hashing import clean_rel_path, target_path
 
 OWNING_KINDS = ("implemented_by", "verified_by")
 _DOC_SUFFIXES = (".md", ".rst", ".txt")
-_NEVER = (".iaso/", ".git/", ".claude/")
+_NEVER = (".iaso/", ".git/", ".claude/",
+          "src/iaso/browser/static/")   # iaso's own built pages (ui/vite.config.ts outDir)
 _GENERATED_PARTS = frozenset({"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache",
                               "node_modules", ".venv", "venv", "build", "dist"})
 _GENERATED_SUFFIXES = (".pyc", ".pyo")

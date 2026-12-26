@@ -125,10 +125,12 @@ def test_ex2_run_a_failed_plan_gate_starts_no_build() -> None:
 
 def test_ex2_run_each_phase_follows_its_passed_gate() -> None:
     gate = {"exitCode": 0, "finding": "passed"}
-    ran = run("intent-build", PLAN, {"plan tests": [OK], "plan gate": [gate], "build 1": [OK],
+    ran = run("intent-build", PLAN, {"plan tests": [OK], "plan gate": [gate],
+                                     "acceptance tests": [OK], "build 1": [OK],
                                      "check 1": [OK], "prove": [gate]})
     assert ran["result"]["built"] == ["1"] and ran["result"]["done"] is True
-    assert [c["phase"] for c in ran["calls"]] == ["Plan", "Plan", "Build", "Build", "Prove"]
+    assert [c["phase"] for c in ran["calls"]] == ["Plan", "Plan", "Build", "Build", "Build",
+                                                   "Prove"]
 
 
 def test_ex3_run_a_failed_full_run_stops_the_landing() -> None:

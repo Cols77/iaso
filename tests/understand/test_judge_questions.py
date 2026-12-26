@@ -99,6 +99,8 @@ def test_ex3_below_the_calibrated_threshold_the_judge_models_questions_are_writt
     assert question["options"][0]["description"].endswith(
         "Recommended: you spoke of pages visitors load")
     assert 'You said on 6 Oct: "I want pages to load faster"' in question["question"]
+    assert question["bare"] and "You said" not in question["bare"]   # SR-609: matched without it
+    assert question["question"].startswith(question["bare"])
     assert question["key"] == judge.question_key(question["question"])
     assert notes(world) == []                          # every record is asked: nothing waits
 
@@ -540,6 +542,11 @@ def test_ex3_a_question_the_owner_already_answered_is_dropped(
     owner_picked(world, "Every page, whatever it costs")
     decision(world, write_record, "Every page, whatever it costs")
     assert shaped_of(world, asking("SR-001", options=PAGES)) == []
+    core = open_core(world)     # SR-309: its records wait, labelled with the decision
+    _, why = judge._questions(core, build_job(core, ["SR-001"]),
+                              {"questions": [asking("SR-001", options=PAGES)]},
+                              {"SR-001": core.index()["SR-001"].hash}, core.index())
+    assert [reason for _, reason in why] == ["the owner already answered it (DEC-001)"]
 
 
 # ---- SR-335 ---------------------------------------------------------------------------------

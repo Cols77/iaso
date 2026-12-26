@@ -231,6 +231,11 @@ FOREIGN_POST_HOOK = ("iaso: your own post-merge hook was kept; say \"call iaso f
 FOREIGN_LAND_HOOK = ("iaso: your own post-commit hook was kept; say \"call iaso from my "
                      "post-commit hook\" so a merge you finish by hand starts the landing job")
 LAND_HOOK_INSTALLED = "iaso: a merge you finish by hand into the main branch starts the landing job"
+FOREIGN_PRE_COMMIT_HOOK = ("iaso: your own pre-commit hook was kept; say \"call iaso from my "
+                           "pre-commit hook\" so each commit is checked for entries in your name "
+                           "that are not yours")
+PRE_COMMIT_INSTALLED = "iaso: each commit is checked for entries in your name that are not yours"
+COMMIT_HELD = "iaso: this commit is held: it adds entries in the owner's name that are not theirs:"
 POST_HOOK_INSTALLED = ("iaso: a fast-forward of the main branch gets the same quick check "
                        "(it is put back when the check holds)")
 FF_HOLD_SET = ("iaso: merges into {branch} always record a merge commit, so the quick check "

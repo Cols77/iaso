@@ -86,9 +86,8 @@ POST_HOOK = "post-merge"
 POST_HOOK_MARKER = "# iaso post-merge hook"
 LAND_HOOK = "post-commit"          # a merge finished by `git commit` fires no post-merge (SR-296)
 LAND_HOOK_MARKER = "# iaso post-commit hook"
-PRE_COMMIT = "pre-commit"          # SR-539: off until switched on
+PRE_COMMIT = "pre-commit"          # SR-539: every commit, no switch
 PRE_COMMIT_MARKER = "# iaso pre-commit hook"
-PRE_COMMIT_KEY = "iaso.preCommitCheck"
 MARKERS = {HOOK: HOOK_MARKER, COMMIT_HOOK: COMMIT_HOOK_MARKER, POST_HOOK: POST_HOOK_MARKER,
            LAND_HOOK: LAND_HOOK_MARKER, PRE_COMMIT: PRE_COMMIT_MARKER}
 HOLD_KEY = "iaso.mergeHold"
@@ -177,33 +176,49 @@ def land_hook_text(interpreter: str) -> str:
 
 
 def pre_commit_hook_text(interpreter: str) -> str:
-    """pre-commit: its shell line exits at once unless the owner switched the check on."""
+    """pre-commit: its shell line exits at once unless the commit adds a log entry that may be
+    in the owner's name: one with the word ``"owner"``, or an escaped letter that could hide it.
+    Git failing (no commit yet) starts the check. ``-a`` and ``--no-renames``: neither a
+    "binary" attribute nor a rename hides an entry."""
     return (f"#!/bin/sh{NL}{PRE_COMMIT_MARKER} (written by iaso; holds a commit that adds an "
-            f"owner entry the owner store lacks; switched in iaso's config menu){NL}"
-            f'[ "$(git config --bool {PRE_COMMIT_KEY})" = true ] || exit 0{NL}'
+            f"owner entry the owner store lacks){NL}"
+            "git diff-index --cached --quiet -a --no-renames --no-ext-diff --no-textconv "
+            "--diff-filter=A -G'\"owner\"|\\\\u00[2-7]' HEAD -- .iaso/log 2>/dev/null "
+            f"&& exit 0{NL}"
             + launcher.git_hook_line(interpreter, PRE_COMMIT, f"merge-check --hook {PRE_COMMIT}"))
 
 
-def pre_commit_check_on(root: Path) -> bool:
-    return (_git(Path(root), "config", "--bool", PRE_COMMIT_KEY) or "").strip() == "true"
-
-
-def set_pre_commit_check(root: Path | str, on: bool) -> None:
-    """The owner's switch (``iaso config pre-commit on|off``); on also writes the hook."""
+def refresh_pre_commit_hook(root: Path) -> None:
+    """A repository adopted before the commit check was always on (SR-539) gets its hook, or a
+    new one in place of the one with a switch. A foreign hook is left."""
     import sys
 
-    if on:
+    path = hook_path(root, PRE_COMMIT)
+    text = path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+    adopted = (HOOK, COMMIT_HOOK, POST_HOOK, LAND_HOOK)
+    if (PRE_COMMIT_MARKER in text and "iaso.preCommitCheck" in text) or (
+            not path.exists() and any(hook_state(root, h) == "iaso" for h in adopted)):
         install_pre_commit_hook(root, sys.executable)
-    _git(Path(root), "config", "--bool", PRE_COMMIT_KEY, "true" if on else "false", check=True)
 
 
 def run_pre_commit(core: Any) -> int:
-    """``--hook pre-commit``: the owner entries the staged tree adds against HEAD."""
+    """``--hook pre-commit``: the owner entries the commit adds. One that another side of a
+    merge finished by hand already has is that merge's to check, not added here."""
+    import os
+
     root = Path(core.root)
     tree = (_git(root, "write-tree") or "").strip()
-    held = owner_holds(root, "HEAD", tree) if tree else []
-    for line in held:
-        print(line)
+    if not tree:
+        return 0
+    first = "HEAD" if _git(root, "rev-parse", "-q", "--verify", "HEAD") else (
+        _git(root, "hash-object", "-t", "tree", os.devnull) or "").strip()   # no commit yet
+    held = owner_entries(root, first, tree)
+    for sha, _ in incoming_heads(root) if held else ():
+        added = owner_entries(root, sha, tree)
+        held = [line for line in held if line in added]
+    if held:
+        print(owner_text.COMMIT_HELD)
+        print(NL.join(held))
     return 1 if held else 0
 
 
@@ -683,20 +698,38 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     return _with_lines(report)
 
 
-def owner_holds(root: Path, base: str, tip: str = "HEAD") -> list[str]:
-    """SR-539: what ``base..tip`` adds that the owner store lacks, one line each: a log entry
-    that claims ``by: owner`` (an approval, a setting, a waiver) and a new ``freeze`` path.
-    ``tip`` is a commit or a tree."""
+def _set_aside(root: Path, tip: str) -> set[tuple[str, str]]:
+    """``ownerstore.aside`` of the answers in ``tip`` that this machine's store holds. Every log
+    entry is one line, in its own file or in an archive."""
     import json
 
-    import yaml
+    from iaso import ownerstore
+
+    found = []
+    for line in (_git(root, "grep", "-h", "-F", '"aside"', tip, "--",
+                      ".iaso/log/approval") or "").splitlines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict) and ownerstore.recorded(root, entry):
+            found.append(entry)
+    return ownerstore.aside(root, found)
+
+
+def owner_entries(root: Path, base: str, tip: str = "HEAD") -> list[str]:
+    """SR-539: the log entries ``base..tip`` adds that claim ``by: owner`` (an approval, a
+    setting, a waiver) and that the owner store lacks, one line each. ``tip`` is a commit or a
+    tree."""
+    import json
 
     from iaso import ownerstore
 
     root = Path(root)
     out: list[str] = []
-    added = (_git(root, "diff", "--name-only", "-z", "--diff-filter=A", base, tip,
+    added = (_git(root, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=A", base, tip,
                   "--", ".iaso/log") or "").split("\0")
+    aside: set[tuple[str, str]] | None = None
     for path in sorted(p for p in added if p.endswith(".json")):
         try:
             entry = json.loads(_git(root, "show", f"{tip}:{path}") or "")
@@ -704,9 +737,24 @@ def owner_holds(root: Path, base: str, tip: str = "HEAD") -> list[str]:
             continue
         payload = entry.get("payload") if isinstance(entry, dict) else None
         if isinstance(payload, dict) and payload.get("by") == "owner" \
-                and not ownerstore.holds(root, entry):
+                and not ownerstore.recorded(root, entry):
+            if aside is None:
+                aside = _set_aside(root, tip)
+            if ownerstore.is_aside(root, entry, aside):
+                continue
+            dec = ownerstore.choice_of(entry)[0]
+            again = f"; iaso conflict ask {dec} asks the owner again" if dec else ""
             out.append(f"  {entry.get('kind')} entry {path} says it is the owner's; the owner "
-                       "store does not hold it")
+                       f"store does not hold it{again}")
+    return out
+
+
+def owner_holds(root: Path, base: str, tip: str = "HEAD") -> list[str]:
+    """SR-539: ``owner_entries``, and each new ``freeze`` path, one line each."""
+    import yaml
+
+    root = Path(root)
+    out = owner_entries(root, base, tip)
 
     def frozen(rev: str) -> set[str]:
         try:
@@ -896,6 +944,20 @@ def delivered_proofs(core: Any, messages: Sequence[tuple[str, str]], *, base: st
     return [r for r in rows if _behaviour_changed(core, base, r["id"], index, deadline)]
 
 
+def _title_alone(before: str, record: Any) -> bool:
+    """Whether only the title changed (owner 2026-12-23): it asks for nothing, so no judge is
+    needed. 77 rewritten titles could not all be judged in one check's ``JUDGE_S``."""
+    from iaso.model import UNHASHED, parse_record
+
+    def rest(r: Any) -> tuple[Any, str]:
+        return {k: v for k, v in r.fields.items() if k not in (*UNHASHED, "title")}, r.body.strip()
+
+    try:
+        return rest(parse_record(before, record.path)) == rest(record)
+    except Exception:  # noqa: BLE001 - unreadable at base: judge it
+        return False
+
+
 def _behaviour_changed(core: Any, base: str, rid: str, index: Mapping[str, Any],
                        deadline: float) -> bool:
     """DEC-628: whether the reworded requirement ``rid`` owes an evaluator run. Only one the
@@ -905,6 +967,9 @@ def _behaviour_changed(core: Any, base: str, rid: str, index: Mapping[str, Any],
     from iaso.understand.repin import open_judge
 
     record = index[rid]
+    before = _git(Path(core.root), "show", f"{base}:{record.path}")
+    if before is not None and _title_alone(before, record):
+        return False
     decided = [f"{d.id}: {d.fields.get('question') or ''} Chosen: {d.fields.get('chosen') or ''}"
                for d in index.values()
                if d.kind == "decision" and any(
@@ -913,7 +978,6 @@ def _behaviour_changed(core: Any, base: str, rid: str, index: Mapping[str, Any],
     if left <= 0:
         return True
     try:
-        before = _git(Path(core.root), "show", f"{base}:{record.path}")
         judge = None if before is None else open_judge(core)
         if judge is None:
             return True
@@ -1118,6 +1182,13 @@ def _contradictions(core: Any, base: str, paths: Sequence[str], index: Mapping[s
     return out, notes, ""
 
 
+def owner_lines(report: Any) -> list[str]:
+    """SR-539: the ``owner_holds`` of a premerge or a merge-check report."""
+    held = list(getattr(report, "owner_holds", ()))
+    return held and ["not the owner's word, held until the owner's own entry covers it:",
+                     *_capped(held)]
+
+
 def hold_lines(report: Any, into: str) -> list[str]:
     """The questions, failing tests and unproven deliveries that hold a merge (SR-260 EX-28,
     EX-30), by title (a premerge or a merge-check report)."""
@@ -1197,9 +1268,7 @@ def render(report: PremergeReport) -> list[str]:
                             "closed this branch; record a requirement linked implemented_by "
                             "it"
                             for p in report.untraced]))
-    if report.owner_holds:
-        out.append("not the owner's word, held until the owner's own entry covers it:")
-        out.extend(_capped(list(report.owner_holds)))
+    out.extend(owner_lines(report))
     if report.collisions:
         out.append("two different records hold one ID:")
         out.extend(_capped([owner_text.PREMERGE_COLLISION.format(record=r["id"])
