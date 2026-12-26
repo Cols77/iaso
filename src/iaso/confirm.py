@@ -157,7 +157,7 @@ def entry_problem(entry: LogEntry, prompt_digests: set[str],
         if core is not None:
             from iaso import ownerstore
 
-            if not ownerstore.holds(core.root, entry):   # SR-673: a script can log both
+            if not ownerstore.holds(core.root, entry):   # SR-537: a script can log both
                 return f"owner-answer {entry.kind} {NOT_IN_STORE}"
         return None
     if by == "auto-judge":
@@ -265,7 +265,10 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
             problem = (SET_ASIDE if ownerstore.is_aside(root, entry, aside)
                        else entry_problem(entry, prompts, affirmations, core))
             by = entry.payload.get("by")
-            if problem is None and by == "owner-answer":
+            # an answer given in another checkout stays in its log: the proof that the owner's hook
+            # wrote the approval (``entry_problem``) stands for it here
+            if problem is None and by == "owner-answer" and (
+                    core is None or entry.payload["answer"]["digest"] in answers):
                 problem = owner_answer_problem(entry.payload, answers, used, core)
             cited: Mapping[str, Mapping[str, Any]] = answers
             if problem is None and by in ("auto-judge", "auto-model") \

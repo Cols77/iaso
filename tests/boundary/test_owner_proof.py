@@ -1,4 +1,4 @@
-"""SR-537, SR-673: what counts as the owner's word. An entry in their name counts with proof on this
+"""SR-537, SR-537: what counts as the owner's word. An entry in their name counts with proof on this
 machine, or once the remote's default branch holds the same words; what they do in their own
 terminal gets that proof, and an agent's shell never does."""
 
@@ -42,7 +42,7 @@ def _counts(repo: Path) -> bool:
     return evaluatorpref.always(open_core(repo))
 
 
-@pytest.mark.sr("SR-673")
+@pytest.mark.sr("SR-537")
 def test_an_entry_iaso_saved_on_main_itself_proves_nothing_and_holds_the_push(repo: Path) -> None:
     """With no remote too: only this machine's proof counts there."""
     base = git(repo, "rev-parse", "HEAD").strip()
@@ -52,7 +52,7 @@ def test_an_entry_iaso_saved_on_main_itself_proves_nothing_and_holds_the_push(re
     assert path.name in line and "makes the setting again" in line
 
 
-@pytest.mark.sr("SR-673")
+@pytest.mark.sr("SR-537")
 def test_another_developers_entry_counts_once_it_is_on_the_remote(repo: Path) -> None:
     """They landed it from their machine, whose store has the proof this one lacks. Until this
     machine sees it on the remote, it counts for nothing here."""
@@ -63,7 +63,7 @@ def test_another_developers_entry_counts_once_it_is_on_the_remote(repo: Path) ->
     assert _counts(repo)
 
 
-@pytest.mark.sr("SR-673")
+@pytest.mark.sr("SR-537")
 @pytest.mark.parametrize("spaced", [False, True])
 def test_the_remote_proves_its_own_words_only(repo: Path, spaced: bool) -> None:
     """``spaced``: the file on the remote is not laid out as iaso writes it now."""

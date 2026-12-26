@@ -288,10 +288,12 @@ def test_the_pick_confirms_under_the_session_marker(raised: tuple[Path, Path, An
 def test_no_logged_answer_confirms_nothing(raised: tuple[Path, Path, Any],
                                            monkeypatch: pytest.MonkeyPatch) -> None:
     """An approval citing an answer that was never logged leaves the decision proposed."""
+    from iaso import log
     from iaso.awareness.answer import apply_asked
     from iaso.guard import MARKER_NAME
 
     _other, mine, dec = raised
+    monkeypatch.setattr(log, "OWNER_HOOK", False)    # the agent's own run, not the answer hook
     monkeypatch.setenv(MARKER_NAME, "claude-code")
     [q] = _asked(mine)["questions"]
     filed = mine / ".iaso" / "session" / "s1" / "early_questions.json"
@@ -421,7 +423,7 @@ def test_a_missing_decision_or_no_core_is_no_error(raised: tuple[Path, Path, Any
 
 class Held:
     """report-de87da57: a choice whose only approval is in the owner's name with no proof, saved
-    in main and not pushed yet. It confirms nothing (SR-673) and holds every push."""
+    in main and not pushed yet. It confirms nothing (SR-537) and holds every push."""
 
     def __init__(self, mine: Path, dec: str, patch: pytest.MonkeyPatch) -> None:
         from awareness.gitrepo import run_git
@@ -748,7 +750,7 @@ def test_an_entry_no_digest_can_be_taken_of_is_held(held: Held) -> None:
     assert len(held.lines()) == 1
 
 
-# SR-673: iaso's own library can log an answer copying iaso's question, and an approval citing it
+# SR-537: iaso's own library can log an answer copying iaso's question, and an approval citing it
 
 
 def _invent(held: Held) -> None:
@@ -764,7 +766,7 @@ def _invent(held: Held) -> None:
     held.save()
 
 
-@pytest.mark.sr("SR-673")
+@pytest.mark.sr("SR-537")
 def test_an_invented_answer_and_its_approval_count_for_nothing(held: Held) -> None:
     _invent(held)
     assert _state(held.mine, held.dec) == ("feat-x's version", "proposed")
@@ -775,7 +777,18 @@ def test_an_invented_answer_and_its_approval_count_for_nothing(held: Held) -> No
     assert held.lines() == []
 
 
-@pytest.mark.sr("SR-673")
+@pytest.mark.sr("SR-537")
+def test_a_real_answer_counts_where_only_its_approval_arrived(held: Held) -> None:
+    """The answer itself stays in the log of the work copy it was given in."""
+    held.pick("feat-x's version")
+    [real] = held.approvals()
+    [logged] = [e for e in open_core(held.mine).events()
+                if e.digest == real.payload["answer"]["digest"]]
+    (held.mine / ".iaso" / "log" / logged.name).unlink()
+    assert _state(held.mine, held.dec) == ("feat-x's version", "confirmed")
+
+
+@pytest.mark.sr("SR-537")
 def test_a_real_answer_rewritten_after_it_was_saved_counts_for_nothing(held: Held) -> None:
     from iaso import log
 

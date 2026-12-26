@@ -3,7 +3,7 @@
 Their digests are kept one file each in ``<git common dir>/iaso-owner``, outside every work
 copy and untracked. A reader that decides an entry is the owner's asks ``holds``; the entry's
 own ``by`` and ``marker`` prove nothing, since a shell command can write both. An entry the
-remote's default branch holds with the same words counts too (SR-673): the push check (SR-539)
+remote's default branch holds with the same words counts too (SR-537): the push check (SR-539)
 held it there unless a store had it, and another clone or developer has no store of this
 machine's. The local default branch proves nothing: iaso saves its log there itself.
 
