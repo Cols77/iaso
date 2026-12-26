@@ -711,7 +711,7 @@ def land(root: Path, head: str, before: str, session: str | None = None,
          checked: bool = False) -> dict[str, Any]:
     """Run the landing's steps once; the result is also the marker's content. ``checked``: the
     merge check let this landing through; without it the next push judges the landing."""
-    from iaso import debug
+    from iaso import debug, ownerstore
     from iaso.api import open_core
     from iaso.understand import backlog, files, summary
 
@@ -783,6 +783,7 @@ def land(root: Path, head: str, before: str, session: str | None = None,
     step("eval-scratch", lambda: swept.extend(sweep_eval_scratch(root)))
     step("compaction", do_compact)
     step("build", do_build)
+    step("old-approvals", lambda: ownerstore.list_old(open_core(root)))    # SR-539
     step("commit", do_commit)
     step("worktrees", do_worktrees)
     step("sessions", lambda: ended.extend(ended_sessions(root, session)))

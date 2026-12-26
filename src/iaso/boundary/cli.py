@@ -129,11 +129,13 @@ def _take_backlog(core: Any, commit: str, base: str) -> int:
 
 
 def _hook_pre_push(core: Any, run_full: bool) -> int:
+    from iaso import ownerstore
     from iaso.boundary import backlog
     from iaso.boundary.landed import landed
     from iaso.boundary.premerge import default_branch_of, owner_holds
     from iaso.boundary.prepush import hook_bases, owner_bases
 
+    ownerstore.list_old(core)
     settings = merge_settings(core)
     lines = sys.stdin.read().splitlines()
     # SR-539: every pushed ref is checked for owner words the owner store lacks

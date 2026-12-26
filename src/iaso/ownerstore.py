@@ -108,18 +108,6 @@ def set_aside(path: Path) -> None:
         path.replace(path.with_name(path.name + ".unreadable"))
 
 
-def choice_of(entry: Any) -> tuple[str, str]:
-    """``(decision, side)`` of an approval of one conflict decision, else ``("", "")``."""
-    kind, payload = (entry.get("kind"), entry.get("payload")) if isinstance(entry, Mapping) \
-        else (entry.kind, entry.payload)
-    records, choice = (payload.get("records"), payload.get("choice")) \
-        if kind == "approval" and isinstance(payload, Mapping) else (None, None)
-    if not (isinstance(records, list) and len(records) == 1 and isinstance(records[0], Mapping)
-            and isinstance(choice, Mapping)):
-        return "", ""
-    return str(records[0].get("id") or ""), str(choice.get("take") or "")
-
-
 @functools.lru_cache(maxsize=8)
 def _landed(root: str, tip: str) -> Mapping[str, str]:
     """The log entry files tracked at ``tip``: name -> git's hash of the file."""
@@ -168,11 +156,12 @@ def _same_words(root: str, blob: str, entry: Any) -> bool:
 def claims_owner(entry: Any) -> bool:
     """The entry says it is the owner's word: anything ``by: owner``, and an approval citing an
     answer of theirs. A rejection citing one only corrects the judge's reading, and gives
-    nothing."""
+    nothing. A list of old approvals (``list_old``) takes theirs away, so it needs proof too."""
     kind, payload = (entry.get("kind"), entry.get("payload")) if isinstance(entry, Mapping) \
         else (entry.kind, entry.payload)
     by = payload.get("by") if isinstance(payload, Mapping) else None
-    return by == "owner" or (by == "owner-answer" and kind == "approval")
+    return by == "owner" or (by == "owner-answer" and kind == "approval") or (
+        isinstance(payload, Mapping) and "aside" in payload)
 
 
 def _names_its_own(entry: Any) -> bool:
@@ -191,28 +180,53 @@ def recorded(root: Path | str, entry: Any) -> bool:
     return target is not None and target.is_file()
 
 
-def aside(root: Path | str | None, entries: Iterable[Any]) -> set[tuple[str, str]]:
-    """``(decision, digest)`` of the approvals the owner's later answers set aside
-    (report-de87da57): approvals in the owner's name with no proof, which their answer to the same
-    question replaces. They hold no push and confirm nothing. Only an answer that is itself the
-    owner's counts, and only for its own decision; ``root`` None (no store to read) takes it."""
-    out: set[tuple[str, str]] = set()
-    for entry in entries:
-        payload = entry.get("payload") if isinstance(entry, Mapping) else entry.payload
-        listed = payload.get("aside") if isinstance(payload, Mapping) else None
-        if not isinstance(listed, list) or payload.get("by") != "owner-answer":
-            continue
-        dec, _side = choice_of(entry)
-        if dec and (root is None or holds(root, entry)):
-            out.update((dec, str(digest)) for digest in listed)
-    return out
+@functools.lru_cache(maxsize=8)
+def _oldest(store: Path, _changed: int) -> str:
+    times = [e.stat().st_mtime for e in os.scandir(store) if e.is_file()]
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(min(times))) if times else ""
 
 
-def is_aside(root: Path | str | None, entry: Any, listed: Collection[tuple[str, str]]) -> bool:
+def _began(root: Path | str) -> str:
+    """When this machine began to keep proof here: the time of its store's oldest file, "" when
+    it holds none."""
+    store = IasoPaths(Path(root)).owner_store()
+    return "" if store is None or not store.is_dir() else _oldest(store, store.stat().st_mtime_ns)
+
+
+def is_old(root: Path | str, entry: Any) -> bool:
+    """An approval in the owner's name dated before proof was kept here (the owner, 2026-12-26:
+    without proof it counts for nothing and holds no push). The date is the entry's own claim:
+    one dated back gains nothing, since ``list_old`` lists it as well."""
+    kind, at = (entry.get("kind"), entry.get("at")) if isinstance(entry, Mapping) \
+        else (entry.kind, entry.at)
+    return kind == "approval" and claims_owner(entry) and str(at or "") < _began(root)
+
+
+def aside(root: Path | str | None, entries: Iterable[Any]) -> set[str]:
+    """The digests of the old approvals iaso listed (``list_old``) as counting for nothing: on
+    the remote too, where the words alone would make them count. A list without proof lists
+    nothing; ``root`` None (no store to read) takes it."""
+    return {str(digest) for entry in entries
+            if entry.kind == "config" and isinstance(entry.payload.get("aside"), list)
+            and (root is None or holds(root, entry)) for digest in entry.payload["aside"]}
+
+
+def is_aside(root: Path | str | None, entry: Any, listed: Collection[str]) -> bool:
     """``entry`` is on the list (``aside``); one the store holds is the owner's, never aside."""
-    return bool(listed) and claims_owner(entry) \
-        and (choice_of(entry)[0], own_digest(entry)) in listed \
+    return bool(listed) and claims_owner(entry) and own_digest(entry) in listed \
         and not (root is not None and recorded(root, entry))
+
+
+def list_old(core: Any) -> None:
+    """Write down which old approvals (``is_old``) have no proof, here or on the remote.
+    shortcut: a push made before any landing goes out ahead of its list, which follows with the
+    next one; upgrade when a push can wait for iaso's own commit."""
+    entries = list(core.log_read("events", ["approval", "config"]))
+    listed = aside(core.root, entries)
+    old = [own_digest(e) for e in entries if ":" not in e.name and is_old(core.root, e)
+           and not is_aside(core.root, e, listed) and not holds(core.root, e)]
+    if old:
+        record(core.root, core.log_append("events", "config", {"by": "iaso", "aside": old}))
 
 
 def holds(root: Path | str, entry: Any) -> bool:
