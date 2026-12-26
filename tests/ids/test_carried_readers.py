@@ -89,6 +89,8 @@ def _renumbered(tmp_path: Path, hook_input: Any, *, escalated: bool = False,
     assert [r["to"] for r in result.renumbered] == ["SR-002"], result.lines
     assert result.renumbered[0]["approvals"]
     run_git(origin, "commit", "-q", "--no-edit", "--no-verify")
+    # pushed: the clone's approval, with no proof here, counts from then on (SR-537)
+    run_git(origin, "update-ref", "refs/remotes/origin/main", "HEAD")
     # asked after the renumber: a yes given on the clone names SR-001 at its old hash and is
     # not carried to SR-002 (proof.owner_confirmed reads no renumber; open owner question)
     if not early:
