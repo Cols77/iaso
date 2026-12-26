@@ -630,13 +630,15 @@ def _checked(core: Any, intent: str, data: Mapping[str, Any]) -> tuple[list[dict
     return checked, hashlib.sha256(blob).hexdigest()
 
 
-def _logged_verdicts(core: Any, ids: Sequence[str]) -> dict[tuple[str, str], list[dict]]:
-    """Every judge verdict the log holds on ``ids``, by (record, action), oldest first."""
+def _logged_verdicts(core: Any, ids: Sequence[str]) -> dict[tuple[str, str, str], list[dict]]:
+    """Every judge verdict the log holds on ``ids``, by (record, action, pair), oldest first."""
     wanted, out = set(ids), {}
     for entry in core.log_read("events", ["judgment"]):
         p = entry.payload
         if p.get("subject") in wanted:
-            out.setdefault((str(p["subject"]), str(p.get("action") or "")), []).append({
+            # a contradiction verdict is on a pair: each pair is its own question
+            key = (str(p["subject"]), str(p.get("action") or ""), str(p.get("pair") or ""))
+            out.setdefault(key, []).append({
                 "record": p["subject"], "action": p.get("action"), "verdict": p.get("verdict"),
                 "model": str(p.get("backend") or ""),
                 "version": str(p.get("model_version") or p.get("backend") or ""),
@@ -677,6 +679,11 @@ def _with_staleness(core: Any, data: Mapping[str, Any]) -> dict[str, Any]:
     return {**data, "stages": stages_}
 
 
+# the judge was asked about something else, a commit's paths, the owner's message or another
+# record's change, and only names the record: two such answers are to two questions
+ABOUT_ELSE = frozenset({"ownership", "intent-change", "dependency"})
+
+
 def _disagreeing(core: Any, path: Path, data: dict[str, Any], intent: str, stage: str) -> bool:
     """SR-608 EX-3: two models (the judge and its fallback, or the judge and the evaluator)
     that last judged a record of ``intent`` differently hold the gate as one owner question;
@@ -686,9 +693,12 @@ def _disagreeing(core: Any, path: Path, data: dict[str, Any], intent: str, stage
 
     checked, _ = _checked(core, intent, data)
     found = []
-    for (record, action), seen in _logged_verdicts(core, [c["id"] for c in checked]).items():
+    for (record, action, pair), seen in _logged_verdicts(core, [c["id"] for c in checked]).items():
+        if action in ABOUT_ELSE or (action == "contradiction" and not pair):
+            continue        # an older contradiction verdict does not say which pair it was on
         # shortcut: the last two verdicts on a record stand for the same version of it (the
-        # log names no record hash); upgrade when judgment events carry the record's hash
+        # log names no record hash, but for a contradiction's pair); upgrade when every
+        # judgment event carries the record's hash
         last = seen[-2:]
         if len(last) == 2 and last[0]["version"] != last[1]["version"] \
                 and last[0]["verdict"] != last[1]["verdict"]:
@@ -826,11 +836,13 @@ def _contradictions(core: Any, intent: str, path: Path, data: dict[str, Any],
     down = [n for n in notes if early.could_not_judge(n.removeprefix("iaso: "))]
     if down and not (data.get("judge_down")
                      and _owner_go_since(core, path.parent.parent.name, data["judge_down"])):
+        judged = sum(not early.could_not_judge(str(v.get("why") or "")) for v in verdicts or ())
+        kept = f"The {judged} pair(s) judged so far are kept. " if judged else ""
         data["judge_down"] = _now()
         _stop(path, data, "the clarify gate: no judge reachable")
         print(f"iaso: the clarify gate does not pass: no judge could be reached to check "
-              f"{intent} against the live records. Run the gate again (retry) when the judge "
-              "is back, or ask the owner to type /iaso go to pass it without the judge; "
+              f"{intent} against all the live records. {kept}Run the gate again (retry) when "
+              "the judge is back, or ask the owner to type /iaso go to pass it without the judge; "
               "edits go on meanwhile.", file=sys.stderr)
         return True
     if not found:
