@@ -1,6 +1,6 @@
 """report-908338b2: a rate limit (HTTP 429) of the decision model stopped the clarify gate on every
 run, because each run asked every pair again. The pairs already judged are kept, so a rerun asks the
-rest; a pair nobody judged still holds the gate, and the gate still never waits (SR-594 EX-2)."""
+rest. SR-594 EX-2: a pair nobody judged keeps the change waiting, and the gate asks again itself."""
 
 from __future__ import annotations
 
@@ -58,6 +58,21 @@ def gate(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     stub.close()
 
 
+@pytest.fixture
+def slept(monkeypatch) -> list[float]:
+    """The gate's pauses, on a clock that only they move."""
+    out: list[float] = []
+
+    class Clock:
+        monotonic = staticmethod(lambda: sum(out))
+        sleep = staticmethod(out.append)
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(time, name)
+    monkeypatch.setattr(cmd_intent, "time", Clock())
+    return out
+
+
 def _after(n: int, then: str = "limited", ok=lambda m: "ok"):
     """Answers ``n`` pairs, then every request with ``then``."""
     seen = {"n": 0}
@@ -70,12 +85,14 @@ def _after(n: int, then: str = "limited", ok=lambda m: "ok"):
     return script
 
 
-def test_a_rerun_after_a_rate_limit_asks_only_the_pairs_not_judged_yet(gate, capsys) -> None:
+def test_a_rerun_after_a_rate_limit_asks_only_the_pairs_not_judged_yet(
+        gate, slept, capsys) -> None:
     run, _stub, repo, _new = gate
-    code, first = run(_after(2, "limited:Retry-After=37"))
+    code, first = run(_after(2, "limited:Retry-After=370"))
     err = capsys.readouterr().err
     assert code == 1 and len(first) == 3          # two judged, the third refused: no more asked
-    assert "rate limit" in err and "37 s" in err and "The 2 pair(s) judged so far are kept" in err
+    assert "rate limit" in err and "try again after" in err
+    assert "The 2 pair(s) judged so far are kept" in err
     code, second = run(lambda m: "ok")
     assert code == 0
     assert not set(first[:2]) & set(second) and first[2] in second
@@ -85,7 +102,59 @@ def test_a_rerun_after_a_rate_limit_asks_only_the_pairs_not_judged_yet(gate, cap
     assert {v["version"] for v in judged} == {HEYGEN}
 
 
-def test_a_rate_limit_throughout_holds_the_gate_and_never_waits(gate, capsys) -> None:
+def test_ex2_the_gate_waits_and_passes_by_itself_once_the_judge_answers(
+        gate, slept, capsys) -> None:
+    run, stub, _repo, _new = gate
+    code, asked = run(lambda m: "limited:Retry-After=37" if not slept else "ok")
+    said = capsys.readouterr().err
+    assert code == 0 and slept == [37]
+    assert said.count("waiting for it") == 1 and "/iaso go" not in said
+    assert asked[0] in asked[1:]                  # the refused pair is asked again
+
+
+def test_ex2_a_judge_still_away_leaves_the_change_pending(gate, slept, capsys) -> None:
+    run, _stub, _repo, new = gate
+    code, _ = run(lambda m: "limited")            # no time given
+    err = capsys.readouterr().err
+    assert code == 1 and slept == [15] * 5
+    assert f"{new} not checked against" in err and "/iaso go" in err
+    assert run(lambda m: "ok")[0] == 0
+
+
+def test_ex2_an_edit_made_during_the_wait_is_what_gets_judged(gate, slept, monkeypatch) -> None:
+    run, _stub, repo, new = gate
+    record = repo / f".iaso/intents/{new}.md"
+
+    def edit(seconds: float) -> None:
+        slept.append(seconds)
+        record.write_text(record.read_text(encoding="utf-8").replace("monthly", "yearly"),
+                          encoding="utf-8")
+    monkeypatch.setattr(type(cmd_intent.time), "sleep", staticmethod(edit))
+    code, asked = run(lambda m: "limited" if not slept else "ok")
+    assert code == 0 and "yearly" not in asked[0] and any("yearly" in a for a in asked[1:])
+
+
+def test_ex2_the_owners_go_during_the_wait_passes_the_gate(gate, slept, monkeypatch) -> None:
+    from capture.capture_helpers import log_prompt
+
+    run, _stub, repo, _new = gate
+
+    def go(seconds: float) -> None:
+        slept.append(seconds)
+        log_prompt(repo, "/iaso go", session=SESSION, at="2099-01-01T00:00:00Z")
+    monkeypatch.setattr(type(cmd_intent.time), "sleep", staticmethod(go))
+    assert run(lambda m: "limited")[0] == 0 and len(slept) == 1
+
+
+@pytest.mark.parametrize("why", ["credits", "limited:Retry-After=3600"])
+def test_ex2_a_long_wait_is_said_at_once(gate, slept, capsys, why: str) -> None:
+    run, _stub, _repo, _new = gate
+    assert run(lambda m: why)[0] == 1 and slept == []
+    err = capsys.readouterr().err
+    assert ("credits are used up" if why == "credits" else "try again after") in err
+
+
+def test_a_long_rate_limit_asks_each_model_once_per_run(gate, capsys) -> None:
     run, stub, _repo, new = gate
     started = time.monotonic()
     for _ in range(2):
@@ -113,7 +182,7 @@ def test_a_changed_text_or_model_is_judged_again(gate, monkeypatch) -> None:
     assert _stub.models[before:] == ["some/other-decider"] * len(asked)
 
 
-def test_pairs_judged_by_two_models_are_no_disagreement(gate, capsys) -> None:
+def test_pairs_judged_by_two_models_are_no_disagreement(gate, slept, capsys) -> None:
     """HeyGen judged some pairs and Perplexity others: they answered different questions."""
     run, stub, _repo, _new = gate
     stub.labels = {HEYGEN: "extends", PERPLEXITY: "benign"}
@@ -174,7 +243,7 @@ def test_used_up_credits_are_said(repo: Path, monkeypatch, fallback: str) -> Non
     assert "credits are used up (HTTP 402)" in said
 
 
-def test_no_key_or_response_body_reaches_a_file(gate, capsys) -> None:
+def test_no_key_or_response_body_reaches_a_file(gate, slept, capsys) -> None:
     run, _stub, repo, _new = gate
     run(lambda m: "limited:Retry-After=37")
     said = capsys.readouterr()

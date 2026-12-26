@@ -54,6 +54,7 @@ READY_PLAN = ("Nothing in your request needs asking. Build nothing yet: next, wr
               "pass the plan gate (iaso intent gate plan --intent INT-### --findings FILE).")
 NO_THREAD_REQUEST = ("iaso: Codex recorded no request of yours for this thread, so no intent loop "
                      "opens. Trust iaso's hooks in Codex, then send $iaso-intent again.")
+JUDGE_WAIT_S = 75    # over the one-minute rate limit, under a host's two minutes for a command
 PROOFS_TASK = "proofs shown"     # the build step's task as the loop's real state draws it
 
 
@@ -389,7 +390,37 @@ def cmd_delivery(core: Any, args: argparse.Namespace) -> int:
     return 0
 
 
+class _JudgeAway(Exception):
+    """No judge answered; ``retry_s`` is when asking again can help, None when it cannot."""
+
+    def __init__(self, said: str, retry_s: float | None) -> None:
+        super().__init__(said)
+        self.retry_s = retry_s
+
+
 def cmd_gate(core: Any, args: argparse.Namespace) -> int:
+    """SR-594 EX-2: with no judge reachable the gate waits and asks again, the whole gate each
+    time since edits go on meanwhile. Past ``JUDGE_WAIT_S`` the change stays pending."""
+    from iaso.api import open_core
+
+    until = time.monotonic() + JUDGE_WAIT_S
+    waited = False
+    while True:
+        try:
+            return _one_gate(core, args)
+        except _JudgeAway as away:
+            if away.retry_s is None or time.monotonic() + away.retry_s > until:
+                print(away, file=sys.stderr)
+                return EXIT_FINDINGS
+            if not waited:
+                print("iaso: no judge answers; waiting for it and asking again", file=sys.stderr,
+                      flush=True)
+            waited = True
+            time.sleep(away.retry_s)
+            core = open_core(core.root)
+
+
+def _one_gate(core: Any, args: argparse.Namespace) -> int:
     if not args.plan_file:
         return _gate(core, args)
     from iaso.log import LogLockTimeout, _Lock
@@ -820,19 +851,18 @@ def _contradictions(core: Any, intent: str, path: Path, data: dict[str, Any],
     """report-0ac085dc: whether the clarify gate is held because ``intent`` or one of its
     requirements contradicts a live intent or requirement, confirmed or not, that nothing
     settles; each one is printed with the way out. The agent's findings file does not decide
-    this: the records are judged here. SR-594: a judge that cannot be reached refuses the gate
-    at once, naming the next step (retry, or the owner's /iaso go); nothing stands in for it
-    (INT-029) and no edit waits."""
+    this: the records are judged here. SR-594: a judge that cannot be reached raises
+    ``_JudgeAway``, naming the next step (retry, or the owner's /iaso go); nothing stands in for
+    it (INT-029) and no edit waits."""
     from iaso.awareness import early
 
     try:
-        found, notes = early.intent_conflicts(core, intent, verdicts=verdicts)
+        judge = early._backend(core, None)
+        found, notes = early.intent_conflicts(core, intent, backend=judge, verdicts=verdicts)
     except Exception as exc:  # noqa: BLE001 - a broken check is said, never a crash of the gate
         print(f"iaso: {intent} was not checked against the live records ({exc})",
               file=sys.stderr)
         return False
-    for note in notes:
-        print(note, file=sys.stderr)
     down = [n for n in notes if early.could_not_judge(n.removeprefix("iaso: "))]
     if down and not (data.get("judge_down")
                      and _owner_go_since(core, path.parent.parent.name, data["judge_down"])):
@@ -840,11 +870,15 @@ def _contradictions(core: Any, intent: str, path: Path, data: dict[str, Any],
         kept = f"The {judged} pair(s) judged so far are kept. " if judged else ""
         data["judge_down"] = _now()
         _stop(path, data, "the clarify gate: no judge reachable")
-        print(f"iaso: the clarify gate does not pass: no judge could be reached to check "
-              f"{intent} against all the live records. {kept}Run the gate again (retry) when "
-              "the judge is back, or ask the owner to type /iaso go to pass it without the judge; "
-              "edits go on meanwhile.", file=sys.stderr)
-        return True
+        raise _JudgeAway("\n".join([
+            *notes, f"iaso: the clarify gate waits: no judge could be reached to check {intent} "
+            f"against all the live records. {kept}Run the gate again (retry), at the time named "
+            "above if there is one: it waits for the judge again, and passes once the judge "
+            "answers and nothing is left to settle. The owner has nothing to do, but can type "
+            "/iaso go to pass it without the judge; edits go on meanwhile."]),
+            getattr(judge, "retry_s", None))
+    for note in notes:
+        print(note, file=sys.stderr)
     if not found:
         return False
     _stop(path, data, "the clarify gate: a contradicted record to settle")
