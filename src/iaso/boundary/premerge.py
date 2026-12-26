@@ -1184,10 +1184,9 @@ def _contradictions(core: Any, base: str, paths: Sequence[str], index: Mapping[s
 
 def owner_lines(report: Any) -> list[str]:
     """SR-539: the ``owner_holds`` of a premerge or a merge-check report."""
-    if not report.owner_holds:
-        return []
-    return ["not the owner's word, held until the owner's own entry covers it:",
-            *_capped(list(report.owner_holds))]
+    held = list(getattr(report, "owner_holds", ()))
+    return held and ["not the owner's word, held until the owner's own entry covers it:",
+                     *_capped(held)]
 
 
 def hold_lines(report: Any, into: str) -> list[str]:
