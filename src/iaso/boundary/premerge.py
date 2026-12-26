@@ -786,19 +786,32 @@ def _untraced(core: Any, base: str, paths: Sequence[str], tips: Sequence[str],
 
 def open_questions_on(core: Any, required: Sequence[str]) -> list[dict[str, Any]]:
     """SR-260 EX-30: the judge's questions still waiting for the owner, in every session
-    (``judge.open_questions``), that ask about a record of ``required``: ``{key, question,
-    records, titles}``. Unreadable questions name nothing (the status line's rule)."""
+    of this checkout and, from a work copy, of the main one, whose questions hold the landing
+    too (``judge.open_questions``), that ask about a record of ``required``: ``{key, question,
+    records, titles}``, judged against this checkout's records. Another work copy's questions
+    hold nothing here. Unreadable questions name nothing (the status line's rule)."""
     want = set(required)
     if not want:
         return []
+    from iaso.understand import judge
+    from iaso.workcopy import _git as git_out
+    from iaso.workcopy import main_root
+
     index = core.index()
     rows: list[dict[str, Any]] = []
     seen: set[str] = set()
-    for path in sorted((state_dir(Path(core.root)) / "session").glob("*/judge_questions.json")):
+    read = judge.QuestionRead(core)
+    here = Path(core.root).resolve()
+    try:
+        prefix = git_out(here, "rev-parse", "--show-prefix").strip()   # iaso in a subfolder
+        roots = dict.fromkeys((here, (main_root(here) / prefix).resolve()))
+    except (OSError, RuntimeError):     # not a git checkout
+        roots = dict.fromkeys((here,))
+    filed = [(root, path) for root in roots
+             for path in sorted((state_dir(root) / "session").glob("*/judge_questions.json"))]
+    for root, path in filed:
         try:
-            from iaso.understand import judge
-
-            asked = judge.open_questions(core, path.parent.name)
+            asked = judge.open_questions(core, path.parent.name, read=read, root=root)
         except Exception:  # noqa: BLE001
             continue
         for question in asked:
@@ -1191,15 +1204,20 @@ def owner_lines(report: Any) -> list[str]:
 
 def hold_lines(report: Any, into: str) -> list[str]:
     """The questions, failing tests and unproven deliveries that hold a merge (SR-260 EX-28,
-    EX-30), by title (a premerge or a merge-check report)."""
+    EX-30), by title (a premerge or a merge-check report); a question also in its own words,
+    with its options, so the agent asks exactly it and the answer is matched to it."""
     out: list[str] = []
     held = getattr(report, "into_default", True)   # DEC-271: a work branch only lists them
     questions = getattr(report, "questions", ())
     if questions:
         out.append(owner_text.PREMERGE_QUESTIONS_HEADER.format(
             held=f" ({owner_text.PREMERGE_HELD})" if held else ""))
-        out.extend(_capped([owner_text.PREMERGE_QUESTION.format(title=title)
-                            for q in questions for title in q.get("titles") or q["records"]]))
+        out.extend(_capped([owner_text.PREMERGE_QUESTION.format(
+            title='", "'.join(q.get("titles") or q["records"]),
+            question=" ".join(str(q.get("question") or q.get("key") or "").split()),
+            options=" / ".join(str(o.get("label")) for o in q.get("options") or ()
+                               if isinstance(o, Mapping)))
+            for q in questions]))
     sets = getattr(report, "unapproved_sets", ())
     if sets:    # SR-516: what the landing changes in an escalated set waits for the judge
         out.append(owner_text.PREMERGE_SETS_HEADER)

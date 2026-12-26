@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -172,3 +173,25 @@ def test_an_answer_in_a_worktree_reaches_main_past_the_worktree_cap(
         "session": "elsewhere", "question": ASK, "answer": PICKED, "via": "question-tool",
         "options": OPTIONS})])
     assert waiting(world, SESSION) == []
+
+
+@pytest.mark.sr("SR-260")
+def test_ex30_a_question_filed_in_main_is_listed_in_a_work_copy_in_its_own_words(
+        world: Path, tmp_path: Path) -> None:  # noqa: F811
+    _git(world, "add", "-A")
+    _git(world, "commit", "-q", "--no-verify", "-m", "records")
+    branch = tmp_path / "branch"
+    _git(world, "worktree", "add", "-q", "-b", "feat", str(branch))
+    ask(world, SESSION, ASK, "pages")     # queued from the main checkout
+    rows = premerge.open_questions_on(open_core(branch), ["SR-001"])
+    assert [row["question"] for row in rows] == [ASK]
+    said = "\n".join(premerge.hold_lines(SimpleNamespace(questions=rows), "main"))
+    assert 'a question waits for you on "Pages load in two seconds"' in said
+    assert ASK in said and "Public pages (Recommended)" in said and "Every page" in said
+    # another work copy's question holds neither this branch nor the landing in main
+    ask(branch, "elsewhere", OTHER, "offline")
+    other = tmp_path / "other"
+    _git(world, "worktree", "add", "-q", "-b", "feat-2", str(other))
+    for place in (world, other):
+        assert [row["question"] for row in premerge.open_questions_on(
+            open_core(place), ["SR-001"])] == [ASK]

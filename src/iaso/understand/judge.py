@@ -625,12 +625,12 @@ def _ids_of(question: Mapping[str, Any]) -> set[str]:
 
 
 def unanswered(core: Any, session: str, *, closures: Any = None,
-               heads: Any = None) -> list[Mapping[str, Any]]:
+               heads: Any = None, root: Any = None) -> list[Mapping[str, Any]]:
     """The session's judge questions no question-answer entry answers yet, by its question's
     key or the keys it was matched to (``asked.key``, ``asked.keys``: SR-362, the agent's
     wording covering several); 'Study it first' answers nothing (SR-336). Reads no record (the hook
-    calls it)."""
-    asked = _logged_questions(core.root, session, heads=heads)
+    calls it). ``root``: the checkout whose session file is read (default ``core``'s own)."""
+    asked = _logged_questions(root or core.root, session, heads=heads)
     if not asked:
         return []
     keys, topics = closures() if closures is not None else _closures(core)
@@ -829,13 +829,16 @@ class QuestionRead:
 
 
 def open_questions(core: Any, session: str, *, statuses: Mapping[str, Any] | None = None,
-                   read: QuestionRead | None = None) -> list[Mapping[str, Any]]:
+                   read: QuestionRead | None = None,
+                   root: Any = None) -> list[Mapping[str, Any]]:
     """The judge questions still waiting for the owner: not answered yet (``unanswered``),
     asking about a record still unconfirmed and not superseded at the version asked, and not
     answered since by a decision recording the owner's choice (the owner answered in a typed
-    message and the agent captured it): never ask what was said."""
+    message and the agent captured it): never ask what was said. ``root`` names another
+    checkout whose session file is read; its questions are judged against ``core``'s records."""
     read = QuestionRead(core) if read is None else read
-    asked = unanswered(core, session, closures=lambda: read.closures, heads=lambda: read.heads)
+    asked = unanswered(core, session, closures=lambda: read.closures, heads=lambda: read.heads,
+                       root=root)
     if not asked:
         return []
     from iaso.capture.clarify import superseded_ids
