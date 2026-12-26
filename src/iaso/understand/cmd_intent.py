@@ -54,7 +54,7 @@ READY_PLAN = ("Nothing in your request needs asking. Build nothing yet: next, wr
               "pass the plan gate (iaso intent gate plan --intent INT-### --findings FILE).")
 NO_THREAD_REQUEST = ("iaso: Codex recorded no request of yours for this thread, so no intent loop "
                      "opens. Trust iaso's hooks in Codex, then send $iaso-intent again.")
-JUDGE_WAIT_S = 75    # over the one-minute rate limit, under a host's two minutes for a command
+JUDGE_WAIT_S = 75    # longer than the one-minute rate limit; the last retry starts within it
 PROOFS_TASK = "proofs shown"     # the build step's task as the loop's real state draws it
 
 
@@ -868,7 +868,7 @@ def _contradictions(core: Any, intent: str, path: Path, data: dict[str, Any],
                      and _owner_go_since(core, path.parent.parent.name, data["judge_down"])):
         judged = sum(not early.could_not_judge(str(v.get("why") or "")) for v in verdicts or ())
         kept = f"The {judged} pair(s) judged so far are kept. " if judged else ""
-        data["judge_down"] = _now()
+        data.setdefault("judge_down", _now())    # the first one: a go typed since then counts
         _stop(path, data, "the clarify gate: no judge reachable")
         raise _JudgeAway("\n".join([
             *notes, f"iaso: the clarify gate waits: no judge could be reached to check {intent} "
