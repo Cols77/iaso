@@ -1,4 +1,4 @@
-"""SR-537, SR-537: what counts as the owner's word. An entry in their name counts with proof on this
+"""SR-537: what counts as the owner's word. An entry in their name counts with proof on this
 machine, or once the remote's default branch holds the same words; what they do in their own
 terminal gets that proof, and an agent's shell never does."""
 
