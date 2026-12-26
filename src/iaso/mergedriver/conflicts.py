@@ -606,7 +606,9 @@ def _asked(conflict: IntentConflict) -> tuple[dict[str, Any], dict[str, str | No
         first = bool(take) and take == suggested.get("take")
         label = str(choice.get("change") or choice.get("label")) + (
             " (Recommended)" if first else "")
-        why = f" {suggested.get('why')}" if first and suggested.get("why") else ""
+        # the question hook refuses a recommended option whose reason has no reason word
+        why = (" Recommended because "
+               f"{suggested.get('why') or 'the agent suggests this side'}") if first else ""
         what = str(choice.get("consequence"))
         if take in own:  # DEC-649: what it does and what it gives up
             gone = "; ".join(own["theirs" if take == "ours" else "ours"]) or "nothing of its own"
