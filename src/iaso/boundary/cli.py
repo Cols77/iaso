@@ -130,12 +130,13 @@ def _take_backlog(core: Any, commit: str, base: str) -> int:
 
 def _hook_pre_push(core: Any, run_full: bool) -> int:
     from iaso import log, ownerstore
+    from iaso.boundary.landing import _commit
 
-    listed = ownerstore.list_old(core)
     code = _check_push(core, run_full)
-    if listed:      # saved last: what is pushed was chosen before, without it
-        print("iaso pre-push: iaso wrote down which approvals from before it kept proof count for "
-              "nothing; push again and they hold nothing", *log.commit_written(core.root), sep="\n")
+    if code and (moved := ownerstore.archive_old(core)):
+        _commit(Path(core.root), [], moved, "push", subject=log.RECORDS_SUBJECT)
+        print("iaso pre-push: iaso archived the approvals from before it kept proof, which count "
+              "for nothing: push again, and they hold it no more")
     return code
 
 

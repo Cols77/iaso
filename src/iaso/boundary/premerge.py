@@ -176,13 +176,13 @@ def land_hook_text(interpreter: str) -> str:
 
 
 # Exits at once unless the commit adds or changes a log entry that may be in the owner's name: one
-# with the word "owner", "owner-answer" or "aside", or an escaped letter that could hide it. A
-# changed entry starts the check whatever it says: iaso never changes one, and ``-G`` sees changed
-# lines only. Git failing (no commit yet) starts it too. ``-a`` and ``--no-renames``: neither a
-# "binary" attribute nor a rename hides an entry.
+# with the word "owner" or "owner-answer", or an escaped letter that could hide it. A changed entry
+# starts the check whatever it says: iaso never changes one, and ``-G`` sees changed lines only. Git
+# failing (no commit yet) starts it too. ``-a`` and ``--no-renames``: neither a "binary" attribute
+# nor a rename hides an entry.
 _DIFF = "git diff-index --cached --quiet -a --no-renames --no-ext-diff --no-textconv --diff-filter="
 _NO_OWNER_ENTRY = (_DIFF + "MT HEAD -- .iaso/log 2>/dev/null && "
-                   + _DIFF + "A -G'\"(owner(-answer)?|aside)\"|\\\\u00[2-7]' HEAD -- .iaso/log "
+                   + _DIFF + "A -G'\"owner(-answer)?\"|\\\\u00[2-7]' HEAD -- .iaso/log "
                    "2>/dev/null && exit 0")
 
 
@@ -702,27 +702,6 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     return _with_lines(report)
 
 
-def _listed(root: Path, tip: str) -> set[str]:
-    """The old approvals that iaso's own lists in ``tip`` name (``ownerstore.list_old``): a list
-    that travels with them keeps them from counting anywhere."""
-    import json
-
-    from iaso import ownerstore
-
-    out: set[str] = set()
-    for line in (_git(root, "grep", "--no-color", "-h", "-F", '"aside"', tip, "--",
-                      ".iaso/log") or "").splitlines():
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            continue
-        said = entry.get("payload") if isinstance(entry, dict) else None
-        if entry and entry.get("kind") == "config" and isinstance(said, dict) \
-                and isinstance(said.get("aside"), list) and ownerstore.recorded(root, entry):
-            out.update(map(str, said["aside"]))
-    return out
-
-
 OWNER_AGAIN = {"config": "makes the setting again in their own terminal",
                "waiver": "waives it again in their own terminal"}
 OWNER_NEXT = ("the owner takes it out with `git restore --source={base} --staged --worktree "
@@ -744,12 +723,11 @@ def owner_entries(root: Path, base: str, tip: str = "HEAD") -> dict[str, str]:
     out: dict[str, str] = {}
     fields = (_git(root, "diff", "--name-status", "-z", "--no-renames", "--diff-filter=AMT", base,
                    tip, "--", ".iaso/log") or "").split("\0")
-    listed: set[str] | None = None
     changes = [(p, s) for p, s in zip(fields[1::2], fields[::2], strict=False)
                if p.endswith(".json")]
     if len(changes) > 50:    # one read of them all, not one git run each
         found = subprocess.run(["git", "grep", "--no-color", "-a", "-l", "-z", "-E",
-                                r'"(owner(-answer)?|aside)"|\\u00[2-7]', tip, "--", ".iaso/log"],
+                                r'"owner(-answer)?"|\\u00[2-7]', tip, "--", ".iaso/log"],
                                cwd=root, capture_output=True, text=True, check=False)
         if found.returncode in (0, 1):      # 1: none; anything else: read them one by one
             named = set(found.stdout.split("\0"))
@@ -762,9 +740,6 @@ def owner_entries(root: Path, base: str, tip: str = "HEAD") -> dict[str, str]:
         if isinstance(entry, dict) and ownerstore.claims_owner(entry) \
                 and not ownerstore.recorded(root, entry) and not ownerstore.on_remote(
                     root, path.removeprefix(".iaso/log/"), entry):
-            listed = _listed(root, tip) if listed is None else listed
-            if status == "A" and ownerstore.is_aside(root, entry, listed):
-                continue
             kind = str(entry.get("kind"))
             changed = "" if status == "A" else ", and it was changed after it was saved"
             following = OWNER_NEXT.format(base=base[:12], path=path, again=OWNER_AGAIN.get(

@@ -19,7 +19,7 @@ import json
 import os
 import subprocess
 import time
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -156,12 +156,11 @@ def _same_words(root: str, blob: str, entry: Any) -> bool:
 def claims_owner(entry: Any) -> bool:
     """The entry says it is the owner's word: anything ``by: owner``, and an approval citing an
     answer of theirs. A rejection citing one only corrects the judge's reading, and gives
-    nothing. A list of old approvals (``list_old``) takes theirs away, so it needs proof too."""
+    nothing."""
     kind, payload = (entry.get("kind"), entry.get("payload")) if isinstance(entry, Mapping) \
         else (entry.kind, entry.payload)
     by = payload.get("by") if isinstance(payload, Mapping) else None
-    return by == "owner" or (by == "owner-answer" and kind == "approval") or (
-        isinstance(payload, Mapping) and "aside" in payload)
+    return by == "owner" or (by == "owner-answer" and kind == "approval")
 
 
 def _names_its_own(entry: Any) -> bool:
@@ -196,32 +195,19 @@ def _began(root: Path | str) -> str:
 def is_old(root: Path | str, entry: Any) -> bool:
     """An approval in the owner's name dated before proof was kept here (the owner, 2026-12-26:
     without proof it counts for nothing and holds no push). The date is the entry's own claim, so
-    it lets nothing through by itself: only ``list_old``'s list does."""
+    it lets nothing through by itself: ``archive_old`` puts the entry where it never counts."""
     kind, at = (entry.get("kind"), entry.get("at")) if isinstance(entry, Mapping) \
         else (entry.kind, entry.at)
     return kind == "approval" and claims_owner(entry) and str(at or "") < _began(root)
 
 
-def aside(root: Path | str | None, entries: Iterable[Any]) -> set[str]:
-    """The digests of the old approvals iaso listed (``list_old``) as counting for nothing: on
-    the remote too, where the words alone would make them count. A list without proof lists
-    nothing; ``root`` None (no store to read) takes it."""
-    return {str(digest) for entry in entries
-            if isinstance(entry.payload.get("aside"), list)
-            and (root is None or holds(root, entry)) for digest in entry.payload["aside"]}
-
-
-def is_aside(root: Path | str | None, entry: Any, listed: Collection[str]) -> bool:
-    """``entry`` is on the list (``aside``); one the store holds is the owner's, never aside."""
-    return bool(listed) and claims_owner(entry) and own_digest(entry) in listed \
-        and not (root is not None and recorded(root, entry))
-
-
-def list_old(core: Any) -> bool:
-    """Write down which old approvals (``is_old``) of the default branch have no proof, here or
-    on the remote; whether there was one to add. Only what that branch itself holds, checked
-    out: one a merge or another branch brings is held there, and may be a colleague's own. A
-    remote whose default branch was never fetched may hold them: nothing is listed then."""
+def archive_old(core: Any) -> list[str]:
+    """Archive the old approvals (``is_old``) of the default branch that have no proof; the
+    changed paths. An archived entry counts only with this machine's proof, never through the
+    remote, and one put back is held like any new one. Left alone, and so held at the push:
+    what the default branch itself does not hold, and what any fetched branch does, since it
+    may be a colleague's real one. A remote never fetched may hold them all."""
+    from iaso import log
     from iaso.boundary.premerge import _git, default_branch_of
 
     root = Path(core.root)
@@ -229,15 +215,18 @@ def list_old(core: Any) -> bool:
     if (_git(root, "symbolic-ref", "--short", "-q", "HEAD") or "").strip() != main or (
             (_git(root, "remote") or "").strip()
             and _git(root, "rev-parse", "-q", "--verify", f"refs/remotes/origin/{main}") is None):
-        return False
+        return []
     tracked = _landed(str(root), (_git(root, "rev-parse", "HEAD") or "").strip())
-    entries = list(core.log_read("events", ["approval", "config"]))
-    listed = aside(root, (e for e in entries if e.kind == "config"))
-    old = [own_digest(e) for e in entries if e.name in tracked and is_old(root, e)
-           and not is_aside(root, e, listed) and not holds(root, e)]
-    if old:
-        record(root, core.log_append("events", "config", {"by": "iaso", "aside": old}))
-    return bool(old)
+    old = [e.name for e in core.log_read("events", ["approval"])
+           if e.name in tracked and is_old(root, e) and not holds(root, e)]
+    if not old:
+        return []
+    fetched = _git(root, "log", "--remotes", "-m", "--format=", "--name-only", "-z", "--",
+                   *(f".iaso/log/{name}" for name in old))
+    if fetched is None:
+        return []
+    theirs = set(fetched.split("\0"))
+    return log.archive(core.paths, [n for n in old if f".iaso/log/{n}" not in theirs])
 
 
 def holds(root: Path | str, entry: Any) -> bool:

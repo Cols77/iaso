@@ -19,7 +19,7 @@ from conftest import git
 from iaso import log, ownerstore, validate
 from iaso.api import open_core
 from iaso.approvals import approval_items
-from iaso.boundary import premerge, prepush
+from iaso.boundary import landing, premerge, prepush
 from iaso.paths import IasoPaths
 
 pytestmark = pytest.mark.sr("SR-539")
@@ -87,18 +87,24 @@ def _errors(root: Path) -> list[Any]:
 
 def test_an_old_approval_of_main_holds_no_push_and_counts_nowhere(
         world: tuple[Path, Path], tmp_path: Path) -> None:
-    """A landing lists it, as here; its push goes through with the list."""
+    """A landing archives it, as here."""
     repo, bare = world
     _approve(repo, LONG_AGO)
     _save(repo, "saved before iaso kept proof")
-    assert ownerstore.list_old(open_core(repo))
-    log.commit_written(repo)
+    moved = ownerstore.archive_old(open_core(repo))
+    landing._commit(repo, [], moved, "0" * 40)
     code, said = _push(repo, "main")
     assert code == 0, said
     git(repo, "fetch", "-q")
     assert _state(repo) == "proposed" and _errors(repo) == []
-    assert _state(_clone(bare, tmp_path / "other")) == "proposed"
-    assert not ownerstore.list_old(open_core(repo))         # once is enough
+    other = _clone(bare, tmp_path / "other")
+    assert _state(other) == "proposed" and _errors(other) == []
+    # put back where it was, by a branch: held as any new one
+    git(repo, "checkout", "-q", "-b", "side")
+    git(repo, "revert", "--no-edit", "HEAD")
+    git(repo, "checkout", "-q", "main")
+    code, said = _push(repo, "side:main")
+    assert code == 1 and "abababab" in said
 
 
 def test_with_no_landing_since_the_push_is_only_to_be_repeated(
@@ -131,7 +137,7 @@ def test_a_forgery_dated_back_on_a_branch_is_held(world: tuple[Path, Path], how:
         assert code == 1 and "abababab" in said
 
 
-def test_a_colleagues_real_approval_is_held_until_they_land_it_never_listed(
+def test_a_colleagues_real_approval_is_held_until_they_land_it_never_archived(
         world: tuple[Path, Path], tmp_path: Path) -> None:
     theirs, bare = world
     mine = _clone(bare, tmp_path / "mine")
@@ -145,31 +151,52 @@ def test_a_colleagues_real_approval_is_held_until_they_land_it_never_listed(
     assert "another developer's counts once they push it" in held
     git(theirs, "push", "-q", "--no-verify", "origin", "feat:main")
     git(mine, "pull", "-q", "--no-verify", "origin", "main")
-    assert not ownerstore.list_old(open_core(mine)) and _state(mine) == "confirmed"
+    assert not ownerstore.archive_old(open_core(mine)) and _state(mine) == "confirmed"
 
 
-def test_a_clone_that_never_fetched_the_default_branch_lists_nothing(
+def test_a_colleagues_real_approval_taken_in_by_hand_is_left_alone(
+        world: tuple[Path, Path], tmp_path: Path) -> None:
+    """A cherry-pick meets no merge check. Fetched from their branch, it is not taken for an old
+    one of this machine's; it counts once they push it."""
+    theirs, bare = world
+    mine = _clone(bare, tmp_path / "mine")
+    git(theirs, "checkout", "-q", "-b", "feat")
+    _approve(theirs, time.time() - 3600, proof=True)
+    _save(theirs, "their approval")
+    git(theirs, "push", "-q", "--no-verify", "origin", "feat")
+    ownerstore.record(mine, {"note": "proof kept here from today only"})
+    prepush.install_pre_push_hook(mine, sys.executable)
+    git(mine, "fetch", "-q")
+    git(mine, "cherry-pick", "origin/feat")
+    for _again in range(2):
+        code, said = _push(mine, "main")
+        assert code == 1 and "push again" not in said
+    git(theirs, "push", "-q", "--no-verify", "origin", "feat:main")
+    assert _state(_clone(bare, tmp_path / "other")) == "confirmed"
+
+
+def test_a_clone_that_never_fetched_the_default_branch_archives_nothing(
         world: tuple[Path, Path]) -> None:
     repo, _bare = world
     _approve(repo, LONG_AGO)
     _save(repo, "old")
     git(repo, "update-ref", "-d", "refs/remotes/origin/main")
-    assert not ownerstore.list_old(open_core(repo))
+    assert not ownerstore.archive_old(open_core(repo))
     git(repo, "remote", "remove", "origin")                 # no remote at all: nobody else's
-    assert ownerstore.list_old(open_core(repo))
+    assert ownerstore.archive_old(open_core(repo))
 
 
-def test_only_an_old_approval_of_the_default_branch_is_listed(world: tuple[Path, Path]) -> None:
+def test_only_an_old_approval_of_the_default_branch_is_archived(world: tuple[Path, Path]) -> None:
     repo, _bare = world
     _approve(repo, time.time() + 60)                        # new
     _save(repo, "new")
-    assert not ownerstore.list_old(open_core(repo)) and _errors(repo)
+    assert not ownerstore.archive_old(open_core(repo)) and _errors(repo)
     git(repo, "reset", "-q", "--hard", "HEAD~1")
     _approve(repo, LONG_AGO)                                # old, not saved in any commit
-    assert not ownerstore.list_old(open_core(repo))
+    assert not ownerstore.archive_old(open_core(repo))
     git(repo, "checkout", "-q", "-b", "side")
     _save(repo, "old, on another branch")
-    assert not ownerstore.list_old(open_core(repo))
+    assert not ownerstore.archive_old(open_core(repo))
 
 
 def test_with_no_proof_kept_yet_nothing_is_old(world: tuple[Path, Path]) -> None:
@@ -177,26 +204,8 @@ def test_with_no_proof_kept_yet_nothing_is_old(world: tuple[Path, Path]) -> None
     shutil.rmtree(IasoPaths(repo).owner_store())
     _approve(repo, LONG_AGO)
     _save(repo, "old")
-    assert not ownerstore.list_old(open_core(repo))
+    assert not ownerstore.archive_old(open_core(repo))
     assert len(premerge.owner_holds(repo, "origin/main")) == 1
-
-
-def test_an_agents_own_list_takes_nothing_away_and_is_held(world: tuple[Path, Path]) -> None:
-    repo, _bare = world
-    _approve(repo, LONG_AGO)
-    _save(repo, "old")
-    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")     # on the remote: it counts
-    [entry] = open_core(repo).log_read("events", ["approval"])
-    log.append_many(IasoPaths(repo), "events", [("config", {"by": "iaso",
-                                                            "aside": [entry.digest]})])
-    git(repo, "add", "-A", "-f")
-    assert subprocess.run(["git", "commit", "-q", "-m", "c"], cwd=repo, capture_output=True,
-                          check=False).returncode == 1
-    _save(repo, "past the commit check")
-    assert _state(repo) == "confirmed" and _push(repo, "main")[0] == 1
-    ownerstore.record(repo, entry)
-    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")     # were it pushed all the same
-    assert _state(repo) == "confirmed"                              # proof here is never undone
 
 
 @pytest.mark.parametrize("name", ["no-such-host.exe", "no-such-host.js"])

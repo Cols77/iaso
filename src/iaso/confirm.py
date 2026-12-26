@@ -190,7 +190,6 @@ def owner_answer_problem(payload: Mapping[str, Any], answers: Mapping[str, Mappi
     return problem
 
 
-SET_ASIDE = "owner approval with no proof, from before iaso kept it"
 
 
 def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
@@ -200,7 +199,6 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
     ``escalated``: the records of escalated spec sets (``escalated_of``: record id -> its
     set), which no fast-track auto-judge approval confirms; callers holding a Core use
     ``checked``/``remaining``."""
-    from iaso import ownerstore
     from iaso.capture.autoapprove import recheck
     from iaso.understand.premise import ANSWER_VIA, EvidenceHistory, answer_source, merge_asked
     from iaso.understand.recheck_model import (
@@ -210,8 +208,6 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
     )
 
     entries = list(entries)
-    root = None if core is None else core.root
-    aside = ownerstore.aside(root, (e for e in entries if e.kind == "config"))
     answers: dict[str, Mapping[str, Any]] = {}   # the owner's question-tool answers so far
     used: dict[str, str] = {}   # SR-259: answer digest -> the decision its approval confirmed
     bound: dict[str, Mapping[str, Any]] = {}     # SR-362: answer digest -> its bound 'asked'
@@ -262,8 +258,7 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
             if isinstance(asked, Mapping) and target in answers:
                 bound[target] = merge_asked(bound.get(target), asked)
         elif entry.kind in ("approval", "revocation"):
-            problem = (SET_ASIDE if ownerstore.is_aside(root, entry, aside)
-                       else entry_problem(entry, prompts, affirmations, core))
+            problem = entry_problem(entry, prompts, affirmations, core)
             by = entry.payload.get("by")
             # an answer given in another checkout stays in its log: the proof that the owner's hook
             # wrote the approval (``entry_problem``) stands for it here

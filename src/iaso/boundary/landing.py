@@ -553,7 +553,8 @@ def status_cases(core: Any, session: str, queued_line: str) -> list[dict]:
 # --------------------------------------------------------------------------- the job
 
 
-def _commit(root: Path, removed: list[str], archived: list[str], head: str) -> None:
+def _commit(root: Path, removed: list[str], archived: list[str], head: str,
+            subject: str = "") -> None:
     """One tidy commit of exactly these paths (``removed`` already staged by ``git rm``); the
     owner's other staged work stays staged."""
     from iaso import log
@@ -564,7 +565,7 @@ def _commit(root: Path, removed: list[str], archived: list[str], head: str) -> N
     # report-32da0a3d: the trailer names SR-296 only where that record exists (iaso's own
     # repository); in an adopting project it would name a requirement it does not hold
     own = (state_dir(root) / "requirements" / "SR-296.md").is_file()
-    message = tidy_subject(head) + (chr(10) * 2 + "SR: SR-296" if own else "")
+    message = subject or tidy_subject(head) + (chr(10) * 2 + "SR: SR-296" if own else "")
     try:
         for attempt in range(5):  # a git process just after the merge may still hold index.lock
             try:
@@ -782,8 +783,8 @@ def land(root: Path, head: str, before: str, session: str | None = None,
     step("tidy", do_tidy)
     step("eval-scratch", lambda: swept.extend(sweep_eval_scratch(root)))
     step("compaction", do_compact)
+    step("old-approvals", lambda: archived.extend(ownerstore.archive_old(open_core(root))))
     step("build", do_build)
-    step("old-approvals", lambda: ownerstore.list_old(open_core(root)))    # SR-539
     step("commit", do_commit)
     step("worktrees", do_worktrees)
     step("sessions", lambda: ended.extend(ended_sessions(root, session)))
