@@ -138,6 +138,32 @@ def test_608_ex3_judge_and_fallback_disagreeing_hold_the_gate_as_one_owner_quest
         "running the gate again asked the disagreement twice"
 
 
+@pytest.mark.sr("SR-608")
+@pytest.mark.parametrize("action, first, second", [
+    ("ownership", "yes", "no"), ("intent-change", "change", "no-change"),
+    ("dependency", "yes", "no"), ("contradiction", "extends", "benign")])
+def test_608_ex3_verdicts_about_something_else_are_no_disagreement(
+        loop: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],  # noqa: F811
+        action: str, first: str, second: str) -> None:
+    """report-908338b2: "does this diff serve SR-040?", asked of two commits, got two answers and
+    held the gate. Entries as logged before today name nothing but the record and the action."""
+    from iaso import questions
+
+    core = open_core(loop)
+    for backend, verdict in (("judge:model-a-1", first), ("judge:model-b-1", second)):
+        core.log_append("events", "judgment", {
+            "subject": "SR-040", "action": action, "verdict": verdict, "confidence": 0.9,
+            "tier": "accept", "backend": backend, "fingerprint": "f",
+            "model_version": backend.removeprefix("judge:"), "version_drift": False,
+            "probability": 0.9, "confidence_label": "high"})
+    capsys.readouterr()
+    assert _run(loop, "gate", "clarify", "--intent", "INT-001", "--findings", _low(tmp_path)) == 0
+    assert not questions.open_(loop)
+    kept = [v for v in _check(_status(loop, capsys), "clarify")["verdicts"]
+            if v.get("action") == action]
+    assert kept and kept[-1]["verdict"] == second      # still in the gate's record (EX-2)
+
+
 def test_608_ex3_the_owners_answer_settles_the_disagreement(
         loop: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:  # noqa: F811
     """Review 2026-12-22: the disagreement question is asked like the judge's and, once
