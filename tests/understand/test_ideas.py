@@ -204,3 +204,14 @@ def test_646_an_agent_cannot_write_the_ledger_by_hand(repo) -> None:
     assert guard.denied("Write", {"file_path": where})
     assert guard.denied_command(f"echo '[]' > {where}")
     assert access.decide_command(f"echo '[]' > {where}").row == "ideas"
+
+
+@pytest.mark.sr("SR-277")
+def test_277_the_confirmation_of_an_idea_goes_through_the_one_emitter(repo) -> None:
+    from iaso.paths import state_dir
+    from iaso.present.delta import seen_path
+
+    first, second = (say(repo, f"/iaso idea {w}") for w in ("a dark theme", "export to csv"))
+    assert "saved as the owner's idea" in str(first) and "saved as the owner's idea" in str(second)
+    seen = seen_path(state_dir(repo) / "session", "s1").read_text(encoding="utf-8")
+    assert seen.count('"idea:') == 2

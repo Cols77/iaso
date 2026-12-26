@@ -490,7 +490,12 @@ def _handle(ctx: HookContext, *, verify: Any = LAZY, backend: Any = LAZY) -> Hoo
         entry = {"digest": digest, "session": ctx.session_id, "at": _utc_now(), "text": text,
                  "via": str(ctx.extra.get("via") or "hook"), "origin": origin,
                  "host": str(ctx.extra.get("host") or "claude-code")}
-        return HookOutput(text="\n".join(ideas.typed(ctx.root, entry)))
+        from iaso.present.delta import Line, emit
+
+        # SR-277: through the one emitter; its subject is this message, so each idea is answered
+        return HookOutput(text="\n".join(emit(ctx, [
+            Line(line, subject=f"idea:{entry['at']}:{digest}:{n}", must=True)
+            for n, line in enumerate(ideas.typed(ctx.root, entry))], "prompt")))
     from iaso.api import open_core
 
     escalations: list[str] = []
