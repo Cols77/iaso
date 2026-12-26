@@ -14,6 +14,7 @@ import pytest
 from capture.judge_stub import BODY, HEYGEN, KEY, PERPLEXITY, DecisionsStub, use_judge
 
 from iaso.api import open_core
+from iaso.contracts import DispatchError
 from iaso.judgment import JudgmentUnavailable, get_backend
 from iaso.understand import cmd_intent, files
 
@@ -251,3 +252,74 @@ def test_no_key_or_response_body_reaches_a_file(gate, slept, capsys) -> None:
                    for p in (repo / ".iaso").rglob("*") if p.is_file())
     for secret in (KEY, BODY):
         assert secret not in said.err + said.out and secret not in kept
+
+
+@pytest.fixture
+def owner_words(repo: Path, write_record: Any, slept, monkeypatch, tmp_path: Path):
+    """A loop at its clarify gate where only the judge of the owner's words is asked;
+    ``answers`` are its answers in turn, an exception being raised."""
+    from iaso.awareness import early
+    from iaso.contracts import Target
+    from iaso.understand import dispatch
+    from understand.test_read_job import int_text, record_text
+
+    write_record(repo, int_text(1))
+    write_record(repo, record_text(40))
+    open_core(repo).add_link("SR-040", "derives_from", Target(record="INT-001"))
+    cmd_intent.open_loop(repo, SESSION, DIGEST)
+    monkeypatch.setattr(early, "intent_conflicts", lambda *a, **k: ([], []))
+    monkeypatch.setattr(cmd_intent, "_critic", lambda *a, **k: None)
+    (tmp_path / "f.json").write_text("[]", encoding="utf-8")
+    answers: list[Any] = []
+
+    class Model:
+        gap = None
+
+        def available(self) -> str | None:
+            return self.gap
+
+        def run(self, *_a: Any, **_k: Any) -> Any:
+            said = answers.pop(0) if len(answers) > 1 else answers[0]
+            if isinstance(said, Exception):
+                raise said
+            return said
+    model = Model()
+    monkeypatch.setattr(dispatch, "configured", lambda *a, **k: model)
+
+    def run(stage: str = "clarify", *more: str) -> int:
+        return cmd_intent.run("intent", ["gate", stage, "--intent", "INT-001", "--findings",
+                                         str(tmp_path / "f.json"), "--root", str(repo),
+                                         "--session", SESSION, *more])
+    return run, answers, model
+
+
+AWAY = DispatchError("run", "the model timed out")
+
+
+@pytest.mark.stage_judge_away
+def test_ex2_the_judge_of_the_owners_words_is_waited_for_too(owner_words, slept, capsys) -> None:
+    run, answers, _model = owner_words
+    answers += [AWAY, {"findings": "none"}, {"findings": []}]     # away, unreadable, answered
+    assert run() == 0 and slept == [15, 15]
+
+
+@pytest.mark.stage_judge_away
+def test_ex5_its_judge_still_away_keeps_the_change_pending_until_the_owners_go(
+        owner_words, slept, repo: Path, capsys) -> None:
+    from capture.capture_helpers import log_prompt
+
+    run, answers, _model = owner_words
+    answers.append(AWAY)
+    assert run() == 1 and slept == [15] * 5
+    err = capsys.readouterr().err
+    assert "timed out" in err and "/iaso go" in err
+    log_prompt(repo, "/iaso go", session=SESSION, at="2099-01-01T00:00:00Z")
+    assert run() == 0 and "at the owner's word" in capsys.readouterr().err
+
+
+@pytest.mark.stage_judge_away
+def test_ex5_no_model_set_up_is_said_at_once(owner_words, slept, capsys) -> None:
+    run, _answers, model = owner_words
+    model.gap = "claude is not installed"
+    assert run() == 1 and slept == []
+    assert "claude is not installed" in capsys.readouterr().err

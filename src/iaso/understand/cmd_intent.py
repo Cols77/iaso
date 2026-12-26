@@ -31,7 +31,7 @@ import sys
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 from iaso.cliutil import EXIT_FINDINGS, EXIT_USAGE, add_common, emit, resolve_root
 from iaso.paths import state_dir
@@ -473,11 +473,11 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
     verdicts: list[dict[str, Any]] = []
     if args.stage == "clarify" and _contradictions(core, args.intent, path, data, verdicts):
         return EXIT_FINDINGS
-    data.pop("judge_down", None)   # an owner's /iaso go releases one refusal only
     if args.stage == "clarify" and _coverage(core, args, path, data):
         return EXIT_FINDINGS
     if args.stage == "plan" and _plan_checks(core, args, path, data):
         return EXIT_FINDINGS
+    data.pop("judge_down", None)   # an owner's /iaso go lets one stage change pass
     _critic(core, args, path, data)
     preview = None
     previous = data.get("presentation")
@@ -552,22 +552,55 @@ def _since(core: Any, data: dict[str, Any]) -> str:
     return opened
 
 
+def _released(core: Any, path: Path, data: Mapping[str, Any]) -> bool:
+    """The owner typed /iaso go since the judge was first found away."""
+    return bool(data.get("judge_down")) and _owner_go_since(core, path.parent.parent.name,
+                                                            data["judge_down"])
+
+
+def _await_judge(path: Path, data: dict[str, Any], stage: str, what: str, notes: Sequence[str],
+                 retry_s: float | None) -> NoReturn:
+    """SR-594: no judge answered, so the change waits (``_JudgeAway``), naming the next step."""
+    data.setdefault("judge_down", _now())    # the first one: a go typed since then counts
+    _stop(path, data, f"the {stage} gate: no judge reachable")
+    raise _JudgeAway("\n".join([
+        *notes, f"iaso: the {stage} gate waits: no judge could be reached to check {what} "
+        "Run the gate again (retry), at the time named above if there is one: it waits for the "
+        "judge again, and passes once the judge answers and nothing is left to settle. The "
+        "owner has nothing to do, but can type /iaso go to pass it without the judge; edits "
+        "go on meanwhile."]), retry_s)
+
+
+def _stage_judge(core: Any, args: argparse.Namespace, path: Path, data: dict[str, Any],
+                 **kind: Any) -> list[dict[str, Any]] | None:
+    """``coverage.judge``'s findings, or None when the owner lets the change pass without it."""
+    from iaso.judgment import JudgmentUnavailable
+    from iaso.judgment.decider import RETRY_S
+    from iaso.understand import coverage
+
+    try:
+        return coverage.judge(core, path.parent.parent.name, args.intent,
+                              requirements_of(core, args.intent), _since(core, data), **kind)
+    except JudgmentUnavailable as exc:
+        if _released(core, path, data):
+            print(f"iaso: {exc}; passed without it at the owner's word", file=sys.stderr)
+            return None
+        _await_judge(path, data, args.stage, f"{args.intent} against the owner's words.",
+                     [f"iaso: {exc}"], None if exc.code == "absent" else RETRY_S)
+
+
 def _coverage(core: Any, args: argparse.Namespace, path: Path, data: dict[str, Any]) -> bool:
     """SR-568: whether the coverage judge's findings hold the clarify gate. Each round's findings
     are printed as questions, all at once; the owner's go lets the gate pass and the findings
     left become labelled assumptions in the stage's summary."""
-    from iaso.understand import coverage
 
     held = data["stages"]["clarify"].get("coverage")
     go = getattr(args, "go", False)
     if go and held is not None:
         found = held
     else:
-        found = coverage.judge(core, path.parent.parent.name, args.intent,
-                               requirements_of(core, args.intent), _since(core, data))
+        found = _stage_judge(core, args, path, data)
         if found is None:
-            print("iaso: the coverage judge could not run; the records were not checked "
-                  "against the owner's words", file=sys.stderr)
             return False
     if go:
         data["stages"]["clarify"] = {**data["stages"]["clarify"], "coverage": None,
@@ -591,7 +624,6 @@ def _plan_checks(core: Any, args: argparse.Namespace, path: Path, data: dict[str
     """SR-571: whether the plan gate holds. A plain check names each example of the intent's
     requirements the plan gives no acceptance test; then one judge run names plan items beyond
     the records or the owner's words, each an owner question."""
-    from iaso.understand import coverage
 
     if not args.plan_file:
         return False
@@ -607,9 +639,7 @@ def _plan_checks(core: Any, args: argparse.Namespace, path: Path, data: dict[str
         print("iaso: the plan gate does not pass: these examples have no acceptance test in the "
               "plan: " + ", ".join(bare), file=sys.stderr)
         return True
-    found = coverage.judge(core, path.parent.parent.name, args.intent,
-                           requirements_of(core, args.intent), _since(core, data),
-                           kind="planscope", extra={"plan": plan})
+    found = _stage_judge(core, args, path, data, kind="planscope", extra={"plan": plan})
     if not found:
         return False
     _stop(path, data, f"the plan gate: {len(found)} plan item(s) beyond the records")
@@ -864,19 +894,11 @@ def _contradictions(core: Any, intent: str, path: Path, data: dict[str, Any],
               file=sys.stderr)
         return False
     down = [n for n in notes if early.could_not_judge(n.removeprefix("iaso: "))]
-    if down and not (data.get("judge_down")
-                     and _owner_go_since(core, path.parent.parent.name, data["judge_down"])):
+    if down and not _released(core, path, data):
         judged = sum(not early.could_not_judge(str(v.get("why") or "")) for v in verdicts or ())
-        kept = f"The {judged} pair(s) judged so far are kept. " if judged else ""
-        data.setdefault("judge_down", _now())    # the first one: a go typed since then counts
-        _stop(path, data, "the clarify gate: no judge reachable")
-        raise _JudgeAway("\n".join([
-            *notes, f"iaso: the clarify gate waits: no judge could be reached to check {intent} "
-            f"against all the live records. {kept}Run the gate again (retry), at the time named "
-            "above if there is one: it waits for the judge again, and passes once the judge "
-            "answers and nothing is left to settle. The owner has nothing to do, but can type "
-            "/iaso go to pass it without the judge; edits go on meanwhile."]),
-            getattr(judge, "retry_s", None))
+        kept = f" The {judged} pair(s) judged so far are kept." if judged else ""
+        _await_judge(path, data, "clarify", f"{intent} against all the live records.{kept}",
+                     notes, getattr(judge, "retry_s", None))
     for note in notes:
         print(note, file=sys.stderr)
     if not found:

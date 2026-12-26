@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from iaso.contracts import Job
+from iaso.contracts import Job, NoModel
 
 KIND = "coverage"
 
@@ -79,9 +79,11 @@ def _answers(core: Any, session: str, since: str) -> list[dict[str, str]]:
 
 def judge(core: Any, session: str, intent: str, requirements: list[str],
           since: str = "", kind: str = KIND,
-          extra: dict | None = None) -> list[dict[str, Any]] | None:
-    """The findings of the judge, or None when it could not run. SR-571 runs the same judge
+          extra: dict | None = None) -> list[dict[str, Any]]:
+    """The findings of the judge; ``JudgmentUnavailable`` when it gave none (its ``code`` is
+    ``absent`` when no model is set up, which waiting does not change). SR-571 runs the same judge
     as ``planscope`` with the plan in ``extra``."""
+    from iaso.judgment import JudgmentUnavailable
     from iaso.understand import agents, dispatch
     from iaso.understand import schema as schema_check
 
@@ -91,14 +93,20 @@ def judge(core: Any, session: str, intent: str, requirements: list[str],
         schema = json.loads((Path(__file__).resolve().parent / "schemas" / f"{kind}.json")
                             .read_text(encoding="utf-8"))
         dispatcher = dispatch.configured(core)
-        if dispatcher.available() is not None:
-            return None
+        gap = dispatcher.available()
+        if gap is not None:
+            raise JudgmentUnavailable(f"{kind} judge", gap, code="absent")
         job = Job(id=f"{kind}-{digest[:16]}", kind=kind, schema=schema["id"], inputs=inputs)
         answer = dict(dispatcher.run(job, system=agents.load(kind),
                                      user=json.dumps(inputs, ensure_ascii=False, indent=1),
                                      schema=schema, on_step=lambda step: None))
-    except Exception:  # noqa: BLE001 - no judge, no hold
-        return None
+    except JudgmentUnavailable:
+        raise
+    except NoModel as exc:
+        raise JudgmentUnavailable(f"{kind} judge", str(exc), code="absent") from exc
+    except Exception as exc:  # noqa: BLE001 - whatever failed, the judge did not answer
+        raise JudgmentUnavailable(f"{kind} judge", " ".join(str(exc).split())[:300]
+                                  or type(exc).__name__) from exc
     if schema_check.problems(answer, schema):
-        return None
+        raise JudgmentUnavailable(f"{kind} judge", "it gave an answer outside the schema")
     return [f for f in answer["findings"] if isinstance(f, dict)]
