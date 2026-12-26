@@ -106,7 +106,7 @@ def hermes_brief(workspace: Path, root: Path, model: str, host: str = "hermes") 
     the Claude evaluator (``host`` claude-code) gets the same text, with its copy already made
     and no ``--host``/``--model`` on the case command."""
     flags = f" --host hermes --model {model}" if host == "hermes" else ""
-    case = (f"`iaso evaluate case {workspace}/<case> --built-tree{flags} "
+    case = (f"`iaso evaluate case {workspace}/<case>{flags} "
             f"--root {workspace}/tree --runs-dir {workspace}/runs`")
     # report-d00cbd91: the evaluator works on its own copy (iaso evaluate case refuses anything
     # else). report-3f272f4d: a case builds in a fresh scratch repository and, without
@@ -121,9 +121,10 @@ def hermes_brief(workspace: Path, root: Path, model: str, host: str = "hermes") 
             f"what that agent builds there. So run a case only when the proof is about how an "
             f"agent works with iaso. For any other proof (a command, the project's tests, what "
             f"its functions return), run the check yourself on your copy, with python, python3 "
-            f"or pytest and paths into {workspace}/tree. When a case's agent must work on the "
-            f"built code, the case command takes --built-tree: its scratch repository then "
-            f"starts with the files of your copy. A case's texts never name the built tree or "
+            f"or pytest and paths into {workspace}/tree. Add --built-tree to the case command only "
+            f"when the proof is about the built code itself, so the case's agent must work on "
+            f"it: its scratch repository then starts with the files of your copy, the whole "
+            f"test suite included. A case's texts never name the built tree or "
             f"any other checkout of it.\n")
     return (BRIEF.replace(BRIEF_CASE, case)
             + (HERMES_BRIEF if host == "hermes" else CLAUDE_BRIEF).format(
