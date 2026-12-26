@@ -135,3 +135,16 @@ def test_a_repository_adopted_earlier_gets_the_hook(repo: Path) -> None:
     hook.write_text("#!/bin/sh\necho mine\n", "utf-8")
     premerge.refresh_pre_commit_hook(repo)
     assert hook.read_text("utf-8") == "#!/bin/sh\necho mine\n"
+
+
+@pytest.mark.parametrize("command", [["merge-check", "main", "--no-run"],
+                                     ["context", "merge", "main"]])
+def test_the_check_run_by_hand_lists_and_holds_a_new_freeze_path(repo: Path, capsys,
+                                                                 command: list[str]) -> None:
+    git(repo, "checkout", "-q", "-b", "froze")
+    _write(repo, ".iaso/config.yaml", "freeze:\n  - tests/mine\n")
+    git(repo, "commit", "-q", "-m", "froze")
+    code = main([*command, "--root", str(repo)])
+    said = capsys.readouterr().out
+    assert "new freeze path tests/mine: the owner's word does not cover it" in said
+    assert command[0] != "merge-check" or (code == 1 and "nothing holds" not in said)

@@ -1182,6 +1182,14 @@ def _contradictions(core: Any, base: str, paths: Sequence[str], index: Mapping[s
     return out, notes, ""
 
 
+def owner_lines(report: Any) -> list[str]:
+    """SR-539: the ``owner_holds`` of a premerge or a merge-check report."""
+    if not report.owner_holds:
+        return []
+    return ["not the owner's word, held until the owner's own entry covers it:",
+            *_capped(list(report.owner_holds))]
+
+
 def hold_lines(report: Any, into: str) -> list[str]:
     """The questions, failing tests and unproven deliveries that hold a merge (SR-260 EX-28,
     EX-30), by title (a premerge or a merge-check report)."""
@@ -1261,9 +1269,7 @@ def render(report: PremergeReport) -> list[str]:
                             "closed this branch; record a requirement linked implemented_by "
                             "it"
                             for p in report.untraced]))
-    if report.owner_holds:
-        out.append("not the owner's word, held until the owner's own entry covers it:")
-        out.extend(_capped(list(report.owner_holds)))
+    out.extend(owner_lines(report))
     if report.collisions:
         out.append("two different records hold one ID:")
         out.extend(_capped([owner_text.PREMERGE_COLLISION.format(record=r["id"])
