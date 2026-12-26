@@ -100,13 +100,15 @@ def is_owner_config(entry: LogEntry, prompts: set[str],
     if entry.kind != "config" or payload.get("by") != "owner" \
             or not isinstance(payload.get("auto_approve"), Mapping):
         return False
+    # SR-537: the owner's own word counts only when a hook wrote it (the owner store); a caller
+    # with no checkout (root None) has nothing to ask
+    if root is not None and not ownerstore.holds(root, entry):
+        return False
     if payload.get("via") == TYPED_VIA:
         if words_absent(entry, said):   # DEC-116: not re-checked against words not here
             return typed_proof(entry, said)
         return payload.get("prompt_digest") in prompts and typed_proof(entry, said)
-    # SR-537: the terminal's own word counts only when a hook wrote it (the owner store); a
-    # caller with no checkout (root None) has nothing to ask
-    return entry.marker == "none" and (root is None or ownerstore.holds(root, entry))
+    return entry.marker == "none"
 
 
 def latest(entries: Sequence[LogEntry], root: Path | str | None = None) -> LogEntry | None:

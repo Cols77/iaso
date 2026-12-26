@@ -38,9 +38,10 @@ def _valid(entry: LogEntry, prompts: set[str], said: dict[str, str],
     if entry.kind != "config" or payload.get("by") != "owner" or payload.get(KEY) not in (ALWAYS,
                                                                                           ASK):
         return False
+    if root is not None and not ownerstore.holds(root, entry):   # SR-537: a hook wrote it
+        return False
     if payload.get("via") != TYPED_VIA:
-        # the owner's terminal, when a hook wrote it (SR-537: the owner store)
-        return entry.marker == "none" and (root is None or ownerstore.holds(root, entry))
+        return entry.marker == "none"
     quote, digest = payload.get("quote"), payload.get("prompt_digest")
     if quote is None:
         quote = said.get(str(payload.get("quote_digest")))

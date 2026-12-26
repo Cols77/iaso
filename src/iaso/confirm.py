@@ -65,6 +65,11 @@ def entry_problem(entry: LogEntry, prompt_digests: set[str],
                                      "prev": entry.prev}):
         return f"{entry.kind} entry does not match its digest (modified)"
     by = payload.get("by")
+    if by in ("owner-words", "agent-relayed") and entry.kind == "approval" and core is not None:
+        from iaso import ownerstore
+
+        if not ownerstore.holds(core.root, entry):   # SR-537: a script can log the words too
+            return f"{by} {entry.kind} {NOT_IN_STORE}"
     if by in ("owner-words", "undone", "agent-relayed"):
         # DEC-116: the owner's text is local; a machine without it takes the outcome as it
         # stands (the entry was validated once, where the words were) and re-checks nothing

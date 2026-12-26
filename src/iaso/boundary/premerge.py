@@ -175,14 +175,15 @@ def land_hook_text(interpreter: str) -> str:
             + launcher.git_hook_line(interpreter, LAND_HOOK, f"merge-check --hook {LAND_HOOK}"))
 
 
-# Exits at once unless the commit adds or changes a log entry that may be in the owner's name: one
-# with the word "owner" or "owner-answer", or an escaped letter that could hide it. A changed entry
-# starts the check whatever it says: iaso never changes one, and ``-G`` sees changed lines only. Git
-# failing (no commit yet) starts it too. ``-a`` and ``--no-renames``: neither a "binary" attribute
-# nor a rename hides an entry.
+# Exits at once unless the commit touches a log entry that may be in the owner's name: one with a
+# word of ``_OWNER_WORD``, or an escaped letter that could hide it. A changed entry starts the check
+# whatever it says: iaso never changes one, and ``-G`` sees changed lines only. Git failing (no
+# commit yet) starts it too. ``-a`` and ``--no-renames``: neither a "binary" attribute nor a rename
+# hides an entry.
+_OWNER_WORD = r'"(owner(-answer|-words)?|agent-relayed)"|\\u00[2-7]'
 _DIFF = "git diff-index --cached --quiet -a --no-renames --no-ext-diff --no-textconv --diff-filter="
 _NO_OWNER_ENTRY = (_DIFF + "MT HEAD -- .iaso/log 2>/dev/null && "
-                   + _DIFF + "A -G'\"owner(-answer)?\"|\\\\u00[2-7]' HEAD -- .iaso/log "
+                   + _DIFF + f"AD -G'{_OWNER_WORD}' HEAD -- .iaso/log "
                    "2>/dev/null && exit 0")
 
 
@@ -710,10 +711,17 @@ OWNER_NEXT = ("the owner takes it out with `git restore --source={base} --staged
               "default branch themselves")
 
 
+OWNER_GONE = ("is the owner's, and this takes it away, so an earlier word of theirs could count "
+              "again; the owner puts it back with `git restore --source={base} --staged --worktree "
+              "--ignore-skip-worktree-bits -- {path}` on that branch and commits, and changes "
+              "their mind by saying so again, not by removing it")
+
+
 def owner_entries(root: Path, base: str, tip: str = "HEAD") -> dict[str, str]:
     """SR-539: the log entries ``base..tip`` adds or changes that claim to be the owner's word
     (``ownerstore.claims_owner``) and that neither the owner store nor the remote's default
-    branch holds: path -> the line that says so and what to do next. ``tip`` is a commit or a
+    branch holds, and those of the owner's it takes away, whose earlier word would count again
+    elsewhere: path -> the line that says so and what to do next. ``tip`` is a commit or a
     tree."""
     import json
 
@@ -721,32 +729,58 @@ def owner_entries(root: Path, base: str, tip: str = "HEAD") -> dict[str, str]:
 
     root = Path(root)
     out: dict[str, str] = {}
-    fields = (_git(root, "diff", "--name-status", "-z", "--no-renames", "--diff-filter=AMT", base,
+    fields = (_git(root, "diff", "--name-status", "-z", "--no-renames", "--diff-filter=AMTD", base,
                    tip, "--", ".iaso/log") or "").split("\0")
     changes = [(p, s) for p, s in zip(fields[1::2], fields[::2], strict=False)
                if p.endswith(".json")]
     if len(changes) > 50:    # one read of them all, not one git run each
         found = subprocess.run(["git", "grep", "--no-color", "-a", "-l", "-z", "-E",
-                                r'"owner(-answer)?"|\\u00[2-7]', tip, "--", ".iaso/log"],
+                                _OWNER_WORD, base, tip, "--", ".iaso/log"],
                                cwd=root, capture_output=True, text=True, check=False)
         if found.returncode in (0, 1):      # 1: none; anything else: read them one by one
             named = set(found.stdout.split("\0"))
-            changes = [(p, s) for p, s in changes if f"{tip}:{p}" in named]
-    for path, status in sorted(changes):
+            changes = [(p, s) for p, s in changes if {f"{tip}:{p}", f"{base}:{p}"} & named]
+
+    def read(rev: str, path: str) -> dict[str, Any]:
+        """The entry there when it claims to be the owner's, else {}."""
         try:
-            entry = json.loads(_git(root, "show", f"{tip}:{path}") or "")
+            entry = json.loads(_git(root, "show", f"{rev}:{path}") or "")
         except ValueError:
-            continue
-        if isinstance(entry, dict) and ownerstore.claims_owner(entry) \
-                and not ownerstore.recorded(root, entry) and not ownerstore.on_remote(
-                    root, path.removeprefix(".iaso/log/"), entry):
+            return {}
+        return entry if isinstance(entry, dict) and ownerstore.claims_owner(entry) else {}
+
+    def proven(entry: dict[str, Any], path: str) -> bool:
+        return ownerstore.recorded(root, entry) or ownerstore.on_remote(
+            root, path.removeprefix(".iaso/log/"), entry)
+
+    for path, status in sorted(changes):
+        entry = read(tip, path)
+        before = read(base, path) if status != "A" else {}
+        if entry and not proven(entry, path):
             kind = str(entry.get("kind"))
             changed = "" if status == "A" else ", and it was changed after it was saved"
             following = OWNER_NEXT.format(base=base[:12], path=path, again=OWNER_AGAIN.get(
                 kind, "answers when iaso asks again"))
             out[path] = (f"  {kind} entry {path} says it is the owner's; the owner store does "
                          f"not hold it{changed}; {following}")
+        elif before and before.get("digest") != entry.get("digest") and proven(before, path) \
+                and not _all_replaced(root, tip, before):
+            out[path] = f"  {before['kind']} entry {path} " + OWNER_GONE.format(
+                base=base[:12], path=path)
     return out
+
+
+def _all_replaced(root: Path, tip: str, entry: Mapping[str, Any]) -> bool:
+    """Every record the entry names is superseded or gone at ``tip``: a landing then archives
+    the entry itself (SR-287), and nothing it said is in force."""
+    from iaso.boundary.landing import named_records
+
+    named = named_records(entry["payload"])
+    links = _git(root, "grep", "-h", "-A1", "-e", "kind: supersedes", tip, "--", ".iaso") or ""
+    old = {line.split()[-1] for line in links.splitlines() if line.strip().startswith("to: ")}
+    files = _git(root, "ls-tree", "-r", "--name-only", tip, "--", ".iaso") or ""
+    live = {Path(f).stem for f in files.splitlines() if f.endswith(".md")}
+    return bool(named) and not (named & live) - old
 
 
 def owner_holds(root: Path, base: str, tip: str = "HEAD") -> list[str]:
