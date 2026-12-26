@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 import threading
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -100,6 +101,51 @@ def test_sr397_ex3_could_not_check_asks_the_owner_and_writes_nothing(core, fake)
     assert "evidence" not in open_core(core.root).index()["SR-001"].fields
 
 
+def test_codex_usage_limit_does_not_file_a_sandbox_defect(core, tmp_path, monkeypatch) -> None:
+    from iaso import debug, modelruns
+    from iaso.understand.dispatch import providers
+
+    quota = "ERROR: You’ve hit your usage limit. Try again at 3:03 PM."
+    codex = tmp_path / "bin" / "codex"
+    codex.parent.mkdir()
+    codex.write_text(f"#!/bin/sh\nprintf '%s\\n' '{quota}' >&2\nexit 1\n", encoding="utf-8")
+    codex.chmod(0o755)
+    monkeypatch.setattr(proofcheck.runmod, "codex_binary", lambda: str(codex))
+    monkeypatch.setattr(providers, "provider_of", lambda *args, **kwargs: ["codex"])
+    flagged = []
+    monkeypatch.setattr(debug, "flag", lambda root, detail: flagged.append(detail))
+
+    rows = proofcheck.evaluate_proofs(core, ["SR-001", "SR-002"])
+
+    assert [row["verdict"] for row in rows] == ["could not check"] * 2
+    assert all(quota in row["summary"] for row in rows)
+    assert flagged == []
+    assert all(not row["limit"] for row in rows)
+    (logged,) = modelruns.read(core.root)
+    assert logged["provider"] == "codex" and logged["status"] == "waiting"
+
+
+def test_evaluator_timeout_is_not_reported_as_a_sandbox_limit(core, monkeypatch) -> None:
+    run = subprocess.run
+
+    def expire_evaluator(argv, *args, **kwargs):
+        if argv[0] == "claude":
+            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+        return run(argv, *args, **kwargs)
+
+    flagged = []
+    monkeypatch.setattr(subprocess, "run", expire_evaluator)
+    monkeypatch.setattr("iaso.debug.flag", lambda root, detail: flagged.append(detail))
+
+    rows = proofcheck.evaluate_proofs(core, ["SR-001"], binary="claude", minutes=1)
+
+    assert rows[0]["verdict"] == "could not check"
+    assert "ran out of time" in rows[0]["summary"]
+    assert flagged == []
+    assert rows[0]["limit"] is False
+    assert "The merge waits" in proofcheck.lines(rows)[0]
+
+
 def test_sr397_ex7_fresh_session_with_only_the_subject_outside_the_repo(core) -> None:
     fake = Fake()
     go(core, ["SR-001"], fake)
@@ -154,7 +200,6 @@ def test_sr397_ex10_the_sandbox_finds_claude_and_reaches_the_judge(core, tmp_pat
     """A case run in the evaluator's sandbox finds the installed claude although the launching
     PATH lost its folder, and reaches the configured judge (stubbed: where iaso reads its key);
     the key is in neither the brief, the message nor the run folder."""
-    import subprocess
     import sys
 
     from understand.providers_helpers import write_command
