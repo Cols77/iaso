@@ -18,6 +18,7 @@ import os
 import re
 import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from iaso.contracts import LogEntry
@@ -105,13 +106,38 @@ def _interactive() -> bool:
         return False
 
 
+def _under_an_agent() -> bool:
+    """A process above this one carries the session marker, whatever this one's own environment
+    says: a terminal an agent made up to answer itself.
+    shortcut: Linux only (/proc), elsewhere the marker and the terminal check stand alone;
+    upgrade when iaso reads other systems' process trees."""
+    from iaso.guard import MARKER_NAME
+
+    pid = os.getppid()
+    while pid > 1:
+        above = Path(f"/proc/{pid}")
+        try:
+            for value in (above / "environ").read_bytes().split(b"\0"):
+                name, _, said = value.partition(b"=")
+                if name == MARKER_NAME.encode() and said:
+                    return True
+        except OSError:     # another user's process, as the login above a terminal is
+            pass
+        try:
+            pid = int((above / "stat").read_text("utf-8", "replace").rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            return False
+    return False
+
+
 def owner_terminal_answer(question: str) -> str | None:
     """The answer typed at ``question`` in an interactive terminal, or None when stdin and
-    stdout are not both terminals (an agent's shell tool, a pipe, a script, CI).
+    stdout are not both terminals (an agent's shell tool, a pipe, a script, CI) or an agent's
+    process started this one.
 
     Tests replace this function (``tests/conftest.py``) so the test process stands in for the
     owner's terminal; the guard's own tests restore it."""
-    if not _interactive():
+    if not _interactive() or _under_an_agent():
         return None
     try:
         return input(question)
@@ -128,7 +154,11 @@ def require_owner(command: str, question: str) -> None:
     marker, and refused when stdin and stdout are not both terminals, which is how an agent's
     shell runs on a host whose adapter cannot set the marker; a piped "y" proves nothing.
     Otherwise the owner answers ``question`` with y/N; any other answer raises ``Declined``.
+    After their yes, what this command logs goes in the owner store as proof (SR-537), so it
+    counts and passes at commit, merge and push.
     """
+    from iaso import log
+
     refuse_under_marker(command)
     answer = owner_terminal_answer(f"{question} [y/N] ")
     if answer is None:
@@ -137,6 +167,7 @@ def require_owner(command: str, question: str) -> None:
                       "(stdin and stdout both terminals; in mintty, prefix winpty).")
     if answer.strip().lower() not in ("y", "yes"):
         raise Declined(f"iaso {command}: nothing written")
+    log.OWNER_HOOK = True   # for the rest of this process, which is this one command
 
 
 def _names(items: Sequence[Mapping[str, Any]]) -> str:

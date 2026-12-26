@@ -582,9 +582,9 @@ def _unproven(core: Any, dec: str) -> list[Any]:
     entries = list(core.log_read("events", ["approval"]))
     aside = ownerstore.aside(core.root, entries)
     return [e for e in entries
-            if e.payload.get("by") == "owner" and ownerstore.choice_of(e)[0] == dec
+            if ownerstore.claims_owner(e) and ownerstore.choice_of(e)[0] == dec
             and ":" not in e.name and not ownerstore.is_aside(core.root, e, aside)
-            and not ownerstore.holds(core.root, e, pushed=True)]
+            and not ownerstore.holds(core.root, e)]
 
 
 def _settled(core: Any, dec: str) -> bool:

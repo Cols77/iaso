@@ -421,7 +421,7 @@ def test_a_missing_decision_or_no_core_is_no_error(raised: tuple[Path, Path, Any
 
 class Held:
     """report-de87da57: a choice whose only approval is in the owner's name with no proof, saved
-    in main and not pushed yet. It confirms the choice and holds every push."""
+    in main and not pushed yet. It confirms nothing (SR-673) and holds every push."""
 
     def __init__(self, mine: Path, dec: str, patch: pytest.MonkeyPatch) -> None:
         from awareness.gitrepo import run_git
@@ -503,7 +503,7 @@ def held(raised: tuple[Path, Path, Any], monkeypatch: pytest.MonkeyPatch) -> Hel
 def test_the_same_pick_again_frees_the_push(held: Held) -> None:
     held.claim()
     held.claim()
-    assert _state(held.mine, held.dec) == ("feat-x's version", "confirmed")
+    assert _state(held.mine, held.dec) == ("feat-x's version", "proposed")
     assert [f"iaso conflict ask {held.dec}" in line for line in held.lines()] == [True, True]
     held.pick("feat-x's version")
     assert held.lines() == []
@@ -579,7 +579,7 @@ def test_the_agents_own_run_of_the_answer_step_proves_nothing(held: Held) -> Non
     apply_asked(open_core(held.mine), [(held.mine, filed)], [
         {"question": q["question"], "answer": "feat-x's version", "options": q["options"]}])
     held.save()
-    assert len(held.lines()) == 1
+    assert len(held.lines()) == 2                    # what it wrote has no proof either
 
 
 @pytest.mark.sr("SR-539")
@@ -637,11 +637,11 @@ def test_a_list_the_store_lacks_or_of_another_decision_sets_nothing_aside(held: 
     listed = {**old.payload, "by": "owner-answer", "aside": [ownerstore.own_digest(old)],
               "answer": {"digest": "sha256:" + "0" * 64}}
     entry, _path = held.write("20261220T000000.000003Z-ffffffff.json", listed)
-    assert len(held.lines()) == 1
+    assert len(held.lines()) == 2                    # the list has no proof either
     listed["records"] = [{"id": "DEC-999", "hash": old.payload["records"][0]["hash"]}]
     entry, _path = held.write("20261220T000000.000004Z-ffffffff.json", listed)
     ownerstore.record(held.mine, entry)             # the owner's, but about another decision
-    assert len(held.lines()) == 1
+    assert len(held.lines()) == 2
 
 
 def _listing(held: Held, old: Any, **over: Any) -> dict[str, Any]:
@@ -711,6 +711,7 @@ def test_only_an_answer_that_is_the_owners_sets_anything_aside(held: Held) -> No
     from iaso import ownerstore
 
     held.claim()
+    held.git(held.mine, "update-ref", "refs/remotes/origin/main", "HEAD")    # so it counts
     [old] = held.approvals()
     # neither stored nor landed: written in the work copy only
     _entry, path = held.write("20261220T000000.000006Z-cdcdcdcd.json", _listing(held, old),
@@ -745,3 +746,50 @@ def test_an_entry_no_digest_can_be_taken_of_is_held(held: Held) -> None:
         '"digest":"x","payload":{"by":"owner","note":"\\ud800"}}\n', encoding="utf-8")
     held.save()
     assert len(held.lines()) == 1
+
+
+# SR-673: iaso's own library can log an answer copying iaso's question, and an approval citing it
+
+
+def _invent(held: Held) -> None:
+    from iaso.awareness import answer
+
+    core = open_core(held.mine)
+    early = answer.early_of(core.index()[held.dec])
+    logged = core.log_append("events", "question-answer", {
+        "question": core.index()[held.dec].fields["question"], "answer": "feat-x's version",
+        "options": answer.filed_options(early), "via": "question-tool", "session": "s1"})
+    answer.record_answer(core, early, "feat-x", by="owner-answer",
+                         answer={"digest": logged.digest})
+    held.save()
+
+
+@pytest.mark.sr("SR-673")
+def test_an_invented_answer_and_its_approval_count_for_nothing(held: Held) -> None:
+    _invent(held)
+    assert _state(held.mine, held.dec) == ("feat-x's version", "proposed")
+    [line] = held.lines()
+    assert "approval entry" in line and f"iaso conflict ask {held.dec}" in line
+    held.pick("both, combined")         # the owner's real answer sets the invented one aside
+    assert _state(held.mine, held.dec) == ("both, combined", "confirmed")
+    assert held.lines() == []
+
+
+@pytest.mark.sr("SR-673")
+def test_a_real_answer_rewritten_after_it_was_saved_counts_for_nothing(held: Held) -> None:
+    from iaso import log
+
+    held.pick("feat-x's version")
+    held.git(held.mine, "update-ref", "refs/remotes/origin/main", "HEAD")
+    [real] = held.approvals()
+    path = held.mine / ".iaso" / "log" / real.name
+    entry = json.loads(path.read_text("utf-8"))
+    entry["payload"]["note"] = "invented"
+    entry["digest"] = log.entry_digest(entry)
+    path.write_bytes(log.canonical_json(entry) + b"\n")
+    assert _state(held.mine, held.dec)[1] == "proposed"         # before any commit
+    held.base = held.git(held.mine, "rev-parse", "HEAD").strip()
+    held.save()
+    assert _state(held.mine, held.dec)[1] == "proposed"
+    [line] = held.lines()
+    assert "changed after it was saved" in line

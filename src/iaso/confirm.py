@@ -154,6 +154,11 @@ def entry_problem(entry: LogEntry, prompt_digests: set[str],
         if entry.kind != "approval" or not isinstance(answer, Mapping) \
                 or not answer.get("digest"):
             return f"owner-answer {entry.kind} cites no logged question-tool answer"
+        if core is not None:
+            from iaso import ownerstore
+
+            if not ownerstore.holds(core.root, entry):   # SR-673: a script can log both
+                return f"owner-answer {entry.kind} {NOT_IN_STORE}"
         return None
     if by == "auto-judge":
         if entry.kind != "approval":

@@ -1,0 +1,139 @@
+"""SR-537, SR-673: what counts as the owner's word. An entry in their name counts with proof on this
+machine, or once the remote's default branch holds the same words; what they do in their own
+terminal gets that proof, and an agent's shell never does."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from conftest import git
+
+from iaso import approvals, guard, log, ownerstore
+from iaso.api import open_core
+from iaso.boundary import premerge
+from iaso.capture import evaluatorpref, judgecmd
+from iaso.verify import policy
+
+REAL_TERMINAL_CHECK = approvals.owner_terminal_answer
+
+
+@pytest.fixture(autouse=True)
+def no_owner_hook(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No hook of the owner's runs here, unlike in the other tests."""
+    monkeypatch.setattr(log, "OWNER_HOOK", False)
+
+
+def _forge(repo: Path) -> Path:
+    """A setting in the owner's name that a script logged with iaso's own library and iaso then
+    saved on main itself."""
+    entry = open_core(repo).log_append("events", "config",
+                                       {evaluatorpref.KEY: evaluatorpref.ALWAYS, "by": "owner"})
+    log.commit_written()
+    assert git(repo, "log", "-1", "--format=%s").strip() == log.RECORDS_SUBJECT
+    return repo / ".iaso" / "log" / entry.name
+
+
+def _counts(repo: Path) -> bool:
+    return evaluatorpref.always(open_core(repo))
+
+
+@pytest.mark.sr("SR-673")
+def test_an_entry_iaso_saved_on_main_itself_proves_nothing_and_holds_the_push(repo: Path) -> None:
+    """With no remote too: only this machine's proof counts there."""
+    base = git(repo, "rev-parse", "HEAD").strip()
+    path = _forge(repo)
+    assert not _counts(repo)
+    [line] = premerge.owner_holds(repo, base)
+    assert path.name in line and "makes the setting again" in line
+
+
+@pytest.mark.sr("SR-673")
+def test_another_developers_entry_counts_once_it_is_on_the_remote(repo: Path) -> None:
+    """They landed it from their machine, whose store has the proof this one lacks. Until this
+    machine sees it on the remote, it counts for nothing here."""
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _forge(repo)
+    assert not _counts(repo)            # on the local main only
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    assert _counts(repo)
+
+
+@pytest.mark.sr("SR-673")
+@pytest.mark.parametrize("spaced", [False, True])
+def test_the_remote_proves_its_own_words_only(repo: Path, spaced: bool) -> None:
+    """``spaced``: the file on the remote is not laid out as iaso writes it now."""
+    path = _forge(repo)
+    if spaced:
+        path.write_text(json.dumps(json.loads(path.read_text("utf-8"))) + "\n", "utf-8")
+        git(repo, "commit", "-q", "--no-verify", "-a", "-m", "laid out")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    assert _counts(repo)
+    entry = json.loads(path.read_text("utf-8"))
+    entry["at"] = "2026-12-20T00:00:00Z"
+    entry["digest"] = log.entry_digest(entry)
+    path.write_bytes(log.canonical_json(entry) + b"\n")
+    assert not _counts(repo)            # rewritten, before any commit
+    git(repo, "commit", "-q", "--no-verify", "-a", "-m", "rewrite")
+    assert not _counts(repo)
+
+
+SETTINGS = {
+    "evaluator": lambda core: evaluatorpref.set_terminal(core, evaluatorpref.ALWAYS),
+    "auto-approve": lambda core: judgecmd.auto_approve(core, False),
+    "waiver": lambda core: policy.waive(core, "sha256:" + "1" * 64, "a doc change"),
+}
+
+
+@pytest.mark.sr("SR-537")
+@pytest.mark.parametrize("setting", SETTINGS)
+def test_what_the_owner_does_in_their_terminal_passes_at_commit_merge_and_push(
+        repo: Path, monkeypatch: pytest.MonkeyPatch, setting: str) -> None:
+    base = git(repo, "rev-parse", "HEAD").strip()
+    monkeypatch.setenv("PYTHONPATH", str(Path(premerge.__file__).parents[2]))
+    premerge.install_pre_commit_hook(repo, sys.executable)
+    entry = SETTINGS[setting](open_core(repo))
+    assert ownerstore.recorded(repo, entry)
+    git(repo, "add", "-A", "-f")
+    git(repo, "commit", "-q", "-m", "their setting")     # through the commit check
+    assert premerge.owner_holds(repo, base) == []        # what the merge and the push read
+
+
+@pytest.mark.sr("SR-537")
+@pytest.mark.parametrize("setting", SETTINGS)
+def test_a_no_or_an_agents_shell_gets_no_proof(repo: Path, monkeypatch: pytest.MonkeyPatch,
+                                               setting: str) -> None:
+    monkeypatch.setattr(approvals, "owner_terminal_answer", lambda question: "n")
+    with pytest.raises(approvals.Declined):
+        SETTINGS[setting](open_core(repo))
+    monkeypatch.setattr(approvals, "owner_terminal_answer", REAL_TERMINAL_CHECK)
+    with pytest.raises(PermissionError):                 # no terminal
+        SETTINGS[setting](open_core(repo))
+    monkeypatch.setattr(approvals, "_interactive", lambda: True)
+    monkeypatch.setattr(approvals, "_under_an_agent", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda question: "y")
+    with pytest.raises(PermissionError):                 # a terminal the agent made up
+        SETTINGS[setting](open_core(repo))
+    assert log.OWNER_HOOK is False
+    assert not [e for e in open_core(repo).events() if e.payload.get("by") == "owner"]
+
+
+@pytest.mark.sr("SR-537")
+@pytest.mark.skipif(not Path("/proc/self/environ").exists(), reason="reads /proc")
+def test_a_terminal_started_under_an_agent_is_known_without_the_marker(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """The shell between them dropped the marker; the process above still carries it."""
+    src = str(Path(approvals.__file__).parents[1])
+    ask = "from iaso.approvals import _under_an_agent; print(_under_an_agent())"
+    drop = ("import os, subprocess, sys; os.environ.pop(sys.argv[1], None); "
+            "subprocess.run([sys.executable, '-c', sys.argv[2]])")
+    out = subprocess.run([sys.executable, "-c", drop, guard.MARKER_NAME, ask], text=True,
+                         capture_output=True, check=True,
+                         env={**os.environ, "PYTHONPATH": src, guard.MARKER_NAME: "a-host"})
+    assert out.stdout.strip() == "True"
+    monkeypatch.setattr(guard, "MARKER_NAME", "NO_SUCH_MARKER_HERE")
+    assert approvals._under_an_agent() is False          # the owner's own terminal

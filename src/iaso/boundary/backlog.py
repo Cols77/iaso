@@ -34,9 +34,8 @@ def _git(root: Path, *args: str) -> str | None:
 
 
 def taken(core: Any) -> Mapping[str, Any] | None:
-    """The owner's latest list ``{at, proofs, sets, questions}``, or None. Asked by digest
-    alone: an entry only committed on the default branch is not enough here, since iaso
-    commits every entry there itself."""
+    """The owner's latest list ``{at, proofs, sets, questions}``, or None. Only this machine's
+    store proves it: a list the remote holds is another checkout's backlog."""
     from iaso import ownerstore
 
     found = None
@@ -44,7 +43,7 @@ def taken(core: Any) -> Mapping[str, Any] | None:
         payload = entry.payload
         if entry.kind == "config" and isinstance(payload.get(KEY), Mapping) \
                 and payload.get("by") == "owner" and entry.marker == "none" \
-                and ownerstore.holds(core.root, {"digest": entry.digest}):
+                and ownerstore.recorded(core.root, entry):
             found = payload[KEY]
     return found
 

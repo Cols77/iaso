@@ -2,14 +2,20 @@
 
 Their digests are kept one file each in ``<git common dir>/iaso-owner``, outside every work
 copy and untracked. A reader that decides an entry is the owner's asks ``holds``; the entry's
-own ``by`` and ``marker`` prove nothing, since a shell command can write both. An entry
-already landed on the default branch counts too: the merge check (SR-539) held it there
-unless a store had it, and another clone or developer has no store of this machine's."""
+own ``by`` and ``marker`` prove nothing, since a shell command can write both. An entry the
+remote's default branch holds with the same words counts too (SR-673): the push check (SR-539)
+held it there unless a store had it, and another clone or developer has no store of this
+machine's. The local default branch proves nothing: iaso saves its log there itself.
+
+shortcut: ``refs/remotes/origin`` is git's to move, so a command moving it by hand passes an
+entry off as pushed; upgrade by asking the remote itself."""
 
 from __future__ import annotations
 
 import contextlib
 import functools
+import hashlib
+import json
 import os
 import subprocess
 import time
@@ -18,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from iaso.log import SCHEMA, entry_digest
+from iaso.normalize import canonical_json
 from iaso.paths import IasoPaths
 
 
@@ -114,24 +121,58 @@ def choice_of(entry: Any) -> tuple[str, str]:
 
 
 @functools.lru_cache(maxsize=8)
-def _landed(root: str, tip: str) -> frozenset[str]:
-    """The log entry files tracked at the default branch's tip ``tip``."""
-    out = subprocess.run(["git", "-C", root, "ls-tree", "-r", "--name-only", tip, ".iaso/log/"],
+def _landed(root: str, tip: str) -> Mapping[str, str]:
+    """The log entry files tracked at ``tip``: name -> git's hash of the file."""
+    out = subprocess.run(["git", "-C", root, "ls-tree", "-r", tip, ".iaso/log/"],
                          capture_output=True, text=True, check=False)
-    return frozenset(line.removeprefix(".iaso/log/") for line in out.stdout.splitlines())
+    rows = (line.partition("\t") for line in out.stdout.splitlines())
+    return {path.removeprefix(".iaso/log/"): meta.split()[2] for meta, _, path in rows}
+
+
+def _said(entry: Any) -> Mapping[str, Any]:
+    """What a log entry says, as its file holds it; a dict is taken as it is."""
+    if isinstance(entry, Mapping):
+        return entry
+    payload = entry.payload if entry.stored_payload is None else entry.stored_payload
+    return {"v": SCHEMA, "kind": entry.kind, "at": entry.at, "marker": entry.marker,
+            "payload": payload, "prev": entry.prev}
 
 
 def own_digest(entry: Any) -> str:
     """The digest of what a log entry says, whatever digest it names as its own; "" for text no
     digest can be taken of."""
-    if not isinstance(entry, Mapping):
-        payload = entry.payload if entry.stored_payload is None else entry.stored_payload
-        entry = {"v": SCHEMA, "kind": entry.kind, "at": entry.at, "marker": entry.marker,
-                 "payload": payload, "prev": entry.prev}
     try:
-        return entry_digest(entry)
+        return entry_digest(_said(entry))
     except UnicodeError:
         return ""
+
+
+def _same_words(root: str, blob: str, entry: Any) -> bool:
+    """The file git calls ``blob`` says what ``entry`` says."""
+    mine = own_digest(entry)
+    if not mine:
+        return False
+    raw = canonical_json({**_said(entry), "digest": mine}) + b"\n"    # as ``log`` writes it
+    algorithm = "sha1" if len(blob) == 40 else "sha256"
+    if hashlib.new(algorithm, b"blob %d\0" % len(raw) + raw).hexdigest() == blob:
+        return True     # the usual case, with no git run
+    out = subprocess.run(["git", "-C", root, "cat-file", "blob", blob], capture_output=True,
+                         check=False)
+    try:
+        there = json.loads(out.stdout)
+    except ValueError:
+        return False
+    return isinstance(there, dict) and own_digest(there) == mine
+
+
+def claims_owner(entry: Any) -> bool:
+    """The entry says it is the owner's word: anything ``by: owner``, and an approval citing an
+    answer of theirs. A rejection citing one only corrects the judge's reading, and gives
+    nothing."""
+    kind, payload = (entry.get("kind"), entry.get("payload")) if isinstance(entry, Mapping) \
+        else (entry.kind, entry.payload)
+    by = payload.get("by") if isinstance(payload, Mapping) else None
+    return by == "owner" or (by == "owner-answer" and kind == "approval")
 
 
 def _names_its_own(entry: Any) -> bool:
@@ -169,15 +210,14 @@ def aside(root: Path | str | None, entries: Iterable[Any]) -> set[tuple[str, str
 
 def is_aside(root: Path | str | None, entry: Any, listed: Collection[tuple[str, str]]) -> bool:
     """``entry`` is on the list (``aside``); one the store holds is the owner's, never aside."""
-    payload = entry.get("payload") if isinstance(entry, Mapping) else entry.payload
-    return bool(listed) and payload.get("by") == "owner" \
+    return bool(listed) and claims_owner(entry) \
         and (choice_of(entry)[0], own_digest(entry)) in listed \
         and not (root is not None and recorded(root, entry))
 
 
-def holds(root: Path | str, entry: Any, *, pushed: bool = False) -> bool:
-    """The entry is the owner's: the store holds it, or it landed on the default branch.
-    ``pushed``: on the remote's default branch, when there is one, as a push sees it."""
+def holds(root: Path | str, entry: Any) -> bool:
+    """The entry is the owner's: the store holds it, or the remote's default branch does, with
+    the same words."""
     if recorded(root, entry):
         return True
     if not _names_its_own(entry):
@@ -188,10 +228,8 @@ def holds(root: Path | str, entry: Any, *, pushed: bool = False) -> bool:
         return False
     from iaso.boundary.premerge import default_branch_of
 
-    branch = default_branch_of(Path(root))
-    for ref in ([f"refs/remotes/origin/{branch}"] if pushed else []) + [branch]:
-        tip = subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "-q", ref],
-                             capture_output=True, text=True, check=False).stdout.strip()
-        if tip:
-            return name in _landed(str(root), tip)
-    return False
+    ref = f"refs/remotes/origin/{default_branch_of(Path(root))}"
+    tip = subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "-q", ref],
+                         capture_output=True, text=True, check=False).stdout.strip()
+    blob = _landed(str(root), tip).get(name) if tip else None
+    return blob is not None and _same_words(str(root), blob, entry)
