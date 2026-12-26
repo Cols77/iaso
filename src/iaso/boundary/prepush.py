@@ -118,12 +118,14 @@ def hook_bases(root: Path, lines: Iterable[str], default_base: str) -> list[tupl
     return out
 
 
-def owner_bases(root: Path, lines: Iterable[str], default_base: str) -> list[tuple[str, str]]:
-    """``[(local ref, base)]`` to look for owner entries from (SR-539): what the remote has. A new
+def owner_bases(root: Path, lines: Iterable[str],
+                default_base: str) -> list[tuple[str, str, str]]:
+    """``[(local ref, base, pushed sha)]`` to look for owner entries from (SR-539): what the
+    remote has, up to what git pushes, whatever the ref names by now. A new
     ref starts where it left the remote's default branch, or from nothing: the local default
     branch proves no entry, iaso saves its log there itself. A push ``hook_bases`` refuses is
     left out."""
-    out: list[tuple[str, str]] = []
+    out: list[tuple[str, str, str]] = []
     for line in lines:
         parts = line.split()
         if len(parts) < 4 or not parts[1].strip("0"):
@@ -135,5 +137,5 @@ def owner_bases(root: Path, lines: Iterable[str], default_base: str) -> list[tup
                                                  os.devnull) or ""
         elif _git(root, "cat-file", "-e", f"{remote_sha}^{{commit}}") is None:
             continue
-        out.append((local_ref, remote_sha))
+        out.append((local_ref, remote_sha, local_sha))
     return out

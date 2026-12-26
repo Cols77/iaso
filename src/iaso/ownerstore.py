@@ -195,8 +195,8 @@ def _began(root: Path | str) -> str:
 
 def is_old(root: Path | str, entry: Any) -> bool:
     """An approval in the owner's name dated before proof was kept here (the owner, 2026-12-26:
-    without proof it counts for nothing and holds no push). The date is the entry's own claim:
-    one dated back gains nothing, since ``list_old`` lists it as well."""
+    without proof it counts for nothing and holds no push). The date is the entry's own claim, so
+    it lets nothing through by itself: only ``list_old``'s list does."""
     kind, at = (entry.get("kind"), entry.get("at")) if isinstance(entry, Mapping) \
         else (entry.kind, entry.at)
     return kind == "approval" and claims_owner(entry) and str(at or "") < _began(root)
@@ -207,7 +207,7 @@ def aside(root: Path | str | None, entries: Iterable[Any]) -> set[str]:
     the remote too, where the words alone would make them count. A list without proof lists
     nothing; ``root`` None (no store to read) takes it."""
     return {str(digest) for entry in entries
-            if entry.kind == "config" and isinstance(entry.payload.get("aside"), list)
+            if isinstance(entry.payload.get("aside"), list)
             and (root is None or holds(root, entry)) for digest in entry.payload["aside"]}
 
 
@@ -217,16 +217,27 @@ def is_aside(root: Path | str | None, entry: Any, listed: Collection[str]) -> bo
         and not (root is not None and recorded(root, entry))
 
 
-def list_old(core: Any) -> None:
-    """Write down which old approvals (``is_old``) have no proof, here or on the remote.
-    shortcut: a push made before any landing goes out ahead of its list, which follows with the
-    next one; upgrade when a push can wait for iaso's own commit."""
+def list_old(core: Any) -> bool:
+    """Write down which old approvals (``is_old``) of the default branch have no proof, here or
+    on the remote; whether there was one to add. Only what that branch itself holds, checked
+    out: one a merge or another branch brings is held there, and may be a colleague's own. A
+    remote whose default branch was never fetched may hold them: nothing is listed then."""
+    from iaso.boundary.premerge import _git, default_branch_of
+
+    root = Path(core.root)
+    main = default_branch_of(root)
+    if (_git(root, "symbolic-ref", "--short", "-q", "HEAD") or "").strip() != main or (
+            (_git(root, "remote") or "").strip()
+            and _git(root, "rev-parse", "-q", "--verify", f"refs/remotes/origin/{main}") is None):
+        return False
+    tracked = _landed(str(root), (_git(root, "rev-parse", "HEAD") or "").strip())
     entries = list(core.log_read("events", ["approval", "config"]))
-    listed = aside(core.root, entries)
-    old = [own_digest(e) for e in entries if ":" not in e.name and is_old(core.root, e)
-           and not is_aside(core.root, e, listed) and not holds(core.root, e)]
+    listed = aside(root, (e for e in entries if e.kind == "config"))
+    old = [own_digest(e) for e in entries if e.name in tracked and is_old(root, e)
+           and not is_aside(root, e, listed) and not holds(root, e)]
     if old:
-        record(core.root, core.log_append("events", "config", {"by": "iaso", "aside": old}))
+        record(root, core.log_append("events", "config", {"by": "iaso", "aside": old}))
+    return bool(old)
 
 
 def holds(root: Path | str, entry: Any) -> bool:

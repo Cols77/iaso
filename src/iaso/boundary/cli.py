@@ -129,17 +129,26 @@ def _take_backlog(core: Any, commit: str, base: str) -> int:
 
 
 def _hook_pre_push(core: Any, run_full: bool) -> int:
-    from iaso import ownerstore
+    from iaso import log, ownerstore
+
+    listed = ownerstore.list_old(core)
+    code = _check_push(core, run_full)
+    if listed:      # saved last: what is pushed was chosen before, without it
+        print("iaso pre-push: iaso wrote down which approvals from before it kept proof count for "
+              "nothing; push again and they hold nothing", *log.commit_written(core.root), sep="\n")
+    return code
+
+
+def _check_push(core: Any, run_full: bool) -> int:
     from iaso.boundary import backlog
     from iaso.boundary.landed import landed
     from iaso.boundary.premerge import default_branch_of, owner_holds
     from iaso.boundary.prepush import hook_bases, owner_bases
 
-    ownerstore.list_old(core)
     settings = merge_settings(core)
     lines = sys.stdin.read().splitlines()
     # SR-539: every pushed ref is checked for owner words the owner store lacks
-    held = [(ref, owner_holds(Path(core.root), base, ref)) for ref, base in
+    held = [(ref, owner_holds(Path(core.root), base, sha)) for ref, base, sha in
             owner_bases(Path(core.root), lines, str(settings["default_base"]))]
     bases = hook_bases(Path(core.root), lines, str(settings["default_base"]))
     held = [(ref, why) for ref, why in held if why]     # one ref may be pushed to two places

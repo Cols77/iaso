@@ -126,8 +126,8 @@ def _under_an_agent() -> bool:
             program = Path(program.lstrip("-")).name
             named = [(above / "comm").read_text("utf-8", "replace").strip(), program]
             if _RUNS_SCRIPTS.fullmatch(program):
-                named += [Path(a).name.removesuffix(".js") for a in args if a[:1] != "-"][:1]
-            if AGENTS & set(named):
+                named += [Path(a).name for a in args if a[:1] != "-"][:1]
+            if AGENTS & {n.removesuffix(".exe").removesuffix(".js") for n in named}:
                 return True
         except OSError:
             pass

@@ -1,0 +1,212 @@
+"""SR-539: an approval in the owner's name from before this machine kept proof, and without any,
+counts for nothing and holds no push; a forgery dated back gets nowhere, and no colleague's real
+approval is taken away. Through iaso's own git hooks, a real remote and other clones."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+from awareness.gitrepo import requirement
+from conftest import git
+
+from iaso import log, ownerstore, validate
+from iaso.api import open_core
+from iaso.approvals import approval_items
+from iaso.boundary import premerge, prepush
+from iaso.paths import IasoPaths
+
+pytestmark = pytest.mark.sr("SR-539")
+
+LONG_AGO = 1_000_000_000
+
+
+@pytest.fixture
+def world(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
+    """A project with one requirement, pushed; proof is kept from now on; iaso's hooks run."""
+    monkeypatch.setattr(log, "OWNER_HOOK", False)
+    monkeypatch.setenv("PYTHONPATH", str(Path(premerge.__file__).parents[2]))
+    requirement(repo, "SR-001", "greets", "The tool greets.")
+    _save(repo, "record")
+    bare = tmp_path / "far.git"
+    git(repo, "clone", "-q", "--bare", str(repo), str(bare))
+    git(repo, "remote", "add", "origin", str(bare))
+    git(repo, "fetch", "-q", "origin")
+    ownerstore.record(repo, {"note": "first proof"})
+    premerge.install_pre_commit_hook(repo, sys.executable)
+    prepush.install_pre_push_hook(repo, sys.executable)
+    return repo, bare
+
+
+def _save(root: Path, message: str) -> None:
+    git(root, "add", "-A", "-f")
+    git(root, "commit", "-q", "--no-verify", "-m", message)
+
+
+def _approve(root: Path, at: float, proof: bool = False) -> None:
+    entry: dict[str, Any] = {
+        "v": 1, "kind": "approval", "marker": "none", "prev": None,
+        "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at)),
+        "payload": {"by": "owner", "records": approval_items(open_core(root), ["SR-001"])}}
+    entry["digest"] = log.entry_digest(entry)
+    folder = IasoPaths(root).log_kind_dir("approval")
+    folder.mkdir(parents=True, exist_ok=True)
+    name = time.strftime("%Y%m%dT%H%M%S", time.gmtime(at)) + ".000001Z-abababab.json"
+    (folder / name).write_bytes(log.canonical_json(entry) + b"\n")
+    if proof:
+        ownerstore.record(root, entry)
+
+
+def _state(root: Path) -> str:
+    return open_core(root).status(["SR-001"])["SR-001"].confirmation
+
+
+def _clone(bare: Path, to: Path, *args: str) -> Path:
+    git(bare, "clone", "-q", *args, str(bare), str(to))
+    git(to, "config", "user.email", "x@example.com")
+    git(to, "config", "user.name", "X")
+    return to
+
+
+def _push(root: Path, *refs: str) -> tuple[int, str]:
+    done = subprocess.run(["git", "push", "origin", *refs], cwd=root, capture_output=True,
+                          text=True, check=False)
+    return done.returncode, done.stdout + done.stderr
+
+
+def _errors(root: Path) -> list[Any]:
+    return [f for f in validate.validate(open_core(root))
+            if f.severity == "error" and f.code == "approval"]
+
+
+def test_an_old_approval_of_main_holds_no_push_and_counts_nowhere(
+        world: tuple[Path, Path], tmp_path: Path) -> None:
+    """A landing lists it, as here; its push goes through with the list."""
+    repo, bare = world
+    _approve(repo, LONG_AGO)
+    _save(repo, "saved before iaso kept proof")
+    assert ownerstore.list_old(open_core(repo))
+    log.commit_written(repo)
+    code, said = _push(repo, "main")
+    assert code == 0, said
+    git(repo, "fetch", "-q")
+    assert _state(repo) == "proposed" and _errors(repo) == []
+    assert _state(_clone(bare, tmp_path / "other")) == "proposed"
+    assert not ownerstore.list_old(open_core(repo))         # once is enough
+
+
+def test_with_no_landing_since_the_push_is_only_to_be_repeated(
+        world: tuple[Path, Path], tmp_path: Path) -> None:
+    repo, bare = world
+    _approve(repo, LONG_AGO)
+    _save(repo, "saved before iaso kept proof")
+    code, said = _push(repo, "main")
+    assert code == 1 and "push again" in said
+    code, said = _push(repo, "main")
+    assert code == 0, said
+    assert _state(_clone(bare, tmp_path / "other")) == "proposed"
+
+
+@pytest.mark.parametrize("how", ["not checked out", "log left out", "checked out"])
+def test_a_forgery_dated_back_on_a_branch_is_held(world: tuple[Path, Path], how: str) -> None:
+    repo, _bare = world
+    git(repo, "checkout", "-q", "-b", "side")
+    _approve(repo, LONG_AGO)
+    git(repo, "add", "-A", "-f")
+    assert subprocess.run(["git", "commit", "-q", "-m", "c"], cwd=repo, capture_output=True,
+                          check=False).returncode == 1
+    _save(repo, "past the commit check")
+    if how == "not checked out":
+        git(repo, "checkout", "-q", "main")
+    elif how == "log left out":
+        git(repo, "sparse-checkout", "set", "--no-cone", "/*", "!/.iaso/log/")
+    for _again in range(2):
+        code, said = _push(repo, "side:main")
+        assert code == 1 and "abababab" in said
+
+
+def test_a_colleagues_real_approval_is_held_until_they_land_it_never_listed(
+        world: tuple[Path, Path], tmp_path: Path) -> None:
+    theirs, bare = world
+    mine = _clone(bare, tmp_path / "mine")
+    git(theirs, "checkout", "-q", "-b", "feat")
+    _approve(theirs, time.time() - 3600, proof=True)
+    _save(theirs, "their approval")
+    git(theirs, "push", "-q", "--no-verify", "origin", "feat")
+    ownerstore.record(mine, {"note": "proof kept here from today only"})
+    git(mine, "fetch", "-q")
+    [held] = premerge.owner_holds(mine, "origin/main", "origin/feat")
+    assert "another developer's counts once they push it" in held
+    git(theirs, "push", "-q", "--no-verify", "origin", "feat:main")
+    git(mine, "pull", "-q", "--no-verify", "origin", "main")
+    assert not ownerstore.list_old(open_core(mine)) and _state(mine) == "confirmed"
+
+
+def test_a_clone_that_never_fetched_the_default_branch_lists_nothing(
+        world: tuple[Path, Path]) -> None:
+    repo, _bare = world
+    _approve(repo, LONG_AGO)
+    _save(repo, "old")
+    git(repo, "update-ref", "-d", "refs/remotes/origin/main")
+    assert not ownerstore.list_old(open_core(repo))
+    git(repo, "remote", "remove", "origin")                 # no remote at all: nobody else's
+    assert ownerstore.list_old(open_core(repo))
+
+
+def test_only_an_old_approval_of_the_default_branch_is_listed(world: tuple[Path, Path]) -> None:
+    repo, _bare = world
+    _approve(repo, time.time() + 60)                        # new
+    _save(repo, "new")
+    assert not ownerstore.list_old(open_core(repo)) and _errors(repo)
+    git(repo, "reset", "-q", "--hard", "HEAD~1")
+    _approve(repo, LONG_AGO)                                # old, not saved in any commit
+    assert not ownerstore.list_old(open_core(repo))
+    git(repo, "checkout", "-q", "-b", "side")
+    _save(repo, "old, on another branch")
+    assert not ownerstore.list_old(open_core(repo))
+
+
+def test_with_no_proof_kept_yet_nothing_is_old(world: tuple[Path, Path]) -> None:
+    repo, _bare = world
+    shutil.rmtree(IasoPaths(repo).owner_store())
+    _approve(repo, LONG_AGO)
+    _save(repo, "old")
+    assert not ownerstore.list_old(open_core(repo))
+    assert len(premerge.owner_holds(repo, "origin/main")) == 1
+
+
+def test_an_agents_own_list_takes_nothing_away_and_is_held(world: tuple[Path, Path]) -> None:
+    repo, _bare = world
+    _approve(repo, LONG_AGO)
+    _save(repo, "old")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")     # on the remote: it counts
+    [entry] = open_core(repo).log_read("events", ["approval"])
+    log.append_many(IasoPaths(repo), "events", [("config", {"by": "iaso",
+                                                            "aside": [entry.digest]})])
+    git(repo, "add", "-A", "-f")
+    assert subprocess.run(["git", "commit", "-q", "-m", "c"], cwd=repo, capture_output=True,
+                          check=False).returncode == 1
+    _save(repo, "past the commit check")
+    assert _state(repo) == "confirmed" and _push(repo, "main")[0] == 1
+    ownerstore.record(repo, entry)
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")     # were it pushed all the same
+    assert _state(repo) == "confirmed"                              # proof here is never undone
+
+
+@pytest.mark.parametrize("name", ["no-such-host.exe", "no-such-host.js"])
+def test_an_agents_program_is_known_with_its_ending(tmp_path: Path, name: str) -> None:
+    program = tmp_path / name
+    program.write_text('#!/bin/sh\n"$@"\nexit $?\n', "utf-8")
+    program.chmod(0o755)
+    ask = ("from iaso import approvals; approvals.AGENTS = {'no-such-host'}; "
+           "print(approvals._under_an_agent())")
+    out = subprocess.run([str(program), sys.executable, "-c", ask], text=True, check=True,
+                         capture_output=True,
+                         env={**os.environ, "PYTHONPATH": str(Path(premerge.__file__).parents[2])})
+    assert out.stdout.strip() == "True"

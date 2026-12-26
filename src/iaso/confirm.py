@@ -211,7 +211,7 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
 
     entries = list(entries)
     root = None if core is None else core.root
-    aside = ownerstore.aside(root, entries)
+    aside = ownerstore.aside(root, (e for e in entries if e.kind == "config"))
     answers: dict[str, Mapping[str, Any]] = {}   # the owner's question-tool answers so far
     used: dict[str, str] = {}   # SR-259: answer digest -> the decision its approval confirmed
     bound: dict[str, Mapping[str, Any]] = {}     # SR-362: answer digest -> its bound 'asked'
