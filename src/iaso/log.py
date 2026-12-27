@@ -583,7 +583,9 @@ def _scan_dirs(paths: IasoPaths, stream: LogStream, dirs: list[tuple[str, str]],
 
 def _parse_entry(data: bytes) -> dict[str, Any] | None:
     try:
-        raw = json.loads(data)
+        # UTF-8 as ``append`` writes it: bytes would let json read UTF-16 or a byte-order mark,
+        # which git's text search (the owner checks) does not see
+        raw = json.loads(data.decode("utf-8"))
     except ValueError:
         return None
     return raw if isinstance(raw, dict) else None

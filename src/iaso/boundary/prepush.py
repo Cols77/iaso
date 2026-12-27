@@ -12,12 +12,13 @@ range less what the landings in it already checked (``landed``, report-ba903806)
 
 from __future__ import annotations
 
+import os
 import subprocess
 from collections.abc import Iterable
 from pathlib import Path
 
 HOOK_MARKER = "# iaso pre-push hook"
-ZERO = "0" * 40
+ZERO = "0" * 40     # 64 of them in a SHA-256 repository
 
 
 class ForeignHookError(RuntimeError):
@@ -103,10 +104,10 @@ def hook_bases(root: Path, lines: Iterable[str], default_base: str) -> list[tupl
         if len(parts) < 4:
             continue
         local_ref, local_sha, _remote_ref, remote_sha = parts[:4]
-        if local_sha == ZERO:
+        if not local_sha.strip("0"):
             continue
         base = None
-        if remote_sha != ZERO:
+        if remote_sha.strip("0"):
             known = _git(root, "cat-file", "-e", f"{remote_sha}^{{commit}}") is not None
             out.append((local_ref, remote_sha if known else ""))
             continue
@@ -114,4 +115,27 @@ def hook_bases(root: Path, lines: Iterable[str], default_base: str) -> list[tupl
             base = _git(root, "merge-base", default_base, local_sha)
         if base:
             out.append((local_ref, base))
+    return out
+
+
+def owner_bases(root: Path, lines: Iterable[str],
+                default_base: str) -> list[tuple[str, str, str]]:
+    """``[(local ref, base, pushed sha)]`` to look for owner entries from (SR-539): what the
+    remote has, up to what git pushes, whatever the ref names by now. A new
+    ref starts where it left the remote's default branch, or from nothing: the local default
+    branch proves no entry, iaso saves its log there itself. A push ``hook_bases`` refuses is
+    left out."""
+    out: list[tuple[str, str, str]] = []
+    for line in lines:
+        parts = line.split()
+        if len(parts) < 4 or not parts[1].strip("0"):
+            continue
+        local_ref, local_sha, _remote_ref, remote_sha = parts[:4]
+        if not remote_sha.strip("0"):
+            remote_sha = _git(root, "merge-base", f"refs/remotes/origin/{default_base}",
+                              local_sha) or _git(root, "hash-object", "-t", "tree",
+                                                 os.devnull) or ""
+        elif _git(root, "cat-file", "-e", f"{remote_sha}^{{commit}}") is None:
+            continue
+        out.append((local_ref, remote_sha, local_sha))
     return out

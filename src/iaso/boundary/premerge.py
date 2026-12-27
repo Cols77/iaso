@@ -175,28 +175,32 @@ def land_hook_text(interpreter: str) -> str:
             + launcher.git_hook_line(interpreter, LAND_HOOK, f"merge-check --hook {LAND_HOOK}"))
 
 
+# Exits at once unless the commit adds or changes a log entry that may be in the owner's name: one
+# with the word "owner" or "owner-answer", or an escaped letter that could hide it. A changed entry
+# starts the check whatever it says: iaso never changes one, and ``-G`` sees changed lines only. Git
+# failing (no commit yet) starts it too. ``-a`` and ``--no-renames``: neither a "binary" attribute
+# nor a rename hides an entry.
+_DIFF = "git diff-index --cached --quiet -a --no-renames --no-ext-diff --no-textconv --diff-filter="
+_NO_OWNER_ENTRY = (_DIFF + "MT HEAD -- .iaso/log 2>/dev/null && "
+                   + _DIFF + "A -G'\"owner(-answer)?\"|\\\\u00[2-7]' HEAD -- .iaso/log "
+                   "2>/dev/null && exit 0")
+
+
 def pre_commit_hook_text(interpreter: str) -> str:
-    """pre-commit: its shell line exits at once unless the commit adds a log entry that may be
-    in the owner's name: one with the word ``"owner"``, or an escaped letter that could hide it.
-    Git failing (no commit yet) starts the check. ``-a`` and ``--no-renames``: neither a
-    "binary" attribute nor a rename hides an entry."""
     return (f"#!/bin/sh{NL}{PRE_COMMIT_MARKER} (written by iaso; holds a commit that adds an "
-            f"owner entry the owner store lacks){NL}"
-            "git diff-index --cached --quiet -a --no-renames --no-ext-diff --no-textconv "
-            "--diff-filter=A -G'\"owner\"|\\\\u00[2-7]' HEAD -- .iaso/log 2>/dev/null "
-            f"&& exit 0{NL}"
+            f"owner entry the owner store lacks){NL}{_NO_OWNER_ENTRY}{NL}"
             + launcher.git_hook_line(interpreter, PRE_COMMIT, f"merge-check --hook {PRE_COMMIT}"))
 
 
 def refresh_pre_commit_hook(root: Path) -> None:
     """A repository adopted before the commit check was always on (SR-539) gets its hook, or a
-    new one in place of the one with a switch. A foreign hook is left."""
+    new one in place of one that checks less. A foreign hook is left."""
     import sys
 
     path = hook_path(root, PRE_COMMIT)
     text = path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
     adopted = (HOOK, COMMIT_HOOK, POST_HOOK, LAND_HOOK)
-    if (PRE_COMMIT_MARKER in text and "iaso.preCommitCheck" in text) or (
+    if (PRE_COMMIT_MARKER in text and _NO_OWNER_ENTRY not in text) or (
             not path.exists() and any(hook_state(root, h) == "iaso" for h in adopted)):
         install_pre_commit_hook(root, sys.executable)
 
@@ -215,10 +219,10 @@ def run_pre_commit(core: Any) -> int:
     held = owner_entries(root, first, tree)
     for sha, _ in incoming_heads(root) if held else ():
         added = owner_entries(root, sha, tree)
-        held = [line for line in held if line in added]
+        held = {path: line for path, line in held.items() if path in added}
     if held:
         print(owner_text.COMMIT_HELD)
-        print(NL.join(held))
+        print(NL.join(held.values()))
     return 1 if held else 0
 
 
@@ -698,63 +702,63 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     return _with_lines(report)
 
 
-def _set_aside(root: Path, tip: str) -> set[tuple[str, str]]:
-    """``ownerstore.aside`` of the answers in ``tip`` that this machine's store holds. Every log
-    entry is one line, in its own file or in an archive."""
-    import json
-
-    from iaso import ownerstore
-
-    found = []
-    for line in (_git(root, "grep", "-h", "-F", '"aside"', tip, "--",
-                      ".iaso/log/approval") or "").splitlines():
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(entry, dict) and ownerstore.recorded(root, entry):
-            found.append(entry)
-    return ownerstore.aside(root, found)
+OWNER_AGAIN = {"config": "makes the setting again in their own terminal",
+               "waiver": "waives it again in their own terminal"}
+OWNER_NEXT = ("the owner takes it out with `git restore --source={base} --staged --worktree "
+              "--ignore-skip-worktree-bits -- {path}` on that branch and commits, and, if it was "
+              "theirs, {again}; another developer's counts once they push it to the remote's "
+              "default branch themselves")
 
 
-def owner_entries(root: Path, base: str, tip: str = "HEAD") -> list[str]:
-    """SR-539: the log entries ``base..tip`` adds that claim ``by: owner`` (an approval, a
-    setting, a waiver) and that the owner store lacks, one line each. ``tip`` is a commit or a
-    tree."""
+def owner_entries(root: Path, base: str, tip: str = "HEAD") -> dict[str, str]:
+    """SR-539: the log entries ``base..tip`` adds or changes that claim to be the owner's word
+    (``ownerstore.claims_owner``) and that neither the owner store nor the remote's default
+    branch holds: path -> the line that says so and what to do next. ``tip`` is a commit or a
+    tree. An old one with no proof is no exception here: ``ownerstore.archive_old`` takes it out
+    of the default branch at the landing, or at the first push, so it holds none (EX-4)."""
     import json
 
     from iaso import ownerstore
 
     root = Path(root)
-    out: list[str] = []
-    added = (_git(root, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=A", base, tip,
-                  "--", ".iaso/log") or "").split("\0")
-    aside: set[tuple[str, str]] | None = None
-    for path in sorted(p for p in added if p.endswith(".json")):
+    out: dict[str, str] = {}
+    fields = (_git(root, "diff", "--name-status", "-z", "--no-renames", "--diff-filter=AMT", base,
+                   tip, "--", ".iaso/log") or "").split("\0")
+    changes = [(p, s) for p, s in zip(fields[1::2], fields[::2], strict=False)
+               if p.endswith(".json")]
+    if len(changes) > 50:    # one read of them all, not one git run each
+        found = subprocess.run(["git", "grep", "--no-color", "-a", "-l", "-z", "-E",
+                                r'"owner(-answer)?"|\\u00[2-7]', tip, "--", ".iaso/log"],
+                               cwd=root, capture_output=True, text=True, check=False)
+        if found.returncode in (0, 1):      # 1: none; anything else: read them one by one
+            named = set(found.stdout.split("\0"))
+            changes = [(p, s) for p, s in changes if f"{tip}:{p}" in named]
+    for path, status in sorted(changes):
         try:
             entry = json.loads(_git(root, "show", f"{tip}:{path}") or "")
         except ValueError:
             continue
-        payload = entry.get("payload") if isinstance(entry, dict) else None
-        if isinstance(payload, dict) and payload.get("by") == "owner" \
-                and not ownerstore.recorded(root, entry):
-            if aside is None:
-                aside = _set_aside(root, tip)
-            if ownerstore.is_aside(root, entry, aside):
-                continue
-            dec = ownerstore.choice_of(entry)[0]
-            again = f"; iaso conflict ask {dec} asks the owner again" if dec else ""
-            out.append(f"  {entry.get('kind')} entry {path} says it is the owner's; the owner "
-                       f"store does not hold it{again}")
+        if isinstance(entry, dict) and ownerstore.claims_owner(entry) \
+                and not ownerstore.recorded(root, entry) and not ownerstore.on_remote(
+                    root, path.removeprefix(".iaso/log/"), entry):
+            kind = str(entry.get("kind"))
+            changed = "" if status == "A" else ", and it was changed after it was saved"
+            following = OWNER_NEXT.format(base=base[:12], path=path, again=OWNER_AGAIN.get(
+                kind, "answers when iaso asks again"))
+            out[path] = (f"  {kind} entry {path} says it is the owner's; the owner store does "
+                         f"not hold it{changed}; {following}")
     return out
 
 
 def owner_holds(root: Path, base: str, tip: str = "HEAD") -> list[str]:
-    """SR-539: ``owner_entries``, and each new ``freeze`` path, one line each."""
+    """SR-539: ``owner_entries``, and each new ``freeze`` path, one line each. From nothing (the
+    first push of a project) every path would be new: they count from the local default branch."""
     import yaml
 
     root = Path(root)
-    out = owner_entries(root, base, tip)
+    out = list(owner_entries(root, base, tip).values())
+    if _git(root, "cat-file", "-e", f"{base}^{{commit}}") is None:
+        base = (_git(root, "merge-base", default_branch_of(root), tip) or tip).strip()
 
     def frozen(rev: str) -> set[str]:
         try:

@@ -557,7 +557,8 @@ def status_cases(core: Any, session: str, queued_line: str) -> list[dict]:
 # --------------------------------------------------------------------------- the job
 
 
-def _commit(root: Path, removed: list[str], archived: list[str], head: str) -> None:
+def _commit(root: Path, removed: list[str], archived: list[str], head: str,
+            subject: str = "") -> None:
     """One tidy commit of exactly these paths (``removed`` already staged by ``git rm``); the
     owner's other staged work stays staged."""
     from iaso import log
@@ -568,7 +569,7 @@ def _commit(root: Path, removed: list[str], archived: list[str], head: str) -> N
     # report-32da0a3d: the trailer names SR-296 only where that record exists (iaso's own
     # repository); in an adopting project it would name a requirement it does not hold
     own = (state_dir(root) / "requirements" / "SR-296.md").is_file()
-    message = tidy_subject(head) + (chr(10) * 2 + "SR: SR-296" if own else "")
+    message = subject or tidy_subject(head) + (chr(10) * 2 + "SR: SR-296" if own else "")
     try:
         for attempt in range(5):  # a git process just after the merge may still hold index.lock
             try:
@@ -716,7 +717,7 @@ def land(root: Path, head: str, before: str, session: str | None = None,
     """Run the landing's steps once; the result is also the marker's content. ``checked``: the
     merge check let this landing through; without it the next push judges the landing.
     ``merged_by``: the session given the notes about the ideas (SR-649)."""
-    from iaso import debug
+    from iaso import debug, ownerstore
     from iaso.api import open_core
     from iaso.understand import backlog, files, summary
 
@@ -737,6 +738,7 @@ def land(root: Path, head: str, before: str, session: str | None = None,
     ended: list[str] = []
     proofs: list[str] = []
     words_back: list[str] = []
+    approvals_back: list[str] = []
     closed: list[str] = []
     notes: list[str] = []
 
@@ -770,8 +772,8 @@ def land(root: Path, head: str, before: str, session: str | None = None,
         # SR-329: the shared entries the landing job wrote ride the tidy commit, never another
         # session's; judgment entries are ignored by git, the compaction archives them (SR-376)
         shared = log.shared_written(root)
-        if removed or built or archived or shared:
-            _commit(root, [*removed, *built], [*archived, *shared], head)
+        if removed or built or archived or shared or approvals_back:
+            _commit(root, [*removed, *built], [*archived, *shared, *approvals_back], head)
 
     def do_ideas() -> None:
         from iaso import ideas
@@ -800,6 +802,10 @@ def land(root: Path, head: str, before: str, session: str | None = None,
     step("tidy", do_tidy)
     step("eval-scratch", lambda: swept.extend(sweep_eval_scratch(root)))
     step("compaction", do_compact)
+    # DEC-1168: only approvals with no proof that they are the owner's, which decide nothing; every
+    # other approval stays one tracked file each (SR-376)
+    step("old-approvals", lambda: archived.extend(ownerstore.archive_old(open_core(root))))
+    step("approvals-back", lambda: approvals_back.extend(ownerstore.bring_back(open_core(root))))
     step("build", do_build)
     step("commit", do_commit)
     step("worktrees", do_worktrees)

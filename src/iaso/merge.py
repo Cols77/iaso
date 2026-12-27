@@ -174,7 +174,7 @@ def approved_ends(core: Core) -> dict[str, set[str]]:
 
     index = core.index()
     out: dict[str, set[str]] = {}
-    pairs = checked_entries(core.events(), core.config.approve.affirmations)
+    pairs = checked_entries(core.events(), core.config.approve.affirmations, core=core)
     for entry, problem, items in pinned_through_renumbers(core, pairs):
         if problem is not None or entry.kind != "approval":
             continue

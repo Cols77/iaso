@@ -2,22 +2,29 @@
 
 Their digests are kept one file each in ``<git common dir>/iaso-owner``, outside every work
 copy and untracked. A reader that decides an entry is the owner's asks ``holds``; the entry's
-own ``by`` and ``marker`` prove nothing, since a shell command can write both. An entry
-already landed on the default branch counts too: the merge check (SR-539) held it there
-unless a store had it, and another clone or developer has no store of this machine's."""
+own ``by`` and ``marker`` prove nothing, since a shell command can write both. An entry the
+remote's default branch holds with the same words counts too (SR-537): the push check (SR-539)
+held it there unless a store had it, and another clone or developer has no store of this
+machine's. The local default branch proves nothing: iaso saves its log there itself.
+
+shortcut: ``refs/remotes/origin`` is git's to move, so a command moving it by hand passes an
+entry off as pushed; upgrade by asking the remote itself."""
 
 from __future__ import annotations
 
 import contextlib
 import functools
+import hashlib
+import json
 import os
 import subprocess
 import time
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 from iaso.log import SCHEMA, entry_digest
+from iaso.normalize import canonical_json
 from iaso.paths import IasoPaths
 
 
@@ -101,37 +108,59 @@ def set_aside(path: Path) -> None:
         path.replace(path.with_name(path.name + ".unreadable"))
 
 
-def choice_of(entry: Any) -> tuple[str, str]:
-    """``(decision, side)`` of an approval of one conflict decision, else ``("", "")``."""
-    kind, payload = (entry.get("kind"), entry.get("payload")) if isinstance(entry, Mapping) \
-        else (entry.kind, entry.payload)
-    records, choice = (payload.get("records"), payload.get("choice")) \
-        if kind == "approval" and isinstance(payload, Mapping) else (None, None)
-    if not (isinstance(records, list) and len(records) == 1 and isinstance(records[0], Mapping)
-            and isinstance(choice, Mapping)):
-        return "", ""
-    return str(records[0].get("id") or ""), str(choice.get("take") or "")
-
-
 @functools.lru_cache(maxsize=8)
-def _landed(root: str, tip: str) -> frozenset[str]:
-    """The log entry files tracked at the default branch's tip ``tip``."""
-    out = subprocess.run(["git", "-C", root, "ls-tree", "-r", "--name-only", tip, ".iaso/log/"],
+def _landed(root: str, tip: str) -> Mapping[str, str]:
+    """The log entry files tracked at ``tip``: name -> git's hash of the file."""
+    out = subprocess.run(["git", "-C", root, "ls-tree", "-r", tip, ".iaso/log/"],
                          capture_output=True, text=True, check=False)
-    return frozenset(line.removeprefix(".iaso/log/") for line in out.stdout.splitlines())
+    rows = (line.partition("\t") for line in out.stdout.splitlines())
+    return {path.removeprefix(".iaso/log/"): meta.split()[2] for meta, _, path in rows}
+
+
+def _said(entry: Any) -> Mapping[str, Any]:
+    """What a log entry says, as its file holds it; a dict is taken as it is."""
+    if isinstance(entry, Mapping):
+        return entry
+    payload = entry.payload if entry.stored_payload is None else entry.stored_payload
+    return {"v": SCHEMA, "kind": entry.kind, "at": entry.at, "marker": entry.marker,
+            "payload": payload, "prev": entry.prev}
 
 
 def own_digest(entry: Any) -> str:
     """The digest of what a log entry says, whatever digest it names as its own; "" for text no
     digest can be taken of."""
-    if not isinstance(entry, Mapping):
-        payload = entry.payload if entry.stored_payload is None else entry.stored_payload
-        entry = {"v": SCHEMA, "kind": entry.kind, "at": entry.at, "marker": entry.marker,
-                 "payload": payload, "prev": entry.prev}
     try:
-        return entry_digest(entry)
+        return entry_digest(_said(entry))
     except UnicodeError:
         return ""
+
+
+def _same_words(root: str, blob: str, entry: Any) -> bool:
+    """The file git calls ``blob`` says what ``entry`` says."""
+    mine = own_digest(entry)
+    if not mine:
+        return False
+    raw = canonical_json({**_said(entry), "digest": mine}) + b"\n"    # as ``log`` writes it
+    algorithm = "sha1" if len(blob) == 40 else "sha256"
+    if hashlib.new(algorithm, b"blob %d\0" % len(raw) + raw).hexdigest() == blob:
+        return True     # the usual case, with no git run
+    out = subprocess.run(["git", "-C", root, "cat-file", "blob", blob], capture_output=True,
+                         check=False)
+    try:
+        there = json.loads(out.stdout.decode("utf-8"))      # as ``log`` reads an entry
+    except ValueError:
+        return False
+    return isinstance(there, dict) and own_digest(there) == mine
+
+
+def claims_owner(entry: Any) -> bool:
+    """The entry says it is the owner's word: anything ``by: owner``, and an approval citing an
+    answer of theirs. A rejection citing one only corrects the judge's reading, and gives
+    nothing."""
+    kind, payload = (entry.get("kind"), entry.get("payload")) if isinstance(entry, Mapping) \
+        else (entry.kind, entry.payload)
+    by = payload.get("by") if isinstance(payload, Mapping) else None
+    return by == "owner" or (by == "owner-answer" and kind == "approval")
 
 
 def _names_its_own(entry: Any) -> bool:
@@ -150,48 +179,105 @@ def recorded(root: Path | str, entry: Any) -> bool:
     return target is not None and target.is_file()
 
 
-def aside(root: Path | str | None, entries: Iterable[Any]) -> set[tuple[str, str]]:
-    """``(decision, digest)`` of the approvals the owner's later answers set aside
-    (report-de87da57): approvals in the owner's name with no proof, which their answer to the same
-    question replaces. They hold no push and confirm nothing. Only an answer that is itself the
-    owner's counts, and only for its own decision; ``root`` None (no store to read) takes it."""
-    out: set[tuple[str, str]] = set()
-    for entry in entries:
-        payload = entry.get("payload") if isinstance(entry, Mapping) else entry.payload
-        listed = payload.get("aside") if isinstance(payload, Mapping) else None
-        if not isinstance(listed, list) or payload.get("by") != "owner-answer":
-            continue
-        dec, _side = choice_of(entry)
-        if dec and (root is None or holds(root, entry)):
-            out.update((dec, str(digest)) for digest in listed)
-    return out
+@functools.lru_cache(maxsize=8)
+def _oldest(store: Path, _changed: int) -> str:
+    times = [e.stat().st_mtime for e in os.scandir(store) if e.is_file()]
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(min(times))) if times else ""
 
 
-def is_aside(root: Path | str | None, entry: Any, listed: Collection[tuple[str, str]]) -> bool:
-    """``entry`` is on the list (``aside``); one the store holds is the owner's, never aside."""
-    payload = entry.get("payload") if isinstance(entry, Mapping) else entry.payload
-    return bool(listed) and payload.get("by") == "owner" \
-        and (choice_of(entry)[0], own_digest(entry)) in listed \
-        and not (root is not None and recorded(root, entry))
+def _began(root: Path | str) -> str:
+    """When this machine began to keep proof here: the time of its store's oldest file, "" when
+    it holds none."""
+    store = IasoPaths(Path(root)).owner_store()
+    return "" if store is None or not store.is_dir() else _oldest(store, store.stat().st_mtime_ns)
 
 
-def holds(root: Path | str, entry: Any, *, pushed: bool = False) -> bool:
-    """The entry is the owner's: the store holds it, or it landed on the default branch.
-    ``pushed``: on the remote's default branch, when there is one, as a push sees it."""
+def is_old(root: Path | str, entry: Any) -> bool:
+    """An approval in the owner's name dated before proof was kept here (the owner, 2026-12-26:
+    without proof it counts for nothing and holds no push). The date is the entry's own claim, so
+    it lets nothing through by itself: ``archive_old`` puts the entry where it never counts."""
+    kind, at = (entry.get("kind"), entry.get("at")) if isinstance(entry, Mapping) \
+        else (entry.kind, entry.at)
+    return kind == "approval" and claims_owner(entry) and str(at or "") < _began(root)
+
+
+def archive_old(core: Any) -> list[str]:
+    """Archive the old approvals (``is_old``) of the default branch that have no proof; the
+    changed paths. An archived entry counts only with this machine's proof, never through the
+    remote, and one put back is held like any new one. Left alone, and so held at the push:
+    what the default branch itself does not hold, and what someone else's commit brought, a
+    colleague's real one with its proof on their machine. A remote whose default branch was
+    never fetched may hold them all, unless it has none yet."""
+    from iaso import log
+    from iaso.boundary.premerge import _git, default_branch_of
+
+    root = Path(core.root)
+    main = default_branch_of(root)
+    if (_git(root, "symbolic-ref", "--short", "-q", "HEAD") or "").strip() != main or any(
+            (root / ".git" / name).exists() for name in log._IN_PROGRESS):
+        return []
+    tracked = _landed(str(root), (_git(root, "rev-parse", "HEAD") or "").strip())
+    old = [e.name for e in core.log_read("events", ["approval"])
+           if e.name in tracked and is_old(root, e) and not holds(root, e)]
+    if not old or ((_git(root, "remote") or "").strip()
+                   and _git(root, "rev-parse", "-q", "--verify",
+                            f"refs/remotes/origin/{main}") is None
+                   and _git(root, "ls-remote", "origin", f"refs/heads/{main}") != ""):
+        return []
+    brought: dict[str, set[str]] = {}       # entry -> who committed it, by the commits' authors
+    author = ""
+    for line in (_git(root, "log", "-c", "--no-renames", "--diff-filter=A", "--format=author %ae",
+                      "--name-only", "HEAD", "--", ".iaso/log/approval") or "").splitlines():
+        if line.startswith("author "):
+            author = line.removeprefix("author ")
+        elif line:
+            brought.setdefault(line.removeprefix(".iaso/log/"), set()).add(author)
+    me = (_git(root, "var", "GIT_AUTHOR_IDENT") or "").partition("<")[2].partition(">")[0]
+    return log.archive(core.paths, [n for n in old if brought.get(n) == {me}])
+
+
+def bring_back(core: Any) -> list[str]:
+    """Give an archived approval this machine has the proof of its own file again; the paths
+    written. Another machine of the owner's archived the copy it took in by hand, and dropped the
+    original with it; once this one's is on the remote's default branch, it counts there too. One
+    of replaced records only stays: the landing's compaction put it there, and would again."""
+    from iaso import log
+    from iaso.boundary.landing import named_records
+
+    index, statuses = core.index(), core.status()
+    folder = core.paths.log_kind_dir("approval")
+    live = {e.digest for e in core.log_read("events", ["approval"]) if ":" not in e.name}
+    back = []
+    for _kind, _part, _number, line in log.segment_lines(core.paths, "events", {"approval"}):
+        raw = log._parse_entry(line)
+        name = raw and log.migrated_name(raw)
+        if name and raw["digest"] not in live and recorded(core.root, raw) and any(
+                i in index and statuses[i].superseded_by is None
+                for i in named_records(raw["payload"])):
+            log._write_new(core.paths, folder, line + b"\n", [name])
+            live.add(raw["digest"])
+            back.append((folder / name).relative_to(core.paths.root).as_posix())
+    return back
+
+
+def holds(root: Path | str, entry: Any) -> bool:
+    """The entry is the owner's: the store holds it, or the remote's default branch does, with
+    the same words."""
     if recorded(root, entry):
         return True
     if not _names_its_own(entry):
         return False
-    name = getattr(entry, "name", "") or (entry.get("name", "") if isinstance(entry, Mapping)
-                                           else "")
+    return on_remote(root, getattr(entry, "name", ""), entry)
+
+
+def on_remote(root: Path | str, name: str, entry: Any) -> bool:
+    """The remote's default branch holds the log entry file ``name`` with ``entry``'s words."""
     if not name or ":" in name:
         return False
     from iaso.boundary.premerge import default_branch_of
 
-    branch = default_branch_of(Path(root))
-    for ref in ([f"refs/remotes/origin/{branch}"] if pushed else []) + [branch]:
-        tip = subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "-q", ref],
-                             capture_output=True, text=True, check=False).stdout.strip()
-        if tip:
-            return name in _landed(str(root), tip)
-    return False
+    ref = f"refs/remotes/origin/{default_branch_of(Path(root))}"
+    tip = subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "-q", ref],
+                         capture_output=True, text=True, check=False).stdout.strip()
+    blob = _landed(str(root), tip).get(name) if tip else None
+    return blob is not None and _same_words(str(root), blob, entry)
