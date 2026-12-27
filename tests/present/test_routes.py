@@ -22,7 +22,7 @@ def _command_file_verbs() -> set[str]:
     verbs = {part.split()[0] for part in hint.split('"')[1].split("|")}
     verbs |= set(re.findall(r"Bash\(\{iaso\} ([a-z-]+):\*\)", text))
     verbs |= set(re.findall(r"`\{iaso\} ([a-z-]+)", text))
-    return verbs - {"go", "undo"}      # typed as the whole message: the prompt hook does them
+    return verbs - {"go", "undo", "idea"}      # typed by the owner: the prompt hook does them
 
 
 def _help_verbs() -> set[str]:

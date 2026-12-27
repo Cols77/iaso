@@ -14,18 +14,30 @@ from iaso.contracts import Job
 KIND = "coverage"
 
 
-def _inputs(core: Any, session: str, intent: str, requirements: list[str], since: str) -> dict:
+def _messages(core: Any, session: str, since: str) -> list[dict[str, Any]]:
+    """The owner's messages of the loop; an idea typed in passing is no part of it (SR-646)."""
+    from iaso import ideas
     from iaso.approvals import is_owner_entry
 
-    words = []
+    found = []
     for line in core.paths.prompt_lines():
         try:
             entry = json.loads(line)
         except ValueError:
             continue
         if isinstance(entry, dict) and entry.get("session") == session and is_owner_entry(entry) \
-                and str(entry.get("at") or "") >= since:
-            words.append(str(entry.get("text") or ""))
+                and str(entry.get("at") or "") >= since and not ideas.in_passing(entry):
+            found.append(entry)
+    return found
+
+
+def owner_words(core: Any, session: str, since: str) -> list[str]:
+    return [str(e.get("text") or "") for e in _messages(core, session, since)
+            if not e.get("question")]
+
+
+def _inputs(core: Any, session: str, intent: str, requirements: list[str], since: str) -> dict:
+    words = owner_words(core, session, since)
     answers = _answers(core, session, since)
     index = core.index()
 
@@ -57,7 +69,10 @@ def _answers(core: Any, session: str, since: str) -> list[dict[str, str]]:
     from iaso.words import events_of
 
     seen: set[tuple[str, str, str]] = set()
-    out: list[dict[str, str]] = []
+    # SR-650: the yes that started the loop on an idea was given in another session
+    out: list[dict[str, str]] = [
+        {"question": str(e["question"]), "answer": str(e.get("text") or "")}
+        for e in _messages(core, session, since) if e.get("question")]
     for checkout in _checkouts(Path(core.root)):
         source = core if checkout == Path(core.root) else open_core(checkout)
         for e in events_of(source, ("question-answer",)):

@@ -276,6 +276,11 @@ def instruction_block(argv: Sequence[str], host: str, *, hooks: bool) -> str:
         f"  resolve them to records (`{iaso} explain`, `{iaso} status`, `{iaso} show`) "
         "and",
         "  answer in the owner's terms, not code terms.",
+        f"- `/iaso idea <words>` was saved by iaso as the owner's idea. `{iaso} ideas` lists "
+        "the ideas,",
+        f"  `{iaso} ideas next` prints the question that proposes one (`{iaso} ideas start "
+        "<id>` only on",
+        f"  their yes), and `{iaso} overview` says where the project stands.",
         f"- `/iaso models` (SR-481): run `{iaso} models menu --json`, ask the owner one "
         "question per part",
         "  with your question tool (current model named, recommended one first with its "

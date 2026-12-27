@@ -174,3 +174,10 @@ def test_the_evaluator_option_registers_with_a_mark_after_its_label(repo: Path,
 def test_an_option_that_only_mentions_the_evaluator_is_not_the_pick() -> None:
     assert not proof.is_evaluator_option("No evaluator: I check it myself")
     assert not proof.is_evaluator_option(None)
+
+
+@pytest.mark.sr("SR-646")
+def test_an_idea_about_the_evaluator_withdraws_nothing(repo: Path) -> None:
+    digest = _loop(repo, PICKED)
+    _say(repo, "/iaso idea make the evaluator faster", at="2026-12-01T00:05:00Z")
+    _pick(repo, digest)
