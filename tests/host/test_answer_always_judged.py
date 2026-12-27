@@ -452,6 +452,30 @@ def test_a_judge_job_left_waiting_in_a_work_copy_gets_a_worker_from_main(
     assert len(started) == 1                                # judged: nothing is left
 
 
+def test_a_judge_job_whose_worker_always_dies_is_given_up_and_said_once(
+        world: Path, hook_input: Any, write_record: Any, tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    tree = _branch(world, tmp_path)
+    files.write_json_atomic(files.session_dir(world, SESSION) / "host.json", {})
+    _statement(tree, "Public pages load within two seconds on a phone too", write_record)
+    _pick(world, hook_input, _raised_in(tree), "Every page")
+    [job] = judge_jobs(tree)
+    started: list[Path] = []
+    monkeypatch.setattr(worker, "start_detached", lambda root, session: started.append(root))
+    for _ in range(queue.RESTARTS_MAX):
+        queue.retry_elsewhere(open_core(world), SESSION)
+    assert len(started) == queue.RESTARTS_MAX and _notes(world) == "[]"
+    for _ in range(3):
+        queue.retry_elsewhere(open_core(world), SESSION)
+    assert len(started) == queue.RESTARTS_MAX
+    assert _notes(world).count("SR-001") == 1 and str(tree) in _notes(world)
+    # another job there is not held back by the one given up
+    other = files.make_job("judge", SESSION, "judge.v1", {"n": 2}, created=job.created)
+    files.write_json_atomic(jobs.job_path(tree, SESSION, other.id), files.job_to_json(other))
+    queue.retry_elsewhere(open_core(world), SESSION)
+    assert len(started) == queue.RESTARTS_MAX + 1
+
+
 def test_the_owners_words_stay_out_of_every_file_git_could_take(
         world: Path, hook_input: Any, write_record: Any, tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch) -> None:
