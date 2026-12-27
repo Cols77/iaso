@@ -86,7 +86,7 @@ def other_lines(core: Any, paths: Sequence[str]) -> list[str]:
     changed = set(paths)
     out = [f"  one wording for {e.payload.get('record')}, keeping what both branches ask for"
            for e in core.log_read("events", ["conflict-resolution"])
-           if e.payload.get("by") == BY and f".iaso/log/{e.name}" in changed]
+           if e.payload.get("by") == BY and any(p.endswith(f"/{e.name}") for p in changed)]
     since = (date.today() - timedelta(days=30)).strftime("%Y%m%d")   # a cap on the files read
     limits: dict[tuple[str, str], bool] = {}    # (record, limit) -> still in it as it is now
     for entry in _logged(core, "verdict", since):

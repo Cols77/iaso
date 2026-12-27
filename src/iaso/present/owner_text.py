@@ -106,9 +106,9 @@ TRIAL_HOLDS = ("held for the owner: this merge starts, extends or widens the tri
                "checks:")
 TRIAL_RELEASE = "  only the owner decides this; an agent asks them and waits"
 # SR-703: the trial's wording rule
-COMBINE_FIRST = ("The agent first writes one version that keeps everything both ask for (iaso "
-                 "conflict propose {ic} --file <fields.yaml>); iaso applies it when the judge "
-                 "agrees, and the owner is asked only when it would drop something")
+COMBINE_FIRST = ("The agent first writes one version that keeps everything both ask for; iaso "
+                 "applies it when the judge agrees, and the owner is asked only when it would "
+                 "drop something")
 COMBINED_KEEPS_BOTH = ("iaso: {record} \"{title}\" now holds the combined version: the judge finds "
                        "it keeps everything both ask for; it is listed at the landing")
 CONFLICTS_HEADER = "intent conflicts wait for your choice (/iaso conflicts):"

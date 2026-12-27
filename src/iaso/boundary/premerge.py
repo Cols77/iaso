@@ -1186,7 +1186,7 @@ def drift_lines(report: Any) -> list[str]:
                           owner_text.PREMERGE_VALIDATE_HEADER),
                          (report.stale_links, owner_text.PREMERGE_STALE_HEADER),
                          (report.untested_links, owner_text.PREMERGE_UNTESTED_HEADER),
-                         (report.trial, HEADER)):
+                         (getattr(report, "trial", ()), HEADER)):
         if rows:
             out += [header, *_capped(rows)]
     return out

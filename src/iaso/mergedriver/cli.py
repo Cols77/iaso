@@ -224,7 +224,8 @@ def _conflict(argv: list[str]) -> int:
 
             conflict = mod.find(core, ref)
             if not conflict.proposed and combinable(core, conflict):   # SR-703
-                raise mod.ConflictError(owner_text.COMBINE_FIRST.format(ic=conflict.ic))
+                raise mod.ConflictError(f"{owner_text.COMBINE_FIRST} (iaso conflict propose "
+                                        f"{conflict.ic} --file <fields.yaml>)")
             emit(mod.ask(core, ref, current_session(core.root), question=args.question,
                          header=args.header, options=args.options), True)
         except mod.ConflictError as exc:
