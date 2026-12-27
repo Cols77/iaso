@@ -35,6 +35,7 @@ def on_prompt(ctx: Any, core: Any, entry: Any) -> list[str]:
         read_job = read.on_prompt(ctx, core, entry)
         lines.extend(clarify.on_prompt(ctx, core, entry, after=read_job))
         queue.retry_failed(core, getattr(ctx, "session_id", ""))
+        queue.retry_elsewhere(core, getattr(ctx, "session_id", ""))
     except Exception:  # noqa: BLE001 - the prompt is never blocked
         return lines
     return lines
