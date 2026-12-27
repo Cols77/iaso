@@ -315,6 +315,8 @@ def test_an_approval_put_back_stays_taken_back_by_the_owners_later_word(
         "by": "owner", "records": approval_items(open_core(repo), ["SR-001"])})
     ownerstore.record(repo, entry)
     _save(repo, "taken back")
+    [kept] = IasoPaths(repo).log_kind_dir("approval").glob("archive*")
+    kept.write_bytes(kept.read_bytes() * 2)                 # as a merge settled by hand leaves it
     assert len(ownerstore.bring_back(open_core(repo))) == 1
     assert _state(repo) == "proposed"
 

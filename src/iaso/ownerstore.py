@@ -255,6 +255,7 @@ def bring_back(core: Any) -> list[str]:
                 i in index and statuses[i].superseded_by is None
                 for i in named_records(raw["payload"])):
             log._write_new(core.paths, folder, line + b"\n", [name])
+            live.add(raw["digest"])
             back.append((folder / name).relative_to(core.paths.root).as_posix())
     return back
 
