@@ -394,3 +394,36 @@ def test_another_remote_vouches_for_no_entry(world: tuple[Path, Path]) -> None: 
     git(repo, "fetch", "-q", "me")
     code, said = _push(repo, "main:side")
     assert code == 1 and name in said
+
+
+def _forged(repo: Path) -> str:
+    name = open_core(repo).log_append("events", "config", {
+        evaluatorpref.KEY: evaluatorpref.ALWAYS, "by": "owner"}).name
+    _save(repo, "forged")
+    return name
+
+
+@pytest.mark.parametrize("to", ["side", "main"])
+def test_a_pushed_name_with_spaces_is_checked_too(
+        world: tuple[Path, Path], to: str) -> None:  # noqa: F811
+    """git hands the hook the words the push names the commit by, spaces included."""
+    repo, _bare = world
+    name = _forged(repo)
+    git(repo, "commit", "-q", "--allow-empty", "--no-verify", "-m", "p q r")
+    code, said = _push(repo, f"HEAD^{{/p q r}}:refs/heads/{to}")
+    assert code == 1 and name in said
+
+
+def test_a_comparison_git_cannot_make_is_held(
+        world: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    repo, _bare = world
+    name = _forged(repo)
+    git(repo, "config", "diff.orderFile", "/nonexistent")     # git diff alone reads it
+    code, said = _push(repo, "main:side")
+    assert code == 1 and name in said
+    real = premerge._git
+    for kind in ("AMT", "MTD"):                         # entries added, entries taken away
+        monkeypatch.setattr(premerge, "_git", lambda root, *args, lost=kind, **kw: (
+            None if f"--diff-filter={lost}" in args else real(root, *args, **kw)))   # timed out
+        held = premerge.owner_entries(repo, "HEAD", "HEAD")
+        assert len(held) == 1 and "could not compare" in next(iter(held.values()))

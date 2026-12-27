@@ -723,6 +723,10 @@ OWNER_GONE = ("is the owner's, and this takes it away, so an earlier word of the
 _UNREAD: dict[str, Any] = {"unreadable": True}
 
 
+UNCOMPARED = ("  git could not compare {base} with {tip}, so nothing shows that no entry of the "
+              "owner's was forged or taken away; try again")
+
+
 def _entries_at(root: Path, places: Sequence[tuple[str, str]]) -> dict[tuple[str, str], Any]:
     """``(rev, path)`` -> the log entry there that may be the owner's (``_OWNER_WORDS``), {} for
     none, ``_UNREAD`` for one that cannot be read: one git process for them all."""
@@ -751,9 +755,12 @@ def _entries_at(root: Path, places: Sequence[tuple[str, str]]) -> dict[tuple[str
 def _changed_entries(root: Path, base: str, tip: str, changes: str
                      ) -> list[tuple[str, str, dict[str, Any], dict[str, Any]]]:
     """``(path, git's status, the entry at base, the entry at tip)`` of the log entry files
-    changed so (git's letters)."""
-    fields = (_git(root, "diff", "--name-status", "-z", "--no-renames", f"--diff-filter={changes}",
-                   base, tip, "--", ".iaso/log") or "").split("\0")
+    changed so (git's letters); one row with no path when git could not compare them."""
+    listed = _git(root, "diff-tree", "-r", "--name-status", "-z", "--no-renames",
+                  f"--diff-filter={changes}", base, tip, "--", ".iaso/log")
+    if listed is None:
+        return [("", "", {}, _UNREAD)]      # no answer is not "no entry"
+    fields = listed.split("\0")
     rows = sorted((p, s) for p, s in zip(fields[1::2], fields[::2], strict=False)
                   if p.endswith(".json"))
     found = _entries_at(root, [(rev, p) for p, s in rows for rev, none in ((base, "A"), (tip, "D"))
@@ -780,7 +787,9 @@ def owner_entries(root: Path, base: str, tip: str = "HEAD", starts: Sequence[str
             root, path.removeprefix(".iaso/log/"), entry)
 
     for path, status, _, entry in _changed_entries(root, base, tip, "AMT"):
-        if entry is _UNREAD:
+        if not path:
+            out[path] = UNCOMPARED.format(base=base[:12], tip=tip[:12])
+        elif entry is _UNREAD:
             out[path] = (f"  entry {path} names the owner and cannot be read here, though another "
                          "Python might; iaso writes none so: take it out")
         elif entry and ownerstore.claims_owner(entry) and not proven(entry, path) \
@@ -793,7 +802,9 @@ def owner_entries(root: Path, base: str, tip: str = "HEAD", starts: Sequence[str
                          f"not hold it{after}; {following}")
     for start in (base,) if starts is None else starts:
         for path, _, before, entry in _changed_entries(root, start, tip, "MTD"):
-            if path not in out and before and before != entry and _owners_word(before) \
+            if not path:
+                out[path] = UNCOMPARED.format(base=start[:12], tip=tip[:12])
+            elif path not in out and before and before != entry and _owners_word(before) \
                     and (starts is not None or before.get("kind") == "revocation"
                          or proven(before, path)) and not _all_replaced(root, tip, before):
                 out[path] = f"  {before['kind']} entry {path} " + OWNER_GONE.format(

@@ -100,7 +100,7 @@ def hook_bases(root: Path, lines: Iterable[str], default_base: str) -> list[tupl
     caller refuses the push (it once compared main with itself). A deleted ref is skipped."""
     out: list[tuple[str, str]] = []
     for line in lines:
-        parts = line.split()
+        parts = line.rsplit(" ", 3)     # the local ref may hold spaces: ``HEAD^{/a b}``
         if len(parts) < 4:
             continue
         local_ref, local_sha, _remote_ref, remote_sha = parts[:4]
@@ -135,7 +135,7 @@ def owner_bases(root: Path, lines: Iterable[str], default_base: str
     named = [(_git(root, "symbolic-ref", "-q", f"{r}HEAD") or "").removeprefix(r) for r in remotes]
     defaults = [d for d in dict.fromkeys((default_base, *named, "main", "master")) if d]
     for line in lines:
-        parts = line.split()
+        parts = line.rsplit(" ", 3)
         if len(parts) < 4 or not parts[1].strip("0"):
             continue
         local_ref, local_sha, remote_ref, remote_sha = parts[:4]
