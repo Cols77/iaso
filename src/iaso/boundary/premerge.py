@@ -714,7 +714,8 @@ def owner_entries(root: Path, base: str, tip: str = "HEAD") -> dict[str, str]:
     """SR-539: the log entries ``base..tip`` adds or changes that claim to be the owner's word
     (``ownerstore.claims_owner``) and that neither the owner store nor the remote's default
     branch holds: path -> the line that says so and what to do next. ``tip`` is a commit or a
-    tree."""
+    tree. An old one with no proof is no exception here: ``ownerstore.archive_old`` takes it out
+    of the default branch at the landing, or at the first push, so it holds none (EX-4)."""
     import json
 
     from iaso import ownerstore

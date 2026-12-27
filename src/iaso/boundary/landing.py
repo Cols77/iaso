@@ -801,6 +801,8 @@ def land(root: Path, head: str, before: str, session: str | None = None,
     step("tidy", do_tidy)
     step("eval-scratch", lambda: swept.extend(sweep_eval_scratch(root)))
     step("compaction", do_compact)
+    # DEC-1168: only approvals with no proof that they are the owner's, which decide nothing; every
+    # other approval stays one tracked file each (SR-376)
     step("old-approvals", lambda: archived.extend(ownerstore.archive_old(open_core(root))))
     step("build", do_build)
     step("commit", do_commit)
