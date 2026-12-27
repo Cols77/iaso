@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from awareness.gitrepo import requirement
+from awareness.gitrepo import requirement, write_record
 from conftest import git
 
 from iaso import log, ownerstore, validate
@@ -296,3 +296,45 @@ def test_the_owners_approval_copied_from_their_other_machine_counts_once_it_land
     git(here, "pull", "-q", "--no-verify", "origin", "main")
     assert _state(there) == _state(here) == "confirmed" and _errors(here) == []
     assert not ownerstore.archive_old(open_core(here))
+
+
+def _archived_with_its_receipt(root: Path) -> None:
+    """As another machine of the owner's leaves it, on the one that has the receipt."""
+    _approve(root, LONG_AGO, proof=True)
+    _save(root, "approval")
+    names = [e.name for e in open_core(root).log_read("events", ["approval"])]
+    assert log.archive(IasoPaths(root), names)
+    _save(root, "archived")
+
+
+def test_an_approval_put_back_stays_taken_back_by_the_owners_later_word(
+        world: tuple[Path, Path]) -> None:
+    repo, _bare = world
+    _archived_with_its_receipt(repo)
+    entry = log.append(IasoPaths(repo), "events", "revocation", {
+        "by": "owner", "records": approval_items(open_core(repo), ["SR-001"])})
+    ownerstore.record(repo, entry)
+    _save(repo, "taken back")
+    assert len(ownerstore.bring_back(open_core(repo))) == 1
+    assert _state(repo) == "proposed"
+
+
+def test_landings_do_not_move_an_approval_to_and_fro(world: tuple[Path, Path]) -> None:
+    """The compaction archives one whose records are all replaced: it is not put back."""
+    repo, _bare = world
+    _archived_with_its_receipt(repo)
+
+    def lands(message: str) -> str:
+        head = git(repo, "rev-parse", "HEAD").strip()
+        (repo / "note.txt").write_text(message, encoding="utf-8")
+        _save(repo, message)
+        landing.land(repo, git(repo, "rev-parse", "HEAD").strip(), head)
+        return git(repo, "log", "-1", "--format=%s", "--", ".iaso/log/approval") + git(
+            repo, "ls-files", ".iaso/log/approval")
+
+    back = lands("one")
+    assert ".json\n" in back and back == lands("two")
+    write_record(repo, "SR-002", "greets twice", statement="The tool greets twice.",
+                 links=[{"kind": "supersedes", "to": "SR-001"}])
+    away = lands("three")
+    assert ".json\n" not in away and away == lands("four")
