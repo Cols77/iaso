@@ -262,3 +262,37 @@ def test_a_forged_approval_landed_with_the_merge_hold_off_is_held_at_the_push(
     git(repo, "merge", "-q", "--no-ff", "-m", "land side", "side")
     code, said = _push(repo, "main")
     assert code == 1 and "abababab.json says it is the owner's" in said
+
+
+@pytest.mark.parametrize("other", ["rebases", "merges"])
+@pytest.mark.parametrize("take_in", ["cherry-pick", "merge -q --no-verify --no-edit"])
+def test_the_owners_approval_copied_from_their_other_machine_counts_once_it_lands(
+        world: tuple[Path, Path], tmp_path: Path, take_in: str, other: str) -> None:
+    """Same email on both: the copy is archived here, and the original counts once pushed."""
+    there, bare = world
+    here = _clone(bare, tmp_path / "here")
+    for key in ("user.email", "user.name"):
+        git(here, "config", key, git(there, "config", key).strip())
+    _approve(there, time.time() - 3600, proof=True)
+    _save(there, "approved on the other machine")
+    git(there, "push", "-q", "--no-verify", "origin", "main:feat")
+    git(here, "fetch", "-q")
+    ownerstore.record(here, {"note": "proof kept here from today only"})
+    git(here, *take_in.split(), "origin/feat")
+    assert _state(here) == "proposed"
+    landing._commit(here, [], ownerstore.archive_old(open_core(here)), "0" * 40)
+    git(here, "push", "-q", "--no-verify", "origin", "main")
+    assert _state(here) == "proposed"
+    git(there, "fetch", "-q")
+    git(there, *(("rebase", "-q") if other == "rebases" else
+                 ("merge", "-q", "--no-verify", "--no-edit")), "origin/main")
+    head = git(there, "rev-parse", "HEAD").strip()
+    landing.land(there, head, head)                         # puts it back, in its tidy commit
+    assert "abababab" not in git(there, "status", "--short")
+    assert not ownerstore.bring_back(open_core(there))
+    code, said = _push(there, "main")
+    assert code == 0, said
+    assert not ownerstore.bring_back(open_core(here))       # no proof of it on this one
+    git(here, "pull", "-q", "--no-verify", "origin", "main")
+    assert _state(there) == _state(here) == "confirmed" and _errors(here) == []
+    assert not ownerstore.archive_old(open_core(here))

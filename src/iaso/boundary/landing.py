@@ -738,6 +738,7 @@ def land(root: Path, head: str, before: str, session: str | None = None,
     ended: list[str] = []
     proofs: list[str] = []
     words_back: list[str] = []
+    approvals_back: list[str] = []
     closed: list[str] = []
     notes: list[str] = []
 
@@ -771,8 +772,8 @@ def land(root: Path, head: str, before: str, session: str | None = None,
         # SR-329: the shared entries the landing job wrote ride the tidy commit, never another
         # session's; judgment entries are ignored by git, the compaction archives them (SR-376)
         shared = log.shared_written(root)
-        if removed or built or archived or shared:
-            _commit(root, [*removed, *built], [*archived, *shared], head)
+        if removed or built or archived or shared or approvals_back:
+            _commit(root, [*removed, *built], [*archived, *shared, *approvals_back], head)
 
     def do_ideas() -> None:
         from iaso import ideas
@@ -804,6 +805,7 @@ def land(root: Path, head: str, before: str, session: str | None = None,
     # DEC-1168: only approvals with no proof that they are the owner's, which decide nothing; every
     # other approval stays one tracked file each (SR-376)
     step("old-approvals", lambda: archived.extend(ownerstore.archive_old(open_core(root))))
+    step("approvals-back", lambda: approvals_back.extend(ownerstore.bring_back(open_core(root))))
     step("build", do_build)
     step("commit", do_commit)
     step("worktrees", do_worktrees)
