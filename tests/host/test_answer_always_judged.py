@@ -20,7 +20,8 @@ from understand.test_judge_job import MESSAGE, SESSION, log_prompt, requirement_
 
 from iaso.api import open_core
 from iaso.capture.capture import capture
-from iaso.understand import cmd_clarify, files, judge, worker
+from iaso.contracts import JobError, JobResult
+from iaso.understand import cmd_clarify, files, jobs, judge, ledger, queue, worker
 
 world = importlib.import_module("host.test_answer_rejudge").world
 
@@ -171,6 +172,21 @@ def test_an_answer_that_cannot_be_queued_in_the_work_copy_is_said(
     monkeypatch.setattr("iaso.understand.queue.enqueue", refuse)
     _pick(world, hook_input, question, "Every page")
     assert "SR-001" in _notes(world) and "read-only" in _notes(world)
+
+
+def test_a_judge_job_that_failed_in_the_work_copy_is_retried_from_main(
+        world: Path, hook_input: Any, write_record: Any, tmp_path: Path) -> None:
+    tree = _branch(world, tmp_path)
+    _statement(tree, "Public pages load within two seconds on a phone too", write_record)
+    _pick(world, hook_input, _raised_in(tree), "Every page")
+    [job] = judge_jobs(tree)
+    jobs.write_result(tree, SESSION, JobResult(
+        job=job.id, status="error", finished="2026-01-01T00:00:00Z",
+        error=JobError(step="dispatch", message="no answer within 120 seconds")))
+    ledger.record(tree, SESSION, job.id)                     # the worker wrote it
+    assert queue.failures(open_core(tree), SESSION)
+    queue.retry_elsewhere(open_core(world), SESSION)        # what the prompt hook runs
+    assert jobs.result(tree, SESSION, job.id) is None
 
 
 def test_what_a_job_in_a_work_copy_says_reaches_the_session_in_main(

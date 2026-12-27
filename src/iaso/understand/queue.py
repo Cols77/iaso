@@ -39,17 +39,39 @@ def enqueue(core: Any, job: Job) -> None:
     return None
 
 
+def retry_elsewhere(core: Any, session: str) -> None:
+    """``retry_failed`` for this session's own jobs in the repository's other checkouts: an
+    answer about a branch's version is judged there, where this session's hooks never run."""
+    from iaso import log
+    from iaso.api import open_core
+
+    if core is None or os.environ.get("IASO_JOB"):
+        return
+    for root in log.sibling_roots(core.paths):
+        if files.results_dir(root, session).is_dir():
+            try:
+                _retry(open_core(root), session, own=True)
+            except Exception:  # noqa: BLE001 - a broken checkout never stops the others
+                continue
+
+
 def retry_failed(core: Any, session: str) -> list[str]:
     """Queue again the jobs whose result is an error (once per call; the worker runs a
     ``needs`` job before its dependent), when ``due``. Returns the ids put back."""
+    return _retry(core, session)
+
+
+def _retry(core: Any, session: str, *, own: bool = False) -> list[str]:
+    """``own``: no fixer's case is resumed or taken over from a gone session."""
     if core is None or os.environ.get("IASO_JOB"):
         return []
     root = Path(core.root)
     from iaso.understand import selfdebug
-    selfdebug.resume_picked(core, session)   # an answered model chooser runs its case again
+    if not own:
+        selfdebug.resume_picked(core, session)   # an answered model chooser runs its case again
     again: list[str] = []
     in_row, waits = consecutive_failures(root, session), _waits(root, session)
-    for sid in [session, *_ended(root, session)]:
+    for sid in [session, *(() if own else _ended(root, session))]:
         for outcome in failures(core, sid):
             if sid != session and not outcome.job.startswith(SELFDEBUG):
                 continue            # only a fixer's case is taken over from a gone session
