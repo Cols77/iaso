@@ -56,7 +56,7 @@ def _expected(root: Path) -> list[str]:
                                                                              name))
         for name, raw in ((f"{p.parent.name}/{p.name}", log._parse_entry(p.read_bytes()))
                           for p in IasoPaths(root).log_dir.glob("*/*.json"))
-        if raw is not None and log.stream_of(str(raw.get("kind"))) == "events"])]
+        if raw is not None and log.stream_of(str(raw.get("kind"))) == "events"], lambda name: True)]
 
 
 def test_new_worktree_takes_entries_from_a_warm_sibling(
