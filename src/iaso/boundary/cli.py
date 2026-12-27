@@ -151,9 +151,10 @@ def _owner_held(root: Path, lines: list[str], default_base: str, url: str
     tip, unknown = remote_main(root, url, default_base) if url and pushes else (None, "")
     held = []
     for ref, base, sha, starts, landed in owner_bases(root, lines, default_base, tip):
-        why = owner_holds(root, base, sha, starts, landed, copy=not url)
-        if why or unknown:      # one ref may be pushed to two places
-            held.append((ref, [f"  {unknown}", *why] if unknown else why))
+        why = [f"  {unknown}"] if unknown else owner_holds(
+            root, base, sha, starts, landed, copy=not url)
+        if why:                 # one ref may be pushed to two places
+            held.append((ref, why))
     return held
 
 

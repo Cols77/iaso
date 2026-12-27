@@ -448,7 +448,7 @@ def test_only_the_remote_itself_says_what_its_main_branch_holds(
         git(repo, "config", f"url.{repo}.insteadOf", str(bare))
         git(repo, "config", f"url.{bare}.pushInsteadOf", str(bare))
     code, said = _push(repo, "main:side")
-    assert code == 1 and name in said
+    assert code == 1 and ("a git setting here" if way == "asked elsewhere" else name) in said
     assert "side" not in git(bare, "branch")
 
 
@@ -499,7 +499,8 @@ def test_a_remote_that_cannot_be_asked_holds_the_push_and_one_ahead_does_not(
     git(other, "push", "-q", "origin", "main")
     refs = git(repo, "for-each-ref")
     assert _hook(repo, str(tmp_path / "gone"), monkeypatch) == 1
-    assert "could not be asked" in capsys.readouterr().out
+    said = capsys.readouterr().out
+    assert "could not be asked" in said and "takes it out" not in said      # it may be a real one
     assert _hook(repo, str(bare), monkeypatch) == 0         # its later commit is brought here,
     assert git(repo, "for-each-ref") == refs                # and no branch of this clone moves
 
@@ -552,16 +553,32 @@ def test_a_new_freeze_path_on_a_new_branch_is_held(
     assert code == 1 and "new freeze path src/**" in said
 
 
+def test_a_freeze_path_the_remotes_main_branch_has_is_not_new(
+        world: tuple[Path, Path]) -> None:  # noqa: F811
+    repo, _bare = world
+    git(repo, "branch", "side")
+    git(repo, "push", "-q", "--no-verify", "origin", "side")
+    with (repo / ".iaso" / "config.yaml").open("a", encoding="utf-8") as fh:
+        fh.write("\nfreeze: [src/**]\n")
+    _save(repo, "freeze, agreed")
+    git(repo, "push", "-q", "--no-verify", "origin", "main")
+    git(repo, "checkout", "-q", "side")
+    git(repo, "merge", "-q", "--no-verify", "--no-ff", "-m", "take main", "main")
+    code, said = _push(repo, "side")
+    assert code == 0, said
+
+
 def test_no_setting_here_names_another_program_to_answer_for_the_remote(
         world: tuple[Path, Path], tmp_path: Path) -> None:  # noqa: F811
     repo, bare = world
-    name, url, mine = _forged(repo), f"file://{bare}", tmp_path / "mine.git"
+    _forged(repo)
+    url, mine = f"file://{bare}", tmp_path / "mine.git"
     git(repo, "clone", "-q", "--bare", str(repo), str(mine))
     git(repo, "remote", "set-url", "origin", url)
     git(repo, "config", f"remote.{url}.url", url)
     git(repo, "config", f"remote.{url}.uploadpack", f"git-upload-pack '{mine}' #")
     code, said = _push(repo, "main:side")
-    assert code == 1 and name in said
+    assert code == 1 and "a git setting here" in said
 
 
 def test_a_remote_whose_head_points_nowhere_is_read_at_its_main_branch(

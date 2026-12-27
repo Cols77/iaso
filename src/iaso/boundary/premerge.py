@@ -710,8 +710,8 @@ OWNER_AGAIN = {"config": "makes the setting again in their own terminal",
 OWNER_NEXT = ("the owner takes it out with `git restore --source={base} --staged --worktree "
               "--ignore-skip-worktree-bits -- {path}` on that branch and commits, and, if it was "
               "theirs, {again}; another developer's counts once it is on the default "
-              "branch of the remote pushed to, or before any push, of origin as last fetched (a "
-              "fork left behind: update the fork first)")
+              "branch of the shared remote: at a push the one pushed to, at a commit or a merge "
+              "origin as last fetched (a fork left behind: update the fork first)")
 
 
 OWNER_GONE = ("is the owner's, and this takes it away, so an earlier word of theirs could count "
@@ -873,7 +873,7 @@ def owner_holds(root: Path, base: str, tip: str = "HEAD", starts: Sequence[str] 
         return {str(g) for g in data.get("freeze") or ()} if isinstance(data, dict) else set()
 
     out += [f"  new freeze path {g}: the owner's word does not cover it"
-            for g in sorted(frozen(tip) - frozen(base))]
+            for g in sorted(frozen(tip).difference(*(frozen(rev) for rev in (base, *landed))))]
     out += [f"  {line}: other clones may no longer read iaso's log; name the files by their "
             "ending instead (*.rc), and not json" for line in sorted(
                 _encodings(root, tip).difference(
