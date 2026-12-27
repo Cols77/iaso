@@ -332,6 +332,7 @@ class CaptureResult:
     updated: tuple[str, ...] = ()          # IDs of edited records
     needs_owner_again: tuple[str, ...] = ()  # updated records that were confirmed
     links: tuple[str, ...] = ()            # link ids added
+    answered: tuple[str, ...] = ()         # IDs an earlier answer of the owner was attached to
     auto_approved: tuple[str, ...] = ()    # IDs approved by auto-judge (sp2 8.2)
     lines: tuple[str, ...] = ()            # "INT-017 proposed", ...
     dry_run: bool = False

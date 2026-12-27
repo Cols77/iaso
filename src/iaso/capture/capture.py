@@ -492,7 +492,7 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
     # one cascade (SR-242): the judge job queued below asks judge and takes the fast track
     from iaso.understand.lineage import bind_links
 
-    bind_links(core, evidence, intent_id, sr_ids, decision_ids)
+    answered = bind_links(core, evidence, intent_id, sr_ids, decision_ids)
     statuses = core.status(written + updated)
     lines = [f"{rid} {statuses[rid].confirmation}" for rid in written + updated]
     lines += [f"iaso: {m}" for m in plan.merged]
@@ -537,7 +537,7 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
             lines.append(f"iaso: the parts put off are not in the ideas: {exc}")
     result = CaptureResult(written=tuple(written), updated=tuple(updated),
                            needs_owner_again=tuple(again), links=tuple(links),
-                           lines=tuple(lines))
+                           answered=tuple(answered), lines=tuple(lines))
     _understand_after(core, doc, result, prompt_digest)
     return result
 
