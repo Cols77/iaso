@@ -462,6 +462,11 @@ def test_a_judge_job_whose_worker_always_dies_is_given_up_and_said_once(
     [job] = judge_jobs(tree)
     started: list[Path] = []
     monkeypatch.setattr(worker, "start_detached", lambda root, session: started.append(root))
+    with monkeypatch.context() as slow:                     # a worker is starting: no lock yet
+        slow.setattr("iaso.background.worker_waits", lambda root, session: True)
+        for _ in range(queue.RESTARTS_MAX + 2):
+            queue.retry_elsewhere(open_core(world), SESSION)
+    assert started == [] and _notes(world) == "[]"
     for _ in range(queue.RESTARTS_MAX):
         queue.retry_elsewhere(open_core(world), SESSION)
     assert len(started) == queue.RESTARTS_MAX and _notes(world) == "[]"

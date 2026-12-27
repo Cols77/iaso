@@ -18,6 +18,7 @@ import zoneinfo
 from pathlib import Path
 from typing import Any
 
+from iaso import background
 from iaso.contracts import Job, JobError, JobResult, is_infra
 from iaso.understand import files, jobs, ledger, worker
 
@@ -75,7 +76,8 @@ def _left_waiting(root: Path, session: str) -> bool:
     """Start a worker for the judge jobs no live one has; False when there is none. A job whose
     worker died ``RESTARTS_MAX`` times (out of memory) is given up, and that is said once."""
     lock = files.lock_path(root, session)
-    if lock.exists() and worker._lock_is_held(root, session, lock):
+    if lock.exists() and worker._lock_is_held(root, session, lock) \
+            or background.worker_waits(root, session):     # one starting or waiting takes them
         return False
     path = files.session_dir(root, session) / "restarts.json"
     seen = files.read_json(path)
