@@ -124,7 +124,7 @@ def test_capture_lets_a_new_intent_supersede_an_earlier_one(
 def test_a_judge_that_cannot_run_is_said_and_holds_the_gate(
         repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
     """INT-029: no rule stands in for the judge; the gate says what it did not check and, by
-    SR-594, refuses at once naming the next step (retry, or the owner's /iaso go)."""
+    SR-594 EX-5, leaves the change pending at once: waiting does not set up a judge."""
     from iaso.capture.capture import capture
 
     capture(open_core(repo), RECUR)

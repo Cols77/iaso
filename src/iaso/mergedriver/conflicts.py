@@ -603,10 +603,12 @@ def _asked(conflict: IntentConflict) -> tuple[dict[str, Any], dict[str, str | No
     options, takes = [], {}
     for choice in conflict_items.item(conflict)["choices"]:
         take = conflict_items.take_of(choice)
-        first = bool(take) and take == suggested.get("take")
+        # with no reason given, nothing is recommended: a filler would tell the owner nothing
+        reason = str(suggested.get("why") or "").strip()
+        first = bool(take and reason) and take == suggested.get("take")
         label = str(choice.get("change") or choice.get("label")) + (
             " (Recommended)" if first else "")
-        why = f" {suggested.get('why')}" if first and suggested.get("why") else ""
+        why = f" Recommended: {reason}" if first else ""   # as the question hook reads a reason
         what = str(choice.get("consequence"))
         if take in own:  # DEC-649: what it does and what it gives up
             gone = "; ".join(own["theirs" if take == "ours" else "ours"]) or "nothing of its own"

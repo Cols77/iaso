@@ -26,7 +26,7 @@ from iaso.capture.records import (
     short_title,
 )
 from iaso.contracts import CaptureResult, Target
-from iaso.links import live_examples
+from iaso.links import kind_allowed, live_examples
 
 if TYPE_CHECKING:
     from iaso.api import Core
@@ -202,6 +202,10 @@ class _Plan:
                         raise CaptureError(f"decisions[{n}]: no requirement {ref}")
                 elif ref not in index:
                     raise CaptureError(f"decisions[{n}]: no record {ref}")
+                elif not kind_allowed("decides", "decision", index[ref].kind):
+                    raise CaptureError(f"decisions[{n}]: decides {ref} ({index[ref].kind}) is "
+                                       "not allowed: a decision decides an intent or a "
+                                       "requirement")
                 decides.append(ref)
             fields = {"title": short_title(str(item.get("title") or question)),
                       "question": question, "chosen": chosen, "alternatives": alternatives,

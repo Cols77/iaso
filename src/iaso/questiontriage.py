@@ -33,14 +33,17 @@ def _touched(root: Path, core: Any) -> set[str] | None:
     """Records whose code this checkout changes (uncommitted or on its branch); None if unknown."""
     paths: set[str] = set()
     for args in (["status", "--porcelain"], ["diff", "--name-only", "main...HEAD"]):
-        out = subprocess.run(["git", *args], cwd=root, text=True, capture_output=True)
+        out = subprocess.run(["git", "--no-optional-locks", *args], cwd=root, text=True,
+                             capture_output=True)      # status alone would rewrite the index
         if out.returncode:
             return None
         paths |= {line[3:] if args[0] == "status" else line for line in out.stdout.splitlines()}
     return {r for ids in core.records_for_paths(sorted(paths)).values() for r in ids}
 
 
-def triage(root: Path | str) -> list[Row]:
+def triage(root: Path | str, *, stored: bool = False) -> list[Row]:
+    """Each open question with its verdict; ``stored``: only those of the shared store, without
+    reading every session's own file."""
     from iaso import questions
     from iaso.api import open_core
     from iaso.capture.clarify import superseded_ids
@@ -53,7 +56,7 @@ def triage(root: Path | str) -> list[Row]:
     keys, topics = judge._closures(core)
     store_dir = questions._store(root)
     held = {str(q["key"]): q for q in questions.open_(root)}
-    logged = {str(q.get("key")): q for q in judge.unanswered_anywhere(core)}
+    logged = {} if stored else {str(q.get("key")): q for q in judge.unanswered_anywhere(core)}
     touched = _touched(root, core)
     rows: list[Row] = []
     for key in dict.fromkeys([*held, *logged]):

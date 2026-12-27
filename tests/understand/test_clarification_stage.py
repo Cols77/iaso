@@ -429,3 +429,17 @@ def test_sr570_ex2_the_critic_suggests_at_the_plan_gate_and_never_blocks(
     out = capsys.readouterr()
     assert "Reuse the existing Picker?" in out.out + out.err
     assert "new Selector component" in json.dumps(models.ran("critic")[-1].inputs)
+
+
+@pytest.mark.sr("SR-594")
+@pytest.mark.stage_judge_away
+def test_sr594_the_plan_gate_waits_for_its_judge_too(intent: Path, models: FakeDispatcher,
+                                                     tmp_path: Path, monkeypatch,
+                                                     capsys: pytest.CaptureFixture) -> None:
+    models.script = {"coverage": {"findings": []}}
+    gate = _plan(intent, tmp_path, monkeypatch, BOTH, capsys)
+    monkeypatch.setattr(cmd_intent, "JUDGE_WAIT_S", 0)
+    assert _run(intent, *gate) == 1
+    assert "the plan gate waits" in capsys.readouterr().err
+    models.script["planscope"] = {"findings": []}
+    assert _run(intent, *gate) == 0
