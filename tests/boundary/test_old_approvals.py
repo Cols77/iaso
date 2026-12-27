@@ -249,3 +249,16 @@ def test_an_agents_program_is_known_with_its_ending(tmp_path: Path, name: str) -
                          capture_output=True,
                          env={**os.environ, "PYTHONPATH": str(Path(premerge.__file__).parents[2])})
     assert out.stdout.strip() == "True"
+
+
+def test_a_forged_approval_landed_with_the_merge_hold_off_is_held_at_the_push(
+        world: tuple[Path, Path]) -> None:
+    repo, _bare = world
+    git(repo, "checkout", "-q", "-b", "side")
+    _approve(repo, time.time() + 5)
+    _save(repo, "forged")
+    git(repo, "checkout", "-q", "main")
+    git(repo, "config", "iaso.mergeHold", "false")
+    git(repo, "merge", "-q", "--no-ff", "-m", "land side", "side")
+    code, said = _push(repo, "main")
+    assert code == 1 and "abababab.json says it is the owner's" in said
