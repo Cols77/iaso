@@ -125,19 +125,22 @@ def owner_bases(root: Path, lines: Iterable[str],
     ref starts where it left the remote's default branch, or from nothing: the local default
     branch proves no entry, iaso saves its log there itself. ``starts``: the commits of that
     default branch the push builds on, whose entries it may not take away; the project's file
-    names that branch, so git's own and the usual names count too. A push ``hook_bases`` refuses
-    is left out."""
+    names that branch, so git's own and the usual names count too, at every remote. A push
+    ``hook_bases`` refuses is left out. shortcut: a default branch of another name is known only
+    from ``origin/HEAD`` or the project's file; read that file at the remote's commit if a
+    project has neither."""
     out: list[tuple[str, str, str, tuple[str, ...]]] = []
-    named = (_git(root, "symbolic-ref", "-q", "refs/remotes/origin/HEAD") or "").rpartition("/")[2]
-    defaults = [d for d in dict.fromkeys((default_base, named, "main", "master")) if d]
+    remotes = [f"refs/remotes/{r}/" for r in (_git(root, "remote") or "").split("\n") if r]
+    named = [(_git(root, "symbolic-ref", "-q", f"{r}HEAD") or "").removeprefix(r) for r in remotes]
+    defaults = [d for d in dict.fromkeys((default_base, *named, "main", "master")) if d]
     for line in lines:
         parts = line.split()
         if len(parts) < 4 or not parts[1].strip("0"):
             continue
         local_ref, local_sha, remote_ref, remote_sha = parts[:4]
         starts = tuple(dict.fromkeys(
-            sha for d in defaults for sha in (_git(
-                root, "merge-base", "--all", f"refs/remotes/origin/{d}", local_sha) or "").split()))
+            sha for r in remotes for d in defaults for sha in (_git(
+                root, "merge-base", "--all", r + d, local_sha) or "").split()))
         if not remote_sha.strip("0"):
             remote_sha = _git(root, "merge-base", f"refs/remotes/origin/{default_base}",
                               local_sha) or _git(root, "hash-object", "-t", "tree",

@@ -3,6 +3,7 @@ clone, so it is held as a forged one is. Real hooks, a real remote."""
 
 import json
 import shutil
+import subprocess
 import sys
 import time
 from collections.abc import Callable
@@ -266,7 +267,9 @@ def test_words_filed_under_another_texts_digest_are_not_the_owners(
 
 @pytest.mark.parametrize("line,held", [("{name} working-tree-encoding=UTF-16LE", True),
                                        ("*.json working-tree-encoding=UTF-16LE", True),
-                                       ("*.rc working-tree-encoding=UTF-16LE", False)])
+                                       ("*.rc working-tree-encoding=UTF-16LE", False),
+                                       ("res/app.rc working-tree-encoding=UTF-16LE", False),
+                                       ("# no working-tree-encoding here", False)])
 def test_a_line_that_makes_entries_unreadable_elsewhere_is_held(
         world: tuple[Path, Path], line: str, held: bool) -> None:  # noqa: F811
     repo, _bare = world
@@ -329,3 +332,42 @@ def test_a_colleagues_approval_taken_in_and_archived_since_holds_no_push(
     git(other, "push", "-q", "--no-verify", "origin", "main")
     git(repo, "fetch", "-q")
     assert "says it is the owner's" not in _push(repo, "feat")[1]
+
+
+def test_an_encoding_line_main_has_already_holds_no_branch_that_takes_main_in(
+        world: tuple[Path, Path]) -> None:  # noqa: F811
+    repo, _bare = world
+    git(repo, "checkout", "-q", "-b", "side")
+    git(repo, "commit", "-q", "--allow-empty", "--no-verify", "-m", "work")
+    git(repo, "push", "-q", "--no-verify", "origin", "side")
+    git(repo, "checkout", "-q", "main")
+    (repo / ".gitattributes").write_text("docs/* working-tree-encoding=UTF-16LE\n", "utf-8")
+    git(repo, "add", ".gitattributes")
+    git(repo, "commit", "-q", "--no-verify", "-m", "attributes")
+    git(repo, "push", "-q", "--no-verify", "origin", "main")
+    git(repo, "checkout", "-q", "side")
+    git(repo, "merge", "-q", "--no-verify", "-m", "main in", "main")
+    assert "no longer read" not in _push(repo, "side")[1]
+
+
+def test_an_entry_too_deep_to_read_here_is_held(world: tuple[Path, Path]) -> None:  # noqa: F811
+    """A newer Python reads deeper than an older one, so the entry could count elsewhere."""
+    repo, _bare = world
+    deep = repo / ENTRIES / "config" / "20260101T000000.000001Z-00000000.json"
+    deep.parent.mkdir(parents=True, exist_ok=True)
+    deep.write_text('{"by":"owner","x":' + "[" * 200_000 + "]" * 200_000 + "}", "utf-8")
+    _save(repo, "deep")
+    code, said = _push(repo, "main")
+    assert code == 1 and deep.name in said and "cannot be read here" in said
+
+
+def test_a_remote_of_another_name_counts_too(world: tuple[Path, Path]) -> None:  # noqa: F811
+    repo, _bare = world
+    _, off = _on_then_off(repo)
+    git(repo, "checkout", "-q", "-b", "side")
+    (repo / ENTRIES / off).unlink()
+    _save(repo, "gone")
+    git(repo, "remote", "rename", "origin", "upstream")
+    done = subprocess.run(["git", "push", "upstream", "side"], cwd=repo, capture_output=True,
+                          text=True, check=False)
+    assert done.returncode == 1 and off in done.stderr

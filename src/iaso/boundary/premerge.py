@@ -719,9 +719,13 @@ OWNER_GONE = ("is the owner's, and this takes it away, so an earlier word of the
               "their mind by saying so again, not by removing it")
 
 
+# an entry file this Python cannot read: another one may (how deep it reads differs by version)
+_UNREAD: dict[str, Any] = {"unreadable": True}
+
+
 def _entries_at(root: Path, places: Sequence[tuple[str, str]]) -> dict[tuple[str, str], Any]:
     """``(rev, path)`` -> the log entry there that may be the owner's (``_OWNER_WORDS``), {} for
-    none: one git process for them all."""
+    none, ``_UNREAD`` for one that cannot be read: one git process for them all."""
     import json
 
     words = [b"\\u00", *(f'"{w}"'.encode() for w in _OWNER_WORDS)]    # a pattern is 10x slower
@@ -739,7 +743,7 @@ def _entries_at(root: Path, places: Sequence[tuple[str, str]]) -> dict[tuple[str
         try:
             entry = json.loads(said.decode("utf-8")) if any(w in said for w in words) else None
         except (ValueError, RecursionError):
-            entry = None
+            entry = _UNREAD
         out[place] = entry if isinstance(entry, dict) else {}
     return out
 
@@ -775,8 +779,12 @@ def owner_entries(root: Path, base: str, tip: str = "HEAD",
             root, path.removeprefix(".iaso/log/"), entry)
 
     for path, status, _, entry in _changed_entries(root, base, tip, "AMT"):
-        if entry and ownerstore.claims_owner(entry) and not proven(entry, path) \
-                and entry not in _entries_at(root, [(s, path) for s in starts or ()]).values():
+        if not entry or entry in _entries_at(root, [(s, path) for s in starts or ()]).values():
+            continue
+        if entry is _UNREAD:
+            out[path] = (f"  entry {path} names the owner and cannot be read here, though another "
+                         "Python might; iaso writes none so: take it out")
+        elif ownerstore.claims_owner(entry) and not proven(entry, path):
             kind = str(entry.get("kind"))
             after = "" if status == "A" else ", and it was changed after it was saved"
             following = OWNER_NEXT.format(base=base[:12], path=path, again=OWNER_AGAIN.get(
@@ -796,14 +804,16 @@ def owner_entries(root: Path, base: str, tip: str = "HEAD",
 def _encodings(root: Path, rev: str) -> set[str]:
     """The lines at ``rev`` that make git write some file in another encoding, one of iaso's
     entries maybe, which no other clone could then read. One for files of another kind
-    (``*.rc``) is none."""
+    (``*.rc``), or a comment, is none. shortcut: only the lines that name the encoding, so one
+    that gives entries a macro the project had already is not seen; ask ``git check-attr
+    --source`` for the entries once iaso needs git 2.40."""
     import re
 
-    found = _git(root, "grep", "-a", "-e", "working-tree-encoding", rev, "--",
-                 ":(glob)**/.gitattributes") or ""
-    lines = (line.removeprefix(f"{rev}:") for line in found.splitlines())
-    return {line for line in lines
-            if not re.match(r"\*\.(?!jsonl?\s)[a-z0-9]+\s", line.partition(":")[2], re.IGNORECASE)}
+    found = _git(root, "grep", "-a", "-z", "--no-line-number", "--no-column", "--no-color",
+                 "-e", "working-tree-encoding", rev, "--", ":(glob)**/.gitattributes") or ""
+    other = re.compile(r"#|[^\s\"\[]*\.(?!jsonl?[ \t])[a-z0-9]+[ \t]", re.IGNORECASE)
+    return {line.removeprefix(f"{rev}:").replace("\0", ": ") for line in found.split("\n")
+            if line and not other.match(line.partition("\0")[2])}
 
 
 def _owners_word(entry: Mapping[str, Any]) -> bool:
@@ -853,7 +863,8 @@ def owner_holds(root: Path, base: str, tip: str = "HEAD",
             for g in sorted(frozen(tip) - frozen(base))]
     out += [f"  {line}: other clones may no longer read iaso's log; name the files by their "
             "ending instead (*.rc), and not json" for line in sorted(
-                _encodings(root, tip) - _encodings(root, base))]
+                _encodings(root, tip).difference(
+                    *(_encodings(root, rev) for rev in (base, *(starts or ())))))]
     return out
 
 
