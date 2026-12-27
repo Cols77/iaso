@@ -101,6 +101,10 @@ CARD_SAY = ("  Ask the owner with the question tool ({ours}'s, {theirs}'s, or co
 CARD_SAY_COMBINED = ("  Ask the owner with the question tool ({ours}'s, {theirs}'s, or the "
                      "combined one): file your plain wording of {ic} first (/iaso conflicts "
                      "says how) and ask exactly what is filed; never in prose")
+# SR-703: the hold on starting or stretching the trial
+TRIAL_HOLDS = ("held for the owner: this merge starts, extends or widens the trial of relaxed "
+               "checks:")
+TRIAL_RELEASE = "  only the owner decides this; an agent asks them and waits"
 # SR-703: the trial's wording rule
 COMBINE_FIRST = ("The agent first writes one version that keeps everything both ask for (iaso "
                  "conflict propose {ic} --file <fields.yaml>); iaso applies it when the judge "

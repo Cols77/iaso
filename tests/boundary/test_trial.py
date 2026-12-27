@@ -121,10 +121,11 @@ def _clash(root: Path, monkeypatch: pytest.MonkeyPatch, keeps: bool) -> list[Any
     return conflicts.conflict_rows(open_core(root), hook=False, settle=True)
 
 
-def _narrow(root: Path) -> Any:
+def _narrow(root: Path, *questions: dict) -> Any:
     limit = {"text": LIMIT, "reading": "narrows", "form": "assumption"}
     return applied_on(root, ["INT-001"], answer(
-        ("INT-001", "supported"), **{"INT-001": {"clear": True, "assumptions": [limit]}}))
+        ("INT-001", "supported"), questions=list(questions),
+        **{"INT-001": {"clear": True, "assumptions": [limit]}}))
 
 
 @pytest.mark.parametrize("rule", RULES)
@@ -232,6 +233,14 @@ def test_a_refresh_refused_on_meaning_holds_the_landing(moved) -> None:
     assert quick == report == 1 and f"{LINK} -> src/mod.py" in said, said
 
 
+def test_a_refused_link_still_holds_once_its_work_copy_is_gone(moved) -> None:
+    root, wt = moved
+    _refresh(wt, False)
+    git(root, "worktree", "remove", "--force", str(wt))
+    quick, report, said = _landing(root)
+    assert quick == report == 1 and LINK in said, said
+
+
 def test_a_refused_link_is_only_listed_when_main_comes_into_a_work_branch(moved) -> None:
     root, wt = moved
     _refresh(wt, False)
@@ -245,10 +254,10 @@ def test_neither_a_refused_deletion_nor_a_failed_retry_releases_a_refused_link(m
     """EX-15: the attempts are refused or change nothing; an accepted refresh is the way out."""
     root, wt = moved
     _refresh(wt, False)
-    (note,) = open_core(wt).log_read("events", [trial_list.KIND])
+    (note,) = open_core(root).log_read("events", [trial_list.KIND])
     path = f".iaso/log/{note.name}"
     assert denied("Bash", {"command": f"rm {path}"})
-    assert denied("Edit", {"file_path": str(wt / path)})
+    assert denied("Edit", {"file_path": str(root / path)})
     _refresh(wt, None)
     quick, report, said = _landing(root)
     assert quick == report == 1 and LINK in said, said
@@ -269,7 +278,7 @@ def test_the_push_still_holds_on_a_listed_link(
     git(root, "-c", "iaso.mergeHold=false", "commit", "-q", "--no-verify", "-m", "land feat")
     premerge.run_post_commit(root)
     assert landings == [True]
-    for until in (_day(7), _day(-1)):
+    for until in (_day(7), _day(-1), ""):
         monkeypatch.setattr(trial, "UNTIL", until)
         code, said = _push(root, before, monkeypatch, capsys)
         assert code == 1 and LINK in said, said
@@ -335,6 +344,21 @@ def test_a_warning_never_skips_the_checks_of_the_calls_after_it(
     assert _denied(json.loads(capsys.readouterr().out))
 
 
+def test_a_host_that_shows_only_refusals_gets_the_warning_with_the_next_prompt(
+        repo: Path, running, capsys: pytest.CaptureFixture[str]) -> None:
+    import time
+
+    from iaso.hosts import neutral
+
+    stages.set_stage(repo, "INT-001", "clarify")
+    neutral.run_tool_guard({"session_id": "s1", "cwd": str(repo)},
+                           [("Edit", {"file_path": str(repo / "src/x.py")})],
+                           root=str(repo), start=time.monotonic())
+    assert not _denied(json.loads(capsys.readouterr().out or "{}"))
+    (kept,) = repo.rglob("agent_notes.json")
+    assert "INT-001 is at clarify" in kept.read_text(encoding="utf-8")
+
+
 def test_a_record_changed_at_build_reopens_its_gates(
         loop: Path, tmp_path: Path, running, capsys) -> None:  # noqa: F811
     """EX-14"""
@@ -394,10 +418,55 @@ def test_a_decisions_answer_and_the_owners_words_are_never_combined(
     assert combinable(open_core(repo), clash)
 
 
+def test_an_example_is_combined_only_when_the_owners_quote_in_it_is_the_same(
+        repo: Path, running) -> None:
+    from iaso.mergedriver.samemeaning import combinable, settle_combined
+
+    core = open_core(repo)
+    ours, theirs = {**ex(1), "quote": "a"}, {**ex(1), "quote": "b"}
+    assert not combinable(core, SimpleNamespace(
+        fields={"examples/EX-1": {"ours": ours, "theirs": theirs}}))
+    same = SimpleNamespace(fields={"examples/EX-1": {"ours": ours, "theirs": ours}},
+                           proposed={"fields": {"examples/EX-1": theirs}}, record="SR-005")
+    assert combinable(core, same) and not settle_combined(core, same)
+
+
+def test_a_combined_wording_never_replaces_the_side_the_owner_chose(
+        repo: Path, monkeypatch, running) -> None:
+    from iaso.awareness import answer as early_answer
+
+    monkeypatch.setattr(early_answer, "settling", lambda *a, **k: SimpleNamespace(
+        take="ours", dec="DEC-001", chosen="daily"))
+    assert len(_clash(repo, monkeypatch, keeps=True)) == 1
+
+
+def test_an_early_clash_waits_only_when_the_statement_alone_differs(repo: Path) -> None:
+    """DEC-1212: another example on each side is asked early, as before."""
+    from iaso.awareness.early import _other_words
+
+    path = ".iaso/requirements/SR-005.md"
+    here = repo / path
+    here.parent.mkdir(parents=True, exist_ok=True)
+    seen = []
+    for branch, examples in (("same", [ex(1)]), ("more", [ex(1), ex(2)])):
+        git(repo, "checkout", "-q", "-b", branch, "main")
+        write(repo, path, record(statement="Reports are sent by mail.", examples=examples))
+        commit(repo, branch)
+        other = open_core(repo).index()["SR-005"].hash
+        git(repo, "checkout", "-q", "main")
+        write(repo, path, record(statement="Reports are sent daily.", examples=[ex(1)]))
+        core = open_core(repo)
+        seen.append(_other_words(core, {"branch": branch}, {"path": path, "hash": other},
+                                 core.index()["SR-005"]))
+        here.unlink()
+    assert seen == ["Reports are sent by mail.", ""]
+
+
 def test_a_narrower_reading_is_dropped_and_listed_not_asked(
         world: Path, running) -> None:  # noqa: F811
     """EX-8"""
-    applied = _narrow(world)
+    applied = _narrow(world, {"question": "Did you mean only those?", "records": ["INT-001"],
+                              "options": ["Yes", "No"]})
     assert written(world) == []
     assert any(LIMIT in n and "drop that limit" in n for n in notes(world))
     assert not [e for e in applied.entries if e["kind"] == "approval"]
@@ -426,7 +495,13 @@ def _switch(until: str, more: str = "") -> str:
     ((_switch("2027-01-10"), ""), (_switch("2027-01-20"), ""), "until 2027-01-20"),
     ((_switch(""), ""), (_switch("2027-01-10"), ""), "until 2027-01-10"),
     ((_switch("2027-01-10"), ""), (_switch("2027-01-10", "on = True\n"), ""), "decides"),
-    ((_switch("2027-01-10"), ""), ("UNTIL = str(9999)\n", ""), "cannot be read"),
+    ((_switch(""), ""), (_switch("", "on = True\n"), ""), "decides"),
+    ((_switch("2027-01-10"), ""), ("UNTIL = str(9999)\n", ""), "decides"),
+    ((_switch(""), ""), ('UNTIL = "" or "2099-12-31"\n', ""), "decides"),
+    ((_switch("2027-01-10"), ""), ('UNTIL = "2027-01-10"; UNTIL = "2099-12-31"\n', ""), "decides"),
+    ((_switch("2027-01-10", "\n"), ""), (_switch("2027-01-10", 'UNTIL = "2099-12-31"\n'), ""),
+     "decides"),
+    ((_switch("2027-01-10"), "trial:\n"), (_switch("2027-01-10"), ""), "relax the links check"),
     ((_switch("2027-01-10"), "trial: {links: false}\n"), (_switch("2027-01-10"), ""),
      "relax the links check"),
     ((_switch("2027-01-10"), "trial: false\n"), (_switch("2027-01-10"), "trial: {links: false}\n"),
@@ -435,7 +510,7 @@ def _switch(until: str, more: str = "") -> str:
     ((_switch("2027-01-10"), ""), (_switch(""), ""), ""),
     ((_switch("2027-01-10"), ""), (None, ""), ""),
     ((_switch("2027-01-10"), ""), (_switch("2027-01-10"), "trial: {links: false}\n"), ""),
-    ((None, ""), (_switch(""), ""), ""),
+    ((None, ""), (_switch(""), ""), "decides"),     # removed (free), then back in another form
 ])
 def test_starting_or_extending_the_trial_is_held_and_ending_it_is_not(
         repo: Path, before, after, held: str) -> None:
@@ -456,15 +531,37 @@ def test_starting_or_extending_the_trial_is_held_and_ending_it_is_not(
     git(repo, "merge", "-q", "--no-commit", "--no-ff", "--no-verify", "feat")
     quick = premerge.check(open_core(repo))
     report = merge_report(open_core(repo), "HEAD", run_full=False)
-    assert quick.owner_holds == report.owner_holds
+    assert quick.trial_holds == report.trial_holds
     if held:
-        assert held in "\n".join(quick.owner_holds) and quick.exit == report.exit == 1
+        assert held in "\n".join(quick.trial_holds) and quick.exit == report.exit == 1
+        assert "only the owner decides this" in "\n".join(quick.lines)
     else:
-        assert quick.owner_holds == ()
+        assert quick.trial_holds == ()
     git(repo, "merge", "--abort")       # the same change into a work branch is never held
     git(repo, "checkout", "-q", "-b", "work")
     git(repo, "merge", "-q", "--no-commit", "--no-ff", "--no-verify", "feat")
-    assert premerge.check(open_core(repo)).owner_holds == ()
+    assert premerge.check(open_core(repo)).trial_holds == ()
+
+
+def test_a_package_in_the_switchs_place_is_held(repo: Path) -> None:
+    write(repo, trial.FILE, _switch("2027-01-10"))
+    commit(repo, "before")
+    (repo / trial.FILE).unlink()
+    write(repo, "src/iaso/trial/__init__.py", _switch("2099-12-31"))
+    commit(repo, "after")
+    assert "would take the place" in "\n".join(trial.holds(repo, "HEAD~1", "HEAD"))
+
+
+def test_the_release_the_hold_names_records_the_merge(repo: Path) -> None:
+    write(repo, trial.FILE, _switch(""))
+    commit(repo, "before")
+    git(repo, "checkout", "-q", "-b", "feat")
+    write(repo, trial.FILE, _switch("2027-01-10"))
+    commit(repo, "start the trial")
+    git(repo, "checkout", "-q", "main")
+    git(repo, "merge", "-q", "--no-commit", "--no-ff", "--no-verify", "feat")
+    git(repo, "-c", "iaso.mergeHold=false", "commit", "-q", "--no-edit")
+    assert len(git(repo, "rev-list", "--parents", "-n", "1", "HEAD").split()) == 3
 
 
 def test_the_trial_is_not_running_in_the_code_as_built() -> None:

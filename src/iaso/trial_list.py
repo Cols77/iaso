@@ -26,12 +26,23 @@ def _key(link: Any) -> tuple[Any, ...]:
 
 
 def note_refused(core: Any, result: Any, states: Iterable[Any]) -> None:
-    """One entry per link a refresh left stale; ``meaning`` when the judge says it changed."""
+    """One entry per link a refresh left stale; ``meaning`` when the judge says it changed. In
+    the main checkout's log: a work copy is removed, with its own log, before its branch lands."""
     if not trial.on(core.config, "links"):
         return
+    from iaso.api import open_core
+    from iaso.paths import holds_records
+    from iaso.workcopy import _git, main_root
+
+    try:
+        folder = _git(core.root, "rev-parse", "--show-prefix").strip()   # iaso in a subfolder
+        into = open_core(main_root(core.root) / folder)
+        into = into if holds_records(into.root) else core
+    except (OSError, RuntimeError):     # not a git checkout
+        into = core
     why = dict(result.refused)
     for link in (s.link for s in states if s.link.id in why):
-        core.log_append("events", "link-refresh", {
+        into.log_append("events", "link-refresh", {
             "link": link.id, "key": list(_key(link)), "meaning": link.id in result.changed,
             "why": " ".join(why[link.id].split())[:300]})
 
@@ -69,16 +80,21 @@ def split_links(core: Any, ids: Collection[str], main: bool) -> tuple[set[str], 
 
 def other_lines(core: Any, paths: Sequence[str]) -> list[str]:
     """The combined wordings and dropped limits of the work in ``paths`` (changed files)."""
+    if not trial.started():
+        return []
     index = core.index()
     changed = set(paths)
     out = [f"  one wording for {e.payload.get('record')}, keeping what both branches ask for"
            for e in core.log_read("events", ["conflict-resolution"])
            if e.payload.get("by") == BY and f".iaso/log/{e.name}" in changed]
     since = (date.today() - timedelta(days=30)).strftime("%Y%m%d")   # a cap on the files read
+    limits: dict[tuple[str, str], bool] = {}    # (record, limit) -> still in it as it is now
     for entry in _logged(core, "verdict", since):
         record = index.get(str(entry.payload.get("id")))
         if record is not None and record.path in changed:
-            still = record.hash == entry.payload.get("hash")
-            out += [f"  {record.id}: {'still has' if still else 'dropped'} a limit your words do "
-                    f"not have: {text}" for text in entry.payload.get("limits") or ()]
+            for text in entry.payload.get("limits") or ():
+                limits[record.id, text] = limits.get((record.id, text), False) or (
+                    record.hash == entry.payload.get("hash"))
+    out += [f"  {rid}: {'still has' if still else 'dropped'} a limit your words do not have: "
+            f"{text}" for (rid, text), still in limits.items()]
     return list(dict.fromkeys(out))

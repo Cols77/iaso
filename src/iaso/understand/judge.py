@@ -1767,6 +1767,7 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
     asks: list[dict[str, Any]] = []         # SR-497: questions the judge's own reading adds
     dropped: dict[str, list[str]] = {}      # SR-496: record id -> guards a new path drops
     limits: dict[str, list[str]] = {}       # SR-703: record id -> limits the owner never said
+    only_limits: set[str] = set()           # ... and nothing else found on them
     as_they_stand = trial.on(core.config, "readings")
     for raw in answer.get("verdicts") or ():
         if not isinstance(raw, Mapping) or str(raw.get("id")) not in asked:
@@ -1786,6 +1787,8 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
             beyond = [*beyond, *(f"narrows your words: {t}" for t in narrowing)]
             if as_they_stand:       # SR-703: never asked; the agent drops the limit
                 limits[item["id"]] = narrowing
+                if len(beyond) == len(narrowing) and not contradicts:
+                    only_limits.add(item["id"])
             else:
                 asks += [_narrowing_question(item["id"], t) for t in narrowing]
         confidence = _confidence(raw.get("confidence"))
@@ -1894,12 +1897,16 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
                 for i in e["payload"]["records"]}
     askable = {i: h for i, h in judged.items()
                if i not in approved | quiet | set(waits) | set(held) | set(sent) | set(low)}
-    answer = {**answer, "questions": [*(answer.get("questions") or ()),
+    def about(q: Mapping[str, Any]) -> set[str]:
+        return {str(r.get("id") if isinstance(r, Mapping) else r) for r in q.get("records") or ()}
+
+    # SR-703: the model's own "did you mean" about a record whose one finding is such a limit
+    mine = [q for q in answer.get("questions") or () if not isinstance(q, Mapping)
+            or not about(q) or about(q) - only_limits]
+    answer = {**answer, "questions": [*mine,
                                       *(_drop_question(i, g) for i, g in dropped.items()
                                         # SR-496: one question per drop, the judge's own if any
-                                        if not any(i in {str(r.get("id") if isinstance(
-                                            r, Mapping) else r) for r in q.get("records") or ()}
-                                                   for q in answer.get("questions") or ())),
+                                        if not any(i in about(q) for q in mine)),
                                       *asks,
                                       *([_weak_set_question(weak)] if weak else [])]}
     shaped, refused = _questions(core, job, answer, askable, index) if askable else ([], [])

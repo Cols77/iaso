@@ -92,6 +92,7 @@ class MergeReport:
     landed: tuple[str, ...] = ()
     owner_holds: tuple[str, ...] = ()    # SR-539: not the owner's word (exit 1)
     trial: tuple[str, ...] = ()          # SR-703: what the trial let through: listed only
+    trial_holds: tuple[str, ...] = ()    # SR-703: starts or stretches the trial (exit 1)
     # the listed backlog the pre-push hook let through (``backlog``): {at, proofs, sets, questions}
     backlog: Mapping[str, Any] = field(default_factory=dict)
 
@@ -115,7 +116,8 @@ def exit_code(report: MergeReport) -> int:
     if report.error:
         return 2
     if report.integrity or report.links or report.id_collisions or report.unmerged or \
-            report.stale_links or report.untested_links or report.owner_holds:
+            report.stale_links or report.untested_links or report.owner_holds or \
+            report.trial_holds:
         return 1
     main = report.into_default   # DEC-271: a work branch catching up holds on 1 and conflicts
     if main and (verification_holds(report.verification) or report.regressions or
@@ -337,6 +339,7 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
         delivered_proofs,
         held_work,
         merged_messages,
+        new_stale,
         open_questions_on,
         unstaged_iaso,
     )
@@ -386,11 +389,15 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     glance = glance_rows(core, base_digests.get("events", set()))
     claims = claims_gate(core, fork)
     links = link_rows(core, touched)
-    if hook and coverage is not None and trial.started():
+    if hook and coverage is not None:
         # SR-703 EX-13: a link its landing only listed holds the push, though that landing is
-        # covered; the end date does not lift it
-        every = link_rows(core, touched_requirements(core, *changed_paths(core, base)))
-        links += [r for r in every if r["state"] == "stale" and r not in links]
+        # covered. Asked of the links themselves: no date, switch or opt-out lifts it
+        index = core.index()
+        known = {r["link"] for r in links}
+        links += [{"link": r.link, "kind": "to", "target": r.what, "state": "stale", "moved": "",
+                   "fix": f"review the change, then iaso repin {r.link}"}
+                  for r in new_stale(core, fork, set(changed_paths(core, base)[0]), index)
+                  if r.link not in known]
 
     verification = _verification(core, touched, paths, fork)
     if (coverage is not None and not coverage.unchecked and not paths
@@ -486,9 +493,9 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
             tip = _git(core, "write-tree").strip()
         except (GitError, OSError):   # unmerged paths, which hold already
             tip = "HEAD"
-        held_for_owner = owner_holds(Path(core.root), fork, tip)
-        held_for_owner += trial.holds(Path(core.root), fork, tip) if into_default else []
-        report = _replace(report, owner_holds=tuple(held_for_owner))
+        report = _replace(
+            report, owner_holds=tuple(owner_holds(Path(core.root), fork, tip)),
+            trial_holds=tuple(trial.holds(Path(core.root), fork, tip)) if into_default else ())
     code = exit_code(report)
     evidence = None
     if code == 0 and run_full and identity is not None:

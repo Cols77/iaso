@@ -35,21 +35,35 @@ def _says(dispatcher: Any, kind: str, answer_key: str, inputs: dict[str, Any]) -
     return not schema_check.problems(answer, schema) and answer.get(answer_key) is True
 
 
+def _fixed(value: Any) -> Any:
+    """What a combined version may not touch in ``value``: everything but plain wording. An
+    example's id and the owner's quote in it are not wording."""
+    if isinstance(value, dict):
+        return {k: v for k, v in value.items() if k not in ("given", "when", "then", "criterion")}
+    plain = isinstance(value, str) or (isinstance(value, list)
+                                       and all(isinstance(v, str) for v in value))
+    return type(value) if plain else [value]
+
+
 def combinable(core: Any, conflict: IntentConflict) -> bool:
     """SR-703: the trial lets one combined version settle this clash. Never for a decision's
     answer, the notes, the owner's own words or a part one side removed."""
     return trial.on(core.config, "wording") and bool(conflict.fields) and all(
-        n not in (*NEVER, "quote") and v.get("ours") is not None and v.get("theirs") is not None
-        for n, v in conflict.fields.items())
+        n not in (*NEVER, "quote") and v.get("ours") is not None
+        and _fixed(v["ours"]) == _fixed(v.get("theirs")) for n, v in conflict.fields.items())
 
 
 def settle_combined(core: Any, conflict: IntentConflict) -> bool:
     """SR-703 EX-6, EX-7: apply the agent's combined version when the judge finds, field by
-    field, that it keeps everything both sides ask for. A no or no judge: the owner is asked."""
+    field, that it keeps everything both sides ask for. A no or no judge: the owner is asked.
+    Never where the owner already chose a side (``answer.settling``)."""
+    from iaso.awareness.answer import settling
     from iaso.mergedriver import conflicts as cf
 
     values = (conflict.proposed or {}).get("fields")
-    if not isinstance(values, dict) or not combinable(core, conflict):
+    if not isinstance(values, dict) or not combinable(core, conflict) or any(
+            _fixed(values.get(n)) != _fixed(v["ours"]) for n, v in conflict.fields.items()) \
+            or settling(core, conflict) is not None:
         return False
     try:
         from iaso.understand.dispatch import configured

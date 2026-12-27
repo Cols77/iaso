@@ -415,6 +415,7 @@ class PremergeReport:
     untraced: tuple[str, ...] = ()       # SR-200 EX-13: source no requirement owns (holds, 1)
     owner_holds: tuple[str, ...] = ()    # SR-539: not the owner's word (holds)
     trial: tuple[str, ...] = ()          # SR-703: what the trial let through: listed only
+    trial_holds: tuple[str, ...] = ()    # SR-703: starts or stretches the trial (holds)
     contradictions: tuple[str, ...] = ()  # SR-165: new requirements against live ones
     contradiction_notes: tuple[str, ...] = ()  # unsure verdicts: shown, never held on
     judge_note: str = ""                 # set when the contradiction check could not judge
@@ -681,8 +682,8 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     # the commit that finishes it ("finish the merge") records the settled version
     tip = heads[0][0] if operation == "fast-forward" else (_git(root, "write-tree") or "").strip()
     owner = owner_holds(root, base, tip) if tip else []
-    owner += trial.holds(root, base, tip) if tip and main else []
-    held = bool(collisions or unstaged or unreadable or settled or owner
+    stretched = trial.holds(root, base, tip) if tip and main else []
+    held = bool(collisions or unstaged or unreadable or settled or owner or stretched
                 or stale_links or untested_links or validate_errors or untraced
                 or (main and any(map(_record_file, outside))))
     code = 1 if held else 5 if main and (verification_holds(verification) or proofs) else \
@@ -700,6 +701,7 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
                             validate_errors=tuple(validate_errors), untraced=tuple(untraced),
                             owner_holds=tuple(owner),
                             trial=tuple(listed + other_lines(core, paths)),
+                            trial_holds=tuple(stretched),
                             contradictions=tuple(contradictions),
                             contradiction_notes=tuple(contradiction_notes),
                             judge_note=judge_note, into_default=main,
@@ -1049,22 +1051,30 @@ def merged_messages(root: Path, base: str, *, own_too: bool = False,
     return out
 
 
+def new_stale(core: Any, base: str, paths: Collection[str], index: Mapping[str, Any]) -> list[Any]:
+    """The stale links of the changed files' records that were not stale at ``base`` yet: those
+    are old debt."""
+    from iaso import stale
+
+    try:
+        near = [r for r in stale.stale_rows(core)
+                if r.what in paths or getattr(index.get(r.record), "path", "") in paths]
+        return stale.new_rows(Path(core.root), base, near)
+    except Exception:  # noqa: BLE001 - an unreadable link state is not this check's hold
+        return []
+
+
 def _link_problems(core: Any, base: str, paths: Sequence[str],
                    index: Mapping[str, Any], main: bool = True
                    ) -> tuple[list[str], list[str], list[str]]:
     """SR-166 EX-3: the stale links of the changed files' records, and the implemented_by
     links this merge adds (not in ``base``) to files no test covers; SR-703: the stale links
     the trial only lists."""
-    from iaso import stale, trial
+    from iaso import trial
     from iaso.trial_list import split_links
 
     changed = set(paths)
-    try:   # only the links this merge made stale: those already stale at base are old debt
-        near = [r for r in stale.stale_rows(core)
-                if r.what in changed or getattr(index.get(r.record), "path", "") in changed]
-        rows = stale.new_rows(Path(core.root), base, near)
-    except Exception:  # noqa: BLE001 - an unreadable link state is not this check's hold
-        rows = []
+    rows = new_stale(core, base, changed, index)
     listed: list[str] = []
     if trial.on(core.config, "links"):
         held, listed = split_links(core, {r.link for r in rows}, main)
@@ -1229,8 +1239,10 @@ def _contradictions(core: Any, base: str, paths: Sequence[str], index: Mapping[s
 def owner_lines(report: Any) -> list[str]:
     """SR-539: the ``owner_holds`` of a premerge or a merge-check report."""
     held = list(getattr(report, "owner_holds", ()))
-    return held and ["not the owner's word, held until the owner's own entry covers it:",
-                     *_capped(held)]
+    out = held and ["not the owner's word, held until the owner's own entry covers it:",
+                    *_capped(held)]
+    stretched = list(getattr(report, "trial_holds", ()))
+    return out + (stretched and [owner_text.TRIAL_HOLDS, *stretched, owner_text.TRIAL_RELEASE])
 
 
 def hold_lines(report: Any, into: str) -> list[str]:

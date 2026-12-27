@@ -11,7 +11,7 @@ from typing import Any
 UNTIL = ""   # the last day, YYYY-MM-DD; written by the merge that lands the trial
 RULES = ("links", "stages", "wording", "readings")
 FILE = "src/iaso/trial.py"
-_UNTIL = re.compile(r'^UNTIL = "(\d{4}-\d{2}-\d{2}|)".*$', re.M)
+_UNTIL = re.compile(r'^UNTIL = "(\d{4}-\d{2}-\d{2}|)"(?: +#[^\n]*)?$', re.M)
 
 
 def started() -> bool:
@@ -30,7 +30,8 @@ def on(config: Any, rule: str, today: date | None = None) -> bool:
 
 
 def holds(root: Path, base: str, tip: str) -> list[str]:
-    """SR-703 EX-11: what ``base..tip`` does to start or stretch the trial, one line each."""
+    """SR-703 EX-11: what ``base..tip`` does to start, stretch or widen the trial, one line each.
+    Of a change to this file only two are free: an earlier or empty end date, and its removal."""
     import yaml
 
     from iaso.boundary.premerge import _git
@@ -43,20 +44,20 @@ def holds(root: Path, base: str, tip: str) -> list[str]:
             data = yaml.safe_load(text(rev, ".iaso/config.yaml")) or {}
         except yaml.YAMLError:
             return set()
-        rules = data.get("trial") if isinstance(data, dict) else None
-        if rules is None:
+        if not isinstance(data, dict) or "trial" not in data:
             return set()
+        rules = data["trial"]
         return {r for r in RULES if not isinstance(rules, dict) or rules.get(r, True) is not True}
 
     out = []
     before, after = text(base, FILE), text(tip, FILE)
     was, now = _UNTIL.search(before), _UNTIL.search(after)
-    if after and now is None:
-        out.append(f"  {FILE}: the trial's end date cannot be read")
-    elif now and now[1] > (was[1] if was else ""):
-        out.append(f"  the trial of the relaxed checks would run until {now[1]}"
+    if after and now and now[1] > (was[1] if was else ""):
+        out.append(f"  the trial that relaxes four checks would run until {now[1]}"
                    + (f", not {was[1]}" if was and was[1] else ""))
-    elif now and now[1] and _UNTIL.sub("", before) != _UNTIL.sub("", after):
-        out.append(f"  {FILE}: how the trial decides what is relaxed changes")
+    elif after and (not now or _UNTIL.sub("", before, count=1) != _UNTIL.sub("", after, count=1)):
+        out.append(f"  {FILE}: what decides that a check is relaxed changes")
+    if _git(root, "ls-tree", "--name-only", tip, f"{FILE.removesuffix('.py')}/"):
+        out.append(f"  {FILE.removesuffix('.py')}/ would take the place of {FILE}")
     return out + [f"  the trial would relax the {r} check again in this project"
                   for r in sorted(off(base) - off(tip))]
