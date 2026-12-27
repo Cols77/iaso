@@ -1,6 +1,7 @@
 """SR-539: taking the owner's entry away brings an earlier word of theirs back in every other
 clone, so it is held as a forged one is. Real hooks, a real remote."""
 
+import io
 import json
 import shutil
 import subprocess
@@ -427,3 +428,113 @@ def test_a_comparison_git_cannot_make_is_held(
             None if f"--diff-filter={lost}" in args else real(root, *args, **kw)))   # timed out
         held = premerge.owner_entries(repo, "HEAD", "HEAD")
         assert len(held) == 1 and "could not compare" in next(iter(held.values()))
+
+
+# ---- who vouches at a push: the remote it goes to, asked at that moment ---------------------
+
+
+@pytest.mark.parametrize("way", ["its copy here moved", "fetched from here", "asked elsewhere"])
+def test_only_the_remote_itself_says_what_its_main_branch_holds(
+        world: tuple[Path, Path], way: str) -> None:  # noqa: F811
+    repo, bare = world
+    name = _forged(repo)
+    if way == "its copy here moved":
+        git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    elif way == "fetched from here":
+        git(repo, "remote", "set-url", "origin", ".")
+        git(repo, "fetch", "-q", "origin")
+        git(repo, "remote", "set-url", "origin", str(bare))
+    else:                                       # the push goes there, the question here
+        git(repo, "config", f"url.{repo}.insteadOf", str(bare))
+        git(repo, "config", f"url.{bare}.pushInsteadOf", str(bare))
+    code, said = _push(repo, "main:side")
+    assert code == 1 and name in said
+    assert "side" not in git(bare, "branch")
+
+
+def _colleague(world: tuple[Path, Path]) -> str:  # noqa: F811
+    """Another's entry, on the remote's main branch by their own push; ``side`` starts before."""
+    repo, _bare = world
+    git(repo, "branch", "side")
+    name = _forged(repo)
+    git(repo, "push", "-q", "--no-verify", "origin", "main")
+    git(repo, "fetch", "-q")
+    git(repo, "checkout", "-q", "side")
+    git(repo, "merge", "-q", "--no-verify", "--no-ff", "-m", "take main", "main")
+    return name
+
+
+def test_a_shared_remote_of_any_name_vouches(world: tuple[Path, Path]) -> None:  # noqa: F811
+    _colleague(world)
+    repo, _bare = world
+    git(repo, "remote", "rename", "origin", "upstream")
+    done = subprocess.run(["git", "push", "upstream", "side"], cwd=repo, capture_output=True,
+                          text=True, check=False)
+    assert done.returncode == 0, done.stdout
+
+
+def test_a_fork_left_behind_is_held_and_says_to_update_it(
+        world: tuple[Path, Path], tmp_path: Path) -> None:  # noqa: F811
+    repo, bare = world
+    name = _colleague(world)
+    fork = tmp_path / "fork.git"
+    git(repo, "clone", "-q", "--bare", str(bare), str(fork))
+    git(fork, "update-ref", "refs/heads/main", "main~1")
+    git(repo, "remote", "set-url", "origin", str(fork))
+    code, said = _push(repo, "side")
+    assert code == 1 and name in said and "update the fork" in said
+    git(fork, "update-ref", "refs/heads/main", git(repo, "rev-parse", "main").strip())
+    assert _push(repo, "side")[0] == 0
+
+
+def test_a_remote_that_cannot_be_asked_or_is_ahead_holds_the_push_and_says_why(
+        world: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+        tmp_path: Path) -> None:
+    repo, bare = world
+    _colleague(world)
+    assert "could not be asked" in str(prepush.remote_main(repo, str(tmp_path / "gone")))
+    other = tmp_path / "colleague"
+    git(repo, "clone", "-q", str(bare), str(other))
+    git(other, "-c", "user.name=c", "-c", "user.email=c@example.com", "commit", "-q",
+        "--allow-empty", "-m", "later")
+    git(other, "push", "-q", "origin", "main")
+    code, said = _push(repo, "side")
+    assert code == 1 and "git fetch" in said
+    git(repo, "fetch", "-q")
+    assert _push(repo, "side")[0] == 0
+
+
+def test_the_remote_is_asked_only_about_an_entry_with_no_proof(
+        world: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    from iaso.boundary import cli
+
+    repo, bare = world
+    asked: list[str] = []
+    monkeypatch.setattr(prepush, "remote_main", lambda root, url: asked.append(url) or ())
+    for forged in (False, True):
+        if forged:
+            _forged(repo)
+        else:
+            _set(repo, evaluatorpref.ASK)
+            _save(repo, "the owner's own")
+        line = f"HEAD {git(repo, 'rev-parse', 'HEAD').strip()} refs/heads/side {prepush.ZERO}"
+        monkeypatch.setattr(sys, "stdin", io.StringIO(line + "\n"))
+        cli._check_push(open_core(repo), False, str(bare))
+        assert asked == ([str(bare)] if forged else [])
+
+
+def test_an_older_push_hook_keeps_its_check_until_it_is_rewritten(
+        world: tuple[Path, Path]) -> None:  # noqa: F811
+    repo, _bare = world
+    path = prepush.hook_path(repo)
+    new = path.read_text(encoding="utf-8")
+    old = new.replace(prepush.TO_URL, "")
+    assert old != new
+    path.write_text(old, encoding="utf-8")
+    _forged(repo)
+    assert _push(repo, "main:side")[0] == 1                 # held as today
+    prepush.refresh_pre_push_hook(repo)
+    assert path.read_text(encoding="utf-8") == new
+    path.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    prepush.refresh_pre_push_hook(repo)                     # another tool's is left
+    assert path.read_text(encoding="utf-8") == "#!/bin/sh\nexit 0\n"

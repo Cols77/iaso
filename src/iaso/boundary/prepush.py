@@ -32,11 +32,15 @@ def hook_path(root: Path) -> Path:
     return path if path.is_absolute() else Path(root) / path
 
 
+TO_URL = ' --push-url "$2"'       # git gives the hook the remote's name and its address
+
+
 def hook_text(interpreter: str) -> str:
     from iaso import launcher
 
     return (f"#!/bin/sh\n{HOOK_MARKER} (written by `iaso merge-check --install-pre-push`)\n"
-            + launcher.git_hook_line(interpreter, "pre-push", "merge-check --hook pre-push"))
+            + launcher.git_hook_line(interpreter, "pre-push",
+                                     "merge-check --hook pre-push" + TO_URL))
 
 
 def _is_iaso(path: Path) -> bool:
@@ -59,6 +63,15 @@ def install_pre_push_hook(root: Path, interpreter: str) -> Path:
     except OSError:
         pass
     return path
+
+
+def refresh_pre_push_hook(root: Path) -> None:
+    """An older hook of iaso's does not say which remote the push goes to: it learns to."""
+    path = hook_path(Path(root))
+    text = path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+    if HOOK_MARKER in text and TO_URL not in text:
+        path.write_bytes(text.replace("--hook pre-push\n", f"--hook pre-push{TO_URL}\n")
+                         .encode("utf-8"))
 
 
 def uninstall_pre_push_hook(root: Path) -> bool:
@@ -118,7 +131,7 @@ def hook_bases(root: Path, lines: Iterable[str], default_base: str) -> list[tupl
     return out
 
 
-def owner_bases(root: Path, lines: Iterable[str], default_base: str
+def owner_bases(root: Path, lines: Iterable[str], default_base: str, copy: bool = True
                 ) -> list[tuple[str, str, str, tuple[str, ...], tuple[str, ...]]]:
     """``[(local ref, base, pushed sha, starts, landed)]`` to look for owner entries from
     (SR-539): what the remote has, up to what git pushes, whatever the ref names by now. A new
@@ -127,9 +140,10 @@ def owner_bases(root: Path, lines: Iterable[str], default_base: str
     default branch the push builds on, whose entries it may not take away; the project's file
     names that branch, so git's own and the usual names count too, at every remote.
     ``landed``: those of ``origin`` alone, which may vouch for an entry the push adds; an agent can
-    add a remote that holds anything. A push ``hook_bases`` refuses is left out. shortcut: a
-    default branch of another name is known only from ``origin/HEAD`` or the project's file; read
-    that file at the remote's commit if a project has neither."""
+    add a remote that holds anything. Without ``copy`` this clone's copy of the remote says
+    neither: a new ref starts from nothing. A push ``hook_bases`` refuses is left out. shortcut:
+    a default branch of another name is known only from ``origin/HEAD`` or the project's file;
+    read that file at the remote's commit if a project has neither."""
     out: list[tuple[str, str, str, tuple[str, ...], tuple[str, ...]]] = []
     remotes = [f"refs/remotes/{r}/" for r in (_git(root, "remote") or "").split("\n") if r]
     named = [(_git(root, "symbolic-ref", "-q", f"{r}HEAD") or "").removeprefix(r) for r in remotes]
@@ -144,8 +158,8 @@ def owner_bases(root: Path, lines: Iterable[str], default_base: str
         starts = tuple(dict.fromkeys(sha for shas in left.values() for sha in shas))
         landed = tuple(dict.fromkeys(left.get("refs/remotes/origin/", ())))
         if not remote_sha.strip("0"):
-            remote_sha = _git(root, "merge-base", f"refs/remotes/origin/{default_base}",
-                              local_sha) or _git(root, "hash-object", "-t", "tree",
+            remote_sha = copy and _git(root, "merge-base", f"refs/remotes/origin/{default_base}",
+                                       local_sha) or _git(root, "hash-object", "-t", "tree",
                                                  os.devnull) or ""
         elif _git(root, "cat-file", "-e", f"{remote_sha}^{{commit}}") is None:
             continue
@@ -153,3 +167,22 @@ def owner_bases(root: Path, lines: Iterable[str], default_base: str
             starts = tuple(dict.fromkeys((remote_sha, *starts)))    # any branch may be called so
         out.append((local_ref, remote_sha, local_sha, starts, landed))
     return out
+
+
+def merge_bases(root: Path, one: str, other: str) -> tuple[str, ...]:
+    return tuple((_git(root, "merge-base", "--all", one, other) or "").split())
+
+
+def remote_main(root: Path, url: str) -> tuple[str, ...] | str:
+    """The commit the default branch of the remote at ``url`` holds now, asked of the remote:
+    this clone's copy of it is a file any program here can move. () when it has none yet, and
+    one line saying why when that cannot be known."""
+    if (_git(root, "ls-remote", "--get-url", url) or "").strip() != url:
+        return "a git setting here (url.*.insteadOf) sends that question somewhere else: remove it"
+    said = _git(root, "ls-remote", url, "HEAD")
+    if said is None:
+        return "the remote could not be asked what its default branch holds: push again once it can"
+    tip = said.partition("\t")[0].strip()
+    if tip and _git(root, "cat-file", "-e", f"{tip}^{{commit}}") is None:
+        return "the remote's default branch has commits this clone lacks: `git fetch`, push again"
+    return (tip,) if tip else ()

@@ -220,7 +220,7 @@ def test_outside_the_plugin_hooks_keep_the_interpreter(tmp_path: Path) -> None:
     from iaso.boundary import prepush
 
     assert prepush.hook_text(sys.executable).endswith(
-        f'exec "{slashes(sys.executable)}" -m iaso merge-check --hook pre-push\n')
+        f'exec "{slashes(sys.executable)}" -m iaso merge-check --hook pre-push --push-url "$2"\n')
 
 
 def _stale_home(home: Path, python: Path) -> None:

@@ -709,8 +709,8 @@ OWNER_AGAIN = {"config": "makes the setting again in their own terminal",
                "waiver": "waives it again in their own terminal"}
 OWNER_NEXT = ("the owner takes it out with `git restore --source={base} --staged --worktree "
               "--ignore-skip-worktree-bits -- {path}` on that branch and commits, and, if it was "
-              "theirs, {again}; another developer's counts once they push it to the remote's "
-              "default branch themselves")
+              "theirs, {again}; another developer's counts once it is on the default "
+              "branch of the remote this goes to (a fork left behind: update the fork first)")
 
 
 OWNER_GONE = ("is the owner's, and this takes it away, so an earlier word of theirs could count "
@@ -769,21 +769,22 @@ def _changed_entries(root: Path, base: str, tip: str, changes: str
 
 
 def owner_entries(root: Path, base: str, tip: str = "HEAD", starts: Sequence[str] | None = None,
-                  landed: Sequence[str] = ()) -> dict[str, str]:
+                  landed: Sequence[str] = (), copy: bool = True) -> dict[str, str]:
     """SR-539: the log entries ``base..tip`` adds or changes that claim to be the owner's word
     (``ownerstore.claims_owner``) and that neither the owner store nor the remote's default
     branch holds, and those of the owner's it takes away, whose earlier word would count again
     elsewhere: path -> the line that says so and what to do next. ``tip`` is a commit or a
     tree. ``starts``, at a push: the remote's own commits it builds on (``owner_bases``), where
     every entry counts for others already; else ``base``, where one of the owner's has proof.
-    ``landed``: those whose entries need no other proof."""
+    ``landed``: those whose entries need no other proof. ``copy``: this clone's copy of the
+    remote's default branch vouches too; not at a push, which asks the remote."""
     from iaso import ownerstore
 
     root = Path(root)
     out: dict[str, str] = {}
 
     def proven(entry: dict[str, Any], path: str) -> bool:
-        return ownerstore.recorded(root, entry) or ownerstore.on_remote(
+        return ownerstore.recorded(root, entry) or copy and ownerstore.on_remote(
             root, path.removeprefix(".iaso/log/"), entry)
 
     for path, status, _, entry in _changed_entries(root, base, tip, "AMT"):
@@ -852,14 +853,14 @@ def _all_replaced(root: Path, tip: str, entry: Mapping[str, Any]) -> bool:
 
 
 def owner_holds(root: Path, base: str, tip: str = "HEAD", starts: Sequence[str] | None = None,
-                landed: Sequence[str] = ()) -> list[str]:
+                landed: Sequence[str] = (), copy: bool = True) -> list[str]:
     """SR-539: ``owner_entries``, each new ``freeze`` path, and each new line that could make an
     entry unreadable elsewhere, one line each. From nothing (the
     first push of a project) every path would be new: they count from the local default branch."""
     import yaml
 
     root = Path(root)
-    out = list(owner_entries(root, base, tip, starts, landed).values())
+    out = list(owner_entries(root, base, tip, starts, landed, copy).values())
     if _git(root, "cat-file", "-e", f"{base}^{{commit}}") is None:
         base = (_git(root, "merge-base", default_branch_of(root), tip) or tip).strip()
 

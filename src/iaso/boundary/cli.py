@@ -128,11 +128,11 @@ def _take_backlog(core: Any, commit: str, base: str) -> int:
     return 0
 
 
-def _hook_pre_push(core: Any, run_full: bool) -> int:
+def _hook_pre_push(core: Any, run_full: bool, url: str = "") -> int:
     from iaso import log, ownerstore
     from iaso.boundary.landing import _commit
 
-    code = _check_push(core, run_full)
+    code = _check_push(core, run_full, url)
     if code and (moved := ownerstore.archive_old(core)):
         _commit(Path(core.root), [], moved, "push", subject=log.RECORDS_SUBJECT)
         print("iaso pre-push: iaso archived the approvals from before it kept proof, which count "
@@ -140,20 +140,40 @@ def _hook_pre_push(core: Any, run_full: bool) -> int:
     return code
 
 
-def _check_push(core: Any, run_full: bool) -> int:
+def _owner_held(root: Path, lines: list[str], default_base: str, url: str
+                ) -> list[tuple[str, list[str]]]:
+    """SR-539: what holds each pushed ref. ``url``: the remote git pushes to, asked only when
+    something would hold; an older hook does not name it, and this clone's copy speaks for it."""
+    from iaso.boundary.premerge import owner_holds
+    from iaso.boundary.prepush import merge_bases, owner_bases, remote_main
+
+    held = []
+    told: tuple[str, ...] | str | None = None
+    for ref, base, sha, starts, landed in owner_bases(root, lines, default_base, copy=not url):
+        why = owner_holds(root, base, sha, starts, () if url else landed, copy=not url)
+        if why and url:
+            told = remote_main(root, url) if told is None else told
+            if isinstance(told, str):
+                why = [f"  {told}", *why]
+            elif told and (left := merge_bases(root, told[0], sha)):
+                base = left[0] if merge_bases(root, base, sha) == () else base     # a new ref's
+                why = owner_holds(root, base, sha, starts, left, copy=False)
+        if why:         # one ref may be pushed to two places
+            held.append((ref, why))
+    return held
+
+
+def _check_push(core: Any, run_full: bool, url: str = "") -> int:
     from iaso.boundary import backlog
     from iaso.boundary.landed import landed
-    from iaso.boundary.premerge import default_branch_of, owner_holds
-    from iaso.boundary.prepush import hook_bases, owner_bases
+    from iaso.boundary.premerge import default_branch_of
+    from iaso.boundary.prepush import hook_bases
 
     settings = merge_settings(core)
     lines = sys.stdin.read().splitlines()
     # SR-539: every pushed ref is checked for owner words the owner store lacks
-    held = [(ref, owner_holds(Path(core.root), base, sha, starts, landed))
-            for ref, base, sha, starts, landed in
-            owner_bases(Path(core.root), lines, str(settings["default_base"]))]
+    held = _owner_held(Path(core.root), lines, str(settings["default_base"]), url)
     bases = hook_bases(Path(core.root), lines, str(settings["default_base"]))
-    held = [(ref, why) for ref, why in held if why]     # one ref may be pushed to two places
     for ref, why in held:
         print(f"iaso pre-push: {ref}", *why, sep="\n")
     if not bases:
@@ -307,6 +327,8 @@ def run(command: str, argv: list[str]) -> int:
                              "merge finished by hand and of each rebase, cherry-pick or "
                              "revert step; post-merge the same check after git fast-forwarded "
                              "the default branch, which it puts back when the check holds")
+    parser.add_argument("--push-url", default="",
+                        help="with --hook pre-push: the address git pushes to")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--install-pre-push", action="store_true",
                        help="write the git pre-push hook running this check (init and hooks "
@@ -376,7 +398,7 @@ def run(command: str, argv: list[str]) -> int:
 
         return run_hook(core, args.hook)
     if args.hook == "pre-push":
-        return _hook_pre_push(core, not args.no_run)
+        return _hook_pre_push(core, not args.no_run, args.push_url)
     base = args.base or str(merge_settings(core)["default_base"])
     if args.take_backlog:
         return _take_backlog(core, args.take_backlog, base)
