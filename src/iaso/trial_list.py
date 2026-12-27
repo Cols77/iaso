@@ -1,0 +1,84 @@
+"""SR-703: what the trial let through, listed at the landing, and the one moved link that still
+holds it: a link whose refresh the judge refused on its meaning."""
+
+from __future__ import annotations
+
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from datetime import date, timedelta
+from typing import Any
+
+from iaso import trial
+
+KIND = "link-refresh"   # local (DEC-1214): it stays on the machine where the refresh ran
+BY = "iaso-trial"
+HEADER = "listed by the trial (none of this holds the merge; a link holds the next push):"
+
+
+def _end(link: Any) -> str:
+    t = link.target
+    return str(t.record or t.test or "::".join(filter(None, (t.path, t.symbol))))
+
+
+def _key(link: Any) -> tuple[Any, ...]:
+    """A link as pinned: an accepted refresh gives it a new pin, so older notes are not its own."""
+    pin = link.pin
+    return (link.source, link.kind, _end(link), pin and pin.source, pin and pin.target)
+
+
+def note_refused(core: Any, result: Any, states: Iterable[Any]) -> None:
+    """One entry per link a refresh left stale; ``meaning`` when the judge says it changed."""
+    if not trial.on(core.config, "links"):
+        return
+    why = dict(result.refused)
+    for link in (s.link for s in states if s.link.id in why):
+        core.log_append("events", "link-refresh", {
+            "link": link.id, "key": list(_key(link)), "meaning": link.id in result.changed,
+            "why": " ".join(why[link.id].split())[:300]})
+
+
+def _logged(core: Any, kind: str, since: str = "") -> list[Any]:
+    """This checkout's entries and those of the repository's other ones."""
+    from iaso.log import kinds_of_other_checkouts
+
+    return [*core.log_read("events", [kind]),
+            *kinds_of_other_checkouts(core.paths, (kind,), since=since)]
+
+
+def split_links(core: Any, ids: Collection[str], main: bool) -> tuple[set[str], list[str]]:
+    """The stale links of ``ids`` that hold a landing, and a line for each other one. Into a work
+    branch (not ``main``) nothing is held."""
+    if not ids:
+        return set(), []
+    notes: dict[tuple[Any, ...], list[Mapping[str, Any]]] = {}
+    for entry in _logged(core, KIND):
+        notes.setdefault(tuple(entry.payload.get("key") or ()), []).append(entry.payload)
+    held: set[str] = set()
+    lines = []
+    for link in (x for r in core.index().values() for x in r.links if x.id in ids):
+        tried = notes.get(_key(link)) or []
+        refused = next((n for n in tried if n.get("meaning")), None)
+        if refused and main:
+            held.add(link.id)
+            continue
+        said = "no refresh recorded here" if not tried else (
+            f"refresh refused, it will hold the landing: {refused['why']}" if refused
+            else f"refresh tried: {tried[-1].get('why')}")
+        lines.append(f"  moved link {link.id} -> {_end(link)}: {said}")
+    return held, lines
+
+
+def other_lines(core: Any, paths: Sequence[str]) -> list[str]:
+    """The combined wordings and dropped limits of the work in ``paths`` (changed files)."""
+    index = core.index()
+    changed = set(paths)
+    out = [f"  one wording for {e.payload.get('record')}, keeping what both branches ask for"
+           for e in core.log_read("events", ["conflict-resolution"])
+           if e.payload.get("by") == BY and f".iaso/log/{e.name}" in changed]
+    since = (date.today() - timedelta(days=30)).strftime("%Y%m%d")   # a cap on the files read
+    for entry in _logged(core, "verdict", since):
+        record = index.get(str(entry.payload.get("id")))
+        if record is not None and record.path in changed:
+            still = record.hash == entry.payload.get("hash")
+            out += [f"  {record.id}: {'still has' if still else 'dropped'} a limit your words do "
+                    f"not have: {text}" for text in entry.payload.get("limits") or ()]
+    return list(dict.fromkeys(out))

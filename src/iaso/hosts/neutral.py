@@ -234,11 +234,13 @@ def run_tool_guard(data: dict[str, Any], calls: Sequence[tuple[str, dict[str, An
     from iaso.hosts.claude_code import hookio, pretool
 
     def guard(ctx: HookContext) -> _ToolDecision | None:
+        warned = None
         for tool, args in calls:
             decision = pretool.decide(ctx.root, ctx.session_id, tool, args, ctx.data)
-            if decision:
+            if "permissionDecision" in decision.get("hookSpecificOutput", {}):
                 return _ToolDecision(decision)
-        return None
+            warned = warned or decision   # SR-703: a warning never skips the other calls' checks
+        return _ToolDecision(warned) if warned else None
 
     return hookio.run_hook("pre-tool", guard, stdin=io.StringIO(json.dumps(data)),
                            root=root, budget_ms=hookio.hook_budget("pre_tool"),

@@ -61,3 +61,4 @@ plugin/.claude-plugin/types/
 *.key
 credentials*
 .claude/
+.iaso/log/link-refresh/

@@ -160,7 +160,11 @@ def _set_stage(root: Path, intent: str, stage: str) -> str:
             # fingerprint check here (turn ends report other changes)
             stages.set_stage(root, intent, stage)
         elif now is not None and stages.STAGES.index(now) + 1 == stages.STAGES.index(stage):
+            changed = stages.check_fingerprint(root, intent)
             stages.advance(root, intent)
+            if changed:   # SR-703: only the trial lets these pass the gate
+                print(f"iaso: changed while {now} locked them, let through by the trial: "
+                      + ", ".join(changed[:8]))
     except stages.FrozenChanged as exc:
         return str(exc)
     except (RuntimeError, ValueError, OSError):

@@ -27,6 +27,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from iaso import trial
 from iaso.awareness import inflight
 from iaso.present import owner_text as text
 
@@ -301,6 +302,15 @@ def check_records(core: Any, mine: Sequence[Any], *, ours: Mapping[str, str] | N
                     continue  # both branches hold the same version: nothing to choose
                 if _not_changed_here(claim, entry, record, planned=record.id in planned):
                     continue  # this branch still holds the version the default replaced
+                if trial.on(core.config, "wording"):   # DEC-1212: wording alone waits for the merge
+                    judge = judge if judge is not None else _backend(core, backend)
+                    verdict, why, sure = _judge(judge, str(entry.get("text") or ""), record)
+                    if verdict == "benign" and sure and record.id not in planned:
+                        result.lines.append(overlap_line(
+                            record.id, record.title, str(claim["branch"]),
+                            str(claim.get("summary") or ""), str(entry.get("text") or ""),
+                            our_text, why, sure))
+                        continue
                 known = _known(my_branch, every, record.id, claim)
                 if known is not None and not include_known:
                     result.lines.append(known_line(record.id, record.title, known))

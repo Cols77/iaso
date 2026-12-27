@@ -91,6 +91,7 @@ class MergeReport:
     # own merge check already covered; left out of every section above
     landed: tuple[str, ...] = ()
     owner_holds: tuple[str, ...] = ()    # SR-539: not the owner's word (exit 1)
+    trial: tuple[str, ...] = ()          # SR-703: what the trial let through: listed only
     # the listed backlog the pre-push hook let through (``backlog``): {at, proofs, sets, questions}
     backlog: Mapping[str, Any] = field(default_factory=dict)
 
@@ -326,6 +327,7 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     changes and trailers, the commits it brought (their proofs) and the log entries it
     changed; when every commit of the range landed that way, full verification is not
     pending: nothing pushed awaits the suite."""
+    from iaso import trial
     from iaso.boundary.fidelity import decider_scores, fidelity_rows, repinned_unjudged
     from iaso.boundary.fullrun import full_run, record_merge_evidence
     from iaso.boundary.gates import claims_gate, link_rows
@@ -349,6 +351,7 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
         touched_requirements,
     )
     from iaso.trace import untraced_paths
+    from iaso.trial_list import split_links
 
     try:
         _git(core, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}")
@@ -383,6 +386,11 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     glance = glance_rows(core, base_digests.get("events", set()))
     claims = claims_gate(core, fork)
     links = link_rows(core, touched)
+    if hook and coverage is not None and trial.started():
+        # SR-703 EX-13: a link its landing only listed holds the push, though that landing is
+        # covered; the end date does not lift it
+        every = link_rows(core, touched_requirements(core, *changed_paths(core, base)))
+        links += [r for r in every if r["state"] == "stale" and r not in links]
 
     verification = _verification(core, touched, paths, fork)
     if (coverage is not None and not coverage.unchecked and not paths
@@ -416,6 +424,11 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
         here = ""
     default = default_branch_of(core.root)
     into_default = here == default
+    listed: list[str] = []
+    if not hook and trial.on(core.config, "links"):     # the push check is not relaxed
+        held_links, listed = split_links(
+            core, {r["link"] for r in links if r["state"] == "stale"}, into_default)
+        links = [r for r in links if r["state"] != "stale" or r["link"] in held_links]
     # report-683650f8: a branch checked against the default branch previews the proofs its
     # landing will owe (listed, never held here: DEC-271), so none appears first at landing
     preview = not into_default and base.removeprefix("origin/") == default
@@ -466,13 +479,16 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     if not hook:   # the pre-push hook makes no live judge call; the pre-merge hook did these
         from iaso.boundary.premerge import drift_problems, owner_holds
 
-        report = _replace(report, **drift_problems(core, fork, paths))
+        report = _replace(report, **drift_problems(core, fork, paths, into_default))
+        report = _replace(report, trial=tuple(dict.fromkeys([*listed, *report.trial])))
         # SR-539 EX-1, EX-2: the staged tree, as at the merge hook; pre-push checks each ref itself
         try:
             tip = _git(core, "write-tree").strip()
         except (GitError, OSError):   # unmerged paths, which hold already
             tip = "HEAD"
-        report = _replace(report, owner_holds=tuple(owner_holds(Path(core.root), fork, tip)))
+        held_for_owner = owner_holds(Path(core.root), fork, tip)
+        held_for_owner += trial.holds(Path(core.root), fork, tip) if into_default else []
+        report = _replace(report, owner_holds=tuple(held_for_owner))
     code = exit_code(report)
     evidence = None
     if code == 0 and run_full and identity is not None:
