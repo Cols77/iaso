@@ -6,9 +6,8 @@ description: Chooses the depth and the questions of a request that creates or ch
 
 Make what gets built match what the owner means, with the fewest questions.
 
-On any message, after you record it as proposed (`capture`), iaso-records has you run
-`{iaso} clarify --wait --json`; what each answer means and does is in
-references/clarify-states.md.
+On any message, iaso-records has you run `{iaso} clarify --wait --json`; what each
+answer means and does is in references/clarify-states.md.
 
 Once you are past that, `{iaso} clarify "<the request>"` says the depth, what confirmed
 records already answer, and (with `--questions q.json`, see
@@ -31,8 +30,7 @@ Depth:
   included. Outside an intent loop, a detail that does not change what gets built is a labelled
   assumption: write it as an "I assume" line and record it as
   `{iaso} decide --question Q --chosen <recommended> --alt B --matters --recommend <it>`.
-  Which questions are asked, how (recommended answer first, blocking ones all at once) and
-  when they stop: iaso-records.
+  Which questions are asked, how and when they stop: iaso-records.
 - escalated (`clarify` names a trigger, and the owner accepted the spec session): a short
   structured session, one question per message, grill-style, each with your recommended
   answer first. Agree purpose and what

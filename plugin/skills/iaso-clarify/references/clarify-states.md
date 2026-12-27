@@ -1,10 +1,10 @@
 # What `clarify --wait` answers
 
-On any message, after you record it as proposed (`capture`), run
-`iaso clarify --wait --json` and act on its answer. On an ordinary message iaso checks
-nothing of the request itself (read it back in your own reply, see Depth): the answer is
-`ask` with iaso's judge's questions on what you recorded, or `ready` with what the judge
-approved on the owner's behalf. When the owner types `/iaso clarify <words>`, your
+On any message, run `iaso clarify --wait --json` and act on its answer. On an ordinary
+message iaso checks nothing of the request itself (read it back in your own reply, see
+Depth): the answer is `ask` with iaso's judge's questions on what you recorded, or
+`ready` with what the judge approved on the owner's behalf. When the owner types
+`/iaso clarify <words>`, your
 first action is `iaso clarify --wait`. Run it before you read code, plan or edit
 anything: edits are refused until it has answered, and do not build until the owner has
 answered any question it returns. It collects the check iaso started on the
@@ -28,9 +28,9 @@ owner's message and says which of these things happened:
   judge is still reading the records: go on with the work and run it again before the turn
   ends.
 - held (the request changes a record the owner confirmed and no intent loop ran for it): the
-  line names the record and its examples; build nothing and run `iaso intent <the owner's
-  words>` to open the loop for it, or stop and say in one line that edits are held until the
-  owner types `/iaso go`.
+  line names the record and its examples; build nothing, stop, and tell the owner in
+  one line that edits are held until they type `/iaso intent <their words>`, which opens the
+  loop for it, or `/iaso go`, which releases them. You cannot open it for them.
 
 With `--json` the answer is `{state, message_digest, lines}` (and `questions` on
 `ask`); `state` is `ready`, `ask`, `couldnt_check`, `waiting` or
