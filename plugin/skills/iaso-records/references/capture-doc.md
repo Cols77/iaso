@@ -59,8 +59,7 @@ proof open and continue work that can proceed.
 ## `iaso clarify "<the request>" --questions q.json`
 
 The questions you drafted, ranked by whether their answer changes what gets built; those the
-records or a default already answer are dropped. Ask them all at once, in one call of the
-question tool.
+records or a default already answer are dropped. How they are asked: iaso-records.
 
 ```json
 [
