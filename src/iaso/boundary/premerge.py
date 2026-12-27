@@ -182,7 +182,8 @@ def land_hook_text(interpreter: str) -> str:
 # hides an entry.
 _OWNER_WORDS = ("owner", "owner-answer", "owner-words", "agent-relayed", "revocation")
 _OWNER_WORD = f'"({"|".join(_OWNER_WORDS)})"|' + r"\\u00[2-7]"
-_DIFF = "git diff-index --cached --quiet -a --no-renames --no-ext-diff --no-textconv --diff-filter="
+_DIFF = ("GIT_NO_REPLACE_OBJECTS=1 git diff-index --cached --quiet -a --no-renames --no-ext-diff "
+         "--no-textconv --diff-filter=")
 _NO_OWNER_ENTRY = (_DIFF + "MT HEAD -- .iaso/log 2>/dev/null && "
                    + _DIFF + f"AD -G'{_OWNER_WORD}' HEAD -- .iaso/log "
                    "2>/dev/null && exit 0")
@@ -737,50 +738,59 @@ def _entries_at(root: Path, places: Sequence[tuple[str, str]]) -> dict[tuple[str
         said, at = data[at:at + int(head[2])], at + int(head[2]) + 1
         try:
             entry = json.loads(said.decode("utf-8")) if any(w in said for w in words) else None
-        except ValueError:
+        except (ValueError, RecursionError):
             entry = None
         out[place] = entry if isinstance(entry, dict) else {}
     return out
 
 
-def owner_entries(root: Path, base: str, tip: str = "HEAD", *,
-                  pushed: bool = False) -> dict[str, str]:
+def _changed_entries(root: Path, base: str, tip: str, changes: str
+                     ) -> list[tuple[str, str, dict[str, Any], dict[str, Any]]]:
+    """``(path, git's status, the entry at base, the entry at tip)`` of the log entry files
+    changed so (git's letters)."""
+    fields = (_git(root, "diff", "--name-status", "-z", "--no-renames", f"--diff-filter={changes}",
+                   base, tip, "--", ".iaso/log") or "").split("\0")
+    rows = sorted((p, s) for p, s in zip(fields[1::2], fields[::2], strict=False)
+                  if p.endswith(".json"))
+    found = _entries_at(root, [(rev, p) for p, s in rows for rev, none in ((base, "A"), (tip, "D"))
+                               if s != none]) if rows else {}
+    return [(p, s, found.get((base, p)) or {}, found.get((tip, p)) or {}) for p, s in rows]
+
+
+def owner_entries(root: Path, base: str, tip: str = "HEAD",
+                  start: str | None = None) -> dict[str, str]:
     """SR-539: the log entries ``base..tip`` adds or changes that claim to be the owner's word
     (``ownerstore.claims_owner``) and that neither the owner store nor the remote's default
     branch holds, and those of the owner's it takes away, whose earlier word would count again
     elsewhere: path -> the line that says so and what to do next. ``tip`` is a commit or a
-    tree; ``pushed``: only what the remote's default branch holds can be taken from others."""
+    tree. ``start``, at a push: the remote's own commit that nothing is taken away from, as all
+    it holds counts for others; else ``base``, where an entry of the owner's has proof."""
     from iaso import ownerstore
 
     root = Path(root)
     out: dict[str, str] = {}
-    fields = (_git(root, "diff", "--name-status", "-z", "--no-renames", "--diff-filter=AMTD", base,
-                   tip, "--", ".iaso/log") or "").split("\0")
-    changes = sorted((p, s) for p, s in zip(fields[1::2], fields[::2], strict=False)
-                     if p.endswith(".json"))
-    found = _entries_at(root, [(rev, p) for p, s in changes for rev, none in ((base, "A"),
-                                                                              (tip, "D"))
-                               if s != none]) if changes else {}
 
-    def landed(entry: dict[str, Any], path: str) -> bool:
-        return ownerstore.on_remote(root, path.removeprefix(".iaso/log/"), entry)
+    def proven(entry: dict[str, Any], path: str) -> bool:
+        return ownerstore.recorded(root, entry) or ownerstore.on_remote(
+            root, path.removeprefix(".iaso/log/"), entry)
 
-    for path, status in changes:
-        entry, before = found.get((tip, path)) or {}, found.get((base, path)) or {}
-        kind = str((entry or before).get("kind"))
-        if entry and ownerstore.claims_owner(entry) and not ownerstore.recorded(root, entry) \
-                and not landed(entry, path):
-            changed = "" if status == "A" else ", and it was changed after it was saved"
+    changed = _changed_entries(root, base, tip, "AMTD" if start in (None, base) else "AMT")
+    for path, status, _, entry in changed:
+        if entry and ownerstore.claims_owner(entry) and not proven(entry, path):
+            kind = str(entry.get("kind"))
+            after = "" if status == "A" else ", and it was changed after it was saved"
             following = OWNER_NEXT.format(base=base[:12], path=path, again=OWNER_AGAIN.get(
                 kind, "answers when iaso asks again"))
             out[path] = (f"  {kind} entry {path} says it is the owner's; the owner store does "
-                         f"not hold it{changed}; {following}")
-        elif before and before != entry and _owners_word(before) and (
-                landed(before, path) or not pushed and (
-                    ownerstore.recorded(root, before) or before.get("kind") == "revocation")) \
-                and not _all_replaced(root, tip, before):
+                         f"not hold it{after}; {following}")
+    if start not in (None, base):
+        changed = _changed_entries(root, str(start), tip, "MTD")
+    for path, _, before, entry in changed:
+        if path not in out and before and before != entry and _owners_word(before) \
+                and (start is not None or before.get("kind") == "revocation"
+                     or proven(before, path)) and not _all_replaced(root, tip, before):
             out[path] = f"  {before['kind']} entry {path} " + OWNER_GONE.format(
-                base=base[:12], path=path)
+                base=(start or base)[:12], path=path)
     return out
 
 
@@ -808,13 +818,13 @@ def _all_replaced(root: Path, tip: str, entry: Mapping[str, Any]) -> bool:
     return not (named & {Path(f).stem for f in files.splitlines()}) - old
 
 
-def owner_holds(root: Path, base: str, tip: str = "HEAD", *, pushed: bool = False) -> list[str]:
+def owner_holds(root: Path, base: str, tip: str = "HEAD", start: str | None = None) -> list[str]:
     """SR-539: ``owner_entries``, and each new ``freeze`` path, one line each. From nothing (the
     first push of a project) every path would be new: they count from the local default branch."""
     import yaml
 
     root = Path(root)
-    out = list(owner_entries(root, base, tip, pushed=pushed).values())
+    out = list(owner_entries(root, base, tip, start).values())
     if _git(root, "cat-file", "-e", f"{base}^{{commit}}") is None:
         base = (_git(root, "merge-base", default_branch_of(root), tip) or tip).strip()
 

@@ -121,7 +121,7 @@ LOCAL_KINDS = frozenset({
 }) | OWNER_WORDS_KINDS
 
 _KIND_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
-_NAME_RE = re.compile(r"^(\d{8}T\d{6})\.(\d{6})Z-([0-9a-f]{8})\.json$")
+_NAME_RE = re.compile(r"^([0-9]{8}T[0-9]{6})\.([0-9]{6})Z-([0-9a-f]{8})\.json\Z")
 _AT_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})Z$")
 _MIGRATED_MICROS = "000000"
 # SR-287: a kind's archive segment, one canonical entry per line, appended by the landing's
@@ -135,7 +135,7 @@ SEGMENT = "archive.jsonl"
 # git host warns above 50 MB and refuses a file above 100 MB). A part past the cap already
 # is left as it is and never written again.
 SEGMENT_CAP = 40 * 1024 * 1024
-_PART_RE = re.compile(r"^archive(?:-(\d{4,}))?\.jsonl$")
+_PART_RE = re.compile(r"^archive(?:-([0-9]{4,}))?\.jsonl\Z")
 LIVE_ONLY = False
 # SR-376: the commands that answer from the live entries alone (under 3 seconds); an archive
 # segment is read only to validate the chain or judge a record.
@@ -484,7 +484,7 @@ def _entry_files(directory: str) -> Iterator[os.DirEntry[str]]:
     try:
         with os.scandir(directory) as it:
             for item in it:
-                if item.is_file():
+                if item.is_file(follow_symlinks=False):     # git shows a link, not its entry
                     yield item
     except OSError:
         return
@@ -991,30 +991,48 @@ def _ordered(items: list[tuple[tuple[Any, ...], LogEntry]],
              genuine: Callable[[str], bool]) -> list[LogEntry]:
     """By ``at``, then the chain (an entry after the entry its ``prev`` names), then the
     name: a heap-ordered topological walk, so a skewed clock never puts an entry before the
-    entry it chains to. Only a ``genuine`` entry (by name) moves another one later (SR-539)."""
+    entry it chains to. Only a ``genuine`` entry (by name) moves another one later (SR-539): one
+    that is not is asked about only when it did, and the walk is made again without it."""
+    loose: set[int] = set()     # the entries that wait for nobody
+    while True:
+        out, moved = _walk(items, loose)
+        forged = {i for i, parent in moved if not genuine(items[parent][1].name)}
+        if not forged:
+            return out
+        loose |= forged
+
+
+def _walk(items: list[tuple[tuple[Any, ...], LogEntry]],
+          loose: Collection[int]) -> tuple[list[LogEntry], list[tuple[int, int]]]:
+    """``_ordered``'s walk, and ``(entry, parent)`` of each entry its parent made later."""
     by_digest = {entry.digest: i for i, (_, entry) in enumerate(items)}
     children: dict[int, list[int]] = {}
     ready: list[tuple[tuple[Any, ...], int]] = []
     for i, (key, entry) in enumerate(items):
         parent = by_digest.get(entry.prev) if entry.prev else None
-        if parent is None or parent == i or (
-                items[parent][0] > key and not genuine(items[parent][1].name)):
+        if parent is None or parent == i or i in loose:
             ready.append((key, i))
         else:
             children.setdefault(parent, []).append(i)
     heapq.heapify(ready)
     out: list[LogEntry] = []
     done: set[int] = set()
+    moved: list[tuple[int, int]] = []
+    latest: tuple[Any, ...] = ()
     while ready:
-        _, i = heapq.heappop(ready)
+        key, i = heapq.heappop(ready)
+        latest = max(latest, key)
         done.add(i)
         out.append(items[i][1])
         for child in children.get(i, ()):
+            if latest > items[child][0]:
+                moved.append((child, i))
             heapq.heappush(ready, (items[child][0], child))
     if len(out) < len(items):  # a cycle of forged digests: the rest by key
         out.extend(entry for _, entry in sorted(
             (item for j, item in enumerate(items) if j not in done), key=lambda t: t[0]))
-    return out
+        moved += [(i, by_digest[items[i][1].prev]) for i in range(len(items)) if i not in done]
+    return out, moved
 
 
 def segment_lines(paths: IasoPaths, stream: LogStream,
@@ -1290,8 +1308,9 @@ def _raw_named(paths: IasoPaths, stream: LogStream, name: str,
     folder, _, rest = name.partition("/")
     try:
         if not rest:                  # a legacy line
-            return next((_parse_entry(line) for number, _, line in _legacy_lines(paths, stream)
-                         if f"{paths.log_path(stream).name}:{number}" == name), None)
+            if ("", "") not in parts:
+                parts["", ""] = [line for _, _, line in _legacy_lines(paths, stream)]
+            return _parse_entry(parts["", ""][int(name.rpartition(":")[2]) - 1])
         if (ref := _segment_ref(rest)) is None:
             return _parse_entry(_read_file(str(paths.log_entry(name))))
         part, number = ref
@@ -1299,7 +1318,7 @@ def _raw_named(paths: IasoPaths, stream: LogStream, name: str,
             parts[folder, part] = (paths.log_kind_dir(folder) / part).read_bytes().splitlines()
         lines = parts[folder, part]
         return _parse_entry(lines[number - 1]) if 0 < number <= len(lines) else None
-    except (OSError, ValueError):
+    except (OSError, ValueError, IndexError):
         return None
 
 

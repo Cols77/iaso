@@ -27,6 +27,10 @@ from iaso.log import SCHEMA, entry_digest
 from iaso.normalize import canonical_json
 from iaso.paths import IasoPaths
 
+# git shows a replaced object (``git replace``) in place of the one it pushes: no check of the
+# owner's word, in this process or one it starts, may read that
+os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"
+
 
 def _file(root: Path | str, entry: Any) -> Path | None:
     store = IasoPaths(Path(root)).owner_store()

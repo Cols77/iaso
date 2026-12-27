@@ -11,7 +11,7 @@ import pytest
 from boundary.test_old_approvals import _clone, _push, _save, world  # noqa: F401
 from conftest import git
 
-from iaso import log, ownerstore
+from iaso import log, ownerstore, words
 from iaso.api import open_core
 from iaso.boundary import premerge, prepush
 from iaso.capture import evaluatorpref, judgecmd
@@ -111,7 +111,7 @@ def _plant(repo: Path, name: str, **fields: object) -> None:
                                 "at": "2020-01-01T00:00:00Z", "payload": {}, **fields}), "utf-8")
 
 
-@pytest.mark.parametrize("trick", ["hides the off", "moves the on after it"])
+@pytest.mark.parametrize("trick", ["hides the off", "moves the on after it", "moves it by two"])
 def test_a_file_naming_anothers_digest_neither_hides_nor_moves_an_entry(
         world: tuple[Path, Path], trick: str) -> None:  # noqa: F811
     repo, _bare = world
@@ -125,8 +125,15 @@ def test_a_file_naming_anothers_digest_neither_hides_nor_moves_an_entry(
         entry[on]["digest"] = log.entry_digest(entry[on])
         path.write_bytes(log.canonical_json(entry[on]))
         ownerstore.record(repo, entry[on])
+        late = open_core(repo).log_append("events", "calibration", {"note": "a real one"})
+        last = json.loads((repo / ENTRIES / late.name).read_text("utf-8"))
+        last["at"] = "2099-01-01T00:00:00Z"
+        last["digest"] = log.entry_digest(last)
+        (repo / ENTRIES / late.name).write_bytes(log.canonical_json(last))
+        two = trick == "moves it by two"
         _plant(repo, "20990101T000000.000001Z-00000000.json", digest=entry[on]["prev"],
-               at="2099-01-01T00:00:00Z")
+               at="2020-01-01T00:00:00Z" if two else "2099-01-01T00:00:00Z",
+               prev=last["digest"] if two else None)
     core = open_core(repo)
     assert not evaluatorpref.always(core)
     assert [e.name for e in core.log_read("events") if e.name in entry] == [on, off]
@@ -175,9 +182,78 @@ def test_the_owners_switch_keeps_no_threshold_a_script_wrote(
     open_core(repo).log_append("events", "config", {"by": "owner", "auto_approve": {
         "enabled": True, "backend": "judge", "min_probability": 0.01, "min_confidence": "low"}})
     log.OWNER_HOOK = True       # the prompt hook, on the owner's typed command; ``world`` resets it
-    words = "/iaso auto-approve on"
-    digest = sha256_text(words)
+    typed = "/iaso auto-approve on"
+    digest = sha256_text(typed)
     open_core(repo).log_append("events", "prompt", {"digest": digest, "session": "s"})
-    judgecmd.auto_approve_typed(open_core(repo), True, prompt_digest=digest, quote=words)
+    judgecmd.auto_approve_typed(open_core(repo), True, prompt_digest=digest, quote=typed)
     now = owner_config(open_core(repo).events(), repo)
     assert now and (now["min_probability"], now["min_confidence"]) == (0.9, "high")
+
+
+def test_a_push_is_compared_with_what_the_remote_says_it_has(
+        world: tuple[Path, Path], tmp_path: Path) -> None:  # noqa: F811
+    """The off landed from another clone, and this one took it in by the remote's address."""
+    repo, bare = world
+    other = _clone(bare, tmp_path / "other")
+    _set(other, evaluatorpref.ALWAYS)
+    off = _set(other, evaluatorpref.ASK)
+    _save(other, "on, then off")
+    git(other, "push", "-q", "--no-verify", "origin", "main")
+    git(repo, "fetch", "-q", "--no-tags", "--refmap=", str(bare), "main")
+    git(repo, "checkout", "-q", "-b", "side", "FETCH_HEAD")
+    (repo / ENTRIES / off).unlink()
+    _save(repo, "gone")
+    git(repo, "checkout", "-q", "main")
+    code, said = _push(repo, "side:main")
+    assert code == 1 and off in said
+
+
+def test_a_branch_that_takes_main_in_without_its_entries_is_held(
+        world: tuple[Path, Path]) -> None:  # noqa: F811
+    """The remote's own site could merge it, with no check of iaso's."""
+    repo, _bare = world
+    git(repo, "checkout", "-q", "-b", "side")
+    git(repo, "commit", "-q", "--allow-empty", "--no-verify", "-m", "work")
+    git(repo, "push", "-q", "--no-verify", "origin", "side")
+    git(repo, "checkout", "-q", "main")
+    _, off = _on_then_off(repo)
+    git(repo, "checkout", "-q", "side")
+    git(repo, "merge", "-q", "--no-verify", "-s", "ours", "-m", "main", "main")
+    code, said = _push(repo, "side")
+    assert code == 1 and off in said
+
+
+def test_git_replace_hides_no_forged_entry(world: tuple[Path, Path]) -> None:  # noqa: F811
+    repo, _bare = world
+    name = open_core(repo).log_append("events", "config", {
+        evaluatorpref.KEY: evaluatorpref.ALWAYS, "by": "owner"}).name
+    (repo / "empty").write_text("{}\n", "utf-8")
+    git(repo, "add", "-A", "-f")
+    git(repo, "replace", *(git(repo, "rev-parse", f":{f}").strip()
+                           for f in ((ENTRIES / name).as_posix(), "empty")))
+    with pytest.raises(Exception, match="exit status 1"):
+        git(repo, "commit", "-q", "-m", "forged")
+    _save(repo, "forged")
+    code, said = _push(repo, "main")
+    assert code == 1 and name in said
+
+
+def test_a_file_name_git_writes_otherwise_is_no_entry(world: tuple[Path, Path]) -> None:  # noqa: F811
+    repo, _bare = world
+    _on, off = _on_then_off(repo)
+    real = repo / ENTRIES / off
+    shutil.copy(real, real.with_name(real.name + "\n"))
+    real.with_name("20200101T000000.000001Z-00000000.json").symlink_to(real)
+    names = [e.name for e in open_core(repo).log_read("events", ["config"])]
+    assert off in names and len(names) == 2
+
+
+def test_words_filed_under_another_texts_digest_are_not_the_owners(
+        world: tuple[Path, Path]) -> None:  # noqa: F811
+    repo, _bare = world
+    core = open_core(repo)
+    for text in ("/iaso auto-approve off", "something else"):
+        core.log_append("events", "owner-words", {
+            "digest": sha256_text("/iaso auto-approve off"), "field": "quote", "text": text})
+    held = words.held(open_core(repo))
+    assert held[sha256_text("/iaso auto-approve off")] == "/iaso auto-approve off"

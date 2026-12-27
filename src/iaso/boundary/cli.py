@@ -149,7 +149,7 @@ def _check_push(core: Any, run_full: bool) -> int:
     settings = merge_settings(core)
     lines = sys.stdin.read().splitlines()
     # SR-539: every pushed ref is checked for owner words the owner store lacks
-    held = [(ref, owner_holds(Path(core.root), base, sha, pushed=True)) for ref, base, sha in
+    held = [(ref, owner_holds(Path(core.root), base, sha, start)) for ref, base, sha, start in
             owner_bases(Path(core.root), lines, str(settings["default_base"]))]
     bases = hook_bases(Path(core.root), lines, str(settings["default_base"]))
     held = [(ref, why) for ref, why in held if why]     # one ref may be pushed to two places
