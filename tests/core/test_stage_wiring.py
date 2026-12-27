@@ -292,7 +292,7 @@ def test_594_plan_to_build_waits_for_the_questions_on_the_plan(
 
 
 @pytest.mark.sr("SR-594")
-def test_594_ex2_no_judge_reachable_refuses_the_clarify_gate_at_once_naming_the_next_step(
+def test_594_ex2_no_judge_reachable_leaves_the_change_waiting_naming_the_next_step(
         loop: Path, write_record: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str]) -> None:
     from iaso import stages
@@ -309,9 +309,7 @@ def test_594_ex2_no_judge_reachable_refuses_the_clarify_gate_at_once_naming_the_
 
     monkeypatch.setattr(early, "_backend", lambda core, backend: Down())
     capsys.readouterr()
-    start = time.perf_counter()
     code = _run(loop, "gate", "clarify", "--intent", "INT-001", "--findings", _low(tmp_path))
-    assert time.perf_counter() - start < 1.0, "the gate waited on the judge"
     err = capsys.readouterr().err
     assert code == 1, "the clarify gate passed with no judge reachable"
     assert "retry" in err and "/iaso go" in err

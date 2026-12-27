@@ -118,6 +118,24 @@ def test_prints_what_it_wrote_and_no_intent_card(calc: Path, capsys) -> None:
     assert "▸ Intent" not in out and "say \"ok\"" not in out
 
 
+def test_decides_kind_checked_before_anything_is_written(calc: Path, capsys) -> None:
+    """report-4f4168c4: a decision that decides another decision is refused with one iaso
+    line (exit 2) before any record is written or any ID used."""
+    assert capture(calc, DOC) == 0
+    capsys.readouterr()
+    before = tree_bytes(calc)
+    events = event_kinds(calc)
+    doc = {"intent": "INT-001",
+           "decisions": [{"question": "Which provider runs background jobs?",
+                          "chosen": "the settings decide", "decides": ["DEC-001"]}]}
+    assert capture(calc, doc) == 2
+    err = capsys.readouterr().err
+    assert "DEC-001" in err and "Traceback" not in err
+    assert tree_bytes(calc) == before
+    assert event_kinds(calc) == events
+    assert "DEC-002" not in open_core(calc).index()
+
+
 def test_bad_document_writes_nothing(calc: Path) -> None:
     before = tree_bytes(calc)
     bad = {**DOC, "requirements": [{**DOC["requirements"][0],

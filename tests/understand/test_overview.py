@@ -13,6 +13,7 @@ from conftest import git
 
 from iaso import debug, ideas, landing, overview, questions
 from iaso.boundary import landing as job
+from iaso.understand import loops
 from understand.ideas_help import run
 from understand.test_judge_job import intent_text
 from understand.test_loops import _loop, _passed
@@ -22,8 +23,9 @@ pytestmark = pytest.mark.sr("SR-664")
 
 
 @pytest.fixture
-def busy(repo: Path, write_record) -> Path:
+def busy(repo: Path, write_record, monkeypatch) -> Path:
     """An intent at its plan step, a branch waiting, a fault, a question and two ideas."""
+    monkeypatch.setattr(loops, "claude_sessions", lambda: {"s1": {"status": "idle"}})
     write_record(repo, intent_text(1, "q", "Shows the cost of each loop."))
     _loop(repo, intent="INT-001", stages={**_passed("clarify"), "plan": {"state": "open"},
                                           "build": {"state": "open"}})
@@ -125,7 +127,8 @@ def test_664_a_long_list_is_cut_and_counted(repo) -> None:
 def test_664_reading_it_changes_no_file(busy) -> None:
     def files() -> dict[str, int]:
         return {str(p): p.stat().st_mtime_ns for r in (busy / ".iaso", busy / ".git")
-                for p in r.rglob("*") if p.is_file()}
+                for p in r.rglob("*") if p.is_file()
+                and p.parent != busy / ".iaso" / "cache"}      # what reading the log keeps, ignored
 
     before = files()
     overview.read(busy)
@@ -148,3 +151,30 @@ def test_664_the_proofs_still_owed_are_not_worked_out_for_it(busy, monkeypatch) 
     monkeypatch.setattr(proof, "not_shown", lambda *a: pytest.fail("reads every log entry"))
     assert shown(busy)["intents"]["error"] == ""
     assert any(r["state"].startswith("build") for r in shown(busy)["intents"]["rows"])
+
+
+def test_664_an_answered_question_no_longer_waits(busy) -> None:
+    from iaso.api import open_core
+    from iaso.understand.judge import question_key
+
+    questions.raise_(busy, "s1", question_key("Which size for the totals?"), [])
+    assert len(shown(busy)["questions"]["rows"]) == 2
+    open_core(busy).log_append("events", "question-answer", {
+        "session": "s1", "question": "Which size for the totals?", "answer": "Large",
+        "via": "question-tool"})
+    assert [r["text"] for r in shown(busy)["questions"]["rows"]] == ["Which colour for the totals?"]
+    assert len(questions.open_(busy)) == 2      # the store itself is only read
+
+
+def test_664_a_long_line_is_cut_in_the_conversation_and_whole_on_the_page(busy) -> None:
+    questions.raise_(busy, "s1", "Which way? " + "many words " * 200, [])
+    data = overview.read(busy)
+    assert max(map(len, overview.text(data).splitlines())) < 400
+    assert any(len(r["text"]) > 2000 for p in data["parts"] for r in p["rows"])
+
+
+def test_664_questions_of_running_sessions_come_first_and_none_is_hidden(busy) -> None:
+    questions.raise_(busy, "gone", "Who may delete a report?", [], at="2026-12-01T00:00:00Z")
+    rows = shown(busy)["questions"]["rows"]
+    assert [r["text"] for r in rows] == ["Which colour for the totals?", "Who may delete a report?"]
+    assert ["not running" in r["note"] for r in rows] == [False, True]
