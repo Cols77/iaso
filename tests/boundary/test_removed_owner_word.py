@@ -370,4 +370,4 @@ def test_a_remote_of_another_name_counts_too(world: tuple[Path, Path]) -> None: 
     git(repo, "remote", "rename", "origin", "upstream")
     done = subprocess.run(["git", "push", "upstream", "side"], cwd=repo, capture_output=True,
                           text=True, check=False)
-    assert done.returncode == 1 and off in done.stderr
+    assert done.returncode == 1 and off in done.stdout
