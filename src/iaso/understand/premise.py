@@ -344,11 +344,14 @@ def only_attached(core: Any, record: Any) -> bool:
         return False
     attached: set[str] = set()      # by a capture: a wording registered later names a key
     asked: set[str] = set()
-    for e in core.events():
+    events = core.events()
+    ids = {record.id, *(old for (new, _), (old, _) in _answer_data(events)[3].aliases.items()
+                        if new == record.id)}      # a merge may have renumbered the record
+    for e in events:
         if e.kind not in ("answer-bound", *ANSWER_VIA) \
                 or not isinstance(e.payload.get("asked"), Mapping):
             continue
-        about = any(isinstance(r, Mapping) and r.get("id") == record.id
+        about = any(isinstance(r, Mapping) and r.get("id") in ids
                     for r in e.payload["asked"].get("records") or ())
         if about and e.kind == "answer-bound" and not e.payload["asked"].get("key"):
             attached.add(str(e.payload.get("answer")))

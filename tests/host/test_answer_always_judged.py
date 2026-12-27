@@ -22,7 +22,17 @@ from understand.test_judge_job import MESSAGE, SESSION, log_prompt, requirement_
 from iaso.api import open_core
 from iaso.capture.capture import capture
 from iaso.contracts import JobError, JobResult
-from iaso.understand import cmd_clarify, files, hooks, jobs, judge, ledger, queue, worker
+from iaso.understand import (
+    cmd_clarify,
+    files,
+    hooks,
+    jobs,
+    judge,
+    ledger,
+    premise,
+    queue,
+    worker,
+)
 
 world = importlib.import_module("host.test_answer_rejudge").world
 
@@ -365,3 +375,50 @@ def test_an_answer_bound_to_another_record_by_its_wording_opens_no_shortcut(
     model = _says()
     _, _, applied = judged(open_core(world), ["SR-001"], StubJev(0.96), model)
     assert approvals(applied) == [] and len(model.jobs) == 1
+
+
+def test_an_attached_answer_opens_no_shortcut_once_its_record_is_renumbered(world: Path) -> None:
+    _attach(world, _plain(world, "later"))
+    old = open_core(world).index()["SR-001"]
+    path = next((world / ".iaso" / "requirements").glob("SR-001*"))
+    (path.parent / "SR-009.md").write_text(
+        path.read_text(encoding="utf-8").replace("id: SR-001", "id: SR-009"), encoding="utf-8")
+    path.unlink()
+    core = open_core(world)
+    core.log_append("events", "renumber", {
+        "from": "SR-001", "to": "SR-009", "old_hash": old.hash,
+        "new_hash": core.index()["SR-009"].hash})
+    core, model = open_core(world), _says()
+    assert premise.only_attached(core, core.index()["SR-009"])
+    _, _, applied = judged(core, ["SR-009"], StubJev(0.96), model)
+    assert approvals(applied) == [] and len(model.jobs) == 1
+
+
+def test_work_copies_whose_jobs_keep_failing_do_not_keep_the_others_from_their_retry(
+        world: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    started: list[Path] = []
+    monkeypatch.setattr(worker, "start_detached", lambda root, session: started.append(root))
+    _git(world, "add", "-A")
+    _git(world, "commit", "-qm", "records", "--no-verify")
+    trees = [tmp_path / f"copy{n}" for n in range(queue.ELSEWHERE_MAX + 2)]
+
+    def fails(tree: Path) -> None:
+        job = files.make_job("judge", SESSION, "judge.v1", {"n": 1}, created="2026-01-01T00:00:00Z")
+        files.write_json_atomic(jobs.job_path(tree, SESSION, job.id), files.job_to_json(job))
+        jobs.write_result(tree, SESSION, JobResult(
+            job=job.id, status="error", finished="2026-01-01T00:00:00Z",
+            error=JobError(step="dispatch", message="a broken job")))
+        ledger.record(tree, SESSION, job.id)
+
+    for n, tree in enumerate(trees):
+        _git(world, "worktree", "add", "-q", "-b", f"copy{n}", str(tree))
+        fails(tree)
+    retried: set[Path] = set()
+    for _ in range(2):
+        started.clear()
+        queue.retry_elsewhere(open_core(world), SESSION)
+        assert len(started) == queue.ELSEWHERE_MAX
+        retried |= set(started)
+        for tree in started:
+            fails(tree)                             # again, at every retry
+    assert {p.resolve() for p in retried} == {t.resolve() for t in trees}

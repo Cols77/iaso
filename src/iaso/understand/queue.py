@@ -50,13 +50,20 @@ def retry_elsewhere(core: Any, session: str) -> None:
 
     if core is None or os.environ.get("IASO_JOB"):
         return
-    left = ELSEWHERE_MAX
+    found: list[tuple[float, Path]] = []
     for root in log.sibling_roots(core.paths):
-        if left and files.results_dir(root, session).is_dir():
-            try:
-                left -= bool(_retry(open_core(root), session, judging=True))
-            except Exception:  # noqa: BLE001 - a broken checkout never stops the others
-                continue
+        try:
+            found.append((files.results_dir(root, session).stat().st_mtime, root))
+        except OSError:
+            continue                      # no job of this session ran there
+    left = ELSEWHERE_MAX
+    for _, root in sorted(found):         # a retry touches the folder: each has its turn
+        if not left:
+            break
+        try:
+            left -= bool(_retry(open_core(root), session, judging=True))
+        except Exception:  # noqa: BLE001 - a broken checkout never stops the others
+            continue
 
 
 def retry_failed(core: Any, session: str) -> list[str]:
