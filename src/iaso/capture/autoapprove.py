@@ -209,7 +209,11 @@ def fast_track(core: Core, record: Any, decider: Mapping[str, Any]) -> dict[str,
 def after_round(core: Core, record: Any, decider: Mapping[str, Any]) -> dict[str, Any] | None:
     """The ``auto`` payload of an answer-cited ``by: auto-judge`` approval of ``record`` after a
     question round (SR-248 EX-4), or None: judge clears it as for the fast track, without the
-    switch (SR-251)."""
+    switch (SR-251). Answers an agent attached are no round: the fast track's own rules hold."""
+    from iaso.understand.premise import only_attached
+
+    if only_attached(core, record):
+        return fast_track(core, record, decider)
     return _decider_auto(record, decider, auto_approve_state(core))
 
 

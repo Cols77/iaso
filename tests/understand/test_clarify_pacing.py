@@ -19,6 +19,8 @@ from understand.test_judge_job import SESSION
 from understand.test_judge_questions import answer, applied_on, asking, written
 
 pytestmark = pytest.mark.sr("SR-361")
+# the judge reads both as settled by the answer; one it cannot settle is asked about (SR-702)
+SETTLED = {"INT-001": {"clear": True}, "SR-001": {"clear": True}}
 
 
 def waiting(repo: Path, *questions: tuple[str, str, bool, tuple[str, ...]]) -> None:
@@ -96,7 +98,7 @@ def test_ex3_an_answer_to_a_principle_reaches_every_record_of_its_questions(
     waiting(world, ("Only the public pages?", "public pages only", False, ("INT-001",)),
             ("Leave the admin pages?", "public pages only", False, ("SR-001",)))
     engine_standins.dispatcher.script = {"judge": answer(
-        ("INT-001", "supported"), ("SR-001", "supported"), questions=[])}
+        ("INT-001", "supported"), ("SR-001", "supported"), questions=[], **SETTLED)}
     (shown,) = cmd_clarify.wait(open_core(world), SESSION, timeout=10).questions
     owner_answers(world, hook_input, shown["question"], "Public pages (Recommended)")
     core = open_core(world)
@@ -138,16 +140,36 @@ def test_ex3_a_dependent_question_the_answer_does_not_settle_is_asked_on_its_own
     waiting(world, ("Only the public pages?", "public pages only", False, ("INT-001",)),
             ("Leave the admin pages?", "public pages only", False, ("SR-001",)))
     engine_standins.dispatcher.script = {"judge": answer(
-        ("INT-001", "supported"), ("SR-001", "supported"), questions=[])}
+        ("INT-001", "supported"), ("SR-001", "supported"), questions=[], **SETTLED)}
     (shown,) = cmd_clarify.wait(open_core(world), SESSION, timeout=10).questions
     owner_answers(world, hook_input, shown["question"], "Public pages (Recommended)")
     engine_standins.dispatcher.script = {"judge": answer(
         ("INT-001", "supported"), ("SR-001", "beyond"), questions=[
-            asking("SR-001", question="Should admins see the public pages' old URLs?")])}
+            asking("SR-001", question="Should admins see the public pages' old URLs?")],
+        **{"INT-001": SETTLED["INT-001"]})}
     worker.run_once(open_core(world), SESSION)
     again = cmd_clarify.wait(open_core(world), SESSION, timeout=10)
     (text,) = asked(again)
     assert again.state == "ask" and text.startswith("Should admins see the public pages' old")
+
+
+@pytest.mark.sr("SR-702")
+def test_records_a_principles_answer_does_not_make_clear_are_asked_about_once_each(
+        world: Path, hook_input: Any, engine_standins: Any) -> None:  # noqa: F811
+    waiting(world, ("Only the public pages?", "public pages only", False, ("INT-001",)),
+            ("Leave the admin pages?", "public pages only", False, ("SR-001",)))
+    engine_standins.dispatcher.script = {"judge": answer(
+        ("INT-001", "supported"), ("SR-001", "supported"), questions=[])}       # neither is clear
+    (shown,) = cmd_clarify.wait(open_core(world), SESSION, timeout=10).questions
+    owner_answers(world, hook_input, shown["question"], "Public pages (Recommended)")
+    worker.run_once(open_core(world), SESSION)
+    unsure = judge.open_questions(open_core(world), SESSION)
+    assert sorted(r["id"] for q in unsure for r in q["records"]) == ["INT-001", "SR-001"]
+    for q in unsure:
+        owner_answers(world, hook_input, q["question"], q["options"][0]["label"],
+                      options=q["options"])
+        worker.run_once(open_core(world), SESSION)
+    assert judge.open_questions(open_core(world), SESSION) == []
 
 
 @pytest.mark.sr("SR-219")

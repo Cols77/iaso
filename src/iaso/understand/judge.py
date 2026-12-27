@@ -32,7 +32,7 @@ import os
 import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import UTC, datetime
-from functools import cache, cached_property
+from functools import cache, cached_property, partial
 from pathlib import Path
 from typing import Any
 
@@ -569,14 +569,17 @@ def _gone_branches(branches: set[str], heads: Callable[[], set[str] | None]) -> 
     return branches - known if known is not None else set()
 
 
-def _stamp(question: dict[str, Any], branch: str) -> dict[str, Any]:
+def _stamp(question: dict[str, Any], branch: str, detached: str = "") -> dict[str, Any]:
     """A new question carries when and on which branch it was asked (SR-216: a newer request
-    replaces it; its merged or deleted branch withdraws it). ``branch`` is read once per write."""
+    replaces it; its merged or deleted branch withdraws it). ``branch`` is read once per write;
+    one raised in a ``detached`` checkout carries git's name for it instead."""
     from datetime import datetime
 
     question.setdefault("at", datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"))
     if branch:
         question.setdefault("branch", branch)
+    elif detached:
+        question.setdefault("detached", detached)
     return question
 
 
@@ -589,6 +592,8 @@ def question_targets(question: Mapping[str, Any]) -> list[dict[str, Any]]:
     if question.get("scope") == "targeted":
         for item in records:
             item["branch"] = question.get("branch")
+            if question.get("detached"):
+                item["detached"] = question["detached"]
             item["key"] = question.get("key")
     return records
 
@@ -607,11 +612,15 @@ OWN_LIFE = ("stale:", "loop:")
 
 # built-in principles that name no point of their own: never a link between two versions
 GENERIC = {"narrowing assumption", "unsure reading of a large request"}
+# the judge agrees but is not sure: asked once about each version of each record, so its
+# principle names the record and never links two versions
+UNSURE = "still unsure after your answer"
+UNSURE_YES = "Yes, keep it as worded now"
 
 
 def _named_topic(q: Mapping[str, Any]) -> str:
     topic = " ".join(str(q.get("principle") or "").lower().split())
-    return "" if topic in GENERIC else topic
+    return "" if topic in GENERIC or topic.startswith(UNSURE) else topic
 
 
 def withdraw(core: Any, session: str, key: str, reason: str, **detail: Any) -> None:
@@ -635,6 +644,19 @@ def unanswered(core: Any, session: str, *, closures: Any = None,
         return []
     keys, topics = closures() if closures is not None else _closures(core)
     return [q for q in asked if not _closed(q, keys, topics)]
+
+
+def stored_open(core: Any) -> list[Mapping[str, Any]]:
+    """The questions open in the shared store, whichever checkout raised them, but for those
+    whose branch is gone (SR-216 EX-6)."""
+    from iaso import questions
+
+    if core.paths.question_store() is None:
+        return []
+    kept = [q for q in questions.open_(core.root) if q.get("question")]
+    gone = _gone_branches({str(q["branch"]) for q in kept if q.get("branch")},
+                          lambda: _heads(Path(core.root)))
+    return [q for q in kept if str(q.get("branch")) not in gone]
 
 
 def unanswered_anywhere(core: Any, *, read: QuestionRead | None = None,
@@ -978,13 +1000,58 @@ def work_ids(core: Any) -> set[str]:
 def rejudge(core: Any, session: str, logged: Sequence[Any]) -> None:
     """SR-212: the records the logged answers were asked about go back to the judge, one bare
     job (the worker rebuilds their premise from the logs, ``recompute``)."""
-    from iaso.understand import queue
+    _queue_answered(core, session, [r for e in logged for r in (
+        e.payload.get("asked") or {}).get("records", ()) if isinstance(r, Mapping)],
+        [e.digest for e in logged])
 
-    ids = [str(r.get("id")) for e in logged for r in (e.payload.get("asked") or {}).get(
-        "records", ()) if isinstance(r, Mapping)]
-    if ids:
-        queue.enqueue(core, files.make_job(kind, session, SCHEMA_ID, {
-            "records": list(dict.fromkeys(ids)), "answered": [e.digest for e in logged]}))
+
+def _queue_answered(core: Any, session: str, records: Sequence[Mapping[str, Any]],
+                    answered: list[str]) -> None:
+    """One bare judge job in each checkout that holds the versions the owner was asked about;
+    a record whose version none holds is said, never judged at another one."""
+    from iaso.understand import queue, worker
+
+    index, raised_in = core.index(), cache(partial(_raised_in, core))
+    jobs_in: dict[str, tuple[Any, list[str]]] = {}
+    lost: dict[str, list[str]] = {}
+    for r in records:
+        rid, where = str(r.get("id")), core
+        if rid not in index or index[rid].hash != r.get("hash"):
+            where = raised_in(r.get("branch") or "", r.get("detached") or "")
+        if where is None:
+            lost.setdefault(str(r.get("branch") or "a detached checkout"), []).append(rid)
+        else:
+            jobs_in.setdefault(str(where.root), (where, []))[1].append(rid)
+    for where, ids in jobs_in.values():
+        try:
+            queue.enqueue(where, files.make_job(kind, session, SCHEMA_ID, {
+                "records": list(dict.fromkeys(ids)), "answered": answered}))
+        except OSError as exc:      # the answer is logged; the other checkouts still judge
+            worker.say(core.root, session, f"iaso: the owner's answer about {', '.join(ids)} "
+                       f"is kept but not judged: {where.root} cannot be written ({exc})")
+    for branch, ids in lost.items():
+        worker.say(core.root, session, (
+            f"iaso: the owner's answer about {', '.join(dict.fromkeys(ids))} is kept but not "
+            f"judged: it is about the version on {branch}, which no work copy holds now; make "
+            "one there and attach the answer to the record in it"))
+
+
+def _raised_in(core: Any, branch: str, detached: str) -> Any | None:
+    """The checkout a question was raised in: the one on ``branch``, or the one git names
+    ``detached``; this one for a question that names neither. None when it is gone. The record
+    may have been reworded there since: the answer still counts for it."""
+    from iaso.api import open_core
+    from iaso.awareness import gitfiles
+
+    if not (branch or detached) or (branch and _branch_of(core.root) == branch):
+        return core
+    for tree in gitfiles.worktrees(Path(core.root)):
+        if tree.branch == branch if branch else tree.gitdir.name == detached:
+            try:       # its own checkout too: git may have had no time to name the branch
+                return core if tree.path == Path(core.root) else open_core(tree.path)
+            except Exception:  # noqa: BLE001 - a broken checkout never loses the owner's answer
+                return None
+    return None
 
 
 def _whole_words(header: str) -> str:
@@ -1131,6 +1198,11 @@ def _answered_before(core: Any, index: Mapping[str, Any], made: Mapping[str, Any
             p = e.payload
             if (p.get("asked") or {}).get("principle") != principle:
                 continue
+            if principle.startswith(UNSURE):     # any reply about this very version is one
+                if any(i.get("id") == rec.id and i.get("hash") == rec.hash
+                       for i in p["asked"].get("records") or ()):
+                    return f'"{_flat(p.get("answer") or p.get("text"))}"'
+                continue
             labels = {_MARKER.sub("", str(o.get("label") or "")).strip()
                       for o in p.get("options") or () if isinstance(o, Mapping)}
             # a typed answer (``pre-intent``, SR-214): its words in ``text``, the option the
@@ -1256,6 +1328,8 @@ def _questions(core: Any, job: Job, answer: Mapping[str, Any], judged: Mapping[s
             made["point_key"] = point_key
             if len(sets[question_key(made["question"])]) > 1:
                 made["key"] = files.digest_of([job.id, slot])
+            if made["principle"].startswith(UNSURE):    # the same words about another version
+                made["key"] = files.digest_of([UNSURE, made["records"]])
         ids = [r["id"] for r in made["records"]] if made else []
         labels = [_MARKER.sub("", o["label"]) for o in made["options"]] if made else []
         done = made and made.get("scope") != "unresolved" and (
@@ -1293,8 +1367,12 @@ def _share(core: Any, session: str, asked: Sequence[Mapping[str, Any]],
 def _write_questions(core: Any, job: Job, judged: set[str], new: list[dict[str, Any]]) -> None:
     """The open questions file with this job's questions: the same question asked again
     gathers the records of both; a question whose every record this job judged again goes."""
+    from iaso.awareness import gitfiles
+
     branch = _branch_of(core.root) if new else ""
-    by_key = {q["key"]: _stamp(q, branch) for q in new}
+    tree = gitfiles.current(Path(core.root)) if new else None
+    detached = tree.gitdir.name if tree is not None and tree.branch is None else ""
+    by_key = {q["key"]: _stamp(q, branch, detached) for q in new}
     old = _logged_questions(core.root, job.session)
     for q in old:
         same = by_key.get(str(q.get("key")))
@@ -1434,7 +1512,8 @@ def _bind_earlier_answer(core: Any, session: str, worded: Mapping[str, Any]) -> 
     """The owner already answered this very wording, asked before it was registered: an
     ``answer-bound`` entry points that answer at the judge questions it covers (its ``asked``,
     the owner's words not copied), and their records go back to the judge."""
-    left = [q for q in unanswered_anywhere(core) if q.get("key") in worded["covers"]]
+    left = [q for q in unanswered_anywhere(core) if q.get("key") in worded["covers"]] or [
+        q for q in stored_open(core) if q.get("key") in worded["covers"]]   # its copy went
     said = next((e for e in reversed(core.events()) if e.kind == "question-answer"
                  and e.payload.get("session") == session and not e.payload.get("asked")
                  and not e.payload.get("non_answer") and not e.payload.get("proof")
@@ -1459,11 +1538,7 @@ def _bind_earlier_answer(core: Any, session: str, worded: Mapping[str, Any]) -> 
                               for r in question_targets(q)}.values())}
     core.log_append_many("events", [("answer-bound", {"session": session, "answer": said.digest,
                                                       "asked": asked})])
-    from iaso.understand import queue
-
-    queue.enqueue(core, files.make_job(kind, session, SCHEMA_ID, {
-        "records": list(dict.fromkeys(str(r.get("id")) for r in asked["records"])),
-        "answered": [said.digest]}))
+    _queue_answered(core, session, asked["records"], [said.digest])
 
 
 def key_of_label(label: Any) -> str:
@@ -1598,6 +1673,33 @@ def _weak_set_question(ids: Sequence[str]) -> dict[str, Any]:
                          "consequence": "The reading is changed to your words first."}]}
 
 
+def _unsure_question(record_id: str, doubt: str, said: str) -> dict[str, Any]:
+    """The judge agrees with a record but the owner's answer on file does not make it sure: that
+    answer and the doubt, put to the owner once for this version."""
+    doubt = f"One thing is still in doubt: {doubt}" if doubt \
+        else "That does not say clearly enough that it is right as it is worded now."
+    return {"question": f'You already answered "{said}" about {record_id}. {doubt} '
+                        f"Is {record_id}, as it is worded now, what you want?",
+            "header": "Still unsure", "records": [record_id],
+            "principle": f"{UNSURE}: {record_id}",    # one yes is about one record
+            "recommended_reason": "it follows the answer you gave",
+            "options": [{"label": UNSURE_YES,
+                         "consequence": "The wording stays and is checked again with your yes."},
+                        {"label": "No, I will say what I mean",
+                         "consequence": "The wording is changed to your words first."}]}
+
+
+def _unsure_back(core: Any, session: str, unsure: Mapping[str, str]) -> None:
+    """Nothing left to ask the owner about these: the agent is told, never silence."""
+    from iaso.understand import worker
+
+    worker.say(core.root, session, "iaso: the judge agrees with " + "; ".join(
+        f"{i} ({why or 'it named no doubt'})" for i, why in unsure.items())
+        + " but is not sure, even with the owner's answer about this very wording. Do not ask "
+        "it again; change the wording only if that answer asks for it, else tell the owner it "
+        "waits on iaso")
+
+
 def _drop_question(record_id: str, dropped: Sequence[str]) -> dict[str, Any]:
     """SR-496 EX-3: the judge's own question about a dropped guard."""
     names = ", ".join(guards.say(g) for g in dropped)
@@ -1648,6 +1750,9 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
     bar = accept_bar(core) if in_sets else 1.0
     weak: list[str] = []                    # set records below the bar with no answer: asked
     low: dict[str, str] = {}                # ... the first time: back to the agent instead
+    unsure: dict[str, str] = {}             # agrees, answers on file, not clear: the doubt
+    named = {str(i) for q in answer.get("questions") or () if isinstance(q, Mapping)
+             for i in q.get("records") or ()}     # the judge already asks about these
     asks: list[dict[str, Any]] = []         # SR-497: questions the judge's own reading adds
     dropped: dict[str, list[str]] = {}      # SR-496: record id -> guards a new path drops
     for raw in answer.get("verdicts") or ():
@@ -1744,6 +1849,18 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
             elif done is not None:
                 confirmed += _approve(core, job, [record.id], item, *done, prompts_known,
                                       cited)
+            elif verdict == "supported" and not (beyond or contradicts) \
+                    and not payload.get("answer_corrects") \
+                    and core.status([record.id])[record.id].confirmation != "confirmed":
+                unsure[record.id] = _flat(raw.get("reason"))
+                if record.id not in named:
+                    said = [_flat(_MARKER.sub("", str(a.get("answer") or "")))
+                            for a in given["answers"]]
+                    asks.append(_unsure_question(record.id, unsure[record.id], next(
+                        (s for s in reversed(said) if s != UNSURE_YES), said[-1])))
+            elif verdict == "supported" and payload.get("answer_corrects") \
+                    and record.id not in named:
+                sent[record.id] = "the owner's answer shows it misread them"
         elif not narrowing and (auto := _fast_tracked(core, record, raw, decider)) is not None:
             confirmed += _approve(core, job, [record.id], item, "auto-judge", auto,
                                   prompts_known)    # SR-248: on the judge's score, no question
@@ -1775,6 +1892,11 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
     set_aside(core.root, refused)
     covered = {i for q in [*shaped, *open_questions(core, job.session)] for i in _ids_of(q)}
     covered |= set(held) | set(sent)
+    still = {i for q in open_questions(core, job.session) for i in _ids_of(q)} \
+        if unsure else set()
+    if back := {i: why for i, why in unsure.items() if i not in {*still, *held, *sent}}:
+        _unsure_back(core, job.session, back)
+        waits.update({i: "the judge agrees but is not sure; the agent is told" for i in back})
     waits.update({i: f"waits for the agent to reword it: {why}" for i, why in low.items()})
     waits.update({i: "it contradicts nothing the owner said; no question is asked"
                   for i in quiet if i not in approved | covered | set(waits)})
@@ -1798,11 +1920,13 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
 
 
 def queue_for_capture(core: Any, result: Any, *, prompt_digest: str | None = None) -> None:
-    """Queue the one judge job that covers every record a capture wrote or changed. The
-    worker runs it; nothing here waits for it."""
+    """Queue the one judge job that covers every record a capture wrote, changed or attached an
+    answer to (its text may be the same: the answer is new to the judge). The worker runs it;
+    nothing here waits for it."""
     if core is None or result is None:
         return None
-    ids = [str(i) for i in (*getattr(result, "written", ()), *getattr(result, "updated", ()))]
+    ids = [str(i) for i in (*getattr(result, "written", ()), *getattr(result, "updated", ()),
+                            *getattr(result, "answered", ()))]
     session = files.CLI_SESSION
     if prompt_digest:
         from iaso.approvals import Refused, find_prompt

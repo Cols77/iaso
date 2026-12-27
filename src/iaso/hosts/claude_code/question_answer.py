@@ -523,17 +523,14 @@ def _match(core: Any, ctx: HookContext, entries: list[dict],
     # a question a worktree's judge raised (and the agent's wording of it, made there) is
     # answered by the owner's answer given where the hook root is another checkout
     here = {q.get("key") for q in left}
-    home: dict[int, Any] = {}
-    for where, q, ours in judge.unanswered_siblings(core, ctx.session_id):
+    for _, q, ours in judge.unanswered_siblings(core, ctx.session_id):
         if "reworded" in q:
             worded.setdefault(q["reworded"].get("key"), q["reworded"])
         elif q.get("key") not in here:
             here.add(q.get("key"))
             left.append(q)
-            home[id(q)] = where
             if ours:
                 own.append(q)
-    relay: dict[int, Any] = {}
     for entry in entries:
         key = key_of(entry["question"])
         covers = (worded.get(key) or {}).get("covers") or ()
@@ -548,6 +545,14 @@ def _match(core: Any, ctx: HookContext, entries: list[dict],
                 found = candidates[0]
             elif covers:     # SR-362: the agent's wording
                 found = next((q for q in left if q.get("key") in covers), None)
+            if found is None and not candidates:
+                # its work copy went, and its session's file with it: the shared store has it
+                stored = [q for q in judge.stored_open(core) if q.get("key") in covers or key in (
+                    q.get("key"), key_of(str(q.get("question") or "")),
+                    key_of(str(q.get("bare") or "")))]
+                if covers or len(stored) == 1:
+                    left += stored
+                    found = next(iter(stored), None)
         if found is not None and entry["answer"] == owner_text.STUDY_FIRST:
             from iaso import study
 
@@ -579,8 +584,6 @@ def _match(core: Any, ctx: HookContext, entries: list[dict],
             # SR-361 EX-3: the answer to a principle reaches the records of all its questions
             group = [*merged, *(q for q in left if found.get("principle")
                                 and q.get("principle") == found.get("principle"))]
-            if where := next((home[id(q)] for q in merged if id(q) in home), None):
-                relay[id(entry)] = where
             entry["question_id"] = str(found.get("key"))
             entry["purpose"] = "intent"
             entry["request"] = found.get("request") or entry.get("request")
