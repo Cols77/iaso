@@ -120,7 +120,7 @@ LOCAL_KINDS = frozenset({
     OLD_SETUP_KIND,   # old setup entries still on disk stay ignored by git
 }) | OWNER_WORDS_KINDS
 
-_KIND_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+_KIND_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*\Z")
 _NAME_RE = re.compile(r"^([0-9]{8}T[0-9]{6})\.([0-9]{6})Z-([0-9a-f]{8})\.json\Z")
 _AT_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})Z$")
 _MIGRATED_MICROS = "000000"
@@ -470,7 +470,7 @@ def _kind_dirs(paths: IasoPaths, stream: LogStream) -> list[tuple[str, str]]:
     try:
         with os.scandir(paths.log_dir) as it:
             for item in it:
-                if (item.is_dir() and _KIND_RE.match(item.name)
+                if (item.is_dir(follow_symlinks=False) and _KIND_RE.match(item.name)
                         and stream_of(item.name) == stream):
                     out[item.name] = item.path
     except OSError:
@@ -587,7 +587,7 @@ def _parse_entry(data: bytes) -> dict[str, Any] | None:
         # UTF-8 as ``append`` writes it: bytes would let json read UTF-16 or a byte-order mark,
         # which git's text search (the owner checks) does not see
         raw = json.loads(data.decode("utf-8"))
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     return raw if isinstance(raw, dict) else None
 

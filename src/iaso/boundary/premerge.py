@@ -758,13 +758,13 @@ def _changed_entries(root: Path, base: str, tip: str, changes: str
 
 
 def owner_entries(root: Path, base: str, tip: str = "HEAD",
-                  start: str | None = None) -> dict[str, str]:
+                  starts: Sequence[str] | None = None) -> dict[str, str]:
     """SR-539: the log entries ``base..tip`` adds or changes that claim to be the owner's word
     (``ownerstore.claims_owner``) and that neither the owner store nor the remote's default
     branch holds, and those of the owner's it takes away, whose earlier word would count again
     elsewhere: path -> the line that says so and what to do next. ``tip`` is a commit or a
-    tree. ``start``, at a push: the remote's own commit that nothing is taken away from, as all
-    it holds counts for others; else ``base``, where an entry of the owner's has proof."""
+    tree. ``starts``, at a push: the remote's own commits it builds on (``owner_bases``), where
+    every entry counts for others already; else ``base``, where one of the owner's has proof."""
     from iaso import ownerstore
 
     root = Path(root)
@@ -774,24 +774,36 @@ def owner_entries(root: Path, base: str, tip: str = "HEAD",
         return ownerstore.recorded(root, entry) or ownerstore.on_remote(
             root, path.removeprefix(".iaso/log/"), entry)
 
-    changed = _changed_entries(root, base, tip, "AMTD" if start in (None, base) else "AMT")
-    for path, status, _, entry in changed:
-        if entry and ownerstore.claims_owner(entry) and not proven(entry, path):
+    for path, status, _, entry in _changed_entries(root, base, tip, "AMT"):
+        if entry and ownerstore.claims_owner(entry) and not proven(entry, path) \
+                and entry not in _entries_at(root, [(s, path) for s in starts or ()]).values():
             kind = str(entry.get("kind"))
             after = "" if status == "A" else ", and it was changed after it was saved"
             following = OWNER_NEXT.format(base=base[:12], path=path, again=OWNER_AGAIN.get(
                 kind, "answers when iaso asks again"))
             out[path] = (f"  {kind} entry {path} says it is the owner's; the owner store does "
                          f"not hold it{after}; {following}")
-    if start not in (None, base):
-        changed = _changed_entries(root, str(start), tip, "MTD")
-    for path, _, before, entry in changed:
-        if path not in out and before and before != entry and _owners_word(before) \
-                and (start is not None or before.get("kind") == "revocation"
-                     or proven(before, path)) and not _all_replaced(root, tip, before):
-            out[path] = f"  {before['kind']} entry {path} " + OWNER_GONE.format(
-                base=(start or base)[:12], path=path)
+    for start in (base,) if starts is None else starts:
+        for path, _, before, entry in _changed_entries(root, start, tip, "MTD"):
+            if path not in out and before and before != entry and _owners_word(before) \
+                    and (starts is not None or before.get("kind") == "revocation"
+                         or proven(before, path)) and not _all_replaced(root, tip, before):
+                out[path] = f"  {before['kind']} entry {path} " + OWNER_GONE.format(
+                    base=start[:12], path=path)
     return out
+
+
+def _encodings(root: Path, rev: str) -> set[str]:
+    """The lines at ``rev`` that make git write some file in another encoding, one of iaso's
+    entries maybe, which no other clone could then read. One for files of another kind
+    (``*.rc``) is none."""
+    import re
+
+    found = _git(root, "grep", "-a", "-e", "working-tree-encoding", rev, "--",
+                 ":(glob)**/.gitattributes") or ""
+    lines = (line.removeprefix(f"{rev}:") for line in found.splitlines())
+    return {line for line in lines
+            if not re.match(r"\*\.(?!jsonl?\s)[a-z0-9]+\s", line.partition(":")[2], re.IGNORECASE)}
 
 
 def _owners_word(entry: Mapping[str, Any]) -> bool:
@@ -818,13 +830,15 @@ def _all_replaced(root: Path, tip: str, entry: Mapping[str, Any]) -> bool:
     return not (named & {Path(f).stem for f in files.splitlines()}) - old
 
 
-def owner_holds(root: Path, base: str, tip: str = "HEAD", start: str | None = None) -> list[str]:
-    """SR-539: ``owner_entries``, and each new ``freeze`` path, one line each. From nothing (the
+def owner_holds(root: Path, base: str, tip: str = "HEAD",
+                starts: Sequence[str] | None = None) -> list[str]:
+    """SR-539: ``owner_entries``, each new ``freeze`` path, and each new line that could make an
+    entry unreadable elsewhere, one line each. From nothing (the
     first push of a project) every path would be new: they count from the local default branch."""
     import yaml
 
     root = Path(root)
-    out = list(owner_entries(root, base, tip, start).values())
+    out = list(owner_entries(root, base, tip, starts).values())
     if _git(root, "cat-file", "-e", f"{base}^{{commit}}") is None:
         base = (_git(root, "merge-base", default_branch_of(root), tip) or tip).strip()
 
@@ -837,6 +851,9 @@ def owner_holds(root: Path, base: str, tip: str = "HEAD", start: str | None = No
 
     out += [f"  new freeze path {g}: the owner's word does not cover it"
             for g in sorted(frozen(tip) - frozen(base))]
+    out += [f"  {line}: other clones may no longer read iaso's log; name the files by their "
+            "ending instead (*.rc), and not json" for line in sorted(
+                _encodings(root, tip) - _encodings(root, base))]
     return out
 
 

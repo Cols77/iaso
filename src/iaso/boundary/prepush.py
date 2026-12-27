@@ -119,26 +119,32 @@ def hook_bases(root: Path, lines: Iterable[str], default_base: str) -> list[tupl
 
 
 def owner_bases(root: Path, lines: Iterable[str],
-                default_base: str) -> list[tuple[str, str, str, str]]:
-    """``[(local ref, base, pushed sha, start)]`` to look for owner entries from (SR-539): what
+                default_base: str) -> list[tuple[str, str, str, tuple[str, ...]]]:
+    """``[(local ref, base, pushed sha, starts)]`` to look for owner entries from (SR-539): what
     the remote has, up to what git pushes, whatever the ref names by now. A new
     ref starts where it left the remote's default branch, or from nothing: the local default
-    branch proves no entry, iaso saves its log there itself. ``start``: the commit of that
-    default branch the push builds on, whose entries it may not take away. A push
-    ``hook_bases`` refuses is left out."""
-    out: list[tuple[str, str, str, str]] = []
+    branch proves no entry, iaso saves its log there itself. ``starts``: the commits of that
+    default branch the push builds on, whose entries it may not take away; the project's file
+    names that branch, so git's own and the usual names count too. A push ``hook_bases`` refuses
+    is left out."""
+    out: list[tuple[str, str, str, tuple[str, ...]]] = []
+    named = (_git(root, "symbolic-ref", "-q", "refs/remotes/origin/HEAD") or "").rpartition("/")[2]
+    defaults = [d for d in dict.fromkeys((default_base, named, "main", "master")) if d]
     for line in lines:
         parts = line.split()
         if len(parts) < 4 or not parts[1].strip("0"):
             continue
         local_ref, local_sha, remote_ref, remote_sha = parts[:4]
-        empty = _git(root, "hash-object", "-t", "tree", os.devnull) or ""
-        start = _git(root, "merge-base", f"refs/remotes/origin/{default_base}", local_sha) or empty
+        starts = tuple(dict.fromkeys(
+            sha for d in defaults for sha in (_git(
+                root, "merge-base", "--all", f"refs/remotes/origin/{d}", local_sha) or "").split()))
         if not remote_sha.strip("0"):
-            remote_sha = start
+            remote_sha = _git(root, "merge-base", f"refs/remotes/origin/{default_base}",
+                              local_sha) or _git(root, "hash-object", "-t", "tree",
+                                                 os.devnull) or ""
         elif _git(root, "cat-file", "-e", f"{remote_sha}^{{commit}}") is None:
             continue
-        elif remote_ref == f"refs/heads/{default_base}":
-            start = remote_sha
-        out.append((local_ref, remote_sha, local_sha, start))
+        elif remote_ref.removeprefix("refs/heads/") in defaults:
+            starts = (remote_sha,)
+        out.append((local_ref, remote_sha, local_sha, starts))
     return out

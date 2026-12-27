@@ -4,11 +4,12 @@ clone, so it is held as a forged one is. Real hooks, a real remote."""
 import json
 import shutil
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from boundary.test_old_approvals import _clone, _push, _save, world  # noqa: F401
+from boundary.test_old_approvals import _approve, _clone, _push, _save, world  # noqa: F401
 from conftest import git
 
 from iaso import log, ownerstore, words
@@ -244,6 +245,10 @@ def test_a_file_name_git_writes_otherwise_is_no_entry(world: tuple[Path, Path]) 
     real = repo / ENTRIES / off
     shutil.copy(real, real.with_name(real.name + "\n"))
     real.with_name("20200101T000000.000001Z-00000000.json").symlink_to(real)
+    folder = repo / ENTRIES / "aaa\n"
+    folder.mkdir()
+    shutil.copy(real, folder / real.name)
+    (repo / ENTRIES / "aab").symlink_to(real.parent)
     names = [e.name for e in open_core(repo).log_read("events", ["config"])]
     assert off in names and len(names) == 2
 
@@ -257,3 +262,70 @@ def test_words_filed_under_another_texts_digest_are_not_the_owners(
             "digest": sha256_text("/iaso auto-approve off"), "field": "quote", "text": text})
     held = words.held(open_core(repo))
     assert held[sha256_text("/iaso auto-approve off")] == "/iaso auto-approve off"
+
+
+@pytest.mark.parametrize("line,held", [("{name} working-tree-encoding=UTF-16LE", True),
+                                       ("*.json working-tree-encoding=UTF-16LE", True),
+                                       ("*.rc working-tree-encoding=UTF-16LE", False)])
+def test_a_line_that_makes_entries_unreadable_elsewhere_is_held(
+        world: tuple[Path, Path], line: str, held: bool) -> None:  # noqa: F811
+    repo, _bare = world
+    _on, off = _on_then_off(repo)
+    git(repo, "checkout", "-q", "-b", "side")
+    (repo / ".gitattributes").write_text(line.format(name=Path(off).name) + "\n", "utf-8")
+    git(repo, "add", ".gitattributes")
+    git(repo, "commit", "-q", "--no-verify", "-m", "attributes")
+    git(repo, "checkout", "-q", "main")
+    assert ("no longer read" in _push(repo, "side:main")[1]) is held
+
+
+def test_a_branch_with_two_starting_points_drops_nothing(
+        world: tuple[Path, Path]) -> None:  # noqa: F811
+    repo, _bare = world
+    git(repo, "checkout", "-q", "-b", "side")
+    git(repo, "commit", "-q", "--allow-empty", "--no-verify", "-m", "work")
+    git(repo, "checkout", "-q", "main")
+    _, off = _on_then_off(repo)
+    landed = git(repo, "rev-parse", "HEAD").strip()
+    git(repo, "merge", "-q", "--no-verify", "--no-ff", "-m", "side in", "side")
+    git(repo, "push", "-q", "--no-verify", "origin", "main")
+    git(repo, "fetch", "-q")
+    git(repo, "checkout", "-q", "side")
+    git(repo, "merge", "-q", "--no-verify", "-s", "ours", "-m", "main in", landed)
+    code, said = _push(repo, "side")
+    assert code == 1 and off in said
+
+
+def test_the_projects_file_does_not_say_which_branch_is_the_main_one(
+        world: tuple[Path, Path]) -> None:  # noqa: F811
+    repo, _bare = world
+    _, off = _on_then_off(repo)
+    git(repo, "checkout", "-q", "-b", "side")
+    (repo / ENTRIES / off).unlink()
+    _save(repo, "gone")
+    git(repo, "checkout", "-q", "main")
+    config = repo / ".iaso" / "config.yaml"
+    config.write_text(config.read_text("utf-8") + "\nmerge:\n  default_base: other\n", "utf-8")
+    code, said = _push(repo, "side:main")
+    assert code == 1 and off in said
+
+
+def test_a_colleagues_approval_taken_in_and_archived_since_holds_no_push(
+        world: tuple[Path, Path], tmp_path: Path) -> None:  # noqa: F811
+    """A branch pushed before took main in with it; a landing then archived it on main."""
+    repo, bare = world
+    git(repo, "checkout", "-q", "-b", "feat")
+    git(repo, "commit", "-q", "--allow-empty", "--no-verify", "-m", "work")
+    git(repo, "push", "-q", "--no-verify", "origin", "feat")
+    other = _clone(bare, tmp_path / "other")
+    _approve(other, time.time() - 60)
+    _save(other, "their approval")
+    git(other, "push", "-q", "--no-verify", "origin", "main")
+    git(repo, "fetch", "-q")
+    git(repo, "merge", "-q", "--no-verify", "-m", "main in", "origin/main")
+    core = open_core(other)
+    log.archive(core.paths, [e.name for e in core.log_read("events", ["approval"])])
+    _save(other, "archived")
+    git(other, "push", "-q", "--no-verify", "origin", "main")
+    git(repo, "fetch", "-q")
+    assert "says it is the owner's" not in _push(repo, "feat")[1]
