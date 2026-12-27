@@ -22,6 +22,8 @@ from core.test_repin_cascade import Judge
 from core.test_stage_wiring import _denied, _edit, _low, _run, loop  # noqa: F401
 from merge_helpers import commit, write
 from mergedriver.mdhelpers import conflicted, ex, parse, record
+from mergedriver.test_commit_hold import _adopted
+from mergedriver.test_commit_hold import _git as _hooked
 from test_push_new_work import _push, landings  # noqa: F401
 from test_report import SR3, base  # noqa: F401
 from test_stop_stale import (  # noqa: F401
@@ -41,6 +43,7 @@ from understand.test_judge_questions import answer, applied_on, notes, written
 from iaso import links, stages, trial, trial_list
 from iaso.api import open_core
 from iaso.boundary import merge_report, premerge
+from iaso.boundary.premerge import install_post_hook
 from iaso.capture import proof
 from iaso.capture.capture import capture
 from iaso.guard import denied
@@ -552,16 +555,26 @@ def test_a_package_in_the_switchs_place_is_held(repo: Path) -> None:
     assert "would take the place" in "\n".join(trial.holds(repo, "HEAD~1", "HEAD"))
 
 
-def test_the_release_the_hold_names_records_the_merge(repo: Path) -> None:
-    write(repo, trial.FILE, _switch(""))
-    commit(repo, "before")
-    git(repo, "checkout", "-q", "-b", "feat")
-    write(repo, trial.FILE, _switch("2027-01-10"))
-    commit(repo, "start the trial")
-    git(repo, "checkout", "-q", "main")
-    git(repo, "merge", "-q", "--no-commit", "--no-ff", "--no-verify", "feat")
-    git(repo, "-c", "iaso.mergeHold=false", "commit", "-q", "--no-edit")
-    assert len(git(repo, "rev-list", "--parents", "-n", "1", "HEAD").split()) == 3
+def test_the_merge_that_starts_the_trial_waits_in_gits_own_hooks(tmp_path: Path) -> None:
+    """Rehearses the landing: held as a fast-forward and as a merge, then finished once."""
+    root = _adopted(tmp_path / "main")
+    install_post_hook(root, sys.executable)
+    write(root, "notes.txt", "base\n")
+    commit(root, "base")
+    _hooked(root, "checkout", "-q", "-b", "feat")
+    write(root, trial.FILE, _switch("2027-01-10"))
+    commit(root, "start the trial")
+    _hooked(root, "checkout", "-q", "main")
+    head = git(root, "rev-parse", "HEAD")
+    for how in ("--ff", "--no-ff"):
+        merged = _hooked(root, "merge", how, "--no-edit", "feat")
+        said = merged.stdout + merged.stderr
+        assert "would run until 2027-01-10" in said and "only the owner decides this" in said, said
+        assert git(root, "rev-parse", "HEAD") == head
+    done = _hooked(root, "-c", "iaso.mergeHold=false", "commit", "--no-edit")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert len(git(root, "rev-list", "--parents", "-n", "1", "HEAD").split()) == 3
+    assert "merge-override" in [e.kind for e in open_core(root).events()]
 
 
 def test_the_trial_is_not_running_in_the_code_as_built() -> None:
