@@ -8,7 +8,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-UNTIL = ""   # the last day, YYYY-MM-DD; written by the merge that lands the trial
+UNTIL = "2027-01-11"   # the last day, YYYY-MM-DD; a later one is held for the owner
 RULES = ("links", "stages", "wording", "readings")
 FILE = "src/iaso/trial.py"
 _UNTIL = re.compile(r'^UNTIL = "(\d{4}-\d{2}-\d{2}|)"(?: +#[^\n]*)?$', re.M)
