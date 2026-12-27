@@ -11,14 +11,16 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import pytest
 from host.test_answer_rejudge import ASK, answer, judge_jobs
 from understand.fakes import FakeDispatcher
 from understand.test_cascade_fast_track import approvals, judged, write
+from understand.test_judge_cascade import StubJev
 from understand.test_judge_job import MESSAGE, SESSION, log_prompt, requirement_text
 
 from iaso.api import open_core
 from iaso.capture.capture import capture
-from iaso.understand import files, judge
+from iaso.understand import cmd_clarify, files, judge, worker
 
 world = importlib.import_module("host.test_answer_rejudge").world
 
@@ -79,12 +81,30 @@ def _plain(root: Path, text: str = "Public pages, as written") -> str:
         "asked": {"key": "own-q", "scope": "unresolved", "records": []}}).digest
 
 
-def _attach(root: Path, source: str) -> Any:
+def _raised_in(root: Path) -> Any:
+    """The question a judge job run in ``root`` raises about its SR-001."""
     core = open_core(root)
-    same = core.index()["SR-001"].fields["statement"]
+    judge.apply(core, judge.build(core, SESSION, records=["SR-001"]), {
+        "verdicts": [{"id": "SR-001", "verdict": "beyond", "confidence": 0.5,
+                      "beyond": ["phones"], "contradicts": [], "clear": False}],
+        "questions": [{"question": ASK, "header": "Pages", "records": ["SR-001"],
+                       "principle": "which pages", "recommended_reason": "it is what you said",
+                       "options": [{"label": "Public pages", "consequence": "Only those."},
+                                   {"label": "Every page", "consequence": "All of them."}]}]})
+    [question] = judge.open_questions(open_core(root), SESSION)
+    return question
+
+
+def _pick(root: Path, hook_input: Any, question: Any, picked: str) -> None:
+    answer(root, hook_input, question["question"], picked, options=question["options"])
+
+
+def _attach(root: Path, source: str, record: str = "SR-001") -> Any:
+    core = open_core(root)
+    same = core.index()[record].fields["statement"]
     return capture(core, {
-        "intent": "INT-001", "updates": [{"id": "SR-001", "statement": same}],
-        "answer_links": [{"source": source, "target": "SR-001", "point": "pages"}],
+        "intent": "INT-001", "updates": [{"id": record, "statement": same}],
+        "answer_links": [{"source": source, "target": record, "point": "pages"}],
     }, prompt_digest=log_prompt(root, MESSAGE))
 
 
@@ -120,13 +140,47 @@ def test_an_answer_about_a_branchs_version_is_judged_in_that_work_copy(
 
 
 def test_an_answer_whose_work_copy_is_gone_is_said_and_judges_no_other_version(
-        world: Path, hook_input: Any, tmp_path: Path) -> None:
+        world: Path, hook_input: Any, write_record: Any, tmp_path: Path) -> None:
     tree = _branch(world, tmp_path)
+    _statement(tree, "Public pages load within two seconds on a phone too", write_record)
+    question = _raised_in(tree)
     _git(world, "worktree", "remove", "--force", str(tree))     # the branch is kept
-    _asked_on(world, "sha256:" + "0" * 64)
-    answer(world, hook_input, ASK, "Every page")
+    _pick(world, hook_input, question, "Every page")
     assert judge_jobs(world) == []
     assert "SR-001" in _notes(world) and "feat" in _notes(world)
+
+
+def test_an_answer_about_a_detached_work_copys_version_is_judged_there(
+        world: Path, hook_input: Any, write_record: Any, tmp_path: Path) -> None:
+    tree = _branch(world, tmp_path)
+    _git(tree, "checkout", "-q", "--detach")
+    _statement(tree, "Public pages load within two seconds on a phone too", write_record)
+    _pick(world, hook_input, _raised_in(tree), "Every page")
+    assert judge_jobs(world) == [] and len(judge_jobs(tree)) == 1
+
+
+def test_an_answer_that_cannot_be_queued_in_the_work_copy_is_said(
+        world: Path, hook_input: Any, write_record: Any, tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    tree = _branch(world, tmp_path)
+    _statement(tree, "Public pages load within two seconds on a phone too", write_record)
+    question = _raised_in(tree)
+
+    def refuse(core: Any, job: Any) -> None:
+        raise PermissionError("read-only")
+    monkeypatch.setattr("iaso.understand.queue.enqueue", refuse)
+    _pick(world, hook_input, question, "Every page")
+    assert "SR-001" in _notes(world) and "read-only" in _notes(world)
+
+
+def test_what_a_job_in_a_work_copy_says_reaches_the_session_in_main(
+        world: Path, tmp_path: Path) -> None:
+    tree = _branch(world, tmp_path)
+    files.write_json_atomic(files.session_dir(world, SESSION) / "host.json", {})
+    worker.say(tree, SESSION, "iaso: said by a job there")
+    assert "said by a job there" in _notes(world)
+    worker.say(tree, "another", "iaso: a session no checkout hosts")
+    assert (files.session_dir(tree, "another") / "agent_notes.json").exists()
 
 
 def test_an_answer_about_a_version_this_checkout_holds_too_is_judged_here(
@@ -156,26 +210,81 @@ def test_supported_but_not_clear_asks_once_with_the_answer_and_the_doubt(
     assert "SR-001" in _notes(world) and DOUBT in _notes(world)    # and never silent
 
 
-def test_a_doubt_the_judge_does_not_name_goes_to_the_agent_first(world: Path) -> None:
+def test_a_doubt_the_judge_does_not_name_is_asked_at_once_too(world: Path) -> None:
     _attach(world, _plain(world))
     _round(world, reason="")
-    assert judge.open_questions(open_core(world), SESSION) == []
-    assert "SR-001" in _notes(world)
-    _round(world, reason="")                                       # then to the owner
-    assert len(judge.open_questions(open_core(world), SESSION)) == 1
+    [question] = judge.open_questions(open_core(world), SESSION)
+    assert "Public pages, as written" in question["question"]
 
 
-def test_a_reworded_version_still_not_clear_is_asked_about_again(
+def test_one_yes_is_about_one_record_only(
         world: Path, hook_input: Any, write_record: Any) -> None:
+    write_record(world, requirement_text(
+        2, "Old backups are deleted", "Old backups are deleted every week", intent=1,
+        examples=(("an old backup", "a week passes", "it is deleted"),)))
+    source, ids = _plain(world), ["SR-001", "SR-002"]
+    for i in ids:
+        _attach(world, source, i)
+    _, _, applied = judged(open_core(world), ids, None, FakeDispatcher({"judge": {"verdicts": [
+        {"id": i, "verdict": "supported", "confidence": 0.6, "beyond": [], "contradicts": [],
+         "clear": False, "reason": DOUBT} for i in ids]}}))
+    write(world, applied)
+    asked = judge.open_questions(open_core(world), SESSION)
+    assert len(cmd_clarify._by_principle(asked)) == 2          # each is shown to the owner
+    first = next(q for q in asked if q["records"][0]["id"] == "SR-001")
+    _pick(world, hook_input, first, first["options"][0]["label"])
+    [left] = judge.open_questions(open_core(world), SESSION)
+    assert left["records"][0]["id"] == "SR-002"
+    [entry] = judge.entries_for(open_core(world), ["SR-002"])
+    assert [a["digest"] for a in entry["premise"]["answers"]] == [source]
+
+
+def test_a_reply_in_the_owners_own_words_is_not_asked_about_again(
+        world: Path, hook_input: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("iaso.understand.dispatch.configured", lambda *a, **k: FakeDispatcher(
+        script=lambda job: {"entries": [
+            {"id": q["id"], "hash": "", "answer": "change", "option": None, "change": None,
+             "asks_back": False, "evidence": job.inputs["message"]["text"], "confidence": 0.95}
+            for q in job.inputs.get("questions") or ()]}))
     _attach(world, _plain(world))
     _round(world)
     [question] = judge.open_questions(open_core(world), SESSION)
-    answer(world, hook_input, question["question"], question["options"][0]["label"],
-           options=question["options"])
-    _statement(world, "Public pages load within two seconds, phones included", write_record)
+    _pick(world, hook_input, question, "Yes, that is what I want, phones too")
+    assert judge.open_questions(open_core(world), SESSION) == []
     _round(world)
-    [again] = judge.open_questions(open_core(world), SESSION)
-    assert again["records"][0]["hash"] == open_core(world).index()["SR-001"].hash
+    assert judge.open_questions(open_core(world), SESSION) == []
+    assert "SR-001" in _notes(world)
+
+
+def test_each_reworded_version_still_not_clear_is_asked_about(
+        world: Path, hook_input: Any, write_record: Any) -> None:
+    _attach(world, _plain(world))
+    for text in ("Public pages load within two seconds",
+                 "Public pages load within two seconds, phones included",
+                 "Public pages load within two seconds, phones and tablets included"):
+        _statement(world, text, write_record)
+        _round(world)
+        [question] = judge.open_questions(open_core(world), SESSION)
+        assert question["records"][0]["hash"] == open_core(world).index()["SR-001"].hash
+        assert '"Public pages, as written"' in question["question"]   # not the last plain yes
+        _pick(world, hook_input, question, question["options"][0]["label"])
+
+
+def test_an_answer_that_corrects_an_agreed_record_goes_back_to_the_agent(world: Path) -> None:
+    _attach(world, _plain(world))
+    _, _, applied = judged(open_core(world), ["SR-001"], None, FakeDispatcher({"judge": {
+        "verdicts": [{"id": "SR-001", "verdict": "supported", "confidence": 0.6, "beyond": [],
+                      "contradicts": [], "clear": False, "answer_corrects": True}]}}))
+    assert approvals(applied) == [] and "SR-001" in _notes(world)
+
+
+def test_an_attached_answer_alone_opens_no_shortcut_past_the_judge_model(world: Path) -> None:
+    """The decision model's score approves by itself only after a question iaso asked, or with
+    the owner's switch on: an answer an agent attached, here about something else, is neither."""
+    _attach(world, _plain(world, "later"))
+    model = _says()
+    _, _, applied = judged(open_core(world), ["SR-001"], StubJev(0.96), model)
+    assert approvals(applied) == [] and len(model.jobs) == 1
 
 
 def test_a_yes_an_agent_attached_never_approves_by_itself(world: Path) -> None:

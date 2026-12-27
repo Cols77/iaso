@@ -545,6 +545,10 @@ def _match(core: Any, ctx: HookContext, entries: list[dict],
                 found = candidates[0]
             elif covers:     # SR-362: the agent's wording
                 found = next((q for q in left if q.get("key") in covers), None)
+            elif not candidates and (found := next((q for q in judge.stored_open(core) if key in (
+                    q.get("key"), key_of(str(q.get("question") or "")),
+                    key_of(str(q.get("bare") or "")))), None)) is not None:
+                left.append(found)     # its work copy went, and its session's file with it
         if found is not None and entry["answer"] == owner_text.STUDY_FIRST:
             from iaso import study
 

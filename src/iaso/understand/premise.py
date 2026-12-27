@@ -337,6 +337,22 @@ class EvidenceHistory:
         return carries(origin[1], version, confirmed)
 
 
+def only_attached(core: Any, record: Any) -> bool:
+    """Whether every answer ``record`` rests on was tied to it by a capture (``answer_links``),
+    none given to a question about it."""
+    bound = _answer_data(core.events())[1]
+    entries = answer_entries(core, record, verified_only=True)
+    if decided_by(core, record):
+        return False
+    for e in entries:
+        pins, asked = bound.get(e.digest), e.payload.get("asked")
+        named = {str(r.get("id")) for r in (asked or {}).get("records") or ()
+                 if isinstance(r, Mapping)}
+        if pins is None or pins.get("key") or record.id in named:
+            return False
+    return bool(entries)
+
+
 def merge_asked(earlier: Any, latest: Mapping[str, Any]) -> dict[str, Any]:
     earlier = earlier or {}
     records = [*(earlier.get("records") or ()), *(latest.get("records") or ())]
