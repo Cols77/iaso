@@ -118,18 +118,19 @@ def hook_bases(root: Path, lines: Iterable[str], default_base: str) -> list[tupl
     return out
 
 
-def owner_bases(root: Path, lines: Iterable[str],
-                default_base: str) -> list[tuple[str, str, str, tuple[str, ...]]]:
-    """``[(local ref, base, pushed sha, starts)]`` to look for owner entries from (SR-539): what
-    the remote has, up to what git pushes, whatever the ref names by now. A new
+def owner_bases(root: Path, lines: Iterable[str], default_base: str
+                ) -> list[tuple[str, str, str, tuple[str, ...], tuple[str, ...]]]:
+    """``[(local ref, base, pushed sha, starts, landed)]`` to look for owner entries from
+    (SR-539): what the remote has, up to what git pushes, whatever the ref names by now. A new
     ref starts where it left the remote's default branch, or from nothing: the local default
     branch proves no entry, iaso saves its log there itself. ``starts``: the commits of that
     default branch the push builds on, whose entries it may not take away; the project's file
-    names that branch, so git's own and the usual names count too, at every remote. A push
-    ``hook_bases`` refuses is left out. shortcut: a default branch of another name is known only
-    from ``origin/HEAD`` or the project's file; read that file at the remote's commit if a
-    project has neither."""
-    out: list[tuple[str, str, str, tuple[str, ...]]] = []
+    names that branch, so git's own and the usual names count too, at every remote.
+    ``landed``: those of ``origin`` alone, which may vouch for an entry the push adds; an agent can
+    add a remote that holds anything. A push ``hook_bases`` refuses is left out. shortcut: a
+    default branch of another name is known only from ``origin/HEAD`` or the project's file; read
+    that file at the remote's commit if a project has neither."""
+    out: list[tuple[str, str, str, tuple[str, ...], tuple[str, ...]]] = []
     remotes = [f"refs/remotes/{r}/" for r in (_git(root, "remote") or "").split("\n") if r]
     named = [(_git(root, "symbolic-ref", "-q", f"{r}HEAD") or "").removeprefix(r) for r in remotes]
     defaults = [d for d in dict.fromkeys((default_base, *named, "main", "master")) if d]
@@ -138,9 +139,10 @@ def owner_bases(root: Path, lines: Iterable[str],
         if len(parts) < 4 or not parts[1].strip("0"):
             continue
         local_ref, local_sha, remote_ref, remote_sha = parts[:4]
-        starts = tuple(dict.fromkeys(
-            sha for r in remotes for d in defaults for sha in (_git(
-                root, "merge-base", "--all", r + d, local_sha) or "").split()))
+        left = {r: [sha for d in defaults for sha in (_git(
+            root, "merge-base", "--all", r + d, local_sha) or "").split()] for r in remotes}
+        starts = tuple(dict.fromkeys(sha for shas in left.values() for sha in shas))
+        landed = tuple(dict.fromkeys(left.get("refs/remotes/origin/", ())))
         if not remote_sha.strip("0"):
             remote_sha = _git(root, "merge-base", f"refs/remotes/origin/{default_base}",
                               local_sha) or _git(root, "hash-object", "-t", "tree",
@@ -148,6 +150,6 @@ def owner_bases(root: Path, lines: Iterable[str],
         elif _git(root, "cat-file", "-e", f"{remote_sha}^{{commit}}") is None:
             continue
         elif remote_ref.removeprefix("refs/heads/") in defaults:
-            starts = (remote_sha,)
-        out.append((local_ref, remote_sha, local_sha, starts))
+            starts = tuple(dict.fromkeys((remote_sha, *starts)))    # any branch may be called so
+        out.append((local_ref, remote_sha, local_sha, starts, landed))
     return out

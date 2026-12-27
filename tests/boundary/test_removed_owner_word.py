@@ -210,9 +210,11 @@ def test_a_push_is_compared_with_what_the_remote_says_it_has(
     assert code == 1 and off in said
 
 
+@pytest.mark.parametrize("default", ["main", "side"])
 def test_a_branch_that_takes_main_in_without_its_entries_is_held(
-        world: tuple[Path, Path]) -> None:  # noqa: F811
-    """The remote's own site could merge it, with no check of iaso's."""
+        world: tuple[Path, Path], default: str) -> None:  # noqa: F811
+    """The remote's own site could merge it, with no check of iaso's, whatever branch the
+    project's file calls the default one here."""
     repo, _bare = world
     git(repo, "checkout", "-q", "-b", "side")
     git(repo, "commit", "-q", "--allow-empty", "--no-verify", "-m", "work")
@@ -221,6 +223,8 @@ def test_a_branch_that_takes_main_in_without_its_entries_is_held(
     _, off = _on_then_off(repo)
     git(repo, "checkout", "-q", "side")
     git(repo, "merge", "-q", "--no-verify", "-s", "ours", "-m", "main", "main")
+    config = repo / ".iaso" / "config.yaml"
+    config.write_text(config.read_text("utf-8") + f"\nmerge:\n  default_base: {default}\n", "utf-8")
     code, said = _push(repo, "side")
     assert code == 1 and off in said
 
@@ -359,6 +363,13 @@ def test_an_entry_too_deep_to_read_here_is_held(world: tuple[Path, Path]) -> Non
     _save(repo, "deep")
     code, said = _push(repo, "main")
     assert code == 1 and deep.name in said and "cannot be read here" in said
+    held = deep.read_text("utf-8")      # nor after a push of one that reads like iaso's own mark
+    deep.write_text('{"unreadab\\u006ce":true}', "utf-8")
+    _save(repo, "mark")
+    git(repo, "push", "-q", "--no-verify", "origin", "main")
+    deep.write_text(held, "utf-8")
+    _save(repo, "deep again")
+    assert deep.name in _push(repo, "main:side")[1]
 
 
 def test_a_remote_of_another_name_counts_too(world: tuple[Path, Path]) -> None:  # noqa: F811
@@ -371,3 +382,15 @@ def test_a_remote_of_another_name_counts_too(world: tuple[Path, Path]) -> None: 
     done = subprocess.run(["git", "push", "upstream", "side"], cwd=repo, capture_output=True,
                           text=True, check=False)
     assert done.returncode == 1 and off in done.stdout
+
+
+def test_another_remote_vouches_for_no_entry(world: tuple[Path, Path]) -> None:  # noqa: F811
+    """An agent can add one that holds anything, this repository itself even."""
+    repo, _bare = world
+    name = open_core(repo).log_append("events", "config", {
+        evaluatorpref.KEY: evaluatorpref.ALWAYS, "by": "owner"}).name
+    _save(repo, "forged")
+    git(repo, "remote", "add", "me", ".")
+    git(repo, "fetch", "-q", "me")
+    code, said = _push(repo, "main:side")
+    assert code == 1 and name in said
