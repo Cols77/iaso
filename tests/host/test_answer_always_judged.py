@@ -9,6 +9,7 @@ import importlib
 import json
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -21,7 +22,7 @@ from understand.test_judge_job import MESSAGE, SESSION, log_prompt, requirement_
 from iaso.api import open_core
 from iaso.capture.capture import capture
 from iaso.contracts import JobError, JobResult
-from iaso.understand import cmd_clarify, files, jobs, judge, ledger, queue, worker
+from iaso.understand import cmd_clarify, files, hooks, jobs, judge, ledger, queue, worker
 
 world = importlib.import_module("host.test_answer_rejudge").world
 
@@ -151,13 +152,51 @@ def test_an_answer_whose_work_copy_is_gone_is_said_and_judges_no_other_version(
     assert "SR-001" in _notes(world) and "feat" in _notes(world)
 
 
+@pytest.mark.parametrize("checked", ["before the answer", "after it"])
+def test_an_answer_to_the_agents_wording_finds_the_question_of_a_gone_work_copy(
+        world: Path, hook_input: Any, write_record: Any, tmp_path: Path, checked: str) -> None:
+    tree = _branch(world, tmp_path)
+    _statement(tree, "Public pages load within two seconds on a phone too", write_record)
+    question, worded = _raised_in(tree), "Which pages should get faster?"
+    judge.reword(open_core(world), SESSION, [question["key"]], worded, "Pages",
+                 question["options"])
+    _git(world, "worktree", "remove", "--force", str(tree))
+    [wording] = judge.reworded(world, SESSION)
+    if checked == "before the answer":
+        judge.bind_checked(open_core(world), SESSION, wording["key"])
+    _pick(world, hook_input, {**question, "question": worded}, "Every page")
+    if checked == "after it":
+        judge.bind_checked(open_core(world), SESSION, wording["key"])
+    assert judge_jobs(world) == []
+    assert "SR-001" in _notes(world) and "feat" in _notes(world)
+
+
+@pytest.mark.parametrize("since", ["as asked", "reworded", "removed"])
 def test_an_answer_about_a_detached_work_copys_version_is_judged_there(
-        world: Path, hook_input: Any, write_record: Any, tmp_path: Path) -> None:
+        world: Path, hook_input: Any, write_record: Any, tmp_path: Path, since: str) -> None:
     tree = _branch(world, tmp_path)
     _git(tree, "checkout", "-q", "--detach")
     _statement(tree, "Public pages load within two seconds on a phone too", write_record)
-    _pick(world, hook_input, _raised_in(tree), "Every page")
-    assert judge_jobs(world) == [] and len(judge_jobs(tree)) == 1
+    question = _raised_in(tree)
+    if since == "reworded":
+        _statement(tree, "Public pages load within two seconds, phones too", write_record)
+    elif since == "removed":
+        _git(world, "worktree", "remove", "--force", str(tree))
+    _pick(world, hook_input, question, "Every page")
+    assert judge_jobs(world) == []
+    assert len(judge_jobs(tree)) == (since != "removed")
+    assert ("SR-001" in _notes(world)) == (since == "removed")
+
+
+def test_this_checkout_is_found_when_git_cannot_name_its_branch(
+        world: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from iaso.awareness import gitfiles
+
+    branch = gitfiles.current(world).branch
+    monkeypatch.setattr(judge, "_branch_of", lambda root: "")
+    judge._queue_answered(open_core(world), SESSION, [
+        {"id": "SR-001", "hash": "sha256:" + "0" * 64, "branch": branch}], ["sha256:1"])
+    assert len(judge_jobs(world)) == 1 and "SR-001" not in _notes(world)
 
 
 def test_an_answer_that_cannot_be_queued_in_the_work_copy_is_said(
@@ -176,17 +215,21 @@ def test_an_answer_that_cannot_be_queued_in_the_work_copy_is_said(
 
 def test_a_judge_job_that_failed_in_the_work_copy_is_retried_from_main(
         world: Path, hook_input: Any, write_record: Any, tmp_path: Path) -> None:
+    """At the next message, by the prompt hook; that copy's other jobs are left alone."""
     tree = _branch(world, tmp_path)
     _statement(tree, "Public pages load within two seconds on a phone too", write_record)
     _pick(world, hook_input, _raised_in(tree), "Every page")
     [job] = judge_jobs(tree)
-    jobs.write_result(tree, SESSION, JobResult(
-        job=job.id, status="error", finished="2026-01-01T00:00:00Z",
-        error=JobError(step="dispatch", message="no answer within 120 seconds")))
-    ledger.record(tree, SESSION, job.id)                     # the worker wrote it
-    assert queue.failures(open_core(tree), SESSION)
-    queue.retry_elsewhere(open_core(world), SESSION)        # what the prompt hook runs
-    assert jobs.result(tree, SESSION, job.id) is None
+    other = files.make_job("clarify", SESSION, "clarify.v1", {"n": 1}, created=job.created)
+    files.write_json_atomic(jobs.job_path(tree, SESSION, other.id), files.job_to_json(other))
+    for failed in (job, other):
+        jobs.write_result(tree, SESSION, JobResult(
+            job=failed.id, status="error", finished="2026-01-01T00:00:00Z",
+            error=JobError(step="dispatch", message="no answer within 120 seconds")))
+        ledger.record(tree, SESSION, failed.id)              # the worker wrote it
+    assert len(queue.failures(open_core(tree), SESSION)) == 2
+    hooks.on_prompt(SimpleNamespace(root=world, session_id=SESSION), open_core(world), None)
+    assert [f.job for f in queue.failures(open_core(tree), SESSION)] == [other.id]
 
 
 def test_what_a_job_in_a_work_copy_says_reaches_the_session_in_main(
@@ -308,3 +351,17 @@ def test_a_yes_an_agent_attached_never_approves_by_itself(world: Path) -> None:
     assert approvals(_round(world)) == []
     assert open_core(world).status(["SR-001"])["SR-001"].confirmation == "proposed"
     assert [a["answers"] for a in approvals(_round(world, clear=True))]   # the judge decides
+
+
+def test_an_answer_bound_to_another_record_by_its_wording_opens_no_shortcut(
+        world: Path, write_record: Any) -> None:
+    write_record(world, requirement_text(
+        2, "Old backups are deleted", "Old backups are deleted every week", intent=1,
+        examples=(("an old backup", "a week passes", "it is deleted"),)))
+    source, core = _plain(world, "later"), open_core(world)
+    core.log_append("events", "answer-bound", {"session": SESSION, "answer": source, "asked": {
+        "key": "backups", "records": [{"id": "SR-002", "hash": core.index()["SR-002"].hash}]}})
+    _attach(world, source)
+    model = _says()
+    _, _, applied = judged(open_core(world), ["SR-001"], StubJev(0.96), model)
+    assert approvals(applied) == [] and len(model.jobs) == 1

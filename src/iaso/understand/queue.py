@@ -39,18 +39,22 @@ def enqueue(core: Any, job: Job) -> None:
     return None
 
 
+ELSEWHERE_MAX = 3        # checkouts whose jobs one message puts back: a worker starts in each
+
+
 def retry_elsewhere(core: Any, session: str) -> None:
-    """``retry_failed`` for this session's own jobs in the repository's other checkouts: an
+    """``retry_failed`` for this session's judge jobs in the repository's other checkouts: an
     answer about a branch's version is judged there, where this session's hooks never run."""
     from iaso import log
     from iaso.api import open_core
 
     if core is None or os.environ.get("IASO_JOB"):
         return
+    left = ELSEWHERE_MAX
     for root in log.sibling_roots(core.paths):
-        if files.results_dir(root, session).is_dir():
+        if left and files.results_dir(root, session).is_dir():
             try:
-                _retry(open_core(root), session, own=True)
+                left -= bool(_retry(open_core(root), session, judging=True))
             except Exception:  # noqa: BLE001 - a broken checkout never stops the others
                 continue
 
@@ -61,20 +65,22 @@ def retry_failed(core: Any, session: str) -> list[str]:
     return _retry(core, session)
 
 
-def _retry(core: Any, session: str, *, own: bool = False) -> list[str]:
-    """``own``: no fixer's case is resumed or taken over from a gone session."""
+def _retry(core: Any, session: str, *, judging: bool = False) -> list[str]:
+    """``judging``: this session's judge jobs alone, no fixer's case."""
     if core is None or os.environ.get("IASO_JOB"):
         return []
     root = Path(core.root)
     from iaso.understand import selfdebug
-    if not own:
+    if not judging:
         selfdebug.resume_picked(core, session)   # an answered model chooser runs its case again
     again: list[str] = []
     in_row, waits = consecutive_failures(root, session), _waits(root, session)
-    for sid in [session, *(() if own else _ended(root, session))]:
+    for sid in [session, *(() if judging else _ended(root, session))]:
         for outcome in failures(core, sid):
             if sid != session and not outcome.job.startswith(SELFDEBUG):
                 continue            # only a fixer's case is taken over from a gone session
+            if judging and not outcome.job.startswith("judge-"):
+                continue
             if not due(outcome, in_row, waits=waits) or jobs.load(root, sid, outcome.job) is None:
                 continue
             if sid != session:      # report-1515dad2: a gone session's waiting selfdebug job

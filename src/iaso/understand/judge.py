@@ -32,7 +32,7 @@ import os
 import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import UTC, datetime
-from functools import cache, cached_property
+from functools import cache, cached_property, partial
 from pathlib import Path
 from typing import Any
 
@@ -569,14 +569,17 @@ def _gone_branches(branches: set[str], heads: Callable[[], set[str] | None]) -> 
     return branches - known if known is not None else set()
 
 
-def _stamp(question: dict[str, Any], branch: str) -> dict[str, Any]:
+def _stamp(question: dict[str, Any], branch: str, detached: str = "") -> dict[str, Any]:
     """A new question carries when and on which branch it was asked (SR-216: a newer request
-    replaces it; its merged or deleted branch withdraws it). ``branch`` is read once per write."""
+    replaces it; its merged or deleted branch withdraws it). ``branch`` is read once per write;
+    one raised in a ``detached`` checkout carries git's name for it instead."""
     from datetime import datetime
 
     question.setdefault("at", datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"))
     if branch:
         question.setdefault("branch", branch)
+    elif detached:
+        question.setdefault("detached", detached)
     return question
 
 
@@ -589,6 +592,8 @@ def question_targets(question: Mapping[str, Any]) -> list[dict[str, Any]]:
     if question.get("scope") == "targeted":
         for item in records:
             item["branch"] = question.get("branch")
+            if question.get("detached"):
+                item["detached"] = question["detached"]
             item["key"] = question.get("key")
     return records
 
@@ -1006,16 +1011,17 @@ def _queue_answered(core: Any, session: str, records: Sequence[Mapping[str, Any]
     a record whose version none holds is said, never judged at another one."""
     from iaso.understand import queue, worker
 
+    index, raised_in = core.index(), cache(partial(_raised_in, core))
     jobs_in: dict[str, tuple[Any, list[str]]] = {}
+    lost: dict[str, list[str]] = {}
     for r in records:
-        where = _asked_in(core, r)
+        rid, where = str(r.get("id")), core
+        if rid not in index or index[rid].hash != r.get("hash"):
+            where = raised_in(r.get("branch") or "", r.get("detached") or "")
         if where is None:
-            worker.say(core.root, session, (
-                f"iaso: the owner's answer about {r.get('id')} is kept but not judged: it is "
-                f"about the version on branch {r.get('branch')}, which no work copy holds now; "
-                "make one on that branch and attach the answer to the record there"))
-            continue
-        jobs_in.setdefault(str(where.root), (where, []))[1].append(str(r.get("id")))
+            lost.setdefault(str(r.get("branch") or "a detached checkout"), []).append(rid)
+        else:
+            jobs_in.setdefault(str(where.root), (where, []))[1].append(rid)
     for where, ids in jobs_in.values():
         try:
             queue.enqueue(where, files.make_job(kind, session, SCHEMA_ID, {
@@ -1023,33 +1029,29 @@ def _queue_answered(core: Any, session: str, records: Sequence[Mapping[str, Any]
         except OSError as exc:      # the answer is logged; the other checkouts still judge
             worker.say(core.root, session, f"iaso: the owner's answer about {', '.join(ids)} "
                        f"is kept but not judged: {where.root} cannot be written ({exc})")
+    for branch, ids in lost.items():
+        worker.say(core.root, session, (
+            f"iaso: the owner's answer about {', '.join(dict.fromkeys(ids))} is kept but not "
+            f"judged: it is about the version on {branch}, which no work copy holds now; make "
+            "one there and attach the answer to the record in it"))
 
 
-def _asked_in(core: Any, item: Mapping[str, Any]) -> Any | None:
-    """The checkout whose record the owner was asked about: this one when it holds that very
-    version, else the one on the branch asked (reworded there since, the answer still counts).
-    A question that names no branch was asked in a detached checkout, or is about this one.
-    None: no checkout holds it."""
+def _raised_in(core: Any, branch: str, detached: str) -> Any | None:
+    """The checkout a question was raised in: the one on ``branch``, or the one git names
+    ``detached``; this one for a question that names neither. None when it is gone. The record
+    may have been reworded there since: the answer still counts for it."""
     from iaso.api import open_core
     from iaso.awareness import gitfiles
-    from iaso.model import parse_record
 
-    rid, branch = str(item.get("id")), item.get("branch") or None
-    here = core.index().get(rid)
-    if (here is not None and here.hash == item.get("hash")) \
-            or (branch and _branch_of(core.root) == branch):
+    if not (branch or detached) or (branch and _branch_of(core.root) == branch):
         return core
     for tree in gitfiles.worktrees(Path(core.root)):
-        if tree.branch != branch or tree.path == Path(core.root):
-            continue
-        try:     # the one record's file, not a detached checkout's whole index
-            if branch or any(parse_record(p.read_text(encoding="utf-8"), p.name).hash
-                             == item.get("hash")
-                             for p in state_dir(tree.path).glob(f"*/{rid}.md")):
-                return open_core(tree.path)
-        except Exception:  # noqa: BLE001 - a broken checkout never loses the owner's answer
-            continue
-    return None if branch else core
+        if tree.branch == branch if branch else tree.gitdir.name == detached:
+            try:       # its own checkout too: git may have had no time to name the branch
+                return core if tree.path == Path(core.root) else open_core(tree.path)
+            except Exception:  # noqa: BLE001 - a broken checkout never loses the owner's answer
+                return None
+    return None
 
 
 def _whole_words(header: str) -> str:
@@ -1365,8 +1367,12 @@ def _share(core: Any, session: str, asked: Sequence[Mapping[str, Any]],
 def _write_questions(core: Any, job: Job, judged: set[str], new: list[dict[str, Any]]) -> None:
     """The open questions file with this job's questions: the same question asked again
     gathers the records of both; a question whose every record this job judged again goes."""
+    from iaso.awareness import gitfiles
+
     branch = _branch_of(core.root) if new else ""
-    by_key = {q["key"]: _stamp(q, branch) for q in new}
+    tree = gitfiles.current(Path(core.root)) if new else None
+    detached = tree.gitdir.name if tree is not None and tree.branch is None else ""
+    by_key = {q["key"]: _stamp(q, branch, detached) for q in new}
     old = _logged_questions(core.root, job.session)
     for q in old:
         same = by_key.get(str(q.get("key")))
@@ -1506,7 +1512,8 @@ def _bind_earlier_answer(core: Any, session: str, worded: Mapping[str, Any]) -> 
     """The owner already answered this very wording, asked before it was registered: an
     ``answer-bound`` entry points that answer at the judge questions it covers (its ``asked``,
     the owner's words not copied), and their records go back to the judge."""
-    left = [q for q in unanswered_anywhere(core) if q.get("key") in worded["covers"]]
+    left = [q for q in unanswered_anywhere(core) if q.get("key") in worded["covers"]] or [
+        q for q in stored_open(core) if q.get("key") in worded["covers"]]   # its copy went
     said = next((e for e in reversed(core.events()) if e.kind == "question-answer"
                  and e.payload.get("session") == session and not e.payload.get("asked")
                  and not e.payload.get("non_answer") and not e.payload.get("proof")

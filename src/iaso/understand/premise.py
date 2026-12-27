@@ -340,17 +340,22 @@ class EvidenceHistory:
 def only_attached(core: Any, record: Any) -> bool:
     """Whether every answer ``record`` rests on was tied to it by a capture (``answer_links``),
     none given to a question about it."""
-    bound = _answer_data(core.events())[1]
-    entries = answer_entries(core, record, verified_only=True)
     if decided_by(core, record):
         return False
-    for e in entries:
-        pins, asked = bound.get(e.digest), e.payload.get("asked")
-        named = {str(r.get("id")) for r in (asked or {}).get("records") or ()
-                 if isinstance(r, Mapping)}
-        if pins is None or pins.get("key") or record.id in named:
-            return False
-    return bool(entries)
+    attached: set[str] = set()      # by a capture: a wording registered later names a key
+    asked: set[str] = set()
+    for e in core.events():
+        if e.kind not in ("answer-bound", *ANSWER_VIA) \
+                or not isinstance(e.payload.get("asked"), Mapping):
+            continue
+        about = any(isinstance(r, Mapping) and r.get("id") == record.id
+                    for r in e.payload["asked"].get("records") or ())
+        if about and e.kind == "answer-bound" and not e.payload["asked"].get("key"):
+            attached.add(str(e.payload.get("answer")))
+        elif about:
+            asked.add(str(e.payload.get("answer")) if e.kind == "answer-bound" else e.digest)
+    cited = {e.digest for e in answer_entries(core, record, verified_only=True)}
+    return bool(cited) and cited <= attached - asked
 
 
 def merge_asked(earlier: Any, latest: Mapping[str, Any]) -> dict[str, Any]:
