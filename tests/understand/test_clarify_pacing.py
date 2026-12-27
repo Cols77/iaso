@@ -153,6 +153,25 @@ def test_ex3_a_dependent_question_the_answer_does_not_settle_is_asked_on_its_own
     assert again.state == "ask" and text.startswith("Should admins see the public pages' old")
 
 
+@pytest.mark.sr("SR-702")
+def test_records_a_principles_answer_does_not_make_clear_are_asked_about_once_each(
+        world: Path, hook_input: Any, engine_standins: Any) -> None:  # noqa: F811
+    waiting(world, ("Only the public pages?", "public pages only", False, ("INT-001",)),
+            ("Leave the admin pages?", "public pages only", False, ("SR-001",)))
+    engine_standins.dispatcher.script = {"judge": answer(
+        ("INT-001", "supported"), ("SR-001", "supported"), questions=[])}       # neither is clear
+    (shown,) = cmd_clarify.wait(open_core(world), SESSION, timeout=10).questions
+    owner_answers(world, hook_input, shown["question"], "Public pages (Recommended)")
+    worker.run_once(open_core(world), SESSION)
+    unsure = judge.open_questions(open_core(world), SESSION)
+    assert sorted(r["id"] for q in unsure for r in q["records"]) == ["INT-001", "SR-001"]
+    for q in unsure:
+        owner_answers(world, hook_input, q["question"], q["options"][0]["label"],
+                      options=q["options"])
+        worker.run_once(open_core(world), SESSION)
+    assert judge.open_questions(open_core(world), SESSION) == []
+
+
 @pytest.mark.sr("SR-219")
 def test_ex8_one_open_question_on_a_principle_is_asked_as_it_is(
         world: Path) -> None:  # noqa: F811

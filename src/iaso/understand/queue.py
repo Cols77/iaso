@@ -43,8 +43,9 @@ ELSEWHERE_MAX = 3        # checkouts whose jobs one message puts back: a worker 
 
 
 def retry_elsewhere(core: Any, session: str) -> None:
-    """``retry_failed`` for this session's judge jobs in the repository's other checkouts: an
-    answer about a branch's version is judged there, where this session's hooks never run."""
+    """``retry_failed`` for this session's judge jobs in the repository's other checkouts, and a
+    worker for those left with no result (theirs died): an answer about a branch's version is
+    judged there, where this session's hooks never run."""
     from iaso import log
     from iaso.api import open_core
 
@@ -52,18 +53,31 @@ def retry_elsewhere(core: Any, session: str) -> None:
         return
     found: list[tuple[float, Path]] = []
     for root in log.sibling_roots(core.paths):
-        try:
-            found.append((files.results_dir(root, session).stat().st_mtime, root))
-        except OSError:
-            continue                      # no job of this session ran there
+        if files.jobs_dir(root, session).is_dir():
+            results = files.results_dir(root, session)
+            found.append((results.stat().st_mtime if results.is_dir() else 0.0, root))
     left = ELSEWHERE_MAX
-    for _, root in sorted(found):         # a retry touches the folder: each has its turn
+    for _, root in sorted(found):         # the one served longest ago first: each has its turn
         if not left:
             break
         try:
-            left -= bool(_retry(open_core(root), session, judging=True))
+            if _retry(open_core(root), session, judging=True) or _left_waiting(root, session):
+                left -= 1
+                results = files.results_dir(root, session)
+                results.mkdir(exist_ok=True)
+                os.utime(results)
         except Exception:  # noqa: BLE001 - a broken checkout never stops the others
             continue
+
+
+def _left_waiting(root: Path, session: str) -> bool:
+    """Start a worker for the judge jobs no live one has; False when there is none."""
+    lock = files.lock_path(root, session)
+    if lock.exists() and worker._lock_is_held(root, session, lock) \
+            or not any(job.id.startswith("judge-") for job in jobs.pending(root, session)):
+        return False
+    worker.start_detached(root, session)
+    return True
 
 
 def retry_failed(core: Any, session: str) -> list[str]:

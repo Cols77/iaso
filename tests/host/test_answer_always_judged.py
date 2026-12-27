@@ -21,6 +21,7 @@ from understand.test_judge_job import MESSAGE, SESSION, log_prompt, requirement_
 
 from iaso.api import open_core
 from iaso.capture.capture import capture
+from iaso.commands import GITIGNORE_LINES
 from iaso.contracts import JobError, JobResult
 from iaso.understand import (
     cmd_clarify,
@@ -105,6 +106,15 @@ def _raised_in(root: Path) -> Any:
                                    {"label": "Every page", "consequence": "All of them."}]}]})
     [question] = judge.open_questions(open_core(root), SESSION)
     return question
+
+
+def _reader(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The model that reads a typed reply takes it as an answer to the question."""
+    monkeypatch.setattr("iaso.understand.dispatch.configured", lambda *a, **k: FakeDispatcher(
+        script=lambda job: {"entries": [
+            {"id": q["id"], "hash": "", "answer": "change", "option": None, "change": None,
+             "asks_back": False, "evidence": job.inputs["message"]["text"], "confidence": 0.95}
+            for q in job.inputs.get("questions") or ()]}))
 
 
 def _pick(root: Path, hook_input: Any, question: Any, picked: str) -> None:
@@ -310,11 +320,7 @@ def test_one_yes_is_about_one_record_only(
 
 def test_a_reply_in_the_owners_own_words_is_not_asked_about_again(
         world: Path, hook_input: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("iaso.understand.dispatch.configured", lambda *a, **k: FakeDispatcher(
-        script=lambda job: {"entries": [
-            {"id": q["id"], "hash": "", "answer": "change", "option": None, "change": None,
-             "asks_back": False, "evidence": job.inputs["message"]["text"], "confidence": 0.95}
-            for q in job.inputs.get("questions") or ()]}))
+    _reader(monkeypatch)
     _attach(world, _plain(world))
     _round(world)
     [question] = judge.open_questions(open_core(world), SESSION)
@@ -422,3 +428,54 @@ def test_work_copies_whose_jobs_keep_failing_do_not_keep_the_others_from_their_r
         for tree in started:
             fails(tree)                             # again, at every retry
     assert {p.resolve() for p in retried} == {t.resolve() for t in trees}
+
+
+def test_a_judge_job_left_waiting_in_a_work_copy_gets_a_worker_from_main(
+        world: Path, hook_input: Any, write_record: Any, tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its worker died before it wrote a result (out of memory): no failure is on file."""
+    tree = _branch(world, tmp_path)
+    _statement(tree, "Public pages load within two seconds on a phone too", write_record)
+    _pick(world, hook_input, _raised_in(tree), "Every page")
+    [job] = judge_jobs(tree)
+    started: list[Path] = []
+    monkeypatch.setattr(worker, "start_detached", lambda root, session: started.append(root))
+    held = worker.acquire(tree, SESSION)
+    queue.retry_elsewhere(open_core(world), SESSION)
+    assert held and started == []                           # a live worker has it
+    worker.release(tree, SESSION, held)
+    queue.retry_elsewhere(open_core(world), SESSION)
+    assert [p.resolve() for p in started] == [tree.resolve()]
+    jobs.write_result(tree, SESSION, JobResult(job=job.id, status="ok"))
+    ledger.record(tree, SESSION, job.id)
+    queue.retry_elsewhere(open_core(world), SESSION)
+    assert len(started) == 1                                # judged: nothing is left
+
+
+def test_the_owners_words_stay_out_of_every_file_git_could_take(
+        world: Path, hook_input: Any, write_record: Any, tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """DEC-116: the answer, iaso's question that repeats it and the notes about it cross
+    checkouts, only ever in files git ignores."""
+    (world / ".iaso" / ".gitignore").write_text("\n".join(GITIGNORE_LINES), encoding="utf-8")
+    tree = _branch(world, tmp_path)
+    files.write_json_atomic(files.session_dir(world, SESSION) / "host.json", {})
+    _reader(monkeypatch)
+    _statement(tree, "Public pages load within two seconds on a phone too", write_record)
+    said = "Every page, zebra crossing included"
+    _pick(world, hook_input, _raised_in(tree), said)
+    _round(tree)
+    [question] = judge.open_questions(open_core(tree), SESSION)
+    assert said in question["question"]                     # iaso repeats the owner's words
+    _pick(world, hook_input, question, question["options"][0]["label"])
+    _round(tree)
+    assert DOUBT in _notes(world)                           # a line from the other checkout
+
+    def holding(root: Path, *which: str) -> list[str]:
+        listed = subprocess.run(["git", "ls-files", "-z", *which, "--exclude-standard"], cwd=root,
+                                check=True, capture_output=True, text=True).stdout.split("\0")
+        return [n for n in listed if (root / n).is_file()
+                and "zebra" in (root / n).read_text(encoding="utf-8", errors="replace")]
+    for root in (world, tree):
+        assert holding(root, "-co") == []
+    assert holding(tree, "-oi")                             # they are there, in ignored files
