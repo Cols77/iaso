@@ -710,7 +710,8 @@ OWNER_AGAIN = {"config": "makes the setting again in their own terminal",
 OWNER_NEXT = ("the owner takes it out with `git restore --source={base} --staged --worktree "
               "--ignore-skip-worktree-bits -- {path}` on that branch and commits, and, if it was "
               "theirs, {again}; another developer's counts once it is on the default "
-              "branch of the remote this goes to (a fork left behind: update the fork first)")
+              "branch of the remote pushed to, or before any push, of origin as last fetched (a "
+              "fork left behind: update the fork first)")
 
 
 OWNER_GONE = ("is the owner's, and this takes it away, so an earlier word of theirs could count "

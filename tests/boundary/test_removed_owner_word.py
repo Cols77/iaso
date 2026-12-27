@@ -487,40 +487,93 @@ def test_a_fork_left_behind_is_held_and_says_to_update_it(
     assert _push(repo, "side")[0] == 0
 
 
-def test_a_remote_that_cannot_be_asked_or_is_ahead_holds_the_push_and_says_why(
+def test_a_remote_that_cannot_be_asked_holds_the_push_and_one_ahead_does_not(
         world: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch,  # noqa: F811
-        tmp_path: Path) -> None:
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     repo, bare = world
     _colleague(world)
-    assert "could not be asked" in str(prepush.remote_main(repo, str(tmp_path / "gone")))
     other = tmp_path / "colleague"
     git(repo, "clone", "-q", str(bare), str(other))
     git(other, "-c", "user.name=c", "-c", "user.email=c@example.com", "commit", "-q",
         "--allow-empty", "-m", "later")
     git(other, "push", "-q", "origin", "main")
-    code, said = _push(repo, "side")
-    assert code == 1 and "git fetch" in said
-    git(repo, "fetch", "-q")
-    assert _push(repo, "side")[0] == 0
+    refs = git(repo, "for-each-ref")
+    assert _hook(repo, str(tmp_path / "gone"), monkeypatch) == 1
+    assert "could not be asked" in capsys.readouterr().out
+    assert _hook(repo, str(bare), monkeypatch) == 0         # its later commit is brought here,
+    assert git(repo, "for-each-ref") == refs                # and no branch of this clone moves
 
 
-def test_the_remote_is_asked_only_about_an_entry_with_no_proof(
-        world: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+def _hook(repo: Path, url: str, monkeypatch: pytest.MonkeyPatch, sha: str = "") -> int:
     from iaso.boundary import cli
 
+    line = f"HEAD {sha or git(repo, 'rev-parse', 'HEAD').strip()} refs/heads/new {prepush.ZERO}"
+    monkeypatch.setattr(sys, "stdin", io.StringIO(f"{line}\n{line.replace('new', 'two')}\n"))
+    return cli._check_push(open_core(repo), False, url)
+
+
+def test_the_remote_is_asked_once_a_push_and_never_for_a_branch_taken_away(
+        world: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     repo, bare = world
     asked: list[str] = []
-    monkeypatch.setattr(prepush, "remote_main", lambda root, url: asked.append(url) or ())
-    for forged in (False, True):
-        if forged:
-            _forged(repo)
-        else:
-            _set(repo, evaluatorpref.ASK)
-            _save(repo, "the owner's own")
-        line = f"HEAD {git(repo, 'rev-parse', 'HEAD').strip()} refs/heads/side {prepush.ZERO}"
-        monkeypatch.setattr(sys, "stdin", io.StringIO(line + "\n"))
-        cli._check_push(open_core(repo), False, str(bare))
-        assert asked == ([str(bare)] if forged else [])
+    monkeypatch.setattr(prepush, "remote_main",
+                        lambda root, url, base: (asked.append(url) or "", ""))
+    _hook(repo, str(bare), monkeypatch, sha=prepush.ZERO)
+    assert asked == []
+    _hook(repo, str(bare), monkeypatch)
+    assert asked == [str(bare)]
+
+
+@pytest.mark.parametrize("pushed", ["new", "known"])
+@pytest.mark.parametrize("copy", ["moved back", "gone"])
+def test_an_entry_taken_away_is_seen_whatever_this_clones_copy_says(
+        world: tuple[Path, Path], pushed: str, copy: str) -> None:  # noqa: F811
+    repo, _bare = world
+    before = git(repo, "rev-parse", "HEAD").strip()
+    _on, off = _on_then_off(repo)
+    git(repo, "checkout", "-q", "-b", "side")
+    if pushed == "known":
+        git(repo, "push", "-q", "--no-verify", "origin", f"{before}:refs/heads/side")
+    (repo / ENTRIES / off).unlink()
+    _save(repo, "without it")
+    git(repo, "update-ref", *(("refs/remotes/origin/main", before) if copy == "moved back"
+                              else ("-d", "refs/remotes/origin/main")))
+    code, said = _push(repo, "side")
+    assert code == 1 and off in said
+
+
+def test_a_new_freeze_path_on_a_new_branch_is_held(
+        world: tuple[Path, Path]) -> None:  # noqa: F811
+    repo, _bare = world
+    with (repo / ".iaso" / "config.yaml").open("a", encoding="utf-8") as fh:
+        fh.write("\nfreeze: [src/**]\n")
+    _save(repo, "freeze")
+    code, said = _push(repo, "main:newbranch")
+    assert code == 1 and "new freeze path src/**" in said
+
+
+def test_no_setting_here_names_another_program_to_answer_for_the_remote(
+        world: tuple[Path, Path], tmp_path: Path) -> None:  # noqa: F811
+    repo, bare = world
+    name, url, mine = _forged(repo), f"file://{bare}", tmp_path / "mine.git"
+    git(repo, "clone", "-q", "--bare", str(repo), str(mine))
+    git(repo, "remote", "set-url", "origin", url)
+    git(repo, "config", f"remote.{url}.url", url)
+    git(repo, "config", f"remote.{url}.uploadpack", f"git-upload-pack '{mine}' #")
+    code, said = _push(repo, "main:side")
+    assert code == 1 and name in said
+
+
+def test_a_remote_whose_head_points_nowhere_is_read_at_its_main_branch(
+        world: tuple[Path, Path]) -> None:  # noqa: F811
+    repo, bare = world
+    _colleague(world)
+    git(bare, "symbolic-ref", "HEAD", "refs/heads/never")
+    assert _push(repo, "side")[0] == 0
+    name = _forged(repo)
+    git(repo, "push", "-q", "--no-verify", "origin", "HEAD:refs/heads/x/HEAD")
+    code, said = _push(repo, "side")                        # a branch only named like it
+    assert code == 1 and name in said
 
 
 def test_an_older_push_hook_keeps_its_check_until_it_is_rewritten(

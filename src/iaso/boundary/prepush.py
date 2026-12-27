@@ -131,7 +131,7 @@ def hook_bases(root: Path, lines: Iterable[str], default_base: str) -> list[tupl
     return out
 
 
-def owner_bases(root: Path, lines: Iterable[str], default_base: str, copy: bool = True
+def owner_bases(root: Path, lines: Iterable[str], default_base: str, tip: str | None = None
                 ) -> list[tuple[str, str, str, tuple[str, ...], tuple[str, ...]]]:
     """``[(local ref, base, pushed sha, starts, landed)]`` to look for owner entries from
     (SR-539): what the remote has, up to what git pushes, whatever the ref names by now. A new
@@ -139,11 +139,12 @@ def owner_bases(root: Path, lines: Iterable[str], default_base: str, copy: bool 
     branch proves no entry, iaso saves its log there itself. ``starts``: the commits of that
     default branch the push builds on, whose entries it may not take away; the project's file
     names that branch, so git's own and the usual names count too, at every remote.
-    ``landed``: those of ``origin`` alone, which may vouch for an entry the push adds; an agent can
-    add a remote that holds anything. Without ``copy`` this clone's copy of the remote says
-    neither: a new ref starts from nothing. A push ``hook_bases`` refuses is left out. shortcut:
-    a default branch of another name is known only from ``origin/HEAD`` or the project's file;
-    read that file at the remote's commit if a project has neither."""
+    ``landed``: those that may vouch for an entry the push adds. ``tip``: the commit that branch
+    holds (``remote_main``), "" for none; with None, from an older hook, this clone's copy of
+    ``origin`` alone says so, since an agent can add a remote that holds anything. A push
+    ``hook_bases`` refuses is left out. shortcut: a default branch of another name is known here
+    only from ``origin/HEAD`` or the project's file; read that file at the remote's commit if a
+    project has neither."""
     out: list[tuple[str, str, str, tuple[str, ...], tuple[str, ...]]] = []
     remotes = [f"refs/remotes/{r}/" for r in (_git(root, "remote") or "").split("\n") if r]
     named = [(_git(root, "symbolic-ref", "-q", f"{r}HEAD") or "").removeprefix(r) for r in remotes]
@@ -153,14 +154,15 @@ def owner_bases(root: Path, lines: Iterable[str], default_base: str, copy: bool 
         if len(parts) < 4 or not parts[1].strip("0"):
             continue
         local_ref, local_sha, remote_ref, remote_sha = parts[:4]
-        left = {r: [sha for d in defaults for sha in (_git(
-            root, "merge-base", "--all", r + d, local_sha) or "").split()] for r in remotes}
-        starts = tuple(dict.fromkeys(sha for shas in left.values() for sha in shas))
-        landed = tuple(dict.fromkeys(left.get("refs/remotes/origin/", ())))
+        left = {r: [sha for d in defaults for sha in _merge_bases(root, r + d, local_sha)]
+                for r in remotes}
+        landed = tuple(dict.fromkeys(left.get("refs/remotes/origin/", ()))) if tip is None \
+            else _merge_bases(root, tip, local_sha)
+        starts = tuple(dict.fromkeys((*landed, *(sha for shas in left.values() for sha in shas))))
         if not remote_sha.strip("0"):
-            remote_sha = copy and _git(root, "merge-base", f"refs/remotes/origin/{default_base}",
-                                       local_sha) or _git(root, "hash-object", "-t", "tree",
-                                                 os.devnull) or ""
+            remote_sha = (next(iter(landed), tip) if tip is not None else _git(
+                root, "merge-base", f"refs/remotes/origin/{default_base}", local_sha)) or _git(
+                    root, "hash-object", "-t", "tree", os.devnull) or ""
         elif _git(root, "cat-file", "-e", f"{remote_sha}^{{commit}}") is None:
             continue
         elif remote_ref.removeprefix("refs/heads/") in defaults:
@@ -169,20 +171,31 @@ def owner_bases(root: Path, lines: Iterable[str], default_base: str, copy: bool 
     return out
 
 
-def merge_bases(root: Path, one: str, other: str) -> tuple[str, ...]:
-    return tuple((_git(root, "merge-base", "--all", one, other) or "").split())
+def _merge_bases(root: Path, one: str, other: str) -> tuple[str, ...]:
+    return tuple((one and _git(root, "merge-base", "--all", one, other) or "").split())
 
 
-def remote_main(root: Path, url: str) -> tuple[str, ...] | str:
-    """The commit the default branch of the remote at ``url`` holds now, asked of the remote:
-    this clone's copy of it is a file any program here can move. () when it has none yet, and
-    one line saying why when that cannot be known."""
-    if (_git(root, "ls-remote", "--get-url", url) or "").strip() != url:
-        return "a git setting here (url.*.insteadOf) sends that question somewhere else: remove it"
-    said = _git(root, "ls-remote", url, "HEAD")
+def remote_main(root: Path, url: str, default_base: str) -> tuple[str, str]:
+    """``(commit, "")``: what the default branch of the remote at ``url`` holds now, asked of the
+    remote, since any program here can move this clone's copy; "" when it has none yet.
+    ``("", why)`` when that cannot be known. Its commit is brought here, moving no branch.
+    shortcut: the program git connects with (``core.sshCommand``, a proxy) could answer for the
+    remote; ask it another way if that is ever used."""
+    if _git(root, "ls-remote", "--get-url", url) != url or f"remote.{url}." in (
+            _git(root, "config", "--name-only", "--get-regexp", "^remote[.]") or ""):
+        return "", ("a git setting here (url.*.insteadOf, or a remote named by its address) could "
+                    "answer for the remote: remove it")
+    names = ["HEAD", *(f"refs/heads/{b}" for b in dict.fromkeys((default_base, "main", "master")))]
+    said = _git(root, "ls-remote", url, *names)
     if said is None:
-        return "the remote could not be asked what its default branch holds: push again once it can"
-    tip = said.partition("\t")[0].strip()
-    if tip and _git(root, "cat-file", "-e", f"{tip}^{{commit}}") is None:
-        return "the remote's default branch has commits this clone lacks: `git fetch`, push again"
-    return (tip,) if tip else ()
+        return "", ("the remote could not be asked what its default branch holds: push again "
+                    "once it can")
+    holds = {ref: sha for sha, _, ref in (line.partition("\t") for line in said.split("\n"))}
+    tip = next((holds[n] for n in names if n in holds), "")     # HEAD may point nowhere
+    here = ("cat-file", "-e", f"{tip}^{{commit}}")
+    if tip and _git(root, *here) is None:
+        _git(root, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--refmap=", url, tip)
+        if _git(root, *here) is None:
+            return "", ("the remote's default branch has commits this clone lacks: `git fetch`, "
+                        "then push again")
+    return tip, ""

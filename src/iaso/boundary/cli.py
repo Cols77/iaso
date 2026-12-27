@@ -142,24 +142,18 @@ def _hook_pre_push(core: Any, run_full: bool, url: str = "") -> int:
 
 def _owner_held(root: Path, lines: list[str], default_base: str, url: str
                 ) -> list[tuple[str, list[str]]]:
-    """SR-539: what holds each pushed ref. ``url``: the remote git pushes to, asked only when
-    something would hold; an older hook does not name it, and this clone's copy speaks for it."""
+    """SR-539: what holds each pushed ref. ``url``: the remote git pushes to, asked once what its
+    default branch holds; an older hook does not name it, and this clone's copy speaks for it."""
     from iaso.boundary.premerge import owner_holds
-    from iaso.boundary.prepush import merge_bases, owner_bases, remote_main
+    from iaso.boundary.prepush import ZERO, owner_bases, remote_main
 
+    pushes = any(line.rsplit(" ", 3)[1:2] not in ([], [ZERO]) for line in lines)
+    tip, unknown = remote_main(root, url, default_base) if url and pushes else (None, "")
     held = []
-    told: tuple[str, ...] | str | None = None
-    for ref, base, sha, starts, landed in owner_bases(root, lines, default_base, copy=not url):
-        why = owner_holds(root, base, sha, starts, () if url else landed, copy=not url)
-        if why and url:
-            told = remote_main(root, url) if told is None else told
-            if isinstance(told, str):
-                why = [f"  {told}", *why]
-            elif told and (left := merge_bases(root, told[0], sha)):
-                base = left[0] if merge_bases(root, base, sha) == () else base     # a new ref's
-                why = owner_holds(root, base, sha, starts, left, copy=False)
-        if why:         # one ref may be pushed to two places
-            held.append((ref, why))
+    for ref, base, sha, starts, landed in owner_bases(root, lines, default_base, tip):
+        why = owner_holds(root, base, sha, starts, landed, copy=not url)
+        if why or unknown:      # one ref may be pushed to two places
+            held.append((ref, [f"  {unknown}", *why] if unknown else why))
     return held
 
 
