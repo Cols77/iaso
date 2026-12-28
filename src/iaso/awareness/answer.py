@@ -866,12 +866,30 @@ def apply_settled(core: Any) -> list[str]:
     return lines
 
 
+# the fields that hold what an early question asks about: a pick between two proofs or two
+# titles chooses no words
+_ASKED_FIELDS = {"statement", "examples", "readback", "will", "wont", "done_when"}
+
+
+def _answered_before(core: Any) -> set[str]:
+    """The early decisions the owner's pick was ever recorded on, edited since or not."""
+    from iaso.confirm import checked
+
+    return {str(r.get("id")) for entry, problem in checked(core)
+            if entry.kind == "approval" and problem is None and entry.payload.get("choice")
+            for r in entry.payload.get("records") or () if isinstance(r, Mapping)}
+
+
 def answer_from_conflict(core: Any, conflict: Any, take: str, *, by: str,
                          quote: str | None, prompt: str | None,
                          self_recorded: bool = False) -> list[str]:
     """The owner chose a side of a merge-time conflict on a record that unanswered early
     decisions decide: the same pick answers them (by hash, else by branch name), so the
-    owner is never asked the same question twice. Returns the decisions answered."""
+    owner is never asked the same question twice. A decision the owner ever answered, or one
+    about words this conflict does not touch, is left as it is. Returns the decisions
+    answered."""
+    from iaso.understand.lineage import evidence_for
+
     if take not in ("ours", "theirs") or by not in ("owner", "agent-relayed"):
         return []
     index = core.index()
@@ -881,10 +899,17 @@ def answer_from_conflict(core: Any, conflict: Any, take: str, *, by: str,
     statuses = core.status([e.dec for e in candidates])
     label = conflict.labels[0 if take == "ours" else 1]
     side_hash = conflict.hashes.get(take)
+    same_words = not any(str(f).split("/")[0] in _ASKED_FIELDS for f in conflict.fields)
+    sides = {conflict.hashes.get("ours"), conflict.hashes.get("theirs")}
+    settled = _answered_before(core)
     answered: list[str] = []
     for early in candidates:
-        if statuses[early.dec].confirmation == "confirmed":
+        if statuses[early.dec].confirmation == "confirmed" or early.dec in settled \
+                or any(e["status"] != "withdrawn"
+                       for e in evidence_for(core, index[early.dec])):
             continue
+        if same_words and sides != set(early.hashes.values()):
+            continue    # not the two versions it asked about, and their words agree
         key = next((b for b in early.branches if side_hash and early.hashes.get(b) == side_hash),
                    None) or (label if label in early.branches else None)
         if key is None:
