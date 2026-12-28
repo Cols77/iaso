@@ -81,6 +81,7 @@ class Early:
     chosen: str
     hashes: Mapping[str, str] = field(default_factory=dict)
     texts: Mapping[str, str] = field(default_factory=dict)  # each branch's words, as asked
+    differ: Mapping[str, str] = field(default_factory=dict)  # what differs, when those agree
 
     @property
     def branches(self) -> tuple[str, str]:
@@ -121,6 +122,7 @@ def early_of(record: Any) -> Early | None:
         return Early(dec=record.id, record=str(block["record"]), raised_on=raised_on,
                      other=other, chosen=chosen,
                      hashes={str(k): str(v) for k, v in hashes.items()},
+                     differ=dict(block.get("differ") or {}),
                      texts={**_asked_texts(fields, raised_on, other),
                             **{str(k): str(v) for k, v in texts.items() if v}})
     alternatives = fields.get("alternatives") or []
@@ -450,6 +452,8 @@ def record_answer(core: Any, early: Early, key: str, *, by: str, quote: str | No
                              "other": early.other, "hashes": _hashes(core, early, current)}
     if early.texts:
         block["texts"] = dict(early.texts)
+    if early.differ:
+        block["differ"] = dict(early.differ)
     rewrite(core, record, {"chosen": chosen, "alternatives": alternatives, FIELD: block})
     from iaso.approvals import approval_items
 
@@ -531,9 +535,11 @@ def _shown(options: Any) -> list[list[str]]:
 
 
 def filed_options(early: Early) -> list[dict[str, str]]:
-    """The options ``ask`` files for ``early``: each side's label and its version's words."""
+    """The options ``ask`` files for ``early``: each side's label and its version's words
+    (what differs, when the words agree)."""
     return [{"label": option(k), "description": _short(
-                 early.texts.get(k, "") if k != BOTH else "both versions, combined", 200)}
+                 "both versions, combined" if k == BOTH
+                 else early.differ.get(k) or early.texts.get(k, ""), 200)}
             for k in (early.other, early.raised_on, BOTH)]
 
 
@@ -945,7 +951,7 @@ def card_conflict(core: Any, early: Early) -> Any:
     default branch after one side merged, which is neither) both sides are labelled by
     branch and never by this checkout's content, so "this one" can never point at the
     opposite version."""
-    from iaso.awareness.early import EarlyConflict
+    from iaso.awareness.early import EarlyConflict, same_start
 
     index = core.index()
     current = _current(core)
@@ -969,15 +975,16 @@ def card_conflict(core: Any, early: Early) -> Any:
 
     record = index.get(early.record)
     title = record.title if record is not None else ""
-    if here is None:
-        return EarlyConflict(record=early.record, title=title, branch=early.raised_on,
-                             claim="", theirs=words(early.raised_on), ours=words(early.other),
-                             ours_label=early.other)
-    there = str(_there(early, here))
-    ours = (str(record.fields.get("statement") or record.title) if record is not None
-            else words(here))
+    there, mine = (early.raised_on, early.other) if here is None else \
+        (str(_there(early, here)), here)
+    theirs = words(there)
+    ours = (str(record.fields.get("statement") or record.title)
+            if here is not None and record is not None else words(mine))
+    differ = ((early.differ[there], early.differ[mine])
+              if {there, mine} <= set(early.differ) and same_start(theirs, ours) else None)
     return EarlyConflict(record=early.record, title=title, branch=there, claim="",
-                         theirs=words(there), ours=ours)
+                         theirs=theirs, ours=ours, differ=differ,
+                         ours_label=early.other if here is None else "")
 
 
 def merge_conflict_of(core: Any, ref: str) -> str | None:
