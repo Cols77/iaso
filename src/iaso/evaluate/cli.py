@@ -26,16 +26,48 @@ def _proof(command: str, argv: list[str]) -> int:
     parser.add_argument("--model", default=None)
     parser.add_argument("--max-minutes", type=int, default=None, metavar="N",
                         help="minutes per evaluator (default: 30 for each proof it checks)")
+    parser.add_argument("--cloud", action="store_true",
+                        help="on the owner's cloud machine; iaso evaluate fetch saves the answer")
     parser.add_argument("--root", default=None)
     args = parser.parse_args(argv)
     try:
-        rows = proofcheck.evaluate_proofs(open_core(resolve_root(args.root)), args.ids,
-                                          model=args.model, minutes=args.max_minutes)
+        core = open_core(resolve_root(args.root))
+        if args.cloud:
+            from iaso.evaluate import cloud
+
+            print("\n".join(cloud.start(core, args.ids, model=args.model,
+                                        minutes=args.max_minutes)))
+            return 0
+        rows = proofcheck.evaluate_proofs(core, args.ids, model=args.model,
+                                          minutes=args.max_minutes)
     except (ValueError, CaptureError) as exc:
         print(f"iaso: evaluate proof: {exc}")
         return 2
     print("\n".join(proofcheck.lines(rows)))
     return 0 if all(r["verdict"] == "verified" for r in rows) else 1
+
+
+def _fetch(command: str, argv: list[str]) -> int:
+    """``iaso evaluate fetch``: save what the evaluator answered on the owner's cloud machine."""
+    import argparse
+
+    from iaso.api import open_core
+    from iaso.cliutil import resolve_root
+    from iaso.evaluate import cloud, proofcheck
+
+    parser = argparse.ArgumentParser(
+        prog=f"iaso {command} fetch",
+        description="Read the evaluator's answers from the owner's cloud machine and save them.")
+    parser.add_argument("--root", default=None)
+    args = parser.parse_args(argv)
+    try:
+        rows, said, waiting = cloud.fetch(open_core(resolve_root(args.root)))
+    except ValueError as exc:
+        print(f"iaso: evaluate fetch: {exc}")
+        return 2
+    print("\n".join([*proofcheck.lines(rows), *said]))
+    return 0 if rows and not said and all(r["verdict"] == "verified" for r in rows) else \
+        3 if waiting else 1
 
 
 def _case(command: str, argv: list[str]) -> int:
@@ -152,6 +184,12 @@ def run(command: str, argv: list[str]) -> int:
 
     if argv[:1] == ["proof"]:
         return _proof(command, argv[1:])
+    if argv[:1] == ["fetch"]:
+        return _fetch(command, argv[1:])
+    if argv[:1] == ["remote"] and len(argv) == 3:    # iaso's own step on the cloud machine
+        from iaso.evaluate import cloud
+
+        return cloud.remote(Path(argv[1]), Path(argv[2]))
     if argv[:1] == ["case"]:
         return _case(command, argv[1:])
 

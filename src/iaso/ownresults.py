@@ -87,6 +87,22 @@ def _unsaved(root: Path) -> dict[str, bytes]:
     return out
 
 
+def only_added(root: Path | str, commit: str) -> bool:
+    """HEAD is ``commit``, or it with nothing but entries of these kinds added on top."""
+    root = Path(root)
+    from iaso.paths import IasoPaths
+
+    folders = {IasoPaths(root).log_kind_dir(kind).relative_to(root).as_posix() for kind in KINDS}
+    try:
+        _git(root, "merge-base", "--is-ancestor", commit, "HEAD")
+        rows = _git(root, "diff", "--name-status", "--no-renames", "-z", commit, "HEAD")
+    except RuntimeError:
+        return False
+    parts = rows.split("\0")[:-1]
+    return all(state == "A" and path.rpartition("/")[0] in folders
+               for state, path in zip(parts[::2], parts[1::2], strict=True))
+
+
 def save(root: Path | str) -> str:
     """Commit them on the work copy's branch; a line when something stays unsaved. The commit is
     made beside git's index, so what the agent staged is neither taken nor lost, and only onto
