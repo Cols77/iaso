@@ -46,7 +46,8 @@ def payload(root: Path) -> dict:
 def judged(root: Path, monkeypatch: pytest.MonkeyPatch, kind: str = "approval") -> str:
     """What the worker writes; the repo-relative path of the entry."""
     monkeypatch.setenv("IASO_WORKER", TOKEN)
-    entry = log.append(open_core(root).paths, "events", kind, payload(root))
+    entry = log.append(open_core(root).paths, "events", kind, payload(root) if kind == "approval"
+                       else {**payload(root), "by": "owner-answer", "reason": "capture-error"})
     monkeypatch.delenv("IASO_WORKER")
     return f".iaso/log/{entry.name}"
 
@@ -91,7 +92,8 @@ def test_a_verdict_of_the_evaluator_is_committed_whatever_it_says(
 
 @pytest.mark.sr("SR-704")
 @pytest.mark.parametrize("way", ["written by a script", "changed after", "another one's digest",
-                                 "written otherwise", "the owner's", "an undo", "a false verdict"])
+                                 "written otherwise", "the owner's yes", "the owner's no",
+                                 "an undo", "a false verdict"])
 def test_a_forged_or_altered_entry_stays_unsaved(
         copy: Path, monkeypatch: pytest.MonkeyPatch, way: str) -> None:
     before = head(copy)
@@ -115,8 +117,9 @@ def test_a_forged_or_altered_entry_stays_unsaved(
         elif way == "a false verdict":
             core.log_append("events", "proof-verified", {"record": "SR-001"})
         else:       # with its receipt, even: they are the owner's to give
-            entry = core.log_append("events", "approval" if way == "the owner's" else "revocation",
-                                    {**payload(copy), "by": "owner"})
+            kind = {"the owner's yes": "approval", "the owner's no": "rejection"}
+            entry = core.log_append("events", kind.get(way, "revocation"), {
+                **payload(copy), "by": "owner-words" if way == "the owner's no" else "owner"})
             ownerstore.record(copy, entry)
     assert log.commit_written(copy) == [] and head(copy) == before
 

@@ -16,17 +16,18 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-# never an entry in the owner's name, nor an undo
+# Never an entry in the owner's name, nor an undo. A rejection "by" an answer is the judge
+# taking back its own reading after one; "by" the owner's words it is their own no.
 KINDS = ("approval", "rejection", "test-change-verdict", "proof-verified", "proof-not-verified",
          "proof-unchecked")
+JUDGES = {"approval": ("auto-model", "auto-judge"), "rejection": ("owner-answer",)}
 TRIES = 20          # another git command holds the index, or the branch moved meanwhile
 # a git command iaso was started from may have set these for its own checkout
 _GIT_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX")
 
 
 def is_own(kind: str, payload: Mapping[str, Any]) -> bool:
-    return kind in KINDS and (kind != "approval"
-                              or payload.get("by") in ("auto-model", "auto-judge"))
+    return kind in KINDS and (kind not in JUDGES or payload.get("by") in JUDGES[kind])
 
 
 def by_worker(root: Path | str, kind: str, payload: Mapping[str, Any]) -> bool:
