@@ -222,21 +222,41 @@ def test_a_no_or_an_agents_shell_gets_no_proof(repo: Path, monkeypatch: pytest.M
 
 @pytest.mark.sr("SR-537")
 @pytest.mark.skipif(not Path("/proc/self/environ").exists(), reason="reads /proc")
+@pytest.mark.parametrize("proc", ["/proc", "/no-such-folder"])    # the second: as on macOS
 @pytest.mark.parametrize("host", sorted(approvals.AGENTS))
 def test_a_terminal_an_agents_program_started_is_known_without_the_marker(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, host: str) -> None:
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, host: str, proc: str) -> None:
     """The real shape: no marker anywhere, the host's program two processes above."""
     program = tmp_path / host
     program.write_text('#!/bin/sh\nsh -c \'"$0" "$@"; exit $?\' "$@"\nexit $?\n', "utf-8")
     program.chmod(0o755)
     ask = (f"from iaso import approvals; approvals.AGENTS &= {{'{host}'}}; "
+           f"approvals._PROC = approvals.Path('{proc}'); "
            "print(approvals._under_an_agent())")
     out = subprocess.run([str(program), sys.executable, "-c", ask], text=True,
                          capture_output=True, check=True,
                          env={**os.environ, "PYTHONPATH": str(Path(approvals.__file__).parents[1])})
     assert out.stdout.strip() == "True"
     monkeypatch.setattr(approvals, "AGENTS", {"no-such-program"})
+    monkeypatch.setattr(approvals, "_PROC", Path(proc))
     assert approvals._under_an_agent() is False          # the owner's own terminal
+
+
+@pytest.mark.sr("SR-537")
+def test_a_terminal_nothing_can_be_said_about_takes_no_yes(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """As on Windows: no process list, and no ``ps`` that says what started the terminal."""
+    monkeypatch.setattr(approvals, "_interactive", lambda: True)
+    monkeypatch.setattr(approvals, "owner_terminal_answer", REAL_TERMINAL_CHECK)
+    monkeypatch.setattr("builtins.input", lambda question: "y")
+    monkeypatch.setattr(approvals, "_PROC", tmp_path)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(PermissionError, match="answer its question in the chat"):
+        approvals.require_owner("conflict choose", "Keep it?")
+    ps = tmp_path / "ps"
+    ps.write_text("#!/bin/sh\necho 'ps: unknown option -- o' >&2; exit 1\n", "utf-8")
+    ps.chmod(0o755)
+    assert approvals._under_an_agent()
 
 
 @pytest.mark.parametrize(("above", "found"), [("editor", "False"), ("bash", "True")])
