@@ -56,8 +56,10 @@ sha256 of the owner's message: `message_digest` in `iaso clarify --wait --json`.
   `"supersedes": "sha256:..."`, the earlier answer's digest, when the owner changed their
   mind. One capture links only answers given under the request `--prompt` names: for those of
   another request, capture the record again with its text unchanged, under `updates`, with
-  that request's digest. `--dry-run` checks the links and writes nothing. To list this
-  session's answers (digest, request, question, answer), with the Python iaso runs on:
+  that request's digest. `--dry-run` checks the links and writes nothing. Write the document
+  first, then run the capture as the only command of its call: the guard often refuses one
+  bundled with a script. To list this session's answers (digest, request, question, answer),
+  with the Python iaso runs on:
 
   ```sh
   python - <session id> <<'PY'
