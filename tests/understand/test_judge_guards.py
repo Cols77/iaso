@@ -143,6 +143,18 @@ def test_every_reading_of_the_same_text_names_the_same_unsaid_guards(
 
 
 @pytest.mark.sr("SR-496")
+def test_a_record_gone_while_it_was_judged_loses_no_other_verdict(
+        world: Path) -> None:  # noqa: F811
+    core = open_core(world)
+    job = build_job(core, ["SR-001", "INT-001"])
+    next((world / ".iaso" / "requirements").glob("SR-001*.md")).unlink()
+    given = answer(("SR-001", "supported"), ("INT-001", "supported"),
+                   **{"SR-001": {"guards": {"unsaid": ["judge"]}}})
+    applied = judge.apply(open_core(world), job, given)
+    assert "INT-001" in [e["payload"]["id"] for e in applied.entries if e["kind"] == "verdict"]
+
+
+@pytest.mark.sr("SR-496")
 def test_only_the_guards_the_table_lacks_are_unsaid(world: Path) -> None:  # noqa: F811
     _with_table(world, {**dict.fromkeys(SIX[:4], "kept"), "proofs": "not sure"})
     given = answer(("SR-001", "supported"), **{"SR-001": {"guards": {"unsaid": SIX}}})
