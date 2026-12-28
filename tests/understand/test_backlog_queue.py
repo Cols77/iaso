@@ -113,6 +113,31 @@ def test_an_ended_sessions_open_loop_no_longer_holds_its_records_back(
     assert backlog.queue_waiting(core, SESSION).records == len(everything)
 
 
+def test_a_killed_sessions_open_loop_no_longer_holds_its_records_back(
+        repo: Path, tmp_path: Path, write_record, engine_standins,
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """report-71ed05ef: a killed session leaves no SessionEnd marker. A Claude Code session
+    (it has a transcript) the host no longer lists is gone; one of another host, never listed,
+    and any session when the host cannot tell, keep their loops."""
+    from iaso.understand import backlog, cmd_intent, files, loops
+
+    ids = bulk(repo, write_record, {"alpha": 2, "beta": 2})
+    for session, intent in (("s2", "INT-001"), ("codex", "INT-002")):
+        path = cmd_intent.open_loop(repo, session, "sha256:" + "c" * 64)
+        files.write_json_atomic(path, {**files.read_json(path), "intent": intent})
+    transcript = tmp_path / "claude" / "projects" / "p" / "s2.jsonl"
+    transcript.parent.mkdir(parents=True)
+    transcript.write_text("", encoding="utf-8")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    core = open_core(repo)
+    monkeypatch.setattr(loops, "claude_sessions", lambda: None)
+    assert backlog.waiting(core, SESSION) == []
+    monkeypatch.setattr(loops, "claude_sessions", lambda: {"s2": {}})
+    assert backlog.waiting(core, SESSION) == []
+    monkeypatch.setattr(loops, "claude_sessions", lambda: {})
+    assert set(backlog.waiting(core, SESSION)) == set(ids["alpha"])
+
+
 def test_ex1_the_session_start_queue_marks_no_pass_so_turn_ends_stay_fast(
         repo: Path, write_record, engine_standins, monkeypatch: pytest.MonkeyPatch) -> None:
     """SR-298 EX-1: the spawned process queues only; no pass is marked, so no turn end runs
