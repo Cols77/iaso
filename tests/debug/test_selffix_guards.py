@@ -90,6 +90,7 @@ def test_ex1_new_code_no_record_links_gets_a_proposed_linked_record_before_the_c
     assert events[0]["records"]                      # proposed and judged, never left untraced
 
 
+@pytest.mark.sr("SR-501")
 def test_ex1_without_the_record_the_case_stays_open(iaso_repo: Path, monkeypatch) -> None:
     """The record cannot be written or judged: nothing is committed and the case stays open."""
     from iaso import selfdebug
@@ -101,6 +102,7 @@ def test_ex1_without_the_record_the_case_stays_open(iaso_repo: Path, monkeypatch
     assert _fix_commits(iaso_repo) == "0"
 
 
+@pytest.mark.sr("SR-501")
 def test_ex1_a_new_record_the_judge_refuses_commits_nothing(iaso_repo: Path) -> None:
     out, _, _ = _gfix(iaso_repo, Fixer(adds_helper), GuardJudge(within=False), rounds=1)
     assert out.state != "fixed"
@@ -159,6 +161,7 @@ def unlinks_the_record(wt: Path) -> None:
     rec.write_text(text.replace("path: src/iaso/calc.py", "path: src/iaso/gone.py"), "utf-8")
 
 
+@pytest.mark.sr("SR-501")
 @pytest.mark.parametrize("step", [rewords_the_record, unlinks_the_record])
 def test_ex3_a_fixer_editing_a_record_itself_asks_and_commits_nothing(
         iaso_repo: Path, step) -> None:
@@ -188,6 +191,7 @@ def test_ex1_the_background_job_opens_the_configured_judge_for_a_new_record(
     assert any(s["path"] == HELPER for s in real.within_asked)
 
 
+@pytest.mark.sr("SR-501")
 def test_ex1_no_reachable_judge_holds_the_case_and_commits_nothing(
         iaso_repo: Path, monkeypatch) -> None:
     from iaso.understand import repin

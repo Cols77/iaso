@@ -67,6 +67,7 @@ def _on_branch(flow: Flow, path: str, text: str) -> None:
     _git(flow.wt, "commit", "-q", "--no-verify", "-m", "a change after the review")
 
 
+@pytest.mark.sr("SR-499")
 def test_ex1_a_green_fix_lands_and_the_owner_is_asked_nothing(flow: Flow, capsys) -> None:
     repo = flow.repo
     assert _land(repo) == 0, capsys.readouterr().out
@@ -89,6 +90,7 @@ def test_ex2_a_fix_that_rewords_a_requirement_does_not_land_and_is_one_question(
     assert "subtracts" in question and debug.state(flow.row) == casestate.OWNER
 
 
+@pytest.mark.sr("SR-499", "SR-501")
 def test_ex3_a_held_merge_check_stops_the_landing_and_the_case_names_the_hold(
         flow: Flow, monkeypatch, capsys) -> None:
     head = _head(flow.repo)
@@ -107,6 +109,19 @@ def test_ex3_a_check_that_did_not_run_is_not_a_green_one(flow: Flow, monkeypatch
     head = _head(flow.repo)
     monkeypatch.setattr(premerge, "check", lambda core: premerge.PremergeReport(skipped="off"))
     assert _land(flow.repo) == 1 and _untouched(flow.repo, head) and "off" in flow.row["held"]
+
+
+@pytest.mark.sr("SR-499", "SR-501")
+def test_a_fix_whose_new_requirement_owes_its_proof_does_not_land(flow: Flow) -> None:
+    """The proofs guard: tests green and reviewed, yet nobody saw the new behaviour working."""
+    _on_branch(flow, ".iaso/requirements/SR-050.md",
+               "---\nid: SR-050\ntitle: Sums are rounded\nstatement: a sum is rounded\n"
+               "proof:\n  plan: add two prices and look at the total\n---\n")
+    _full_run(flow)
+    head = _head(flow.repo)
+    assert _land(flow.repo) == 1 and _untouched(flow.repo, head)
+    assert "Sums are rounded" in flow.row["held"] and "proof" in flow.row["held"]
+    assert debug.state(flow.row) == casestate.READY
 
 
 def test_ex3_a_fix_that_conflicts_with_main_leaves_main_as_it_was(flow: Flow) -> None:
