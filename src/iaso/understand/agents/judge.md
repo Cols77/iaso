@@ -24,6 +24,7 @@ The input is JSON: `records`, a list of entries. Each entry has:
   reply to that question, so judge the record against the question and the answer together.
   `parent` names an intent the owner already confirmed that this record derives from. A message
   marked `partial` is only a fragment of what the owner said; judge only what the fragment shows.
+  Each message and answer carries the `date` the owner gave it, when known.
 - `related`: records the owner already confirmed (or that were settled from their words) that this
   record relates to. A record that conflicts with one of them contradicts it.
 
