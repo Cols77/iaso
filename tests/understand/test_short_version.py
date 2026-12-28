@@ -8,6 +8,7 @@ from host.test_answer_rejudge import answer
 
 from iaso.api import open_core
 from iaso.contracts import DispatchError
+from iaso.hosts.claude_code.pretool import incomplete_question
 from iaso.present import owner_text
 from iaso.understand import judge, lineage, premise, queue, short, verdict
 from understand.fakes import FakeDispatcher
@@ -178,6 +179,19 @@ def test_a_question_back_or_an_unread_reply_leaves_it_open(
     assert [x["key"] for x in asked(long)] == [q["key"]]
     held(long, ai)
     assert not seen(ai)
+
+
+def test_a_note_or_answer_the_agent_wrote_is_refused_and_never_the_owners(long, hook_input):
+    held(long, model())
+    q = asked(long)[0]
+    theirs = {"annotations": {q["question"]: {"notes": OWN}}}
+    call = {"questions": [{"question": q["question"], "options": q["options"]}]}
+    assert not incomplete_question(call)
+    assert "the owner's to write" in incomplete_question({**call, **theirs})
+    assert "the owner's to write" in incomplete_question({**call, "answers": {q["question"]: OWN}})
+    answer(long, hook_input, q["question"], owner_text.SHORT_YES, options=q["options"], **theirs)
+    assert [e.payload["answer"] for e in open_core(long).events() if short.is_short(
+        e.payload.get("asked"))] == [owner_text.SHORT_YES]
 
 
 def test_both_questions_fit_the_window_with_the_longest_short_version():

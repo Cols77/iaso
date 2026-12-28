@@ -109,7 +109,7 @@ def handle(ctx: HookContext) -> HookOutput | None:
     key_field = "id" if by_id else "question"
     counts = Counter(item.get(key_field) for item in questions
                      if isinstance(item, dict) and isinstance(item.get(key_field), str))
-    notes = response.get("annotations") or asked.get("annotations")
+    notes = response.get("annotations")     # never the call's own: the agent writes that one
     notes = {k: v for k, v in notes.items() if isinstance(v, dict)} \
         if isinstance(notes, dict) else {}
     entries = []
