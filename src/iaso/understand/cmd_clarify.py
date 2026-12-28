@@ -42,8 +42,9 @@ WHY_DEFAULT = "the check failed"
 # the check finished, yet the gate stays closed with no question: nothing will change by waiting
 WHY_UNSETTLED = "the check finished without a question or a go-ahead"
 READY = "Nothing in your request needs asking. You can start building."
-SHOW_COULDNT = ("The check of the request could not be made ({why}). Say so once in one line and "
-                "work on; nothing is held.")
+WORK_ON = " and work on; nothing is held."
+SHOW_COULDNT = ("The check of the request could not be made ({why}). Say so once in one line"
+                + WORK_ON)
 SHOW_STILL_CHECKING = ("The check of the request is still running. Build nothing yet and run "
                        "clarify --wait again.")
 WAITING = "The check of your request is not finished. Do not build yet."

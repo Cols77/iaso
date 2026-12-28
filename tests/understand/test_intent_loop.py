@@ -130,6 +130,38 @@ def test_a_later_ready_check_names_the_next_gate_until_both_pass(
         assert "start building" in out and "Build nothing yet" not in out
 
 
+def test_a_failed_check_in_an_open_loop_names_the_next_gate_never_work_on(
+        repo: Path, engine_standins: Any, capsys: pytest.CaptureFixture) -> None:
+    """report-b04c212a: the check could not be made, yet the loop's gates still hold building;
+    the first call and every rerun name the next gate."""
+    from iaso.understand import cmd_clarify
+
+    engine_standins.dispatcher.failing("run", "the model could not be reached")
+    _say(repo, "/iaso intent " + WORDS)
+    worker.run_once(open_core(repo), SESSION)
+
+    def told() -> list[str]:
+        assert _run(repo, "open", "--wait", "--timeout", "5") == 0
+        opened = capsys.readouterr().out
+        assert cmd_clarify.run("clarify", ["--wait", "--root", str(repo), "--session", SESSION,
+                                           "--timeout", "5"]) == 0
+        return [opened, capsys.readouterr().out]
+
+    for out in [*told(), *told()]:
+        assert "could not be made" in out and "work on" not in out
+        assert "Build nothing yet" in out and "iaso intent gate clarify" in out
+        assert "needs asking" not in out          # nothing was checked
+    (path, data), = cmd_intent.loops(repo, SESSION)
+    data["stages"]["clarify"]["state"] = "passed"
+    cmd_intent.save(path, data)
+    for out in told():
+        assert "iaso intent gate plan" in out and "work on" not in out
+    data["stages"]["plan"]["state"] = "passed"
+    cmd_intent.save(path, data)
+    for out in told():
+        assert "work on; nothing is held" in out and "Build nothing yet" not in out
+
+
 def test_an_ordinary_message_beside_an_open_loop_keeps_the_plain_ready_line(
         repo: Path, engine_standins: Any, capsys: pytest.CaptureFixture) -> None:
     """report-26082d0f, SR-193 EX-4: only the loop's own message is handed over."""
