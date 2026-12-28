@@ -120,6 +120,73 @@ def test_a_complete_table_is_no_finding(world: Path) -> None:  # noqa: F811
     assert _verdict(applied)["verdict"] == "supported" and written(world) == []
 
 
+def _with_table(repo: Path, table: dict[str, str]) -> None:
+    path = next((repo / ".iaso" / "requirements").glob("SR-001*.md"))
+    rows = "".join(f"  {g}: '{t}'\n" for g, t in table.items())
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace("\nexamples:", f"\nguards:\n{rows}examples:", 1),
+                    encoding="utf-8")
+
+
+def _unsaid(applied: Any) -> list[str]:
+    said = "a path outside a normal session leaves unsaid the guard: "
+    return [b.removeprefix(said) for b in _verdict(applied)["beyond"] if b.startswith(said)]
+
+
+@pytest.mark.sr("SR-496")
+@pytest.mark.parametrize("reading", [["judge", "proofs"], ["merge-hold"], SIX, ["the merge"]])
+def test_every_reading_of_the_same_text_names_the_same_unsaid_guards(
+        world: Path, reading: list[str]) -> None:  # noqa: F811
+    """report-34b64388: SR-535 was read 11 times with 2 to 6 guards named, never the same."""
+    given = answer(("SR-001", "supported"), **{"SR-001": {"guards": {"unsaid": reading}}})
+    assert _unsaid(applied_on(world, ["SR-001"], given)) == SIX
+
+
+@pytest.mark.sr("SR-496")
+def test_a_record_gone_while_it_was_judged_loses_no_other_verdict(
+        world: Path) -> None:  # noqa: F811
+    core = open_core(world)
+    job = build_job(core, ["SR-001", "INT-001"])
+    next((world / ".iaso" / "requirements").glob("SR-001*.md")).unlink()
+    given = answer(("SR-001", "supported"), ("INT-001", "supported"),
+                   **{"SR-001": {"guards": {"unsaid": ["judge"]}}})
+    applied = judge.apply(open_core(world), job, given)
+    assert "INT-001" in [e["payload"]["id"] for e in applied.entries if e["kind"] == "verdict"]
+
+
+@pytest.mark.sr("SR-496")
+def test_only_the_guards_the_table_lacks_are_unsaid(world: Path) -> None:  # noqa: F811
+    _with_table(world, {**dict.fromkeys(SIX[:4], "kept"), "proofs": "not sure"})
+    given = answer(("SR-001", "supported"), **{"SR-001": {"guards": {"unsaid": SIX}}})
+    assert _unsaid(applied_on(world, ["SR-001"], given)) == ["proofs", "merge-hold"]
+
+
+@pytest.mark.sr("SR-496")
+def test_a_full_table_settles_unsaid_but_not_an_example_that_gets_past_it(
+        world: Path) -> None:  # noqa: F811
+    _with_table(world, dict.fromkeys(SIX, "kept"))
+    given = answer(("SR-001", "supported"), **{"SR-001": {"guards": {"unsaid": ["judge"]}}})
+    assert _verdict(applied_on(world, ["SR-001"], given))["verdict"] == "supported"
+    given = answer(("SR-001", "supported"), **{"SR-001": {"guards": {"bypassed": ["judge"]}}})
+    assert _verdict(applied_on(world, ["SR-001"], given))["verdict"] == "beyond"   # EX-4
+
+
+@pytest.mark.sr("SR-496")
+def test_the_agent_is_told_which_guards_hold_a_record_and_how_to_state_them(
+        world: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    from iaso.understand import worker
+
+    told: list[str] = []
+    monkeypatch.setattr(worker, "say", lambda root, session, line: told.append(line))
+    given = answer(("SR-001", "supported"), **{"SR-001": {"clear": True,
+                                                          "guards": {"unsaid": ["proofs"]}}})
+    applied = applied_on(world, ["SR-001"], given)
+    assert _no_approval(applied) and written(world) == []
+    (line,) = [t for t in told if "guard check holds" in t]
+    assert "SR-001" in line and "merge-hold" in line and '"guards"' in line
+    assert "asked no question" not in " ".join([*told, *applied.notes])
+
+
 # ---- SR-497 ---------------------------------------------------------------------------------
 
 
