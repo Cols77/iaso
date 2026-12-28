@@ -265,7 +265,7 @@ def _with_asks(core: Any, session: str, outcome: Outcome) -> Outcome:
     the ask gate (SR-361 EX-6) holds edits until the agent has asked them."""
     from iaso.api import open_core
 
-    if outcome.state != "ready":
+    if outcome.state not in ("ready", "couldnt_check"):
         return outcome
     questions = _open_questions(open_core(Path(core.root)), session)
     return _ask(core, session, outcome.digest, questions, []) if questions else outcome
@@ -286,10 +286,13 @@ def why_failed(result: JobResult) -> str:
 
 
 def _outcome_from_state(core: Any, session: str, digest: str) -> Outcome:
-    root = Path(core.root)
-    if gate.state(root, session).state == "open":
+    held = gate.state(Path(core.root), session)
+    if held.state == "open":
+        # report-b04c212a: a failed check opened the gate; a rerun never calls that "ready"
+        if held.message_digest == digest and held.reason == clarify.GATE_REASON_COULDNT:
+            return Outcome("couldnt_check", digest, _couldnt_lines(core, WHY_DEFAULT))
         return Outcome("ready", digest, [READY])
-    reason = gate.state(root, session).reason
+    reason = held.reason
     if reason.startswith(gate.INTENT_CHANGE):   # SR-225: the check found a request that changes
         return Outcome("held", digest, [HELD.format(
             reason=reason, fragment=prompt_fragment(core.root, session, digest))])
@@ -300,6 +303,10 @@ def _couldnt(core: Any, session: str, digest: str, why: str) -> Outcome:
     if why == clarify.COULDNT_TIMEOUT:   # the check still runs: its result may yet hold
         return Outcome("couldnt_check", digest, [SHOW_STILL_CHECKING])
     clarify.write_couldnt_check(core, session, digest)   # SR-225 EX-9: a failure holds nothing
+    return Outcome("couldnt_check", digest, _couldnt_lines(core, why))
+
+
+def _couldnt_lines(core: Any, why: str) -> list[str]:
     lines = [SHOW_COULDNT.format(why=why)]
     from iaso.capture.judgecmd import judge_unset
 
@@ -309,7 +316,7 @@ def _couldnt(core: Any, session: str, digest: str, why: str) -> Outcome:
         unset = False
     if unset:   # report-d6c86341: the owner is told the judge is off and how to change that
         lines.append(owner_text.COULDNT_NO_JUDGE)
-    return Outcome("couldnt_check", digest, lines)
+    return lines
 
 
 def wait(core: Any, session: str | None = None, *, timeout: float | None = None,

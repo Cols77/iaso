@@ -328,6 +328,9 @@ def own_session() -> str | None:
     return codex_thread()
 
 
+NO_LOOP = "iaso: No intent loop opened: the latest message is not a /iaso intent command."
+
+
 def cmd_open(core: Any, args: argparse.Namespace) -> int:
     from iaso.understand import clarify, cmd_clarify
 
@@ -360,7 +363,10 @@ def cmd_open(core: Any, args: argparse.Namespace) -> int:
                            outcome.digest, str(logged.get("at") or ""))
     if opened:
         outcome = ready_in_loop(root, str(logged.get("session") or session or "default"), outcome)
-    lines = [*outcome.lines, *(["iaso: intent loop open: " + opened.as_posix()] if opened else [])]
+    if opened:
+        lines = [*outcome.lines, "iaso: intent loop open: " + opened.as_posix()]
+    else:   # report-b04c212a: with no loop, never "start building"
+        lines = [NO_LOOP if line == cmd_clarify.READY else line for line in outcome.lines]
     emit({**outcome.as_json(), "loop": opened.as_posix() if opened else None, "lines": lines}
          if args.as_json else lines, args.as_json)
     return 0

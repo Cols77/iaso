@@ -342,3 +342,13 @@ def test_supersession_is_followed_along_the_whole_chain(
     core.add_link("SR-041", "supersedes", Target(record="SR-040"))
     core.add_link("SR-042", "supersedes", Target(record="SR-041"))
     assert cmd_intent.requirements_of(open_core(intent), "INT-001") == ["SR-042"]
+
+
+def test_open_on_an_ordinary_message_says_no_loop_not_start_building(
+        repo: Path, engine_standins: Any, capsys: pytest.CaptureFixture) -> None:
+    """report-b04c212a: a changed mind is an ordinary message; no loop opens, so no "start
+    building"."""
+    _say(repo, "actually, weekly only")
+    assert _run(repo, "open", "--wait", "--timeout", "5") == 0
+    out = capsys.readouterr().out
+    assert "No intent loop opened" in out and "start building" not in out

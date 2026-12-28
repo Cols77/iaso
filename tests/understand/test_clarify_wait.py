@@ -244,3 +244,15 @@ def test_a_commanded_check_with_no_gap_still_hands_over_the_open_judge_questions
     outcome = cmd_clarify.wait(open_core(repo), SESSION, timeout=5)
     assert outcome.state == "ask"
     assert [q["question"] for q in outcome.questions] == [text]
+
+
+def test_a_rerun_after_a_failed_check_never_says_start_building(repo: Path,
+                                                                engine_standins: Any) -> None:
+    """report-b04c212a: the failed check opened the gate; a rerun still says it was not made."""
+    engine_standins.dispatcher.failing("run", "the model could not be reached")
+    core, _ = _say(repo)
+    worker.run_once(core, SESSION)
+    first = cmd_clarify.wait(open_core(repo), SESSION, timeout=5)
+    again = cmd_clarify.wait(open_core(repo), SESSION, timeout=5)
+    assert first.state == again.state == "couldnt_check"
+    assert cmd_clarify.READY not in again.lines
