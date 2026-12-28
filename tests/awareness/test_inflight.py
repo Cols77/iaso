@@ -378,3 +378,30 @@ def test_other_worktrees_stop_naming_a_merged_branch(tmp_path: Path) -> None:
     at_session_start(open_core(main))
     assert [o for o in scan.overlaps(open_core(main), ["SR-005"])
             if o.branch == "feat-x"] == []
+
+
+def test_a_claimed_record_is_not_said_to_be_unchanged_there(tmp_path: Path) -> None:
+    """Case report-d040de30: feat-x published that it only changes code SR-005 is linked to,
+    then claimed a rewording of SR-005: the line says the record is being changed there."""
+    import os
+
+    from iaso.awareness.lines import delta_lines
+    from iaso.awareness.publish import publish
+    from iaso.contracts import Target
+
+    main, other = setup(tmp_path)
+    for root in (main, other):
+        (root / "src").mkdir()
+        (root / "src" / "x.py").write_text("x = 1\n", encoding="utf-8")
+        open_core(root).add_link("SR-005", "implemented_by", Target(path="src/x.py"))
+    (other / "src" / "x.py").write_text("x = 2\n", encoding="utf-8")
+    publish(open_core(other), ["src/x.py"])
+    (before,) = [line.text for line in delta_lines(open_core(main), ["SR-005"])]
+    assert "is not changed there" in before
+    change(other, "A relay pins the stated group, named by its title.")
+    # as on a branch whose list is newer than its record file: only the claim tells
+    record = other / ".iaso" / "requirements" / "SR-005.md"
+    os.utime(record, (1, 1))
+    texts = [line.text for line in delta_lines(open_core(main), ["SR-005"])]
+    assert texts and not any("is not changed there" in text for text in texts)
+    assert "is also being changed on branch feat-x" in texts[0]
