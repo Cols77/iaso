@@ -100,3 +100,21 @@ def test_a_message_comes_before_what_rests_on_it_in_the_same_second(
         late = [e.kind for e in read if e.at == "2027-01-15T08:00:00Z"
                 and e.kind in ("prompt", "approval")]
         assert late == ["prompt", "approval"]
+
+
+def test_an_entry_left_out_still_keeps_its_place_before_the_one_that_follows_it(
+        world: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    """After the clock was set back only the chain tells the order, and only an entry found
+    genuine counts there (SR-539): one the copy leaves out is read to tell, and never missing."""
+    main, copy = world
+    for at in (1_900_000_000.0, 1_800_000_000.0):
+        monkeypatch.setattr(log.time, "time", lambda at=at: at)
+        open_core(main).log_append("events", "calibration", {"at": at})
+    commit_all(main, "a clock set back")
+    run_git(copy, "merge", "-q", "main")
+    for root in (main, copy):
+        core = open_core(root)
+        order = [n for n, kind, _ in log.chain_order(core.paths, "events")
+                 if kind == "calibration"]
+        assert [n[:23] for n in order] == ["calibration/20300317T17", "calibration/20270115T08"]
+        assert [e.name for e in core.events() if e.kind == "calibration"] == order
