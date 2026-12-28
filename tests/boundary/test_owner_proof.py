@@ -249,3 +249,31 @@ def test_a_file_named_like_an_agent_counts_only_as_the_script_that_runs(
                          text=True, capture_output=True, check=True,
                          env={**os.environ, "PYTHONPATH": str(Path(approvals.__file__).parents[1])})
     assert out.stdout.strip() == found
+
+
+@pytest.mark.sr("SR-537")
+@pytest.mark.parametrize("early", ["\n", "y\n"])
+def test_what_was_typed_before_the_question_shows_answers_nothing(early: str) -> None:
+    """Commands run one after another leave silent seconds between two questions: an Enter
+    pressed there declined the next one, and a "y" would approve what the owner had not read."""
+    pty = pytest.importorskip("pty")
+    ours, theirs = pty.openpty()
+    ask = ("from iaso import approvals; approvals._under_an_agent = lambda: False; "
+           "print('GOT', approvals.owner_terminal_answer('Keep it? [y/N] '))")
+    os.write(ours, early.encode())
+    child = subprocess.Popen([sys.executable, "-c", ask], stdin=theirs, stdout=theirs,
+                             stderr=theirs, start_new_session=True,
+                             env={**os.environ,
+                                  "PYTHONPATH": str(Path(approvals.__file__).parents[1])})
+    os.close(theirs)
+    shown = b""
+    try:
+        while b"Keep it? [y/N] " not in shown:
+            shown += os.read(ours, 1024)
+        os.write(ours, b"yes\n")
+        while b"GOT" not in shown or not shown.endswith(b"\n"):
+            shown += os.read(ours, 1024)
+        assert b"GOT yes" in shown, shown
+    finally:
+        child.wait(20)
+        os.close(ours)

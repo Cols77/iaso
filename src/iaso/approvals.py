@@ -138,6 +138,22 @@ def _under_an_agent() -> bool:
     return False
 
 
+def _drop_typed_ahead() -> None:
+    """Forget keys pressed before the question shows: they answer nothing the owner has read."""
+    try:
+        import termios
+    except ImportError:             # Windows
+        import msvcrt
+
+        while msvcrt.kbhit():       # type: ignore[attr-defined]
+            msvcrt.getwch()         # type: ignore[attr-defined]
+        return
+    try:
+        termios.tcflush(sys.stdin, termios.TCIFLUSH)
+    except (termios.error, ValueError, OSError):
+        pass
+
+
 def owner_terminal_answer(question: str) -> str | None:
     """The answer typed at ``question`` in an interactive terminal, or None when stdin and
     stdout are not both terminals (an agent's shell tool, a pipe, a script, CI) or an agent's
@@ -147,6 +163,7 @@ def owner_terminal_answer(question: str) -> str | None:
     owner's terminal; the guard's own tests restore it."""
     if not _interactive() or _under_an_agent():
         return None
+    _drop_typed_ahead()
     try:
         return input(question)
     except EOFError:
