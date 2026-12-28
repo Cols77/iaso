@@ -136,9 +136,17 @@ def hook_line(interpreter: str, hook: str = HOOK) -> str:
     return f'{launcher.prefix(interpreter)} merge-check --hook {hook} || exit $?'
 
 
+# report-cfaa991c: in iaso's own repository a work copy's merge is checked by the iaso of the tree
+# being merged, not by the checkout that installed the hook. shortcut: only the two hooks that
+# check a merge; the others keep the installed iaso, whose newer checks an older tree may lack.
+_TREE_CODE = ('t=$(git rev-parse --show-toplevel 2>/dev/null)/src\n'
+              '[ -f "$t/iaso/boundary/premerge.py" ] && '
+              'export PYTHONPATH="$t${PYTHONPATH:+:$PYTHONPATH}"\n')
+
+
 def hook_text(interpreter: str) -> str:
     return (f"#!/bin/sh\n{HOOK_MARKER} (written by iaso; a quick check, no test run)\n"
-            + launcher.git_hook_line(interpreter, HOOK, f"merge-check --hook {HOOK}"))
+            + _TREE_CODE + launcher.git_hook_line(interpreter, HOOK, f"merge-check --hook {HOOK}"))
 
 
 def commit_hook_text(interpreter: str) -> str:
@@ -152,6 +160,7 @@ def commit_hook_text(interpreter: str) -> str:
             '|| [ -d "$d/rebase-merge" ] || [ -d "$d/rebase-apply" ] || exit 0\n'
             "if env | grep -q '^GITHEAD_' && grep -qs '" + HOOK_MARKER + "' "
             f'"$(git rev-parse --git-path hooks/{HOOK})"; then exit 0; fi\n'
+            + _TREE_CODE
             + launcher.git_hook_line(interpreter, COMMIT_HOOK,
                                      f"merge-check --hook {COMMIT_HOOK}"))
 

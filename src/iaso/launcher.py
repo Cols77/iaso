@@ -98,8 +98,11 @@ def hook_guard(hook: str) -> str:
 
 
 def git_hook_line(interpreter: str, hook: str, args: str) -> str:
-    """The guard and the ``exec`` line of one of iaso's git hooks."""
-    return f"{hook_guard(hook)}exec {prefix(interpreter)} {args}\n"
+    """The guard and the ``exec`` line of one of iaso's git hooks. Outside the plugin the iaso on
+    PATH runs when the interpreter written here is gone (report-cfaa991c)."""
+    gone = "" if plugin_root() else (
+        f'command -v "{_slashes(interpreter)}" >/dev/null 2>&1 || exec iaso {args}\n')
+    return f"{hook_guard(hook)}{gone}exec {prefix(interpreter)} {args}\n"
 
 
 def driver_command(interpreter: str) -> str:
