@@ -226,6 +226,8 @@ FF_UNDONE = ("iaso: so {into} was put back where it was and nothing is recorded 
              "\"merge {merging}\" to bring it in as a merge that waits until this is settled")
 FF_NOT_UNDONE = ("iaso: {into} could not be put back ({why}); say \"undo the merge of "
                  "{merging}\" before anything else")
+MERGE_HOOKS_GONE = ("iaso: the merge check is switched off here, git no longer runs its hooks "
+                    "({hooks}); say \"install the merge check again\"")
 FOREIGN_POST_HOOK = ("iaso: your own post-merge hook was kept; say \"call iaso from my "
                      "post-merge hook\" so a fast-forward of the main branch is checked too")
 FOREIGN_LAND_HOOK = ("iaso: your own post-commit hook was kept; say \"call iaso from my "
@@ -291,6 +293,14 @@ MORE_OVERLAPS = "iaso: +{n} more also being changed elsewhere (/iaso status)"
 # one line per record however many branches change it (each old self-fix branch carries it)
 OVERLAP_MANY = 'iaso: {id} "{title}" is also being changed on {n} branches: {branches}'
 OVERLAP_MORE_BRANCHES = " and {n} more (/iaso status)"
+# the other branch changes code the record is linked to, not the record: a shared file
+OVERLAP_SHARED = ('iaso: {id} "{title}" is linked to code that branch {branch} also changes '
+                  "(the record itself is not changed there)")
+OVERLAP_SHARED_MANY = ('iaso: {id} "{title}" is linked to code that {n} branches also change '
+                       "(the record itself is not changed there): {branches}")
+OVERLAP_ALSO_SHARED = "; its linked code (not the record) also changes on {branches}"
+OVERLAP_ALSO_SHARED_COUNT = ("; its linked code (not the record) also changes on {n} more "
+                             "(/iaso status)")
 OVERLAP_CARD = "{n} also changed on {labels}"
 OVERLAP_CARD_ASCII = "overlap {n} ({labels})"
 # R17: a change that already landed on the default branch after this branch started from
@@ -320,6 +330,7 @@ EARLY_CARD_SAY = ("  Ask the owner with the question tool ({branch}'s, this one,
 EARLY_CARD_SAY_NAMED = ("  Ask the owner with the question tool ({a}'s, {b}'s, or both); "
                         "never in prose")
 EARLY_QUESTION = 'Branch {branch} says "{theirs}"; this request says "{ours}": which one, or both?'
+EARLY_NOTHING = "nothing there"              # a side with no words the other one lacks
 EARLY_THEIRS = "{branch}'s version"          # every option names its branch: the answer
 # words that name "this side" only from the raising branch's point of view: shown on another
 # branch, they become "<raising branch>'s version"

@@ -505,6 +505,8 @@ def test_flow_7_stale_edit_names_the_link_hold_card_and_reformat(
     s.edit("src/calc.py", "def add(a, b):\n    return a  +  b\n")
     assert "SR-001's link to src/calc.py is stale" in json.loads(check())[
         "hookSpecificOutput"]["additionalContext"]
+    # the turn end's model must answer to hold: with no verdict the link only waits (SR-245)
+    model(s, repin={"verdict": "changed", "reason": "not cleared yet", "confidence": 0.9})
     assert json.loads(s.stop())["decision"] == "block"
     link = "SR-001#0"
     cosmetic = FixedMeaning(True)
