@@ -66,19 +66,22 @@ def _unsaved(root: Path) -> dict[str, bytes]:
     from iaso.paths import IasoPaths
 
     paths = IasoPaths(root)
-    here = {}
+    here: set[str] = set()      # names only: every step's end reads them, nearly all are in HEAD
     for kind in KINDS:
         folder = paths.log_kind_dir(kind)
         if folder.is_dir():
-            here.update({p.relative_to(root).as_posix(): p for p in folder.iterdir()
-                         if log.parse_name(p.name) and p.is_file() and not p.is_symlink()})
+            under = folder.relative_to(root).as_posix() + "/"
+            here.update(under + name for name in os.listdir(folder))
     if not here:
         return {}
     folders = sorted({p.rpartition("/")[0] + "/" for p in here})
     held = set(_git(root, "ls-tree", "-z", "--name-only", "HEAD", "--", *folders).split("\0"))
     out = {}
-    for name in sorted(here.keys() - held):
-        data = here[name].read_bytes()
+    for name in sorted(here - held):
+        path = root / name
+        if not log.parse_name(path.name) or path.is_symlink() or not path.is_file():
+            continue
+        data = path.read_bytes()
         raw = log._parse_entry(data)
         if raw and raw.get("kind") == name.split("/")[-2] and isinstance(raw.get("payload"), dict) \
                 and is_own(raw["kind"], raw["payload"]) and ownerstore.recorded(root, raw) \
