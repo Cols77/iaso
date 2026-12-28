@@ -449,6 +449,8 @@ class AfterTests:
     would: list[tuple[str, str]] = field(default_factory=list)     # dry run: (link id, why)
     # SR-114: what Opus found for each link Sonnet says changed (see ``_diagnosis_item``)
     diagnoses: list[dict[str, Any]] = field(default_factory=list)
+    # SR-245: (link id, why) where the judge was reached and gave no verdict (too large, unusable)
+    undecided: list[tuple[str, str]] = field(default_factory=list)
     unreachable: str = ""   # SR-174: why no model could judge (the check waits, nothing decided)
     # SR-300 EX-3: the refused links whose change went to the owner as one question: handled,
     # so no debug case (SR-325 is for a step that fails, not for one that asks)
@@ -844,7 +846,7 @@ def repin_after_tests(core: Core, selector: str, *,
             gap = gap or meaning_check.judge_gap(core)
             result.refused.append((link.id, f"{NO_MODEL}: judge gave it less than its threshold "
                                    f"and the meaning judge cannot run ({gap})"))
-            result.unreachable = gap or NO_MODEL   # SR-245: nothing decided, the record waits
+            result.unreachable = gap or NO_MODEL   # SR-245: nothing decided, the link waits
             continue
         if out_of_time(link.id):   # judge used the time up: Sonnet does not start
             continue
@@ -857,13 +859,16 @@ def repin_after_tests(core: Core, selector: str, *,
             continue
         if meaning.unchanged is None:
             result.refused.append((link.id, f"{NO_MODEL}: {meaning.reason}"))
-            # too large or out of schema decides nothing either: the record waits (SR-245)
-            result.unreachable = meaning.reason or NO_MODEL
+            if meaning.unreachable:
+                result.unreachable = meaning.reason
+            else:   # too large or out of schema decides nothing either: the link waits (SR-245)
+                result.undecided.append((link.id, meaning.reason))
         elif not meaning.unchanged and target is not None:   # SR-300 EX-3, SR-221
             _ask_owner(core, result, record, target, link, shown, meaning.reason, session,
                        dry_run)
-        elif not meaning.unchanged and out_of_time(link.id):   # Opus would outlive the hook
-            pass
+        elif not meaning.unchanged and end is not None and time.monotonic() >= end:
+            # judged, so it does not wait; only Opus's diagnosis would outlive the hook
+            result.refused.append((link.id, CHANGED.format(reason=meaning.reason)))
         elif not meaning.unchanged:
             _diagnose(core, result, record, link, shown, meaning.reason, diagnoser,
                       session, dry_run, auto, budget_s=left(), own_change=link.id in own)

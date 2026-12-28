@@ -120,13 +120,15 @@ def test_a_changed_meaning_is_the_sessions_to_settle_no_case_no_question(
 
 
 @pytest.mark.sr("SR-300")
-def test_a_changed_link_of_a_record_that_waits_for_the_judge_keeps_its_case(
+def test_a_changed_link_beside_one_that_waits_for_the_judge_still_holds(
         stale_link: Path, monkeypatch) -> None:
-    """The turn is not held for a record that waits, so its changed link is not dropped."""
-    _repin(monkeypatch, AfterTests(refused=[(LINK, CHANGED.format(reason="rounded"))],
-                                   unreachable="no model"))
-    stale.settle_drift(open_core(stale_link), "s1", [SimpleNamespace(record="SR-001")])
-    assert [c["target"] for c in debug.open_cases(stale_link)] == [LINK]
+    """Only the link without a verdict waits (SR-245); the changed one holds the turn, so the
+    session settles it and it needs no case (DEC-668)."""
+    _repin(monkeypatch, AfterTests(refused=[(LINK, CHANGED.format(reason="rounded")),
+                                            ("SR-001#1", NO_MODEL)], unreachable="no model"))
+    waiting: set[str] = set()
+    stale.settle_drift(open_core(stale_link), "s1", [SimpleNamespace(record="SR-001")], waiting)
+    assert waiting == {"SR-001#1"} and debug.open_cases(stale_link) == []
 
 
 @pytest.mark.sr("SR-519")
