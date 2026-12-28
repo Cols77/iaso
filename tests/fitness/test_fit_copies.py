@@ -442,3 +442,22 @@ def test_ex10_a_copy_whose_archive_cannot_be_written_stays(
     (main / ".git" / "iaso-removed").write_text("in the way\n", encoding="utf-8")
     result = workcopy.sweep(main)
     assert path.exists() and "fix-f kept" in " ".join(result["kept"])
+
+
+@pytest.mark.sr("SR-535")
+def test_the_sweep_leaves_the_stores_every_copy_shares(
+        main: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The owner's proofs, the open questions and the test runs sit in git's shared folder."""
+    from iaso import workcopy
+    from iaso.paths import IasoPaths
+
+    path = _landed(main, "g", monkeypatch)
+    shared = IasoPaths(path)
+    files = [store / "kept.json" for store in (
+        shared.owner_store(), shared.question_store(), shared.question_store() / "answered",
+        shared.test_run_store())]
+    for file in files:
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text("{}\n", encoding="utf-8")
+    workcopy.sweep(main)
+    assert not path.exists() and all(f.read_text("utf-8") == "{}\n" for f in files)
