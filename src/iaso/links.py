@@ -843,6 +843,7 @@ def repin_after_tests(core: Core, selector: str, *,
             gap = gap or meaning_check.judge_gap(core)
             result.refused.append((link.id, f"{NO_MODEL}: judge gave it less than its threshold "
                                    f"and the meaning judge cannot run ({gap})"))
+            result.unreachable = gap or NO_MODEL   # SR-245: nothing decided, the record waits
             continue
         if out_of_time(link.id):   # judge used the time up: Sonnet does not start
             continue
@@ -855,8 +856,8 @@ def repin_after_tests(core: Core, selector: str, *,
             continue
         if meaning.unchanged is None:
             result.refused.append((link.id, f"{NO_MODEL}: {meaning.reason}"))
-            if meaning.unreachable:
-                result.unreachable = meaning.reason
+            # too large or out of schema decides nothing either: the record waits (SR-245)
+            result.unreachable = meaning.reason or NO_MODEL
         elif not meaning.unchanged and target is not None:   # SR-300 EX-3, SR-221
             _ask_owner(core, result, record, target, link, shown, meaning.reason, session,
                        dry_run)

@@ -41,11 +41,15 @@ def changing_ids(core: Any) -> set[str]:
     return {i for i in ids if i in index}
 
 
+SHARED = "ends"   # the other side changes code the record is linked to, not the record
+
+
 def overlap_line(item: Overlap, *, worktree: bool = False) -> str:
     if item.how == inflight.SINCE_FORK:
         return text.OVERLAP_SINCE_FORK.format(id=item.record, title=item.title,
                                               branch=item.branch)
-    line = text.OVERLAP.format(id=item.record, title=item.title, branch=item.branch)
+    shape = text.OVERLAP_SHARED if item.how == SHARED else text.OVERLAP
+    line = shape.format(id=item.record, title=item.title, branch=item.branch)
     if item.how == "claimed" and item.summary:
         line += text.OVERLAP_CLAIMED.format(summary=_clip(item.summary, 80))
     if worktree and item.worktree:
@@ -185,14 +189,41 @@ def grouped_lines(found: Sequence[Overlap]) -> list[Any]:
             out.append(Line(overlap_line(first), subject=overlap_subject(first), state=state,
                             record=first.record))
             continue
-        line = text.OVERLAP_MANY.format(
-            id=first.record, title=first.title, n=len(items),
-            branches=", ".join(i.branch for i in items[:TOLD_BRANCHES]))
-        if len(items) > TOLD_BRANCHES:
-            line += text.OVERLAP_MORE_BRANCHES.format(n=len(items) - TOLD_BRANCHES)
+        line = _many_line(first, [i.branch for i in items if i.how != SHARED],
+                          [i.branch for i in items if i.how == SHARED])
         out.append(Line(line, subject=f"overlap:{first.record}", state=state,
                         record=first.record))
     return out
+
+
+def _many_line(first: Overlap, edited: list[str], shared: list[str]) -> str:
+    """One record's line for several branches (SR-446: at most ``TOLD_BRANCHES`` names in
+    all): the branches that change the record, then those that only change code it is
+    linked to, each worded as what it is."""
+    told = edited[:TOLD_BRANCHES]
+    if not edited:
+        told = shared[:TOLD_BRANCHES]
+        line = text.OVERLAP_SHARED_MANY.format(id=first.record, title=first.title,
+                                               n=len(shared), branches=", ".join(told))
+        if len(shared) > len(told):
+            line += text.OVERLAP_MORE_BRANCHES.format(n=len(shared) - len(told))
+        return line
+    if len(edited) == 1:
+        line = text.OVERLAP.format(id=first.record, title=first.title, branch=edited[0])
+    else:
+        line = text.OVERLAP_MANY.format(id=first.record, title=first.title, n=len(edited),
+                                        branches=", ".join(told))
+        if len(edited) > len(told):
+            line += text.OVERLAP_MORE_BRANCHES.format(n=len(edited) - len(told))
+    if not shared:
+        return line
+    also = shared[:TOLD_BRANCHES - len(told)]
+    if not also:
+        return line + text.OVERLAP_ALSO_SHARED_COUNT.format(n=len(shared))
+    line += text.OVERLAP_ALSO_SHARED.format(branches=", ".join(also))
+    if len(shared) > len(also):
+        line += text.OVERLAP_MORE_BRANCHES.format(n=len(shared) - len(also))
+    return line
 
 
 def snapshot_fields(core: Any, seen: Iterable[str] = ()) -> Mapping[str, Any]:

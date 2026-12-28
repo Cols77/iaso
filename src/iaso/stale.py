@@ -435,9 +435,10 @@ def unresolved(core: Core, session: str, state: TurnState) -> list[Row]:
 HOLD_LINE = "iaso: {record}'s link to {what} is stale and unresolved ({link})"
 HOLD_HOW = ("iaso: your change made each stale, so settle it before ending the turn: rerun "
             "its tests and repin it (iaso repin --after-tests <link>), or update the code or "
-            "the record from your work's context so they agree and repin it; ask the owner "
-            "with the question tool only when you cannot tell which is off. Held {n} of "
-            "{max}.")
+            "the record from your work's context so they agree and repin it the same way (a "
+            "plain iaso repin skips the meaning check, so it settles nothing here); ask "
+            "the owner with the question tool only when you cannot tell which is off. "
+            "Held {n} of {max}.")
 BEFORE_LINE = ("iaso: {n} links were already stale before this turn and are not held: "
                "{links}")
 

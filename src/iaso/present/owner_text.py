@@ -291,6 +291,14 @@ MORE_OVERLAPS = "iaso: +{n} more also being changed elsewhere (/iaso status)"
 # one line per record however many branches change it (each old self-fix branch carries it)
 OVERLAP_MANY = 'iaso: {id} "{title}" is also being changed on {n} branches: {branches}'
 OVERLAP_MORE_BRANCHES = " and {n} more (/iaso status)"
+# the other branch changes code the record is linked to, not the record: a shared file
+OVERLAP_SHARED = ('iaso: {id} "{title}" is linked to code that branch {branch} also changes '
+                  "(the record itself is not changed there)")
+OVERLAP_SHARED_MANY = ('iaso: {id} "{title}" is linked to code that {n} branches also change '
+                       "(the record itself is not changed there): {branches}")
+OVERLAP_ALSO_SHARED = "; its linked code (not the record) also changes on {branches}"
+OVERLAP_ALSO_SHARED_COUNT = ("; its linked code (not the record) also changes on {n} more "
+                             "(/iaso status)")
 OVERLAP_CARD = "{n} also changed on {labels}"
 OVERLAP_CARD_ASCII = "overlap {n} ({labels})"
 # R17: a change that already landed on the default branch after this branch started from

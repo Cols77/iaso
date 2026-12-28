@@ -423,3 +423,19 @@ def test_an_owner_question_without_consequences_is_still_complete(project: Path)
             if str(q.get("job") or "").startswith("stale:")]
     assert all(o["description"] for o in q["options"])
     assert incomplete_question({"questions": [q]}) == ""
+
+
+def test_a_plain_repin_of_a_stale_link_says_its_meaning_was_not_judged(project: Path,
+                                                                        capsys) -> None:
+    """Case report-d040de30 (IASO-008): after the judged repin was refused, a plain repin
+    marked the links current and said nothing about the skipped meaning check."""
+    _edit(project, CHANGED)
+    assert main(["repin", LINK, "--dry-run", "--root", str(project)]) == 0
+    assert "was not judged" not in capsys.readouterr().err    # nothing was repinned
+    assert main(["repin", LINK, "--json", "--root", str(project)]) == 0
+    out = capsys.readouterr()
+    assert json.loads(out.out)["unjudged"] == [LINK]
+    assert f"the meaning of 1 stale link(s) was not judged ({LINK})" in out.err
+    assert "iaso repin --after-tests" in out.err
+    assert main(["repin", LINK, "--root", str(project)]) == 0   # current now: no notice
+    assert "was not judged" not in capsys.readouterr().err

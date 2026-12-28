@@ -92,8 +92,9 @@ records and integrity:
   link         add a hash-pinned link between a record and a record, file or test
   unlink       remove a link (--note why); the links after it move down by one
   relink       point a link at a new target (--note why), keeping its number and example
-  repin        refresh link pins (never confirms); --after-tests: only when the linked tests
-               pass and a model judges the meaning unchanged
+  repin        refresh link pins; the plain form does not judge the meaning and never
+               confirms; --after-tests: only when the linked tests pass and a model judges
+               the meaning unchanged
   debug        the debug cases, listed and counted (runs nothing); debug run: rerun each
                once through tests and the meaning cascade, say what it did and what is
                missing (--dry-run)
