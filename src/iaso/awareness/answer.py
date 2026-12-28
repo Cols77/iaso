@@ -34,6 +34,7 @@ import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -599,13 +600,27 @@ def ask(core: Any, ref: str, session: str) -> dict[str, Any]:
     sides = [early.other, early.raised_on, BOTH]
     options = filed_options(early)
     path = files.session_dir(Path(core.root), session) / ASKED_FILE
-    kept = [q for q in _asked(path) if q.get("dec") != early.dec]
+    filed = _asked(path)
+    kept = [q for q in filed if q.get("dec") != early.dec]
+    before = next((q for q in filed if q.get("dec") == early.dec and not q.get("answered")
+                   and q.get("shown") == _shown(options)), None)
+    if before is not None and (picked := _picks(core, [before])):
+        files.write_json_atomic(path, [
+            {**q, "picked": True} if q is before else q for q in filed])
+        raise AnswerError(PICK_WAITS.format(
+            dec=early.dec, answer=next(iter(picked.values())).payload["answer"]))
+    at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if before is None \
+        else str(before.get("at") or "")
     files.write_json_atomic(path, [*kept, {
-        "key": question_key(question), "dec": early.dec, "hash": record.hash,
+        "key": question_key(question), "dec": early.dec, "hash": record.hash, "at": at,
         "versions": _hashes(core, early, _current(core)), "shown": _shown(options),
         "takes": {option(k): k for k in sides}}])
     return {"questions": [{"question": question, "header": "Which version",
                            "multiSelect": False, "options": options}]}
+
+
+PICK_WAITS = ('the owner already answered {dec} "{answer}": iaso applies it at their next '
+              "message; do not ask it again")
 
 
 def apply_asked(core: Any, filed_at: Sequence[tuple[Any, Any]],
@@ -615,11 +630,12 @@ def apply_asked(core: Any, filed_at: Sequence[tuple[Any, Any]],
     only while what was shown, the decision and both versions are as filed; the picked label
     takes its side (``record_answer``, by the owner) and the question is marked answered.
     Anything else records nothing and is said; a reply not among its options leaves it open.
+    Safe to repeat after a cut: a decision already rewritten to the pick only gets its missing
+    approval, and each question is marked as soon as it is applied.
     ``digests``: the log digest of each entry (same order); the approval cites it, since the
     hook runs under the agent session marker and an approval ``by="owner"`` there confirms
     nothing (SR-259 EX-5)."""
     from iaso.api import open_core
-    from iaso.understand import files
     from iaso.understand.judge import question_key
 
     lines: list[str] = []
@@ -640,20 +656,90 @@ def apply_asked(core: Any, filed_at: Sequence[tuple[Any, Any]],
                 continue
             done.add(dec)
             where = where or (core if Path(root) == Path(core.root) else open_core(root))
-            early = early_of(where.index().get(dec))
-            if early is None or where.index()[dec].hash != hit.get("hash") \
+            record = where.index().get(dec)
+            early = early_of(record)
+            if early is None \
+                    or (record.hash != hit.get("hash")
+                        and not _rewritten(record, early, str(take))) \
                     or _shown(entry.get("options")) != hit.get("shown") \
                     or _hashes(where, early, _current(where)) != hit.get("versions"):
                 lines.append(EARLY_NOT_APPLIED.format(dec=dec, answer=_short(answer, 60)))
                 continue
-            record_answer(where, early, str(take), by="owner-answer",
-                          note="the owner's answer through the question tool",
-                          answer={"digest": digests[n] if n < len(digests) else ""})
+            if early.chosen != option(str(take)) or not _settled(where, dec):
+                record_answer(where, early, str(take), by="owner-answer",
+                              note="the owner's answer through the question tool",
+                              answer={"digest": digests[n] if n < len(digests) else ""})
             lines.append(answer_line(where, early, str(take)))
-        if done:   # kept, marked: the stop's fallback reads that it was asked and answered
-            files.write_json_atomic(Path(path), [
-                {**q, "answered": True} if str(q.get("dec")) in done else q for q in filed])
+            _mark_answered(path, filed, done)      # at once: a cut keeps what was applied
+        if done:
+            _mark_answered(path, filed, done)
     return lines
+
+
+def _mark_answered(path: Any, filed: Sequence[Mapping[str, Any]], done: set[str]) -> None:
+    """Kept, marked: the stop's fallback reads that it was asked and answered."""
+    from iaso.understand import files
+
+    files.write_json_atomic(Path(path), [
+        {**q, "answered": True} if str(q.get("dec")) in done else q for q in filed])
+
+
+def mark_picked(filed_at: Sequence[tuple[Any, Any]], entries: Sequence[Mapping[str, Any]]
+                ) -> None:
+    """report-303ba497: note on each filed question that the owner picked, before the answer is
+    logged: a cut from here on is finished from the log (``apply_logged``), which is read for
+    a noted question only (it takes a second on a long log)."""
+    from iaso.understand import files
+    from iaso.understand.judge import question_key
+
+    said = {(question_key(str(e.get("question") or "")), e.get("answer")) for e in entries}
+    for _root, path in filed_at:
+        filed = _asked(path)
+        now = [{**q, "picked": True} if not q.get("answered") and any(
+            (q.get("key"), label) in said for label in q.get("takes") or {}) else q
+            for q in filed]
+        if now != filed:
+            files.write_json_atomic(Path(path), now)
+
+
+def _picks(core: Any, waiting: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """The owner's latest logged pick of each ``waiting`` question, by its key: a label it
+    offers, shown as it was filed, answered since it was filed."""
+    from iaso.understand.judge import question_key
+
+    picks: dict[str, Any] = {}
+    for e in core.events_of(("question-answer",)) if waiting else ():
+        said = e.payload
+        key = question_key(str(said.get("question") or ""))
+        if not said.get("non_answer") and not said.get("unassigned") and any(
+                q.get("key") == key and said.get("answer") in (q.get("takes") or {})
+                and q.get("shown") == _shown(said.get("options"))
+                and e.at >= str(q.get("at") or "") for q in waiting):
+            picks[key] = e
+    return picks
+
+
+def apply_logged(core: Any, filed_at: Sequence[tuple[Any, Any]]) -> list[str]:
+    """Apply the owner's logged picks that a cut hook never applied (``mark_picked``), so they
+    are not asked again. A question noted with no such pick in the log is left open."""
+    from iaso.understand import files
+
+    picks = _picks(core, [q for _root, path in filed_at for q in _asked(path)
+                          if q.get("picked") and not q.get("answered")])
+    lines = apply_asked(core, filed_at, [e.payload for e in picks.values()],
+                        [e.digest for e in picks.values()]) if picks else []
+    for _root, path in filed_at:
+        filed = _asked(path)
+        if any("picked" in q for q in filed):
+            files.write_json_atomic(Path(path), [
+                {k: v for k, v in q.items() if k != "picked"} for q in filed])
+    return lines
+
+
+def _rewritten(record: Any, early: Early, take: str) -> bool:
+    """``record_answer`` already wrote ``take`` into the decision (it was cut after that)."""
+    others = [option(k) for k in (early.raised_on, early.other, BOTH) if k != take]
+    return early.chosen == option(take) and record.fields.get("alternatives") == others
 
 
 def unbacked_choice(core: Any, decides: Sequence[str], chosen: str,

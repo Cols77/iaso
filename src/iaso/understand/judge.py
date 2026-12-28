@@ -119,14 +119,19 @@ def _clip(text: str, width: int = TEXT_WIDTH) -> str:
 
 def _related(core: Any, record: Any, index: Mapping[str, Any],
              statuses: Mapping[str, Any]) -> list[dict[str, str]]:
-    """The owner's confirmed records ``record`` relates to: those it links to,
-    those linking to it, and the requirements of its feature."""
+    """The owner's confirmed records ``record`` relates to: those its text names (its claims
+    rest on them, so they come before the limit), those it links to, those linking to it, and
+    the requirements of its feature."""
+    from iaso.capture.escalation import RECORD_IDS
+
     near: list[str] = []
 
     def add(record_id: str) -> None:
         if record_id != record.id and record_id in index and record_id not in near:
             near.append(record_id)
 
+    for named in RECORD_IDS.findall(record_text(record)):
+        add(named)
     for link in record.links:
         if link.target.record:
             add(link.target.record)
