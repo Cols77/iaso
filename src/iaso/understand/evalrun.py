@@ -1,4 +1,4 @@
-"""``iaso understand eval [--fake]``: run each case of ``evalset/{read,judge,clarify}.json``
+"""``iaso understand eval [--fake]``: run each case of ``evalset/<kind>.json`` (``KINDS``)
 on the configured dispatcher and write an ``eval-run`` entry (model, prompt digest = digest
 of ``agents/*.md`` and ``schemas/*.json``, cases, passed, the clarifier's false-gap rate)."""
 
@@ -15,7 +15,7 @@ from typing import Any
 from iaso.contracts import DispatchError, Job, NoModel
 
 HERE = Path(__file__).resolve().parent
-KINDS = ("read", "judge", "clarify")
+KINDS = ("read", "judge", "clarify", "question")
 
 
 def load_cases(kind: str) -> list[Mapping[str, Any]]:
@@ -53,6 +53,9 @@ def _answers_match(kind: str, answer: Mapping[str, Any], expect: Mapping[str, An
         from iaso.understand import judge
 
         return judge.matches(answer, expect)
+    if kind == "question":   # whether it files one, and on which records; the words are its own
+        return [set(q.get("records") or ()) for q in answer.get("questions") or ()] == \
+            [set(q.get("records") or ()) for q in expect.get("questions") or ()]
     if kind == "read":
         got = {str(e.get("id")): e for e in answer.get("entries") or () if isinstance(e, Mapping)}
         wanted = {str(e.get("id")): e for e in expect.get("entries") or ()}

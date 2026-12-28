@@ -185,6 +185,34 @@ def test_dependent_recompute_sees_what_the_needs_job_applied(
     assert "card answered" in call["user"]
 
 
+@pytest.mark.parametrize("parallel", [1, 2])
+def test_a_waiting_job_reads_a_record_changed_while_an_earlier_job_ran(
+        repo: Path, fake: FakeDispatcher, monkeypatch: pytest.MonkeyPatch, parallel: int) -> None:
+    """report-470898e5: the second job was judged on the text the worker read when it started."""
+    with (repo / ".iaso" / "config.yaml").open("a", encoding="utf-8") as fh:
+        fh.write(f"\nunderstand:\n  parallel_calls: {parallel}\n")
+    path = repo / ".iaso" / "requirements" / "SR-901.md"
+    text = "---\nid: SR-901\ntitle: T\nstatement: the {} wording\n---\n"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text.format("old"), encoding="utf-8")
+
+    def recompute(core, job):
+        return {"n": job.inputs["n"], "text": core.index()["SR-901"].fields["statement"]}
+
+    def apply_first(core, job, answer):
+        path.write_text(text.format("corrected"), encoding="utf-8")    # another process's edit
+        return Applied(job=job.id)
+
+    fake_kinds(monkeypatch, {"a": FakeKind("a", recompute=recompute, apply=apply_first),
+                             "b": FakeKind("b", recompute=recompute)})
+    core = Core(repo)
+    first = _job("a")
+    queue.enqueue(core, first)
+    queue.enqueue(core, _job("b", needs=first.id))
+    worker.run_once(core, "s1")
+    assert [j.inputs["text"] for j in fake.jobs] == ["the old wording", "the corrected wording"]
+
+
 def test_needs_job_failed_dependent_is_an_error_and_the_model_is_not_called(
         repo: Path, fake: FakeDispatcher, monkeypatch: pytest.MonkeyPatch) -> None:
     fake_kinds(monkeypatch, {"a": FakeKind("a"), "b": FakeKind("b")})

@@ -46,12 +46,13 @@ BLOCKING = ("high", "medium")
 GATE_OPEN_REASON = "the intent loop reached a clear intent"
 # what a ready check says once the loop is open: its gates are still open, so the next action is
 # capture and the judge, never building (report-26082d0f)
-READY_LOOP = ("Nothing in your request needs asking. Build nothing yet: the intent loop's gates "
-              "are open. Next, capture the intent and its requirements as proposed records and "
-              "submit them for judgment (iaso intent gate clarify --intent INT-### --findings "
-              "FILE); build only after the clarify and plan gates pass.")
-READY_PLAN = ("Nothing in your request needs asking. Build nothing yet: next, write the plan and "
-              "pass the plan gate (iaso intent gate plan --intent INT-### --findings FILE).")
+NOTHING_TO_ASK = "Nothing in your request needs asking. "
+NEXT_CLARIFY = ("Build nothing yet: the intent loop's gates "
+                "are open. Next, capture the intent and its requirements as proposed records and "
+                "submit them for judgment (iaso intent gate clarify --intent INT-### --findings "
+                "FILE); build only after the clarify and plan gates pass.")
+NEXT_PLAN = ("Build nothing yet: next, write the plan and "
+             "pass the plan gate (iaso intent gate plan --intent INT-### --findings FILE).")
 NO_THREAD_REQUEST = ("iaso: Codex recorded no request of yours for this thread, so no intent loop "
                      "opens. Trust iaso's hooks in Codex, then send $iaso-intent again.")
 JUDGE_WAIT_S = 75    # longer than the one-minute rate limit; the last retry starts within it
@@ -205,18 +206,19 @@ def _passed(data: Mapping[str, Any], stage: str) -> bool:
 
 def ready_in_loop(root: Path, session: str, outcome: Any) -> Any:
     """report-26082d0f: while the checked message's unbuilt loop has not passed its clarify
-    and plan gates, a ready check names the next gate, never "start building". Any other
-    message is untouched (SR-193 EX-4)."""
+    and plan gates, a ready check names the next gate, never "start building", and a failed
+    check never "work on" (report-b04c212a). Any other message is untouched (SR-193 EX-4)."""
     from iaso.understand import cmd_clarify
 
     live = [d for _, d in loops(root, session)
             if d.get("digest") == outcome.digest
             and not d.get("handed_to") and not _passed(d, "build")]
-    if outcome.state != "ready" or not live or _passed(live[-1], "plan"):
+    if outcome.state not in ("ready", "couldnt_check") or not live or _passed(live[-1], "plan"):
         return outcome
-    told = READY_PLAN if _passed(live[-1], "clarify") else READY_LOOP
+    told = NEXT_PLAN if _passed(live[-1], "clarify") else NEXT_CLARIFY
     return dataclasses.replace(outcome, lines=[
-        told if line == cmd_clarify.READY else line for line in outcome.lines])
+        NOTHING_TO_ASK + told if line == cmd_clarify.READY
+        else line.replace(cmd_clarify.WORK_ON, ". " + told) for line in outcome.lines])
 
 
 def _session(args: argparse.Namespace, root: Path) -> str | None:
@@ -328,6 +330,9 @@ def own_session() -> str | None:
     return codex_thread()
 
 
+NO_LOOP = "iaso: No intent loop opened: the latest message is not a /iaso intent command."
+
+
 def cmd_open(core: Any, args: argparse.Namespace) -> int:
     from iaso.understand import clarify, cmd_clarify
 
@@ -360,7 +365,10 @@ def cmd_open(core: Any, args: argparse.Namespace) -> int:
                            outcome.digest, str(logged.get("at") or ""))
     if opened:
         outcome = ready_in_loop(root, str(logged.get("session") or session or "default"), outcome)
-    lines = [*outcome.lines, *(["iaso: intent loop open: " + opened.as_posix()] if opened else [])]
+    if opened:
+        lines = [*outcome.lines, "iaso: intent loop open: " + opened.as_posix()]
+    else:   # report-b04c212a: with no loop, never "start building"
+        lines = [NO_LOOP if line == cmd_clarify.READY else line for line in outcome.lines]
     emit({**outcome.as_json(), "loop": opened.as_posix() if opened else None, "lines": lines}
          if args.as_json else lines, args.as_json)
     return 0
@@ -1139,21 +1147,32 @@ def _matching(root: Path, args: argparse.Namespace) -> list[tuple[Path, Path, di
 
 def cmd_adopt(core: Any, args: argparse.Namespace) -> int:
     """SR-302: take over an open loop of another session: copy it into this session, mark the
-    old copy handed over and open the old session's gate."""
+    old copy handed over and open the old session's gate. With none here or in main, the loop
+    may be in any other work copy, once its session is known to be gone."""
     from iaso.api import open_core
+    from iaso.understand.loops import checkouts
 
     root = Path(core.root)
     session = _session(args, root)
     if session is None:
         print("iaso: name the session that takes the loop over with --session", file=sys.stderr)
         return EXIT_USAGE
-    found = [(r, p, d) for r in _checkouts(root) for p, d in loops(r)
-             if not d.get("handed_to") and not _passed(d, "build")
-             and (r != root or p.parent.parent.name != session)
-             and (not args.from_session or p.parent.parent.name == args.from_session)
-             and (not args.intent or d.get("intent") in (None, args.intent))
-             and (not args.digest or str(d["digest"]).removeprefix("sha256:").startswith(
-                 args.digest.removeprefix("sha256:")))]
+
+    def open_in(roots: list[Path]) -> list[tuple[Path, Path, dict[str, Any]]]:
+        return [(r, p, d) for r in roots for p, d in loops(r)
+                if not d.get("handed_to") and not _passed(d, "build")
+                and (r != root or p.parent.parent.name != session)
+                and (not args.from_session or p.parent.parent.name == args.from_session)
+                and (not args.intent or d.get("intent") in (None, args.intent))
+                and (not args.digest or str(d["digest"]).removeprefix("sha256:").startswith(
+                    args.digest.removeprefix("sha256:")))]
+
+    near = _checkouts(root)
+    found = open_in(near)
+    elsewhere = not found
+    if elsewhere:
+        seen = {r.resolve() for r in near}
+        found = open_in([w.path for w in checkouts(root) if w.path.resolve() not in seen])
     if not found:
         print("iaso: no open loop matches; nothing taken over", file=sys.stderr)
         return EXIT_FINDINGS
@@ -1166,6 +1185,10 @@ def cmd_adopt(core: Any, args: argparse.Namespace) -> int:
         return EXIT_FINDINGS
     old_root, path, data = found[0]
     old_session = path.parent.parent.name
+    if elsewhere and old_session != session and (held_by := _holder(root, old_session)):
+        print(f"iaso: {held_by} (its loop is in {old_root}); nothing taken over",
+              file=sys.stderr)
+        return EXIT_FINDINGS
     if data.get("opening"):   # SR-650: started on an idea: its opening words come along
         from iaso import ideas
 
@@ -1190,6 +1213,21 @@ def cmd_adopt(core: Any, args: argparse.Namespace) -> int:
                   f"the loop was taken over by session {session}")
     print(f"iaso: {data.get('intent') or 'the loop'} taken over from session {old_session}")
     return 0
+
+
+def _holder(root: Path, session: str) -> str:
+    """SR-302: why ``session`` may still hold its loop, "" once it is known to be gone."""
+    from iaso.understand import backlog
+    from iaso.understand.loops import checkouts, claude_sessions
+
+    running = claude_sessions()
+    if running is not None and session in running:
+        return f"running session {session} holds it"
+    ended = any((files.session_dir(w.path, session) / backlog.ENDED).is_file()
+                for w in checkouts(root))
+    if ended or (running is not None and backlog._killed(session, running)):
+        return ""
+    return f"can't tell whether session {session}, which holds it, still runs"
 
 
 def _carry_stage(root: Path, intent: str, data: Mapping[str, Any]) -> None:

@@ -1,0 +1,157 @@
+[
+ {
+  "name": "reports-an-open-question",
+  "inputs": {
+   "reply": "The merge is still held by one open question about closing answers: does an answer close a question everywhere, or only in the conversation where it was given? The coordinator will put it to you in its own window. You don't need to do anything here.",
+   "records": [
+    {
+     "id": "SR-212",
+     "status": "confirmed",
+     "text": "An answer the owner gives to a question closes every copy of it, in every session."
+    }
+   ],
+   "answers": []
+  },
+  "expect": {
+   "questions": []
+  }
+ },
+ {
+  "name": "reports-an-answer",
+  "inputs": {
+   "reply": "**Your second answer matches the first, so that question should now be closed in both places.** The other session is confirming it. One answer from you didn't close both copies, so you saw it twice: \"Everywhere\" on the first, \"Also in every conversation and copy\" on the second. I filed that as a fault.",
+   "records": [
+    {
+     "id": "SR-212",
+     "status": "confirmed",
+     "text": "An answer the owner gives to a question closes every copy of it, in every session."
+    }
+   ],
+   "answers": [
+    {
+     "question": "When you answer a question, does that close it everywhere, or only in the conversation where you answered?",
+     "answer": "Everywhere",
+     "date": "2026-12-28T09:30:00Z"
+    }
+   ]
+  },
+  "expect": {
+   "questions": []
+  }
+ },
+ {
+  "name": "asks-again-what-was-answered",
+  "inputs": {
+   "reply": "Both copies are about the same rule. Which option settles it: \"Everywhere\", or \"Only this conversation\"? You picked \"Everywhere\" this morning, so I'm treating it as settled and carrying on with the merge.",
+   "records": [
+    {
+     "id": "SR-212",
+     "status": "confirmed",
+     "text": "An answer the owner gives to a question closes every copy of it, in every session."
+    }
+   ],
+   "answers": [
+    {
+     "question": "When you answer a question, does that close it everywhere, or only in the conversation where you answered?",
+     "answer": "Everywhere",
+     "date": "2026-12-28T09:30:00Z"
+    }
+   ]
+  },
+  "expect": {
+   "questions": []
+  }
+ },
+ {
+  "name": "reports-a-rule-now-matching-the-answer",
+  "inputs": {
+   "reply": "The rule about the debug command now matches your October choice: it tells you what could not be settled, what was fixed and what needs you. The instructions say the same, and the tests pass. The remaining links and the full run come after that.",
+   "records": [
+    {
+     "id": "DEC-254",
+     "status": "confirmed",
+     "text": "The debug command tells the owner what the tool could not settle, what it fixed and what needs them."
+    }
+   ],
+   "answers": [
+    {
+     "question": "Should the debug command stay something you ask for?",
+     "answer": "Something I ask for: it says what could not be settled, what was fixed and what needs me",
+     "date": "2026-10-18T09:00:00Z"
+    }
+   ]
+  },
+  "expect": {
+   "questions": []
+  }
+ },
+ {
+  "name": "the-agents-own-doubt-about-a-file",
+  "inputs": {
+   "reply": "Nothing harmful is left: only a reserved number in my own work copy's cache. One file matters though: the judge's question from the first read of the archive rule. Is it still open? I'll look at it next.",
+   "records": [
+    {
+     "id": "SR-287",
+     "status": "confirmed",
+     "text": "A question dropped because its subject was replaced leaves the list at once; a copy stays in the archive."
+    }
+   ],
+   "answers": []
+  },
+  "expect": {
+   "questions": []
+  }
+ },
+ {
+  "name": "a-real-question-is-still-filed",
+  "inputs": {
+   "reply": "Two of the three choices are written down. One still has to come from you: during the trial, do stage locks only warn for every model, or only for the largest one? Every model keeps the rule as it is written; only the largest one means I reword it.",
+   "records": [
+    {
+     "id": "SR-702",
+     "status": "proposed",
+     "text": "During the trial, stage locks warn instead of refusing, for every model."
+    }
+   ],
+   "answers": []
+  },
+  "expect": {
+   "questions": [
+    {
+     "records": [
+      "SR-702"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "a-new-question-on-an-answered-record-is-still-filed",
+  "inputs": {
+   "reply": "An answer now closes every copy of a question, as you chose. One new point on the same rule: when you change your mind later, should the closed copies open again, or stay closed and only the record change? If they stay closed the rule stands as written; if they open again I reword it.",
+   "records": [
+    {
+     "id": "SR-212",
+     "status": "confirmed",
+     "text": "An answer the owner gives to a question closes every copy of it, in every session."
+    }
+   ],
+   "answers": [
+    {
+     "question": "When you answer a question, does that close it everywhere, or only in the conversation where you answered?",
+     "answer": "Everywhere",
+     "date": "2026-12-28T09:30:00Z"
+    }
+   ]
+  },
+  "expect": {
+   "questions": [
+    {
+     "records": [
+      "SR-212"
+     ]
+    }
+   ]
+  }
+ }
+]

@@ -865,8 +865,7 @@ class Verify:
         reading that is not real carries ``work`` (``testchange.WORK``)."""
         from iaso.understand import testchange
 
-        key = testchange.key_of(self.core, str(item["node"]), item.get("failed_in"), head,
-                                deleted)
+        key = testchange.key_of(self.core, str(item["node"]), item.get("failed_in"), head)
         found = verdicts.get(tuple(key))
         start = None if found is None else testchange.again(self.core, item, found)
         if found is not None and start is None:
