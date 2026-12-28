@@ -111,6 +111,7 @@ def _picked_in_request(core: Core, session: str, digest: str) -> bool:
     """report-fe984f8c: the loop's opening request, as the host's prompt hook recorded the
     owner typing it, picks the evaluator, and no later message of theirs names it without
     picking it. A turn the agent recorded never counts (SR-210)."""
+    from iaso import ideas
     from iaso.approvals import is_owner_entry
     from iaso.understand import clarify
 
@@ -121,7 +122,8 @@ def _picked_in_request(core: Core, session: str, digest: str) -> bool:
         except ValueError:
             continue
         if isinstance(entry, Mapping) and entry.get("session") == session \
-                and entry.get("via") == "hook" and is_owner_entry(entry):
+                and entry.get("via") == "hook" and is_owner_entry(entry) \
+                and not ideas.in_passing(entry):   # SR-646: an idea chooses nothing
             said.append(entry)
     opening = [e for e in said if e.get("digest") == digest
                and "sha256:" + hashlib.sha256(str(e.get("text")).encode("utf-8")).hexdigest()

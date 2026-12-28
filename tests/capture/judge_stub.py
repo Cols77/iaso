@@ -1,6 +1,7 @@
 """A scripted stand-in for OpenRouter's decisions address (/api/alpha/decisions): no network.
-``script(model) -> "ok" | "credits" | "down"`` says how each request for ``model`` is answered:
-a verdict, HTTP 402 (credits out), or a dropped answer (HTTP 503)."""
+``script(model) -> "ok" | "credits" | "down" | "limited" | "limited:<Header>=<value>"`` says how
+each request for ``model`` is answered: a verdict, HTTP 402 (credits out), a dropped answer
+(HTTP 503) or a rate limit (HTTP 429)."""
 
 from __future__ import annotations
 
@@ -12,11 +13,13 @@ from pathlib import Path
 HEYGEN = "heygen/heygen-decision-1-turbo"
 PERPLEXITY = "perplexity/pplx-decider-v1.3:free"
 KEY = "or-test-key-abcdefghij"
+BODY = "vendor-body-text"      # an error's body: it never reaches a log or a message
 
 
 class DecisionsStub:
     def __init__(self, script=lambda model: "ok") -> None:
         self.script = script
+        self.labels: dict[str, str] = {}     # model -> the choice it gives
         self.requests: list[dict] = []
         self.paths: list[str] = []
         self.auth: list[str] = []
@@ -33,16 +36,20 @@ class DecisionsStub:
                 stub.auth.append(self.headers.get("Authorization", ""))
                 mode = stub.script(body["model"])
                 if mode != "ok":
-                    code = 402 if mode == "credits" else 503
-                    data = json.dumps({"error": {"code": code}}).encode()
+                    kind, _, header = mode.partition(":")
+                    code = {"credits": 402, "limited": 429}.get(kind, 503)
+                    data = json.dumps({"error": {"code": code, "message": BODY}}).encode()
                     self.send_response(code)
+                    if header:
+                        self.send_header(*header.split("=", 1))
                 else:
                     answers = {}
                     for name, q in body["questions"].items():
                         if q["type"] == "noul":
                             answers[name] = {"type": "noul", "noul": 0.95}
                         else:
-                            label = ("benign" if "benign" in q["criteria"]
+                            label = stub.labels.get(body["model"]) or (
+                                     "benign" if "benign" in q["criteria"]
                                      else next(iter(q["criteria"])))
                             answers[name] = {"type": "choice", "choice": label,
                                              "probabilities": {label: 0.9}, "confidence": 0.9}

@@ -81,6 +81,7 @@ class Early:
     chosen: str
     hashes: Mapping[str, str] = field(default_factory=dict)
     texts: Mapping[str, str] = field(default_factory=dict)  # each branch's words, as asked
+    differ: Mapping[str, str] = field(default_factory=dict)  # what differs, when those agree
 
     @property
     def branches(self) -> tuple[str, str]:
@@ -121,6 +122,7 @@ def early_of(record: Any) -> Early | None:
         return Early(dec=record.id, record=str(block["record"]), raised_on=raised_on,
                      other=other, chosen=chosen,
                      hashes={str(k): str(v) for k, v in hashes.items()},
+                     differ=dict(block.get("differ") or {}),
                      texts={**_asked_texts(fields, raised_on, other),
                             **{str(k): str(v) for k, v in texts.items() if v}})
     alternatives = fields.get("alternatives") or []
@@ -434,11 +436,9 @@ def _hashes(core: Any, early: Early, current: str | None) -> dict[str, str]:
 
 def record_answer(core: Any, early: Early, key: str, *, by: str, quote: str | None = None,
                   prompt: Mapping[str, Any] | None = None, names: Sequence[str] = (),
-                  note: str = "", answer: Mapping[str, Any] | None = None,
-                  aside: Sequence[str] = ()) -> dict[str, Any]:
+                  note: str = "", answer: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Write the owner's choice into the decision and pin it with one approval. ``answer``
-    (``by="owner-answer"``): the logged question-tool answer it cites (``confirm``). ``aside``:
-    the digests of the approvals it sets aside (``ownerstore.aside``)."""
+    (``by="owner-answer"``): the logged question-tool answer it cites (``confirm``)."""
     from iaso.capture.records import rewrite
     from iaso.normalize import sha256_text
 
@@ -452,6 +452,8 @@ def record_answer(core: Any, early: Early, key: str, *, by: str, quote: str | No
                              "other": early.other, "hashes": _hashes(core, early, current)}
     if early.texts:
         block["texts"] = dict(early.texts)
+    if early.differ:
+        block["differ"] = dict(early.differ)
     rewrite(core, record, {"chosen": chosen, "alternatives": alternatives, FIELD: block})
     from iaso.approvals import approval_items
 
@@ -464,8 +466,6 @@ def record_answer(core: Any, early: Early, key: str, *, by: str, quote: str | No
                    "there": _there(early, _here(early, current))}}
     if answer is not None:
         payload["answer"] = dict(answer)
-    if aside:
-        payload["aside"] = list(aside)
     if by == "agent-relayed":
         assert prompt is not None and quote is not None
         digest = str(prompt["digest"])
@@ -535,9 +535,11 @@ def _shown(options: Any) -> list[list[str]]:
 
 
 def filed_options(early: Early) -> list[dict[str, str]]:
-    """The options ``ask`` files for ``early``: each side's label and its version's words."""
+    """The options ``ask`` files for ``early``: each side's label and its version's words
+    (what differs, when the words agree)."""
     return [{"label": option(k), "description": _short(
-                 early.texts.get(k, "") if k != BOTH else "both versions, combined", 200)}
+                 "both versions, combined" if k == BOTH
+                 else early.differ.get(k) or early.texts.get(k, ""), 200)}
             for k in (early.other, early.raised_on, BOTH)]
 
 
@@ -574,21 +576,8 @@ def answer_problem(core: Any, payload: Mapping[str, Any],
     return None
 
 
-def _unproven(core: Any, dec: str) -> list[Any]:
-    """The approvals of ``dec`` in the owner's name that hold a push: neither the owner store nor
-    the remote's default branch has them (SR-539, report-de87da57). An archived one holds none."""
-    from iaso import ownerstore
-
-    entries = list(core.log_read("events", ["approval"]))
-    aside = ownerstore.aside(core.root, entries)
-    return [e for e in entries
-            if e.payload.get("by") == "owner" and ownerstore.choice_of(e)[0] == dec
-            and ":" not in e.name and not ownerstore.is_aside(core.root, e, aside)
-            and not ownerstore.holds(core.root, e, pushed=True)]
-
-
 def _settled(core: Any, dec: str) -> bool:
-    return core.status([dec])[dec].confirmation == "confirmed" and not _unproven(core, dec)
+    return core.status([dec])[dec].confirmation == "confirmed"
 
 
 def ask(core: Any, ref: str, session: str) -> dict[str, Any]:
@@ -596,7 +585,6 @@ def ask(core: Any, ref: str, session: str) -> dict[str, Any]:
     with what it shows (labels and descriptions), the side each label takes and the versions
     it chooses between. The agent passes it word for word; the question-answer hook binds the
     owner's pick to it (``apply_asked``), never by reading the words."""
-    from iaso import ownerstore
     from iaso.understand import files
     from iaso.understand.judge import question_key
 
@@ -615,8 +603,7 @@ def ask(core: Any, ref: str, session: str) -> dict[str, Any]:
     files.write_json_atomic(path, [*kept, {
         "key": question_key(question), "dec": early.dec, "hash": record.hash,
         "versions": _hashes(core, early, _current(core)), "shown": _shown(options),
-        "takes": {option(k): k for k in sides},
-        "aside": [ownerstore.own_digest(e) for e in _unproven(core, early.dec)]}])
+        "takes": {option(k): k for k in sides}}])
     return {"questions": [{"question": question, "header": "Which version",
                            "multiSelect": False, "options": options}]}
 
@@ -631,7 +618,6 @@ def apply_asked(core: Any, filed_at: Sequence[tuple[Any, Any]],
     ``digests``: the log digest of each entry (same order); the approval cites it, since the
     hook runs under the agent session marker and an approval ``by="owner"`` there confirms
     nothing (SR-259 EX-5)."""
-    from iaso import ownerstore
     from iaso.api import open_core
     from iaso.understand import files
     from iaso.understand.judge import question_key
@@ -660,13 +646,7 @@ def apply_asked(core: Any, filed_at: Sequence[tuple[Any, Any]],
                     or _hashes(where, early, _current(where)) != hit.get("versions"):
                 lines.append(EARLY_NOT_APPLIED.format(dec=dec, answer=_short(answer, 60)))
                 continue
-            # what had no proof when it was asked, and has none now: this answer replaces it, when
-            # it answers the decision's own question, whatever the session file says was asked
-            asked = question_key(str(where.index()[dec].fields.get("question") or ""))
-            own = key == asked and _shown(entry.get("options")) == _shown(filed_options(early))
-            old = {ownerstore.own_digest(e) for e in _unproven(where, dec)} if own else set()
             record_answer(where, early, str(take), by="owner-answer",
-                          aside=sorted(old.intersection(map(str, hit.get("aside") or ()))),
                           note="the owner's answer through the question tool",
                           answer={"digest": digests[n] if n < len(digests) else ""})
             lines.append(answer_line(where, early, str(take)))
@@ -892,12 +872,30 @@ def apply_settled(core: Any) -> list[str]:
     return lines
 
 
+# the fields that hold what an early question asks about: a pick between two proofs or two
+# titles chooses no words
+_ASKED_FIELDS = {"statement", "examples", "readback", "will", "wont", "done_when"}
+
+
+def _answered_before(core: Any) -> set[str]:
+    """The early decisions the owner's pick was ever recorded on, edited since or not."""
+    from iaso.confirm import checked
+
+    return {str(r.get("id")) for entry, problem in checked(core)
+            if entry.kind == "approval" and problem is None and entry.payload.get("choice")
+            for r in entry.payload.get("records") or () if isinstance(r, Mapping)}
+
+
 def answer_from_conflict(core: Any, conflict: Any, take: str, *, by: str,
                          quote: str | None, prompt: str | None,
                          self_recorded: bool = False) -> list[str]:
     """The owner chose a side of a merge-time conflict on a record that unanswered early
     decisions decide: the same pick answers them (by hash, else by branch name), so the
-    owner is never asked the same question twice. Returns the decisions answered."""
+    owner is never asked the same question twice. A decision the owner ever answered, or one
+    about words this conflict does not touch, is left as it is. Returns the decisions
+    answered."""
+    from iaso.understand.lineage import evidence_for
+
     if take not in ("ours", "theirs") or by not in ("owner", "agent-relayed"):
         return []
     index = core.index()
@@ -907,10 +905,17 @@ def answer_from_conflict(core: Any, conflict: Any, take: str, *, by: str,
     statuses = core.status([e.dec for e in candidates])
     label = conflict.labels[0 if take == "ours" else 1]
     side_hash = conflict.hashes.get(take)
+    same_words = not any(str(f).split("/")[0] in _ASKED_FIELDS for f in conflict.fields)
+    sides = {conflict.hashes.get("ours"), conflict.hashes.get("theirs")}
+    settled = _answered_before(core)
     answered: list[str] = []
     for early in candidates:
-        if statuses[early.dec].confirmation == "confirmed":
+        if statuses[early.dec].confirmation == "confirmed" or early.dec in settled \
+                or any(e["status"] != "withdrawn"
+                       for e in evidence_for(core, index[early.dec])):
             continue
+        if same_words and sides != set(early.hashes.values()):
+            continue    # not the two versions it asked about, and their words agree
         key = next((b for b in early.branches if side_hash and early.hashes.get(b) == side_hash),
                    None) or (label if label in early.branches else None)
         if key is None:
@@ -946,7 +951,7 @@ def card_conflict(core: Any, early: Early) -> Any:
     default branch after one side merged, which is neither) both sides are labelled by
     branch and never by this checkout's content, so "this one" can never point at the
     opposite version."""
-    from iaso.awareness.early import EarlyConflict
+    from iaso.awareness.early import EarlyConflict, same_start
 
     index = core.index()
     current = _current(core)
@@ -970,15 +975,16 @@ def card_conflict(core: Any, early: Early) -> Any:
 
     record = index.get(early.record)
     title = record.title if record is not None else ""
-    if here is None:
-        return EarlyConflict(record=early.record, title=title, branch=early.raised_on,
-                             claim="", theirs=words(early.raised_on), ours=words(early.other),
-                             ours_label=early.other)
-    there = str(_there(early, here))
-    ours = (str(record.fields.get("statement") or record.title) if record is not None
-            else words(here))
+    there, mine = (early.raised_on, early.other) if here is None else \
+        (str(_there(early, here)), here)
+    theirs = words(there)
+    ours = (str(record.fields.get("statement") or record.title)
+            if here is not None and record is not None else words(mine))
+    differ = ((early.differ[there], early.differ[mine])
+              if {there, mine} <= set(early.differ) and same_start(theirs, ours) else None)
     return EarlyConflict(record=early.record, title=title, branch=there, claim="",
-                         theirs=words(there), ours=ours)
+                         theirs=theirs, ours=ours, differ=differ,
+                         ours_label=early.other if here is None else "")
 
 
 def merge_conflict_of(core: Any, ref: str) -> str | None:

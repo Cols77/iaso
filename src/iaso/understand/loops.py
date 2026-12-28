@@ -191,8 +191,9 @@ def _step(data: Mapping[str, Any], name: str, current: str, i: int) -> dict[str,
             "left": [str(x) for x in stage.get("left") or ()]}
 
 
-def intent_rows(root: Path, agents: Mapping[str, Any] | None,
-                now: datetime) -> list[dict[str, Any]]:
+def intent_rows(root: Path, agents: Mapping[str, Any] | None, now: datetime,
+                proofs: bool = True) -> list[dict[str, Any]]:
+    """``proofs``: name in ``left`` the proofs not shown yet, which reads every log entry."""
     from iaso.api import open_core
     from iaso.capture import proof
     from iaso.understand import clarify, cmd_intent, gate
@@ -216,7 +217,7 @@ def intent_rows(root: Path, agents: Mapping[str, Any] | None,
         tasks = data.get("tasks") if isinstance(data.get("tasks"), Mapping) else {}
         left = [str(x) for x in tasks.get("left") or ()]
         left_tasks = list(left)         # the current step's own tasks, before the proofs and steps
-        if step == "build" and intent:
+        if proofs and step == "build" and intent:
             core = cores[tree.path] = cores.get(tree.path) or open_core(tree.path)
             left += ["proof: " + r["title"] for r in proof.not_shown(
                 core, cmd_intent.requirements_of(core, intent))]
@@ -233,7 +234,7 @@ def intent_rows(root: Path, agents: Mapping[str, Any] | None,
         live = bool(running) if agents is not None else _recent(sroot, session, now)
         opening = not live and _opening(tree.path, session, now)
         waits = ("a new session to start on it" if opening
-                 else "the " + str(data["stopped"]) if data.get("stopped")
+                 else "the " + str(data["stopped"]).removeprefix("the ") if data.get("stopped")
                  else "the owner's answer" if gate.state(sroot, session).state == "closed"
                  else "")
         total = tasks.get("total")
@@ -416,17 +417,22 @@ _LINUX = (("ptyxis", lambda cwd, cmd: ["--new-window", "-d", cwd, "--", *cmd]),
           ("xterm", lambda cwd, cmd: ["-e", *cmd]))
 
 
+def own_env(have: Mapping[str, str]) -> dict[str, str]:
+    """``have`` without the session identity of the caller."""
+    from iaso.hosts.common import MARKER_NAME
+
+    return {k: v for k, v in have.items() if not k.startswith("CLAUDE") and k != MARKER_NAME}
+
+
 def launch(argv: list[str], cwd: Path, *, prepare: Any = None, which: Any = shutil.which,
            spawn: Any = subprocess.Popen, env: Mapping[str, str] | None = None,
            platform: str = sys.platform) -> bool:
     """Open ``argv`` in a new terminal window in ``cwd``, detached, with no session identity of
     the caller's. ``prepare`` (makes the worktree) runs once a window program is found and
     returns an undo for a spawn that fails. False when no window could be opened."""
-    from iaso.hosts.common import MARKER_NAME
-
     cwd_s = str(cwd)
     have = env if env is not None else os.environ
-    clean = {k: v for k, v in have.items() if not k.startswith("CLAUDE") and k != MARKER_NAME}
+    clean = own_env(have)
     if platform == "darwin":
         script = f"cd {shlex.quote(cwd_s)} && {shlex.join(argv)}".replace("\\", "\\\\").replace(
             '"', '\\"')

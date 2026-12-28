@@ -27,11 +27,11 @@ PREFIX_MIN = 12
 @dataclass(frozen=True)
 class Premise:
     """What a record rests on. ``messages``: ``({"digest", "text"}, ...)`` (the owner's whole
-    logged messages); ``question``: the stored question a short answer answered; ``parent``:
-    the confirmed parent intent, if any; ``fragment``: the owner's words as the
-    record quotes them when no whole message is on file; ``answers``: ``({"digest",
-    "question", "options", "answer"}, ...)``, the owner's question-tool answers (``digest``:
-    their log entry) that name the record."""
+    logged messages, each with its ``date`` when known); ``question``: the stored question a
+    short answer answered; ``parent``: the confirmed parent intent, if any; ``fragment``: the
+    owner's words as the record quotes them when no whole message is on file; ``answers``:
+    ``({"digest", "question", "options", "answer", "date"}, ...)``, the owner's question-tool
+    answers (``digest``: their log entry) that name the record."""
 
     messages: tuple[Mapping[str, str], ...] = ()
     question: str = ""
@@ -69,13 +69,14 @@ def input_digest(premise: Mapping[str, Any]) -> str:
     """The digest a verdict and an approval carry for a job's ``premise`` object: the
     message's own digest when there is one message, else the digest of the sorted message
     digests; nothing on file is ''. The owner's answers count only when there are some, so a
-    premise without them keeps its digest."""
+    premise without them keeps its digest; their dates never count (SR-613), so a verdict given
+    before they were shown keeps its own."""
     from iaso.understand import files
 
     digests = sorted(str(m.get("digest")) for m in premise.get("messages") or ()
                      if isinstance(m, Mapping) and m.get("digest"))
     base = digests[0] if len(digests) == 1 else files.digest_of(digests) if digests else ""
-    answers = premise.get("answers") or []
+    answers = [{k: v for k, v in a.items() if k != "date"} for a in premise.get("answers") or ()]
     return files.digest_of([base, answers]) if answers else base
 
 
@@ -124,7 +125,10 @@ def message_for(core: Any, prefix: Any, known: Mapping[str, Mapping[str, Any]] |
 
     try:
         found = find_prompt(core, wanted)
-        return {"digest": str(found["digest"]), "text": str(found["text"])}
+        return {"digest": str(found["digest"]), "text": str(found["text"]),
+                **({"date": str(found["at"])} if found.get("at") else {}),
+                # SR-650: the owner's yes that started an idea, with what it answered
+                **({"question": str(found["question"])} if found.get("question") else {})}
     except Refused:
         pass
     held = committed(core) if known is None else known
@@ -176,6 +180,19 @@ def reply_text(core: Any, payload: Mapping[str, Any]) -> str:
     return str(payload.get("answer") or payload.get("text") or "")
 
 
+def said_on(core: Any, entry: Any) -> dict[str, str]:
+    """``{"date": ...}``: when the owner gave this answer (SR-613), never when it was tied to a
+    record or read; left out when that is not known, never a guess. With it (SR-468), the
+    ``note`` they wrote beside the option, and the ``reading`` of their words they confirmed."""
+    payload = entry.payload
+    if payload.get("via") == "read":
+        date = (message_for(core, payload.get("message_digest")) or {}).get("date")
+    else:
+        date = entry.at
+    more = {k: payload[k] for k in ("note", "reading") if isinstance(payload.get(k), str)}
+    return {**({"date": str(date)} if date else {}), **more}
+
+
 def answer_entries(core: Any, record: Any, *, verified_only: bool = False) -> list[Any]:
     """The owner's answers whose ``asked`` names ``record`` at its current version or at an
     earlier one never confirmed (SR-212 EX-6, SR-209 EX-4: the agent rewords the record to
@@ -183,7 +200,12 @@ def answer_entries(core: Any, record: Any, *, verified_only: bool = False) -> li
     SR-248 EX-9: an edit of a record confirmed on that answer is asked about again):
     question-tool answers, and the worker's ``pre-intent`` of a message answering what the
     last reply showed (``via: read``, SR-209 EX-2). Entries without that ``via`` or ``asked``
-    (older ones) never count."""
+    (older ones) never count, except that without ``verified_only`` an unlinked answer given
+    in the record's session, after its message, is returned too. No judging model is shown
+    that one (SR-613 EX-2): ``judge.entry_for`` passes ``verified_only`` and
+    ``evidence.Sources.linked`` keeps only linked answers."""
+    from iaso.understand.short import is_short
+
     out: list[Any] = []
     approved, bound, answers, history = _answer_data(core.events())
     confirmed = approved.get(record.id, set())
@@ -204,6 +226,8 @@ def answer_entries(core: Any, record: Any, *, verified_only: bool = False) -> li
         asked = p.get("asked")
         if entry.digest in bound:
             asked = merge_asked(asked, bound[entry.digest])
+        if is_short(asked):     # SR-614: it says what the owner's words are, not yes to a record
+            continue
         # A proof receipt already names the demonstration it answers. Only an
         # explicit question binding below also makes it evidence of intent.
         if entry.kind == "question-answer" and p.get("via") == "question-tool" \
@@ -332,6 +356,30 @@ class EvidenceHistory:
         return carries(origin[1], version, confirmed)
 
 
+def only_attached(core: Any, record: Any) -> bool:
+    """Whether every answer ``record`` rests on was tied to it by a capture (``answer_links``),
+    none given to a question about it."""
+    if decided_by(core, record):
+        return False
+    attached: set[str] = set()      # by a capture: a wording registered later names a key
+    asked: set[str] = set()
+    events = core.events()
+    ids = {record.id, *(old for (new, _), (old, _) in _answer_data(events)[3].aliases.items()
+                        if new == record.id)}      # a merge may have renumbered the record
+    for e in events:
+        if e.kind not in ("answer-bound", *ANSWER_VIA) \
+                or not isinstance(e.payload.get("asked"), Mapping):
+            continue
+        about = any(isinstance(r, Mapping) and r.get("id") in ids
+                    for r in e.payload["asked"].get("records") or ())
+        if about and e.kind == "answer-bound" and not e.payload["asked"].get("key"):
+            attached.add(str(e.payload.get("answer")))
+        elif about:
+            asked.add(str(e.payload.get("answer")) if e.kind == "answer-bound" else e.digest)
+    cited = {e.digest for e in answer_entries(core, record, verified_only=True)}
+    return bool(cited) and cited <= attached - asked
+
+
 def merge_asked(earlier: Any, latest: Mapping[str, Any]) -> dict[str, Any]:
     earlier = earlier or {}
     records = [*(earlier.get("records") or ()), *(latest.get("records") or ())]
@@ -400,7 +448,8 @@ def answers_of(core: Any, record: Any, *, verified_only: bool = False
         if passages and all(p is not None for p in passages):
             text = "\n".join(text[start:end] for start, end in sorted(set(map(tuple, passages))))
         rows.append({"digest": entry.digest, "question": str(payload.get("question") or ""),
-                     "options": list(payload.get("options") or ()), "answer": text})
+                     "options": list(payload.get("options") or ()), "answer": text,
+                     **said_on(core, entry)})
     return tuple(rows)
 
 
@@ -492,7 +541,8 @@ def premise_of(core: Any, record: Any, *, statuses: Mapping[str, Any] | None = N
         if message is not None and all(message["digest"] != m["digest"] for m in messages):
             messages.append(message)
     question = " ".join(" ".join(str(s.fields.get("question") or "").split())
-                        for s in sources).strip()
+                        for s in sources).strip() or " ".join(
+        " ".join(m["question"].split()) for m in messages if m.get("question"))
     parent = None
     if record.kind != "intent":
         states = statuses if statuses is not None else core.status(

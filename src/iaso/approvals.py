@@ -18,6 +18,7 @@ import os
 import re
 import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from iaso.contracts import LogEntry
@@ -105,13 +106,46 @@ def _interactive() -> bool:
         return False
 
 
+AGENTS = {"claude", "codex", "hermes"}    # the programs of the hosts iaso runs in
+_RUNS_SCRIPTS = re.compile(r"node|bun|python[\d.]*|(ba|da|z)?sh")
+
+
+def _under_an_agent() -> bool:
+    """An agent's program runs above this process, whatever this one's own environment says: a
+    terminal an agent made up to answer itself. Its marker is no use here: the host gives it to
+    the commands it starts and carries none itself. A script counts by its own name, a file or
+    folder another program was opened on does not.
+    shortcut: Linux only (/proc), and a process that left the agent's tree is not seen; there the
+    marker, the terminal check and the guard on the agent's commands stand alone. Upgrade when
+    iaso reads other systems' process trees."""
+    pid = os.getppid()
+    while pid > 1:
+        above = Path(f"/proc/{pid}")
+        try:
+            program, *args = (above / "cmdline").read_text("utf-8", "replace").split("\0")
+            program = Path(program.lstrip("-")).name
+            named = [(above / "comm").read_text("utf-8", "replace").strip(), program]
+            if _RUNS_SCRIPTS.fullmatch(program):
+                named += [Path(a).name for a in args if a[:1] != "-"][:1]
+            if AGENTS & {n.removesuffix(".exe").removesuffix(".js") for n in named}:
+                return True
+        except OSError:
+            pass
+        try:
+            pid = int((above / "stat").read_text("utf-8", "replace").rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            return False
+    return False
+
+
 def owner_terminal_answer(question: str) -> str | None:
     """The answer typed at ``question`` in an interactive terminal, or None when stdin and
-    stdout are not both terminals (an agent's shell tool, a pipe, a script, CI).
+    stdout are not both terminals (an agent's shell tool, a pipe, a script, CI) or an agent's
+    process started this one.
 
     Tests replace this function (``tests/conftest.py``) so the test process stands in for the
     owner's terminal; the guard's own tests restore it."""
-    if not _interactive():
+    if not _interactive() or _under_an_agent():
         return None
     try:
         return input(question)
@@ -128,7 +162,11 @@ def require_owner(command: str, question: str) -> None:
     marker, and refused when stdin and stdout are not both terminals, which is how an agent's
     shell runs on a host whose adapter cannot set the marker; a piped "y" proves nothing.
     Otherwise the owner answers ``question`` with y/N; any other answer raises ``Declined``.
+    After their yes, what this command logs goes in the owner store as proof (SR-537), so it
+    counts and passes at commit, merge and push.
     """
+    from iaso import log
+
     refuse_under_marker(command)
     answer = owner_terminal_answer(f"{question} [y/N] ")
     if answer is None:
@@ -137,6 +175,7 @@ def require_owner(command: str, question: str) -> None:
                       "(stdin and stdout both terminals; in mintty, prefix winpty).")
     if answer.strip().lower() not in ("y", "yes"):
         raise Declined(f"iaso {command}: nothing written")
+    log.OWNER_HOOK = True   # for the rest of this process, which is this one command
 
 
 def _names(items: Sequence[Mapping[str, Any]]) -> str:

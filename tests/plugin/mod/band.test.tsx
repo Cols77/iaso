@@ -21,7 +21,8 @@ for (const surface of SURFACES) {
       expect(await ui.find({ type: 'Text', text: 'invoices · late fees' })).toBeDefined()
       expect(await ui.find({ key: 'hide' })).toBeDefined()
       expect(await ui.find({ key: 'chip:settings' })).toBeDefined() // SR-543: the way into the settings pane
-      expect(await ui.findAll({ type: 'Button' })).toHaveLength(2)
+      expect(await ui.find({ key: 'chip:overview' })).toBeDefined() // SR-665: the overview page, always one press away
+      expect(await ui.findAll({ type: 'Button' })).toHaveLength(3)
       await ui.unmount()
     })
 
@@ -76,6 +77,37 @@ for (const surface of SURFACES) {
       await $.session.start(START)
       const ui = await $.ui.mount({ plugin: 'iaso', surface, ...BAND })
       expect(await ui.find({ type: 'Text', text: 'iaso ✓ aligned · 0.1.1717' })).toBeDefined()
+      await ui.unmount()
+    })
+
+    test('SR-665 EX-6: the overview button opens the page, starting the workspace', async ($, on) => {
+      const w = world({ answer: (action, argv) => action === 'hello'
+        ? { exitCode: 0, data: { active: true, since: '2026-10-11T12:00:00Z', session: SESSION } }
+        : { exitCode: argv.includes('--overview') ? 0 : 2, data: { origin: 'http://127.0.0.1:1', page: 'overview' } } })
+      install(on, w)
+      await $.session.start(START)
+      const ui = await $.ui.mount({ plugin: 'iaso', surface, ...BAND })
+      expect(await ui.find({ type: 'Text', text: 'overview' })).toBeDefined()
+      expect(w.runs.filter(r => r.argv.includes('--overview'))).toHaveLength(0) // never without the press
+      await ui.press({ key: 'chip:overview' })
+      const [ran, ...more] = w.runs.filter(r => r.argv.includes('--overview'))
+      expect(more).toHaveLength(0)
+      expect(ran!.argv[4]).toBe('room')
+      const key = JSON.parse(ran!.stdin).key
+      expect(key).toMatch(/^[0-9a-f]{64}$/)
+      expect(ran!.argv.join(' ')).not.toContain(key)
+      expect(w.toasts).toEqual([])
+      await ui.unmount()
+    })
+
+    test('SR-665: a press that opens nothing says so', async ($, on) => {
+      const w = world({ answer: action => action === 'hello'
+        ? { exitCode: 0, data: { active: true, since: '2026-10-11T12:00:00Z', session: SESSION } } : { exitCode: 1, data: null } })
+      install(on, w)
+      await $.session.start(START)
+      const ui = await $.ui.mount({ plugin: 'iaso', surface, ...BAND })
+      await ui.press({ key: 'chip:overview' })
+      expect(w.toasts).toEqual(['iaso could not open the overview in the browser. Try again.'])
       await ui.unmount()
     })
 

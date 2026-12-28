@@ -35,6 +35,9 @@ from iaso.judgment.model import (
     JudgmentRecord,
     JudgmentRequest,
     make_record,
+    question_set_hash,
+    request_fingerprint,
+    state_hash,
 )
 from iaso.judgment.tiers import Thresholds, route, same_version
 
@@ -249,6 +252,40 @@ def endpoint_url(base_url: str, path: str | None = None) -> str:
     return base_url.rstrip("/") + "/" + (path or DECISIONS_PATH).lstrip("/")
 
 
+DAY_S = 86_400
+RETRY_S = 15           # when the service does not say how long to wait
+MINUTE_WAIT_S = 120      # a reset later than this is a daily limit, not the per-minute one
+
+
+def _wait_s(headers: Mapping[str, str]) -> int | None:
+    """How long a rate limit asks to wait: ``Retry-After`` (seconds), else
+    ``X-RateLimit-Reset`` (milliseconds since the epoch, all OpenRouter sends for its free
+    models). None when neither is usable."""
+    def number(name: str) -> int | None:
+        text = str(headers.get(name) or "").strip()
+        return int(text) if text.isascii() and text.isdigit() and len(text) < 16 else None
+
+    wait, reset = number("Retry-After"), number("X-RateLimit-Reset")
+    if wait is None and reset is not None:
+        wait = round(reset / 1000 - time.time())
+    return wait if wait is not None and 0 < wait <= 31 * DAY_S else None
+
+
+def _why_down(error: str, wait_s: int | None, credits_out: bool) -> str:
+    """The cause the owner or the agent can act on: when to try again, or that credits are out."""
+    if error == "HTTP 429":
+        if wait_s is None:
+            when = "in a minute; if it repeats, a daily limit may be used up"
+        elif wait_s <= MINUTE_WAIT_S:
+            when = f"in {wait_s} s"
+        else:
+            at = time.strftime("%Y-%m-%d %H:%M", time.gmtime(time.time() + wait_s))
+            when = f"after {at} UTC"
+        error = f"HTTP 429, a rate limit: try again {when}"
+    return f"{error}; the OpenRouter credits are used up (HTTP 402), adding some ends this" \
+        if credits_out else error
+
+
 class DeciderClient:
     """Minimal ``urllib`` client of the Decisions endpoint (``/api/alpha/decisions`` at
     OpenRouter). Never raises: it fails safe."""
@@ -259,6 +296,7 @@ class DeciderClient:
         self.key = key
         self.timeout_s = timeout_s
         self.last_error: str | None = None
+        self.wait_s: int | None = None      # what the last failure asked to wait
 
     def judge(self, request: JudgmentRequest) -> JudgmentRecord:
         import urllib.error  # imported here: the hooks only look for the credential, and
@@ -279,6 +317,7 @@ class DeciderClient:
                 raw = response.read()
         except urllib.error.HTTPError as exc:
             self.last_error = f"HTTP {exc.code}"
+            self.wait_s = _wait_s(exc.headers)
             return make_record(request, outcome="unavailable", timestamp=utc_now())
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             self.last_error = "timeout" if "timed out" in str(exc) else type(exc).__name__
@@ -319,7 +358,9 @@ class DeciderBackend:
         self.thresholds = thresholds
         self.notices: tuple[str, ...] = ()
         self._down: str | None = None
+        self.retry_s: float | None = None    # after a failure: when to ask again; None: no use
         self.resolved_version: str | None = None
+        self._kept: list[Mapping[str, Any]] | None = None    # ``keep_contradictions``
 
     @property
     def version(self) -> str:
@@ -341,18 +382,23 @@ class DeciderBackend:
                          "ran" if record.outcome == "ok" else "failed",
                          "" if record.outcome == "ok" else str(self.client.last_error or ""))
 
-    def _ask(self, questions: Sequence[tuple[str, JudgmentQuestion]], prefix: str,
-             paths: Sequence[str] = ()) -> JudgmentRecord:
-        from iaso.judgment import JudgmentUnavailable
+    def _request(self, questions: Sequence[tuple[str, JudgmentQuestion]], prefix: str,
+                 paths: Sequence[str] = ()) -> JudgmentRequest:
         from iaso.judgment.state import assemble_state, context_limits
 
-        if self._down is not None:
-            raise JudgmentUnavailable("decision", self._down)
         state = assemble_state(self.root, paths, questions, prefix=prefix,
                                tracked=None if paths else (),
                                limits=context_limits(self.validated_against))
-        request = JudgmentRequest(state=state.text, questions=tuple(questions),
-                                  model=self.model, truncation=state.truncation)
+        return JudgmentRequest(state=state.text, questions=tuple(questions),
+                               model=self.model, truncation=state.truncation)
+
+    def _ask(self, questions: Sequence[tuple[str, JudgmentQuestion]], prefix: str,
+             paths: Sequence[str] = ()) -> JudgmentRecord:
+        from iaso.judgment import JudgmentUnavailable
+
+        if self._down is not None:
+            raise JudgmentUnavailable("decision", self._down)
+        request = self._request(questions, prefix, paths)
         started = time.monotonic()
         record = self.client.judge(request)
         usage.record(self.root, host="judge", kind="judge", model=request.model,
@@ -360,6 +406,7 @@ class DeciderBackend:
                      result=record.outcome)
         self._logged(request, record)
         heygen_out_of_credits = False
+        credits_out = self.client.last_error == "HTTP 402"
         if record.outcome != "ok" and self.fallback_model:
             # HeyGen out of credits (402) or unreachable: the same question to the fallback;
             # the next call asks the first model again
@@ -374,7 +421,10 @@ class DeciderBackend:
             self._logged(request, record)
         if record.outcome != "ok":
             # no retries: the rest of this process raises the same error
-            self._down = str(self.client.last_error or record.outcome)
+            error = str(self.client.last_error or record.outcome)
+            if error not in ("HTTP 401", "HTTP 402", "HTTP 403"):   # the key, or the credits
+                self.retry_s = self.client.wait_s or RETRY_S
+            self._down = _why_down(error, self.client.wait_s, credits_out or error == "HTTP 402")
             raise JudgmentUnavailable("decision", self._down)
         self.resolved_version = record.resolved_version
         if record.resolved_version:
@@ -536,6 +586,32 @@ class DeciderBackend:
             return None
         return float(record.answers["yes_no"].value)
 
+    def keep_contradictions(self) -> None:
+        """From now on ``contradiction`` gives the logged verdict of a pair judged before: the
+        same texts and question, by the model configured now or its fallback. For the clarify
+        gate, whose rerun after a rate limit asks only the pairs not judged yet."""
+        self._kept = [e.payload for e in self.core.log_read("events", ["judgment"])
+                      if e.payload.get("action") == "contradiction"
+                      and any(same_version(e.payload.get("model_version"), model)
+                              for model in (self.model, self.fallback_model))]
+
+    def _kept_judgment(self, request: JudgmentRequest, subject: str) -> Judgment | None:
+        state, asked = state_hash(request.state), question_set_hash(request.questions)
+        for p in reversed(self._kept or ()):        # the latest verdict on the pair
+            version = str(p.get("model_version"))
+            if p.get("subject") == subject and p.get("fingerprint") == request_fingerprint(
+                    state, asked, version):
+                self.resolved_version = version
+                confidence = float(p["confidence"])
+                return Judgment(
+                    action="contradiction", subject=subject, verdict=str(p["verdict"]),
+                    confidence=confidence, backend=str(p["backend"]),
+                    tier=route(confidence, self.thresholds, resolved_version=version,
+                               validated_against=self.validated_against),
+                    fingerprint=str(p["fingerprint"]), probability=p.get("probability"),
+                    confidence_label=p.get("confidence_label"))
+        return None
+
     def contradiction(self, prompt: str, record: Record) -> Judgment:
         from iaso.judgment.common import record_text
 
@@ -549,9 +625,14 @@ class DeciderBackend:
              "extends": "it adds behaviour beside the confirmed behaviour",
              "benign": "a mention, a question or a tidy-up; the behaviour stays"})
         prefix = f"Request:\n{prompt}\n\n{record.id}: {record_text(record)}\n"
-        answer = self._ask([("contradiction", question)], prefix)
+        questions = [("contradiction", question)]
+        if self._kept and (kept := self._kept_judgment(self._request(questions, prefix),
+                                                       record.id)):
+            return kept
+        answer = self._ask(questions, prefix)
         return self._judgment(answer, "contradiction", "contradiction", record.id,
-                              str(answer.answers["contradiction"].value))
+                              str(answer.answers["contradiction"].value),
+                              pair=answer.state_hash)    # which other text it was asked against
 
     def choose(self, question: str, options: Sequence[str], *, subject: str,
                context: str = "") -> Judgment:

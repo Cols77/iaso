@@ -24,7 +24,8 @@ def _proof(command: str, argv: list[str]) -> int:
     parser.add_argument("ids", nargs="+", metavar="INT-###|SR-###")
     # no default: the owner's pick for the evaluator (iaso models set evaluator ...), else sonnet
     parser.add_argument("--model", default=None)
-    parser.add_argument("--max-minutes", type=int, default=30, metavar="N")
+    parser.add_argument("--max-minutes", type=int, default=None, metavar="N",
+                        help="minutes per evaluator (default: 30 for each proof it checks)")
     parser.add_argument("--root", default=None)
     args = parser.parse_args(argv)
     try:

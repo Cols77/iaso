@@ -76,6 +76,7 @@ ROUTES: dict[str, str] = {
     "study": "iaso.study.cli",
     "evaluate": "iaso.evaluate.cli",   # INT-105: the benchmark
     "heavy": "iaso.heavy", "landing": "iaso.landing",   # SR-386: sessions
+    "ideas": "iaso.ideas", "overview": "iaso.overview",   # INT-182: draft ideas; the state
     "workcopy": "iaso.workcopy",   # SR-532: the one command that makes a work copy
 }
 
@@ -91,14 +92,17 @@ records and integrity:
   link         add a hash-pinned link between a record and a record, file or test
   unlink       remove a link (--note why); the links after it move down by one
   relink       point a link at a new target (--note why), keeping its number and example
-  repin        refresh link pins (never confirms); --after-tests: only when the linked tests
-               pass and a model judges the meaning unchanged
+  repin        refresh link pins; the plain form does not judge the meaning and never
+               confirms; --after-tests: only when the linked tests pass and a model judges
+               the meaning unchanged
   debug        the debug cases, listed and counted (runs nothing); debug run: rerun each
                once through tests and the meaning cascade, say what it did and what is
                missing (--dry-run)
   validate     check records, links and logs (--merge BASE: the merge boundary); alias check
   heavy        run a command under the one-heavy-job lock: iaso heavy -- <command...>
   landing      the landing queue and board: add|wait|ready|next|done <branch>
+  ideas        the draft ideas by priority: ideas [--closed] | add <words> --why WHY
+  overview     where the project stands: intents, landings, questions, faults and ideas
   status       counts, drift, what awaits you, judge approvals (--card: the card)
   brief        the short intent brief
   explain      why a behaviour, file or record exists, in plain terms (plain words, a path

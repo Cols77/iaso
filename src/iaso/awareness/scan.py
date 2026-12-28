@@ -21,9 +21,9 @@ SR-079).
   files and this worktree's cache.
 
 Nothing is written outside this worktree's ``.iaso/cache/``; no lock is taken anywhere; no
-git command runs in another worktree's directory. A ``deadline`` (``expired()``) that runs out
-stops the read: what was found is returned and "iaso: awareness skipped (budget)" goes to
-the error log, never to the owner.
+git command runs in another worktree's directory, but for ``status_scan``'s read. A
+``deadline`` (``expired()``) that runs out stops the read: what was found is returned and
+"iaso: awareness skipped (budget)" goes to the error log, never to the owner.
 """
 
 from __future__ import annotations
@@ -40,6 +40,7 @@ from typing import Any
 from iaso.awareness import gitfiles
 from iaso.awareness.publish import (
     CHANGING,
+    _git,
     contains,
     default_branch,
     landed,
@@ -155,6 +156,7 @@ def _from_worktree(core: Any, wt: gitfiles.Worktree, mine: set[str], max_age_s: 
     for record_id, item in sorted(found.items()):
         other = item["hash"]
         record = index.get(record_id)
+        how = item["how"]
         if record is not None:  # the other side edited its file since it published
             file = wt.path / record.path
             try:
@@ -163,8 +165,10 @@ def _from_worktree(core: Any, wt: gitfiles.Worktree, mine: set[str], max_age_s: 
                 newer = False
             if newer or not other:
                 other = _raw_hash(file) or other or str(data.get("at") or "")
+            if how == "ends" and (newer or record.path in paths):
+                how = "edited"   # its list, not refreshed yet, still says only linked code
         out.append(Overlap(record=record_id, title=item["title"] or getattr(record, "title", ""),
-                           branch=branch, worktree=wt.path.as_posix(), how=item["how"],
+                           branch=branch, worktree=wt.path.as_posix(), how=how,
                            other_hash=other, at=str(data.get("at") or "")))
     return out
 
@@ -268,6 +272,18 @@ def _diff(root: Path, default: str, tip: str) -> list[str] | None:
     if result.returncode != 0:
         return None
     return sorted(p for p in result.stdout.split("\0") if p)
+
+
+def _uncommitted(wt: gitfiles.Worktree) -> list[str] | None:
+    """What ``wt`` changed and has not committed, new files included; its index is not
+    refreshed, so nothing is written there (SR-258 EX-3). None when it cannot be told: git
+    failed, or a merge there holds the other line's work too."""
+    from iaso.mergedriver.driver import operation_at
+
+    out = None if operation_at(wt.gitdir) else _git(
+        wt.path, "--no-optional-locks", "status", "--porcelain", "-z", "--no-renames",
+        "--untracked-files=all")
+    return None if out is None else [e[3:] for e in out.split("\0") if len(e) > 3]
 
 
 def refresh_branches(core: Any, *, deadline: Any = None, skip: Iterable[str] = (),
@@ -400,9 +416,11 @@ def status_scan(core: Any) -> dict[str, Any]:
     look at. ``overlaps``: ``overlaps`` with every moved branch rescanned, plus the records
     changed on a worktree's branch that published no list (no session ran there, or none
     for ``awareness.max_age_days``: its commits are compared with the default branch, one
-    ``git diff`` here, nothing run or written there). ``unlinked``: per branch, the changed
-    files linked to no record (new tests, new code). ``unread``: the branches whose changes
-    could not be listed."""
+    ``git diff`` here, and its uncommitted files listed, one ``git status`` there, nothing
+    written). ``unlinked``: per branch, the changed files linked to no record (new tests, new
+    code). ``unread``: the branches whose changes could not all be listed."""
+    from concurrent.futures import ThreadPoolExecutor  # here: the hooks import this module
+
     index = core.index()
     found = list(overlaps(core, list(index), scan_branches=True, full=True,
                           allow_git=True))
@@ -416,24 +434,23 @@ def status_scan(core: Any) -> dict[str, Any]:
     now = time.time()
     max_age_s = float(config.max_age_days) * 86400.0
     seen = {(o.record, o.branch) for o in found}
-    with_worktree: set[str] = set()
     held = merged_tips(root, tip(root, default)) or set()
-    for wt in gitfiles.worktrees(root):
-        if wt.branch:
-            with_worktree.add(wt.branch)
-        if gitfiles.same_path(wt.path, root) or wt.branch == default:
-            continue
-        if _fresh_list(wt, max_age_s, now):
-            continue    # its own list is read by ``overlaps``
+    trees = gitfiles.worktrees(root)
+    with_worktree = {wt.branch for wt in trees if wt.branch}
+    # a worktree with a fresh list of its own is read by ``overlaps``
+    trees = [wt for wt in trees if not gitfiles.same_path(wt.path, root)
+             and not _fresh_list(wt, max_age_s, now)]
+    with ThreadPoolExecutor(8) as pool:     # one git process each: a hundred took 5 s in turn
+        uncommitted = list(pool.map(_uncommitted, trees))
+    for wt, pending in zip(trees, uncommitted, strict=True):
         branch = wt.branch or (f"detached {wt.head[:7]}" if wt.head else wt.path.name)
         where = wt.path.as_posix()
-        if wt.head in held:
-            continue    # merged: nothing it committed is missing from the default branch
-        paths = _diff(root, default, wt.head) if wt.head else None
-        if paths is None:
+        # merged: nothing it committed is missing from the default branch
+        committed = ([] if wt.head in held or wt.branch == default
+                     else _diff(root, default, wt.head) if wt.head else None)
+        if committed is None or pending is None:
             out["unread"].append({"branch": branch, "worktree": where})
-            continue
-        records, loose = _linked(core, index, paths)
+        records, loose = _linked(core, index, sorted({*(committed or []), *(pending or [])}))
         for record_id, how in sorted(records.items()):
             if (record_id, branch) not in seen:
                 seen.add((record_id, branch))
@@ -513,9 +530,14 @@ def overlaps(core: Any, mine: Iterable[str], *, deadline: Any = None,
             out.extend(inflight.claim_overlaps(core, mine_set, me.branch))
         except Exception:  # noqa: BLE001 - intent in flight is advisory
             pass
+    # report-d040de30: "ends" is told as "the record itself is not changed there", so any
+    # other sign that the branch changes the record wins over it
+    changed = {(o.record, o.branch) for o in out if o.how != "ends"}
     seen: set[tuple[str, str, bool]] = set()
     unique: list[Overlap] = []
     for item in out:
+        if item.how == "ends" and (item.record, item.branch) in changed:
+            continue
         # a change already landed on the default branch is its own line
         key = (item.record, item.branch, item.how == "since-fork")
         if key in seen:

@@ -24,6 +24,11 @@ The input is JSON: `records`, a list of entries. Each entry has:
   reply to that question, so judge the record against the question and the answer together.
   `parent` names an intent the owner already confirmed that this record derives from. A message
   marked `partial` is only a fragment of what the owner said; judge only what the fragment shows.
+  Each message and answer carries the `date` the owner gave it, when known. A message marked
+  `short` is a shorter version of words too long to show, with the owner's answer to it: read it
+  as their words, and what they typed in that answer over the rest. An answer's `note` is what
+  the owner wrote beside the option they picked: it completes or limits the pick. Its `reading`
+  is what they confirmed their own words mean.
 - `related`: records the owner already confirmed (or that were settled from their words) that this
   record relates to. A record that conflicts with one of them contradicts it.
 
@@ -57,7 +62,9 @@ reading it against their words. Be honest; do not round up. Your confidence is l
 approves nothing by itself.
 
 Set `clear` to true only when the owner's words, with the answers they already gave (`answers`
-in the premise), leave no doubt about what they meant for this record. Set `answer_corrects` to
+in the premise), leave no doubt about what they meant for this record. When a `supported` record
+with `answers` is not clear, say in `reason` the one thing still in doubt, in the owner's terms:
+they are asked about it. Set `answer_corrects` to
 true when an answer the owner gave shows that the record misread them.
 
 Never invent words the owner did not say. Never judge an option the owner did not pick: when the

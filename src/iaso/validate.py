@@ -14,8 +14,8 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING
 
-from iaso import log
-from iaso.confirm import checked
+from iaso import log, ownerstore
+from iaso.confirm import NOT_IN_STORE, checked
 from iaso.links import kind_problem
 
 if TYPE_CHECKING:
@@ -210,8 +210,12 @@ def validate(core: Core) -> list[Finding]:
             if named and not any(i in index for i in named):
                 continue        # DEC-145: every record it names left the tree; history only
             ids = ", ".join(named)
-            if entry.kind == "approval" and entry.payload.get("by") in ("auto-judge",
-                                                                      "auto-model"):
+            # an old or archived approval of the owner's without proof (SR-539): the owner checks
+            # hold it where it is new to a branch, and the archive counts for nothing
+            if entry.kind == "approval" and (
+                    entry.payload.get("by") in ("auto-judge", "auto-model")
+                    or (problem.endswith(NOT_IN_STORE)
+                        and (":" in entry.name or ownerstore.is_old(core.root, entry)))):
                 add("warning", "inert-approval", ids or entry.digest[:19],  # SR-251
                     f"{problem} (entry {entry.digest[:19]}); it approves nothing")
                 continue

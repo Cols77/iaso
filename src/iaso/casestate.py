@@ -41,6 +41,11 @@ def state(row: Mapping[str, Any], alive: Callable[[Any], bool] = _alive) -> str:
     return WAITING if waits_on(row) else FOUND
 
 
+def unfinished(row: Mapping[str, Any]) -> bool:
+    """Not at its end yet: a fix that is only ready, or landed and not tried again, is not."""
+    return state(row) not in DONE
+
+
 def waits_on(row: Mapping[str, Any]) -> str:
     """What an open case waits on, in words; empty when nothing holds it."""
     if row.get("duplicate_of"):

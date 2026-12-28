@@ -1,7 +1,7 @@
 ---
-description: iaso in plain words - status, intent, explain, review, debug, impact, study, loops, go, undo, conflicts, merges, the judge
-argument-hint: "status | intent <words> | clarify <words> | debug | explain <anything> | review [<anything>] | impact <anything> | study <topic> | loops | init | go | undo <ID> | conflicts | merge-check | inflight | judge status | judge setup | judge calibrate | models"
-allowed-tools: Bash({iaso} status:*), Bash({iaso} brief:*), Bash({iaso} explain:*), Bash({iaso} why:*), Bash({iaso} review:*), Bash({iaso} impact:*), Bash({iaso} debug:*), Bash({iaso} study propose:*), Bash({iaso} study gather:*), Bash({iaso} study add:*), Bash({iaso} study storyboard:*), Bash({iaso} study render:*), Bash({iaso} study frames:*), Bash({iaso} study check:*), Bash({iaso} show:*), Bash({iaso} resolve:*), Bash({iaso} align:*), Bash({iaso} init:*), Bash({iaso} plugin migrate:*), Bash({iaso} clarify --wait:*), Bash({iaso} question:*), Bash({iaso} intent:*), Bash({iaso} validate:*), Bash({iaso} conflicts:*), Bash({iaso} conflict propose:*), Bash({iaso} merge-check:*), Bash({iaso} tests ask-waiver:*), Bash({iaso} inflight:*), Bash({iaso} loops:*), Bash({iaso} judge status:*), Bash({iaso} judge setup:*), Bash({iaso} judge calibrate:*), Bash({iaso} models:*), Bash(git add .iaso:*)
+description: iaso in plain words - status, intent, explain, review, debug, impact, study, loops, ideas, overview, go, undo, conflicts, merges, the judge
+argument-hint: "status | intent <words> | clarify <words> | debug | explain <anything> | review [<anything>] | impact <anything> | study <topic> | loops | idea <words> | ideas | overview | init | go | undo <ID> | conflicts | merge-check | inflight | judge status | judge setup | judge calibrate | models"
+allowed-tools: Bash({iaso} status:*), Bash({iaso} brief:*), Bash({iaso} explain:*), Bash({iaso} why:*), Bash({iaso} review:*), Bash({iaso} impact:*), Bash({iaso} debug:*), Bash({iaso} study propose:*), Bash({iaso} study gather:*), Bash({iaso} study add:*), Bash({iaso} study storyboard:*), Bash({iaso} study render:*), Bash({iaso} study frames:*), Bash({iaso} study check:*), Bash({iaso} show:*), Bash({iaso} resolve:*), Bash({iaso} align:*), Bash({iaso} init:*), Bash({iaso} plugin migrate:*), Bash({iaso} clarify --wait:*), Bash({iaso} question:*), Bash({iaso} intent:*), Bash({iaso} validate:*), Bash({iaso} conflicts:*), Bash({iaso} conflict propose:*), Bash({iaso} merge-check:*), Bash({iaso} tests ask-waiver:*), Bash({iaso} inflight:*), Bash({iaso} loops:*), Bash({iaso} ideas:*), Bash({iaso} overview:*), Bash({iaso} judge status:*), Bash({iaso} judge setup:*), Bash({iaso} judge calibrate:*), Bash({iaso} models:*), Bash(git add .iaso:*)
 ---
 The owner asked: `/iaso $ARGUMENTS`.
 
@@ -69,8 +69,8 @@ checks nothing of the request and answers `ask` with iaso's judge's questions, o
 - `debug` (also "what is stuck?", "what went wrong in iaso?", "is iaso fixing itself?"):
   run `{iaso} debug` (it lists the cases, running nothing; `{iaso} debug run` reruns them, with
   `--dry-run` when they only want to know what it would do) and tell
-  them in their terms what iaso could not settle on its own and what still needs them; the
-  routine fixes iaso made quietly stay out unless they ask for them. Never a record number,
+  them in their terms what iaso could not settle on its own, what it fixed and what still
+  needs them. Never a record number,
   a link or a command: those are yours, in the iaso-debug skill. A behaviour that changed
   under one of their decisions reaches them as one question through the question tool, which
   you pass on as the iaso-records skill says. You decide nothing for them. iaso reruns its
@@ -99,6 +99,30 @@ checks nothing of the request and answers `ask` with iaso's judge's questions, o
   `{iaso} loops send <X> --text "<their words>" --session <this session>`; the session
   working on it reads them before its next step. A refusal is said as it is; open and send
   nothing yourself.
+- `idea <words>`: iaso saved the words as the owner's idea before you read them, or its line
+  says why not. Confirm in one line, naming the idea it is close to when the line names one,
+  and go on: it starts nothing. Not saved: say why, and never add it as theirs yourself. When
+  they also said how soon, put that to them with `rank` below.
+- `ideas` (also "what did we put off?"): run `{iaso} ideas` (`--closed`: the closed ones and
+  why; `{iaso} ideas show <id>`: one in full) and give them by priority, each with who wrote
+  it and its reason. On their words about one idea:
+  - how soon: `{iaso} ideas rank <id> now|next|later|none --reason <why> --ask`, then ask the
+    question it prints. Without `--ask` the rating is yours, never theirs.
+  - drop it or bring it back: `{iaso} ideas close <id> --reason <theirs>`, `{iaso} ideas
+    restore <id>`.
+  - "look into it", or you coordinate and need to know: research it (the records, the code,
+    outside sources), then `{iaso} ideas research <id> --file <json>` with what you found,
+    each fact with its source, a verdict, the rough effort and risk.
+  - what it is about: `{iaso} ideas link <id> <record, file or fault>`.
+  An idea of your own goes in with `{iaso} ideas add "<idea>" --why <why> --priority <one>
+  --reason <why that one>`; it is marked as yours. Check the list first: one idea, once.
+- "What is next?" (what to work on): run `{iaso} ideas next` and ask the question it prints,
+  word for word. Only on their yes run `{iaso} ideas start <id>`: a new session opens on it.
+  Where no window opens, give them the command it prints, to type in a terminal of their own.
+- `overview` ("where are we?"): run `{iaso} overview` and tell them what is in progress, what
+  waits for them, what is broken and what comes next, the few that matter first; name a list
+  it could not read. In Claude Code the band's overview button opens the same page, live, in
+  the browser: only their press opens it.
 - `inflight` ("what are the other branches working on?"): run `{iaso} inflight` and answer
   with the branches, their one-line intent and the records by title. "drop that work" (the
   owner abandoned a branch's intent): they name the branch; repeat it back ("drop the work

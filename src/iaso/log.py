@@ -463,20 +463,80 @@ def _write_new(paths: IasoPaths, directory: Path, data: bytes,
 # --------------------------------------------------------------------------- scanning
 
 
-def _kind_dirs(paths: IasoPaths, stream: LogStream) -> list[tuple[str, str]]:
-    """``(kind, directory path)`` of every kind directory of ``stream``."""
-    out: dict[str, str] = {}
+def _left_out(paths: IasoPaths) -> Path | None:
+    """The committed entries a work copy leaves out of its log folder (SR-400), approvals among
+    them, taken from git's index into the copy's own cache; None where git leaves none out.
+    Without them every confirmed record read as proposed there, to the judge too. The index is
+    looked at again only when it changed. Telemetry and retired kinds stay out: they are all
+    but a few MB of the log, and no reader needs them."""
+    from iaso.boundary.landing import RETIRED
+
+    git = paths.root / ".git"
     try:
-        with os.scandir(paths.log_dir) as it:
-            for item in it:
-                if (item.is_dir() and _KIND_RE.match(item.name)
-                        and stream_of(item.name) == stream):
-                    out[item.name] = item.path
-    except OSError:
-        pass
+        if git.is_file():
+            git = paths.root / git.read_text(encoding="utf-8").split(":", 1)[1].strip()
+        if not (git / "info" / "sparse-checkout").is_file():
+            return None
+        index = (git / "index").stat()
+        log_rel = paths.log_dir.relative_to(paths.root).as_posix()
+        cache_rel = paths.cache.relative_to(paths.root).as_posix() + "/committed-log/"
+    except (OSError, IndexError, ValueError):
+        return None
+    folder = paths.root / cache_rel / log_rel
+    marker = paths.cache / "committed-log.json"
+    held = _read_json(marker)
+    held = held if isinstance(held, dict) and folder.is_dir() else {}
+    stamp = [index.st_mtime_ns, index.st_size]
+    if held.get("index") == stamp:
+        return folder
+    import subprocess
+
+    def run(*args: str, names: str = "") -> str:
+        return subprocess.run(["git", *args], cwd=paths.root, input=names.encode(), check=True,
+                              capture_output=True, timeout=GIT_BATCH_TIMEOUT_S).stdout.decode()
+
+    had, files = held.get("files") or {}, {}
+    try:
+        for row in run("ls-files", "-t", "-s", "-z", "--", log_rel).split("\0"):
+            head, _, name = row.partition("\t")
+            kind = name.removeprefix(log_rel + "/").partition("/")[0]
+            if head.startswith("S ") and kind not in TELEMETRY_KINDS | RETIRED:
+                files[name] = head.split()[2]       # an archive segment grows: its blob tells
+        fresh = [n for n, blob in files.items() if had.get(n) != blob]
+        if fresh:
+            run("checkout-index", "--ignore-skip-worktree-bits", "-f", "-z", "--stdin",
+                f"--prefix={cache_rel}", names="\0".join(fresh))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return folder if held else None
+    for name in had.keys() - files.keys():      # another branch's, or now on disk itself
+        (paths.root / cache_rel / name).unlink(missing_ok=True)
+    _write_json_atomic(marker, {"index": stamp, "files": files})
+    return folder
+
+
+def _entry_path(paths: IasoPaths, name: str) -> str:
+    """The file of the entry or archive part ``kind/file``, taken from git when left out here."""
+    path = paths.log_entry(name)
+    if not path.is_file() and (left := _left_out(paths)) is not None:
+        path = left / name
+    return str(path)
+
+
+def _kind_dirs(paths: IasoPaths, stream: LogStream) -> list[tuple[str, str]]:
+    """``(kind, directory path)`` of every kind directory of ``stream``; a kind has a second
+    one where git leaves its committed entries out of the checkout (``_left_out``)."""
+    out: set[tuple[str, str]] = set()
+    for folder in filter(None, (paths.log_dir, _left_out(paths))):
+        try:
+            with os.scandir(folder) as it:
+                out |= {(item.name, item.path) for item in it if item.is_dir()
+                        and _KIND_RE.match(item.name) and stream_of(item.name) == stream}
+        except OSError:
+            pass
     if stream_of("test-run") == stream and paths.log_kind_dir("test-run").is_dir():
-        out["test-run"] = str(paths.log_kind_dir("test-run"))   # SR-536: the shared store
-    return sorted(out.items())
+        out = {(kind, path) for kind, path in out if kind != "test-run"}
+        out.add(("test-run", str(paths.log_kind_dir("test-run"))))   # SR-536: the shared store
+    return sorted(out)
 
 
 def _entry_files(directory: str) -> Iterator[os.DirEntry[str]]:
@@ -529,7 +589,7 @@ def _scan_kind(paths: IasoPaths, stream: LogStream, kind: str) -> _Scan:
     """The entry files of one kind through that kind's own pack cache: the stream's pack
     (every kind, parsed) is neither read nor written, so a reader of a few kinds holds
     those kinds only."""
-    scan = _scan_dirs(paths, stream, [(kind, str(paths.log_kind_dir(kind)))],
+    scan = _scan_dirs(paths, stream, [d for d in _kind_dirs(paths, stream) if d[0] == kind],
                       IasoPaths.log_kind_pack, kind)
     if scan.changed:
         _write_json_atomic(paths.log_kind_pack(kind), {"v": PACK_VERSION, "files": scan.fresh})
@@ -583,7 +643,9 @@ def _scan_dirs(paths: IasoPaths, stream: LogStream, dirs: list[tuple[str, str]],
 
 def _parse_entry(data: bytes) -> dict[str, Any] | None:
     try:
-        raw = json.loads(data)
+        # UTF-8 as ``append`` writes it: bytes would let json read UTF-16 or a byte-order mark,
+        # which git's text search (the owner checks) does not see
+        raw = json.loads(data.decode("utf-8"))
     except ValueError:
         return None
     return raw if isinstance(raw, dict) else None
@@ -1233,7 +1295,7 @@ def read_kinds(paths: IasoPaths, stream: LogStream, kinds: Iterable[str],
             folders.add(folder)
         else:                             # a wanted entry in another kind's folder
             try:
-                raws[name] = _parse_entry(_read_file(str(paths.log_entry(name))))
+                raws[name] = _parse_entry(_read_file(_entry_path(paths, name)))
             except OSError:
                 pass
     for folder in sorted(folders):
@@ -1271,12 +1333,12 @@ def last_of(paths: IasoPaths, stream: LogStream, kinds: Collection[str],
             elif (ref := _segment_ref(rest)) is not None:
                 part, number = ref
                 if (folder, part) not in archives:
-                    archives[folder, part] = (paths.log_kind_dir(folder) / part).read_bytes(
-                    ).splitlines()
+                    archives[folder, part] = _read_file(
+                        _entry_path(paths, f"{folder}/{part}")).splitlines()
                 lines = archives[folder, part]
                 raw = _parse_entry(lines[number - 1]) if 0 < number <= len(lines) else None
             else:
-                raw = _parse_entry(_read_file(str(paths.log_entry(name))))
+                raw = _parse_entry(_read_file(_entry_path(paths, name)))
         except (OSError, ValueError):
             continue
         if raw is not None:
@@ -1297,7 +1359,7 @@ def _head(paths: IasoPaths, stream: LogStream, data: dict[str, Any]) -> str | No
         name = str(head.get("name", ""))
         digest = head.get("digest")
         if (isinstance(digest, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", digest)
-                and "/" in name and paths.log_entry(name).is_file()):
+                and "/" in name and Path(_entry_path(paths, name)).is_file()):
             return digest
     entries = _all_entries(paths, stream)
     if not entries:

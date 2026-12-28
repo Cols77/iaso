@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 import threading
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -100,6 +101,51 @@ def test_sr397_ex3_could_not_check_asks_the_owner_and_writes_nothing(core, fake)
     assert "evidence" not in open_core(core.root).index()["SR-001"].fields
 
 
+def test_codex_usage_limit_does_not_file_a_sandbox_defect(core, tmp_path, monkeypatch) -> None:
+    from iaso import debug, modelruns
+    from iaso.understand.dispatch import providers
+
+    quota = "ERROR: You’ve hit your usage limit. Try again at 3:03 PM."
+    codex = tmp_path / "bin" / "codex"
+    codex.parent.mkdir()
+    codex.write_text(f"#!/bin/sh\nprintf '%s\\n' '{quota}' >&2\nexit 1\n", encoding="utf-8")
+    codex.chmod(0o755)
+    monkeypatch.setattr(proofcheck.runmod, "codex_binary", lambda: str(codex))
+    monkeypatch.setattr(providers, "provider_of", lambda *args, **kwargs: ["codex"])
+    flagged = []
+    monkeypatch.setattr(debug, "flag", lambda root, detail: flagged.append(detail))
+
+    rows = proofcheck.evaluate_proofs(core, ["SR-001", "SR-002"])
+
+    assert [row["verdict"] for row in rows] == ["could not check"] * 2
+    assert all(quota in row["summary"] for row in rows)
+    assert flagged == []
+    assert all(not row["limit"] for row in rows)
+    (logged,) = modelruns.read(core.root)
+    assert logged["provider"] == "codex" and logged["status"] == "waiting"
+
+
+def test_evaluator_timeout_is_not_reported_as_a_sandbox_limit(core, monkeypatch) -> None:
+    run = subprocess.run
+
+    def expire_evaluator(argv, *args, **kwargs):
+        if argv[0] == "claude":
+            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+        return run(argv, *args, **kwargs)
+
+    flagged = []
+    monkeypatch.setattr(subprocess, "run", expire_evaluator)
+    monkeypatch.setattr("iaso.debug.flag", lambda root, detail: flagged.append(detail))
+
+    rows = proofcheck.evaluate_proofs(core, ["SR-001"], binary="claude", minutes=1)
+
+    assert rows[0]["verdict"] == "could not check"
+    assert "ran out of time" in rows[0]["summary"]
+    assert flagged == []
+    assert rows[0]["limit"] is False
+    assert "The merge waits" in proofcheck.lines(rows)[0]
+
+
 def test_sr397_ex7_fresh_session_with_only_the_subject_outside_the_repo(core) -> None:
     fake = Fake()
     go(core, ["SR-001"], fake)
@@ -154,7 +200,6 @@ def test_sr397_ex10_the_sandbox_finds_claude_and_reaches_the_judge(core, tmp_pat
     """A case run in the evaluator's sandbox finds the installed claude although the launching
     PATH lost its folder, and reaches the configured judge (stubbed: where iaso reads its key);
     the key is in neither the brief, the message nor the run folder."""
-    import subprocess
     import sys
 
     from understand.providers_helpers import write_command
@@ -249,6 +294,33 @@ def test_one_evaluators_crash_keeps_the_others_verdicts(core, write_record) -> N
     rows = proofcheck.evaluate_proofs(core, ["SR-001", "SR-004"], run=run)
     assert [r["verdict"] for r in rows] == ["verified", "could not check"]
     assert proof.confirmed(open_core(core.root), "SR-001")
+
+
+@pytest.mark.sr("SR-399")
+def test_sr399_the_command_leaves_the_time_cap_to_the_number_of_proofs(
+        core, write_record, monkeypatch) -> None:
+    """report-c665874c: `iaso evaluate proof` passed its own 30 minutes, so one evaluator for
+    six proofs ran out of time. Unnamed, the cap grows with the proofs; named, it wins."""
+    for n in range(4, 8):
+        i = f"SR-00{n}"
+        write_record(core.root, SR.format(id=i))
+        c = open_core(core.root)
+        c.add_link(i, "derives_from", Target(record="INT-001"))
+        proof.set_plan(c, i, f"run the {i} command", "command", evaluator=True)
+    caps: list[int] = []
+
+    def run(root, name, subject, *, minutes=30, **kw):
+        caps.append(minutes)
+        return proofcheck.Verdict(name, "verified", "ok", Path())
+
+    real = proofcheck.evaluate_proofs
+    monkeypatch.setattr(proofcheck, "evaluate_proofs",
+                        lambda c, ids, **kw: real(c, ids, run=run, **kw))
+    six = ["SR-001", "SR-002", "SR-004", "SR-005", "SR-006", "SR-007"]
+    command = ["evaluate", "proof", *six, "--root", str(core.root)]
+    cli.main(command)
+    cli.main([*command, "--max-minutes", "7"])
+    assert caps == [180, 7]     # 30 for each of the six; a named limit wins
 
 
 def test_sr396_ex2_no_pick_raises_before_any_run(core) -> None:
@@ -824,6 +896,17 @@ def test_5b54fe3b_review_the_claude_brief_is_not_the_hermes_one(tmp_path) -> Non
     text = proofcheck.hermes_brief(tmp_path / "ws", tmp_path / "app", "haiku", "claude-code")
     assert "Hermes" not in text and "--host hermes" not in text and "--model" not in text
     assert f"--root {tmp_path / 'ws'}/tree" in text and "--built-tree" in text
+
+
+@pytest.mark.sr("SR-397")
+@pytest.mark.parametrize("host", ["claude-code", "hermes"])
+def test_the_case_command_copies_the_built_tree_only_for_a_proof_about_it(tmp_path, host) -> None:
+    """INT-168 trial, 2026-12-26: the example command always carried --built-tree, so a case
+    about a vague request got the project's whole test suite and its agent spent the case on it."""
+    text = " ".join(proofcheck.hermes_brief(tmp_path / "ws", tmp_path / "app", "m", host).split())
+    commands = [c for c in text.split("`") if c.startswith("iaso evaluate case ")]
+    assert commands and not any("--built-tree" in c for c in commands)
+    assert "Add --built-tree to the case command only when the proof is about the built" in text
 
 
 @pytest.mark.sr("SR-397")

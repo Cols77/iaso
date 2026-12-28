@@ -42,10 +42,10 @@ _PASTE = re.compile(r"^<pasted_content\b[^>]*>(.*?)</pasted_content\b[^>]*>(.*)$
 class Typed:
     """A parsed typed command."""
 
-    # undo | auto-approve | evaluator | coordinator | go | settle | clarify | intent
+    # undo | auto-approve | evaluator | coordinator | go | settle | clarify | intent | idea
     command: str
     ids: tuple[str, ...] = ()          # undo: the ID it names
-    words: str = ""                    # clarify/intent: the request
+    words: str = ""                    # clarify/intent: the request; idea: as typed
     state: str = ""                    # auto-approve: on | off
 
 
@@ -92,6 +92,8 @@ def parse(text: Any) -> Typed | None:
     if verb in ("clarify", "intent") and rest:
         # SR-171, SR-193: the words are the request (intent also opens the loop)
         return Typed(verb, words=" ".join(rest.split()))
+    if verb == "idea" and rest:
+        return Typed("idea", words=rest)    # SR-646: kept as typed, never a request
     if verb == "settle":
         # SR-134 EX-2: the switch is gone, the words are not a request
         return Typed("settle")

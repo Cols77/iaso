@@ -72,9 +72,10 @@ def checked_links(core: Any, raw: Any, plan: Any, request: str | None) -> list[t
 
 
 def bind_links(core: Any, links: list[tuple], intent: str | None, requirements: list[str],
-               decisions: list[str]) -> None:
+               decisions: list[str]) -> list[str]:
+    """Tie earlier answers of the owner to the records they inform; the ids of those records."""
     if not links:
-        return
+        return []
     from iaso.understand.judge import _branch_of
 
     index = core.index()
@@ -109,11 +110,13 @@ def bind_links(core: Any, links: list[tuple], intent: str | None, requirements: 
             )
         )
     core.log_append_many("events", entries)
+    return [str(payload["asked"]["records"][0]["id"]) for _, payload in entries]
 
 
 def evidence_for(core: Any, record: Any) -> list[dict[str, Any]]:
     from iaso.understand.judge import _branch_of
     from iaso.understand.premise import _answer_data, answer_entries, merge_asked, reply_text
+    from iaso.understand.short import is_short
 
     approved, bound, answers, history = _answer_data(core.events())
     applicable = {entry.digest for entry in answer_entries(core, record, verified_only=True)}
@@ -137,6 +140,8 @@ def evidence_for(core: Any, record: Any) -> list[dict[str, Any]]:
                     reason = "same record before renumbering"
                 else:
                     reason = "same version" if version == record.hash else "draft carried forward"
+            elif is_short(asked):
+                status, reason = "excluded", "a short version of the owner's words, no yes to it"
             elif (entry.digest, record.id) in history.inactive:
                 status = (
                     "superseded"

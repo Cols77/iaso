@@ -42,6 +42,8 @@ class EarlyConflict:
     judgment: str = ""               # "" for the same record (deterministic)
     theirs_hash: str = ""            # the other branch's version of the record, when claimed
     ours_label: str = ""             # "" (this work) or, off both branches, the 2nd branch
+    # (theirs, ours) as the question shows them when their words read the same: what differs
+    differ: tuple[str, str] | None = None
 
 
 @dataclass
@@ -66,6 +68,37 @@ def _clip_pair(theirs: str, ours: str, width: int = 160) -> tuple[str, str]:
     start = max(0, at - 20)
     pre = "..." if start else ""
     return pre + _clip(a[start:], width - len(pre)), pre + _clip(b[start:], width - len(pre))
+
+
+def same_start(theirs: str, ours: str) -> bool:
+    """Both read the same as far as an owner would compare them (a claim keeps 160 characters)."""
+    return _clip(theirs, 120) == _clip(ours, 120)
+
+
+def _sides(conflict: EarlyConflict) -> tuple[str, str]:
+    return conflict.differ or _clip_pair(conflict.theirs, conflict.ours)
+
+
+def _differing(theirs: Any, ours: Any) -> tuple[str, str] | None:
+    """Of two versions of a record, only what each says that the other does not, clipped
+    around where they part; None when nothing the owner reads differs."""
+    from iaso.mergedriver.conflicts import field_name, show_value
+    from iaso.model import BOOKKEEPING
+
+    def said(record: Any) -> list[str]:
+        out = []
+        for name, value in [*record.fields.items(), ("body", record.body.strip() or None)]:
+            if name not in BOOKKEEPING and name != "prompt" and value is not None:
+                out += [f"{field_name(name)}: {show_value(name, item)}"
+                        for item in (value if isinstance(value, list) else [value])]
+        return out
+
+    a, b = said(theirs), said(ours)
+    only_a, only_b = [x for x in a if x not in b], [x for x in b if x not in a]
+    if not only_a and not only_b:
+        return None
+    return _clip_pair("; ".join(only_a) or text.EARLY_NOTHING,
+                      "; ".join(only_b) or text.EARLY_NOTHING)
 
 
 def _synthetic(record_id: str, title: str, statement: str) -> Any:
@@ -301,15 +334,25 @@ def check_records(core: Any, mine: Sequence[Any], *, ours: Mapping[str, str] | N
                     continue  # both branches hold the same version: nothing to choose
                 if _not_changed_here(claim, entry, record, planned=record.id in planned):
                     continue  # this branch still holds the version the default replaced
+                # a claim can lag its branch: what the branch holds now decides
+                theirs_now, landed = _now(core, claim, entry, record)
+                now = theirs_now and inflight.substance_of(theirs_now)
+                if now and (landed and now == inflight.substance_of(landed)
+                            or record.id not in planned
+                            and now == inflight.substance_of(record)):
+                    continue  # the default branch, or this one, already says it
                 known = _known(my_branch, every, record.id, claim)
                 if known is not None and not include_known:
                     result.lines.append(known_line(record.id, record.title, known))
                     continue
+                theirs = str(entry.get("text") or claim.get("summary") or "")
+                differ = (_differing(theirs_now, record)
+                          if theirs_now and record.id not in planned
+                          and same_start(theirs, our_text) else None)
                 result.conflicts.append(EarlyConflict(
                     record=record.id, title=record.title, branch=str(claim["branch"]),
-                    claim=str(claim.get("id")), theirs=str(entry.get("text") or
-                                                          claim.get("summary") or ""),
-                    ours=our_text, theirs_hash=str(entry.get("hash") or "")))
+                    claim=str(claim.get("id")), theirs=theirs, ours=our_text,
+                    theirs_hash=str(entry.get("hash") or ""), differ=differ))
                 continue
             if record.id in new_set and feature and feature in (claim.get("features") or []):
                 judge = judge if judge is not None else _backend(core, backend)
@@ -336,6 +379,21 @@ def check_records(core: Any, mine: Sequence[Any], *, ours: Mapping[str, str] | N
                         record.id, record.title, str(claim["branch"]),
                         str(claim.get("summary") or ""), theirs, our_text, why, sure))
     return result
+
+
+def _now(core: Any, claim: Mapping[str, Any], entry: Mapping[str, Any], record: Any
+         ) -> tuple[Any, Any]:
+    """``record`` as the claim's branch holds it now, and as the default branch's tip does
+    (None there for the default branch's own claim, and for what cannot be read)."""
+    from iaso.awareness.publish import default_branch
+
+    branch, default = str(claim.get("branch") or ""), default_branch(core)
+    path = str(entry.get("path") or getattr(record, "path", ""))
+    theirs, tip = inflight.holds_now(core.root, branch, path)
+    if claim.get("since_fork"):
+        return tip, None        # what landed there, never that checkout's later edits
+    return theirs, None if branch == default else inflight.holds_now(
+        core.root, default, path)[1]
 
 
 def overlap_line(record_id: str, title: str, branch: str, summary: str, theirs: str,
@@ -365,20 +423,9 @@ def _not_changed_here(claim: Mapping[str, Any], entry: Mapping[str, Any], record
 
 
 def _same_version(entry: Mapping[str, Any], record: Any, *, planned: bool) -> bool:
-    """The other branch's claimed version IS this one: the same record hash (every field,
-    examples and title included, and the whole statement), never the clipped words a claim
-    keeps for the card. A version only planned (a preview: not written, so not hashed) is
-    never the same."""
-    if planned:
-        return False
-    theirs = str(entry.get("hash") or "")
-    if bool(theirs) and theirs == str(getattr(record, "hash", "") or ""):
-        return True
-    from iaso.model import substance_hash  # SR-469 EX-2: only bookkeeping differs
-
-    substance = str(entry.get("substance") or "")
-    return bool(substance) and substance == substance_hash(
-        getattr(record, "fields", {}) or {}, str(getattr(record, "body", "")))
+    """The other branch's claimed version IS this one (``inflight.same_version``). A version
+    only planned (a preview: not written, so not hashed) is never the same."""
+    return not planned and inflight.same_version(entry, record)
 
 
 # a judge verdict at or above this confidence may say "compatible" on its own (R12, R17)
@@ -485,6 +532,7 @@ def intent_conflicts(core: Any, intent_id: str, *, backend: Any = None,
     agent's own findings alone. SR-608: each verdict given is appended to ``verdicts``
     with the judge's model and version, for the gate's check record."""
     from iaso import query
+    from iaso.judgment.decider import DeciderBackend
 
     index = core.index()
     if intent_id not in index:
@@ -518,7 +566,10 @@ def intent_conflicts(core: Any, intent_id: str, *, backend: Any = None,
         for score, old_id in scored[:limit]:
             if score <= floor or old_id in settled:
                 continue
-            judge = judge if judge is not None else _backend(core, backend)
+            if judge is None:
+                judge = _backend(core, backend)
+                if isinstance(judge, DeciderBackend):
+                    judge.keep_contradictions()     # a rerun asks only what is not judged yet
             verdict, why, _sure = _judge(judge, query.record_text(index[old_id]), new)
             if verdicts is not None and judge is not None:
                 verdicts.append({"new": new.id, "old": old_id, "verdict": verdict,
@@ -607,12 +658,12 @@ def card(conflict: EarlyConflict) -> list[str]:
     input, SR-267: the owner is asked through the question tool, never shown this). On a
     branch that is neither side (``ours_label`` names the second branch) both versions are
     labelled by branch and the answer names a branch, never "this one"."""
+    theirs, ours = _sides(conflict)
     say = (text.EARLY_CARD_SAY_NAMED.format(a=conflict.branch, b=conflict.ours_label)
            if conflict.ours_label else text.EARLY_CARD_SAY.format(branch=conflict.branch))
     return [text.EARLY_CARD_HEAD.format(id=conflict.record, title=conflict.title),
-            text.EARLY_CARD_SIDE.format(label=conflict.branch, text=_clip(conflict.theirs)),
-            text.EARLY_CARD_SIDE.format(label=conflict.ours_label or "this work",
-                                        text=_clip(conflict.ours)),
+            text.EARLY_CARD_SIDE.format(label=conflict.branch, text=theirs),
+            text.EARLY_CARD_SIDE.format(label=conflict.ours_label or "this work", text=ours),
             text.EARLY_CARD_JUDGED.format(judgment=conflict.judgment or text.EARLY_CARD_SAME),
             say]
 
@@ -722,7 +773,7 @@ def requested(session_dir: Any) -> list[Mapping[str, Any]]:
 
 
 def question(conflict: EarlyConflict) -> str:
-    theirs, ours = _clip_pair(conflict.theirs, conflict.ours)
+    theirs, ours = _sides(conflict)
     return text.EARLY_QUESTION.format(branch=conflict.branch, theirs=theirs, ours=ours)
 
 
@@ -756,6 +807,9 @@ def raise_conflicts(core: Any, conflicts: Sequence[EarlyConflict], *,
                               "other": conflict.branch, "hashes": hashes,
                               "texts": {conflict.branch: _clip(conflict.theirs, 240),
                                         me.branch: _clip(conflict.ours, 240)}}
+            if conflict.differ:     # beside the words, which tell what a branch still holds
+                extra["early"]["differ"] = {conflict.branch: conflict.differ[0],
+                                            me.branch: conflict.differ[1]}
         record = decide(core, question(conflict), mine,
                         [theirs, text.EARLY_BOTH], matters=True, decides=decides,
                         derives_from=derives,

@@ -31,7 +31,7 @@ import sys
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 from iaso.cliutil import EXIT_FINDINGS, EXIT_USAGE, add_common, emit, resolve_root
 from iaso.paths import state_dir
@@ -54,6 +54,7 @@ READY_PLAN = ("Nothing in your request needs asking. Build nothing yet: next, wr
               "pass the plan gate (iaso intent gate plan --intent INT-### --findings FILE).")
 NO_THREAD_REQUEST = ("iaso: Codex recorded no request of yours for this thread, so no intent loop "
                      "opens. Trust iaso's hooks in Codex, then send $iaso-intent again.")
+JUDGE_WAIT_S = 75    # longer than the one-minute rate limit; the last retry starts within it
 PROOFS_TASK = "proofs shown"     # the build step's task as the loop's real state draws it
 
 
@@ -389,7 +390,37 @@ def cmd_delivery(core: Any, args: argparse.Namespace) -> int:
     return 0
 
 
+class _JudgeAway(Exception):
+    """No judge answered; ``retry_s`` is when asking again can help, None when it cannot."""
+
+    def __init__(self, said: str, retry_s: float | None) -> None:
+        super().__init__(said)
+        self.retry_s = retry_s
+
+
 def cmd_gate(core: Any, args: argparse.Namespace) -> int:
+    """SR-594 EX-2: with no judge reachable the gate waits and asks again, the whole gate each
+    time since edits go on meanwhile. Past ``JUDGE_WAIT_S`` the change stays pending."""
+    from iaso.api import open_core
+
+    until = time.monotonic() + JUDGE_WAIT_S
+    waited = False
+    while True:
+        try:
+            return _one_gate(core, args)
+        except _JudgeAway as away:
+            if away.retry_s is None or time.monotonic() + away.retry_s > until:
+                print(away, file=sys.stderr)
+                return EXIT_FINDINGS
+            if not waited:
+                print("iaso: no judge answers; waiting for it and asking again", file=sys.stderr,
+                      flush=True)
+            waited = True
+            time.sleep(away.retry_s)
+            core = open_core(core.root)
+
+
+def _one_gate(core: Any, args: argparse.Namespace) -> int:
     if not args.plan_file:
         return _gate(core, args)
     from iaso.log import LogLockTimeout, _Lock
@@ -442,11 +473,11 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
     verdicts: list[dict[str, Any]] = []
     if args.stage == "clarify" and _contradictions(core, args.intent, path, data, verdicts):
         return EXIT_FINDINGS
-    data.pop("judge_down", None)   # an owner's /iaso go releases one refusal only
     if args.stage == "clarify" and _coverage(core, args, path, data):
         return EXIT_FINDINGS
     if args.stage == "plan" and _plan_checks(core, args, path, data):
         return EXIT_FINDINGS
+    data.pop("judge_down", None)   # an owner's /iaso go lets one stage change pass
     _critic(core, args, path, data)
     preview = None
     previous = data.get("presentation")
@@ -521,22 +552,55 @@ def _since(core: Any, data: dict[str, Any]) -> str:
     return opened
 
 
+def _released(core: Any, path: Path, data: Mapping[str, Any]) -> bool:
+    """The owner typed /iaso go since the judge was first found away."""
+    return bool(data.get("judge_down")) and _owner_go_since(core, path.parent.parent.name,
+                                                            data["judge_down"])
+
+
+def _await_judge(path: Path, data: dict[str, Any], stage: str, what: str, notes: Sequence[str],
+                 retry_s: float | None) -> NoReturn:
+    """SR-594: no judge answered, so the change waits (``_JudgeAway``), naming the next step."""
+    data.setdefault("judge_down", _now())    # the first one: a go typed since then counts
+    _stop(path, data, f"the {stage} gate: no judge reachable")
+    raise _JudgeAway("\n".join([
+        *notes, f"iaso: the {stage} gate waits: no judge could be reached to check {what} "
+        "Run the gate again (retry), at the time named above if there is one: it waits for the "
+        "judge again, and passes once the judge answers and nothing is left to settle. The "
+        "owner has nothing to do, but can type /iaso go to pass it without the judge; edits "
+        "go on meanwhile."]), retry_s)
+
+
+def _stage_judge(core: Any, args: argparse.Namespace, path: Path, data: dict[str, Any],
+                 **kind: Any) -> list[dict[str, Any]] | None:
+    """``coverage.judge``'s findings, or None when the owner lets the change pass without it."""
+    from iaso.judgment import JudgmentUnavailable
+    from iaso.judgment.decider import RETRY_S
+    from iaso.understand import coverage
+
+    try:
+        return coverage.judge(core, path.parent.parent.name, args.intent,
+                              requirements_of(core, args.intent), _since(core, data), **kind)
+    except JudgmentUnavailable as exc:
+        if _released(core, path, data):
+            print(f"iaso: {exc}; passed without it at the owner's word", file=sys.stderr)
+            return None
+        _await_judge(path, data, args.stage, f"{args.intent} against the owner's words.",
+                     [f"iaso: {exc}"], None if exc.code == "absent" else RETRY_S)
+
+
 def _coverage(core: Any, args: argparse.Namespace, path: Path, data: dict[str, Any]) -> bool:
     """SR-568: whether the coverage judge's findings hold the clarify gate. Each round's findings
     are printed as questions, all at once; the owner's go lets the gate pass and the findings
     left become labelled assumptions in the stage's summary."""
-    from iaso.understand import coverage
 
     held = data["stages"]["clarify"].get("coverage")
     go = getattr(args, "go", False)
     if go and held is not None:
         found = held
     else:
-        found = coverage.judge(core, path.parent.parent.name, args.intent,
-                               requirements_of(core, args.intent), _since(core, data))
+        found = _stage_judge(core, args, path, data)
         if found is None:
-            print("iaso: the coverage judge could not run; the records were not checked "
-                  "against the owner's words", file=sys.stderr)
             return False
     if go:
         data["stages"]["clarify"] = {**data["stages"]["clarify"], "coverage": None,
@@ -560,7 +624,6 @@ def _plan_checks(core: Any, args: argparse.Namespace, path: Path, data: dict[str
     """SR-571: whether the plan gate holds. A plain check names each example of the intent's
     requirements the plan gives no acceptance test; then one judge run names plan items beyond
     the records or the owner's words, each an owner question."""
-    from iaso.understand import coverage
 
     if not args.plan_file:
         return False
@@ -576,9 +639,7 @@ def _plan_checks(core: Any, args: argparse.Namespace, path: Path, data: dict[str
         print("iaso: the plan gate does not pass: these examples have no acceptance test in the "
               "plan: " + ", ".join(bare), file=sys.stderr)
         return True
-    found = coverage.judge(core, path.parent.parent.name, args.intent,
-                           requirements_of(core, args.intent), _since(core, data),
-                           kind="planscope", extra={"plan": plan})
+    found = _stage_judge(core, args, path, data, kind="planscope", extra={"plan": plan})
     if not found:
         return False
     _stop(path, data, f"the plan gate: {len(found)} plan item(s) beyond the records")
@@ -630,13 +691,15 @@ def _checked(core: Any, intent: str, data: Mapping[str, Any]) -> tuple[list[dict
     return checked, hashlib.sha256(blob).hexdigest()
 
 
-def _logged_verdicts(core: Any, ids: Sequence[str]) -> dict[tuple[str, str], list[dict]]:
-    """Every judge verdict the log holds on ``ids``, by (record, action), oldest first."""
+def _logged_verdicts(core: Any, ids: Sequence[str]) -> dict[tuple[str, str, str], list[dict]]:
+    """Every judge verdict the log holds on ``ids``, by (record, action, pair), oldest first."""
     wanted, out = set(ids), {}
     for entry in core.log_read("events", ["judgment"]):
         p = entry.payload
         if p.get("subject") in wanted:
-            out.setdefault((str(p["subject"]), str(p.get("action") or "")), []).append({
+            # a contradiction verdict is on a pair: each pair is its own question
+            key = (str(p["subject"]), str(p.get("action") or ""), str(p.get("pair") or ""))
+            out.setdefault(key, []).append({
                 "record": p["subject"], "action": p.get("action"), "verdict": p.get("verdict"),
                 "model": str(p.get("backend") or ""),
                 "version": str(p.get("model_version") or p.get("backend") or ""),
@@ -677,6 +740,11 @@ def _with_staleness(core: Any, data: Mapping[str, Any]) -> dict[str, Any]:
     return {**data, "stages": stages_}
 
 
+# the judge was asked about something else, a commit's paths, the owner's message or another
+# record's change, and only names the record: two such answers are to two questions
+ABOUT_ELSE = frozenset({"ownership", "intent-change", "dependency"})
+
+
 def _disagreeing(core: Any, path: Path, data: dict[str, Any], intent: str, stage: str) -> bool:
     """SR-608 EX-3: two models (the judge and its fallback, or the judge and the evaluator)
     that last judged a record of ``intent`` differently hold the gate as one owner question;
@@ -686,9 +754,12 @@ def _disagreeing(core: Any, path: Path, data: dict[str, Any], intent: str, stage
 
     checked, _ = _checked(core, intent, data)
     found = []
-    for (record, action), seen in _logged_verdicts(core, [c["id"] for c in checked]).items():
+    for (record, action, pair), seen in _logged_verdicts(core, [c["id"] for c in checked]).items():
+        if action in ABOUT_ELSE or (action == "contradiction" and not pair):
+            continue        # an older contradiction verdict does not say which pair it was on
         # shortcut: the last two verdicts on a record stand for the same version of it (the
-        # log names no record hash); upgrade when judgment events carry the record's hash
+        # log names no record hash, but for a contradiction's pair); upgrade when every
+        # judgment event carries the record's hash
         last = seen[-2:]
         if len(last) == 2 and last[0]["version"] != last[1]["version"] \
                 and last[0]["verdict"] != last[1]["verdict"]:
@@ -810,29 +881,26 @@ def _contradictions(core: Any, intent: str, path: Path, data: dict[str, Any],
     """report-0ac085dc: whether the clarify gate is held because ``intent`` or one of its
     requirements contradicts a live intent or requirement, confirmed or not, that nothing
     settles; each one is printed with the way out. The agent's findings file does not decide
-    this: the records are judged here. SR-594: a judge that cannot be reached refuses the gate
-    at once, naming the next step (retry, or the owner's /iaso go); nothing stands in for it
-    (INT-029) and no edit waits."""
+    this: the records are judged here. SR-594: a judge that cannot be reached raises
+    ``_JudgeAway``, naming the next step (retry, or the owner's /iaso go); nothing stands in for
+    it (INT-029) and no edit waits."""
     from iaso.awareness import early
 
     try:
-        found, notes = early.intent_conflicts(core, intent, verdicts=verdicts)
+        judge = early._backend(core, None)
+        found, notes = early.intent_conflicts(core, intent, backend=judge, verdicts=verdicts)
     except Exception as exc:  # noqa: BLE001 - a broken check is said, never a crash of the gate
         print(f"iaso: {intent} was not checked against the live records ({exc})",
               file=sys.stderr)
         return False
+    down = [n for n in notes if early.could_not_judge(n.removeprefix("iaso: "))]
+    if down and not _released(core, path, data):
+        judged = sum(not early.could_not_judge(str(v.get("why") or "")) for v in verdicts or ())
+        kept = f" The {judged} pair(s) judged so far are kept." if judged else ""
+        _await_judge(path, data, "clarify", f"{intent} against all the live records.{kept}",
+                     notes, getattr(judge, "retry_s", None))
     for note in notes:
         print(note, file=sys.stderr)
-    down = [n for n in notes if early.could_not_judge(n.removeprefix("iaso: "))]
-    if down and not (data.get("judge_down")
-                     and _owner_go_since(core, path.parent.parent.name, data["judge_down"])):
-        data["judge_down"] = _now()
-        _stop(path, data, "the clarify gate: no judge reachable")
-        print(f"iaso: the clarify gate does not pass: no judge could be reached to check "
-              f"{intent} against the live records. Run the gate again (retry) when the judge "
-              "is back, or ask the owner to type /iaso go to pass it without the judge; "
-              "edits go on meanwhile.", file=sys.stderr)
-        return True
     if not found:
         return False
     _stop(path, data, "the clarify gate: a contradicted record to settle")
@@ -1098,6 +1166,14 @@ def cmd_adopt(core: Any, args: argparse.Namespace) -> int:
         return EXIT_FINDINGS
     old_root, path, data = found[0]
     old_session = path.parent.parent.name
+    if data.get("opening"):   # SR-650: started on an idea: its opening words come along
+        from iaso import ideas
+
+        try:
+            ideas.taken_over(core, session, data)
+        except (OSError, ValueError) as exc:
+            print(f"iaso: {exc}; nothing taken over", file=sys.stderr)
+            return EXIT_FINDINGS
     mine = loop_path(root, session, data["digest"])
     files.write_json_atomic(mine, {**data, "intent": data.get("intent") or args.intent,
                                 "adopted_from": {"root": old_root.as_posix(),
@@ -1168,6 +1244,13 @@ def cmd_drop(core: Any, args: argparse.Namespace) -> int:
             gate.open(open_core(r), held_by, held.message_digest, "handover",
                       "the owner dropped the loop")
     print(f"iaso: {data.get('intent') or 'the loop'} of session {path.parent.parent.name} dropped")
+    if data.get("idea"):   # SR-649: what becomes of the idea is the owner's to say
+        from iaso import ideas
+
+        try:
+            print("\n".join(ideas.dropped(root, data["idea"]["id"])))
+        except (OSError, ValueError) as exc:
+            print(f"iaso: its idea is not back on the list: {exc}", file=sys.stderr)
     return 0
 
 

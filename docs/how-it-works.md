@@ -30,6 +30,13 @@ files you can read, edit and review in git.
   context and notes what changed.
 - **The intent loop.** `/iaso intent <idea>` asks you what it needs to understand the idea,
   writes it down, plans it, and shows the proof you asked for.
+- **The idea ledger.** Ideas for later live in one list on your machine, seen by every session.
+  You add one with `/iaso idea <words>`; agents add theirs, marked as such, and so do the parts
+  a loop puts off. Each has a priority with its reason, and yours wins. At each landing the list
+  is cleaned: built, repeated and long untouched ideas close with a reason and can come back;
+  yours are only asked about. Ask what is next and the first one is proposed; a new session opens
+  on it only on your yes. `/iaso overview` shows it beside the work in progress, the landings, the
+  questions waiting for you and the open faults.
 - **The judge.** An outside model reads what IASO wrote down from your requests and confirms it
   or asks you.
 - **Explain, impact, status.** `iaso explain`, `iaso impact` and `iaso status` answer why

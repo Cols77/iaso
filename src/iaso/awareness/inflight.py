@@ -13,8 +13,8 @@ branch is deleted (abandoned), when its branch MERGED (its tip is reachable from
 branch AND the branch has commits of its own there: see ``merged``), or when the owner drops
 that work. Each RECORD of a claim also clears on its own once it landed (``_unlanded``): the
 commit that wrote it (``commit``, stamped when the claim moves to a tip holding that version)
-is reachable from the default branch, or the default branch holds exactly the claimed
-version (same hash). So a branch merged and then continued never holds its merged records
+is reachable from the default branch, or the default branch says what the claimed version
+says (bookkeeping apart). So a branch merged and then continued never holds its merged records
 against a later change on the default branch. A branch that only took the default
 branch's commits (a fast-forward to ``main``) keeps its claim: its intent is still in
 flight. Readers on a hook path read the ref and the blob from git's files (a loose object)
@@ -301,6 +301,23 @@ def _records_at(root: Path, wanted: Iterable[tuple[str, str]]
     return found
 
 
+def holds_now(root: Path, branch: str, path: str) -> tuple[Any, Any]:
+    """The record file ``path`` as ``branch`` holds it now (its worktree's file, edits not
+    committed included, else its tip), and at its tip; None for one that cannot be read."""
+    from iaso.model import parse_record
+
+    common = gitfiles.common_dir(Path(root))
+    tip = gitfiles.branch_tips(common).get(branch, "") if common is not None else ""
+    at_tip = (_records_at(Path(root), [(tip, path)]) or {}).get((tip, path))
+    tree = next((wt.path for wt in gitfiles.worktrees(Path(root)) if wt.branch == branch), None)
+    if tree is None:
+        return at_tip, at_tip
+    try:
+        return parse_record((tree / path).read_text(encoding="utf-8"), path), at_tip
+    except Exception:  # noqa: BLE001 - not a record there
+        return None, at_tip
+
+
 def versions(root: Path, rev: str, paths: Iterable[str]) -> dict[str, str | None]:
     """``{path: the record hash of that file at rev, or None}`` (one ``git cat-file
     --batch``; a missing or unparsable file is None)."""
@@ -316,8 +333,8 @@ def _unlanded(root: Path, claims: list[dict[str, Any]], *, default: str,
               paths: Mapping[str, str]) -> list[dict[str, Any]]:
     """``claims`` without the records that LANDED on the default branch (R17: a claim
     clears when its branch merges): the commit stamped as writing that version
-    (``commit``) is reachable from the default tip, or the default tip holds exactly the
-    claimed version (same hash). Cached by the default tip, the file and the hash
+    (``commit``) is reachable from the default tip, or the default tip says what the
+    claimed version says (``same_version``). Cached by the default tip, the file and the hash
     (``LANDED_CACHE``) and by the two commits (``publish.contains``); learned with
     ``allow_git`` (one ``git cat-file --batch``, one ``merge-base --is-ancestor`` per
     stamped commit). Claims of the default branch itself are left as they are."""
@@ -334,7 +351,7 @@ def _unlanded(root: Path, claims: list[dict[str, Any]], *, default: str,
     def key(path: str, digest: str) -> str:
         return f"{default_tip}:{path}:{digest}"
 
-    todo: dict[str, tuple[str, str]] = {}
+    todo: dict[str, tuple[str, Mapping[str, Any]]] = {}
     for claim in claims:
         if claim.get("branch") == default:
             continue
@@ -343,12 +360,13 @@ def _unlanded(root: Path, claims: list[dict[str, Any]], *, default: str,
                 continue
             path, digest = _entry_path(record_id, entry, paths), str(entry.get("hash") or "")
             if path and digest and key(path, digest) not in known:
-                todo[key(path, digest)] = (path, digest)
+                todo[key(path, digest)] = (path, entry)
     if todo and learn:
-        held = versions(root, default_tip, {path for path, _digest in todo.values()})
+        held = _records_at(root, {(default_tip, path) for path, _entry in todo.values()})
         if held:
-            for k, (path, digest) in todo.items():
-                known[k] = held.get(path) == digest
+            for k, (path, entry) in todo.items():
+                record = held.get((default_tip, path))
+                known[k] = record is not None and same_version(entry, record)
             _write_json(cache, dict(list(known.items())[-LANDED_MAX:]))
     out: list[dict[str, Any]] = []
     for claim in claims:
@@ -362,7 +380,7 @@ def _unlanded(root: Path, claims: list[dict[str, Any]], *, default: str,
                 path = _entry_path(record_id, entry, paths)
                 digest = str(entry.get("hash") or "")
                 if path and digest and known.get(key(path, digest)):
-                    continue            # the default branch holds exactly this version
+                    continue            # the default branch already says this
                 commit = str(entry.get("commit") or "")
                 if commit and contains(root, commit, default_tip, allow_git=learn):
                     continue            # the commit that wrote this version merged
@@ -440,6 +458,23 @@ def claim_id(branch: str, intent: str | None) -> str:
     return f"{branch}:{intent or '-'}"
 
 
+def same_version(entry: Mapping[str, Any], record: Any) -> bool:
+    """The claimed version ``entry`` IS ``record``: the same hash (every field, examples and
+    title included), or only bookkeeping differs (SR-469 EX-2); never the clipped words a
+    claim keeps for the card."""
+    theirs = str(entry.get("hash") or "")
+    if theirs and theirs == str(getattr(record, "hash", "") or ""):
+        return True
+    substance = str(entry.get("substance") or "")
+    return bool(substance) and substance == substance_of(record)
+
+
+def substance_of(record: Any) -> str:
+    from iaso.model import substance_hash
+
+    return substance_hash(getattr(record, "fields", {}) or {}, str(getattr(record, "body", "")))
+
+
 def record_entry(record: Any) -> dict[str, str]:
     """What a claim keeps of one record: enough for another branch's card."""
     fields = getattr(record, "fields", {}) or {}
@@ -448,9 +483,7 @@ def record_entry(record: Any) -> dict[str, str]:
     entry = {"title": str(getattr(record, "title", "")), "hash": str(getattr(record, "hash", "")),
              "text": _clip(str(text))}
     if hasattr(record, "body"):  # SR-469: the version without its bookkeeping
-        from iaso.model import substance_hash
-
-        entry["substance"] = substance_hash(fields, str(record.body))
+        entry["substance"] = substance_of(record)
     if fields.get("feature"):
         entry["feature"] = str(fields["feature"])
     if getattr(record, "path", ""):

@@ -58,6 +58,19 @@ def test_iaso_records_skill_names_capture_helpers(installed: Path) -> None:
         assert owner_only in skill
 
 
+@pytest.mark.sr("SR-613")
+def test_skills_tell_the_agent_to_link_the_answers_a_record_rests_on(installed: Path) -> None:
+    """The judge is shown only linked answers: an agent that is not told to link them has the
+    owner asked again. The example in the document is one capture takes."""
+    skills = installed / ".claude" / "skills"
+    document = (skills / "iaso-records" / "references" / "capture-doc.md").read_text(
+        encoding="utf-8")
+    for text in (_texts(installed)["iaso-records"], _texts(installed)["iaso-intent"], document):
+        assert "`answer_links`" in text
+    for field in ('"source"', '"target"', '"point"', '"supersedes"'):
+        assert field in document.partition("- `answer_links`")[2], field
+
+
 @pytest.mark.sr("SR-223")
 def test_clarify_skill_states_depths_and_discipline(installed: Path) -> None:
     assert skill_names() == ["iaso-clarify", "iaso-debug", "iaso-intent", "iaso-records",
@@ -66,7 +79,7 @@ def test_clarify_skill_states_depths_and_discipline(installed: Path) -> None:
     skill = path.read_text(encoding="utf-8")
     assert skill.startswith("---\nname: iaso-clarify\n")
     assert "creates or changes intent" in skill.split("---", 2)[1]
-    for words in ("trivial", "incremental", "escalated", "all at once",
+    for words in ("trivial", "incremental", "escalated",
                   "I assume", "recommended", "--matters", "YAGNI",
                   "owner's terms", "\"go\" or \"ok\"", "labelled", "2-3 approaches",
                   "purpose", "iaso clarify", "spec show", "read-back"):
@@ -138,6 +151,25 @@ def test_question_rules_live_in_iaso_records_and_others_point_to_it(installed: P
             assert rule not in text, name
         for gone in ("question pushback", "Never answer, infer or default"):
             assert gone not in text, (name, gone)
+    refs = installed / ".claude" / "skills" / "iaso-records" / "references"
+    for name, text in (("iaso-clarify", texts["iaso-clarify"]),
+                       ("capture-doc.md", (refs / "capture-doc.md").read_text(encoding="utf-8"))):
+        assert "all at once" not in " ".join(text.split()), name
+
+
+@pytest.mark.sr("SR-379")
+def test_clarify_agrees_with_iaso_records_and_the_loop(installed: Path) -> None:
+    """A request is written down only when the owner asks, and only the owner's typed
+    /iaso intent opens a loop: iaso-clarify says neither otherwise."""
+    folder = installed / ".claude" / "skills" / "iaso-clarify"
+    states = " ".join((folder / "references" / "clarify-states.md").read_text(
+        encoding="utf-8").split())
+    skill = " ".join((folder / "SKILL.md").read_text(encoding="utf-8").split())
+    for text in (states, skill):
+        assert "record it as proposed" not in text
+    held = states[states.index("- held"):states.index("With `--json`")]
+    assert "run `iaso intent" not in held
+    assert "`/iaso intent <their words>`" in held and "`/iaso go`" in held
 
 
 @pytest.mark.sr("SR-379")

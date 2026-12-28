@@ -18,6 +18,7 @@ import zoneinfo
 from pathlib import Path
 from typing import Any
 
+from iaso import background
 from iaso.contracts import Job, JobError, JobResult, is_infra
 from iaso.understand import files, jobs, ledger, worker
 
@@ -39,20 +40,90 @@ def enqueue(core: Any, job: Job) -> None:
     return None
 
 
+ELSEWHERE_MAX = 3        # checkouts whose jobs one message puts back: a worker starts in each
+RESTARTS_MAX = 3         # workers started for a job left with no result, then it is given up
+
+
+def retry_elsewhere(core: Any, session: str) -> None:
+    """``retry_failed`` for this session's judge jobs in the repository's other checkouts, and a
+    worker for those left with no result (theirs died): an answer about a branch's version is
+    judged there, where this session's hooks never run."""
+    from iaso import log
+    from iaso.api import open_core
+
+    if core is None or os.environ.get("IASO_JOB"):
+        return
+    found: list[tuple[float, Path]] = []
+    for root in log.sibling_roots(core.paths):
+        if files.jobs_dir(root, session).is_dir():
+            results = files.results_dir(root, session)
+            found.append((results.stat().st_mtime if results.is_dir() else 0.0, root))
+    left = ELSEWHERE_MAX
+    for _, root in sorted(found):         # the one served longest ago first: each has its turn
+        if not left:
+            break
+        try:
+            if _retry(open_core(root), session, judging=True) or _left_waiting(root, session):
+                left -= 1
+                results = files.results_dir(root, session)
+                results.mkdir(exist_ok=True)
+                os.utime(results)
+        except Exception:  # noqa: BLE001 - a broken checkout never stops the others
+            continue
+
+
+def _left_waiting(root: Path, session: str) -> bool:
+    """Start a worker for the judge jobs no live one has; False when there is none. A job whose
+    worker died ``RESTARTS_MAX`` times (out of memory) is given up, and that is said once."""
+    lock = files.lock_path(root, session)
+    if lock.exists() and worker._lock_is_held(root, session, lock) \
+            or background.worker_waits(root, session):     # one starting or waiting takes them
+        return False
+    path = files.session_dir(root, session) / "restarts.json"
+    seen = files.read_json(path)
+    before = seen if isinstance(seen, dict) else {}
+    waiting = {job.id: job for job in jobs.pending(root, session)
+               if job.id.startswith("judge-") and before.get(job.id, 0) <= RESTARTS_MAX}
+    if not waiting:
+        return False
+    files.write_json_atomic(path, before | {i: before.get(i, 0) + 1 for i in waiting})
+    lost = [job for i, job in waiting.items() if before.get(i, 0) == RESTARTS_MAX]
+    if lost:
+        ids = dict.fromkeys(str(r.get("id") if isinstance(r, dict) else r) for job in lost
+                            for r in job.inputs.get("records") or ())    # a bare job's are ids
+        worker.say(root, session, (
+            f"iaso: {', '.join(ids) or 'a record'} in {root} is not judged: the judge's worker "
+            f"stopped {RESTARTS_MAX} times before it finished, perhaps out of memory. The "
+            "owner's answer is kept; the next judge job there takes this one up again. Tell the "
+            "owner"))
+    if len(lost) == len(waiting):
+        return False
+    worker.start_detached(root, session)
+    return True
+
+
 def retry_failed(core: Any, session: str) -> list[str]:
     """Queue again the jobs whose result is an error (once per call; the worker runs a
     ``needs`` job before its dependent), when ``due``. Returns the ids put back."""
+    return _retry(core, session)
+
+
+def _retry(core: Any, session: str, *, judging: bool = False) -> list[str]:
+    """``judging``: this session's judge jobs alone, no fixer's case."""
     if core is None or os.environ.get("IASO_JOB"):
         return []
     root = Path(core.root)
     from iaso.understand import selfdebug
-    selfdebug.resume_picked(core, session)   # an answered model chooser runs its case again
+    if not judging:
+        selfdebug.resume_picked(core, session)   # an answered model chooser runs its case again
     again: list[str] = []
     in_row, waits = consecutive_failures(root, session), _waits(root, session)
-    for sid in [session, *_ended(root, session)]:
+    for sid in [session, *(() if judging else _ended(root, session))]:
         for outcome in failures(core, sid):
             if sid != session and not outcome.job.startswith(SELFDEBUG):
                 continue            # only a fixer's case is taken over from a gone session
+            if judging and not outcome.job.startswith("judge-"):
+                continue
             if not due(outcome, in_row, waits=waits) or jobs.load(root, sid, outcome.job) is None:
                 continue
             if sid != session:      # report-1515dad2: a gone session's waiting selfdebug job
@@ -163,7 +234,7 @@ def failures(core: Any, session: str) -> list[JobResult]:
     found = [r for p in sorted(folder.glob("*.json")) if folder.is_dir()
              and (r := jobs.result(root, session, p.stem)) is not None and r.status == "error"
              and not (r.error and r.error.step == CLOSED)
-             and jobs.load(root, session, p.stem) is not None]
+             and jobs.job_path(root, session, p.stem).is_file()]    # not read: some are MBs
     return sorted(found, key=lambda r: (r.started, r.job))
 
 

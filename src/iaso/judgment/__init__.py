@@ -183,6 +183,7 @@ class UnavailableBackend:
 
     name = "unavailable"
     version = "none"
+    retry_s = None      # waiting does not set up a judge
 
     def __init__(self, error: JudgmentUnavailable) -> None:
         self.error = error

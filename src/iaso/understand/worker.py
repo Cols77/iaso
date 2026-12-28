@@ -488,7 +488,12 @@ def _wait_for_work(root: Path, session: str, signs: tuple[Any, ...], here: _Pres
 
 def say(root: Path, session: str, line: str) -> None:
     """A once-per-window line for the agent: it waits in the session's notes for the next
-    prompt hook (``prompt.agent_notes``), as the stop hook's warnings do."""
+    prompt hook (``prompt.agent_notes``), as the stop hook's warnings do: in the checkout the
+    session's hooks run in, which may not be the one whose job says it."""
+    from iaso.understand import loops
+
+    root = loops.session_root([w.path for w in loops.checkouts(Path(root))], session, None,
+                              Path(root))
     path = files.session_dir(Path(root), session) / "agent_notes.json"
     notes = files.read_json(path)
     with contextlib.suppress(OSError):

@@ -83,9 +83,8 @@ def build_case(core: Any, item: Mapping[str, Any]) -> Case | str:
     cannot be rebuilt here. ``"pin": "HEAD"`` takes the link's pin as committed at HEAD (the
     label was made against it), not one refreshed in the working tree since."""
     from iaso.hashing import target_path
-    from iaso.links import _git_text, end_texts
+    from iaso.links import _git_text, end_texts, judged_requirement
     from iaso.model import parse_record
-    from iaso.understand.judge import record_text
     from iaso.understand.repin import diff
 
     record_id, _, position = str(item["link"]).partition("#")
@@ -115,7 +114,7 @@ def build_case(core: Any, item: Mapping[str, Any]) -> Case | str:
     if not change:
         return "no change since the pin (repinned since it was labelled?)"
     return Case(item=item,
-                requirement=f"{record.id}: {record.title}\n{record_text(record)}",
+                requirement=judged_requirement(record, link),
                 link_id=link.id, link_kind=link.kind, path=path,
                 before=texts[0], after=texts[1], diff=change)
 

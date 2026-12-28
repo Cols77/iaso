@@ -136,9 +136,17 @@ def hook_line(interpreter: str, hook: str = HOOK) -> str:
     return f'{launcher.prefix(interpreter)} merge-check --hook {hook} || exit $?'
 
 
+# report-cfaa991c: in iaso's own repository a work copy's merge is checked by the iaso of the tree
+# being merged, not by the checkout that installed the hook. shortcut: only the two hooks that
+# check a merge; the others keep the installed iaso, whose newer checks an older tree may lack.
+_TREE_CODE = ('t=$(git rev-parse --show-toplevel 2>/dev/null)/src\n'
+              '[ -f "$t/iaso/boundary/premerge.py" ] && '
+              'export PYTHONPATH="$t${PYTHONPATH:+:$PYTHONPATH}"\n')
+
+
 def hook_text(interpreter: str) -> str:
     return (f"#!/bin/sh\n{HOOK_MARKER} (written by iaso; a quick check, no test run)\n"
-            + launcher.git_hook_line(interpreter, HOOK, f"merge-check --hook {HOOK}"))
+            + _TREE_CODE + launcher.git_hook_line(interpreter, HOOK, f"merge-check --hook {HOOK}"))
 
 
 def commit_hook_text(interpreter: str) -> str:
@@ -152,6 +160,7 @@ def commit_hook_text(interpreter: str) -> str:
             '|| [ -d "$d/rebase-merge" ] || [ -d "$d/rebase-apply" ] || exit 0\n'
             "if env | grep -q '^GITHEAD_' && grep -qs '" + HOOK_MARKER + "' "
             f'"$(git rev-parse --git-path hooks/{HOOK})"; then exit 0; fi\n'
+            + _TREE_CODE
             + launcher.git_hook_line(interpreter, COMMIT_HOOK,
                                      f"merge-check --hook {COMMIT_HOOK}"))
 
@@ -175,28 +184,32 @@ def land_hook_text(interpreter: str) -> str:
             + launcher.git_hook_line(interpreter, LAND_HOOK, f"merge-check --hook {LAND_HOOK}"))
 
 
+# Exits at once unless the commit adds or changes a log entry that may be in the owner's name: one
+# with the word "owner" or "owner-answer", or an escaped letter that could hide it. A changed entry
+# starts the check whatever it says: iaso never changes one, and ``-G`` sees changed lines only. Git
+# failing (no commit yet) starts it too. ``-a`` and ``--no-renames``: neither a "binary" attribute
+# nor a rename hides an entry.
+_DIFF = "git diff-index --cached --quiet -a --no-renames --no-ext-diff --no-textconv --diff-filter="
+_NO_OWNER_ENTRY = (_DIFF + "MT HEAD -- .iaso/log 2>/dev/null && "
+                   + _DIFF + "A -G'\"owner(-answer)?\"|\\\\u00[2-7]' HEAD -- .iaso/log "
+                   "2>/dev/null && exit 0")
+
+
 def pre_commit_hook_text(interpreter: str) -> str:
-    """pre-commit: its shell line exits at once unless the commit adds a log entry that may be
-    in the owner's name: one with the word ``"owner"``, or an escaped letter that could hide it.
-    Git failing (no commit yet) starts the check. ``-a`` and ``--no-renames``: neither a
-    "binary" attribute nor a rename hides an entry."""
     return (f"#!/bin/sh{NL}{PRE_COMMIT_MARKER} (written by iaso; holds a commit that adds an "
-            f"owner entry the owner store lacks){NL}"
-            "git diff-index --cached --quiet -a --no-renames --no-ext-diff --no-textconv "
-            "--diff-filter=A -G'\"owner\"|\\\\u00[2-7]' HEAD -- .iaso/log 2>/dev/null "
-            f"&& exit 0{NL}"
+            f"owner entry the owner store lacks){NL}{_NO_OWNER_ENTRY}{NL}"
             + launcher.git_hook_line(interpreter, PRE_COMMIT, f"merge-check --hook {PRE_COMMIT}"))
 
 
 def refresh_pre_commit_hook(root: Path) -> None:
     """A repository adopted before the commit check was always on (SR-539) gets its hook, or a
-    new one in place of the one with a switch. A foreign hook is left."""
+    new one in place of one that checks less. A foreign hook is left."""
     import sys
 
     path = hook_path(root, PRE_COMMIT)
     text = path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
     adopted = (HOOK, COMMIT_HOOK, POST_HOOK, LAND_HOOK)
-    if (PRE_COMMIT_MARKER in text and "iaso.preCommitCheck" in text) or (
+    if (PRE_COMMIT_MARKER in text and _NO_OWNER_ENTRY not in text) or (
             not path.exists() and any(hook_state(root, h) == "iaso" for h in adopted)):
         install_pre_commit_hook(root, sys.executable)
 
@@ -215,10 +228,10 @@ def run_pre_commit(core: Any) -> int:
     held = owner_entries(root, first, tree)
     for sha, _ in incoming_heads(root) if held else ():
         added = owner_entries(root, sha, tree)
-        held = [line for line in held if line in added]
+        held = {path: line for path, line in held.items() if path in added}
     if held:
         print(owner_text.COMMIT_HELD)
-        print(NL.join(held))
+        print(NL.join(held.values()))
     return 1 if held else 0
 
 
@@ -340,11 +353,19 @@ def ff_hold_state(root: Path) -> bool:
     return NO_FF in words
 
 
+def _no_ff_marks(root: Path) -> list[str]:
+    """The config keys saying iaso added ``--no-ff``: ``NO_FF_KEY``, and the same key under the
+    name iaso had when an older install wrote it (``ff_hold`` never writes it again)."""
+    found = _git(root, "config", "--bool", "--get-regexp", r"^[a-z]+\.nofastforward$") or ""
+    return [line.split()[0] for line in found.splitlines() if line.endswith(" true")]
+
+
 def ff_release(root: Path, *, dry_run: bool = False) -> bool:
-    """Remove the ``--no-ff`` iaso added (``iaso.noFastForward``); an owner's own option
+    """Remove the ``--no-ff`` iaso added (``_no_ff_marks``); an owner's own option
     stays. Returns whether it changed the config."""
     root = Path(root)
-    if (_git(root, "config", "--bool", "--get", NO_FF_KEY) or "").strip() != "true":
+    marks = _no_ff_marks(root)
+    if not marks:
         return False
     key = _ff_key(root)
     words = [w for w in (_git(root, "config", "--get", key) or "").split() if w != NO_FF]
@@ -354,7 +375,8 @@ def ff_release(root: Path, *, dry_run: bool = False) -> bool:
         _git(root, "config", key, " ".join(words))
     else:
         _git(root, "config", "--unset", key)
-    _git(root, "config", "--unset", NO_FF_KEY)
+    for mark in marks:
+        _git(root, "config", "--unset", mark)
     return True
 
 
@@ -379,6 +401,26 @@ def hook_state(root: Path, hook: str = HOOK) -> str:
         return "iaso" if _is_iaso(path, hook) else "non-iaso"
     except ForeignHookError:
         return "non-iaso"
+
+
+def disabled_hooks(root: Path) -> list[str]:
+    """report-8d97b508: the merge check's hooks that were installed here and that git no longer
+    runs: deleted, renamed, not executable, or left behind by a changed ``core.hooksPath``. The
+    ``--no-ff`` mark or any merge hook of iaso's still there tells they were installed: an
+    install brings them together and every uninstall takes them all away (not so pre-commit and
+    pre-push, which are no sign). A hook of the owner's own is not named.
+    shortcut: a hook edited in place is not seen; the push still judges what it let through."""
+    root = Path(root)
+    if not _no_ff_marks(root) and not any(
+            hook_state(root, hook) == "iaso" for hook in (HOOK, COMMIT_HOOK, POST_HOOK, LAND_HOOK)):
+        return []
+    return [hook for hook in (HOOK, COMMIT_HOOK) if not os.access(hook_path(root, hook), os.X_OK)]
+
+
+def disabled_line(root: Path) -> list[str]:
+    """The line status, the push and the landing say about ``disabled_hooks``."""
+    gone = disabled_hooks(root)
+    return [owner_text.MERGE_HOOKS_GONE.format(hooks=", ".join(gone))] if gone else []
 
 
 # --------------------------------------------------------------------------- the check
@@ -698,63 +740,63 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     return _with_lines(report)
 
 
-def _set_aside(root: Path, tip: str) -> set[tuple[str, str]]:
-    """``ownerstore.aside`` of the answers in ``tip`` that this machine's store holds. Every log
-    entry is one line, in its own file or in an archive."""
-    import json
-
-    from iaso import ownerstore
-
-    found = []
-    for line in (_git(root, "grep", "-h", "-F", '"aside"', tip, "--",
-                      ".iaso/log/approval") or "").splitlines():
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(entry, dict) and ownerstore.recorded(root, entry):
-            found.append(entry)
-    return ownerstore.aside(root, found)
+OWNER_AGAIN = {"config": "makes the setting again in their own terminal",
+               "waiver": "waives it again in their own terminal"}
+OWNER_NEXT = ("the owner takes it out with `git restore --source={base} --staged --worktree "
+              "--ignore-skip-worktree-bits -- {path}` on that branch and commits, and, if it was "
+              "theirs, {again}; another developer's counts once they push it to the remote's "
+              "default branch themselves")
 
 
-def owner_entries(root: Path, base: str, tip: str = "HEAD") -> list[str]:
-    """SR-539: the log entries ``base..tip`` adds that claim ``by: owner`` (an approval, a
-    setting, a waiver) and that the owner store lacks, one line each. ``tip`` is a commit or a
-    tree."""
+def owner_entries(root: Path, base: str, tip: str = "HEAD") -> dict[str, str]:
+    """SR-539: the log entries ``base..tip`` adds or changes that claim to be the owner's word
+    (``ownerstore.claims_owner``) and that neither the owner store nor the remote's default
+    branch holds: path -> the line that says so and what to do next. ``tip`` is a commit or a
+    tree. An old one with no proof is no exception here: ``ownerstore.archive_old`` takes it out
+    of the default branch at the landing, or at the first push, so it holds none (EX-4)."""
     import json
 
     from iaso import ownerstore
 
     root = Path(root)
-    out: list[str] = []
-    added = (_git(root, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=A", base, tip,
-                  "--", ".iaso/log") or "").split("\0")
-    aside: set[tuple[str, str]] | None = None
-    for path in sorted(p for p in added if p.endswith(".json")):
+    out: dict[str, str] = {}
+    fields = (_git(root, "diff", "--name-status", "-z", "--no-renames", "--diff-filter=AMT", base,
+                   tip, "--", ".iaso/log") or "").split("\0")
+    changes = [(p, s) for p, s in zip(fields[1::2], fields[::2], strict=False)
+               if p.endswith(".json")]
+    if len(changes) > 50:    # one read of them all, not one git run each
+        found = subprocess.run(["git", "grep", "--no-color", "-a", "-l", "-z", "-E",
+                                r'"owner(-answer)?"|\\u00[2-7]', tip, "--", ".iaso/log"],
+                               cwd=root, capture_output=True, text=True, check=False)
+        if found.returncode in (0, 1):      # 1: none; anything else: read them one by one
+            named = set(found.stdout.split("\0"))
+            changes = [(p, s) for p, s in changes if f"{tip}:{p}" in named]
+    for path, status in sorted(changes):
         try:
             entry = json.loads(_git(root, "show", f"{tip}:{path}") or "")
         except ValueError:
             continue
-        payload = entry.get("payload") if isinstance(entry, dict) else None
-        if isinstance(payload, dict) and payload.get("by") == "owner" \
-                and not ownerstore.recorded(root, entry):
-            if aside is None:
-                aside = _set_aside(root, tip)
-            if ownerstore.is_aside(root, entry, aside):
-                continue
-            dec = ownerstore.choice_of(entry)[0]
-            again = f"; iaso conflict ask {dec} asks the owner again" if dec else ""
-            out.append(f"  {entry.get('kind')} entry {path} says it is the owner's; the owner "
-                       f"store does not hold it{again}")
+        if isinstance(entry, dict) and ownerstore.claims_owner(entry) \
+                and not ownerstore.recorded(root, entry) and not ownerstore.on_remote(
+                    root, path.removeprefix(".iaso/log/"), entry):
+            kind = str(entry.get("kind"))
+            changed = "" if status == "A" else ", and it was changed after it was saved"
+            following = OWNER_NEXT.format(base=base[:12], path=path, again=OWNER_AGAIN.get(
+                kind, "answers when iaso asks again"))
+            out[path] = (f"  {kind} entry {path} says it is the owner's; the owner store does "
+                         f"not hold it{changed}; {following}")
     return out
 
 
 def owner_holds(root: Path, base: str, tip: str = "HEAD") -> list[str]:
-    """SR-539: ``owner_entries``, and each new ``freeze`` path, one line each."""
+    """SR-539: ``owner_entries``, and each new ``freeze`` path, one line each. From nothing (the
+    first push of a project) every path would be new: they count from the local default branch."""
     import yaml
 
     root = Path(root)
-    out = owner_entries(root, base, tip)
+    out = list(owner_entries(root, base, tip).values())
+    if _git(root, "cat-file", "-e", f"{base}^{{commit}}") is None:
+        base = (_git(root, "merge-base", default_branch_of(root), tip) or tip).strip()
 
     def frozen(rev: str) -> set[str]:
         try:
@@ -786,19 +828,42 @@ def _untraced(core: Any, base: str, paths: Sequence[str], tips: Sequence[str],
 
 def open_questions_on(core: Any, required: Sequence[str]) -> list[dict[str, Any]]:
     """SR-260 EX-30: the judge's questions still waiting for the owner, in every session
-    (``judge.open_questions``), that ask about a record of ``required``: ``{key, question,
-    records, titles}``. Unreadable questions name nothing (the status line's rule)."""
+    of this checkout and, from a work copy, of the main one, whose questions hold the landing
+    too (``judge.open_questions``), that ask about a record of ``required``: ``{key, question,
+    records, titles}``, judged against this checkout's records. Another work copy's questions
+    hold nothing here. Unreadable questions name nothing (the status line's rule)."""
     want = set(required)
     if not want:
         return []
+    from iaso.api import open_core
+    from iaso.understand import judge
+    from iaso.workcopy import _git as git_out
+    from iaso.workcopy import main_root
+
     index = core.index()
     rows: list[dict[str, Any]] = []
     seen: set[str] = set()
-    for path in sorted((state_dir(Path(core.root)) / "session").glob("*/judge_questions.json")):
+    here = Path(core.root).resolve()
+    reads = {here: (core, judge.QuestionRead(core))}
+    try:
+        prefix = git_out(here, "rev-parse", "--show-prefix").strip()   # iaso in a subfolder
+        roots = list(dict.fromkeys((here, (main_root(here) / prefix).resolve())))
+    except (OSError, RuntimeError):     # not a git checkout
+        roots = [here]
+    filed = [(root, path) for root in roots
+             for path in sorted((state_dir(root) / "session").glob("*/judge_questions.json"))]
+    for root, path in filed:
         try:
-            from iaso.understand import judge
-
-            asked = judge.open_questions(core, path.parent.name)
+            if root != here and root not in reads:
+                # a work copy lacks most of the log: main says which of its questions are open
+                main = open_core(root)
+                reads[root] = (main, judge.QuestionRead(main))
+            asked = judge.open_questions(reads[root][0], path.parent.name, read=reads[root][1])
+            if root != here:    # one about a wording this branch replaced holds nothing here
+                asked = [q for q in asked if str(q.get("job") or "").startswith(judge.OWN_LIFE)
+                         or any(str(r.get("id")) in index
+                                and index[str(r.get("id"))].hash == r.get("hash")
+                                for r in q.get("records") or () if isinstance(r, Mapping))]
         except Exception:  # noqa: BLE001
             continue
         for question in asked:
@@ -1191,15 +1256,20 @@ def owner_lines(report: Any) -> list[str]:
 
 def hold_lines(report: Any, into: str) -> list[str]:
     """The questions, failing tests and unproven deliveries that hold a merge (SR-260 EX-28,
-    EX-30), by title (a premerge or a merge-check report)."""
+    EX-30), by title (a premerge or a merge-check report); a question also in its own words,
+    with its options, so the agent asks exactly it and the answer is matched to it."""
     out: list[str] = []
     held = getattr(report, "into_default", True)   # DEC-271: a work branch only lists them
     questions = getattr(report, "questions", ())
     if questions:
         out.append(owner_text.PREMERGE_QUESTIONS_HEADER.format(
             held=f" ({owner_text.PREMERGE_HELD})" if held else ""))
-        out.extend(_capped([owner_text.PREMERGE_QUESTION.format(title=title)
-                            for q in questions for title in q.get("titles") or q["records"]]))
+        out.extend(_capped([owner_text.PREMERGE_QUESTION.format(
+            title='", "'.join(q.get("titles") or q["records"]),
+            question=" ".join(str(q.get("question") or q.get("key") or "").split()),
+            options=" / ".join(str(o.get("label")) for o in q.get("options") or ()
+                               if isinstance(o, Mapping)))
+            for q in questions]))
     sets = getattr(report, "unapproved_sets", ())
     if sets:    # SR-516: what the landing changes in an escalated set waits for the judge
         out.append(owner_text.PREMERGE_SETS_HEADER)
@@ -1477,7 +1547,9 @@ def _passed(root: Path) -> bool:
 def _start_landing(root: Path, before_ref: str = "ORIG_HEAD", checked: bool = False) -> int:
     """SR-296: work that landed on the default branch (a merge commit or a fast-forward)
     starts the landing job, detached, so the hook stays within its time limit. ``checked``: a
-    fast-forward the check just passed; a merge commit is looked up (``_passed``)."""
+    fast-forward the check just passed; a merge commit is looked up (``_passed``). Every merge
+    gets the whole job, one made with the check's hooks gone too (the owner's answers on SR-286
+    and SR-296): that is said here, and the next push judges what no check covered."""
     try:
         here = (_git(root, "symbolic-ref", "--short", "-q", "HEAD") or "").strip()
         if here == default_branch_of(root):
@@ -1488,6 +1560,8 @@ def _start_landing(root: Path, before_ref: str = "ORIG_HEAD", checked: bool = Fa
                 from iaso.boundary import landing
 
                 landing.spawn(root, head, before, checked or _passed(root))
+                for line in disabled_line(root):
+                    print(line)
     except Exception:  # noqa: BLE001 - advisory: never fails the hook
         pass
     return 0

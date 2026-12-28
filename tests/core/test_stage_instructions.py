@@ -92,6 +92,7 @@ def test_592_the_prompt_says_the_stage_once_per_stage(repo: Path, hook_input) ->
 
     assert not says("hello")
     _at(repo, "clarify")
+    assert not says("/iaso idea a dark theme")     # SR-646: an idea gets its confirmation only
     assert says("hello there")
     assert not says("and another thing")
     stages.advance(repo, INTENT)

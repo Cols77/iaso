@@ -161,7 +161,7 @@ PREMERGE_SETS_HEADER = ("records this merge changes in a set that needs the judg
 PREMERGE_SET = "  \"{title}\" waits for the judge to approve: {waiting}"
 PREMERGE_HELD = "they hold the merge"   # DEC-271: only a merge into the default branch
 PREMERGE_QUESTION = ("  a question waits for you on \"{title}\"; the agent asks it with the "
-                     "question tool (the merge check's JSON report carries it)")
+                     "question tool in exactly these words: \"{question}\" (options: {options})")
 PREMERGE_FAILING_HEADER = ("acceptance tests this merge can affect have no passing run on the "
                            "current code ({held}the agent runs them):")
 PREMERGE_VERIFY_UNAVAILABLE = ("  the test evidence could not be read ({error}); it holds the "
@@ -226,6 +226,8 @@ FF_UNDONE = ("iaso: so {into} was put back where it was and nothing is recorded 
              "\"merge {merging}\" to bring it in as a merge that waits until this is settled")
 FF_NOT_UNDONE = ("iaso: {into} could not be put back ({why}); say \"undo the merge of "
                  "{merging}\" before anything else")
+MERGE_HOOKS_GONE = ("iaso: the merge check is switched off here, git no longer runs its hooks "
+                    "({hooks}); say \"install the merge check again\"")
 FOREIGN_POST_HOOK = ("iaso: your own post-merge hook was kept; say \"call iaso from my "
                      "post-merge hook\" so a fast-forward of the main branch is checked too")
 FOREIGN_LAND_HOOK = ("iaso: your own post-commit hook was kept; say \"call iaso from my "
@@ -291,6 +293,14 @@ MORE_OVERLAPS = "iaso: +{n} more also being changed elsewhere (/iaso status)"
 # one line per record however many branches change it (each old self-fix branch carries it)
 OVERLAP_MANY = 'iaso: {id} "{title}" is also being changed on {n} branches: {branches}'
 OVERLAP_MORE_BRANCHES = " and {n} more (/iaso status)"
+# the other branch changes code the record is linked to, not the record: a shared file
+OVERLAP_SHARED = ('iaso: {id} "{title}" is linked to code that branch {branch} also changes '
+                  "(the record itself is not changed there)")
+OVERLAP_SHARED_MANY = ('iaso: {id} "{title}" is linked to code that {n} branches also change '
+                       "(the record itself is not changed there): {branches}")
+OVERLAP_ALSO_SHARED = "; its linked code (not the record) also changes on {branches}"
+OVERLAP_ALSO_SHARED_COUNT = ("; its linked code (not the record) also changes on {n} more "
+                             "(/iaso status)")
 OVERLAP_CARD = "{n} also changed on {labels}"
 OVERLAP_CARD_ASCII = "overlap {n} ({labels})"
 # R17: a change that already landed on the default branch after this branch started from
@@ -320,6 +330,7 @@ EARLY_CARD_SAY = ("  Ask the owner with the question tool ({branch}'s, this one,
 EARLY_CARD_SAY_NAMED = ("  Ask the owner with the question tool ({a}'s, {b}'s, or both); "
                         "never in prose")
 EARLY_QUESTION = 'Branch {branch} says "{theirs}"; this request says "{ours}": which one, or both?'
+EARLY_NOTHING = "nothing there"              # a side with no words the other one lacks
 EARLY_THEIRS = "{branch}'s version"          # every option names its branch: the answer
 # words that name "this side" only from the raising branch's point of view: shown on another
 # branch, they become "<raising branch>'s version"
@@ -366,6 +377,24 @@ INFLIGHT_LINE = '  {branch}: "{summary}" ({records})'
 STEP_READING = "reading your answer"
 STEP_CHECKING = "checking your request"
 STEP_JUDGING = "judging {n} records"
+# SR-614: the owner's words became too long for the judge: a shorter version they confirm
+SHORT_HEADER = "Too long"
+SHORT_QUESTION = ("What you said before is now too long to check in one go ({size:,} characters "
+                  "with what goes with it; {limit:,} fit). Here it is in short:\n\n{short}\n\n"
+                  "Is this short version right? If not, type your own version in the text box, or "
+                  "an edited copy of this one: that settles it.")
+SHORT_YES = "Yes, the short version is right"
+SHORT_YES_MEANS = "It is read in place of the long text from now on; the long text is kept."
+SHORT_NO = "No, it is wrong or incomplete"
+SHORT_NO_MEANS = "With nothing typed, you are asked once more, for your own words."
+# after a refused version: their own words, never another version
+SHORT_OWN_QUESTION = ("This short version of what you said was wrong:\n\n"
+                      "{short}\n\nWhat did you say, in your own words? Type it in the text box.")
+SHORT_TYPE = "I will type it"
+SHORT_TYPE_MEANS = "Type it in the text box: it is read in place of the long text, as you wrote it."
+SHORT_LEAVE = "Leave it for now"
+SHORT_OWN = "My own version, or a correction"     # never shown: what a typed reply is read as
+SHORT_LEAVE_MEANS = "What rests on these words stays unchecked, and you are not asked again."
 STEP_JUDGING_BACKLOG = "judging the backlog"
 # SR-336: a question a study proposed ahead of it serves
 STUDY_FIRST = "Study it first"
@@ -378,6 +407,22 @@ NOT_AN_ANSWER = ('The owner replied to the question "{question}" in their own wo
                  "That is not an answer: nothing was closed and the question stays open. Answer "
                  "what they asked, or make the change they asked for, then ask the same "
                  "question again through the question tool, with that change made.")
+CONFIRM_HEADER = "Your answer"
+CONFIRM_QUESTION = ('You answered "{said}" to the question "{question}" iaso is not sure it '
+                    "understood. It reads your answer as: {reading}\n\nIs that what you meant?")
+CONFIRM_YES = "Yes, that is what I meant"
+CONFIRM_YES_MEANS = "Your answer counts, read that way, with the words you typed."
+CONFIRM_NO = "No, ask me again"
+CONFIRM_NO_MEANS = "Nothing is taken from it, and the first question comes back."
+CONFIRM_ASK = ('The owner replied to the question "{question}" in their own words: "{said}". '
+               "iaso's reader is not sure what that answers, so nothing was closed yet. Do not "
+               "ask the same question again: ask this one now with the question tool, exactly "
+               "as given here, nothing added or left out:\n{ask}")
+CONFIRM_LATE = ('The owner has answered the question "{question}" since iaso asked how to read '
+                "their earlier reply: that later answer stands, and this one changes nothing.")
+NOTE_ADDED = ('The owner picked "{answer}" for the question "{question}" and wrote beside it: '
+              '"{note}". The pick counts and the note is kept with it. Follow the note too; if '
+              "the two pull apart, ask them which they mean.")
 REPLY_NOT_READ = ('The owner replied to the question "{question}" in their own words: "{said}". '
                   "The reply could not be read yet, so the question stays open. Ask the same "
                   "question again through the question tool.")

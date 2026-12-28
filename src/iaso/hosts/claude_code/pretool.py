@@ -48,6 +48,9 @@ REASON_WORDS = re.compile(r"\b(because|since|reason|why|so that|so it|so the)\b"
 def incomplete_question(tool_input: dict[str, Any]) -> str:
     """SR-267 EX-5 (DEC-437): what a question-tool call lacks, or "" when it is complete. Each
     option needs a description (its consequence); the "(Recommended)" one also needs its reason."""
+    if tool_input.get("answers") or tool_input.get("annotations"):
+        return ("iaso: the answers and notes of a question are the owner's to write. Ask it "
+                "again with the questions alone.")
     items = tool_input.get("questions") or []
     wording = [q["question"] for q in items
                if isinstance(q, dict) and isinstance(q.get("question"), str)]
