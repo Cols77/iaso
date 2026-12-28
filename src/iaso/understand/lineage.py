@@ -116,6 +116,7 @@ def bind_links(core: Any, links: list[tuple], intent: str | None, requirements: 
 def evidence_for(core: Any, record: Any) -> list[dict[str, Any]]:
     from iaso.understand.judge import _branch_of
     from iaso.understand.premise import _answer_data, answer_entries, merge_asked, reply_text
+    from iaso.understand.short import is_short
 
     approved, bound, answers, history = _answer_data(core.events())
     applicable = {entry.digest for entry in answer_entries(core, record, verified_only=True)}
@@ -139,6 +140,8 @@ def evidence_for(core: Any, record: Any) -> list[dict[str, Any]]:
                     reason = "same record before renumbering"
                 else:
                     reason = "same version" if version == record.hash else "draft carried forward"
+            elif is_short(asked):
+                status, reason = "excluded", "a short version of the owner's words, no yes to it"
             elif (entry.digest, record.id) in history.inactive:
                 status = (
                     "superseded"
