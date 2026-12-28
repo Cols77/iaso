@@ -6,7 +6,6 @@ from __future__ import annotations
 import re
 from datetime import date
 from pathlib import Path
-from typing import Any
 
 UNTIL = "2027-01-11"   # the last day, YYYY-MM-DD; a later one is held for the owner
 RULES = ("links", "stages", "wording", "readings")
@@ -14,40 +13,41 @@ FILE = "src/iaso/trial.py"
 _UNTIL = re.compile(r'^UNTIL = "(\d{4}-\d{2}-\d{2}|)"(?: +#[^\n]*)?$', re.M)
 
 
+def _relaxed() -> set[str]:
+    """The rules this machine's file (``~/.config/iaso/trial``) relaxes: all four, but for each
+    ``<rule>: off`` line. No file, or a line that says something else, relaxes none."""
+    try:
+        text = (Path.home() / ".config" / "iaso" / "trial").read_text(encoding="utf-8")
+    except (OSError, RuntimeError, UnicodeError):
+        return set()
+    lines = {" ".join(line.split()) for line in text.splitlines()} - {"", "on"}
+    off = {rule for rule in RULES if f"{rule}: off" in lines}
+    return set(RULES) - off if len(off) == len(lines) else set()
+
+
 def started() -> bool:
-    """This machine opted in (``~/.config/iaso/trial``) to a trial that has a date, past or not."""
+    """This machine opted in to a trial that has a date, past or not."""
     try:
         date.fromisoformat(UNTIL)
-        return (Path.home() / ".config" / "iaso" / "trial").is_file()
-    except (ValueError, OSError, RuntimeError):
+    except ValueError:
         return False
+    return bool(_relaxed())
 
 
-def on(config: Any, rule: str, today: date | None = None) -> bool:
-    """``rule`` is relaxed here and now. Anything unreadable means the check works as before."""
-    return (getattr(getattr(config, "trial", None), rule, None) is True and started()
+def on(rule: str, today: date | None = None) -> bool:
+    """``rule`` is relaxed on this machine now, in every project. Anything unreadable means the
+    check works as before."""
+    return (started() and rule in _relaxed()
             and (today or date.today()) <= date.fromisoformat(UNTIL))
 
 
 def holds(root: Path, base: str, tip: str) -> list[str]:
     """SR-703 EX-11: what ``base..tip`` does to start, stretch or widen the trial, one line each.
     Of a change to this file only two are free: an earlier or empty end date, and its removal."""
-    import yaml
-
     from iaso.boundary.premerge import _git
 
     def text(rev: str, path: str) -> str:
         return _git(root, "show", f"{rev}:{path}") or ""
-
-    def off(rev: str) -> set[str]:
-        try:
-            data = yaml.safe_load(text(rev, ".iaso/config.yaml")) or {}
-        except yaml.YAMLError:
-            return set()
-        if not isinstance(data, dict) or "trial" not in data:
-            return set()
-        rules = data["trial"]
-        return {r for r in RULES if not isinstance(rules, dict) or rules.get(r, True) is not True}
 
     out = []
     before, after = text(base, FILE), text(tip, FILE)
@@ -59,5 +59,4 @@ def holds(root: Path, base: str, tip: str) -> list[str]:
         out.append(f"  {FILE}: what decides that a check is relaxed changes")
     if _git(root, "ls-tree", "--name-only", tip, f"{FILE.removesuffix('.py')}/"):
         out.append(f"  {FILE.removesuffix('.py')}/ would take the place of {FILE}")
-    return out + [f"  the trial would relax the {r} check again in this project"
-                  for r in sorted(off(base) - off(tip))]
+    return out

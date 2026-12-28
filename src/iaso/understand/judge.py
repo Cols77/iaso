@@ -1768,7 +1768,7 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
     dropped: dict[str, list[str]] = {}      # SR-496: record id -> guards a new path drops
     limits: dict[str, list[str]] = {}       # SR-703: record id -> limits the owner never said
     only_limits: set[str] = set()           # ... and nothing else found on them
-    as_they_stand = trial.on(core.config, "readings")
+    as_they_stand = trial.on("readings")
     for raw in answer.get("verdicts") or ():
         if not isinstance(raw, Mapping) or str(raw.get("id")) not in asked:
             continue

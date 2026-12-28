@@ -41,12 +41,12 @@ def _deny(reason: str) -> dict[str, Any]:
                                    "permissionDecisionReason": reason}}
 
 
-def _allow(root: Path | str, locked: str, who: tuple[str, str]) -> dict[str, Any]:
+def _allow(root: Path | str, locked: str) -> dict[str, Any]:
     """Nothing refuses the call. SR-703: during the trial, the stage's first change to a file it
     locks (``locked``) says so, with the stage and the next step."""
     from iaso import stages
 
-    if not locked or not stages.warns(root, who):
+    if not locked or not stages.warns(root):
         return {}
     return {"hookSpecificOutput": {
         "hookEventName": "PreToolUse",
@@ -340,7 +340,7 @@ def decide(root: Path | str, session: str, tool: str,
     than the host's 10 s, and a call whose guard is cut runs unchecked. Questions with identical
     wording are kept apart by ``incomplete_question``, which has them asked in separate calls
     (SR-611). ``data``: the hook's input."""
-    locked, who = "", (session, str((data or {}).get("agent_id") or ""))
+    locked = ""
     if tool_input is not None:
         from iaso.guard import denied
 
@@ -366,7 +366,7 @@ def decide(root: Path | str, session: str, tool: str,
         try:
             rel = _rel(root, _edit_path(tool_input))
             reason = _row_named(stages.frozen(root, rel), rel)
-            if reason and stages.let_through(root, rel, who):
+            if reason and stages.let_through(root, rel):
                 locked, reason = rel, ""
         except Exception:  # noqa: BLE001 - a hook never blocks on its own failure
             reason = ""
@@ -383,7 +383,7 @@ def decide(root: Path | str, session: str, tool: str,
             held = [rel for rel in targets if stages.frozen(root, rel)]
             if record is not None:
                 reason = _row_named(RECORD_REASON, record)
-            elif held and all([stages.let_through(root, rel, who) for rel in held]):
+            elif held and all([stages.let_through(root, rel) for rel in held]):
                 locked, reason = held[0], ""
             else:
                 reason = _row_named(stages.frozen(root, held[0]), held[0]) if held else ""
@@ -404,11 +404,11 @@ def decide(root: Path | str, session: str, tool: str,
                          "first; run it again if it still stands.")
     shell = tool == "Bash" and shell_writes(str((tool_input or {}).get("command") or ""), root)
     if not (tool in EDIT_TOOLS or shell) or not session:
-        return _allow(root, locked, who)
+        return _allow(root, locked)
     path = str((tool_input or {}).get("file_path") or "").replace("\\", "/")
     if ".." not in path and re.search(r"\.iaso/session/[^/]+/diagrams/", path):
         # a card's diagram is drawn while the card is open (SR-146), as gate.sh lets it
-        return _allow(root, locked, who)
+        return _allow(root, locked)
     from iaso.understand import files
 
     state = files.gate_from_json(files.read_json(files.gate_path(Path(root), session)))
@@ -417,9 +417,9 @@ def decide(root: Path | str, session: str, tool: str,
 
         conflict = refusal(Path(root).resolve(), session, tool, tool_input or {}) \
             if tool in EDIT_TOOLS else ""
-        return _deny(conflict) if conflict else _allow(root, locked, who)
+        return _deny(conflict) if conflict else _allow(root, locked)
     if _unrelated_to_hold(root, session, state, path):
-        return _allow(root, locked, who)   # SR-378: only an edit that touches the held record waits
+        return _allow(root, locked)   # SR-378: only an edit that touches the held record waits
     reason = state.reason if state.reason and "\\" not in state.reason else FALLBACK_REASON
     if not shell and reason.startswith(INTENT_CHANGE_PREFIX):
         from iaso.understand.cmd_clarify import prompt_fragment

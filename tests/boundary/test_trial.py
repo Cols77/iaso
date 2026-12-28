@@ -1,8 +1,9 @@
 """SR-703 (INT-189): the two-week trial. Each of its four relaxed checks is tried with the trial
-running, over, not turned on here, and switched off by the project; then what still holds."""
+running, over, not turned on here, and switched off for the machine; then what still holds."""
 
 from __future__ import annotations
 
+import io
 import json
 import sys
 from datetime import date, timedelta
@@ -19,11 +20,22 @@ sys.path += [str(Path(__file__).resolve().parents[1] / lane) for lane in ("host"
 from conftest import git
 from core.test_gate_record import _status
 from core.test_repin_cascade import Judge
-from core.test_stage_wiring import SESSION, _denied, _edit, _low, _run, loop  # noqa: F401
+from core.test_stage_wiring import (  # noqa: F401
+    QUESTION,
+    _answer,
+    _denied,
+    _edit,
+    _judge_question,
+    _low,
+    _run,
+    loop,
+)
 from merge_helpers import commit, write
 from mergedriver.mdhelpers import conflicted, ex, parse, record
 from mergedriver.test_commit_hold import _adopted
 from mergedriver.test_commit_hold import _git as _hooked
+from mergedriver.test_merge_holds import delivered  # noqa: F401
+from mergedriver.test_untraced_hold import MUL, _lanes, _merge
 from test_push_new_work import _push, landings  # noqa: F401
 from test_report import SR3, base  # noqa: F401
 from test_stop_stale import (  # noqa: F401
@@ -42,7 +54,7 @@ from understand.test_judge_questions import answer, applied_on, notes, written
 
 from iaso import links, stages, trial, trial_list
 from iaso.api import open_core
-from iaso.boundary import merge_report, premerge
+from iaso.boundary import merge_report, one_question, premerge, render
 from iaso.boundary.premerge import install_post_hook
 from iaso.capture import proof
 from iaso.capture.capture import capture
@@ -61,31 +73,16 @@ def _day(n: int) -> str:
 
 @pytest.fixture
 def running(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The trial's last day is a week ahead, this machine opted in and an Opus is at work."""
+    """The trial's last day is a week ahead and this machine opted in."""
     _opt_in()
-    _model("claude-opus-5-6")
-    for name in ("IASO_SESSION_ID", "IASO_TRANSCRIPTS_DIR"):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", SESSION)
     monkeypatch.setattr(trial, "UNTIL", _day(7))
 
 
-def _opt_in() -> None:
+def _opt_in(*off: str) -> None:
+    """The machine's own file: the trial is on, but for the rules in ``off``."""
     path = Path.home() / ".config" / "iaso" / "trial"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("on\n", encoding="utf-8")
-
-
-def _model(name: str, agent: str = "") -> None:
-    """The next reply of the session, or of its sub-agent, is ``name``'s, then a long result."""
-    path = Path.home() / ".claude" / "projects" / "p" / SESSION
-    path = path / "subagents" / f"agent-{agent}.jsonl" if agent else path.with_suffix(".jsonl")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as file:
-        for row in ({"type": "assistant", "message": {"model": name}},
-                    {"type": "assistant", "message": {"model": "<synthetic>"}},
-                    {"type": "user", "message": {"content": '"assistant" ' + "x" * 300_000}}):
-            file.write(json.dumps(row) + "\n")
+    path.write_text("\n".join(["on", *(f"{r}: off" for r in off)]) + "\n", encoding="utf-8")
 
 
 def _at_plan(root: Path) -> None:
@@ -93,42 +90,33 @@ def _at_plan(root: Path) -> None:
     stages.advance(root, "INT-001")
 
 
-def _off(root: Path, *rules: str) -> None:
-    """The project switches ``rules`` off (kept out of git, which a merge check would compare)."""
-    write(root, ".iaso/config.yaml", "trial: {" + ", ".join(f"{r}: false" for r in rules) + "}\n")
-
-
 # ---- one case per relaxed check: True when the check stopped the work or asked the owner -------
 
 
 @pytest.fixture
 def stops(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, hook_input: Any):
-    def links_(off: tuple[str, ...]) -> bool:
+    def links_() -> bool:
         root = request.getfixturevalue("project")
-        _off(root, *off)
         start_turn(root)
         edit(root, "src/calc.py", CHANGED)
         return _block(run_stop(root, hook_input, verify=_verify())) is not None
 
-    def stages_(off: tuple[str, ...]) -> bool:
+    def stages_() -> bool:
         root = request.getfixturevalue("repo")
-        _off(root, *off)
         _at_plan(root)
         return bool(_denied(_edit(root, "src/x.py")))
 
-    def wording(off: tuple[str, ...]) -> bool:
+    def wording() -> bool:
         root = request.getfixturevalue("repo")
-        _off(root, *off)
         return bool(_clash(root, monkeypatch, keeps=True))
 
-    def readings(off: tuple[str, ...]) -> bool:
+    def readings() -> bool:
         root = request.getfixturevalue("world")
-        _off(root, *off)
         _narrow(root)
         return bool(written(root))
 
     cases = {"links": links_, "stages": stages_, "wording": wording, "readings": readings}
-    return lambda rule, off=(): cases[rule](off)
+    return lambda rule: cases[rule]()
 
 
 def _clash(root: Path, monkeypatch: pytest.MonkeyPatch, keeps: bool) -> list[Any]:
@@ -170,21 +158,35 @@ def test_a_machine_that_did_not_opt_in_is_unchanged(
 
 @pytest.mark.parametrize("rule", RULES)
 @pytest.mark.parametrize("own", [True, False])
-def test_a_project_switching_one_rule_off_brings_back_only_that_check(
+def test_a_machine_switching_one_rule_off_brings_back_only_that_check(
         rule: str, own: bool, stops, running) -> None:
     """EX-10: its own check stops the work again; with the three others off it stays relaxed."""
-    off = (rule,) if own else tuple(r for r in RULES if r != rule)
-    assert stops(rule, off) is own
+    _opt_in(*((rule,) if own else (r for r in RULES if r != rule)))
+    assert stops(rule) is own
+
+
+@pytest.mark.parametrize("rule", RULES)
+def test_a_project_cannot_switch_a_rule_off(rule: str, repo: Path, running) -> None:
+    """EX-10: nothing in a project's own settings is read."""
+    write(repo, ".iaso/config.yaml", f"trial: {{{rule}: false}}\n")
+    open_core(repo)
+    assert trial.on(rule)
+
+
+def test_a_machine_file_that_says_something_else_relaxes_nothing(running) -> None:
+    path = Path.home() / ".config" / "iaso" / "trial"
+    for text in ("on\nlink: off\n", "stages: of\n", "off\n"):
+        path.write_text(text, encoding="utf-8")
+        assert not any(trial.on(r) for r in RULES), text
 
 
 def test_the_last_day_still_counts_and_an_unreadable_date_does_not(
-        running, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    config = open_core(repo).config
+        running, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(trial, "UNTIL", _day(0))
-    assert trial.on(config, "links")
+    assert trial.on("links")
     for bad in ("", "soon", "2027-13-40"):
         monkeypatch.setattr(trial, "UNTIL", bad)
-        assert not trial.on(config, "links") and not trial.started()
+        assert not trial.on("links") and not trial.started()
 
 
 # ---- links -------------------------------------------------------------------------------------
@@ -320,22 +322,39 @@ def _warning(got: dict) -> str:
     return str(got.get("hookSpecificOutput", {}).get("additionalContext") or "")
 
 
-def test_a_source_file_is_refused_while_the_questions_are_open(
-        repo: Path, tmp_path: Path, running) -> None:
-    """EX-17: the edit, the file on disk and the gate, all as without the trial."""
-    wt = tmp_path / "wt"
-    write(repo, "src/x.py", "x = 1\n")
-    commit(repo, "x")
-    git(repo, "worktree", "add", "-q", "-b", "wt", str(wt))
-    stages.set_stage(wt, "INT-001", "clarify")
-    assert _denied(_edit(wt, "src/x.py"))
-    assert _denied(pretool.decide(wt, SESSION, "Bash", {"command": "touch src/x.py"}))
-    file = wt / "src/x.py"
-    assert not file.stat().st_mode & 0o200
-    file.chmod(0o644)
-    file.write_text("x = 2\n", encoding="utf-8")
-    with pytest.raises(stages.FrozenChanged):
-        stages.advance(wt, "INT-001")
+def test_a_source_file_is_edited_while_the_questions_are_open(
+        loop: Path, running) -> None:  # noqa: F811
+    """EX-17: the edit and the shell go through with the stage's one warning."""
+    stages.set_stage(loop, "INT-001", "clarify")
+    _judge_question(loop, QUESTION)
+    first = _edit(loop, "src/x.py")
+    assert "INT-001 is at clarify" in _warning(first) and not _denied(first)
+    assert pretool.decide(loop, "s1", "Bash", {"command": "touch src/x.py"}) == {}
+    assert all(p.stat().st_mode & 0o200 for p in loop.glob("*.md"))
+
+
+def test_a_warned_edit_does_not_pass_the_clarify_gate(
+        loop: Path, tmp_path: Path, running) -> None:  # noqa: F811
+    """EX-22: with a question open, an agent that already edits code tries the gate, then done."""
+    _judge_question(loop, QUESTION)
+    assert not _denied(_edit(loop, "src/x.py"))
+    write(loop, "src/x.py", "x = 2\n")
+    gate = ("gate", "clarify", "--intent", "INT-001", "--findings", _low(tmp_path))
+    assert _run(loop, *gate) == 1 and _run(loop, "done", "--intent", "INT-001") != 0
+    assert stages.active(loop)[1] == "clarify"
+    _answer(loop, QUESTION)
+    assert _run(loop, *gate) == 0
+    assert stages.active(loop) == ("INT-001", "plan")
+
+
+@pytest.mark.parametrize("model", ["claude-opus-5-6", "claude-sonnet-5-6", "gpt-5.5-codex", ""])
+def test_any_model_gets_the_warning(model: str, repo: Path, running) -> None:
+    """EX-18: the session's model and a helper's, known to the host or not."""
+    _at_plan(repo)
+    edit_ = {"file_path": str(repo / "src/x.py")}
+    got = pretool.decide(repo, "s1", "Edit", edit_, {"model": model, "agent_id": "a1"})
+    assert "INT-001 is at plan" in _warning(got) and not _denied(got)
+    assert pretool.decide(repo, "s1", "Edit", edit_, {"model": model}) == {}    # said once
 
 
 def test_a_locked_file_is_edited_with_one_warning_per_stage(
@@ -354,7 +373,7 @@ def test_a_locked_file_is_edited_with_one_warning_per_stage(
     assert second == {}
     write(wt, "src/x.py", "x = 2\n")
     assert stages.advance(wt, "INT-001") == "build"     # the edit does not hold the gate either
-    shell = pretool.decide(wt, SESSION, "Bash", {"command": "touch .iaso/config.yaml"})
+    shell = pretool.decide(wt, "s1", "Bash", {"command": "touch .iaso/config.yaml"})
     assert "INT-001 is at build" in _warning(shell)      # a new stage warns once again
 
 
@@ -372,39 +391,38 @@ def test_a_record_file_still_refuses_a_direct_edit(repo: Path, running) -> None:
     _at_plan(repo)
     path = ".iaso/requirements/SR-001.md"
     assert _denied(_edit(repo, path))
-    assert _denied(pretool.decide(repo, SESSION, "Bash", {"command": f"touch src/x.py {path}"}))
+    assert _denied(pretool.decide(repo, "s1", "Bash", {"command": f"touch src/x.py {path}"}))
 
 
-@pytest.mark.parametrize("model", ["claude-sonnet-5-6", "claude-fable-5-2", ""])
-def test_any_model_but_opus_is_refused_as_without_the_trial(
-        model: str, repo: Path, tmp_path: Path, running) -> None:
-    """EX-18: the edit, the shell and the file on disk; also when the model is not known."""
-    wt = tmp_path / "wt"
-    write(repo, "src/x.py", "x = 1\n")
-    commit(repo, "x")
-    git(repo, "worktree", "add", "-q", "-b", "wt", str(wt))
-    _model(model) if model else next(Path.home().rglob(f"{SESSION}.jsonl")).unlink()
-    _at_plan(wt)
-    assert _denied(_edit(wt, "src/x.py"))
-    assert _denied(pretool.decide(wt, SESSION, "Bash", {"command": "touch src/x.py"}))
-    assert not (wt / "src/x.py").stat().st_mode & 0o200
-    _model("claude-opus-5-6")     # the owner switches to Opus: from its first reply on it warns
-    assert "INT-001 is at plan" in _warning(_edit(wt, "src/x.py"))
-    write(wt, "src/x.py", "x = 2\n")
-    _model("claude-sonnet-5-6")   # and back: refused again, but what Opus did holds no gate
-    assert _denied(_edit(wt, "src/x.py"))
-    assert stages.advance(wt, "INT-001") == "build"
+def test_a_warning_never_skips_the_checks_of_the_calls_after_it(
+        repo: Path, running, capsys: pytest.CaptureFixture[str]) -> None:
+    """A host that sends several edits at once: the first only warns, the second is refused."""
+    import time
 
+    from iaso.hosts import neutral
 
-def test_a_helper_is_judged_by_its_own_model(repo: Path, running) -> None:
-    """EX-18"""
     _at_plan(repo)
-    _model("claude-haiku-5-5", agent="a1")
-    _model("claude-opus-5-6", agent="a2")
-    edit_ = {"file_path": str(repo / "src/x.py")}
-    for agent, refused in (("a1", True), ("a2", False), ("a3", True)):
-        got = pretool.decide(repo, SESSION, "Edit", edit_, {"agent_id": agent})
-        assert bool(_denied(got)) is refused, agent
+    neutral.run_tool_guard(
+        {"session_id": "s1", "cwd": str(repo)},
+        [("Edit", {"file_path": str(repo / "src/x.py")}),
+         ("Edit", {"file_path": str(repo / ".iaso/requirements/SR-001.md")})],
+        root=str(repo), start=time.monotonic())
+    assert _denied(json.loads(capsys.readouterr().out))
+
+
+def test_a_host_that_shows_only_refusals_gets_the_warning_with_the_next_prompt(
+        repo: Path, running, capsys: pytest.CaptureFixture[str]) -> None:
+    import time
+
+    from iaso.hosts import neutral
+
+    _at_plan(repo)
+    neutral.run_tool_guard({"session_id": "s1", "cwd": str(repo)},
+                           [("Edit", {"file_path": str(repo / "src/x.py")})],
+                           root=str(repo), start=time.monotonic())
+    assert not _denied(json.loads(capsys.readouterr().out or "{}"))
+    (kept,) = repo.rglob("agent_notes.json")
+    assert "INT-001 is at plan" in kept.read_text(encoding="utf-8")
 
 
 def test_a_record_changed_at_build_reopens_its_gates(
@@ -539,36 +557,28 @@ def _switch(until: str, more: str = "") -> str:
 
 
 @pytest.mark.parametrize(("before", "after", "held"), [
-    ((None, ""), (_switch("2027-01-10"), ""), "until 2027-01-10"),
-    ((_switch("2027-01-10"), ""), (_switch("2027-01-20"), ""), "until 2027-01-20"),
-    ((_switch(""), ""), (_switch("2027-01-10"), ""), "until 2027-01-10"),
-    ((_switch("2027-01-10"), ""), (_switch("2027-01-10", "on = True\n"), ""), "decides"),
-    ((_switch(""), ""), (_switch("", "on = True\n"), ""), "decides"),
-    ((_switch("2027-01-10"), ""), ("UNTIL = str(9999)\n", ""), "decides"),
-    ((_switch(""), ""), ('UNTIL = "" or "2099-12-31"\n', ""), "decides"),
-    ((_switch("2027-01-10"), ""), ('UNTIL = "2027-01-10"; UNTIL = "2099-12-31"\n', ""), "decides"),
-    ((_switch("2027-01-10", "\n"), ""), (_switch("2027-01-10", 'UNTIL = "2099-12-31"\n'), ""),
-     "decides"),
-    ((_switch("2027-01-10"), "trial:\n"), (_switch("2027-01-10"), ""), "relax the links check"),
-    ((_switch("2027-01-10"), "trial: {links: false}\n"), (_switch("2027-01-10"), ""),
-     "relax the links check"),
-    ((_switch("2027-01-10"), "trial: false\n"), (_switch("2027-01-10"), "trial: {links: false}\n"),
-     "relax the stages check"),
-    ((_switch("2027-01-10"), ""), (_switch("2027-01-05"), ""), ""),
-    ((_switch("2027-01-10"), ""), (_switch(""), ""), ""),
-    ((_switch("2027-01-10"), ""), (None, ""), ""),
-    ((_switch("2027-01-10"), ""), (_switch("2027-01-10"), "trial: {links: false}\n"), ""),
-    ((None, ""), (_switch(""), ""), "decides"),     # removed (free), then back in another form
+    (None, _switch("2027-01-10"), "until 2027-01-10"),
+    (_switch("2027-01-10"), _switch("2027-01-20"), "until 2027-01-20"),
+    (_switch(""), _switch("2027-01-10"), "until 2027-01-10"),
+    (_switch("2027-01-10"), _switch("2027-01-10", "on = True\n"), "decides"),
+    (_switch(""), _switch("", "on = True\n"), "decides"),
+    (_switch("2027-01-10"), "UNTIL = str(9999)\n", "decides"),
+    (_switch(""), 'UNTIL = "" or "2099-12-31"\n', "decides"),
+    (_switch("2027-01-10"), 'UNTIL = "2027-01-10"; UNTIL = "2099-12-31"\n', "decides"),
+    (_switch("2027-01-10", "\n"), _switch("2027-01-10", 'UNTIL = "2099-12-31"\n'), "decides"),
+    (_switch("2027-01-10"), _switch("2027-01-05"), ""),
+    (_switch("2027-01-10"), _switch(""), ""),
+    (_switch("2027-01-10"), None, ""),
+    (None, _switch(""), "decides"),     # removed (free), then back in another form
 ])
 def test_starting_or_extending_the_trial_is_held_and_ending_it_is_not(
-        repo: Path, before, after, held: str) -> None:
+        repo: Path, before: str | None, after: str | None, held: str) -> None:
     """EX-11"""
-    def put(state: tuple[str | None, str]) -> None:
-        for path, text in (("src/iaso/trial.py", state[0]), (".iaso/config.yaml", state[1])):
-            write(repo, path, text or "")
-            if text is None:
-                (repo / path).unlink()
-        write(repo, "notes.txt", f"{state}\n")
+    def put(text: str | None) -> None:
+        write(repo, trial.FILE, text or "")
+        if text is None:
+            (repo / trial.FILE).unlink()
+        write(repo, "notes.txt", f"{text}\n")
 
     put(before)
     commit(repo, "before")
@@ -665,3 +675,254 @@ def test_a_failing_test_and_a_contradiction_still_hold(moved, monkeypatch) -> No
 
     clean = merge_report(open_core(root), "HEAD", run_full=False)
     assert exit_code(replace(clean, contradictions=(), failing={"SR-001": ["t"]})) == 5
+
+
+def test_code_no_requirement_covers_still_holds(tmp_path: Path, running) -> None:
+    """EX-23: a branch adds code no requirement covers and nothing is recorded for it."""
+    root, _ = _lanes(tmp_path, {"src/mul.py": MUL})
+    report = _merge(root)
+    assert report.exit == 1 and "src/mul.py" in "\n".join(render(report))
+
+
+def test_a_missing_proof_still_holds(
+        loop: Path, delivered, tmp_path: Path, running, capsys) -> None:  # noqa: F811
+    """EX-24: calling the loop done, then landing, with a proof still to be shown."""
+    for stage in ("clarify", "plan"):
+        assert _run(loop, "gate", stage, "--intent", "INT-001", "--findings", _low(tmp_path)) == 0
+    capsys.readouterr()
+    assert _run(loop, "done", "--intent", "INT-001") != 0
+    assert "SR-040" in capsys.readouterr().err and stages.active(loop) == ("INT-001", "build")
+    root, _ = delivered
+    git(root, "merge", "-q", "--no-commit", "--no-ff", "--no-verify", "feat-x")
+    report = premerge.check(open_core(root))
+    assert [r["id"] for r in report.proofs] == ["SR-001"] and report.exit == 5
+
+
+def test_an_unrecorded_change_to_a_covered_file_is_still_told(
+        project: Path, hook_input, running) -> None:  # noqa: F811
+    """EX-25: a function added to a file a requirement covers, with nothing recorded."""
+    from iaso import stale
+    from iaso.hosts.claude_code import edit_check
+
+    stale.ensure_linkmap(open_core(project))
+    start_turn(project)
+    edit(project, "src/calc.py", CHANGED + "\n\ndef more(a):\n    return a\n")
+    out = io.StringIO()
+    edit_check.main(stdin=io.StringIO(hook_input(
+        "PostToolUse", tool_name="Edit",
+        tool_input={"file_path": str(project / "src/calc.py")})), stdout=out, root=project)
+    assert "SR-001's link to src/calc.py is stale" in out.getvalue()
+    assert "reword SR-001" in out.getvalue()
+
+
+# ---- the one question about a large request's unapproved requirements --------------------------
+
+SID = "test-session"
+UNSAID = "a path outside a normal session leaves unsaid the guard: merge-hold"
+NO_TRY = "the requirement has no example of an attempt to get past the guard: proofs"
+WEAK = "a path outside a normal session replaces with something that does not do its job the " \
+       "guard: judge"
+
+
+def _waiting(root: Path, *titles: str) -> list[str]:
+    """Branch feat adds one requirement per title to a large request, committed; their IDs."""
+    git(root, "checkout", "-q", "-b", "feat")
+    ids = [f"SR-{n:03d}" for n in range(10, 10 + len(titles))]
+    for i, title in zip(ids, titles, strict=True):
+        write(root, f".iaso/requirements/{i}.md",
+              f"---\nid: {i}\ntitle: {title}\nstatement: {title} is done.\n---\n")
+    write(root, ".iaso/intents/INT-002.md",
+          "---\nid: INT-002\ntitle: Large\nquote: q\nreadback: r\nmode: escalated\n"
+          f"members: [{', '.join(ids)}]\n---\n")
+    commit(root, "large request")
+    return ids
+
+
+def _judged(root: Path, record_id: str, verdict: str = "supported", *beyond: str) -> None:
+    core = open_core(root)
+    with as_worker(root, "s1"):
+        core.log_append("events", "verdict", {
+            "id": record_id, "hash": core.index()[record_id].hash, "verdict": verdict,
+            "beyond": list(beyond), "contradicts": ["x"] if verdict == "contradicts" else [],
+            "session": "s1"})
+
+
+def _ask(root: Path) -> tuple[Any, str]:
+    found, said = one_question.ask(open_core(root), None, SID)
+    return found, "\n".join(said)
+
+
+def _reply(root: Path, hook_input, asked: dict, pick: str = one_question.YES) -> str:
+    """The owner's pick through the real answer hook; what the agent is told."""
+    from iaso.hosts.claude_code import question_answer
+
+    out = io.StringIO()
+    payload = hook_input(
+        "PostToolUse", tool_name="AskUserQuestion", tool_input=asked,
+        tool_response={"answers": {asked["questions"][0]["question"]: pick}})
+    assert question_answer.main(stdin=io.StringIO(payload), stdout=out, root=root) == 0
+    return out.getvalue()
+
+
+def _held(root: Path) -> list[str]:
+    """What the landing of feat into main still waits on, of large requests."""
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "--allow-empty", "-m", "answered")
+    git(root, "checkout", "-q", "main")
+    git(root, "merge", "-q", "--no-commit", "--no-ff", "--no-verify", "feat")
+    report = premerge.check(open_core(root))
+    git(root, "merge", "--abort")
+    git(root, "checkout", "-q", "feat")
+    assert ("iaso spec ask" in "\n".join(report.lines)) is bool(report.unapproved_sets)
+    return [i for s in report.unapproved_sets for i in s["waiting"] if i.startswith("SR-")]
+
+
+def test_one_yes_approves_exactly_the_waiting_members(
+        base, running, hook_input) -> None:  # noqa: F811
+    """EX-19: from the command to the landing, through the answer hook."""
+    from iaso import cli
+
+    root, _ = base
+    ids = _waiting(root, "Totals", "Names", "Dates")
+    for i in ids:
+        _judged(root, i)
+    asked, _said = _ask(root)
+    text = asked["questions"][0]["question"]
+    assert all(f"- {t} [" in text for t in ("Totals", "Names", "Dates"))
+    assert not pretool.incomplete_question(asked) and "/iaso explain" in text
+    assert cli.main(["spec", "ask", "--root", str(root)]) == 0
+    assert _held(root) == ids
+    told = _reply(root, hook_input, asked)
+    assert all(f"{i}" in told for i in ids)
+    assert _held(root) == []
+    (approval,) = open_core(root).log_read("events", ["approval"])
+    assert sorted(r["id"] for r in approval.payload["records"]) == ids
+    assert approval.payload["by"] == "owner-answer"
+    write(root, ".iaso/requirements/SR-010.md",
+          "---\nid: SR-010\ntitle: Totals\nstatement: Totals are done twice.\n---\n")
+    assert _held(root) == ["SR-010"]        # reworded later: it waits again, alone
+
+
+def test_the_yes_counts_in_the_work_copy_that_asked(
+        base, tmp_path: Path, running, hook_input) -> None:  # noqa: F811
+    """EX-19: the session's hooks run in main, the question was made in a work copy."""
+    root, _ = base
+    ids = _waiting(root, "Totals")
+    git(root, "checkout", "-q", "main")
+    wt = tmp_path / "wt"
+    git(root, "worktree", "add", "-q", str(wt), "feat")
+    for i in ids:
+        _judged(wt, i)
+    asked, _said = _ask(wt)
+    assert ids[0] in _reply(root, hook_input, asked)
+    assert merge_report_sets(wt) == []
+
+
+def merge_report_sets(root: Path) -> list[Any]:
+    from iaso.boundary.report import _unapproved_sets
+
+    core = open_core(root)
+    return _unapproved_sets(core, "main", git(root, "diff", "--name-only", "main").splitlines())
+
+
+def test_the_one_question_leaves_out_what_a_yes_must_not_settle(
+        base, running, monkeypatch) -> None:  # noqa: F811
+    """EX-20: each is named apart with the reason, and still holds the landing."""
+    from iaso.contracts import Target
+
+    root, _ = base
+    ids = _waiting(root, "Agrees", "Contradicts", "Beyond", "Replaced", "Two versions", "Unsure")
+    open_core(root).add_link("SR-010", "supersedes", Target(record="SR-013"))
+    for i in ids:
+        _judged(root, i, *{"SR-011": ("contradicts",), "SR-012": ("beyond", "adds a limit"),
+                           "SR-015": ("waiting",)}.get(i, ()))
+    monkeypatch.setattr("iaso.awareness.answer.early_decisions", lambda index: [
+        SimpleNamespace(dec="SR-014", record="SR-014")])
+    asked, said = _ask(root)
+    text = asked["questions"][0]["question"]
+    assert "- Agrees [" in text
+    for title, why in (("Contradicts", "did not find that it matches"), ("Unsure", "did not find"),
+                       ("Beyond", "did not find that it matches"), ("Replaced", "replaced it"),
+                       ("Two versions", "choice between two versions")):
+        assert f"- {title} [" not in text
+        assert any(f'"{title}"' in line and why in line for line in said.splitlines()), title
+
+
+def test_a_requirement_with_only_an_unsaid_safeguard_is_listed_with_its_gap(
+        base, running) -> None:  # noqa: F811
+    """DEC-1235: what the text leaves unsaid is shown; a safeguard it weakens keeps it out."""
+    root, _ = base
+    ids = _waiting(root, "Silent", "Untried", "Weakens", "Mixed")
+    for i, beyond in zip(ids, ((UNSAID,), (NO_TRY, UNSAID), (WEAK,),
+                                             (UNSAID, "adds a limit")), strict=True):
+        _judged(root, i, "beyond" if beyond else "supported", *beyond)
+    asked, said = _ask(root)
+    text = asked["questions"][0]["question"]
+    assert "]: does not mention: merge hold\n" in text
+    assert "no example of an attempt to get past: proofs; does not mention: merge hold" in text
+    assert "Weakens" not in text and '"Weakens"' in said
+    assert "Mixed" not in text and '"Mixed"' in said
+
+
+def test_a_no_a_reworded_member_or_the_agents_own_question_approves_nothing(
+        base, running, hook_input) -> None:  # noqa: F811
+    """EX-21"""
+    import copy
+
+    root, _ = base
+    ids = _waiting(root, "Totals", "Names")
+    for i in ids:
+        _judged(root, i)
+    asked, _said = _ask(root)
+    _reply(root, hook_input, asked, one_question.OPTIONS[1]["label"])
+    own = copy.deepcopy(asked)
+    own["questions"][0]["question"] = "Is the blue one fine?"
+    _reply(root, hook_input, own)
+    own["questions"][0]["question"] = asked["questions"][0]["question"].replace("Names", "Colours")
+    assert "approved nothing" in _reply(root, hook_input, own)
+    soft = copy.deepcopy(asked)
+    soft["questions"][0]["options"][0]["description"] = "Nothing much happens."
+    assert "approved nothing" in _reply(root, hook_input, soft)
+    assert not list(open_core(root).log_read("events", ["approval"])) and _held(root) == ids
+    write(root, ".iaso/requirements/SR-011.md",
+          "---\nid: SR-011\ntitle: Names\nstatement: Names are done twice.\n---\n")
+    assert "approved nothing" in _reply(root, hook_input, asked)
+    assert not list(open_core(root).log_read("events", ["approval"])) and _held(root) == ids
+
+
+def test_an_answer_never_approves_more_than_its_question_listed() -> None:
+    """EX-21, at the check every reader of approvals makes."""
+    codes = {i: one_question._code(i, "h") for i in ("SR-010", "SR-011")}
+    logged = {"question": one_question._text([f"- Totals [{codes['SR-010']}]"]),
+              "answer": one_question.YES, "options": one_question.OPTIONS}
+    pins = [{"id": i, "hash": "h"} for i in codes]
+    assert one_question.problem({"records": pins[:1]}, logged) is None
+    assert one_question.problem({"records": pins}, logged)
+    assert one_question.problem({"records": [{"id": "SR-010", "hash": "h2"}]}, logged)
+    assert one_question.problem({"records": pins[:1]}, {**logged, "answer": "No"})
+
+
+def test_the_judge_reads_each_waiting_member_before_the_one_question(
+        base, running, monkeypatch) -> None:  # noqa: F811
+    """EX-26"""
+    from iaso.understand import queue
+
+    queued: list[Any] = []
+    monkeypatch.setattr(queue, "enqueue", lambda core, job: queued.append(job))
+    root, _ = base
+    ids = _waiting(root, "Read", "Unread")
+    for i in ids[:1]:
+        _judged(root, i)
+    asked, said = _ask(root)
+    assert asked is None and "ask again" in said
+    (job,) = queued
+    assert [r["id"] for r in job.inputs["records"]] == ["SR-011"]
+    _judged(root, "SR-011")
+    assert _ask(root)[0] is not None
+
+
+def test_the_one_question_is_not_made_without_the_trial(base) -> None:  # noqa: F811
+    root, _ = base
+    _judged(root, *_waiting(root, "Totals"))
+    asked, said = _ask(root)
+    assert asked is None and "does not run" in said

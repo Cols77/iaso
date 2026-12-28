@@ -564,6 +564,7 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     each start only with time left. Returns the keys of the judge questions the answers were
     matched to."""
     from iaso.api import open_core
+    from iaso.boundary import one_question
     from iaso.mergedriver.conflicts import stage_choice
     from iaso.understand import files, gate, judge
 
@@ -602,6 +603,10 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     digest_of = {id(e): x.digest for x, e in zip(logged, entries, strict=True)}
     _step(ctx, skipped, "early", lambda: lines.extend(_early_answers(
         core, ctx.session_id, live, [digest_of.get(id(e), "") for e in live])))
+    approved = _step(ctx, skipped, "approve-all", lambda: one_question.approve(
+        core, _pending_files(core, ctx.session_id, one_question.ASKED_FILE), live,
+        [digest_of.get(id(e), "") for e in live], lines), []) \
+        if any(map(one_question.asked, live)) else []
     # after the answers are logged: a store it cannot read never costs an answer its entry
     _step(ctx, skipped, "replaced",
           lambda: _say_replaced(core, live, set(matched or ()), key_of, lines))
@@ -610,7 +615,7 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     from iaso.awareness import edit_conflict
 
     edit_conflict.apply_answers(core, ctx.session_id, live)
-    others = _share_proofs(core, live, elsewhere)
+    others = [*_share_proofs(core, live, elsewhere), *approved]
     judge.rejudge(core, ctx.session_id, [
         entry for entry, e in zip(logged, entries, strict=False) if any(e is x for x in live)])
     try:    # SR-514: an answered model chooser queues its case to run again on the pick

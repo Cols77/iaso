@@ -175,6 +175,7 @@ def owner_answer_problem(payload: Mapping[str, Any], answers: Mapping[str, Mappi
     and is the owner's pick to the question iaso filed for that decision
     (``answer.answer_problem``)."""
     from iaso.awareness.answer import answer_problem
+    from iaso.boundary import one_question
 
     digest = str((payload.get("answer") or {}).get("digest"))
     logged = answers.get(digest)
@@ -184,7 +185,8 @@ def owner_answer_problem(payload: Mapping[str, Any], answers: Mapping[str, Mappi
                                if isinstance(r, Mapping)))
     if used.get(digest, decision) != decision:
         return f"owner-answer approval cites an answer that already confirmed {used[digest]}"
-    problem = answer_problem(core, payload, logged)
+    problem = one_question.problem(payload, logged) if one_question.asked(logged) \
+        else answer_problem(core, payload, logged)
     if problem is None:
         used[digest] = decision
     return problem

@@ -342,7 +342,7 @@ def check_records(core: Any, mine: Sequence[Any], *, ours: Mapping[str, str] | N
                             or record.id not in planned
                             and now == inflight.substance_of(record)):
                     continue  # the default branch, or this one, already says it
-                if record.id not in planned and trial.on(core.config, "wording") and (
+                if record.id not in planned and trial.on("wording") and (
                         words := _other_words(core, claim, entry, record)):
                     # DEC-1212: a clash in wording alone waits for the merge
                     judge = judge if judge is not None else _backend(core, backend)

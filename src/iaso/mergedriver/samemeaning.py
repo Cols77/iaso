@@ -48,7 +48,7 @@ def _fixed(value: Any) -> Any:
 def combinable(core: Any, conflict: IntentConflict) -> bool:
     """SR-703: the trial lets one combined version settle this clash. Never for a decision's
     answer, the notes, the owner's own words or a part one side removed."""
-    return trial.on(core.config, "wording") and bool(conflict.fields) and all(
+    return trial.on("wording") and bool(conflict.fields) and all(
         n not in (*NEVER, "quote") and v.get("ours") is not None
         and _fixed(v["ours"]) == _fixed(v.get("theirs")) for n, v in conflict.fields.items())
 

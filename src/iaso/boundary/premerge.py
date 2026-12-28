@@ -1114,7 +1114,7 @@ def _link_problems(core: Any, base: str, paths: Sequence[str],
     changed = set(paths)
     rows = new_stale(core, base, changed, index)
     listed: list[str] = []
-    if trial.on(core.config, "links"):
+    if trial.on("links"):
         held, listed = split_links(core, {r.link for r in rows}, main)
         rows = [r for r in rows if r.link in held]
     stale_links = [f"  {r.link} -> {r.what}" for r in rows]
@@ -1304,6 +1304,10 @@ def hold_lines(report: Any, into: str) -> list[str]:
         out.append(owner_text.PREMERGE_SETS_HEADER)
         out.extend(_capped([owner_text.PREMERGE_SET.format(
             title=r["title"], waiting=", ".join(r["waiting"])) for r in sets]))
+        from iaso import trial
+
+        if trial.on("readings"):    # SR-703 EX-19
+            out.append("  iaso spec ask makes the one question that can approve them")
     failing = getattr(report, "failing_tests", ())
     if failing:
         out.append(owner_text.PREMERGE_FAILING_HEADER.format(

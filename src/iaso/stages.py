@@ -45,7 +45,7 @@ def _write(root: Path | str, intent: str, stage: str) -> None:
     held = _state(root, intent)
     _chmod(root, held.get("fingerprint") or {}, True)   # SR-591: unfreeze, then
     fingerprint = _frozen_files(root, stage)            # freeze this stage's
-    if not (free := relaxed(root, stage)):
+    if not (free := relaxed(root)):
         _chmod(root, fingerprint, False)
     tmp = path.with_suffix(".tmp")
     # a loop (re)starting at clarify is named by its caller, "" until its intent is known: a
@@ -118,7 +118,7 @@ def advance(root: Path | str, intent: str) -> str:
     changed = check_fingerprint(root, intent)
     # changes made while the trial let them through never hold the gate, even after its end date
     held = _state(root, intent)
-    if changed and not (relaxed(root, now) or held.get("relaxed") or held.get("warned")):
+    if changed and not (relaxed(root) or held.get("relaxed") or held.get("warned")):
         if now == "clarify":
             # nothing is earlier to reopen to: the changes (a merge of main, a lock file a
             # tool rewrote, a new file) are reported once and the fingerprint is taken again,
@@ -267,55 +267,18 @@ def _chmod(root: Path | str, rels: Iterable[str], writable: bool) -> None:
             pass
 
 
-def _on_opus(root: Path | str, session: str, agent: str) -> bool:
-    """The model at work is an Opus, by the last reply in Claude Code's own transcript of the
-    session (default: the present one) or of its sub-agent ``agent``. Not known is no."""
-    from iaso.stale import current_session
-    from iaso.understand.recover import transcripts_root
-
-    name = f"{session or current_session(root)}{f'/**/agent-{agent}' if agent else ''}.jsonl"
-    path = max(transcripts_root().glob(f"*/{name}"), key=lambda p: p.stat().st_mtime,
-               default=None)
-    if path is None:
-        return False
-    with path.open("rb") as file:
-        size, span = file.seek(0, 2), 1 << 18
-        while True:   # from the end: a long session's transcript is hundreds of megabytes
-            file.seek(max(0, size - span))
-            for line in reversed(file.read().splitlines()):
-                try:
-                    entry = json.loads(line) if b'"assistant"' in line else {}
-                except ValueError:
-                    continue   # cut by the window
-                model = (entry.get("message") or {}).get("model") \
-                    if entry.get("type") == "assistant" else None
-                if model and model != "<synthetic>" and (agent or not entry.get("isSidechain")):
-                    return "opus" in model.lower()
-            if span >= size:
-                return False
-            span *= 4
-
-
-def relaxed(root: Path | str, stage: str = "", who: tuple[str, str] = ("", "")) -> bool:
-    """SR-703: the trial runs here and an Opus is at work (EX-18), so the lock of ``stage``
-    (default: the present one) warns instead of refusing. Never at clarify: nothing is built
-    while questions are open (EX-17). ``who``: the session and its sub-agent, as a hook gets them.
-    shortcut: a command knows its session only, so a sub-agent's gate or capture counts as the
-    session's model; pass the agent when the host tells commands which one runs them."""
+def relaxed(root: Path | str) -> bool:
+    """SR-703: the trial runs on this machine, so a stage's lock warns instead of refusing: at
+    every stage, clarify included, and whatever model is at work (EX-17, EX-18)."""
     from iaso import trial
-    from iaso.config import load_config
 
-    try:
-        return ((stage or _state(root, "").get("stage")) != "clarify"
-                and trial.on(load_config(Path(root)), "stages") and _on_opus(root, *who))
-    except Exception:  # noqa: BLE001 - unreadable settings keep the lock
-        return False
+    return trial.on("stages")
 
 
-def warns(root: Path | str, who: tuple[str, str] = ("", "")) -> bool | None:
+def warns(root: Path | str) -> bool | None:
     """SR-703: whether a change this stage locks is its first, the one to warn about (kept in
     the stage file); None while locks refuse."""
-    if not relaxed(root, who=who):
+    if not relaxed(root):
         return None
     state = _state(root, "")
     if not state.get("stage") or state.get("warned"):
@@ -327,10 +290,10 @@ def warns(root: Path | str, who: tuple[str, str] = ("", "")) -> bool | None:
     return True
 
 
-def let_through(root: Path | str, rel: str, who: tuple[str, str] = ("", "")) -> bool:
+def let_through(root: Path | str, rel: str) -> bool:
     """SR-703: whether the trial lets a write of the locked ``rel`` go on. A file made read-only
     before the trial becomes writable again."""
-    if not relaxed(root, who=who):
+    if not relaxed(root):
         return False
     _chmod(root, [rel], True)
     return True

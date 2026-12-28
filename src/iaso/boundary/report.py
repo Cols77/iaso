@@ -437,7 +437,7 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     default = default_branch_of(core.root)
     into_default = here == default
     listed: list[str] = []
-    if not hook and trial.on(core.config, "links"):     # the push check is not relaxed
+    if not hook and trial.on("links"):     # the push check is not relaxed
         held_links, listed = split_links(
             core, {r["link"] for r in links if r["state"] == "stale"}, into_default)
         links = [r for r in links if r["state"] != "stale" or r["link"] in held_links]

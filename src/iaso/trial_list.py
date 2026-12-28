@@ -28,7 +28,7 @@ def _key(link: Any) -> tuple[Any, ...]:
 def note_refused(core: Any, result: Any, states: Iterable[Any]) -> None:
     """One entry per link a refresh left stale; ``meaning`` when the judge says it changed. In
     the main checkout's log: a work copy is removed, with its own log, before its branch lands."""
-    if not trial.on(core.config, "links"):
+    if not trial.on("links"):
         return
     from iaso.api import open_core
     from iaso.paths import holds_records

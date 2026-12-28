@@ -279,16 +279,6 @@ class MergeConfig:
 
 
 @dataclass(frozen=True)
-class TrialConfig:
-    """SR-703: a project puts one of the trial's four checks back with ``trial: {links: false}``."""
-
-    links: bool = True
-    stages: bool = True
-    wording: bool = True
-    readings: bool = True
-
-
-@dataclass(frozen=True)
 class Config:
     source_dirs: tuple[str, ...] = ("src", "tests")
     # whether config.yaml names source_dirs; when it does not, iaso.trace also counts a code
@@ -313,7 +303,6 @@ class Config:
     understand: UnderstandConfig = field(default_factory=UnderstandConfig)
     merge: MergeConfig = field(default_factory=MergeConfig)
     debug: DebugConfig = field(default_factory=DebugConfig)
-    trial: TrialConfig = field(default_factory=TrialConfig)
 
 
 _NESTED = {"verify": VerifyConfig, "hooks": HooksConfig, "approve": ApproveConfig,
@@ -322,7 +311,7 @@ _NESTED = {"verify": VerifyConfig, "hooks": HooksConfig, "approve": ApproveConfi
            "calibration": CalibrationConfig, "clarify": ClarifyConfig, "hints": HintsConfig,
            "present": PresentConfig, "resolve": ResolveConfig,
            "awareness": AwarenessConfig, "understand": UnderstandConfig, "merge": MergeConfig,
-           "debug": DebugConfig, "trial": TrialConfig}
+           "debug": DebugConfig}
 
 
 def _build(cls: type, data: Mapping[str, Any]) -> Any:
