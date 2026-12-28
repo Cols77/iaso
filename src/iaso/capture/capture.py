@@ -10,6 +10,7 @@ queues the judge job; judge and the fast track run there (SR-242, SR-248).
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -25,7 +26,7 @@ from iaso.capture.records import (
     short_title,
 )
 from iaso.contracts import CaptureResult, Target
-from iaso.links import live_examples
+from iaso.links import kind_allowed, live_examples
 
 if TYPE_CHECKING:
     from iaso.api import Core
@@ -101,7 +102,8 @@ class _Plan:
     def __init__(self, core: Core, doc: Mapping[str, Any]) -> None:
         if not isinstance(doc, Mapping):
             raise CaptureError("the capture document must be a mapping")
-        unknown = set(doc) - {"intent", "requirements", "decisions", "updates", "answer_links"}
+        unknown = set(doc) - {"intent", "requirements", "decisions", "updates", "answer_links",
+                              "later"}
         if unknown:
             raise CaptureError("unknown keys in the capture document: "
                                + ", ".join(sorted(unknown)))
@@ -130,6 +132,19 @@ class _Plan:
                     raise CaptureError(f"intent: supersedes {gone} is not an existing intent")
         elif raw_intent is not None:
             raise CaptureError("intent must be a mapping or an INT ID")
+        from iaso import ideas  # SR-647: the parts the owner agreed to put off
+
+        self.later: list[dict[str, str]] = []
+        if doc.get("later") is not None:
+            if raw_intent is None:
+                raise CaptureError("later needs the intent that puts the parts off")
+            try:
+                self.later = ideas.later_items(doc["later"])
+                if any(i.get("same_as") for i in self.later):
+                    ideas.check_same(core.root, self.later,
+                                     [self.intent_ref, *self.intent_supersedes])
+            except ValueError as exc:
+                raise CaptureError(str(exc)) from exc
         self.requirements: list[dict[str, Any]] = []
         for n, item in enumerate(_as_list(doc.get("requirements"), "requirements")):
             if not isinstance(item, Mapping):
@@ -187,6 +202,10 @@ class _Plan:
                         raise CaptureError(f"decisions[{n}]: no requirement {ref}")
                 elif ref not in index:
                     raise CaptureError(f"decisions[{n}]: no record {ref}")
+                elif not kind_allowed("decides", "decision", index[ref].kind):
+                    raise CaptureError(f"decisions[{n}]: decides {ref} ({index[ref].kind}) is "
+                                       "not allowed: a decision decides an intent or a "
+                                       "requirement")
                 decides.append(ref)
             fields = {"title": short_title(str(item.get("title") or question)),
                       "question": question, "chosen": chosen, "alternatives": alternatives,
@@ -396,6 +415,7 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
         lines += [f"DEC (new) would be proposed: {d['fields']['title']}" for d in plan.decisions]
         lines += [f"{rid} would be updated" for rid, _ in plan.updates]
         lines += [f"iaso: {m}" for m in plan.merged]
+        lines += [f"idea (new) would be added: {i['idea']}" for i in plan.later]
         if _lacks_question(core, plan):
             lines.append(ANSWER_NEEDS_QUESTION)
         lines += _inflight_preview(core, plan, backend)
@@ -413,7 +433,15 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
         fields = dict(plan.intent)
         if prompt_digest:
             fields["prompt"] = prompt_digest.removeprefix("sha256:")[:16]
+        from iaso import ideas  # SR-651: the intent keeps the idea its loop was started on
+
+        idea = ideas.trail(core.root, prompt_digest)
+        if idea:
+            fields["idea"] = {k: v for k, v in idea.items() if k != "id" and v}
         intent_id = new_record(core, "intent", fields).id
+        if idea:
+            with contextlib.suppress(OSError, ValueError):   # the record holds the trail itself
+                ideas.recorded(core.root, idea["id"], intent_id)
         written.append(intent_id)
         for gone in plan.intent_supersedes:
             links.append(core.add_link(intent_id, "supersedes", Target(record=gone)).id)
@@ -464,7 +492,7 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
     # one cascade (SR-242): the judge job queued below asks judge and takes the fast track
     from iaso.understand.lineage import bind_links
 
-    bind_links(core, evidence, intent_id, sr_ids, decision_ids)
+    answered = bind_links(core, evidence, intent_id, sr_ids, decision_ids)
     statuses = core.status(written + updated)
     lines = [f"{rid} {statuses[rid].confirmation}" for rid in written + updated]
     lines += [f"iaso: {m}" for m in plan.merged]
@@ -500,9 +528,16 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
             lines.append(f"{plan.intent_ref} is an escalated spec: {', '.join(joined)} joined "
                          "its set, which waits for the owner's set approval (iaso spec show "
                          f"{plan.intent_ref})")
+    if plan.later:
+        from iaso import ideas
+
+        try:
+            lines += ideas.put_off(core.root, plan.later, str(intent_id), plan.intent_supersedes)
+        except (OSError, ValueError) as exc:   # the records are written: say it, undo nothing
+            lines.append(f"iaso: the parts put off are not in the ideas: {exc}")
     result = CaptureResult(written=tuple(written), updated=tuple(updated),
                            needs_owner_again=tuple(again), links=tuple(links),
-                           lines=tuple(lines))
+                           answered=tuple(answered), lines=tuple(lines))
     _understand_after(core, doc, result, prompt_digest)
     return result
 

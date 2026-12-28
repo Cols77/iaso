@@ -241,6 +241,30 @@ def archive_old(core: Any) -> list[str]:
     return log.archive(core.paths, [n for n in old if brought.get(n) == {me}])
 
 
+def bring_back(core: Any) -> list[str]:
+    """Give an archived approval this machine has the proof of its own file again; the paths
+    written. Another machine of the owner's archived the copy it took in by hand, and dropped the
+    original with it; once this one's is on the remote's default branch, it counts there too. One
+    of replaced records only stays: the landing's compaction put it there, and would again."""
+    from iaso import log
+    from iaso.boundary.landing import named_records
+
+    index, statuses = core.index(), core.status()
+    folder = core.paths.log_kind_dir("approval")
+    live = {e.digest for e in core.log_read("events", ["approval"]) if ":" not in e.name}
+    back = []
+    for _kind, _part, _number, line in log.segment_lines(core.paths, "events", {"approval"}):
+        raw = log._parse_entry(line)
+        name = raw and log.migrated_name(raw)
+        if name and raw["digest"] not in live and recorded(core.root, raw) and any(
+                i in index and statuses[i].superseded_by is None
+                for i in named_records(raw["payload"])):
+            log._write_new(core.paths, folder, line + b"\n", [name])
+            live.add(raw["digest"])
+            back.append((folder / name).relative_to(core.paths.root).as_posix())
+    return back
+
+
 def holds(root: Path | str, entry: Any) -> bool:
     """The entry is the owner's: the store holds it, or the remote's default branch does, with
     the same words."""

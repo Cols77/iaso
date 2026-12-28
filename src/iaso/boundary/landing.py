@@ -132,16 +132,20 @@ def proof_lines(root: Path, ids: Iterable[str]) -> list[tuple[str, str]]:
 
 def spawn(root: Path, head: str, before: str, checked: bool = False) -> bool:
     """From the post-merge hook: run ``land`` in a detached process, so the hook returns at
-    once. Never raises; nothing started for a landing already done."""
+    once. Never raises; nothing started for a landing already done.
+    The session whose agent made the merge goes with it, when known (SR-649)."""
     if os.environ.get("PYTEST_CURRENT_TEST") and not os.environ.get("IASO_FAKE_DISPATCH"):
         return False
     if marker(root, head).exists():
         return False
     try:
         from iaso.background import launch
+        from iaso.understand.cmd_intent import own_session
 
+        merged_by = own_session()
         launch([sys.executable, "-m", "iaso.boundary.landing", "--head", head,
-                "--before", before, *(["--checked"] if checked else [])],
+                "--before", before, *(["--checked"] if checked else []),
+                *(["--merged-by", merged_by] if merged_by else [])],
                root=root, kind="landing", job="landing")
     except Exception:  # noqa: BLE001 - a hook calls this
         return False
@@ -710,9 +714,10 @@ def ended_sessions(root: Path, session: str) -> list[str]:
 
 
 def land(root: Path, head: str, before: str, session: str | None = None,
-         checked: bool = False) -> dict[str, Any]:
+         checked: bool = False, merged_by: str | None = None) -> dict[str, Any]:
     """Run the landing's steps once; the result is also the marker's content. ``checked``: the
-    merge check let this landing through; without it the next push judges the landing."""
+    merge check let this landing through; without it the next push judges the landing.
+    ``merged_by``: the session given the notes about the ideas (SR-649)."""
     from iaso import debug, ownerstore
     from iaso.api import open_core
     from iaso.understand import backlog, files, summary
@@ -734,6 +739,9 @@ def land(root: Path, head: str, before: str, session: str | None = None,
     ended: list[str] = []
     proofs: list[str] = []
     words_back: list[str] = []
+    approvals_back: list[str] = []
+    closed: list[str] = []
+    notes: list[str] = []
 
     def step(name: str, run: Any) -> None:
         try:
@@ -765,8 +773,19 @@ def land(root: Path, head: str, before: str, session: str | None = None,
         # SR-329: the shared entries the landing job wrote ride the tidy commit, never another
         # session's; judgment entries are ignored by git, the compaction archives them (SR-376)
         shared = log.shared_written(root)
-        if removed or built or archived or shared:
-            _commit(root, [*removed, *built], [*archived, *shared], head)
+        if removed or built or archived or shared or approvals_back:
+            _commit(root, [*removed, *built], [*archived, *shared, *approvals_back], head)
+
+    def do_ideas() -> None:
+        from iaso import ideas
+
+        closed.extend(ideas.clean(root))
+        notes.extend(filter(None, [ideas.landing_note(root, landed_intents(root, before, head))]))
+
+    def do_overview() -> None:
+        from iaso import overview
+
+        notes.append("iaso: " + overview.text(overview.read(root, last=head)))
 
     swept: list[str] = []
 
@@ -784,13 +803,18 @@ def land(root: Path, head: str, before: str, session: str | None = None,
     step("tidy", do_tidy)
     step("eval-scratch", lambda: swept.extend(sweep_eval_scratch(root)))
     step("compaction", do_compact)
+    # DEC-1168: only approvals with no proof that they are the owner's, which decide nothing; every
+    # other approval stays one tracked file each (SR-376)
     step("old-approvals", lambda: archived.extend(ownerstore.archive_old(open_core(root))))
+    step("approvals-back", lambda: approvals_back.extend(ownerstore.bring_back(open_core(root))))
     step("build", do_build)
     step("commit", do_commit)
     step("worktrees", do_worktrees)
     step("sessions", lambda: ended.extend(ended_sessions(root, session)))
+    step("ideas", do_ideas)
     step("backlog", do_queue)
     step("counts", lambda: cases.extend(status_cases(open_core(root), session, queued_line)))
+    step("overview", do_overview)
     from iaso import log as iaso_log
 
     # a path under a kind's folder that is no part of its segment is a moved entry
@@ -805,6 +829,7 @@ def land(root: Path, head: str, before: str, session: str | None = None,
              f"removed {len(ended)} ended session folders" if ended else "",
              f"removed {len(swept)} old evaluator scratch folders" if swept else "",
              f"post-merge proofs to show: {', '.join(proofs)}" if proofs else "",
+             f"closed ideas {', '.join(closed)}" if closed else "",
              f"queued {queued} records for the judge",
              f"{len(cases)} cases went to debugging"]
     line = f"iaso: landing {head[:12]}: " + "; ".join(p for p in parts if p)
@@ -812,7 +837,8 @@ def land(root: Path, head: str, before: str, session: str | None = None,
               "removed": removed, "built": built, "outside": outside, "archived": moved,
               "queued": queued, "worktrees": gone, "kept": kept, "sessions": ended,
               "cases": len(cases),
-              "post_merge": proofs, "owner_words": len(words_back)}
+              "post_merge": proofs, "owner_words": len(words_back),
+              "notes": notes, "merged_by": merged_by}
     summary.write_cases(open_core(root), head,
                         [{**c, "state": "open"} for c in debug.from_landing(root, cases)])
     files.write_json_atomic(done, result)
@@ -848,9 +874,52 @@ def _unpicked(root: Path) -> list[dict[str, Any]]:
         return waiting
 
 
-def lines(root: Path, workflow: str = "") -> list[tuple[str, str]]:
-    """``(key, text)`` for the next turn: the latest landing's line, then the open debug cases
-    (SR-300) with how many were resolved; ``workflow`` names the shipped workflow (SR-385)."""
+def landed_intents(root: Path, before: str, head: str) -> list[str]:
+    """The intents ``before..head`` brought in, by title."""
+    from iaso.api import open_core
+
+    new = _git(root, "diff", "--name-only", "--diff-filter=A", before, head, "--",
+               f"{state_dir(root).name}/intents/").split()
+    index = open_core(root).index()
+    return [f"{i} {index[i].title}" for i in (Path(n).stem for n in new) if i in index]
+
+
+NOTED = 5   # the latest landings whose notes a turn looks for
+
+
+def note_lines(root: Path, session: str) -> list[tuple[str, str]]:
+    """SR-649, SR-664: the notes of the latest landings, for one session only: the one that
+    made the merge, or, when it is not known, the first in the main checkout to take a turn,
+    which claims them. The turn shows each once (its subject was seen)."""
+    from iaso.understand.cmd_intent import _checkouts
+
+    main = _checkouts(Path(root))[-1]
+    folder = state_dir(main) / "cache" / "landed"
+    found = sorted(folder.glob("*.json"), key=lambda p: p.stat().st_mtime)[-NOTED:]
+    out: list[tuple[str, str]] = []
+    for file in found:
+        data = json.loads(file.read_text(encoding="utf-8"))
+        if not data.get("notes"):
+            continue
+        to = data.get("merged_by")
+        if not to:
+            claim = file.with_suffix(".told")
+            if not claim.exists() and main.resolve() == Path(root).resolve():
+                try:
+                    with claim.open("x", encoding="utf-8") as made:
+                        made.write(session)
+                except FileExistsError:
+                    pass
+            to = claim.read_text("utf-8") if claim.exists() else ""
+        if to == session:
+            out += [(f"notes:{file.stem}:{n}", text) for n, text in enumerate(data["notes"])]
+    return out
+
+
+def lines(root: Path, workflow: str = "", session: str = "") -> list[tuple[str, str]]:
+    """``(key, text)`` for the next turn: the latest landing's line, the notes for the session
+    that landed, then the open debug cases (SR-300) with how many were resolved; ``workflow``
+    names the shipped workflow (SR-385)."""
     from iaso.understand import summary
 
     folder = state_dir(Path(root)) / "cache" / "landed"
@@ -863,6 +932,11 @@ def lines(root: Path, workflow: str = "") -> list[tuple[str, str]]:
         out.extend(proof_lines(Path(root), data.get("post_merge") or ()))
     except (OSError, ValueError, AttributeError):
         pass
+    if session:
+        try:
+            out.extend(note_lines(Path(root), session))
+        except (OSError, ValueError, AttributeError):
+            pass
     for case in _unpicked(root):     # SR-514: a model chooser waits for the owner
         ask = case["question"]
         labels = "; ".join(f"{o['label']} ({o['description']})" for o in ask["options"])
@@ -886,9 +960,10 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--head", required=True)
     parser.add_argument("--before", required=True)
     parser.add_argument("--checked", action="store_true")
+    parser.add_argument("--merged-by")
     args = parser.parse_args(argv)
     root = Path(_git(Path.cwd(), "rev-parse", "--show-toplevel").strip())
-    land(root, args.head, args.before, checked=args.checked)
+    land(root, args.head, args.before, checked=args.checked, merged_by=args.merged_by)
     return 0
 
 

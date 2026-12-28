@@ -84,8 +84,8 @@ def test_ex4_at_build_left_names_the_item_not_built_and_the_proof_not_shown(
 
 
 def test_ex5_a_refused_gate_or_a_closed_gate_says_what_it_waits_for(repo: Path) -> None:
-    path = _loop(repo, stopped="plan gate: 2 finding(s) to fix")
-    assert "plan gate: 2 finding(s) to fix" in _only(loops.listing(repo, agents=LIVE))["waits"]
+    path = _loop(repo, stopped="the plan gate: 2 finding(s) to fix")     # as cmd_intent writes it
+    assert _only(loops.listing(repo, agents=LIVE))["waits"] == "the plan gate: 2 finding(s) to fix"
     data = files.read_json(path)
     data["stopped"] = None
     cmd_intent.save(path, data)

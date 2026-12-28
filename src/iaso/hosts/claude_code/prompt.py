@@ -105,6 +105,10 @@ def log_prompt(ctx: HookContext, text: str, origin: str = "") -> str:
     if origin not in ("owner", "iaso"):   # a peer's message starts no turn
         return digest
     turn_path = ctx.session_dir / ctx.session_id / "turn.json"
+    from iaso import ideas
+
+    if ideas.words_of(text) is not None and turn_path.is_file():
+        return digest   # SR-646: an idea is no request: the work under way keeps its turn
     try:  # a new turn: the touched list holds this turn's edits only
         (turn_path.parent / "touched.txt").unlink()
     except OSError:
@@ -480,6 +484,18 @@ def _handle(ctx: HookContext, *, verify: Any = LAZY, backend: Any = LAZY) -> Hoo
         return HookOutput(text="")
     if origin != "owner":   # SR-168: logged with its origin, nothing else
         return HookOutput(text="")
+    from iaso import ideas
+
+    if ideas.words_of(text) is not None:   # SR-646: saved, and no request: nothing reads it
+        entry = {"digest": digest, "session": ctx.session_id, "at": _utc_now(), "text": text,
+                 "via": str(ctx.extra.get("via") or "hook"), "origin": origin,
+                 "host": str(ctx.extra.get("host") or "claude-code")}
+        from iaso.present.delta import Line, emit
+
+        # SR-277: through the one emitter; its subject is this message, so each idea is answered
+        return HookOutput(text="\n".join(emit(ctx, [
+            Line(line, subject=f"idea:{entry['at']}:{digest}:{n}", must=True)
+            for n, line in enumerate(ideas.typed(ctx.root, entry))], "prompt")))
     from iaso.api import open_core
 
     escalations: list[str] = []

@@ -43,6 +43,10 @@ sha256 of the owner's message: `message_digest` in `{iaso} clarify --wait --json
   not written yet leave it out and link it once the file exists
   (`{iaso} link SR-### implemented_by <path>`); `decides: ["#1"]` points at the first
   requirement of this document.
+- `later: [{"idea": "a side pane for the list", "why": "the list in the chat is enough"}]`,
+  beside `intent`: the parts the owner agreed to put off. Each becomes an idea of the ledger,
+  marked as an agent's. The same part put off again in other words names the idea it updates:
+  `"same_as": "I-7"`.
 - An escalated request sets `"mode": "escalated"` in `intent`; then show
   `{iaso} spec show INT-###`.
 
@@ -55,8 +59,7 @@ proof open and continue work that can proceed.
 ## `{iaso} clarify "<the request>" --questions q.json`
 
 The questions you drafted, ranked by whether their answer changes what gets built; those the
-records or a default already answer are dropped. Ask them all at once, in one call of the
-question tool.
+records or a default already answer are dropped. How they are asked: iaso-records.
 
 ```json
 [

@@ -161,7 +161,7 @@ PREMERGE_SETS_HEADER = ("records this merge changes in a set that needs the judg
 PREMERGE_SET = "  \"{title}\" waits for the judge to approve: {waiting}"
 PREMERGE_HELD = "they hold the merge"   # DEC-271: only a merge into the default branch
 PREMERGE_QUESTION = ("  a question waits for you on \"{title}\"; the agent asks it with the "
-                     "question tool (the merge check's JSON report carries it)")
+                     "question tool in exactly these words: \"{question}\" (options: {options})")
 PREMERGE_FAILING_HEADER = ("acceptance tests this merge can affect have no passing run on the "
                            "current code ({held}the agent runs them):")
 PREMERGE_VERIFY_UNAVAILABLE = ("  the test evidence could not be read ({error}); it holds the "

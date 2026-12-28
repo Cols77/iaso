@@ -124,7 +124,9 @@ def message_for(core: Any, prefix: Any, known: Mapping[str, Mapping[str, Any]] |
 
     try:
         found = find_prompt(core, wanted)
-        return {"digest": str(found["digest"]), "text": str(found["text"])}
+        return {"digest": str(found["digest"]), "text": str(found["text"]),
+                # SR-650: the owner's yes that started an idea, with what it answered
+                **({"question": str(found["question"])} if found.get("question") else {})}
     except Refused:
         pass
     held = committed(core) if known is None else known
@@ -183,7 +185,10 @@ def answer_entries(core: Any, record: Any, *, verified_only: bool = False) -> li
     SR-248 EX-9: an edit of a record confirmed on that answer is asked about again):
     question-tool answers, and the worker's ``pre-intent`` of a message answering what the
     last reply showed (``via: read``, SR-209 EX-2). Entries without that ``via`` or ``asked``
-    (older ones) never count."""
+    (older ones) never count, except that without ``verified_only`` an unlinked answer given
+    in the record's session, after its message, is returned too. No judging model is shown
+    that one (SR-613 EX-2): ``judge.entry_for`` passes ``verified_only`` and
+    ``evidence.Sources.linked`` keeps only linked answers."""
     out: list[Any] = []
     approved, bound, answers, history = _answer_data(core.events())
     confirmed = approved.get(record.id, set())
@@ -330,6 +335,30 @@ class EvidenceHistory:
             # A colliding ID can also name a different record before it was renumbered.
             return False
         return carries(origin[1], version, confirmed)
+
+
+def only_attached(core: Any, record: Any) -> bool:
+    """Whether every answer ``record`` rests on was tied to it by a capture (``answer_links``),
+    none given to a question about it."""
+    if decided_by(core, record):
+        return False
+    attached: set[str] = set()      # by a capture: a wording registered later names a key
+    asked: set[str] = set()
+    events = core.events()
+    ids = {record.id, *(old for (new, _), (old, _) in _answer_data(events)[3].aliases.items()
+                        if new == record.id)}      # a merge may have renumbered the record
+    for e in events:
+        if e.kind not in ("answer-bound", *ANSWER_VIA) \
+                or not isinstance(e.payload.get("asked"), Mapping):
+            continue
+        about = any(isinstance(r, Mapping) and r.get("id") in ids
+                    for r in e.payload["asked"].get("records") or ())
+        if about and e.kind == "answer-bound" and not e.payload["asked"].get("key"):
+            attached.add(str(e.payload.get("answer")))
+        elif about:
+            asked.add(str(e.payload.get("answer")) if e.kind == "answer-bound" else e.digest)
+    cited = {e.digest for e in answer_entries(core, record, verified_only=True)}
+    return bool(cited) and cited <= attached - asked
 
 
 def merge_asked(earlier: Any, latest: Mapping[str, Any]) -> dict[str, Any]:
@@ -492,7 +521,8 @@ def premise_of(core: Any, record: Any, *, statuses: Mapping[str, Any] | None = N
         if message is not None and all(message["digest"] != m["digest"] for m in messages):
             messages.append(message)
     question = " ".join(" ".join(str(s.fields.get("question") or "").split())
-                        for s in sources).strip()
+                        for s in sources).strip() or " ".join(
+        " ".join(m["question"].split()) for m in messages if m.get("question"))
     parent = None
     if record.kind != "intent":
         states = statuses if statuses is not None else core.status(

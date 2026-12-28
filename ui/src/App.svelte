@@ -4,9 +4,11 @@
   import { onMount } from 'svelte';
   import { api, takeCapability } from './lib/api';
   import type { Workspace } from './lib/types';
+  import Overview from './components/Overview.svelte';
   import Studies from './components/Studies.svelte';
 
   const capability = takeCapability();
+  const overview = new URLSearchParams(location.search).get('page') === 'overview';   // SR-665
   let workspace = $state<Workspace>();
   onMount(() => { void api<Workspace>('/api/workspace', capability).then(next => { workspace = next; }).catch(() => {}); });
 </script>
@@ -14,4 +16,4 @@
 <header class="workspace-header">
   <div class="brand"><span class="iaso-mark" aria-hidden="true">◈</span><strong>iaso</strong><span class="brand-divider">/</span><span class="project-name" title={workspace?.project.root}>{workspace?.project.name ?? 'Study room'}</span></div>
 </header>
-<main id="study-room" tabindex="-1"><Studies {capability}/></main>
+<main id="study-room" tabindex="-1">{#if overview}<Overview {capability}/>{:else}<Studies {capability}/>{/if}</main>

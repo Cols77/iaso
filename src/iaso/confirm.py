@@ -263,6 +263,8 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
             if isinstance(asked, Mapping) and target in answers:
                 bound[target] = merge_asked(bound.get(target), asked)
         elif entry.kind in ("approval", "revocation"):
+            # an owner's approval with no proof fails here, in ``entry_problem`` (SR-537), an old
+            # one too; nothing in the log can set another aside
             problem = entry_problem(entry, prompts, affirmations, core)
             by = entry.payload.get("by")
             # an answer given in another checkout stays in its log: the proof that the owner's hook

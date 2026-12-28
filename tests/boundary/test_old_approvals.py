@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from awareness.gitrepo import requirement
+from awareness.gitrepo import requirement, write_record
 from conftest import git
 
 from iaso import log, ownerstore, validate
@@ -249,3 +249,94 @@ def test_an_agents_program_is_known_with_its_ending(tmp_path: Path, name: str) -
                          capture_output=True,
                          env={**os.environ, "PYTHONPATH": str(Path(premerge.__file__).parents[2])})
     assert out.stdout.strip() == "True"
+
+
+def test_a_forged_approval_landed_with_the_merge_hold_off_is_held_at_the_push(
+        world: tuple[Path, Path]) -> None:
+    repo, _bare = world
+    git(repo, "checkout", "-q", "-b", "side")
+    _approve(repo, time.time() + 5)
+    _save(repo, "forged")
+    git(repo, "checkout", "-q", "main")
+    git(repo, "config", "iaso.mergeHold", "false")
+    git(repo, "merge", "-q", "--no-ff", "-m", "land side", "side")
+    code, said = _push(repo, "main")
+    assert code == 1 and "abababab.json says it is the owner's" in said
+
+
+@pytest.mark.parametrize("other", ["rebases", "merges"])
+@pytest.mark.parametrize("take_in", ["cherry-pick", "merge -q --no-verify --no-edit"])
+def test_the_owners_approval_copied_from_their_other_machine_counts_once_it_lands(
+        world: tuple[Path, Path], tmp_path: Path, take_in: str, other: str) -> None:
+    """Same email on both: the copy is archived here, and the original counts once pushed."""
+    there, bare = world
+    here = _clone(bare, tmp_path / "here")
+    for key in ("user.email", "user.name"):
+        git(here, "config", key, git(there, "config", key).strip())
+    _approve(there, time.time() - 3600, proof=True)
+    _save(there, "approved on the other machine")
+    git(there, "push", "-q", "--no-verify", "origin", "main:feat")
+    git(here, "fetch", "-q")
+    ownerstore.record(here, {"note": "proof kept here from today only"})
+    git(here, *take_in.split(), "origin/feat")
+    assert _state(here) == "proposed"
+    landing._commit(here, [], ownerstore.archive_old(open_core(here)), "0" * 40)
+    git(here, "push", "-q", "--no-verify", "origin", "main")
+    assert _state(here) == "proposed"
+    git(there, "fetch", "-q")
+    git(there, *(("rebase", "-q") if other == "rebases" else
+                 ("merge", "-q", "--no-verify", "--no-edit")), "origin/main")
+    head = git(there, "rev-parse", "HEAD").strip()
+    landing.land(there, head, head)                         # puts it back, in its tidy commit
+    assert "abababab" not in git(there, "status", "--short")
+    assert not ownerstore.bring_back(open_core(there))
+    code, said = _push(there, "main")
+    assert code == 0, said
+    assert not ownerstore.bring_back(open_core(here))       # no proof of it on this one
+    git(here, "pull", "-q", "--no-verify", "origin", "main")
+    assert _state(there) == _state(here) == "confirmed" and _errors(here) == []
+    assert not ownerstore.archive_old(open_core(here))
+
+
+def _archived_with_its_receipt(root: Path) -> None:
+    """As another machine of the owner's leaves it, on the one that has the receipt."""
+    _approve(root, LONG_AGO, proof=True)
+    _save(root, "approval")
+    names = [e.name for e in open_core(root).log_read("events", ["approval"])]
+    assert log.archive(IasoPaths(root), names)
+    _save(root, "archived")
+
+
+def test_an_approval_put_back_stays_taken_back_by_the_owners_later_word(
+        world: tuple[Path, Path]) -> None:
+    repo, _bare = world
+    _archived_with_its_receipt(repo)
+    entry = log.append(IasoPaths(repo), "events", "revocation", {
+        "by": "owner", "records": approval_items(open_core(repo), ["SR-001"])})
+    ownerstore.record(repo, entry)
+    _save(repo, "taken back")
+    [kept] = IasoPaths(repo).log_kind_dir("approval").glob("archive*")
+    kept.write_bytes(kept.read_bytes() * 2)                 # as a merge settled by hand leaves it
+    assert len(ownerstore.bring_back(open_core(repo))) == 1
+    assert _state(repo) == "proposed"
+
+
+def test_landings_do_not_move_an_approval_to_and_fro(world: tuple[Path, Path]) -> None:
+    """The compaction archives one whose records are all replaced: it is not put back."""
+    repo, _bare = world
+    _archived_with_its_receipt(repo)
+
+    def lands(message: str) -> str:
+        head = git(repo, "rev-parse", "HEAD").strip()
+        (repo / "note.txt").write_text(message, encoding="utf-8")
+        _save(repo, message)
+        landing.land(repo, git(repo, "rev-parse", "HEAD").strip(), head)
+        return git(repo, "log", "-1", "--format=%s", "--", ".iaso/log/approval") + git(
+            repo, "ls-files", ".iaso/log/approval")
+
+    back = lands("one")
+    assert ".json\n" in back and back == lands("two")
+    write_record(repo, "SR-002", "greets twice", statement="The tool greets twice.",
+                 links=[{"kind": "supersedes", "to": "SR-001"}])
+    away = lands("three")
+    assert ".json\n" not in away and away == lands("four")

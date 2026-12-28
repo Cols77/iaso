@@ -72,9 +72,10 @@ def checked_links(core: Any, raw: Any, plan: Any, request: str | None) -> list[t
 
 
 def bind_links(core: Any, links: list[tuple], intent: str | None, requirements: list[str],
-               decisions: list[str]) -> None:
+               decisions: list[str]) -> list[str]:
+    """Tie earlier answers of the owner to the records they inform; the ids of those records."""
     if not links:
-        return
+        return []
     from iaso.understand.judge import _branch_of
 
     index = core.index()
@@ -109,6 +110,7 @@ def bind_links(core: Any, links: list[tuple], intent: str | None, requirements: 
             )
         )
     core.log_append_many("events", entries)
+    return [str(payload["asked"]["records"][0]["id"]) for _, payload in entries]
 
 
 def evidence_for(core: Any, record: Any) -> list[dict[str, Any]]:

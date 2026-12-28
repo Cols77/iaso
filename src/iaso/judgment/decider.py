@@ -253,6 +253,7 @@ def endpoint_url(base_url: str, path: str | None = None) -> str:
 
 
 DAY_S = 86_400
+RETRY_S = 15           # when the service does not say how long to wait
 MINUTE_WAIT_S = 120      # a reset later than this is a daily limit, not the per-minute one
 
 
@@ -357,6 +358,7 @@ class DeciderBackend:
         self.thresholds = thresholds
         self.notices: tuple[str, ...] = ()
         self._down: str | None = None
+        self.retry_s: float | None = None    # after a failure: when to ask again; None: no use
         self.resolved_version: str | None = None
         self._kept: list[Mapping[str, Any]] | None = None    # ``keep_contradictions``
 
@@ -420,6 +422,8 @@ class DeciderBackend:
         if record.outcome != "ok":
             # no retries: the rest of this process raises the same error
             error = str(self.client.last_error or record.outcome)
+            if error not in ("HTTP 401", "HTTP 402", "HTTP 403"):   # the key, or the credits
+                self.retry_s = self.client.wait_s or RETRY_S
             self._down = _why_down(error, self.client.wait_s, credits_out or error == "HTTP 402")
             raise JudgmentUnavailable("decision", self._down)
         self.resolved_version = record.resolved_version
