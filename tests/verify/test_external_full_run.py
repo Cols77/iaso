@@ -38,6 +38,15 @@ def test_ex1_a_green_github_run_of_the_commit_counts_with_no_local_full_run(buil
     assert counted is not None and counted["run_id"] == "github-7"
 
 
+@pytest.mark.sr("SR-627")
+def test_a_file_git_left_behind_does_not_hide_the_full_run(built) -> None:
+    fullrun.record_external(open_core(built), "HEAD", source="github", run="7", passed=True)
+    write(built, ".merge_file_a1B2c3", "left by a killed git merge-tree\n")
+    assert _counted(built) is not None
+    write(built, "stray.py", "x = 1\n")   # any other uncommitted file still does
+    assert _counted(built) is None
+
+
 def _fake_runner(monkeypatch, root: Path, head: str, output: str) -> list[list[str]]:
     """The runner, faked: git config names it; its answer is the run's script and output."""
     subprocess.run(["git", "config", "iaso.runner", "ssh runner --command"], cwd=root,

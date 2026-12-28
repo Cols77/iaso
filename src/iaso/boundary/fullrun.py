@@ -142,7 +142,9 @@ def _off_index(root: Any, *, include_records: bool = False) -> list[str] | None:
                 if path and (records or not path.startswith(".iaso/"))
                 and not _CACHE_PARTS & set(path.split("/"))]
 
-    return sorted({*paths(tracked, include_records), *paths(untracked, False)})
+    # git's own temporary files, left at the top when a merge is killed, are no part of the code
+    return sorted({*paths(tracked, include_records),
+                   *(p for p in paths(untracked, False) if not p.startswith(".merge_file_"))})
 
 
 def _differs_from_index(root: Any, *, include_records: bool = False) -> bool:
