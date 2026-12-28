@@ -26,7 +26,9 @@ The input is JSON: `records`, a list of entries. Each entry has:
   marked `partial` is only a fragment of what the owner said; judge only what the fragment shows.
   Each message and answer carries the `date` the owner gave it, when known. A message marked
   `short` is a shorter version of words too long to show, with the owner's answer to it: read it
-  as their words, and what they typed in that answer over the rest.
+  as their words, and what they typed in that answer over the rest. An answer's `note` is what
+  the owner wrote beside the option they picked: it completes or limits the pick. Its `reading`
+  is what they confirmed their own words mean.
 - `related`: records the owner already confirmed (or that were settled from their words) that this
   record relates to. A record that conflicts with one of them contradicts it.
 

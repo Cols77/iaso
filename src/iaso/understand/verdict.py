@@ -84,7 +84,10 @@ def _premise_text(entry: Mapping[str, Any]) -> str:
     for answer in premise.get("answers") or ():
         options = "; ".join(_option_text(o) for o in answer.get("options") or ())
         parts.append(f"Question: {answer.get('question')}\nOptions: {options}\n"
-                     f"Answer: {answer.get('answer')}")
+                     f"Answer: {answer.get('answer')}" + "".join(
+                         f"\n{name}: {answer[key]}" for name, key in (
+                             ("Written beside it", "note"), ("Confirmed as meaning", "reading"))
+                         if answer.get(key)))
     return "\n\n".join(parts)
 
 

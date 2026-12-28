@@ -396,6 +396,22 @@ NOT_AN_ANSWER = ('The owner replied to the question "{question}" in their own wo
                  "That is not an answer: nothing was closed and the question stays open. Answer "
                  "what they asked, or make the change they asked for, then ask the same "
                  "question again through the question tool, with that change made.")
+CONFIRM_HEADER = "Your answer"
+CONFIRM_QUESTION = ('You answered "{said}" to the question "{question}" iaso is not sure it '
+                    "understood. It reads your answer as: {reading}\n\nIs that what you meant?")
+CONFIRM_YES = "Yes, that is what I meant"
+CONFIRM_YES_MEANS = "Your answer counts, read that way, with the words you typed."
+CONFIRM_NO = "No, ask me again"
+CONFIRM_NO_MEANS = "Nothing is taken from it, and the first question comes back."
+CONFIRM_ASK = ('The owner replied to the question "{question}" in their own words: "{said}". '
+               "iaso's reader is not sure what that answers, so nothing was closed yet. Do not "
+               "ask the same question again: ask this one now with the question tool, exactly "
+               "as given here, nothing added or left out:\n{ask}")
+CONFIRM_LATE = ('The owner has answered the question "{question}" since iaso asked how to read '
+                "their earlier reply: that later answer stands, and this one changes nothing.")
+NOTE_ADDED = ('The owner picked "{answer}" for the question "{question}" and wrote beside it: '
+              '"{note}". The pick counts and the note is kept with it. Follow the note too; if '
+              "the two pull apart, ask them which they mean.")
 REPLY_NOT_READ = ('The owner replied to the question "{question}" in their own words: "{said}". '
                   "The reply could not be read yet, so the question stays open. Ask the same "
                   "question again through the question tool.")

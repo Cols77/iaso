@@ -182,13 +182,15 @@ def reply_text(core: Any, payload: Mapping[str, Any]) -> str:
 
 def said_on(core: Any, entry: Any) -> dict[str, str]:
     """``{"date": ...}``: when the owner gave this answer (SR-613), never when it was tied to a
-    record or read; empty when that is not known, never a guess."""
+    record or read; left out when that is not known, never a guess. With it (SR-468), the
+    ``note`` they wrote beside the option, and the ``reading`` of their words they confirmed."""
     payload = entry.payload
     if payload.get("via") == "read":
         date = (message_for(core, payload.get("message_digest")) or {}).get("date")
     else:
         date = entry.at
-    return {"date": str(date)} if date else {}
+    more = {k: payload[k] for k in ("note", "reading") if isinstance(payload.get(k), str)}
+    return {**({"date": str(date)} if date else {}), **more}
 
 
 def answer_entries(core: Any, record: Any, *, verified_only: bool = False) -> list[Any]:
