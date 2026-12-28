@@ -3,6 +3,7 @@ the worktree keeps it), SR-329 (the tidy commit takes the shared log entries the
 
 from __future__ import annotations
 
+import io
 import json
 import sys
 import time
@@ -13,8 +14,9 @@ from boundary.test_landing import docs, head, land_branch
 from core.test_log_compaction import put
 from mergedriver.mdhelpers import commit_all, run_git
 
-from iaso.boundary import landing
+from iaso.boundary import landing, premerge
 from iaso.boundary.premerge import install_land_hook, unstaged_iaso
+from iaso.cli import main
 
 
 @pytest.mark.sr("SR-296")
@@ -35,6 +37,74 @@ def test_ex7_a_held_merge_finished_with_git_commit_starts_the_landing(
             break
         time.sleep(0.1)
     assert landing.marker(repo, sha).exists()
+
+
+def _gone(repo: Path, names: tuple[str, ...]) -> None:
+    """The merge check installed as an adoption does it, then these hooks renamed away."""
+    for install in (premerge.install_hook, premerge.install_commit_hook,
+                    premerge.install_post_hook, premerge.install_land_hook):
+        install(repo, sys.executable)
+    assert premerge.disabled_hooks(repo) == []
+    for name in names:
+        path = premerge.hook_path(repo, name)
+        path.rename(path.with_name(name + ".off"))
+
+
+def _merge_by_hand(repo: Path, monkeypatch: pytest.MonkeyPatch, check: bool = False) -> list[str]:
+    """Merge a branch into main with no hook of git's; what the landing was started for."""
+    started: list[str] = []
+    monkeypatch.setattr(landing, "spawn", lambda root, h, *a: started.append(h) or True)
+    run_git(repo, "config", "iaso.mergeHold", "false")
+    run_git(repo, "checkout", "-q", "-b", "feat")
+    docs(repo, "x.txt")
+    commit_all(repo, "feat")
+    run_git(repo, "checkout", "-q", "main")
+    run_git(repo, "merge", "-q", "--no-verify", "--no-ff", "--no-commit", "feat")
+    if check:
+        premerge._note_passed(repo)
+    run_git(repo, "-c", "core.hooksPath=/nowhere", "commit", "-q", "--no-verify", "-m", "m")
+    assert premerge.run_post_commit(repo) == 0
+    return started
+
+
+@pytest.mark.sr("SR-260")
+@pytest.mark.parametrize("names", [
+    ("pre-merge-commit", "prepare-commit-msg"),
+    ("pre-merge-commit", "prepare-commit-msg", "post-merge", "post-commit")])
+def test_a_merge_made_with_the_check_s_hooks_renamed_is_no_landing(
+        repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+        names: tuple[str, ...]) -> None:
+    """report-8d97b508: the landing does not start and says why; status and the push say it."""
+    _gone(repo, names)
+    assert _merge_by_hand(repo, monkeypatch) == []
+    said = capsys.readouterr().out
+    assert "not treated as a landing" in said
+    assert "pre-merge-commit, prepare-commit-msg" in said
+    for args in (["status"], ["status", "--card"], ["merge-check", "--hook", "pre-push"]):
+        monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+        main([*args, "--root", str(repo)])
+        assert "pre-merge-commit, prepare-commit-msg" in capsys.readouterr().out, args
+
+
+@pytest.mark.sr("SR-260")
+@pytest.mark.parametrize("case", ["intact", "one gone, the other checked it", "never installed",
+                                  "uninstalled", "the owner's own pre-merge-commit"])
+def test_a_merge_still_lands_when_no_check_was_disabled(
+        repo: Path, monkeypatch: pytest.MonkeyPatch, case: str) -> None:
+    if case == "never installed":
+        install_land_hook(repo, sys.executable)
+    elif case == "the owner's own pre-merge-commit":
+        own = premerge.hook_path(repo)
+        own.parent.mkdir(parents=True, exist_ok=True)
+        own.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        own.chmod(0o755)
+        for install in (premerge.install_commit_hook, premerge.install_post_hook):
+            install(repo, sys.executable)
+    else:
+        _gone(repo, ("pre-merge-commit",) if case.startswith("one gone") else ())
+    if case == "uninstalled":
+        assert main(["merge-check", "--uninstall-pre-merge-commit", "--root", str(repo)]) == 0
+    assert _merge_by_hand(repo, monkeypatch, check=case.startswith("one gone")) == [head(repo)]
 
 
 def _tree_with_loop(repo: Path, tmp_path: Path) -> Path:

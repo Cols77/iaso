@@ -385,6 +385,25 @@ def hook_state(root: Path, hook: str = HOOK) -> str:
         return "non-iaso"
 
 
+def disabled_hooks(root: Path) -> list[str]:
+    """report-8d97b508: the merge check's hooks that were installed here and that git no longer
+    runs: deleted, renamed, not executable, or left behind by a changed ``core.hooksPath``. The
+    ``--no-ff`` mark or the post-merge hook tells they were installed: every install brings
+    those and every uninstall takes them away. A hook of the owner's own is not named.
+    shortcut: a hook edited in place is not seen; the push still judges what it let through."""
+    root = Path(root)
+    if (_git(root, "config", "--bool", "--get", NO_FF_KEY) or "").strip() != "true" \
+            and hook_state(root, POST_HOOK) != "iaso":
+        return []
+    return [hook for hook in (HOOK, COMMIT_HOOK) if not os.access(hook_path(root, hook), os.X_OK)]
+
+
+def disabled_line(root: Path) -> list[str]:
+    """The line status, the push and a refused landing say about ``disabled_hooks``."""
+    gone = disabled_hooks(root)
+    return [owner_text.MERGE_HOOKS_GONE.format(hooks=", ".join(gone))] if gone else []
+
+
 # --------------------------------------------------------------------------- the check
 
 
@@ -1509,7 +1528,8 @@ def _passed(root: Path) -> bool:
 def _start_landing(root: Path, before_ref: str = "ORIG_HEAD", checked: bool = False) -> int:
     """SR-296: work that landed on the default branch (a merge commit or a fast-forward)
     starts the landing job, detached, so the hook stays within its time limit. ``checked``: a
-    fast-forward the check just passed; a merge commit is looked up (``_passed``)."""
+    fast-forward the check just passed; a merge commit is looked up (``_passed``). One no check
+    let through while the check's hooks are gone is no landing (report-8d97b508)."""
     try:
         here = (_git(root, "symbolic-ref", "--short", "-q", "HEAD") or "").strip()
         if here == default_branch_of(root):
@@ -1519,7 +1539,12 @@ def _start_landing(root: Path, before_ref: str = "ORIG_HEAD", checked: bool = Fa
             if moved and _git(root, "merge-base", "--is-ancestor", before, head) is not None:
                 from iaso.boundary import landing
 
-                landing.spawn(root, head, before, checked or _passed(root))
+                checked = checked or _passed(root)
+                gone = [] if checked else disabled_line(root)
+                if gone:
+                    print(*gone, owner_text.NOT_A_LANDING, sep=NL)
+                else:
+                    landing.spawn(root, head, before, checked)
     except Exception:  # noqa: BLE001 - advisory: never fails the hook
         pass
     return 0
