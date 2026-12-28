@@ -1950,7 +1950,7 @@ def queue_for_capture(core: Any, result: Any, *, prompt_digest: str | None = Non
 def system_prompt() -> str:
     from iaso.understand import agents
 
-    return agents.load(kind)   # the evaluation runs what the worker runs
+    return agents.load("judge")   # the evaluation runs what the worker runs
 
 
 def matches(answer: Mapping[str, Any], expect: Mapping[str, Any]) -> bool:
