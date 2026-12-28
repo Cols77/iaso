@@ -226,6 +226,8 @@ FF_UNDONE = ("iaso: so {into} was put back where it was and nothing is recorded 
              "\"merge {merging}\" to bring it in as a merge that waits until this is settled")
 FF_NOT_UNDONE = ("iaso: {into} could not be put back ({why}); say \"undo the merge of "
                  "{merging}\" before anything else")
+MERGE_HOOKS_GONE = ("iaso: the merge check is switched off here, git no longer runs its hooks "
+                    "({hooks}); say \"install the merge check again\"")
 FOREIGN_POST_HOOK = ("iaso: your own post-merge hook was kept; say \"call iaso from my "
                      "post-merge hook\" so a fast-forward of the main branch is checked too")
 FOREIGN_LAND_HOOK = ("iaso: your own post-commit hook was kept; say \"call iaso from my "

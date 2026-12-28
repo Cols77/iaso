@@ -573,7 +573,8 @@ def _oldest_question_line(root: Path) -> list[str]:
 def cmd_status(command: str, argv: list[str]) -> int:
     parser = _parser(command, "Counts, drift, what awaits you and the judge's approvals.")
     args = parser.parse_args(argv)
-    data = status_data(_core(args))
+    core = _core(args)
+    data = status_data(core)
     if args.as_json:
         try:
             from iaso.awareness.lines import status_data as elsewhere
@@ -586,6 +587,8 @@ def cmd_status(command: str, argv: list[str]) -> int:
             pass
         emit(data, True)
         return 0
+    from iaso.boundary.premerge import disabled_line
+
     kinds = ", ".join(f"{k} {v}" for k, v in data["records"].items())
     req = data["requirements"]
     conf = data["confirmation"]
@@ -602,6 +605,7 @@ def cmd_status(command: str, argv: list[str]) -> int:
         f"links: current {links['current']}, stale {links['stale']}, dangling "
         f"{links['dangling']}, unpinned {links['unpinned']}",
         *data["awaits_you"],
+        *disabled_line(core.root),
     ]
     # report-64e2cb0f: counts of nothing, or counts that leave a file out, are said as that
     lines += [f"unreadable record file, counted nowhere above: {problem}"

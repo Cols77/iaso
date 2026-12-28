@@ -42,8 +42,10 @@ def status_card_lines(core: Any) -> dict[str, Any]:
                               intent_summary=_intent_summary(core))
     present = getattr(core.config, "present", None)
     lines = [status_card(snapshot, ascii=bool(getattr(present, "ascii", False)))]
+    from iaso.boundary.premerge import disabled_line
     from iaso.present.cards import awaiting_lines, judge_lines
 
+    lines += disabled_line(core.root)
     awaiting = sorted(i for i, s in statuses.items() if s.confirmation != "confirmed")
     lines += awaiting_lines(core, statuses)          # counted, no id, no approve hint (SR-267)
     judged = judge_lines(core, statuses)

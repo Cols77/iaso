@@ -143,8 +143,11 @@ def _hook_pre_push(core: Any, run_full: bool) -> int:
 def _check_push(core: Any, run_full: bool) -> int:
     from iaso.boundary import backlog
     from iaso.boundary.landed import landed
-    from iaso.boundary.premerge import default_branch_of, owner_holds
+    from iaso.boundary.premerge import default_branch_of, disabled_line, owner_holds
     from iaso.boundary.prepush import hook_bases, owner_bases
+
+    for line in disabled_line(Path(core.root)):
+        print(line)
 
     settings = merge_settings(core)
     lines = sys.stdin.read().splitlines()

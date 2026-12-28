@@ -3,6 +3,7 @@ the worktree keeps it), SR-329 (the tidy commit takes the shared log entries the
 
 from __future__ import annotations
 
+import io
 import json
 import sys
 import time
@@ -13,8 +14,9 @@ from boundary.test_landing import docs, head, land_branch
 from core.test_log_compaction import put
 from mergedriver.mdhelpers import commit_all, run_git
 
-from iaso.boundary import landing
+from iaso.boundary import landing, premerge
 from iaso.boundary.premerge import install_land_hook, unstaged_iaso
+from iaso.cli import main
 
 
 @pytest.mark.sr("SR-296")
@@ -35,6 +37,89 @@ def test_ex7_a_held_merge_finished_with_git_commit_starts_the_landing(
             break
         time.sleep(0.1)
     assert landing.marker(repo, sha).exists()
+
+
+def _gone(repo: Path, names: tuple[str, ...]) -> None:
+    """The merge check installed as an adoption does it, then these hooks renamed away."""
+    for install in (premerge.install_hook, premerge.install_commit_hook,
+                    premerge.install_post_hook, premerge.install_land_hook):
+        install(repo, sys.executable)
+    assert premerge.disabled_hooks(repo) == []
+    for name in names:
+        path = premerge.hook_path(repo, name)
+        path.rename(path.with_name(name + ".off"))
+
+
+def _merge_by_hand(repo: Path, monkeypatch: pytest.MonkeyPatch,
+                   check: bool = False) -> list[tuple[str, bool]]:
+    """Merge a branch into main with no hook of git's; the landings started, checked or not."""
+    started: list[tuple[str, bool]] = []
+    monkeypatch.setattr(landing, "spawn",
+                        lambda root, h, before, checked: started.append((h, checked)) or True)
+    run_git(repo, "config", "iaso.mergeHold", "false")
+    run_git(repo, "checkout", "-q", "-b", "feat")
+    docs(repo, "x.txt")
+    commit_all(repo, "feat")
+    run_git(repo, "checkout", "-q", "main")
+    run_git(repo, "merge", "-q", "--no-verify", "--no-ff", "--no-commit", "feat")
+    if check:
+        premerge._note_passed(repo)
+    run_git(repo, "-c", "core.hooksPath=/nowhere", "commit", "-q", "--no-verify", "-m", "m")
+    assert premerge.run_post_commit(repo) == 0
+    return started
+
+
+CHECKS = ("pre-merge-commit", "prepare-commit-msg")
+
+
+@pytest.mark.sr("SR-260", "SR-296")
+@pytest.mark.parametrize(("names", "mark"), [
+    (CHECKS, "iaso"), ((*CHECKS, "post-merge", "post-commit"), "iaso"),
+    # an older install: no mark, or one under the name iaso had then
+    ((*CHECKS, "post-merge"), ""), ((*CHECKS, "post-commit"), ""),
+    ((*CHECKS, "post-merge", "post-commit"), "formername")])
+def test_a_merge_made_with_the_check_s_hooks_renamed_lands_unchecked_and_says_so(
+        repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+        names: tuple[str, ...], mark: str) -> None:
+    """report-8d97b508: the whole landing job starts (the owner: "full landing job for every
+    merge"), as a merge no check covered; the landing, status and the push name the hooks."""
+    _gone(repo, names)
+    if mark != "iaso":
+        run_git(repo, "config", "--unset", premerge.NO_FF_KEY)
+    if mark == "formername":
+        run_git(repo, "config", "formername.noFastForward", "true")
+    assert _merge_by_hand(repo, monkeypatch) == [(head(repo), False)]
+    assert "pre-merge-commit, prepare-commit-msg" in capsys.readouterr().out
+    for args in (["status"], ["status", "--card"], ["merge-check", "--hook", "pre-push"]):
+        monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+        main([*args, "--root", str(repo)])
+        assert "pre-merge-commit, prepare-commit-msg" in capsys.readouterr().out, args
+
+
+@pytest.mark.sr("SR-260")
+@pytest.mark.parametrize("case", ["intact", "never installed", "uninstalled",
+                                  "an older install, uninstalled",
+                                  "the owner's own pre-merge-commit"])
+def test_nothing_is_said_when_no_check_was_disabled(
+        repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+        case: str) -> None:
+    if case == "the owner's own pre-merge-commit":
+        own = premerge.hook_path(repo)
+        own.parent.mkdir(parents=True, exist_ok=True)
+        own.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        own.chmod(0o755)
+        for install in (premerge.install_commit_hook, premerge.install_post_hook):
+            install(repo, sys.executable)
+    elif case != "never installed":
+        _gone(repo, ())
+    if case.startswith("an older install"):
+        run_git(repo, "config", "--rename-section", "iaso", "formername")
+    if case.endswith("uninstalled"):
+        assert main(["merge-check", "--uninstall-pre-merge-commit", "--root", str(repo)]) == 0
+        assert not premerge.ff_hold_state(repo)
+    capsys.readouterr()
+    assert _merge_by_hand(repo, monkeypatch, check=True) == [(head(repo), True)]
+    assert "switched off" not in capsys.readouterr().out
 
 
 def _tree_with_loop(repo: Path, tmp_path: Path) -> Path:
