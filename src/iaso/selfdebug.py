@@ -600,10 +600,10 @@ def _ends(record: dict[str, Any]) -> set[tuple[str, str]]:
             for link in record.get("links") or () if isinstance(link, dict)}
 
 
-def _rewritten(wt: Path, base: str = "", head: str = "") -> list[tuple[str, str]]:
-    """SR-499 EX-3: the requirements and intents the fix rewords, removes or unlinks by editing
-    their files; a record the guard step writes is new, so not in HEAD, and not counted. With
-    ``head``, the change of a branch since ``base``, read from git alone (SR-662)."""
+def _edited(wt: Path, base: str, head: str) -> list[tuple[str, dict[str, Any], dict[str, Any]]]:
+    """The requirements and intents the fix edits: path, before, after ({} when removed); a
+    record the guard step writes is new, so not in HEAD, and not counted. With ``head``, the
+    change of a branch since ``base``, read from git alone (SR-662)."""
     out = []
     base = base or _base(wt)
     for path in (_git(wt, "diff", "--name-only", "--no-renames", base, head).splitlines()
@@ -615,11 +615,30 @@ def _rewritten(wt: Path, base: str = "", head: str = "") -> list[tuple[str, str]
             continue
         after = _front(_git(wt, "show", f"{head}:{path}", check=False)) if head else \
             _front((wt / path).read_text("utf-8")) if (wt / path).exists() else {}
-        if any(before.get(k) != after.get(k) for k in WORDS) or _ends(before) - _ends(after):
-            said = (f'"{before.get("title")}": then "{before.get("statement")}", now '
-                    + (f'"{after.get("statement")}"' if after else "removed"))
-            out.append((str(before.get("id") or Path(path).stem), said))
+        out.append((path, before, after))
     return out
+
+
+def _reworded(before: dict[str, Any], after: dict[str, Any]) -> bool:
+    return any(before.get(k) != after.get(k) for k in WORDS)
+
+
+def _rewritten(wt: Path, base: str = "", head: str = "") -> list[tuple[str, str]]:
+    """SR-499 EX-3: the requirements and intents the fix rewords or removes."""
+    return [(str(before.get("id") or Path(path).stem),
+             f'"{before.get("title")}": then "{before.get("statement")}", now '
+             + (f'"{after.get("statement")}"' if after else "removed"))
+            for path, before, after in _edited(wt, base, head) if _reworded(before, after)]
+
+
+def _unlinked(wt: Path, base: str = "", head: str = "") -> dict[str, str]:
+    """SR-501 EX-4: the records the fix leaves worded as they were but takes a link out of, by
+    path, each with why the fix cannot stay so. The owner is asked nothing."""
+    return {path: f"it takes {before.get('id') or Path(path).stem}'s link to "
+                  f"{', '.join(sorted(end for _, end in gone))} out, and that requirement can "
+                  "still cover the code: the link has to stay"
+            for path, before, after in _edited(wt, base, head)
+            if not _reworded(before, after) and (gone := _ends(before) - _ends(after))}
 
 
 def _requirement_text(record: Any) -> str:
@@ -643,9 +662,10 @@ RECORD_RULE = "a fix changes code; records change only through the owner"
 
 def _put_back(core: Any, wt: Path, case: dict[str, Any]) -> str:
     """SR-509 (DEC-777): the records the round's own change edits go back to HEAD and the round
-    goes on, but for the rewordings SR-499 EX-3 asks the owner about. Returns what the next
-    round's fixer (in earlier_rounds) and the owner (in the outcome) read, or ``""``."""
-    ids = set(record_edits(wt)) - {r for r, _ in _rewritten(wt)}
+    goes on, but for a rewording (SR-499 EX-3) or a dropped link (SR-501 EX-4). Returns what
+    the next round's fixer (in earlier_rounds) and the owner (in the outcome) read, or ``""``."""
+    ids = set(record_edits(wt)) - {r for r, _ in _rewritten(wt)} - {
+        Path(p).stem for p in _unlinked(wt)}
     base = f"{state_dir(wt).name}/"
     edited = [p for p in _changed(wt) if p.startswith(base) and Path(p).stem in ids]
     for path in edited:
@@ -693,6 +713,9 @@ def _checked(core: Any, wt_core: Any, wt: Path, test: str, runner: Runner, judge
         return ("late", LATE) if late else ("fail", f"the covering tests do not pass ({ran[1]})")
     if rewritten := _rewritten(wt):     # SR-499 EX-3: only the owner changes what a record says
         return "owner", _ask_rewording(core, session, case, rewritten)
+    if dropped := _unlinked(wt):        # SR-501 EX-4: put back, so the next round starts linked
+        _git(wt, "checkout", _base(wt), "--", *dropped)
+        return "fail", "; ".join(dropped.values())
     guarded = _trace_new_code(core, wt_core, wt, case, judge)    # SR-499
     if guarded:     # an unreachable judge holds the step, as anywhere else (INT-096 A-1)
         return ("held" if guarded.startswith(UNJUDGED) else "fail"), guarded
@@ -722,7 +745,7 @@ def _ask_rewording(core: Any, session: str, case: dict[str, Any],
                    rewritten: list[tuple[str, str]]) -> str:
     names = ", ".join(r for r, _ in rewritten)
     text = (f"The automatic fix of iaso's fault {case['id']} would change what a "
-            "requirement says, or drop its link to the code: "
+            "requirement says: "
             + "; ".join(said for _, said in rewritten) + ". Should the fix change it?")
     asked = {
         "question": text,
@@ -1215,6 +1238,7 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                             state, why = "fail", "the fixer named no test"
                         else:
                             note = _noted(slip, _put_back(core, wt, case))
+                            wt_core.store.invalidate()  # the fixer edits files, not this core
                     if not state:
                         seen = stage(reviewer, "review", n, cause=cause,
                                      change=_staged(wt, _base(wt)), records=_touched(wt_core, wt))

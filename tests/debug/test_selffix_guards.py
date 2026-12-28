@@ -162,16 +162,34 @@ def unlinks_the_record(wt: Path) -> None:
 
 
 @pytest.mark.sr("SR-501")
-@pytest.mark.parametrize("step", [rewords_the_record, unlinks_the_record])
-def test_ex3_a_fixer_editing_a_record_itself_asks_and_commits_nothing(
-        iaso_repo: Path, step) -> None:
-    out, _, _ = _gfix(iaso_repo, Fixer(step), GuardJudge(), rounds=1)
+def test_ex3_a_fixer_editing_a_record_itself_asks_and_commits_nothing(iaso_repo: Path) -> None:
+    out, _, _ = _gfix(iaso_repo, Fixer(rewords_the_record), GuardJudge(), rounds=1)
     assert out.state == "owner" and _state(iaso_repo) == "open"
     assert _fix_commits(iaso_repo) == "0"
     from debug.flow import owner_asked
 
     (text,) = owner_asked(iaso_repo, "s1")
     assert "would change what a requirement says" in text and "Adds numbers" in text
+
+
+@pytest.mark.sr("SR-501")
+def test_a_fixer_dropping_a_link_is_stopped_with_the_reason_and_no_question(
+        iaso_repo: Path) -> None:
+    from debug.flow import owner_asked
+
+    out, _, _ = _gfix(iaso_repo, Fixer(unlinks_the_record), GuardJudge(), rounds=1)
+    assert out.state != "fixed" and _state(iaso_repo) == "open"
+    assert _fix_commits(iaso_repo) == "0"
+    assert "SR-001's link to src/iaso/calc.py out" in out.detail
+    assert not [q for q in owner_asked(iaso_repo, "s1") if "requirement" in q]
+
+
+@pytest.mark.sr("SR-501")
+def test_the_round_after_a_dropped_link_starts_with_the_link_back(iaso_repo: Path) -> None:
+    out, _, _ = _gfix(iaso_repo, Fixer(unlinks_the_record, fixes_add), GuardJudge())
+    assert out.state == "fixed", out.detail
+    record = _git(iaso_repo, "show", f"{BRANCH}:.iaso/requirements/SR-001.md")
+    assert "path: src/iaso/calc.py" in record and "gone.py" not in record
 
 
 class PlainJudge(Judge):

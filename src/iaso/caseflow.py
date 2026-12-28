@@ -361,6 +361,8 @@ def land(root: Path | str, case_id: str, session: str) -> tuple[bool, str]:
         why = selfdebug._ask_rewording(open_core(root), session, row, reworded)
         debug._update(root, [case_id], state="open", stage="owner")
         return False, f"{branch} did not land: {why}"
+    if dropped := selfdebug._unlinked(root, base, branch):      # SR-501 EX-4
+        return held("; ".join(dropped.values()))
     if row.get("reviewed") != change_of(root, "HEAD", branch):
         return held("its code is not what the independent review read")
     srs = sorted({s.strip() for line in _git(root, "log", "--format=%B",

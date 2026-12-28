@@ -90,6 +90,17 @@ def test_ex2_a_fix_that_rewords_a_requirement_does_not_land_and_is_one_question(
     assert "subtracts" in question and debug.state(flow.row) == casestate.OWNER
 
 
+@pytest.mark.sr("SR-501")
+def test_a_fix_that_drops_a_link_does_not_land_and_asks_nothing(flow: Flow, capsys) -> None:
+    record = next((flow.wt / ".iaso/requirements").glob("SR-001*"))
+    _on_branch(flow, str(record.relative_to(flow.wt)), record.read_text("utf-8").replace(
+        "path: src/iaso/calc.py", "path: src/iaso/gone.py"))
+    head = _head(flow.repo)
+    assert _land(flow.repo) == 1 and _untouched(flow.repo, head)
+    assert "SR-001's link to src/iaso/calc.py out" in capsys.readouterr().out
+    assert "the link has to stay" in flow.row["held"] and owner_asked(flow.repo, LEAD) == []
+
+
 @pytest.mark.sr("SR-499", "SR-501")
 def test_ex3_a_held_merge_check_stops_the_landing_and_the_case_names_the_hold(
         flow: Flow, monkeypatch, capsys) -> None:
