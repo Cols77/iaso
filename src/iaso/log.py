@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import functools
 import heapq
 import json
 import os
@@ -120,8 +121,8 @@ LOCAL_KINDS = frozenset({
     OLD_SETUP_KIND,   # old setup entries still on disk stay ignored by git
 }) | OWNER_WORDS_KINDS
 
-_KIND_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
-_NAME_RE = re.compile(r"^(\d{8}T\d{6})\.(\d{6})Z-([0-9a-f]{8})\.json$")
+_KIND_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*\Z")
+_NAME_RE = re.compile(r"^([0-9]{8}T[0-9]{6})\.([0-9]{6})Z-([0-9a-f]{8})\.json\Z")
 _AT_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})Z$")
 _MIGRATED_MICROS = "000000"
 # SR-287: a kind's archive segment, one canonical entry per line, appended by the landing's
@@ -135,7 +136,7 @@ SEGMENT = "archive.jsonl"
 # git host warns above 50 MB and refuses a file above 100 MB). A part past the cap already
 # is left as it is and never written again.
 SEGMENT_CAP = 40 * 1024 * 1024
-_PART_RE = re.compile(r"^archive(?:-(\d{4,}))?\.jsonl$")
+_PART_RE = re.compile(r"^archive(?:-([0-9]{4,}))?\.jsonl\Z")
 LIVE_ONLY = False
 # SR-376: the commands that answer from the live entries alone (under 3 seconds); an archive
 # segment is read only to validate the chain or judge a record.
@@ -530,8 +531,9 @@ def _kind_dirs(paths: IasoPaths, stream: LogStream) -> list[tuple[str, str]]:
     for folder in filter(None, (paths.log_dir, _left_out(paths))):
         try:
             with os.scandir(folder) as it:
-                out |= {(item.name, item.path) for item in it if item.is_dir()
-                        and _KIND_RE.match(item.name) and stream_of(item.name) == stream}
+                out |= {(item.name, item.path) for item in it
+                        if item.is_dir(follow_symlinks=False) and _KIND_RE.match(item.name)
+                        and stream_of(item.name) == stream}
         except OSError:
             pass
     if stream_of("test-run") == stream and paths.log_kind_dir("test-run").is_dir():
@@ -544,7 +546,7 @@ def _entry_files(directory: str) -> Iterator[os.DirEntry[str]]:
     try:
         with os.scandir(directory) as it:
             for item in it:
-                if item.is_file():
+                if item.is_file(follow_symlinks=False):     # git shows a link, not its entry
                     yield item
     except OSError:
         return
@@ -647,7 +649,7 @@ def _parse_entry(data: bytes) -> dict[str, Any] | None:
         # UTF-8 as ``append`` writes it: bytes would let json read UTF-16 or a byte-order mark,
         # which git's text search (the owner checks) does not see
         raw = json.loads(data.decode("utf-8"))
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     return raw if isinstance(raw, dict) else None
 
@@ -1042,32 +1044,60 @@ def _to_entry(stream: LogStream, raw: Mapping[str, Any], offset: int, name: str)
     return entry
 
 
-def _ordered(items: list[tuple[tuple[Any, ...], LogEntry]]) -> list[LogEntry]:
+def _genuine(raw: Mapping[str, Any] | None) -> bool:
+    """The entry's digest is its own, not one it only names."""
+    try:
+        return raw is not None and raw.get("digest") == entry_digest(raw)
+    except UnicodeError:
+        return False
+
+
+def _ordered(items: list[tuple[tuple[Any, ...], LogEntry]],
+             genuine: Callable[[str], bool]) -> list[LogEntry]:
     """By ``at``, then the chain (an entry after the entry its ``prev`` names), then the
     name: a heap-ordered topological walk, so a skewed clock never puts an entry before the
-    entry it chains to."""
+    entry it chains to. Only a ``genuine`` entry (by name) moves another one later (SR-539): one
+    that is not is asked about only when it did, and the walk is made again without it."""
+    loose: set[int] = set()     # the entries that wait for nobody
+    while True:
+        out, moved = _walk(items, loose)
+        forged = {i for i, parent in moved if not genuine(items[parent][1].name)}
+        if not forged:
+            return out
+        loose |= forged
+
+
+def _walk(items: list[tuple[tuple[Any, ...], LogEntry]],
+          loose: Collection[int]) -> tuple[list[LogEntry], list[tuple[int, int]]]:
+    """``_ordered``'s walk, and ``(entry, parent)`` of each entry its parent made later."""
     by_digest = {entry.digest: i for i, (_, entry) in enumerate(items)}
     children: dict[int, list[int]] = {}
     ready: list[tuple[tuple[Any, ...], int]] = []
     for i, (key, entry) in enumerate(items):
         parent = by_digest.get(entry.prev) if entry.prev else None
-        if parent is None or parent == i:
+        if parent is None or parent == i or i in loose:
             ready.append((key, i))
         else:
             children.setdefault(parent, []).append(i)
     heapq.heapify(ready)
     out: list[LogEntry] = []
     done: set[int] = set()
+    moved: list[tuple[int, int]] = []
+    latest: tuple[Any, ...] = ()
     while ready:
-        _, i = heapq.heappop(ready)
+        key, i = heapq.heappop(ready)
+        latest = max(latest, key)
         done.add(i)
         out.append(items[i][1])
         for child in children.get(i, ()):
+            if latest > items[child][0]:
+                moved.append((child, i))
             heapq.heappush(ready, (items[child][0], child))
     if len(out) < len(items):  # a cycle of forged digests: the rest by key
         out.extend(entry for _, entry in sorted(
             (item for j, item in enumerate(items) if j not in done), key=lambda t: t[0]))
-    return out
+        moved += [(i, by_digest[items[i][1].prev]) for i in range(len(items)) if i not in done]
+    return out, moved
 
 
 def segment_lines(paths: IasoPaths, stream: LogStream,
@@ -1105,12 +1135,24 @@ def _all_entries(paths: IasoPaths, stream: LogStream,
         if all(name in files for name in scan.order):
             return [_to_entry(stream, files[name], -1, name) for name in scan.order]
     items: list[tuple[tuple[Any, ...], LogEntry]] = []
-    seen: set[str] = set()
-    for name, raw in scan.files.items():
+    raws: dict[str, Any] = {}       # name -> the entry as saved
+    kept: dict[str, str] = {}       # digest -> the name that holds it
+
+    def genuine(name: str) -> bool:
+        return _genuine(raws[name])
+
+    def hidden(name: str, raw: Mapping[str, Any]) -> bool:
+        """The same entry was read already. One that only names this digest hides nothing, or a
+        forged file could make an entry of the owner's vanish (SR-539)."""
         digest = str(raw.get("digest", ""))
-        if digest in seen:
+        if digest in kept and genuine(kept[digest]):
+            return True
+        raws[name], kept[digest] = raw, name
+        return False
+
+    for name, raw in scan.files.items():
+        if hidden(name, raw):
             continue
-        seen.add(digest)
         entry = _to_entry(stream, raw, -1, name)
         items.append(((entry.at, 1, *_sort_name(name), 0), entry))
     legacy = paths.log_path(stream).name
@@ -1123,21 +1165,18 @@ def _all_entries(paths: IasoPaths, stream: LogStream,
             continue
         if not isinstance(raw, dict):
             continue
-        digest = str(raw.get("digest", ""))
-        if digest in seen:  # a migrated line and its file are one entry
+        if hidden(f"{legacy}:{number}", raw):  # a migrated line and its file are one entry
             continue
-        seen.add(digest)
         entry = _to_entry(stream, raw, offset, f"{legacy}:{number}")
         items.append(((entry.at, 0, "", "", offset), entry))
     for kind, part, number, line in archived:
         raw = _parse_entry(line)
-        if raw is None or str(raw.get("digest", "")) in seen:
-            continue
-        seen.add(str(raw.get("digest", "")))
         name = f"{kind}/{part}:{number}"
+        if raw is None or hidden(name, raw):
+            continue
         items.append(((str(raw.get("at", "")), 1, *_sort_name(name), 0),
                       _to_entry(stream, raw, -1, name)))
-    result = _ordered(items)
+    result = _ordered(items, genuine)
     if not legacy_present:  # the order depends on the entry files alone: cache it
         _write_pack(paths, stream, scan.fresh, [e.name for e in result])
     elif scan.changed:
@@ -1232,11 +1271,22 @@ def chain_order(paths: IasoPaths, stream: LogStream,
     if not changed and not legacy_present and isinstance(order, list):
         return [(name, kind, -1) for name, kind in order]  # warm: nothing moved since
     links: list[tuple[tuple[Any, ...], _Link]] = []
-    seen: set[str] = set()
+    kept: dict[str, str] = {}       # as in ``_all_entries``; an entry is read again to tell
+    parts: dict[tuple[str, str], list[bytes]] = {}
+
+    @functools.cache
+    def genuine(name: str) -> bool:
+        return _genuine(_raw_named(paths, stream, name, parts))
+
+    def hidden(name: str, digest: str) -> bool:
+        if digest in kept and genuine(kept[digest]):
+            return True
+        kept[digest] = name
+        return False
+
     for name, (_size, _mtime, row) in fresh.items():
-        if row is None or row[2] in seen:
+        if row is None or hidden(name, row[2]):
             continue
-        seen.add(row[2])
         links.append(((row[1], 1, *_sort_name(name), 0), _Link(name, row[0], row[2], row[3], -1)))
     legacy = paths.log_path(stream).name
     for number, offset, line in _legacy_lines(paths, stream, since_offset):
@@ -1249,23 +1299,21 @@ def chain_order(paths: IasoPaths, stream: LogStream,
         if not isinstance(raw, dict):
             continue
         row = _chain_row(raw) or []
-        if row[2] in seen:
+        if hidden(f"{legacy}:{number}", row[2]):
             continue
-        seen.add(row[2])
         links.append(((row[1], 0, "", "", offset),
                       _Link(f"{legacy}:{number}", row[0], row[2], row[3], offset)))
     if not LIVE_ONLY:
         for key in sorted(segments, key=lambda k: (k.partition("/")[0],
                                                    _part_number(k.partition("/")[2]), k)):
             for number, entry_kind, at, digest, prev in segments[key][2] or ():
-                if digest in seen:
-                    continue
-                seen.add(digest)
                 name = f"{key}:{number}"
+                if hidden(name, digest):
+                    continue
                 links.append(((at, 1, *_sort_name(name), 0),
                               _Link(name, entry_kind, digest, prev, -1)))
     ordered = [(link.name, link.kind, link.offset)
-               for link in _ordered(links)]  # type: ignore[arg-type]  # .digest, .prev only
+               for link in _ordered(links, genuine)]  # type: ignore[arg-type]  # its fields only
     if changed or not legacy_present:
         data: dict[str, Any] = {"v": PACK_VERSION, "files": fresh, "segments": segments}
         if not legacy_present:  # the order rests on the entry files alone: keep it
@@ -1319,6 +1367,27 @@ def read_kinds(paths: IasoPaths, stream: LogStream, kinds: Iterable[str],
             if raws.get(name) is not None]
 
 
+def _raw_named(paths: IasoPaths, stream: LogStream, name: str,
+               parts: dict[tuple[str, str], list[bytes]]) -> dict[str, Any] | None:
+    """The one entry ``chain_order`` names, read alone; ``parts``: the archive parts read."""
+    folder, _, rest = name.partition("/")
+    try:
+        if not rest:                  # a legacy line
+            if ("", "") not in parts:
+                parts["", ""] = [line for _, _, line in _legacy_lines(paths, stream)]
+            return _parse_entry(parts["", ""][int(name.rpartition(":")[2]) - 1])
+        if (ref := _segment_ref(rest)) is None:
+            return _parse_entry(_read_file(_entry_path(paths, name)))
+        part, number = ref
+        if (folder, part) not in parts:
+            parts[folder, part] = _read_file(
+                _entry_path(paths, f"{folder}/{part}")).splitlines()
+        lines = parts[folder, part]
+        return _parse_entry(lines[number - 1]) if 0 < number <= len(lines) else None
+    except (OSError, ValueError, IndexError):
+        return None
+
+
 def last_of(paths: IasoPaths, stream: LogStream, kinds: Collection[str],
             match: Callable[[LogEntry], bool], *,
             order: Sequence[tuple[str, str, int]] | None = None) -> LogEntry | None:
@@ -1328,23 +1397,7 @@ def last_of(paths: IasoPaths, stream: LogStream, kinds: Collection[str],
     for name, kind, offset in reversed(order or chain_order(paths, stream)):
         if kind not in kinds:
             continue
-        folder, _, rest = name.partition("/")
-        raw: dict[str, Any] | None = None
-        try:
-            if not rest:                  # a legacy line
-                raw = next((_parse_entry(line) for number, _, line in _legacy_lines(paths, stream)
-                            if f"{paths.log_path(stream).name}:{number}" == name), None)
-            elif (ref := _segment_ref(rest)) is not None:
-                part, number = ref
-                if (folder, part) not in archives:
-                    archives[folder, part] = _read_file(
-                        _entry_path(paths, f"{folder}/{part}")).splitlines()
-                lines = archives[folder, part]
-                raw = _parse_entry(lines[number - 1]) if 0 < number <= len(lines) else None
-            else:
-                raw = _parse_entry(_read_file(_entry_path(paths, name)))
-        except (OSError, ValueError):
-            continue
+        raw = _raw_named(paths, stream, name, archives)
         if raw is not None:
             entry = _to_entry(stream, raw, offset, name)
             if match(entry):

@@ -271,7 +271,7 @@ def auto_approve_typed(core: Core, on: bool, *, prompt_digest: str, quote: str) 
     from iaso.capture.autoapprove import owner_config
     from iaso.capture.ownerconfig import TYPED_VIA
 
-    previous = owner_config(core.events()) or {}
+    previous = owner_config(core.events(), core.root) or {}
     settings = {"enabled": on, "backend": "judge",
                 "min_probability": float(previous.get("min_probability", 0.9)),
                 "min_confidence": str(previous.get("min_confidence", "high"))}

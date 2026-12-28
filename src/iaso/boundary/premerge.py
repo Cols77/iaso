@@ -184,14 +184,17 @@ def land_hook_text(interpreter: str) -> str:
             + launcher.git_hook_line(interpreter, LAND_HOOK, f"merge-check --hook {LAND_HOOK}"))
 
 
-# Exits at once unless the commit adds or changes a log entry that may be in the owner's name: one
-# with the word "owner" or "owner-answer", or an escaped letter that could hide it. A changed entry
-# starts the check whatever it says: iaso never changes one, and ``-G`` sees changed lines only. Git
-# failing (no commit yet) starts it too. ``-a`` and ``--no-renames``: neither a "binary" attribute
-# nor a rename hides an entry.
-_DIFF = "git diff-index --cached --quiet -a --no-renames --no-ext-diff --no-textconv --diff-filter="
+# Exits at once unless the commit touches a log entry that may be in the owner's name: one with a
+# word of ``_OWNER_WORD``, or an escaped letter that could hide it. A changed entry starts the check
+# whatever it says: iaso never changes one, and ``-G`` sees changed lines only. Git failing (no
+# commit yet) starts it too. ``-a`` and ``--no-renames``: neither a "binary" attribute nor a rename
+# hides an entry.
+_OWNER_WORDS = ("owner", "owner-answer", "owner-words", "agent-relayed", "revocation")
+_OWNER_WORD = f'"({"|".join(_OWNER_WORDS)})"|' + r"\\u00[2-7]"
+_DIFF = ("GIT_NO_REPLACE_OBJECTS=1 git diff-index --cached --quiet -a --no-renames --no-ext-diff "
+         "--no-textconv --diff-filter=")
 _NO_OWNER_ENTRY = (_DIFF + "MT HEAD -- .iaso/log 2>/dev/null && "
-                   + _DIFF + "A -G'\"owner(-answer)?\"|\\\\u00[2-7]' HEAD -- .iaso/log "
+                   + _DIFF + f"AD -G'{_OWNER_WORD}' HEAD -- .iaso/log "
                    "2>/dev/null && exit 0")
 
 
@@ -751,57 +754,161 @@ OWNER_AGAIN = {"config": "makes the setting again in their own terminal",
                "waiver": "waives it again in their own terminal"}
 OWNER_NEXT = ("the owner takes it out with `git restore --source={base} --staged --worktree "
               "--ignore-skip-worktree-bits -- {path}` on that branch and commits, and, if it was "
-              "theirs, {again}; another developer's counts once they push it to the remote's "
-              "default branch themselves")
+              "theirs, {again}; another developer's counts once it is on the default "
+              "branch of the shared remote: at a push the one pushed to, at a commit or a merge "
+              "origin as last fetched (a fork left behind: update the fork first)")
 
 
-def owner_entries(root: Path, base: str, tip: str = "HEAD") -> dict[str, str]:
-    """SR-539: the log entries ``base..tip`` adds or changes that claim to be the owner's word
-    (``ownerstore.claims_owner``) and that neither the owner store nor the remote's default
-    branch holds: path -> the line that says so and what to do next. ``tip`` is a commit or a
-    tree. An old one with no proof is no exception here: ``ownerstore.archive_old`` takes it out
-    of the default branch at the landing, or at the first push, so it holds none (EX-4)."""
+OWNER_GONE = ("is the owner's, and this takes it away, so an earlier word of theirs could count "
+              "again; the owner puts it back with `git restore --source={base} --staged --worktree "
+              "--ignore-skip-worktree-bits -- {path}` on that branch and commits, and changes "
+              "their mind by saying so again, not by removing it")
+
+
+# an entry file this Python cannot read: another one may (how deep it reads differs by version)
+_UNREAD: dict[str, Any] = {"unreadable": True}
+
+
+UNCOMPARED = ("  git could not compare {base} with {tip}, so nothing shows that no entry of the "
+              "owner's was forged or taken away; try again")
+
+
+def _entries_at(root: Path, places: Sequence[tuple[str, str]]) -> dict[tuple[str, str], Any]:
+    """``(rev, path)`` -> the log entry there that may be the owner's (``_OWNER_WORDS``), {} for
+    none, ``_UNREAD`` for one that cannot be read: one git process for them all."""
     import json
 
+    words = [b"\\u00", *(f'"{w}"'.encode() for w in _OWNER_WORDS)]    # a pattern is 10x slower
+    asked = [p for p in places if "\n" not in p[1]]     # iaso names no file so: read as no entry
+    done = subprocess.run(["git", "cat-file", "--batch"], cwd=root, capture_output=True,
+                          check=True, input="".join(f"{r}:{p}\n" for r, p in asked).encode())
+    out: dict[tuple[str, str], Any] = {}
+    data, at = done.stdout, 0
+    for place in asked:
+        end = data.index(b"\n", at)
+        head, at = data[at:end].split(b" "), end + 1
+        if head[-1] == b"missing" or len(head) != 3:
+            continue
+        said, at = data[at:at + int(head[2])], at + int(head[2]) + 1
+        try:
+            entry = json.loads(said.decode("utf-8")) if any(w in said for w in words) else None
+        except (ValueError, RecursionError):
+            entry = _UNREAD
+        out[place] = entry if isinstance(entry, dict) else {}
+    return out
+
+
+def _changed_entries(root: Path, base: str, tip: str, changes: str
+                     ) -> list[tuple[str, str, dict[str, Any], dict[str, Any]]]:
+    """``(path, git's status, the entry at base, the entry at tip)`` of the log entry files
+    changed so (git's letters); one row with no path when git could not compare them."""
+    listed = _git(root, "diff-tree", "-r", "--name-status", "-z", "--no-renames",
+                  f"--diff-filter={changes}", base, tip, "--", ".iaso/log")
+    if listed is None:
+        return [("", "", {}, _UNREAD)]      # no answer is not "no entry"
+    fields = listed.split("\0")
+    rows = sorted((p, s) for p, s in zip(fields[1::2], fields[::2], strict=False)
+                  if p.endswith(".json"))
+    found = _entries_at(root, [(rev, p) for p, s in rows for rev, none in ((base, "A"), (tip, "D"))
+                               if s != none]) if rows else {}
+    return [(p, s, found.get((base, p)) or {}, found.get((tip, p)) or {}) for p, s in rows]
+
+
+def owner_entries(root: Path, base: str, tip: str = "HEAD", starts: Sequence[str] | None = None,
+                  landed: Sequence[str] = (), copy: bool = True) -> dict[str, str]:
+    """SR-539: the log entries ``base..tip`` adds or changes that claim to be the owner's word
+    (``ownerstore.claims_owner``) and that neither the owner store nor the remote's default
+    branch holds, and those of the owner's it takes away, whose earlier word would count again
+    elsewhere: path -> the line that says so and what to do next. ``tip`` is a commit or a
+    tree. ``starts``, at a push: the remote's own commits it builds on (``owner_bases``), where
+    every entry counts for others already; else ``base``, where one of the owner's has proof.
+    ``landed``: those whose entries need no other proof. ``copy``: this clone's copy of the
+    remote's default branch vouches too; not at a push, which asks the remote. An old one with
+    no proof is no exception here: ``ownerstore.archive_old`` takes it out of the default branch
+    at the landing, or at the first push, so it holds none (EX-4)."""
     from iaso import ownerstore
 
     root = Path(root)
     out: dict[str, str] = {}
-    fields = (_git(root, "diff", "--name-status", "-z", "--no-renames", "--diff-filter=AMT", base,
-                   tip, "--", ".iaso/log") or "").split("\0")
-    changes = [(p, s) for p, s in zip(fields[1::2], fields[::2], strict=False)
-               if p.endswith(".json")]
-    if len(changes) > 50:    # one read of them all, not one git run each
-        found = subprocess.run(["git", "grep", "--no-color", "-a", "-l", "-z", "-E",
-                                r'"owner(-answer)?"|\\u00[2-7]', tip, "--", ".iaso/log"],
-                               cwd=root, capture_output=True, text=True, check=False)
-        if found.returncode in (0, 1):      # 1: none; anything else: read them one by one
-            named = set(found.stdout.split("\0"))
-            changes = [(p, s) for p, s in changes if f"{tip}:{p}" in named]
-    for path, status in sorted(changes):
-        try:
-            entry = json.loads(_git(root, "show", f"{tip}:{path}") or "")
-        except ValueError:
-            continue
-        if isinstance(entry, dict) and ownerstore.claims_owner(entry) \
-                and not ownerstore.recorded(root, entry) and not ownerstore.on_remote(
-                    root, path.removeprefix(".iaso/log/"), entry):
+
+    def proven(entry: dict[str, Any], path: str) -> bool:
+        return ownerstore.recorded(root, entry) or copy and ownerstore.on_remote(
+            root, path.removeprefix(".iaso/log/"), entry)
+
+    for path, status, _, entry in _changed_entries(root, base, tip, "AMT"):
+        if not path:
+            out[path] = UNCOMPARED.format(base=base[:12], tip=tip[:12])
+        elif entry is _UNREAD:
+            out[path] = (f"  entry {path} names the owner and cannot be read here, though another "
+                         "Python might; iaso writes none so: take it out")
+        elif entry and ownerstore.claims_owner(entry) and not proven(entry, path) \
+                and entry not in _entries_at(root, [(s, path) for s in landed]).values():
             kind = str(entry.get("kind"))
-            changed = "" if status == "A" else ", and it was changed after it was saved"
+            after = "" if status == "A" else ", and it was changed after it was saved"
             following = OWNER_NEXT.format(base=base[:12], path=path, again=OWNER_AGAIN.get(
                 kind, "answers when iaso asks again"))
             out[path] = (f"  {kind} entry {path} says it is the owner's; the owner store does "
-                         f"not hold it{changed}; {following}")
+                         f"not hold it{after}; {following}")
+    for start in (base,) if starts is None else starts:
+        for path, _, before, entry in _changed_entries(root, start, tip, "MTD"):
+            if not path:
+                out[path] = UNCOMPARED.format(base=start[:12], tip=tip[:12])
+            elif path not in out and before and before != entry and _owners_word(before) \
+                    and (starts is not None or before.get("kind") == "revocation"
+                         or proven(before, path)) and not _all_replaced(root, tip, before):
+                out[path] = f"  {before['kind']} entry {path} " + OWNER_GONE.format(
+                    base=start[:12], path=path)
     return out
 
 
-def owner_holds(root: Path, base: str, tip: str = "HEAD") -> list[str]:
-    """SR-539: ``owner_entries``, and each new ``freeze`` path, one line each. From nothing (the
+def _encodings(root: Path, rev: str) -> set[str]:
+    """The lines at ``rev`` that make git write some file in another encoding, one of iaso's
+    entries maybe, which no other clone could then read. One for files of another kind
+    (``*.rc``), or a comment, is none. shortcut: only the lines that name the encoding, so one
+    that gives entries a macro the project had already is not seen; ask ``git check-attr
+    --source`` for the entries once iaso needs git 2.40."""
+    import re
+
+    found = _git(root, "grep", "-a", "-z", "--no-line-number", "--no-column", "--no-color",
+                 "-e", "working-tree-encoding", rev, "--", ":(glob)**/.gitattributes") or ""
+    other = re.compile(r"#|[^\s\"\[]*\.(?!jsonl?[ \t])[a-z0-9]+[ \t]", re.IGNORECASE)
+    return {line.removeprefix(f"{rev}:").replace("\0", ": ") for line in found.split("\n")
+            if line and not other.match(line.partition("\0")[2])}
+
+
+def _owners_word(entry: Mapping[str, Any]) -> bool:
+    """An entry nobody else takes away: the owner's, and any revocation (their typed undo names
+    no proof), without which the approval it took back counts again."""
+    from iaso import ownerstore
+
+    return ownerstore.claims_owner(entry) or entry.get("kind") == "revocation"
+
+
+def _all_replaced(root: Path, tip: str, entry: Mapping[str, Any]) -> bool:
+    """Every record an approval or a waiver names is superseded or gone at ``tip``: a landing
+    then archives it (SR-287). Never a revocation, nor a setting: it names none."""
+    from iaso.boundary.landing import NEVER, named_records
+
+    named = named_records(entry.get("payload") or {})
+    if entry.get("kind") in NEVER or not named:
+        return False
+    folders = [f".iaso/{name}" for name in ("intents", "requirements", "decisions", "features",
+                                         "ncs")]
+    links = _git(root, "grep", "-h", "-A1", "-e", "^- kind: supersedes$", tip, "--", *folders) or ""
+    old = {line.split()[-1] for line in links.splitlines() if line.startswith("  to: ")}
+    files = _git(root, "ls-tree", "-r", "--name-only", tip, "--", *folders) or ""
+    return not (named & {Path(f).stem for f in files.splitlines()}) - old
+
+
+def owner_holds(root: Path, base: str, tip: str = "HEAD", starts: Sequence[str] | None = None,
+                landed: Sequence[str] = (), copy: bool = True) -> list[str]:
+    """SR-539: ``owner_entries``, each new ``freeze`` path, and each new line that could make an
+    entry unreadable elsewhere, one line each. From nothing (the
     first push of a project) every path would be new: they count from the local default branch."""
     import yaml
 
     root = Path(root)
-    out = list(owner_entries(root, base, tip).values())
+    out = list(owner_entries(root, base, tip, starts, landed, copy).values())
     if _git(root, "cat-file", "-e", f"{base}^{{commit}}") is None:
         base = (_git(root, "merge-base", default_branch_of(root), tip) or tip).strip()
 
@@ -813,7 +920,11 @@ def owner_holds(root: Path, base: str, tip: str = "HEAD") -> list[str]:
         return {str(g) for g in data.get("freeze") or ()} if isinstance(data, dict) else set()
 
     out += [f"  new freeze path {g}: the owner's word does not cover it"
-            for g in sorted(frozen(tip) - frozen(base))]
+            for g in sorted(frozen(tip).difference(*(frozen(rev) for rev in (base, *landed))))]
+    out += [f"  {line}: other clones may no longer read iaso's log; name the files by their "
+            "ending instead (*.rc), and not json" for line in sorted(
+                _encodings(root, tip).difference(
+                    *(_encodings(root, rev) for rev in (base, *landed))))]
     return out
 
 

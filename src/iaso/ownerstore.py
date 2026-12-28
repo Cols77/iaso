@@ -27,6 +27,10 @@ from iaso.log import SCHEMA, entry_digest
 from iaso.normalize import canonical_json
 from iaso.paths import IasoPaths
 
+# git shows a replaced object (``git replace``) in place of the one it pushes: no check of the
+# owner's word, in this process or one it starts, may read that
+os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"
+
 
 def _file(root: Path | str, entry: Any) -> Path | None:
     store = IasoPaths(Path(root)).owner_store()
@@ -155,12 +159,13 @@ def _same_words(root: str, blob: str, entry: Any) -> bool:
 
 def claims_owner(entry: Any) -> bool:
     """The entry says it is the owner's word: anything ``by: owner``, and an approval citing an
-    answer of theirs. A rejection citing one only corrects the judge's reading, and gives
-    nothing."""
+    answer or words of theirs. A rejection citing one only corrects the judge's reading, and
+    gives nothing."""
     kind, payload = (entry.get("kind"), entry.get("payload")) if isinstance(entry, Mapping) \
         else (entry.kind, entry.payload)
     by = payload.get("by") if isinstance(payload, Mapping) else None
-    return by == "owner" or (by == "owner-answer" and kind == "approval")
+    return by == "owner" or (by in ("owner-answer", "owner-words", "agent-relayed")
+                             and kind == "approval")
 
 
 def _names_its_own(entry: Any) -> bool:
