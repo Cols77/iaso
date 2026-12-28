@@ -87,7 +87,7 @@ def test_sr401_ex1_a_landing_removes_an_idle_copy_and_names_it(
     sha, before = land_branch(main, lambda r: docs(r, "x.md"))
     line = landing.land(main, sha, before)
     assert not tree.exists() and "debug/case-a" in run_git(main, "branch").stdout
-    assert "removed unused work copies debug-case-a" in str(line)
+    assert "removed unused work copies debug-case-a (1 in all)" in str(line)
 
 
 @pytest.mark.sr("SR-402")
