@@ -31,6 +31,7 @@ SCHEMA_ID = "testchange.v1"
 VERDICT_KIND = "test-change-verdict"
 CONFIDENT = 0.8
 DIFF_LIMIT = 12000
+LEAD_LINES = 5            # kept above a test's own line in a cut hunk: its decorators
 COMMITS_LIMIT = 12       # commits that changed the test, newest first
 NAMED_LIMIT = 12         # records those commits name
 RECORD_LIMIT = 1500      # characters of one named record
@@ -98,13 +99,24 @@ def commits_of(root: Path, test_file: str, head: str | None) -> list[dict[str, A
 
 
 def _cut(diff: str, node: str) -> str:
-    """``diff`` within ``DIFF_LIMIT``, the hunks that name the judged test first."""
+    """``diff`` within ``DIFF_LIMIT``, the hunks that name the judged test first. When those
+    alone are too long (a whole file deleted or rewritten is one hunk), the parts that start at
+    the test's own lines, the removed and the added one each with a share of the limit."""
     if len(diff) <= DIFF_LIMIT:
         return diff
-    name = node.split("[", 1)[0].rsplit("::", 1)[-1]
+    name = rf"\b{re.escape(node.split('[', 1)[0].rsplit('::', 1)[-1])}\b"
     head, *hunks = re.split(r"(?m)^(?=@@ )", diff)
-    hunks.sort(key=lambda hunk: not re.search(rf"\b{re.escape(name)}\b", hunk))
-    return (head + "".join(hunks))[:DIFF_LIMIT]
+    own = "".join(hunk for hunk in hunks if re.search(name, hunk))
+    rest = "".join(hunk for hunk in hunks if not re.search(name, hunk))
+    if own and len(head) + len(own) > DIFF_LIMIT:
+        lines = own.splitlines(keepends=True)
+        at = [n for n, line in enumerate(lines) if re.search(rf"\bdef {name}", line)] \
+            or [n for n, line in enumerate(lines) if re.search(name, line)][:1]
+        starts = [max(0, n - LEAD_LINES) for n in at]
+        room = (DIFF_LIMIT - len(head)) // len(at)
+        own = "".join(("[...]\n" + "".join(lines[start:end]))[:room]
+                      for start, end in zip(starts, [*starts[1:], None], strict=True))
+    return (head + own + rest)[:DIFF_LIMIT]
 
 
 def context_of(core: Any, item: Mapping[str, Any], head: str | None) -> str:
