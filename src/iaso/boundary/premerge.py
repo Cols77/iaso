@@ -1015,7 +1015,9 @@ def put_back(root: Path, base: str = "") -> int:
                     "iaso: entries held at the merge set back").strip()
         git(root, "update-ref", "-m", "iaso merge-check --put-back", "HEAD", saved, head)
     print(f"iaso: {len(held)} held entries set back to what this branch started from:",
-          *(f"  {p}" for p in held), f"a copy of each is kept in {aside}", sep="\n")
+          *(f"  {p}" for p in held), "iaso cannot tell an entry the owner gave on another computer "
+          "from a forged one: if one of these is theirs, it counts again once that computer has "
+          f"pushed it. A copy of each is kept in {aside}", sep="\n")
     return 0
 
 

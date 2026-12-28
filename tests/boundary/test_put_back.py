@@ -69,6 +69,7 @@ def test_a_saved_forged_entry_goes_in_a_commit_of_its_own(side: Path, capsys) ->
     assert git(side, "status", "--porcelain").split() == ["M", "README.md", "A", "staged.txt"]
     [kept] = (side / ".git" / "iaso-removed").rglob(Path(ONE).name)
     assert kept.read_text("utf-8") == text and str(side / ".git" / "iaso-removed") in said
+    assert "on another computer" in said
 
 
 def test_one_that_is_only_staged_goes_with_a_copy_kept_and_no_commit(side: Path, capsys) -> None:
