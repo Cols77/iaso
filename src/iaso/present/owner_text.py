@@ -320,6 +320,7 @@ EARLY_CARD_SAY = ("  Ask the owner with the question tool ({branch}'s, this one,
 EARLY_CARD_SAY_NAMED = ("  Ask the owner with the question tool ({a}'s, {b}'s, or both); "
                         "never in prose")
 EARLY_QUESTION = 'Branch {branch} says "{theirs}"; this request says "{ours}": which one, or both?'
+EARLY_NOTHING = "nothing there"              # a side with no words the other one lacks
 EARLY_THEIRS = "{branch}'s version"          # every option names its branch: the answer
 # words that name "this side" only from the raising branch's point of view: shown on another
 # branch, they become "<raising branch>'s version"

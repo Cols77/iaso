@@ -65,6 +65,40 @@ def test_a_merged_branch_is_not_named(tmp_path: Path) -> None:
     assert not any("feat-x" in line for line in status_section(open_core(main)))
 
 
+def test_status_reads_uncommitted_work_in_an_unlisted_worktree(tmp_path: Path) -> None:
+    """report-812d46f5: feat-x's HEAD is main's, its work is edited and new files."""
+    main, other = setup(tmp_path)
+    _cli_tests(other)
+    requirement(other, "SR-005", "relay checks", "A relay pins the stated group.")
+    (other / "README.md").write_text("changed\n", encoding="utf-8")
+    index = Path(run_git(other, "rev-parse", "--absolute-git-dir").strip()) / "index"
+    before = index.read_bytes()
+    data = status_data(open_core(main))
+    assert ("SR-005", "feat-x") in {(o["record"], o["branch"]) for o in data["overlaps"]}
+    assert data["unlinked"][0]["paths"] == ["README.md", "tests/test_cli.py"]
+    assert data["unread"] == []
+    assert owner_text.STATUS_NO_OVERLAPS not in status_section(open_core(main))
+    assert index.read_bytes() == before      # nothing written there (SR-258 EX-3)
+
+
+def test_status_reads_uncommitted_work_in_the_default_branch_checkout(tmp_path: Path) -> None:
+    main, other = setup(tmp_path)
+    _cli_tests(main)
+    [item] = status_data(open_core(other))["unlinked"]
+    assert (item["branch"], item["paths"]) == ("main", ["tests/test_cli.py"])
+
+
+def test_a_worktree_in_the_middle_of_a_merge_is_named_not_read(tmp_path: Path) -> None:
+    """Its files are the other line's work until the merge ends, never its own edits."""
+    main, other = setup(tmp_path)
+    _cli_tests(main)
+    commit_all(main, "cli tests")
+    run_git(other, "merge", "-q", "--no-ff", "--no-commit", "main")
+    data = status_data(open_core(main))
+    assert [u["branch"] for u in data["unread"]] == ["feat-x"]
+    assert data["unlinked"] == []
+
+
 def test_a_branch_that_could_not_be_read_is_named_not_skipped(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     main, other = setup(tmp_path)

@@ -163,3 +163,46 @@ def test_merge_card_answer_answers_the_waiting_decision(tmp_path: Path, monkeypa
     core = open_core(main)
     assert core.index()[dec].fields["chosen"] == "feat-x's version"
     assert core.status([dec])[dec].confirmation == "confirmed"
+
+
+def _conflict(root: Path, name: str, ours: Any, theirs: Any) -> None:
+    """SR-005 holds an open merge conflict on the one field ``name``."""
+    from iaso.capture.records import rewrite
+
+    core = open_core(root)
+    rewrite(core, core.index()["SR-005"], {"conflict": {
+        "id": "IC-001", "base": "sha256:b", "ours": {"label": "main", "hash": "sha256:o"},
+        "theirs": {"label": "feat-x", "hash": "sha256:t"},
+        "fields": {name: {"base": None, "ours": ours, "theirs": theirs}}, "merged": []}})
+
+
+def _pick(root: Path, take: str) -> None:
+    assert cli.main(["conflict", "choose", "IC-001", "--take", take, "--root", str(root)]) == 0
+
+
+def test_a_proof_only_pick_answers_no_question_about_the_words(tmp_path: Path) -> None:
+    """report-f446af11: the pick was about the proof; the decision chooses between words."""
+    main, _other = _lanes(tmp_path)
+    dec = _decision(main)
+    _conflict(main, "proof", {"plan": "a", "kind": "tests"}, {"plan": "b", "kind": "tests"})
+    _pick(main, "feat-x")
+    after = _decision(main)
+    assert after.hash == dec.hash
+    assert open_core(main).status([dec.id])[dec.id].confirmation != "confirmed"
+
+
+def test_a_later_pick_never_rewrites_an_answered_decision(tmp_path: Path) -> None:
+    """report-f446af11: an answered decision edited since is unconfirmed, not unanswered."""
+    from iaso.capture.records import rewrite
+
+    main, _other = _lanes(tmp_path)
+    dec = _decision(main).id
+    assert cli.main(["conflict", "choose", dec, "--take", "main", "--root", str(main)]) == 0
+    core = open_core(main)
+    rewrite(core, core.index()[dec], {"rationale": "edited since the answer"})
+    before = _decision(main)
+    assert open_core(main).status([dec])[dec].confirmation != "confirmed"
+    _conflict(main, "statement", OURS, THEIRS)
+    _pick(main, "feat-x")
+    assert _decision(main).hash == before.hash
+    assert _decision(main).fields["chosen"] == "main's version"
