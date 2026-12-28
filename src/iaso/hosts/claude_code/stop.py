@@ -376,7 +376,7 @@ def handle(ctx: HookContext, *, verify: Any = LAZY, unjudged: Any = LAZY) -> Hoo
 
         got = stages.active(ctx.root)
         changed_frozen = stages.check_fingerprint(ctx.root, got[0]) if got else []
-        if changed_frozen and stages.warns(ctx.root) is not False:
+        if changed_frozen and stages.warns(ctx.root, (ctx.session_id, "")) is not False:
             queue_notes(ctx, [f"iaso: frozen files changed by other means at {got[1]}: "
                               + ", ".join(changed_frozen[:8])])
     except Exception:  # noqa: BLE001 - never block the turn on a fingerprint

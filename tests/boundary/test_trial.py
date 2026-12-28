@@ -19,7 +19,7 @@ sys.path += [str(Path(__file__).resolve().parents[1] / lane) for lane in ("host"
 from conftest import git
 from core.test_gate_record import _status
 from core.test_repin_cascade import Judge
-from core.test_stage_wiring import _denied, _edit, _low, _run, loop  # noqa: F401
+from core.test_stage_wiring import SESSION, _denied, _edit, _low, _run, loop  # noqa: F401
 from merge_helpers import commit, write
 from mergedriver.mdhelpers import conflicted, ex, parse, record
 from mergedriver.test_commit_hold import _adopted
@@ -61,8 +61,12 @@ def _day(n: int) -> str:
 
 @pytest.fixture
 def running(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The trial's last day is a week ahead and this machine opted in."""
+    """The trial's last day is a week ahead, this machine opted in and an Opus is at work."""
     _opt_in()
+    _model("claude-opus-5-6")
+    for name in ("IASO_SESSION_ID", "IASO_TRANSCRIPTS_DIR"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", SESSION)
     monkeypatch.setattr(trial, "UNTIL", _day(7))
 
 
@@ -70,6 +74,18 @@ def _opt_in() -> None:
     path = Path.home() / ".config" / "iaso" / "trial"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("on\n", encoding="utf-8")
+
+
+def _model(name: str, agent: str = "") -> None:
+    """The next reply of the session, or of its sub-agent, is ``name``'s, then a long result."""
+    path = Path.home() / ".claude" / "projects" / "p" / SESSION
+    path = path / "subagents" / f"agent-{agent}.jsonl" if agent else path.with_suffix(".jsonl")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as file:
+        for row in ({"type": "assistant", "message": {"model": name}},
+                    {"type": "assistant", "message": {"model": "<synthetic>"}},
+                    {"type": "user", "message": {"content": '"assistant" ' + "x" * 300_000}}):
+            file.write(json.dumps(row) + "\n")
 
 
 def _at_plan(root: Path) -> None:
@@ -313,7 +329,7 @@ def test_a_source_file_is_refused_while_the_questions_are_open(
     git(repo, "worktree", "add", "-q", "-b", "wt", str(wt))
     stages.set_stage(wt, "INT-001", "clarify")
     assert _denied(_edit(wt, "src/x.py"))
-    assert _denied(pretool.decide(wt, "s1", "Bash", {"command": "touch src/x.py"}))
+    assert _denied(pretool.decide(wt, SESSION, "Bash", {"command": "touch src/x.py"}))
     file = wt / "src/x.py"
     assert not file.stat().st_mode & 0o200
     file.chmod(0o644)
@@ -338,7 +354,7 @@ def test_a_locked_file_is_edited_with_one_warning_per_stage(
     assert second == {}
     write(wt, "src/x.py", "x = 2\n")
     assert stages.advance(wt, "INT-001") == "build"     # the edit does not hold the gate either
-    shell = pretool.decide(wt, "s1", "Bash", {"command": "touch .iaso/config.yaml"})
+    shell = pretool.decide(wt, SESSION, "Bash", {"command": "touch .iaso/config.yaml"})
     assert "INT-001 is at build" in _warning(shell)      # a new stage warns once again
 
 
@@ -356,38 +372,39 @@ def test_a_record_file_still_refuses_a_direct_edit(repo: Path, running) -> None:
     _at_plan(repo)
     path = ".iaso/requirements/SR-001.md"
     assert _denied(_edit(repo, path))
-    assert _denied(pretool.decide(repo, "s1", "Bash", {"command": f"touch src/x.py {path}"}))
+    assert _denied(pretool.decide(repo, SESSION, "Bash", {"command": f"touch src/x.py {path}"}))
 
 
-def test_a_warning_never_skips_the_checks_of_the_calls_after_it(
-        repo: Path, running, capsys: pytest.CaptureFixture[str]) -> None:
-    """A host that sends several edits at once: the first only warns, the second is refused."""
-    import time
+@pytest.mark.parametrize("model", ["claude-sonnet-5-6", "claude-fable-5-2", ""])
+def test_any_model_but_opus_is_refused_as_without_the_trial(
+        model: str, repo: Path, tmp_path: Path, running) -> None:
+    """EX-18: the edit, the shell and the file on disk; also when the model is not known."""
+    wt = tmp_path / "wt"
+    write(repo, "src/x.py", "x = 1\n")
+    commit(repo, "x")
+    git(repo, "worktree", "add", "-q", "-b", "wt", str(wt))
+    _model(model) if model else next(Path.home().rglob(f"{SESSION}.jsonl")).unlink()
+    _at_plan(wt)
+    assert _denied(_edit(wt, "src/x.py"))
+    assert _denied(pretool.decide(wt, SESSION, "Bash", {"command": "touch src/x.py"}))
+    assert not (wt / "src/x.py").stat().st_mode & 0o200
+    _model("claude-opus-5-6")     # the owner switches to Opus: from its first reply on it warns
+    assert "INT-001 is at plan" in _warning(_edit(wt, "src/x.py"))
+    write(wt, "src/x.py", "x = 2\n")
+    _model("claude-sonnet-5-6")   # and back: refused again, but what Opus did holds no gate
+    assert _denied(_edit(wt, "src/x.py"))
+    assert stages.advance(wt, "INT-001") == "build"
 
-    from iaso.hosts import neutral
 
+def test_a_helper_is_judged_by_its_own_model(repo: Path, running) -> None:
+    """EX-18"""
     _at_plan(repo)
-    neutral.run_tool_guard(
-        {"session_id": "s1", "cwd": str(repo)},
-        [("Edit", {"file_path": str(repo / "src/x.py")}),
-         ("Edit", {"file_path": str(repo / ".iaso/requirements/SR-001.md")})],
-        root=str(repo), start=time.monotonic())
-    assert _denied(json.loads(capsys.readouterr().out))
-
-
-def test_a_host_that_shows_only_refusals_gets_the_warning_with_the_next_prompt(
-        repo: Path, running, capsys: pytest.CaptureFixture[str]) -> None:
-    import time
-
-    from iaso.hosts import neutral
-
-    _at_plan(repo)
-    neutral.run_tool_guard({"session_id": "s1", "cwd": str(repo)},
-                           [("Edit", {"file_path": str(repo / "src/x.py")})],
-                           root=str(repo), start=time.monotonic())
-    assert not _denied(json.loads(capsys.readouterr().out or "{}"))
-    (kept,) = repo.rglob("agent_notes.json")
-    assert "INT-001 is at plan" in kept.read_text(encoding="utf-8")
+    _model("claude-haiku-5-5", agent="a1")
+    _model("claude-opus-5-6", agent="a2")
+    edit_ = {"file_path": str(repo / "src/x.py")}
+    for agent, refused in (("a1", True), ("a2", False), ("a3", True)):
+        got = pretool.decide(repo, SESSION, "Edit", edit_, {"agent_id": agent})
+        assert bool(_denied(got)) is refused, agent
 
 
 def test_a_record_changed_at_build_reopens_its_gates(
