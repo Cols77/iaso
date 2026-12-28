@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -337,3 +340,40 @@ def test_the_evaluator_gets_no_key_but_its_login_and_the_judges(monkeypatch, tmp
     assert claude == {"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "OPENROUTER_API_KEY"}
     assert codex == {"OPENAI_API_KEY", "OPENROUTER_API_KEY"}
     assert all(got["HOME"] == "/h" for got in seen)
+
+
+def _pre_tool(scratch: Path, tool: str, tool_input: dict) -> str:
+    """What the scratch repository's registered PreToolUse hooks answer for one call."""
+    groups = json.loads((scratch / ".claude" / "settings.json").read_text())["hooks"]["PreToolUse"]
+    env = {**os.environ, "CLAUDE_PROJECT_DIR": str(scratch),
+           "PYTHONPATH": str(Path(run.__file__).resolve().parents[2]),
+           "PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ.get("PATH", "")}
+    env.pop("IASO_JOB", None)
+    data = json.dumps({"session_id": "s1", "cwd": str(scratch), "tool_name": tool,
+                       "tool_input": tool_input})
+    return "".join(
+        subprocess.run(hook["command"], shell=True, input=data, capture_output=True, text=True,
+                       cwd=scratch, env=env, timeout=60).stdout
+        for group in groups if re.fullmatch(group.get("matcher") or ".*", tool)
+        for hook in group["hooks"])
+
+
+@pytest.mark.sr("SR-344")
+def test_the_scratch_repository_refuses_a_hand_edit_of_a_record(tmp_path):
+    """report-be4231dc: the plugin's pre-tool hook carries the record guard; the scratch
+    repository runs it, so a proof that an edit of a record is refused is checked live."""
+    scratch = run.scratch_repo(tmp_path)
+    record = scratch / ".iaso" / "requirements" / "SR-001.md"
+    assert '"deny"' in _pre_tool(scratch, "Edit", {"file_path": str(record)})
+    assert '"deny"' in _pre_tool(scratch, "Bash",
+                                 {"command": "echo x > .iaso/requirements/SR-001.md"})
+    # the scripted task is done in the scratch checkout itself: ordinary work stays allowed
+    assert _pre_tool(scratch, "Write", {"file_path": str(scratch / "app.py")}) == ""
+
+
+def test_the_scratch_hook_matches_the_tools_the_plugin_does():
+    from iaso.hosts.claude_code import install
+
+    plugin = Path(__file__).resolve().parents[2] / "plugin" / "hooks" / "hooks.json"
+    (group,) = json.loads(plugin.read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
+    assert install.PLUGIN_PRE_TOOL_MATCHER == group["matcher"]

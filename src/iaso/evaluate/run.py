@@ -156,6 +156,7 @@ def scratch_repo(parent: Path, host: Path | None = None, *, agent: str = "claude
     from iaso.hosts.claude_code import install
 
     install.install(root)
+    _guard_as_the_plugin(root)
     _hear_stand_in(root)
     return root
 
@@ -169,6 +170,24 @@ def _test_with_the_hosts_python(scratch: Path, host: Path | None) -> None:
 
     python = test_interpreter(host, load_config(host).verify.python) if host else sys.executable
     update_section(scratch, "verify", {"python": python})
+
+
+def _guard_as_the_plugin(root: Path) -> None:
+    """report-be4231dc: the legacy install's PreToolUse runs ``gate.sh``, which checks only the
+    gate; the plugin's ``pre-tool`` hook, which carries the record guard, takes its place. The
+    main checkout guard stays off: the scripted task is done in this checkout."""
+    from iaso.capture.configfile import update_section
+    from iaso.hosts.claude_code import install
+
+    settings = install.read_settings(root)
+    prefix = install.choose_launcher(root).hook_prefix
+    groups = settings["hooks"]["PreToolUse"]
+    groups[:] = [g for g in groups
+                 if not any(install.is_iaso_command(h.get("command")) for h in g["hooks"])]
+    groups.append({"matcher": install.PLUGIN_PRE_TOOL_MATCHER,
+                   "hooks": [{"type": "command", "command": f"{prefix} hook pre-tool"}]})
+    (root / ".claude" / "settings.json").write_text(install._dump(settings), encoding="utf-8")
+    update_section(root, "merge", {"guard_main": False})
 
 
 def _hear_stand_in(root: Path) -> None:
