@@ -8,7 +8,7 @@ Repinning refreshes pins, logs a ``repin`` event and never confirms anything.
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -440,7 +440,6 @@ def records_for_paths(core: Core, paths: Iterable[str]) -> dict[str, tuple[str, 
 REPIN_NOTE = "tests pass, meaning unchanged"
 NO_MODEL = "no model could judge whether the meaning changed; nothing was repinned"
 CHANGED = "the model says the meaning changed: {reason}"
-HISTORY_DEPTH = 30
 
 
 @dataclass
@@ -519,14 +518,15 @@ def _git_text(root: Path, args: list[str]) -> str | None:
         return None
 
 
-def _log_versions(root: Path, rev: str, flags: list[str], rel: str) -> list[tuple[str, str]]:
+def _log_versions(root: Path, rev: str, flags: list[str], rel: str) -> Iterator[tuple[str, str]]:
     """One ``git log`` listing of ``rel``: ``(commit, path)`` of each distinct content, newest
-    first, at most ``HISTORY_DEPTH`` of them. A branch that merges main often has hundreds of
-    merge commits carrying one version; counting commits (``-n``) ran out before the pinned
-    version, so contents are counted (report-a425a319)."""
+    first. A branch that merges main often has hundreds of merge commits carrying one version
+    (report-a425a319), so skip repeated blobs. A pin can match any reachable version
+    (report-2016732c)."""
+    # shortcut: uncapped, so a pin that is nowhere costs one git show per version; read them
+    # with git cat-file --batch if a long history ever makes that slow
     listing = _git_text(root, ["log", *flags, "--format=@%H", "--raw", "--no-abbrev", rev, "--",
                                rel]) or ""
-    found: list[tuple[str, str]] = []
     seen: set[str] = set()
     sha = None
     for line in listing.splitlines():
@@ -537,19 +537,18 @@ def _log_versions(root: Path, rev: str, flags: list[str], rel: str) -> list[tupl
             blob = meta.split()[3]
             if blob not in seen and set(blob) != {"0"}:   # a deletion has no content
                 seen.add(blob)
-                found.append((sha, paths[-1]))
-                if len(found) >= HISTORY_DEPTH:
-                    break
-    return found
+                yield sha, paths[-1]
 
 
-def _versions(root: Path, rel: str) -> list[tuple[str, str]]:
-    """``(commit, path)`` of ``rel``'s last versions, newest first: HEAD's, then, during a merge,
+def _versions(root: Path, rel: str) -> Iterator[tuple[str, str]]:
+    """``(commit, path)`` of ``rel``'s versions, newest first: HEAD's, then, during a merge,
     the incoming side's, whose history HEAD does not reach until the merge is recorded. The path
     is the file's at that commit: a renamed file (the IASO rename moved every one) is followed."""
+    from iaso.convert import restore_old
+
     revs = ["HEAD"] + (["MERGE_HEAD"] if _git_text(root, ["rev-parse", "-q", "--verify",
                                                          "MERGE_HEAD"]) else [])
-    found: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
     for rev in revs:
         # --full-history: a merge that kept one side's file hides the other side's versions;
         # --diff-merges: a merge names its files too, so a version only a merge made is found
@@ -558,14 +557,15 @@ def _versions(root: Path, rel: str) -> list[tuple[str, str]]:
         flags = ["--full-history", "--diff-merges=first-parent"]
         listings = [_log_versions(root, rev, ["--follow", *flags], rel),
                     _log_versions(root, rev, flags, rel)]
-        from iaso.convert import restore_old
-
         # --follow misses a small file whose conversion to IASO changed too much of it (SR-432)
         before = restore_old(rel)
         if before != rel:
             listings.append(_log_versions(root, rev, flags, before))
-        found += [v for listing in listings for v in listing if v not in found]
-    return found
+        for listing in listings:
+            for version in listing:
+                if version not in seen:
+                    seen.add(version)
+                    yield version
 
 
 def _texts_at(root: Path, sha: str, at: str, rel: str) -> list[str]:
@@ -610,7 +610,8 @@ def end_texts(root: Path, link: Link) -> tuple[str, str] | None:
             before = _segment(text, qualname)
             if before is not None and sha256_text(before) == link.pin.target:
                 return before, now or ""
-            seen.append(text)
+            if qualname:
+                seen.append(text)
     # shortcut: a loose blob can be pruned by git gc after ~2 weeks; record the pin in a ref if
     # repins come later than that
     text = _kept_text(root, link.pin.target)

@@ -780,7 +780,7 @@ def _merge_main(setup: Path, text: bytes) -> None:
 
 def test_end_texts_finds_a_pin_older_than_many_merges_carrying_one_version(setup: Path) -> None:
     """report-a425a319: a branch merging main often lists the file at hundreds of merge commits
-    over a few contents; the pinned version lies past the first ``HISTORY_DEPTH`` commits."""
+    over a few contents; the pinned version lies past the first 30 commits."""
     from dataclasses import replace
 
     from tests.conftest import git
@@ -792,7 +792,7 @@ def test_end_texts_finds_a_pin_older_than_many_merges_carrying_one_version(setup
     (setup / "src" / "mod.py").write_bytes(b"x = 2\n")
     git(setup, "commit", "-qam", "pinned version")
     link = replace(open_core(setup).add_link("SR-001", "implemented_by", Target(path="src/mod.py")))
-    for i in range(links.HISTORY_DEPTH + 2):
+    for i in range(32):
         _merge_main(setup, b"x = %d\n" % (10 + i % 2))
     assert links.end_texts(setup, link) == ("x = 2\n", "x = 11\n")
 

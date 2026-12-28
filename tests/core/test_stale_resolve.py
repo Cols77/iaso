@@ -101,6 +101,24 @@ def test_ex4_reformat_repinned_without_owner(project: Path) -> None:
     assert asked(project, "s1") == []          # the owner was not involved
 
 
+def test_repin_finds_path_pin_after_many_distinct_revisions(project: Path) -> None:
+    path = "src/calc.py"
+    link = open_core(project).add_link("SR-001", "implemented_by", Target(path=path))
+    (project / ".git" / "iaso" / "pin_blobs.json").unlink()
+    for revision in range(31):
+        latest = f"{CODE}# revision {revision}\n"
+        _edit(project, latest)
+        _git(project, "commit", "-qm", f"revision {revision}", "--", path)
+
+    judge = Judge(True)
+    result = links.repin_after_tests(open_core(project), link.id, runner=Runner(), judge=judge)
+
+    assert result.refused == []
+    assert [change["link"] for change in result.changes] == [link.id]
+    (shown,) = judge.asked
+    assert (shown["before"], shown["after"]) == (CODE, latest)
+
+
 def test_meaning_changed_refused(project: Path) -> None:
     _edit(project, CHANGED)
     result = links.repin_after_tests(open_core(project), LINK, runner=Runner(),
