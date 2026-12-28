@@ -19,8 +19,7 @@ from iaso.understand.dispatch.hermes import HermesCliDelegate
 
 KEY_ENV = "OPENROUTER_API_KEY"
 PAID_FALLBACK = openrouter.PAID_MODEL     # DEC-698: the cheap paid last resort
-_DROP = ("IASO_JOB", "IASO_WORKER", "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_OAUTH_TOKEN",
-         "ANTHROPIC_API_KEY")
+_DROP = ("IASO_JOB", "IASO_WORKER", "CLAUDE_CODE_SESSION_ATTENDED")
 
 
 class ModelLog:
@@ -63,8 +62,10 @@ def missing() -> str | None:
 
 def clean_env(env: dict[str, str] | None = None) -> dict[str, str]:
     from iaso.background import GIT_HOOK_VARS
+    from iaso.evaluate.run import _without_secrets
 
-    return {k: v for k, v in (os.environ if env is None else env).items()
+    # report-95c8be62: the only login is KEY_ENV (--provider openrouter), which it always keeps
+    return {k: v for k, v in _without_secrets(os.environ if env is None else env).items()
             if k not in _DROP and k not in GIT_HOOK_VARS}
 
 
