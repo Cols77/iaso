@@ -261,9 +261,9 @@ def fetch(core: Any) -> tuple[list[dict[str, Any]], list[str], bool]:
             continue
         raw = _ssh(job["where"], f"cd {folder} && if [ -e done ] && [ -s result.json ]; then "
                    "echo done; cat result.json; elif [ -e done ]; then echo failed; "
-                   f"tail -c 600 log; elif ps -p \"$(cat pid)\" -o args= | grep -q {job['run']}; "
-                   "then echo running; else echo failed; echo the machine went off before the "
-                   "evaluator was done; fi", FETCH_S)
+                   "tail -c 600 log; elif ps -ww -p \"$(cat pid)\" -o args= | "
+                   f"grep -q {job['run']}; then echo running; else echo failed; "
+                   "echo the machine went off before the evaluator was done; fi", FETCH_S)
         state, _, rest = raw.partition(b"\n")
         if state == b"running":
             waiting = True
