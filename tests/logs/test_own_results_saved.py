@@ -218,3 +218,18 @@ def test_iasos_title_on_an_agents_commit_opens_nothing(
     held = "\n".join(str(line) for line in premerge.owner_holds(copy, before))
     assert entry.name.split("/")[1] in held
     assert own not in held
+
+
+@pytest.mark.sr("SR-704")
+def test_a_change_with_no_record_is_still_seen_after_iasos_commit(
+        copy: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from iaso.contracts import Target
+
+    open_core(copy).add_link("SR-001", "implemented_by", Target(path="code.txt"))
+    assert [s.state for s in open_core(copy).link_states()] != ["stale"]
+    commit_all(copy, "linked")
+    (copy / "code.txt").write_text("one\nand more\n", encoding="utf-8")
+    before, name = head(copy), judged(copy, monkeypatch)
+    assert log.commit_written() == []
+    assert taken(copy, before) == [name]
+    assert [s.state for s in open_core(copy).link_states()] == ["stale"]
