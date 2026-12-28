@@ -312,3 +312,28 @@ def test_a_new_run_folder_removes_the_older_runs_of_its_series(tmp_path: Path) -
     new = run._new_run_dir(tmp_path, "20260101T000004-proof-SR-1")
     assert sorted(d.name for d in tmp_path.iterdir()) == [
         "20260101T000001-proof-SR-2", "20260101T000003-proof-SR-1", new.name]
+
+
+@pytest.mark.sr("SR-344")
+def test_the_evaluator_gets_no_key_but_its_login_and_the_judges(monkeypatch, tmp_path):
+    """report-95c8be62: the evaluator may run python, so other keys and tokens stay out."""
+    import subprocess
+
+    seen = []
+
+    def fake_run(argv, **kw):
+        seen.append(kw["env"])
+        return subprocess.CompletedProcess(argv, 0, json.dumps({"result": "ok"}), "")
+
+    monkeypatch.setattr(run.subprocess, "run", fake_run)
+    env = {"PATH": "", "HOME": "/h", "GH_TOKEN": "x", "STRIPE_API_KEY": "x",
+           "ANTHROPIC_API_KEY": "a", "CLAUDE_CODE_OAUTH_TOKEN": "c",
+           "OPENAI_API_KEY": "o", "OPENROUTER_API_KEY": "r"}
+    run._claude_call("claude", tmp_path, "hi", model="haiku", session_id=None, system="",
+                     timeout_s=5, env=env, max_turns=None, extra=[], tools=[])
+    run._codex_call("codex", tmp_path, "hi", model="", resume=False, system="", timeout_s=5,
+                    env=env, extra=[], answer=tmp_path / "answer.txt")
+    claude, codex = ({k for k in got if k.endswith(("_TOKEN", "_API_KEY"))} for got in seen)
+    assert claude == {"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "OPENROUTER_API_KEY"}
+    assert codex == {"OPENAI_API_KEY", "OPENROUTER_API_KEY"}
+    assert all(got["HOME"] == "/h" for got in seen)

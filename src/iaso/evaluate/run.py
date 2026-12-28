@@ -377,6 +377,14 @@ def remove_leftovers(absent: list[Path]) -> None:
             pass
 
 
+def _without_secrets(env: Any, *own: str) -> dict[str, str]:
+    """report-95c8be62: the evaluator may run python, so it gets no key or token but those of
+    its own model login (``own`` name prefixes) and the OpenRouter judge's."""
+    return {k: v for k, v in env.items()
+            if not k.upper().endswith(("_API_KEY", "_TOKEN"))
+            or k.startswith((*own, "OPENROUTER_API_KEY"))}
+
+
 def _codex_call(binary: str, cwd: Path, message: str, *, model: str, resume: bool, system: str,
                 timeout_s: float | None, env: dict[str, str] | None, extra: list[str],
                 answer: Path) -> dict[str, Any]:
@@ -394,6 +402,7 @@ def _codex_call(binary: str, cwd: Path, message: str, *, model: str, resume: boo
     env = {k: v for k, v in (os.environ if env is None else env).items()
            if k not in ("IASO_JOB", "IASO_WORKER", "CLAUDE_CODE_SESSION_ATTENDED")
            and k not in GIT_HOOK_VARS}
+    env = _without_secrets(env, "OPENAI_", "CODEX_", "AZURE_OPENAI_")
     env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
     env[providers.MARKER] = "codex"
     out = {"text": "", "session_id": "last" if resume else None, "capped": False, "error": ""}
@@ -433,6 +442,8 @@ def _claude_call(binary: str, scratch: Path, message: str, *, model: str, sessio
     env = {k: v for k, v in (os.environ if env is None else env).items()
            if k not in ("IASO_JOB", "IASO_WORKER", "CLAUDE_CODE_SESSION_ATTENDED")
            and k not in GIT_HOOK_VARS}
+    env = _without_secrets(env, "ANTHROPIC_", "CLAUDE_CODE_OAUTH_TOKEN",
+                           *(["AWS_"] if env.get("CLAUDE_CODE_USE_BEDROCK") else []))
     # the agent's shell finds the iaso command of the interpreter running the benchmark
     env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
     if tools:   # iaso's hooks: a question tool is present although nobody attends (DEC-407)
