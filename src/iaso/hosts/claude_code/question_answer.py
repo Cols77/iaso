@@ -374,13 +374,9 @@ def _unread(ctx: HookContext, entry: dict, lines: list[str], *, read: bool) -> N
         pass
     if read:
         return
-    if _short_question(entry["options"]):       # SR-614
-        picked, typed = _typed(entry)
-        if len(typed.split()) > 3:
-            return      # their own version needs no reading
-        if picked:
-            entry["option"] = picked
-            return
+    if _short_question(entry["options"]) and (picked := _typed(entry)[0]):
+        entry["option"] = picked    # SR-614: a pick stands without its note being read
+        return
     entry["non_answer"] = True
     text = owner_text.REPLY_NOT_READ_AGAIN if n >= UNREAD_LIMIT else owner_text.REPLY_NOT_READ
     lines.append(text.format(question=entry["question"], said=entry["answer"]))

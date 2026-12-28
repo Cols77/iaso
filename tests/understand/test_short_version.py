@@ -141,7 +141,6 @@ def read_as(answer=None, option=None, evidence=OWN, **more):
     (OWN, read_as("change", confidence=.6, asks_back=True)),    # as the real reader answered
     (f"{owner_text.SHORT_NO}\n{OWN}", read_as("change", owner_text.SHORT_OWN)),      # beside one
     (f"{owner_text.SHORT_YES}\n{OWN}", read_as("change", owner_text.SHORT_OWN)),
-    (OWN, None),                                                        # the reader is down
 ])
 def test_a_typed_version_settles_it_beside_or_instead_of_an_option(
         long, hook_input, monkeypatch, picked, read):
@@ -149,8 +148,8 @@ def test_a_typed_version_settles_it_beside_or_instead_of_an_option(
     held(long, ai)
     q = asked(long)[0]
     assert "type your own version in the text box" in q["question"]
-    monkeypatch.setattr("iaso.understand.dispatch.configured", lambda core, **kw: FakeDispatcher(
-        {"read": read} if read else {}, reason=None if read else "offline"))
+    monkeypatch.setattr("iaso.understand.dispatch.configured",
+                        lambda core, **kw: FakeDispatcher({"read": read}))
     label, _, note = picked.partition("\n")
     answer(long, hook_input, q["question"], {
         "answers": {q["question"]: label},
@@ -167,8 +166,8 @@ def test_a_typed_version_settles_it_beside_or_instead_of_an_option(
 
 @pytest.mark.parametrize(("typed", "read"), [
     ("What does short mean here?", read_as("open", evidence="What does short mean here?")),
-    ("no", None)])                              # the reader is down: a bare no waits for it
-def test_a_question_back_or_an_unread_no_leaves_it_open(
+    (OWN, None)])                       # no reader: nothing is guessed (SR-468 EX-5)
+def test_a_question_back_or_an_unread_reply_leaves_it_open(
         long, hook_input, monkeypatch, typed, read):
     ai = model()
     held(long, ai)
