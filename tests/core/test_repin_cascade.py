@@ -307,6 +307,20 @@ def test_no_diagnoser_configured_is_the_plain_refusal(project: Path, monkeypatch
     assert result.refused == [(LINK, "the model says the meaning changed: add now multiplies")]
 
 
+def test_the_judge_is_told_which_example_the_link_covers(project: Path) -> None:
+    """Case report-0fc374cb: the judge read a test link against an example of its own choosing."""
+    (project / "src" / "test_calc.py").write_text("def test_add():\n    assert True\n", "utf-8")
+    link = open_core(project).add_link("SR-001", "verified_by",
+                                       Target(path="src/test_calc.py"), "EX-1")
+    _git(project, "add", "-A")
+    _git(project, "commit", "-q", "-m", "test")
+    (project / "src" / "test_calc.py").write_text("def test_add():\n    assert 1\n", "utf-8")
+    judge = Judge(True)
+    links.repin_after_tests(open_core(project), link.id, judge=judge, dry_run=True)
+    (shown,) = judge.asked
+    assert "This link is for example EX-1" in shown["requirement"]
+
+
 def test_cli_prints_the_diagnosis(project: Path, capsys, monkeypatch) -> None:
     _edit(project, CHANGED)
     monkeypatch.setattr(links, "default_runner", lambda core, budget_s=None: _runner)
@@ -323,6 +337,18 @@ def test_cli_prints_the_diagnosis(project: Path, capsys, monkeypatch) -> None:
                  "--root", str(project)]) == 1
     data = json.loads(capsys.readouterr().out)
     assert data["diagnoses"][0]["outcome"] == "owner"
+
+
+def test_after_tests_refuses_a_note_instead_of_dropping_it(project: Path, capsys,
+                                                           monkeypatch) -> None:
+    _edit(project, REFORMATTED)
+    monkeypatch.setattr(links, "default_runner", lambda core, budget_s=None: _runner)
+    monkeypatch.setattr(repin, "open_judge", lambda core: Judge(True))
+    monkeypatch.setattr(repin, "open_decider_tier", lambda core: None)
+    assert main(["repin", "--after-tests", LINK, "--note", "same meaning",
+                 "--root", str(project)]) == 2   # main returns argparse's usage exit
+    assert "--note is not used with --after-tests" in capsys.readouterr().err
+    assert _state(project) == "stale"
 
 
 def _snapshot(repo: Path) -> dict[str, bytes]:
@@ -423,3 +449,19 @@ def test_an_owner_question_without_consequences_is_still_complete(project: Path)
             if str(q.get("job") or "").startswith("stale:")]
     assert all(o["description"] for o in q["options"])
     assert incomplete_question({"questions": [q]}) == ""
+
+
+def test_a_plain_repin_of_a_stale_link_says_its_meaning_was_not_judged(project: Path,
+                                                                        capsys) -> None:
+    """Case report-d040de30 (IASO-008): after the judged repin was refused, a plain repin
+    marked the links current and said nothing about the skipped meaning check."""
+    _edit(project, CHANGED)
+    assert main(["repin", LINK, "--dry-run", "--root", str(project)]) == 0
+    assert "was not judged" not in capsys.readouterr().err    # nothing was repinned
+    assert main(["repin", LINK, "--json", "--root", str(project)]) == 0
+    out = capsys.readouterr()
+    assert json.loads(out.out)["unjudged"] == [LINK]
+    assert f"the meaning of 1 stale link(s) was not judged ({LINK})" in out.err
+    assert "iaso repin --after-tests" in out.err
+    assert main(["repin", LINK, "--root", str(project)]) == 0   # current now: no notice
+    assert "was not judged" not in capsys.readouterr().err

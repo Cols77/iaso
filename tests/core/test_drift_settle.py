@@ -278,4 +278,4 @@ def test_sr174_an_http_error_from_the_judge_is_waiting_not_unresolved(
     core = open_core(project)
     waiting: set[str] = set()
     said = stale.settle_drift(core, "s1", stale.stale_rows(core), waiting)
-    assert waiting == {"SR-001"} and said and _state(project) == "stale"
+    assert waiting == {LINK} and said and _state(project) == "stale"

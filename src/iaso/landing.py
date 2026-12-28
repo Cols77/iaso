@@ -21,7 +21,10 @@ from pathlib import Path
 from iaso.heavy import common_dir
 
 USAGE = ("usage: iaso landing [add <branch> [--session ID] | wait <branch> --on WHAT | "
-         "ready <branch> | next | done <branch>]")
+         "ready <branch> | next | done <branch>]\n"
+         "  no argument: list the queue, changing nothing\n"
+         "  next: take the first waiting branch and mark it landing (it changes the queue); "
+         "done <branch> ends it")
 
 
 def _file(cwd: Path) -> Path:
@@ -116,6 +119,10 @@ def run(command: str, argv: list[str]) -> int:
         first["state"] = "landing"
         _save(cwd, queue)
         print(first["branch"])
+        # the branch alone on stdout (scripts read it); what changed goes beside it
+        print(f"iaso: {first['branch']} is now marked landing; iaso landing done "
+              f"{first['branch']} when it has landed (iaso landing lists the queue and "
+              "changes nothing)", file=sys.stderr)
         return 0
     if verb not in ("add", "wait", "ready", "done") or len(rest) != 1 \
             or (verb == "wait" and not waits):
@@ -128,13 +135,21 @@ def run(command: str, argv: list[str]) -> int:
             queue.append({"branch": branch, "session": session, "state": "waiting",
                           "waits": "", "at": time.strftime("%Y-%m-%dT%H:%M:%S")})
             _save(cwd, queue)
+            print(f"iaso: {branch} added to the landing queue (waiting)")
+        else:
+            print(f"iaso: {branch} is already in the landing queue ({entry['state']}); "
+                  "nothing changed")
         return 0
     if entry is None:
         print(f"iaso: {branch} is not in the landing queue", file=sys.stderr)
         return 1
     if verb == "done":
         queue.remove(entry)
+        said = f"{branch} removed from the landing queue"
     else:
         entry["state"], entry["waits"] = ("owner", waits) if verb == "wait" else ("waiting", "")
+        said = (f"{branch} now waits on the owner ({waits})" if verb == "wait"
+                else f"{branch} is waiting to land again")
     _save(cwd, queue)
+    print(f"iaso: {said}")
     return 0

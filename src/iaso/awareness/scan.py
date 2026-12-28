@@ -156,6 +156,7 @@ def _from_worktree(core: Any, wt: gitfiles.Worktree, mine: set[str], max_age_s: 
     for record_id, item in sorted(found.items()):
         other = item["hash"]
         record = index.get(record_id)
+        how = item["how"]
         if record is not None:  # the other side edited its file since it published
             file = wt.path / record.path
             try:
@@ -164,8 +165,10 @@ def _from_worktree(core: Any, wt: gitfiles.Worktree, mine: set[str], max_age_s: 
                 newer = False
             if newer or not other:
                 other = _raw_hash(file) or other or str(data.get("at") or "")
+            if how == "ends" and (newer or record.path in paths):
+                how = "edited"   # its list, not refreshed yet, still says only linked code
         out.append(Overlap(record=record_id, title=item["title"] or getattr(record, "title", ""),
-                           branch=branch, worktree=wt.path.as_posix(), how=item["how"],
+                           branch=branch, worktree=wt.path.as_posix(), how=how,
                            other_hash=other, at=str(data.get("at") or "")))
     return out
 
@@ -527,9 +530,14 @@ def overlaps(core: Any, mine: Iterable[str], *, deadline: Any = None,
             out.extend(inflight.claim_overlaps(core, mine_set, me.branch))
         except Exception:  # noqa: BLE001 - intent in flight is advisory
             pass
+    # report-d040de30: "ends" is told as "the record itself is not changed there", so any
+    # other sign that the branch changes the record wins over it
+    changed = {(o.record, o.branch) for o in out if o.how != "ends"}
     seen: set[tuple[str, str, bool]] = set()
     unique: list[Overlap] = []
     for item in out:
+        if item.how == "ends" and (item.record, item.branch) in changed:
+            continue
         # a change already landed on the default branch is its own line
         key = (item.record, item.branch, item.how == "since-fork")
         if key in seen:

@@ -126,6 +126,31 @@ def test_status_prints_the_board_only_when_the_queue_is_not_empty(gitrepo: Path)
     assert "intent/a" in out.stdout and "s-a" in out.stdout, out.stderr
 
 
+@pytest.mark.sr("SR-386")
+def test_the_list_changes_nothing_and_every_queue_change_is_said(gitrepo: Path) -> None:
+    """Case report-d040de30 (IASO-030): `landing next` looked like a read but marked the
+    branch landing in silence, and add, wait and ready printed nothing."""
+    queue = gitrepo / ".git" / "iaso-landing.json"
+    added = run(gitrepo, "landing", "add", "feat-a")
+    assert added.returncode == 0 and "feat-a added to the landing queue" in added.stdout
+    again = run(gitrepo, "landing", "add", "feat-a")
+    assert "already in the landing queue" in again.stdout and "nothing changed" in again.stdout
+    before = queue.read_text(encoding="utf-8")
+    assert "feat-a: waiting" in run(gitrepo, "landing").stdout      # the read
+    assert queue.read_text(encoding="utf-8") == before
+    waits = run(gitrepo, "landing", "wait", "feat-a", "--on", "an answer")
+    assert "feat-a now waits on the owner (an answer)" in waits.stdout
+    assert "feat-a is waiting to land again" in run(gitrepo, "landing", "ready", "feat-a").stdout
+    taken = run(gitrepo, "landing", "next")
+    assert taken.stdout.strip() == "feat-a"
+    assert "feat-a is now marked landing" in taken.stderr
+    assert "iaso landing done feat-a" in taken.stderr
+    assert "removed from the landing queue" in run(gitrepo, "landing", "done", "feat-a").stdout
+    from iaso.landing import USAGE as usage
+
+    assert "list the queue, changing nothing" in usage and "mark it landing" in usage
+
+
 def test_a_heavy_job_does_not_start_when_the_disk_or_temp_is_short(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """report-dadc31d7 (b): refused with the numbers, the lock never taken."""

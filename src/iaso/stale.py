@@ -435,9 +435,14 @@ def unresolved(core: Core, session: str, state: TurnState) -> list[Row]:
 HOLD_LINE = "iaso: {record}'s link to {what} is stale and unresolved ({link})"
 HOLD_HOW = ("iaso: your change made each stale, so settle it before ending the turn: rerun "
             "its tests and repin it (iaso repin --after-tests <link>), or update the code or "
-            "the record from your work's context so they agree and repin it; ask the owner "
-            "with the question tool only when you cannot tell which is off. Held {n} of "
-            "{max}.")
+            "the record from your work's context so they agree and repin it the same way (a "
+            "plain iaso repin skips the meaning check, so it settles nothing here); ask "
+            "the owner with the question tool only when you cannot tell which is off. "
+            "Held {n} of {max}.")
+# SR-245: the judge was reached and gave no verdict (a change too large, an unusable answer)
+NO_VERDICT = ("iaso: the stale check is waiting on {link}: {why}. It does not hold this turn; the "
+              "link stays stale until a judge gives a verdict or the owner says the record "
+              "still holds")
 BEFORE_LINE = ("iaso: {n} links were already stale before this turn and are not held: "
                "{links}")
 
@@ -673,14 +678,15 @@ def settle_drift(core: Core, session: str, rows: Sequence[Row],
     logged note (a wording-only change is recorded as an unconfirmed edit). A card is filed
     only when the model says the requirement should change fundamentally; a failure, an
     unreachable model or a change to send back stays unresolved (SR-174: with one line saying
-    the check waits, returned; ``waiting`` collects the records it waits on). ``budget_s``
+    the check waits, returned; ``waiting`` collects the links left without a verdict, never
+    one judged changed or whose tests fail, which still hold the turn). ``budget_s``
     (SR-310): the time the caller has left; the test runs and judge calls stay within it and a
     record not reached in time waits the same way, so the check never runs the hook into the
     watchdog. Never fails the stop."""
     import time
 
     from iaso import debug
-    from iaso.judgment import waiting_line
+    from iaso.judgment import notice_once, waiting_line
     from iaso.links import CHANGED, NO_MODEL, OUT_OF_TIME, repin_after_tests
 
     said: list[str] = []
@@ -689,7 +695,7 @@ def settle_drift(core: Core, session: str, rows: Sequence[Row],
         left = None if end is None else end - time.monotonic()
         if left is not None and left <= 0:   # no repin starts once the time is gone
             if waiting is not None:
-                waiting.add(record)
+                waiting.update(r.link for r in rows if r.record == record)
             line = waiting_line(core.root, "the stale check", OUT_OF_TIME)
             if line and line not in said:
                 said.append(line)
@@ -701,21 +707,23 @@ def settle_drift(core: Core, session: str, rows: Sequence[Row],
             continue
         cause = step.unreachable
         for link, why in step.refused:  # SR-325 EX-2; no model holds instead (SR-220 EX-5)
+            if why.startswith(NO_MODEL) or why == OUT_OF_TIME:
+                if waiting is not None:   # SR-245: only the unanswered link waits
+                    waiting.add(link)
+                continue
             # a change put to the owner (SR-300 EX-3) is handled, not a iaso failure; a
-            # changed meaning is this session's to settle, no debug case (DEC-668), unless
-            # its record waits for the judge and so the turn is not held for it
-            theirs = not cause and why.startswith(CHANGED.split("{")[0])
-            if (not theirs and not why.startswith(NO_MODEL) and why != OUT_OF_TIME
+            # changed meaning is this session's to settle, no debug case (DEC-668)
+            if (not why.startswith(CHANGED.split("{")[0])
                     and link not in getattr(step, "asked", ())):
                 debug.open_case(core.root, id=link, kind="stale-refused", target=link,
                                 detail=why, by="hook")
         handed = {d["link"] for d in getattr(step, "diagnoses", ()) if d.get("handed")}
         said += [f"iaso: {link}: {why}" for link, why in step.refused if link in handed]
-        if cause and waiting is not None:
-            waiting.add(record)
-        line = waiting_line(core.root, "the stale check", cause) if cause else None
-        if line:
-            said.append(line)
+        lines = [waiting_line(core.root, "the stale check", cause) if cause else None]
+        lines += [notice_once(core.root, f"no-verdict:{link}",
+                              NO_VERDICT.format(link=link, why=why))
+                  for link, why in step.undecided]
+        said += [line for line in lines if line]
     return said
 
 

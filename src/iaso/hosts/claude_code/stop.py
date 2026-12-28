@@ -734,9 +734,9 @@ def stale_hold(ctx: HookContext, core: Any, index: Mapping[str, Any],
                                          budget_s=time_left_s(ctx))
             state = stale.turn_state(core, ctx.session_id, str(turn_id) if turn_id else None,
                                      check=lambda: deadline.check("stale links"))
-            # SR-174, DEC-060: a check that waits for the judge does not hold the turn
+            # SR-245: a link that waits for the judge does not hold the turn; the others do
             open_rows = [r for r in stale.unresolved(core, ctx.session_id, state)
-                         if r.record not in no_judge]
+                         if r.link not in no_judge]
         stale.ask_lost_tests(core, ctx.session_id)
         held = stale.hold_count(ctx.root, ctx.session_id, str(turn_id))
         limit = int(core.config.hooks.stale_holds_max)
