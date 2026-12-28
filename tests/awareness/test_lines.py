@@ -100,3 +100,50 @@ def test_a_prompt_names_ten_records_then_more(monkeypatch) -> None:
     texts = [line.text for line in mod.delta_lines(core, [])]
     assert len(texts) == 11 and texts[-1] == ("iaso: +4 more also being changed elsewhere "
                                               "(/iaso status)")
+
+
+def test_a_branch_that_only_shares_code_is_not_said_to_change_the_record() -> None:
+    """Case report-d040de30 (IASO-029): feat-b changed only files SR-001 is linked to, and
+    the line said SR-001 "is also being changed on branch feat-b"."""
+    from iaso.awareness.lines import grouped_lines, overlap_line
+    from iaso.contracts import Overlap
+
+    shared = Overlap(record="SR-001", title="delete", branch="feat-b", how="ends")
+    line = overlap_line(shared)
+    assert "being changed" not in line
+    assert line == ('iaso: SR-001 "delete" is linked to code that branch feat-b also changes '
+                    "(the record itself is not changed there)")
+    (only,) = grouped_lines([shared])
+    assert only.text == line and only.subject == "overlap:SR-001:feat-b"
+    two = grouped_lines([shared, Overlap(record="SR-001", title="delete", branch="feat-c",
+                                         how="ends")])
+    assert [t.text for t in two] == [
+        'iaso: SR-001 "delete" is linked to code that 2 branches also change (the record '
+        "itself is not changed there): feat-b, feat-c"]
+
+
+def test_edited_and_shared_branches_of_one_record_stay_one_line() -> None:
+    """SR-446 holds with the shared-code wording: one line per record, at most three
+    branches named in all, the rest counted."""
+    from iaso.awareness.lines import TOLD_BRANCHES, grouped_lines
+    from iaso.contracts import Overlap
+
+    def one(edited: int, shared: int) -> str:
+        found = ([Overlap(record="SR-001", title="delete", branch=f"ed{n}")
+                  for n in range(edited)]
+                 + [Overlap(record="SR-001", title="delete", branch=f"sh{n}", how="ends")
+                    for n in range(shared)])
+        (line,) = grouped_lines(found)
+        assert line.subject == "overlap:SR-001" and line.record == "SR-001"
+        named = [item.branch for item in found if item.branch in line.text]
+        assert len(named) == min(edited + shared, TOLD_BRANCHES)
+        return line.text
+
+    assert one(1, 1) == ('iaso: SR-001 "delete" is also being changed on branch ed0; its '
+                         "linked code (not the record) also changes on sh0")
+    assert one(2, 3) == ('iaso: SR-001 "delete" is also being changed on 2 branches: ed0, ed1'
+                         "; its linked code (not the record) also changes on sh0 and 2 more "
+                         "(/iaso status)")
+    assert one(4, 2) == ('iaso: SR-001 "delete" is also being changed on 4 branches: ed0, ed1, '
+                         "ed2 and 1 more (/iaso status); its linked code (not the record) "
+                         "also changes on 2 more (/iaso status)")

@@ -285,3 +285,85 @@ def test_ex2_a_stale_check_waiting_for_the_judge_does_not_hold_the_turn(
     edit(project, "src/calc.py", CHANGED + "\n")
     out = run_stop(project, hook_input, verify=_verify())
     assert _block(out) is None and "the stale check is waiting" not in _prompt(project, hook_input)
+
+
+@pytest.mark.sr("SR-245")
+@pytest.mark.parametrize("gap", ["judge-missing-below-decider", "no-verdict"])
+def test_a_link_no_model_gave_a_verdict_on_waits_and_does_not_hold_the_turn(
+        project: Path, hook_input, monkeypatch, gap: str) -> None:
+    """Case report-d040de30 (IASO-021): the stop hook held three turns in a row on a link no
+    model could judge. The decider below its threshold with no meaning judge, and a judge that
+    answers without a verdict (too large, not judgeable, outside the schema), both decide
+    nothing: the record waits for the judge and the turn ends."""
+    from types import SimpleNamespace
+
+    from iaso import links
+    from iaso.understand import repin
+    from iaso.understand.repin import Meaning
+
+    monkeypatch.setattr(links, "default_runner",
+                        lambda core, budget_s=None: lambda paths: (True, "passed"))
+    if gap == "no-verdict":
+        answer = Meaning(None, "too large to judge", 0.0)
+        monkeypatch.setattr(repin, "open_decider_tier", lambda core: None)
+        monkeypatch.setattr(repin, "open_judge", lambda core: SimpleNamespace(
+            same_meaning=lambda **shown: answer))
+        why = "too large to judge"
+    else:
+        monkeypatch.setattr(repin, "open_decider_tier", lambda core: SimpleNamespace(
+            threshold=0.8, clears=lambda **shown: None))
+        monkeypatch.setattr(repin, "open_judge", lambda core: None)
+        monkeypatch.setattr(repin, "judge_gap", lambda core: "no key")
+        why = "no key"
+    start_turn(project)
+    edit(project, "src/calc.py", CHANGED)
+    step = links.repin_after_tests(open_core(project), "SR-001", dry_run=True)
+    assert step.refused and step.refused[0][1].startswith(links.NO_MODEL)
+    if gap == "no-verdict":     # the judge was reached: nothing says it was not
+        assert step.undecided == [("SR-001#0", why)] and step.unreachable == ""
+    else:
+        assert why in step.unreachable
+    out = run_stop(project, hook_input, verify=_verify())
+    assert _block(out) is None
+    told = _prompt(project, hook_input)
+    assert "the stale check is waiting" in told and why in told
+    if gap == "no-verdict":
+        assert "no judge can be reached" not in told and "runs again" not in told
+
+
+@pytest.mark.sr("SR-245")
+def test_a_link_judged_changed_holds_beside_one_without_a_verdict(
+        project: Path, hook_input, monkeypatch) -> None:
+    """Only the unanswered part waits: SR-001#0 was judged changed, SR-001#1 is too large to
+    judge, so the turn is held for the first and not for the second."""
+    from types import SimpleNamespace
+
+    from iaso import links
+    from iaso.understand import repin
+    from iaso.understand.repin import Meaning
+
+    open_core(project).add_link("SR-001", "implemented_by", Target(path="docs/notes.md"))
+    monkeypatch.setattr(links, "default_runner",
+                        lambda core, budget_s=None: lambda paths: (True, "passed"))
+    monkeypatch.setattr(repin, "open_diagnoser", lambda core: None)
+    monkeypatch.setattr(repin, "open_judge", lambda core: SimpleNamespace(
+        same_meaning=lambda **shown: Meaning(None, "too large to judge")
+        if shown["path"] == "docs/notes.md" else Meaning(False, "add now multiplies")))
+    start_turn(project)
+    edit(project, "src/calc.py", CHANGED)
+    edit(project, "docs/notes.md", "other notes\n")
+    reason = _block(run_stop(project, hook_input, verify=_verify()))
+    assert reason is not None
+    assert "stale and unresolved (SR-001#0)" in reason
+    assert "stale and unresolved (SR-001#1)" not in reason
+
+
+def test_the_hold_names_the_judged_repin_only(
+        project: Path, hook_input) -> None:
+    """Case report-d040de30 (IASO-008, IASO-021): the hold never steers to the plain repin,
+    and it says the plain one settles nothing."""
+    start_turn(project)
+    edit(project, "src/calc.py", CHANGED)
+    reason = _block(run_stop(project, hook_input, verify=_verify()))
+    assert reason is not None and "agree and repin it;" not in reason
+    assert "plain iaso repin skips the meaning check" in reason

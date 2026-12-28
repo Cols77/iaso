@@ -212,9 +212,17 @@ def decide(core: Core, question: str, chosen: str, alternatives: Sequence[str], 
     for target in decides:
         core.add_link(record.id, "decides", Target(record=target))
     if old is not None:
-        core.add_link(record.id, "supersedes", Target(record=old.id))
-        for link in old.links:  # the new decision decides what the old one decided
-            if link.kind in ("decides", "derives_from") and link.target.record and \
-                    link.target.record not in [*decides, *derives_from]:
-                core.add_link(record.id, link.kind, Target(record=link.target.record))
+        supersede_decision(core, record.id, old)
     return core.index()[record.id]
+
+
+def supersede_decision(core: Core, new: str, old: Record) -> list[str]:
+    """Link ``new`` as superseding the decision ``old``; it also decides, and derives from,
+    what ``old`` did. The IDs of the links written."""
+    held = {(link.kind, link.target.record) for link in core.index()[new].links}
+    out = [core.add_link(new, "supersedes", Target(record=old.id)).id]
+    out += [core.add_link(new, link.kind, Target(record=link.target.record)).id
+            for link in old.links
+            if link.kind in ("decides", "derives_from") and link.target.record
+            and (link.kind, link.target.record) not in held]
+    return out

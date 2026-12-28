@@ -39,6 +39,8 @@ sha256 of the owner's message: `message_digest` in `iaso clarify --wait --json`.
 - `supersedes: ["SR-###"]` on a requirement retires existing requirements the new one replaces
   (a `supersedes` link; capture names the old one's still-tested examples, so move them with
   `updates` first). Capture also names live requirements the new ones contradict or may change.
+- `supersedes: ["DEC-###"]` on a decision retires the decisions it replaces; the new one also
+  decides what they decided.
 - `implemented_by` names paths that already exist; capture runs before the code, so for a file
   not written yet leave it out and link it once the file exists
   (`iaso link SR-### implemented_by <path>`); `decides: ["#1"]` points at the first

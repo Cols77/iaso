@@ -161,8 +161,11 @@ def _owner_held(root: Path, lines: list[str], default_base: str, url: str
 def _check_push(core: Any, run_full: bool, url: str = "") -> int:
     from iaso.boundary import backlog
     from iaso.boundary.landed import landed
-    from iaso.boundary.premerge import default_branch_of
+    from iaso.boundary.premerge import default_branch_of, disabled_line
     from iaso.boundary.prepush import hook_bases
+
+    for line in disabled_line(Path(core.root)):
+        print(line)
 
     settings = merge_settings(core)
     lines = sys.stdin.read().splitlines()
