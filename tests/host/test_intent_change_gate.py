@@ -1,6 +1,6 @@
-"""SR-225: the prompt hook flags a request that may change a confirmed record and, when no
-intent loop ran for it, holds edits (SR-378 EX-3; a question never holds); a request that
-touches nothing confirmed runs no model."""
+"""SR-225: the prompt hook flags a request that may change a confirmed record and tells the
+agent to ask the owner about it; edits go on meanwhile, loop or not (owner, 2026-12-28). A
+request that touches nothing confirmed runs no model."""
 
 from __future__ import annotations
 
@@ -68,15 +68,13 @@ def test_ex1_the_hook_flags_the_record_and_holds_nothing_itself(records: Path,
     text = "make add subtract instead, SR-001"
     out = _run(records, hook_input, text)
     assert "this may change SR-001" in out
-    assert gate.closed_reason(records, SESSION) == "intent change: SR-001 EX-1"
+    assert "ask the owner about it now" in out and "edits go on meanwhile" in out
+    assert not gate.is_closed(records, SESSION)
     rows = [json.loads(line) for line in
             (records / ".iaso" / "session" / "intent_flags.jsonl").read_text("utf-8").splitlines()]
     digest = "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
     assert [(r["session"], r["prompt_digest"], r["subject"]) for r in rows] \
         == [(SESSION, digest, "SR-001")]
-    core = open_core(records)
-    assert gate.release(core, SESSION, "typed")   # the typed /iaso go releases it
-    assert gate.state(records, SESSION).state == "open"
 
 
 def test_ex2_gate_stays_open_when_the_loop_ran_for_this_request(records: Path,

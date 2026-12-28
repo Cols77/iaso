@@ -33,7 +33,6 @@ GO_TEXT = re.compile(r"^" + PREFIX + r"[ \t]+go$")   # SR-120: /iaso go or /iaso
 COULDNT_TIMEOUT = "the check was still running"
 GATE_REASON_CHECKING = "your request is being checked"
 GATE_REASON_COULDNT = "the check of your request did not finish"
-GATE_RELEASED = "You said to build without the check; edits are allowed again."
 
 
 def _load_schema() -> Mapping[str, Any]:
@@ -496,11 +495,8 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
     # assumed. The questions are stored for ``clarify --wait`` to hand to the agent
     open_gaps = [(g, q) for g, q in gaps if g.get("blocking")]
     store_gap_questions(root, session, digest, [q for _, q in open_gaps])
-    if hold := intent_change_hold(core, session, digest):
-        gate.refresh(root, session, digest, hold)   # SR-225: only a request holds
-    else:
-        gate.open(core, session, digest, "clarify",
-                  "the questions are answered" if answered else "nothing is unclear")
+    gate.open(core, session, digest, "clarify",
+              "the questions are answered" if answered else "nothing is unclear")
     return early if early is not None else Applied(job=job.id)
 
 
@@ -541,32 +537,6 @@ def write_couldnt_check(core: Any, session: str, digest: str) -> None:
     gate.open(core, session, digest, "couldnt-check", GATE_REASON_COULDNT)
 
 
-def intent_change_hold(core: Any, session: str, digest: str) -> str:
-    """SR-225: the gate reason for a request the prompt hook flagged as changing a confirmed
-    record (``intent_flags.jsonl``) while no intent loop ran for it (``iaso intent open``
-    writes ``intent/<digest12>.json``); "" otherwise. The reader has already found a request
-    in the message: a question or a notice never reaches this."""
-    root = Path(core.root)
-    short = digest.removeprefix("sha256:")[:12]
-    if (files.session_dir(root, session) / "intent" / f"{short}.json").is_file():
-        return ""
-    try:
-        rows = [json.loads(line) for line in (files.session_dir(root, session).parent
-                                              / "intent_flags.jsonl")
-                .read_text(encoding="utf-8").splitlines() if line.strip()]
-    except (OSError, ValueError):
-        return ""
-    index = core.index()
-    for row in rows:
-        if not isinstance(row, Mapping) or row.get("session") != session \
-                or row.get("prompt_digest") != digest:
-            continue
-        record = index.get(str(row.get("subject")))
-        if record is not None:
-            return " ".join([gate.INTENT_CHANGE, record.id, *(e.id for e in record.examples)])
-    return ""
-
-
 # ---------------------------------------------------------------- the prompt hook's side
 
 
@@ -592,7 +562,7 @@ def _typed_settle(text: str) -> bool:
 
 def on_prompt(ctx: Any, core: Any, entry: Any, *, after: str | None = None) -> list[str]:
     """Close the gate for this message and queue its clarify job (idempotent, no wait). The
-    typed ``/iaso go`` releases a failed check instead and carries no request of its own.
+    typed ``/iaso go`` is read by the loop's own gate and carries no request of its own.
     Returns the agent-facing lines."""
     session = str(getattr(ctx, "session_id", "") or "")
     digest = str(entry.get("digest") if isinstance(entry, Mapping) else "")
@@ -602,9 +572,7 @@ def on_prompt(ctx: Any, core: Any, entry: Any, *, after: str | None = None) -> l
     if text.strip() and _typed_settle(text):
         return []                         # SR-134 EX-2: typed.on_prompt tells the owner it is gone
     if is_typed_go(text):
-        if gate.release(core, session, "typed", digest=digest):
-            return [GATE_RELEASED]
-        return []
+        return []                         # the loop's own gate reads it (SR-594)
     data = getattr(ctx, "data", None)
     transcript = data.get("transcript_path") if isinstance(data, Mapping) else None
     words = commanded_words(text)

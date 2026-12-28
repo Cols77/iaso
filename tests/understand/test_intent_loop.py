@@ -202,17 +202,14 @@ def test_sr194_ex1_the_plan_gate_refuses_while_clarify_has_not_passed(
 @pytest.mark.sr("SR-222")
 def test_sr194_ex2_a_passed_clarify_gate_lets_the_plan_stage_run_and_records_it(
         intent: Path, tmp_path: Path) -> None:
-    gate.close(intent, SESSION, DIGEST, gate.INTENT_CHANGE + " SR-040 SR-040/EX-1")
     high = _findings(tmp_path, "high", "low")
     assert _run(intent, "gate", "clarify", "--intent", "INT-001", "--findings", high) == 1
     assert _loop(intent)["stages"]["clarify"] == {"state": "open"}
-    assert gate.is_closed(intent, SESSION)
     low = _findings(tmp_path, "low")
     assert _run(intent, "gate", "clarify", "--intent", "INT-001", "--findings", low) == 0
     loop = _loop(intent)
     assert loop["intent"] == "INT-001" and loop["stages"]["clarify"]["state"] == "passed"
     assert loop["stages"]["clarify"]["findings"] == 1
-    assert not gate.is_closed(intent, SESSION)              # SR-196 EX-2: edits proceed
     assert _run(intent, "gate", "plan", "--intent", "INT-001", "--findings", low) == 0
     assert _loop(intent)["stages"]["plan"]["state"] == "passed"
     events = [e.payload for e in open_core(intent).events() if e.kind == "intent-gate"]
@@ -237,7 +234,7 @@ def test_without_a_session_no_loop_is_claimed(intent: Path, tmp_path: Path,
 
     for name in SESSION_ENV:
         monkeypatch.delenv(name, raising=False)
-    gate.close(intent, SESSION, DIGEST, gate.INTENT_CHANGE + " SR-040")
+    gate.close(intent, SESSION, DIGEST, clarify.GATE_REASON_CHECKING)
     argv = ["gate", "clarify", "--intent", "INT-001", "--findings", _findings(tmp_path, "low"),
             "--root", str(intent)]
     assert cmd_intent.run("intent", argv) == 1

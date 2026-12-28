@@ -89,7 +89,7 @@ def test_ex5_a_refused_gate_or_a_closed_gate_says_what_it_waits_for(repo: Path) 
     data = files.read_json(path)
     data["stopped"] = None
     cmd_intent.save(path, data)
-    gate.close(repo, SESSION, DIGEST, gate.INTENT_CHANGE)
+    gate.close(repo, SESSION, DIGEST, "your request is being checked")
     assert _only(loops.listing(repo, agents=LIVE))["waits"] == "the owner's answer"
 
 
@@ -119,7 +119,7 @@ def test_a_loop_held_in_a_worktree_reads_the_gate_and_words_where_the_session_ru
         repo: Path, tmp_path: Path) -> None:
     digest = log_prompt(repo, "/iaso intent track the loops", session=SESSION)
     _loop(repo, digest=digest)
-    gate.close(repo, SESSION, digest, gate.INTENT_CHANGE)
+    gate.close(repo, SESSION, digest, "your request is being checked")
     (repo / ".iaso" / "session" / SESSION / "host.json").write_text("{}", encoding="utf-8")
     wt = _worktree(repo, tmp_path)
     path = cmd_intent.loop_path(wt, SESSION, digest)

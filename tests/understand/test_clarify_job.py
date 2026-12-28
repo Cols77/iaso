@@ -147,15 +147,14 @@ examples:
 """
 
 
-def test_sr225_ex1_a_flagged_request_keeps_the_gate_closed_naming_the_example(
+def test_sr225_ex1_a_flagged_request_opens_the_gate_once_checked(
         repo: Path, engine_standins: Any, write_record) -> None:
     write_record(repo, SR1)
     text = "make add subtract instead"
     _flag(repo, text)
     answer = {"intent": "yes", "topic": "add", "readback": {"proposal": "make add subtract"}}
     _asked(text, answer, repo, engine_standins)
-    state = gate.state(repo, SESSION)
-    assert state.state == "closed" and state.reason == "intent change: SR-001 EX-1"
+    assert not gate.is_closed(repo, SESSION)
 
 
 def test_sr225_ex7_a_flagged_question_never_closes_the_gate(

@@ -1,4 +1,4 @@
-"""SR-553 (INT-164): while a question waits, harmless shell commands go through and only
+"""SR-553 (INT-164): while the edit gate is closed, harmless shell commands go through and only
 commands that change the work are refused, with a reason that says why."""
 
 from __future__ import annotations
@@ -52,12 +52,12 @@ def test_a_scratch_folder_outside_the_repository_goes_through(waiting: Path,
 @pytest.mark.parametrize("command", CHANGES)
 def test_commands_that_change_the_work_are_refused_with_the_reason(waiting: Path,
                                                                    command: str) -> None:
-    """SR-553 EX-2, EX-3: the reason says a question waits, changes and commits wait for the
-    answer, and reading, searching and tests still work."""
+    """SR-553 EX-2, EX-3: the refusal gives the gate's own reason, says changes and commits
+    are on hold, and that reading, searching and tests still work."""
     text = refusal(pretool.decide(waiting, SESSION, "Bash", {"command": command})).lower()
-    assert "question" in text and "waiting" in text or "waits" in text, command
+    assert "on hold: which database should it use?" in text, command
     assert "commit" in text and "reading" in text and "tests" in text, command
 
 
-def test_no_question_waiting_lets_everything_through(repo: Path) -> None:
+def test_an_open_gate_lets_everything_through(repo: Path) -> None:
     assert pretool.decide(repo, SESSION, "Bash", {"command": "git commit -m x"}) == {}

@@ -43,7 +43,6 @@ LOOP_VERBS = ("open", "gate", "done", "status", "progress", "adopt", "drop",
 STAGES = ("clarify", "plan", "build")
 LEVELS = ("high", "medium", "low")
 BLOCKING = ("high", "medium")
-GATE_OPEN_REASON = "the intent loop reached a clear intent"
 # what a ready check says once the loop is open: its gates are still open, so the next action is
 # capture and the judge, never building (report-26082d0f)
 READY_LOOP = ("Nothing in your request needs asking. Build nothing yet: the intent loop's gates "
@@ -524,11 +523,6 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
     save(path, data)
     core.log_append("events", "intent-gate", {"intent": args.intent, "digest": data["digest"],
                                               "stage": args.stage, "findings": len(findings)})
-    # SR-196: the loop opens only the hold of an intent change; a waiting card or a failed
-    # check keeps the gate closed until the owner answers or releases it (SR-169 EX-3)
-    if args.stage == "clarify" and gate.closed_reason(root, path.parent.parent.name).startswith(
-            gate.INTENT_CHANGE):
-        gate.open(core, path.parent.parent.name, data["digest"], "intent", GATE_OPEN_REASON)
     print(f"iaso: {args.intent}: the {args.stage} gate passed "
           f"({len(findings)} low finding(s) left)")
     if preview and (not previous or previous.get("slug") != preview):

@@ -167,9 +167,8 @@ def test_clarify_agrees_with_iaso_records_and_the_loop(installed: Path) -> None:
     skill = " ".join((folder / "SKILL.md").read_text(encoding="utf-8").split())
     for text in (states, skill):
         assert "record it as proposed" not in text
-    held = states[states.index("- held"):states.index("With `--json`")]
-    assert "run `iaso intent" not in held
-    assert "`/iaso intent <their words>`" in held and "`/iaso go`" in held
+        assert "run `iaso intent" not in text
+    assert "- held" not in states and "`held`" not in states   # that stop is gone (SR-225)
 
 
 @pytest.mark.sr("SR-379")
