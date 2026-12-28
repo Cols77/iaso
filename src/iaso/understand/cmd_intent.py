@@ -1147,21 +1147,32 @@ def _matching(root: Path, args: argparse.Namespace) -> list[tuple[Path, Path, di
 
 def cmd_adopt(core: Any, args: argparse.Namespace) -> int:
     """SR-302: take over an open loop of another session: copy it into this session, mark the
-    old copy handed over and open the old session's gate."""
+    old copy handed over and open the old session's gate. With none here or in main, the loop
+    may be in any other work copy, once its session is known to be gone."""
     from iaso.api import open_core
+    from iaso.understand.loops import checkouts
 
     root = Path(core.root)
     session = _session(args, root)
     if session is None:
         print("iaso: name the session that takes the loop over with --session", file=sys.stderr)
         return EXIT_USAGE
-    found = [(r, p, d) for r in _checkouts(root) for p, d in loops(r)
-             if not d.get("handed_to") and not _passed(d, "build")
-             and (r != root or p.parent.parent.name != session)
-             and (not args.from_session or p.parent.parent.name == args.from_session)
-             and (not args.intent or d.get("intent") in (None, args.intent))
-             and (not args.digest or str(d["digest"]).removeprefix("sha256:").startswith(
-                 args.digest.removeprefix("sha256:")))]
+
+    def open_in(roots: list[Path]) -> list[tuple[Path, Path, dict[str, Any]]]:
+        return [(r, p, d) for r in roots for p, d in loops(r)
+                if not d.get("handed_to") and not _passed(d, "build")
+                and (r != root or p.parent.parent.name != session)
+                and (not args.from_session or p.parent.parent.name == args.from_session)
+                and (not args.intent or d.get("intent") in (None, args.intent))
+                and (not args.digest or str(d["digest"]).removeprefix("sha256:").startswith(
+                    args.digest.removeprefix("sha256:")))]
+
+    near = _checkouts(root)
+    found = open_in(near)
+    elsewhere = not found
+    if elsewhere:
+        seen = {r.resolve() for r in near}
+        found = open_in([w.path for w in checkouts(root) if w.path.resolve() not in seen])
     if not found:
         print("iaso: no open loop matches; nothing taken over", file=sys.stderr)
         return EXIT_FINDINGS
@@ -1174,6 +1185,10 @@ def cmd_adopt(core: Any, args: argparse.Namespace) -> int:
         return EXIT_FINDINGS
     old_root, path, data = found[0]
     old_session = path.parent.parent.name
+    if elsewhere and old_session != session and (held_by := _holder(root, old_session)):
+        print(f"iaso: {held_by} (its loop is in {old_root}); nothing taken over",
+              file=sys.stderr)
+        return EXIT_FINDINGS
     if data.get("opening"):   # SR-650: started on an idea: its opening words come along
         from iaso import ideas
 
@@ -1198,6 +1213,21 @@ def cmd_adopt(core: Any, args: argparse.Namespace) -> int:
                   f"the loop was taken over by session {session}")
     print(f"iaso: {data.get('intent') or 'the loop'} taken over from session {old_session}")
     return 0
+
+
+def _holder(root: Path, session: str) -> str:
+    """SR-302: why ``session`` may still hold its loop, "" once it is known to be gone."""
+    from iaso.understand import backlog
+    from iaso.understand.loops import checkouts, claude_sessions
+
+    running = claude_sessions()
+    if running is not None and session in running:
+        return f"running session {session} holds it"
+    ended = any((files.session_dir(w.path, session) / backlog.ENDED).is_file()
+                for w in checkouts(root))
+    if ended or (running is not None and backlog._killed(session, running)):
+        return ""
+    return f"can't tell whether session {session}, which holds it, still runs"
 
 
 def _carry_stage(root: Path, intent: str, data: Mapping[str, Any]) -> None:
