@@ -68,7 +68,7 @@ import os
 import subprocess
 import sys
 import time
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -766,9 +766,11 @@ UNCOMPARED = ("  git could not compare {base} with {tip}, so nothing shows that 
               "owner's was forged or taken away; try again")
 
 
-def _entries_at(root: Path, places: Sequence[tuple[str, str]]) -> dict[tuple[str, str], Any]:
-    """``(rev, path)`` -> the log entry there that may be the owner's (``_OWNER_WORDS``), {} for
-    none, ``_UNREAD`` for one that cannot be read: one git process for them all."""
+def _entries_at(root: Path, places: Sequence[tuple[str, str]], every: bool = False
+                ) -> dict[tuple[str, str], Any]:
+    """``(rev, path)`` -> the log entry there that may be the owner's (``_OWNER_WORDS``; with
+    ``every``, any), {} for none, ``_UNREAD`` for one that cannot be read: one git process for
+    them all."""
     import json
 
     words = [b"\\u00", *(f'"{w}"'.encode() for w in _OWNER_WORDS)]    # a pattern is 10x slower
@@ -784,7 +786,8 @@ def _entries_at(root: Path, places: Sequence[tuple[str, str]]) -> dict[tuple[str
             continue
         said, at = data[at:at + int(head[2])], at + int(head[2]) + 1
         try:
-            entry = json.loads(said.decode("utf-8")) if any(w in said for w in words) else None
+            entry = json.loads(said.decode("utf-8")) \
+                if every or any(w in said for w in words) else None
         except (ValueError, RecursionError):
             entry = _UNREAD
         out[place] = entry if isinstance(entry, dict) else {}
@@ -848,7 +851,8 @@ def owner_entries(root: Path, base: str, tip: str = "HEAD", starts: Sequence[str
                 out[path] = UNCOMPARED.format(base=start[:12], tip=tip[:12])
             elif path not in out and before and before != entry and _owners_word(before) \
                     and (starts is not None or before.get("kind") == "revocation"
-                         or proven(before, path)) and not _all_replaced(root, tip, before):
+                         or proven(before, path)) and not _all_replaced(root, tip, before) \
+                    and not _undone_together(root, tip, before):
                 out[path] = f"  {before['kind']} entry {path} " + OWNER_GONE.format(
                     base=start[:12], path=path)
     return out
@@ -891,6 +895,39 @@ def _all_replaced(root: Path, tip: str, entry: Mapping[str, Any]) -> bool:
     old = {line.split()[-1] for line in links.splitlines() if line.startswith("  to: ")}
     files = _git(root, "ls-tree", "-r", "--name-only", tip, "--", *folders) or ""
     return not (named & {Path(f).stem for f in files.splitlines()}) - old
+
+
+def _undone_together(root: Path, tip: str, entry: Mapping[str, Any]) -> bool:
+    """DEC-1196: at ``tip`` the archive holds this undo with an approval of every version it took
+    back and no entry file still approves one, or this approval with the undo of all it names:
+    what a landing does. Neither word is lost, and none counts again."""
+    from iaso import log, ownerstore
+
+    def archived(kind: str, words: Iterable[str]) -> list[dict[str, Any]]:
+        asked = [part for word in sorted(words) for part in ("-e", word)]
+        found = _git(root, "grep", "-a", "-h", "--no-line-number", "--no-column", "--no-color",
+                     "-F", *asked, tip, "--", f":(glob).iaso/log/{kind}/archive*.jsonl") or ""
+        rows = (log._parse_entry(line.encode()) for line in found.splitlines())
+        return [r for r in rows if r and r.get("kind") == kind and log._genuine(r)]
+
+    kind, named = str(entry.get("kind")), ownerstore.versions(entry)
+    if kind not in ("approval", "revocation") or not named \
+            or entry not in archived(kind, [str(entry.get("digest"))]):
+        return False
+    hashes = {h for _, h in named}
+    if kind == "approval":
+        return ownerstore.taken_back(root, entry, archived("revocation", hashes))
+    given = [ownerstore.versions(a) for a in archived("approval", hashes)]
+    if named - set().union(*given):
+        return False
+    # a file that writes the hash another way (``\\u0073ha256``) reads the same, so it is asked too
+    asked = [part for word in (*sorted(hashes), "\\u00") for part in ("-e", word)]
+    files = _git(root, "grep", "-a", "-l", "-z", "--no-color", "-F", *asked, tip, "--",
+                 ":(glob).iaso/log/**/*.json") or ""
+    places = [(tip, name.removeprefix(f"{tip}:")) for name in files.split("\0") if name]
+    return not any(e is _UNREAD or e.get("kind") == "approval" and named & ownerstore.versions(e)
+                   and str(e.get("at")) <= str(entry.get("at"))
+                   for e in _entries_at(root, places, every=True).values())
 
 
 def owner_holds(root: Path, base: str, tip: str = "HEAD", starts: Sequence[str] | None = None,

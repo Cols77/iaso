@@ -11,12 +11,19 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from boundary.test_old_approvals import _approve, _clone, _push, _save, world  # noqa: F401
+from boundary.test_old_approvals import (  # noqa: F401
+    _approve,
+    _clone,
+    _push,
+    _save,
+    _state,
+    world,
+)
 from conftest import git
 
 from iaso import log, ownerstore, words
 from iaso.api import open_core
-from iaso.boundary import premerge, prepush
+from iaso.boundary import landing, premerge, prepush
 from iaso.capture import evaluatorpref, judgecmd
 from iaso.capture.autoapprove import owner_config
 from iaso.contracts import Target
@@ -165,6 +172,77 @@ def test_the_owners_typed_undo_is_not_taken_away(
     git(repo, "checkout", "-q", "main")
     code, said = _push(repo, "side:main")
     assert code == 1 and "takes it away" in said
+
+
+def _reworded(repo: Path, statement: str) -> None:
+    record = open_core(repo).index()["SR-001"]
+    path = repo / record.path
+    path.write_text(path.read_text("utf-8").replace(record.fields["statement"], statement), "utf-8")
+
+
+def _undone(repo: Path) -> tuple[str, str]:
+    """The owner approves SR-001 and types the undo; both are on the remote's default branch."""
+    record = open_core(repo).index()["SR-001"]
+    items = {"records": [{"id": "SR-001", "hash": record.hash}]}
+    was, log.OWNER_HOOK = log.OWNER_HOOK, True
+    try:
+        yes = open_core(repo).log_append("events", "approval", {**items, "by": "owner"}).name
+    finally:
+        log.OWNER_HOOK = was
+    undo = open_core(repo).log_append("events", "revocation", {
+        **items, "by": "undone", "via": "typed", "prompt_digest": "sha256:" + "a" * 64}).name
+    _save(repo, "approved, then undone")
+    git(repo, "push", "-q", "--no-verify", "origin", "main")
+    git(repo, "fetch", "-q")
+    return yes, undo
+
+
+def test_an_undo_archived_with_its_approval_is_pushed_and_brings_nothing_back(
+        world: tuple[Path, Path], tmp_path: Path) -> None:  # noqa: F811
+    """What the landing does (DEC-1196); an earlier wording's approval still counts elsewhere."""
+    repo, bare = world
+    first = open_core(repo).index()["SR-001"].fields["statement"]
+    _approve(repo, time.time() - 60, proof=True)
+    _reworded(repo, "The tool greets twice.")
+    yes, undo = _undone(repo)
+    head = git(repo, "rev-parse", "HEAD").strip()
+    landing.land(repo, head, head)
+    live = {e.name for e in open_core(repo).log_read("events") if ":" not in e.name}
+    assert not {yes, undo} & live and not ownerstore.bring_back(open_core(repo))
+    assert git(repo, "status", "--porcelain", ".iaso/log/approval", ".iaso/log/revocation") == ""
+    code, said = _push(repo, "main")
+    assert code == 0, said
+    other = _clone(bare, tmp_path / "other")
+    for root in (repo, other):
+        assert _state(root) == "unconfirmed-edit"       # the earlier wording's yes stands
+        _reworded(root, first)
+        assert _state(root) == "confirmed"
+
+
+@pytest.mark.parametrize("left", ["the approval", "the approval, written otherwise",
+                                  "nothing archived"])
+def test_an_undo_taken_away_without_its_approval_archived_is_held(
+        world: tuple[Path, Path], left: str) -> None:  # noqa: F811
+    repo, _bare = world
+    yes, undo = _undone(repo)
+    git(repo, "checkout", "-q", "-b", "side")
+    said = (repo / ENTRIES / yes).read_text("utf-8")
+    if left == "nothing archived":
+        for name in (yes, undo):
+            (repo / ENTRIES / name).unlink()
+    else:
+        log.archive(open_core(repo).paths, [yes, undo])
+        if "otherwise" in left:     # the same words to a reader, none a text search finds
+            said = said.replace('"SR-001"', '"SR-\\u0030\\u0030\\u0031"').replace(
+                "sha256:", "\\u0073ha256:")
+        (repo / ENTRIES / yes).write_text(said, "utf-8")
+    git(repo, "add", "-A", "-f")
+    with pytest.raises(Exception, match="exit status 1"):
+        git(repo, "commit", "-q", "-m", "gone")
+    _save(repo, "gone")
+    git(repo, "checkout", "-q", "main")
+    code, told = _push(repo, "side:main")
+    assert code == 1 and undo in told
 
 
 def test_a_feature_branch_done_again_without_an_entry_is_pushed(
