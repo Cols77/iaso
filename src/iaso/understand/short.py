@@ -18,7 +18,6 @@ from iaso.present import owner_text
 from iaso.understand import agents
 
 JOB = "short:"
-REFUSED_MAX = 2           # refused versions before the owner is asked for their own words
 NOT_READ = (owner_text.SHORT_NO, owner_text.SHORT_TYPE, owner_text.SHORT_LEAVE)
 SHORT_MAX = 1_700         # characters of a short version: with its question under the 2,000 shown
 PART_MAX = 200_000        # characters given to the model at once: read whole, seams lose sense
@@ -120,16 +119,14 @@ def _parts(text: str) -> list[str]:
     return [*out, text]
 
 
-def _draft(dispatcher: Any, job: Job, words: Iterable[Mapping[str, Any]],
-           refused: list[str]) -> str:
+def _draft(dispatcher: Any, job: Job, words: Iterable[Mapping[str, Any]]) -> str:
     """The model's short version of all of ``words``, read in parts when they are too long for
     one call; '' when it gave none short enough. Raises ``DispatchError``."""
     parts = _parts(_text(words))
     while True:
         said = []
         for part in parts:
-            sub = dataclasses.replace(job, kind="short", inputs={"words": part,
-                                                                 "refused": refused})
+            sub = dataclasses.replace(job, kind="short", inputs={"words": part})
             answer = dispatcher.run(sub, system=agents.load("short"), schema=schema,
                                     user=json.dumps(sub.inputs, ensure_ascii=False),
                                     on_step=lambda step: None)
@@ -169,17 +166,15 @@ def ask(core: Any, job: Job, entries: Iterable[Mapping[str, Any]], dispatcher: A
         else:
             names = name[len(JOB):].split(",")
             refused = [e.payload for n, e, no in _replies(core) if no and set(n) & set(names)]
-            if len(refused) > REFUSED_MAX:
+            if len(refused) > 1:
                 continue            # they were asked for their own words: never again
-            if len(refused) == REFUSED_MAX:
+            if refused:             # no second version: the wording is theirs now
                 _, _, shown = str(refused[0].get("question")).partition("\n\n")
                 asked = owner_text.SHORT_OWN_QUESTION.format(short=shown.rpartition("\n\n")[0])
                 choices = ((owner_text.SHORT_TYPE, owner_text.SHORT_TYPE_MEANS),
                            (owner_text.SHORT_LEAVE, owner_text.SHORT_LEAVE_MEANS))
             else:
-                text = _draft(dispatcher, job, [_words(group[0]["premise"])[n] for n in names], [
-                    f"{p.get('question')}\nThe owner's reply: {p.get('answer') or p.get('text')}"
-                    for p in refused])
+                text = _draft(dispatcher, job, [_words(group[0]["premise"])[n] for n in names])
                 if not text:
                     continue
                 asked = owner_text.SHORT_QUESTION.format(size=size(group[0]), limit=limit,

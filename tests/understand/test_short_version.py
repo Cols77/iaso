@@ -29,9 +29,9 @@ def say(core, rid, text, at=1760000000.0):
             {"id": rid, "hash": record.hash}]}})], at=at)
 
 
-def model(first=SHORT, after_a_no=""):
+def model(said=SHORT):
     return FakeDispatcher({
-        "short": lambda job: {"short": after_a_no if job.inputs["refused"] else first},
+        "short": {"short": said},
         "judge": lambda job: {"verdicts": [
             {"id": r["id"], "verdict": "supported", "confidence": .95, "clear": True}
             for r in job.inputs["records"]]}})
@@ -137,44 +137,21 @@ def test_a_correction_is_read_as_the_owner_wrote_it(long, hook_input, monkeypatc
     assert SHORT in text and fix in text and "log line" not in text
 
 
-def test_a_refused_short_version_is_never_read_and_another_is_asked(
-        long, hook_input, monkeypatch):
-    ai = model(SHORT, "You said public pages only.")
+@pytest.mark.parametrize("no", [owner_text.SHORT_NO, "no"])     # picked, or typed
+@pytest.mark.parametrize("last", ["typed", owner_text.SHORT_TYPE, owner_text.SHORT_LEAVE])
+def test_a_refused_version_is_never_read_and_the_owner_says_it_themselves(
+        long, hook_input, monkeypatch, no, last):
+    ai = model()
     held(long, ai)
-    reply(long, hook_input, monkeypatch, owner_text.SHORT_NO)
-    held(long, ai)
-    assert not seen(ai)
-    assert SHORT in ai.jobs[-1].inputs["refused"][0]    # told what was wrong
-    q, = asked(long)
-    assert "You said public pages only." in q["question"]
-    reply(long, hook_input, monkeypatch, owner_text.SHORT_YES)
-    judged(long, ai)
-    assert SHORT not in seen(ai)[0] and "You said public pages only." in seen(ai)[0]
-
-
-def test_a_typed_no_refuses_the_version_like_the_option(long, hook_input, monkeypatch):
-    ai = model(after_a_no="You said public pages only.")
-    held(long, ai)
-    reply(long, hook_input, monkeypatch, "no", read={"entries": [{
+    reply(long, hook_input, monkeypatch, no, read={"entries": [{
         "id": "reply", "answer": "change", "option": owner_text.SHORT_NO, "confidence": .99,
         "evidence": "no"}]})
-    held(long, ai)
-    assert not seen(ai) and "You said public pages only." in asked(long)[0]["question"]
-
-
-@pytest.mark.parametrize("last", ["typed", owner_text.SHORT_TYPE, owner_text.SHORT_LEAVE])
-def test_after_two_refused_versions_the_owner_says_it_and_no_third_is_offered(
-        long, hook_input, monkeypatch, last):
-    ai = model(after_a_no="You said public pages only.")
-    for _ in range(2):
-        held(long, ai)
-        reply(long, hook_input, monkeypatch, owner_text.SHORT_NO)
     drafts = len(ai.calls)
     held(long, ai)
+    assert not seen(ai) and len(ai.calls) == drafts     # no second version is written
     q, = asked(long)
-    assert len(ai.calls) == drafts
-    assert "in your own words" in q["question"] and len(q["question"]) < 2_000
-    assert "You said public pages only." in q["question"] and SHORT not in q["question"]
+    assert "in your own words" in q["question"] and SHORT in q["question"]
+    assert "Is this short version right" not in q["question"] and len(q["question"]) < 2_000
     if last == "typed":
         own = "Public pages, three seconds."
         reply(long, hook_input, monkeypatch, own, read={"entries": [{

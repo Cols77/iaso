@@ -374,9 +374,10 @@ SHORT_QUESTION = ("What you said before is now too long to check in one go ({siz
 SHORT_YES = "Yes, the short version is right"
 SHORT_YES_MEANS = "It is read in place of the long text from now on; the long text is kept."
 SHORT_NO = "No, it is wrong or incomplete"
-SHORT_NO_MEANS = "You get another short version. Type what is wrong and it is taken into account."
-# after two refused versions: their own words, never a third
-SHORT_OWN_QUESTION = ("Both short versions of what you said were wrong. The last one was:\n\n"
+SHORT_NO_MEANS = ("You are asked to say it in your own words. Or type what is wrong as your "
+                  "answer: it is read with the short version.")
+# after a refused version: their own words, never another version
+SHORT_OWN_QUESTION = ("This short version of what you said was wrong:\n\n"
                       "{short}\n\nWhat did you say, in your own words? Type it as your answer.")
 SHORT_TYPE = "I will type it"
 SHORT_TYPE_MEANS = "Type it as your answer: it is read in place of the long text, as you wrote it."
