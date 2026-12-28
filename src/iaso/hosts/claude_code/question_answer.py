@@ -525,9 +525,9 @@ def _read_replies(core: Any, ctx: HookContext, entries: list[dict], lines: list[
         # an answer only when the reader found one: not open, not a question back with no
         # pick, sure enough, and its evidence occurs in the reply (as ``read.apply`` checks)
         found = next((e for e in mine if e.get("answer") not in (None, "open")
+                      and not (e.get("asks_back") and not e.get("option"))
                       # SR-614: a typed version is used as it stands, however sure the reader is
-                      and (is_short or not (e.get("asks_back") and not e.get("option"))
-                           and read._confidence(e.get("confidence")) >= threshold)
+                      and (is_short or read._confidence(e.get("confidence")) >= threshold)
                       and read.evidence_in(str(e.get("evidence") or ""), reply)), None)
         answered = read_ok and (_read_short(entry, found) if is_short else found is not None)
         if not read_ok:
