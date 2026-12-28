@@ -317,3 +317,34 @@ def test_a_link_judged_changed_as_the_time_ran_out_still_holds(
         diagnoser=SimpleNamespace(diagnose=lambda **k: pytest.fail("diagnosed past the time")))
     assert step.refused == [(LINK, links.CHANGED.format(reason="add now multiplies"))]
     assert step.unreachable == ""
+
+
+@pytest.mark.parametrize("budget, scan", [(0.5, None), (30.0, 0.5)],
+                         ids=["the hook's time", "one link's share"])
+def test_the_search_for_a_pinned_version_stops_at_the_time_left(
+        project: Path, monkeypatch, budget: float, scan: float | None) -> None:
+    """report-2016732c: a pin found nowhere walks the file's whole history; in a hook the walk
+    ends with the time, the link waits, and it is not taken for a version that is not there."""
+    import time
+
+    (project / ".git" / "iaso" / "pin_blobs.json").unlink()   # no kept version to read instead
+    for n in range(8):
+        (project / "src" / "calc.py").write_text(f"{REFACTORED}# {n}\n", "utf-8")
+        _git(project, "commit", "-qam", f"version {n}")
+    core = open_core(project)
+    real, read = links._texts_at, []
+
+    def slow(root, sha, at, rel):
+        read.append(sha)
+        time.sleep(0.2)
+        return ["def add(a, b):\n    return 0\n"] if real(root, sha, at, rel) else []
+
+    monkeypatch.setattr(links, "_texts_at", slow)
+    if scan is not None:
+        monkeypatch.setattr(links, "HISTORY_SCAN_S", scan)
+    judge = _Judge()
+    step = links.repin_after_tests(core, "SR-001", runner=lambda paths: (True, "passed"),
+                                   judge=judge, budget_s=budget)
+    assert len(read) < 8 and judge.calls == 0
+    assert step.refused == [(LINK, links.OUT_OF_TIME)]
+    assert step.unreachable == links.OUT_OF_TIME

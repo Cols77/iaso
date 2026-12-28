@@ -450,7 +450,8 @@ def test_superseding_names_the_examples_a_test_still_verifies(
             in capsys.readouterr().out)
 
 
-def test_pin_on_an_uncommitted_edit_keeps_its_version_for_end_texts(setup: Path) -> None:
+def test_pin_on_an_uncommitted_edit_keeps_its_version_for_end_texts(
+        setup: Path, monkeypatch) -> None:
     """SR-166 EX-2: the pinned version survives being edited again and committed."""
     from tests.conftest import git
 
@@ -464,6 +465,9 @@ def test_pin_on_an_uncommitted_edit_keeps_its_version_for_end_texts(setup: Path)
     git(setup, "commit", "-q", "-m", "later")
     pinned = open_core(setup).index()["SR-001"].links[0]
     assert pinned.id == link.id
+    assert links.end_texts(setup, pinned) == ("x = 2\n", "x = 3\n")
+    # the kept version is one read: the file's history is not walked for it
+    monkeypatch.setattr(links, "_versions", lambda root, rel: pytest.fail("walked the history"))
     assert links.end_texts(setup, pinned) == ("x = 2\n", "x = 3\n")
 
 
@@ -795,4 +799,3 @@ def test_end_texts_finds_a_pin_older_than_many_merges_carrying_one_version(setup
     for i in range(32):
         _merge_main(setup, b"x = %d\n" % (10 + i % 2))
     assert links.end_texts(setup, link) == ("x = 2\n", "x = 11\n")
-
