@@ -728,15 +728,15 @@ def stale_hold(ctx: HookContext, core: Any, index: Mapping[str, Any],
         open_rows = stale.unresolved(core, ctx.session_id, state)
         waiting: list[str] = []
         if open_rows:   # SR-175: drift is checked for coverage and repinned before any hold
-            no_judge: set[str] = set()
+            unjudged_links: set[str] = set()   # filled by settle_drift
             # SR-310: its test runs and judge calls keep to the hook's time (hook-stop-e98405d1)
-            waiting = stale.settle_drift(core, ctx.session_id, open_rows, no_judge,
+            waiting = stale.settle_drift(core, ctx.session_id, open_rows, unjudged_links,
                                          budget_s=time_left_s(ctx))
             state = stale.turn_state(core, ctx.session_id, str(turn_id) if turn_id else None,
                                      check=lambda: deadline.check("stale links"))
-            # SR-174, DEC-060: a check that waits for the judge does not hold the turn
+            # SR-245: a link that waits for the judge does not hold the turn; the others do
             open_rows = [r for r in stale.unresolved(core, ctx.session_id, state)
-                         if r.record not in no_judge]
+                         if r.link not in unjudged_links]
         stale.ask_lost_tests(core, ctx.session_id)
         held = stale.hold_count(ctx.root, ctx.session_id, str(turn_id))
         limit = int(core.config.hooks.stale_holds_max)
