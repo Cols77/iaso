@@ -307,6 +307,20 @@ def test_no_diagnoser_configured_is_the_plain_refusal(project: Path, monkeypatch
     assert result.refused == [(LINK, "the model says the meaning changed: add now multiplies")]
 
 
+def test_the_judge_is_told_which_example_the_link_covers(project: Path) -> None:
+    """Case report-0fc374cb: the judge read a test link against an example of its own choosing."""
+    (project / "src" / "test_calc.py").write_text("def test_add():\n    assert True\n", "utf-8")
+    link = open_core(project).add_link("SR-001", "verified_by",
+                                       Target(path="src/test_calc.py"), "EX-1")
+    _git(project, "add", "-A")
+    _git(project, "commit", "-q", "-m", "test")
+    (project / "src" / "test_calc.py").write_text("def test_add():\n    assert 1\n", "utf-8")
+    judge = Judge(True)
+    links.repin_after_tests(open_core(project), link.id, judge=judge, dry_run=True)
+    (shown,) = judge.asked
+    assert "This link is for example EX-1" in shown["requirement"]
+
+
 def test_cli_prints_the_diagnosis(project: Path, capsys, monkeypatch) -> None:
     _edit(project, CHANGED)
     monkeypatch.setattr(links, "default_runner", lambda core, budget_s=None: _runner)

@@ -822,7 +822,7 @@ def repin_after_tests(core: Core, selector: str, *,
                 result.refused.append((link.id, "the requirement as pinned could not be found "
                                        "in git, so there is nothing to compare its wording to"))
                 continue
-        shown = dict(requirement=f"{record.id}: {record.title}\n{record_text(record)}"
+        shown = dict(requirement=judged_requirement(record, link)
                      if record is not None else link.id,
                      link_id=link.id, link_kind=link.kind, path=path,
                      before=texts[0], after=texts[1], requirement_before=reworded)
@@ -869,6 +869,18 @@ def repin_after_tests(core: Core, selector: str, *,
         else:
             _repinned(core, result, link.id, "sonnet", meaning.reason + untested, dry_run)
     return result
+
+
+def judged_requirement(record: Record, link: Link) -> str:
+    """What the meaning judge reads of ``record``: its text, and the example ``link`` is for,
+    which the judge otherwise picks itself (report-0fc374cb)."""
+    from iaso.understand.judge import record_text
+
+    text = f"{record.id}: {record.title}\n{record_text(record)}"
+    if link.example:
+        text += (f"\n\nThis link is for example {link.example}: read a change at this link "
+                 "against that example, not another one.")
+    return text
 
 
 def _later_decisions(index: Mapping[str, Record], link: Link,
