@@ -393,14 +393,16 @@ def _read_replies(core: Any, ctx: HookContext, entries: list[dict], lines: list[
         threshold = reader_threshold(core)
         # an answer only when the reader found one: not open, not a question back with no
         # pick, sure enough, and its evidence occurs in the reply (as ``read.apply`` checks)
-        answered = read_ok and any(
-            e.get("answer") not in (None, "open")
-            and not (e.get("asks_back") and not e.get("option"))
-            and read._confidence(e.get("confidence")) >= threshold
-            and read.evidence_in(str(e.get("evidence") or ""), entry["answer"]) for e in mine)
+        found = next((e for e in mine if e.get("answer") not in (None, "open")
+                      and not (e.get("asks_back") and not e.get("option"))
+                      and read._confidence(e.get("confidence")) >= threshold
+                      and read.evidence_in(str(e.get("evidence") or ""), entry["answer"])), None)
+        answered = read_ok and found is not None
         if not read_ok:
             _unread(ctx, entry, lines, read=False)
         elif answered:
+            if found.get("option") in labels:   # a typed "no" is that option (SR-614)
+                entry["option"] = found["option"]
             _unread(ctx, entry, lines, read=True)
         else:
             entry["non_answer"] = True

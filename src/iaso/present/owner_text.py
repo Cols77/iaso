@@ -366,6 +366,22 @@ INFLIGHT_LINE = '  {branch}: "{summary}" ({records})'
 STEP_READING = "reading your answer"
 STEP_CHECKING = "checking your request"
 STEP_JUDGING = "judging {n} records"
+# SR-614: the owner's words became too long for the judge: a shorter version they confirm
+SHORT_HEADER = "Too long"
+SHORT_QUESTION = ("What you said before is now too long to check in one go ({size:,} characters "
+                  "with what goes with it; {limit:,} fit). Here it is in short:\n\n{short}\n\n"
+                  "Is this short version right?")
+SHORT_YES = "Yes, the short version is right"
+SHORT_YES_MEANS = "It is read in place of the long text from now on; the long text is kept."
+SHORT_NO = "No, it is wrong or incomplete"
+SHORT_NO_MEANS = "You get another short version. Type what is wrong and it is taken into account."
+# after two refused versions: their own words, never a third
+SHORT_OWN_QUESTION = ("Both short versions of what you said were wrong. The last one was:\n\n"
+                      "{short}\n\nWhat did you say, in your own words? Type it as your answer.")
+SHORT_TYPE = "I will type it"
+SHORT_TYPE_MEANS = "Type it as your answer: it is read in place of the long text, as you wrote it."
+SHORT_LEAVE = "Leave it for now"
+SHORT_LEAVE_MEANS = "What rests on these words stays unchecked, and you are not asked again."
 STEP_JUDGING_BACKLOG = "judging the backlog"
 # SR-336: a question a study proposed ahead of it serves
 STUDY_FIRST = "Study it first"

@@ -202,6 +202,8 @@ def answer_entries(core: Any, record: Any, *, verified_only: bool = False) -> li
     in the record's session, after its message, is returned too. No judging model is shown
     that one (SR-613 EX-2): ``judge.entry_for`` passes ``verified_only`` and
     ``evidence.Sources.linked`` keeps only linked answers."""
+    from iaso.understand.short import is_short
+
     out: list[Any] = []
     approved, bound, answers, history = _answer_data(core.events())
     confirmed = approved.get(record.id, set())
@@ -222,6 +224,8 @@ def answer_entries(core: Any, record: Any, *, verified_only: bool = False) -> li
         asked = p.get("asked")
         if entry.digest in bound:
             asked = merge_asked(asked, bound[entry.digest])
+        if is_short(asked):     # SR-614: it says what the owner's words are, not yes to a record
+            continue
         # A proof receipt already names the demonstration it answers. Only an
         # explicit question binding below also makes it evidence of intent.
         if entry.kind == "question-answer" and p.get("via") == "question-tool" \

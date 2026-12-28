@@ -76,7 +76,8 @@ def test_held_job_recomputes_after_oversized_answer_is_withdrawn(world):  # noqa
     model = FakeDispatcher({"judge": {"verdicts": [{"id": record.id, "verdict": "supported"}]}})
     with pytest.raises(verdict.Waiting, match="too large"):
         verdict.cascade(core, job, system="judge", schema={}, decider=decision, dispatcher=model)
-    assert not decision.calls and not model.calls
+    assert not decision.calls and "judge" not in {c["kind"] for c in model.calls}
+    model.calls.clear()
 
     core.log_append("events", "answer-unbound", {"key": "scope", "session": SESSION})
     core = open_core(world)

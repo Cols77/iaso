@@ -257,7 +257,7 @@ def test_ex8_records_too_large_for_the_judge_model_wait_and_the_size_is_named(
     with pytest.raises(verdict.Waiting) as waited:
         verdict.cascade(core, build_job(core, ["INT-001"]), system="judge", schema={},
                         decider=None, dispatcher=model)
-    assert model.jobs == []
+    assert "judge" not in {j.kind for j in model.jobs}     # only asked for a short version (SR-614)
     assert re.search(r"INT-001 \(\d{2,3},\d{3} characters\)", waited.value.line)
     assert "limit 60,000 characters" in waited.value.line
     assert "INT-001" in waited.value.cause
