@@ -371,9 +371,13 @@ def test_the_scratch_repository_refuses_a_hand_edit_of_a_record(tmp_path):
     assert _pre_tool(scratch, "Write", {"file_path": str(scratch / "app.py")}) == ""
 
 
-def test_the_scratch_hook_matches_the_tools_the_plugin_does():
+def test_the_scratch_hook_matches_the_tools_and_time_limit_the_plugin_does(tmp_path):
     from iaso.hosts.claude_code import install
 
     plugin = Path(__file__).resolve().parents[2] / "plugin" / "hooks" / "hooks.json"
     (group,) = json.loads(plugin.read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
     assert install.PLUGIN_PRE_TOOL_MATCHER == group["matcher"]
+    settings = json.loads((run.scratch_repo(tmp_path) / ".claude" / "settings.json").read_text())
+    (scratch,) = [g for g in settings["hooks"]["PreToolUse"] if g["matcher"] == group["matcher"]]
+    # report-be4231dc: a hung pre-tool hook is cut as soon as the plugin's would be
+    assert scratch["hooks"][0]["timeout"] == group["hooks"][0]["timeout"]

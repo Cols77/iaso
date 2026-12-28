@@ -185,7 +185,8 @@ def _guard_as_the_plugin(root: Path) -> None:
     groups[:] = [g for g in groups
                  if not any(install.is_iaso_command(h.get("command")) for h in g["hooks"])]
     groups.append({"matcher": install.PLUGIN_PRE_TOOL_MATCHER,
-                   "hooks": [{"type": "command", "command": f"{prefix} hook pre-tool"}]})
+                   "hooks": [{"type": "command", "command": f"{prefix} hook pre-tool",
+                              "timeout": install.PLUGIN_PRE_TOOL_TIMEOUT_S}]})
     (root / ".claude" / "settings.json").write_text(install._dump(settings), encoding="utf-8")
     update_section(root, "merge", {"guard_main": False})
 
