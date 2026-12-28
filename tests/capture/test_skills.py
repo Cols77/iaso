@@ -58,6 +58,19 @@ def test_iaso_records_skill_names_capture_helpers(installed: Path) -> None:
         assert owner_only in skill
 
 
+@pytest.mark.sr("SR-613")
+def test_skills_tell_the_agent_to_link_the_answers_a_record_rests_on(installed: Path) -> None:
+    """The judge is shown only linked answers: an agent that is not told to link them has the
+    owner asked again. The example in the document is one capture takes."""
+    skills = installed / ".claude" / "skills"
+    document = (skills / "iaso-records" / "references" / "capture-doc.md").read_text(
+        encoding="utf-8")
+    for text in (_texts(installed)["iaso-records"], _texts(installed)["iaso-intent"], document):
+        assert "`answer_links`" in text
+    for field in ('"source"', '"target"', '"point"', '"supersedes"'):
+        assert field in document.partition("- `answer_links`")[2], field
+
+
 @pytest.mark.sr("SR-223")
 def test_clarify_skill_states_depths_and_discipline(installed: Path) -> None:
     assert skill_names() == ["iaso-clarify", "iaso-debug", "iaso-intent", "iaso-records",

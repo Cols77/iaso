@@ -47,6 +47,31 @@ sha256 of the owner's message: `message_digest` in `iaso clarify --wait --json`.
   beside `intent`: the parts the owner agreed to put off. Each becomes an idea of the ledger,
   marked as an agent's. The same part put off again in other words names the idea it updates:
   `"same_as": "I-7"`.
+- `answer_links`, beside `intent`: the owner's answers at the question tool that the records
+  rest on. The judge is shown no answer that is not linked, so it asks the owner again. Link
+  only an answer that is about the record:
+  `"answer_links": [{"source": "sha256:...", "target": "decision:1", "point": "floats"}]`.
+  `source` is the answer's digest; `target` is `intent`, `#1` (first requirement),
+  `decision:1`, or the id of a record in `updates`; `point` says what it settles; add
+  `"supersedes": "sha256:..."`, the earlier answer's digest, when the owner changed their
+  mind. One capture links only answers given under the request `--prompt` names: for those of
+  another request, capture the record again with its text unchanged, under `updates`, with
+  that request's digest. `--dry-run` checks the links and writes nothing. Write the document
+  first, then run the capture as the only command of its call: the guard often refuses one
+  bundled with a script. To list this session's answers (digest, request, question, answer),
+  with the Python iaso runs on:
+
+  ```sh
+  python - <session id> <<'PY'
+  import sys
+  from pathlib import Path
+  from iaso.api import open_core
+  for e in open_core(Path(".").resolve()).events():
+      p = e.payload
+      if e.kind == "question-answer" and p.get("session") == sys.argv[1]:
+          print(e.digest, p.get("request"), p["question"][:70], "->", p["answer"][:70])
+  PY
+  ```
 - An escalated request sets `"mode": "escalated"` in `intent`; then show
   `iaso spec show INT-###`.
 
