@@ -632,7 +632,7 @@ def test_an_invented_answer_and_its_approval_count_for_nothing(held: Held) -> No
     _invent(held)
     assert _state(held.mine, held.dec) == ("feat-x's version", "proposed")
     [line] = held.lines()
-    assert "approval entry" in line and "git restore" in line
+    assert "approval entry" in line and "--put-back" in line
     held.pick("both, combined")         # the owner's real answer counts, the invented one is held
     assert _state(held.mine, held.dec) == ("both, combined", "confirmed")
     assert held.lines() == [line]

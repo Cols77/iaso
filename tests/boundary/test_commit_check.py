@@ -101,6 +101,7 @@ def test_a_refused_commit_says_what_to_do_next_and_that_works(hooked: Path, kind
                                                               again: str) -> None:
     import re
 
+    git(hooked, "checkout", "-q", "-b", "side")
     name = f".iaso/log/{kind}/20261201T000000.000001Z-ab.json"
     entry = {**_entry(), "kind": kind}
     _write(hooked, name, json.dumps({**entry, "digest": log.entry_digest(entry)}) + "\n")
@@ -108,9 +109,9 @@ def test_a_refused_commit_says_what_to_do_next_and_that_works(hooked: Path, kind
     done = _commit(hooked)
     said = done.stdout + done.stderr
     assert done.returncode == 1 and again in said
-    [command] = re.findall("`git (.+?)`", said)
+    [command] = re.findall("`iaso (.+?)`", said)
     git(hooked, "sparse-checkout", "set", "--no-cone", "/*", "!/.iaso/log/")   # a work copy
-    git(hooked, *command.split())
+    assert main([*command.split(), "--root", str(hooked)]) == 0
     assert _commit(hooked).returncode == 0
     assert git(hooked, "show", "--name-only", "--format=").split() == ["work.txt"]
 

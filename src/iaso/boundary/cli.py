@@ -337,6 +337,10 @@ def run(command: str, argv: list[str]) -> int:
                        help="owner only, once: let the open proofs, sets and questions whose "
                             "records read as they did at COMMIT through the push check (a y/N "
                             "in the owner's own terminal)")
+    group.add_argument("--put-back", action="store_true",
+                       help="on a work branch: set each entry the check holds as not the owner's, "
+                            "or as the owner's taken away, back to what the branch started from, "
+                            "and commit only that")
     group.add_argument("--install-pre-merge-commit", action="store_true",
                        help="write the git pre-merge-commit and prepare-commit-msg hooks "
                             "(the quick merge check; iaso hooks install writes them by "
@@ -354,6 +358,10 @@ def run(command: str, argv: list[str]) -> int:
     root = resolve_root(args.root)
     if args.install_pre_merge_commit or args.uninstall_pre_merge_commit:
         return _premerge_install(root, args)
+    if args.put_back:
+        from iaso.boundary.premerge import put_back
+
+        return put_back(root, args.base or "")
     if args.install_pre_push or args.uninstall_pre_push:
         from iaso.boundary.prepush import install_pre_push_hook, uninstall_pre_push_hook
 

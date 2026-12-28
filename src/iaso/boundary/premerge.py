@@ -745,17 +745,22 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
 
 OWNER_AGAIN = {"config": "makes the setting again in their own terminal",
                "waiver": "waives it again in their own terminal"}
-OWNER_NEXT = ("the owner takes it out with `git restore --source={base} --staged --worktree "
-              "--ignore-skip-worktree-bits -- {path}` on that branch and commits, and, if it was "
-              "theirs, {again}; another developer's counts once it is on the default "
-              "branch of the shared remote: at a push the one pushed to, at a commit or a merge "
-              "origin as last fetched (a fork left behind: update the fork first)")
+PUT_BACK = "run `iaso merge-check{base} --put-back` on that branch"
+OWNER_NEXT = (PUT_BACK + ": iaso sets it back to what the branch started from and keeps a copy "
+              "aside; if it was the owner's, the owner {again}; another developer's counts once "
+              "it is on the default branch of the shared remote: at a push the one pushed to, at "
+              "a commit or a merge origin as last fetched (a fork left behind: update the fork "
+              "first)")
 
 
 OWNER_GONE = ("is the owner's, and this takes it away, so an earlier word of theirs could count "
-              "again; the owner puts it back with `git restore --source={base} --staged --worktree "
-              "--ignore-skip-worktree-bits -- {path}` on that branch and commits, and changes "
-              "their mind by saying so again, not by removing it")
+              "again; " + PUT_BACK + ", and iaso puts it back; the owner changes their mind by "
+              "saying so again, not by removing it")
+
+
+def _against(base: str) -> str:
+    """The base ``--put-back`` is told: none for HEAD, which on the held branch is itself."""
+    return "" if base == "HEAD" else f" {base[:12]}"
 
 
 # an entry file this Python cannot read: another one may (how deep it reads differs by version)
@@ -833,12 +838,13 @@ def owner_entries(root: Path, base: str, tip: str = "HEAD", starts: Sequence[str
             out[path] = UNCOMPARED.format(base=base[:12], tip=tip[:12])
         elif entry is _UNREAD:
             out[path] = (f"  entry {path} names the owner and cannot be read here, though another "
-                         "Python might; iaso writes none so: take it out")
+                         "Python might; iaso writes none so: "
+                         + PUT_BACK.format(base=_against(base)))
         elif entry and ownerstore.claims_owner(entry) and not proven(entry, path) \
                 and entry not in _entries_at(root, [(s, path) for s in landed]).values():
             kind = str(entry.get("kind"))
             after = "" if status == "A" else ", and it was changed after it was saved"
-            following = OWNER_NEXT.format(base=base[:12], path=path, again=OWNER_AGAIN.get(
+            following = OWNER_NEXT.format(base=_against(base), again=OWNER_AGAIN.get(
                 kind, "answers when iaso asks again"))
             out[path] = (f"  {kind} entry {path} says it is the owner's; the owner store does "
                          f"not hold it{after}; {following}")
@@ -850,7 +856,7 @@ def owner_entries(root: Path, base: str, tip: str = "HEAD", starts: Sequence[str
                     and (starts is not None or before.get("kind") == "revocation"
                          or proven(before, path)) and not _all_replaced(root, tip, before):
                 out[path] = f"  {before['kind']} entry {path} " + OWNER_GONE.format(
-                    base=start[:12], path=path)
+                    base=_against(start))
     return out
 
 
@@ -919,6 +925,98 @@ def owner_holds(root: Path, base: str, tip: str = "HEAD", starts: Sequence[str] 
                 _encodings(root, tip).difference(
                     *(_encodings(root, rev) for rev in (base, *landed))))]
     return out
+
+
+def put_back(root: Path, base: str = "") -> int:
+    """SR-539 EX-23, EX-24: ``merge-check --put-back``. Every entry ``owner_entries`` holds on
+    this work branch is set back to what the branch started from (its merge base with ``base``,
+    else the default branch) in a commit of those files alone, a copy of each kept aside. All or
+    nothing: it stops at one it cannot tell from a real one, and in main, off a branch or during
+    a merge."""
+    import os
+    import time
+
+    from iaso import ownerstore
+    from iaso.workcopy import _git as git
+    from iaso.workcopy import _in_progress, _ledger_file
+
+    root, main = Path(root).resolve(), default_branch_of(root)
+    root = Path(git(root, "rev-parse", "--show-toplevel").strip())
+    branch = git(root, "branch", "--show-current").strip()
+    fork = (_git(root, "merge-base", base or main, "HEAD") or "").strip()
+    stop = (f"iaso changes nothing in {main} itself: make a work branch from it (what is staged "
+            "comes along) and run this there" if branch == main else
+            "this checkout is on no branch: go to the branch that is held" if not branch else
+            f"a {why} is in progress: finish or undo it first" if (why := _in_progress(root)) else
+            f"this branch has no commit in common with {base or main}" if not fork else "")
+    if stop:
+        print(f"iaso: nothing was changed: {stop}")
+        return 1
+    tree = git(root, "write-tree").strip()
+    held = list(owner_entries(root, fork, tree))
+    if "" in held:
+        print("iaso: nothing was changed: git could not compare this branch; try again")
+        return 1
+    if not held:
+        print(f"iaso: no entry is held on this branch against {base or main}; when a push was "
+              "refused, fetch first, so that iaso sees what the remote has")
+        return 0
+    there = _entries_at(root, [(tree, p) for p in held])
+    started = {line.split()[2] for line in git(
+        root, "ls-tree", "-r", fork, "--", f"{state_dir(root).name}/log").splitlines()}
+    me = git(root, "var", "GIT_AUTHOR_IDENT").partition("<")[2].partition(">")[0]
+    stops = []
+    for path in held:
+        entry = there.get((tree, path)) or {}
+        blob = (_git(root, "rev-parse", "-q", "--verify", f"{tree}:{path}") or "").strip()
+        if blob and blob not in started and _owners_word(entry) \
+                and ownerstore.recorded(root, entry):
+            stops.append(f"  {path} is really the owner's, and is only on this branch")
+        elif set(git(root, "log", "--full-history", "--format=%ae", f"{fork}..HEAD", "--",
+                     path).split()) - {me}:
+            stops.append(f"  {path} was brought by someone else, whose proof is on their machine")
+    if stops:
+        print("iaso: nothing was changed, as an entry that may be real would be lost:",
+              *stops, sep="\n")
+        return 1
+    aside = _ledger_file(root).with_name("iaso-removed") / (
+        f"{branch.replace('/', '-')}-{time.strftime('%Y%m%dT%H%M%S', time.gmtime())}")
+    for path in held:
+        for source in (f":{path}", f"HEAD:{path}"):     # as staged, else as saved
+            done = subprocess.run(["git", "cat-file", "blob", source], cwd=root,
+                                  capture_output=True)
+            if done.returncode == 0:
+                (aside / path).parent.mkdir(parents=True, exist_ok=True)
+                (aside / path).write_bytes(done.stdout)
+                break
+    # the commit is made in an index of its own: what else is staged stays staged
+    index = Path(git(root, "rev-parse", "--path-format=absolute", "--git-path",
+                     "iaso-put-back.index").strip())
+    env = {**os.environ, "GIT_LITERAL_PATHSPECS": "1"}
+    own = {**env, "GIT_INDEX_FILE": str(index)}
+
+    def run(*args: str, env: dict[str, str], said: str = "") -> str:
+        return subprocess.run(["git", *args], cwd=root, env=env, input=said, check=True,
+                              capture_output=True, text=True, encoding="utf-8").stdout
+
+    try:
+        run("read-tree", "HEAD", env=own)
+        run("update-index", "-z", "--index-info", env=own, said="".join(
+            run("ls-tree", "-z", fork, "--", p, env=env) or f"0 {'0' * len(fork)}\t{p}\0"
+            for p in held))
+        clean = run("write-tree", env=own).strip()
+    finally:
+        index.unlink(missing_ok=True)
+    run("restore", f"--source={fork}", "--staged", "--worktree", "--ignore-skip-worktree-bits",
+        "--pathspec-from-file=-", "--pathspec-file-nul", env=env, said="\0".join(held))
+    if clean != git(root, "rev-parse", "HEAD^{tree}").strip():
+        head = git(root, "rev-parse", "HEAD").strip()
+        saved = git(root, "commit-tree", clean, "-p", head, "-m",
+                    "iaso: entries held at the merge set back").strip()
+        git(root, "update-ref", "-m", "iaso merge-check --put-back", "HEAD", saved, head)
+    print(f"iaso: {len(held)} held entries set back to what this branch started from:",
+          *(f"  {p}" for p in held), f"a copy of each is kept in {aside}", sep="\n")
+    return 0
 
 
 def _untraced(core: Any, base: str, paths: Sequence[str], tips: Sequence[str],
