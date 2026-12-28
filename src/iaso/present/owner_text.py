@@ -370,18 +370,19 @@ STEP_JUDGING = "judging {n} records"
 SHORT_HEADER = "Too long"
 SHORT_QUESTION = ("What you said before is now too long to check in one go ({size:,} characters "
                   "with what goes with it; {limit:,} fit). Here it is in short:\n\n{short}\n\n"
-                  "Is this short version right?")
+                  "Is this short version right? If not, type your own version in the text box, or "
+                  "an edited copy of this one: that settles it.")
 SHORT_YES = "Yes, the short version is right"
 SHORT_YES_MEANS = "It is read in place of the long text from now on; the long text is kept."
 SHORT_NO = "No, it is wrong or incomplete"
-SHORT_NO_MEANS = ("You are asked to say it in your own words. Or type what is wrong as your "
-                  "answer: it is read with the short version.")
+SHORT_NO_MEANS = "With nothing typed, you are asked once more, for your own words."
 # after a refused version: their own words, never another version
 SHORT_OWN_QUESTION = ("This short version of what you said was wrong:\n\n"
-                      "{short}\n\nWhat did you say, in your own words? Type it as your answer.")
+                      "{short}\n\nWhat did you say, in your own words? Type it in the text box.")
 SHORT_TYPE = "I will type it"
-SHORT_TYPE_MEANS = "Type it as your answer: it is read in place of the long text, as you wrote it."
+SHORT_TYPE_MEANS = "Type it in the text box: it is read in place of the long text, as you wrote it."
 SHORT_LEAVE = "Leave it for now"
+SHORT_OWN = "My own version, or a correction"     # never shown: what a typed reply is read as
 SHORT_LEAVE_MEANS = "What rests on these words stays unchecked, and you are not asked again."
 STEP_JUDGING_BACKLOG = "judging the backlog"
 # SR-336: a question a study proposed ahead of it serves

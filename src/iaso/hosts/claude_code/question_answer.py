@@ -109,6 +109,9 @@ def handle(ctx: HookContext) -> HookOutput | None:
     key_field = "id" if by_id else "question"
     counts = Counter(item.get(key_field) for item in questions
                      if isinstance(item, dict) and isinstance(item.get(key_field), str))
+    notes = response.get("annotations") or asked.get("annotations")
+    notes = {k: v for k, v in notes.items() if isinstance(v, dict)} \
+        if isinstance(notes, dict) else {}
     entries = []
     used: set[str] = set()
     for position, item in enumerate(questions):
@@ -123,6 +126,9 @@ def handle(ctx: HookContext) -> HookOutput | None:
             continue
         shown = [{"label": o.get("label"), "description": o.get("description") or ""}
                  for o in item.get("options") or [] if isinstance(o, dict)]
+        note = (notes.get(item["question"]) or {}).get("notes")
+        if note and _short_question(shown):     # SR-614: typed beside an option, it counts too
+            answer = f"{answer}\n{note}"
         unassigned = counts[key] > 1 or bool(item.get("unassigned"))
         possible = item.get("presentations", []) if unassigned else []
         if counts[key] > 1:
@@ -151,6 +157,31 @@ def handle(ctx: HookContext) -> HookOutput | None:
     lines = finish_kept(ctx)    # an earlier answer first: the latest one stays the latest
     lines += _process(ctx, entries, time_left_s(ctx))
     return HookOutput(additional_context="\n".join(lines)) if lines else None
+
+
+def _short_question(options: list[dict]) -> bool:
+    """SR-614: the question shows a short version of the owner's words, or asks for theirs."""
+    return bool({o.get("label") for o in options} & {owner_text.SHORT_NO, owner_text.SHORT_TYPE})
+
+
+def _typed(entry: dict) -> tuple[str | None, str]:
+    """The option picked, if any, and what the owner typed beside or instead of it."""
+    said = str(entry["answer"])
+    picked = next((o["label"] for o in entry["options"]
+                   if o.get("label") and said.startswith(o["label"])), None)
+    return picked, said.removeprefix(picked or "").strip()
+
+
+def _read_short(entry: dict, found: dict | None) -> bool:
+    """Whether the reply answers a short-version question: a typed version always does; else the
+    option it means, or the one picked beside it. ``option`` is absent for a typed version."""
+    labels = {o.get("label") for o in entry["options"]}
+    means = {"accepted": owner_text.SHORT_YES, "rejected": owner_text.SHORT_NO}
+    option = (found.get("option") or means.get(str(found.get("answer")), owner_text.SHORT_OWN)) \
+        if found else _typed(entry)[0]
+    if option in labels:
+        entry["option"] = option
+    return option in labels or option == owner_text.SHORT_OWN
 
 
 def _keep(ctx: HookContext, entries: list[dict], questions: list) -> None:
@@ -343,6 +374,13 @@ def _unread(ctx: HookContext, entry: dict, lines: list[str], *, read: bool) -> N
         pass
     if read:
         return
+    if _short_question(entry["options"]):       # SR-614
+        picked, typed = _typed(entry)
+        if len(typed.split()) > 3:
+            return      # their own version needs no reading
+        if picked:
+            entry["option"] = picked
+            return
     entry["non_answer"] = True
     text = owner_text.REPLY_NOT_READ_AGAIN if n >= UNREAD_LIMIT else owner_text.REPLY_NOT_READ
     lines.append(text.format(question=entry["question"], said=entry["answer"]))
@@ -370,12 +408,15 @@ def _read_replies(core: Any, ctx: HookContext, entries: list[dict], lines: list[
         if not timebox.left():      # no time for one more reader call: the rest are unread
             break
         labels = [str(o.get("label")) for o in entry["options"] if o.get("label")]
+        is_short, reply = _short_question(entry["options"]), entry["answer"]
+        if is_short:
+            labels, reply = [*labels, owner_text.SHORT_OWN], _typed(entry)[1]
         item = {"id": "reply", "question": entry["question"], "kind": "judge",
                 "text": entry["question"], "resolutions": labels, "record": "", "hash": "",
                 "choices": [files.choice_to_json(Choice(label, "change", label))
                             for label in labels]}
         job = files.make_job("read", ctx.session_id, read.SCHEMA_ID, {
-            "message": {"digest": "", "text": entry["answer"]}, "shown": [],
+            "message": {"digest": "", "text": reply}, "shown": [],
             "questions": [item]}, created=read._utc_now())
         try:
             dispatcher = dispatch.configured(core)
@@ -394,15 +435,14 @@ def _read_replies(core: Any, ctx: HookContext, entries: list[dict], lines: list[
         # an answer only when the reader found one: not open, not a question back with no
         # pick, sure enough, and its evidence occurs in the reply (as ``read.apply`` checks)
         found = next((e for e in mine if e.get("answer") not in (None, "open")
-                      and not (e.get("asks_back") and not e.get("option"))
-                      and read._confidence(e.get("confidence")) >= threshold
-                      and read.evidence_in(str(e.get("evidence") or ""), entry["answer"])), None)
-        answered = read_ok and found is not None
+                      # SR-614: a typed version is used as it stands, however sure the reader is
+                      and (is_short or not (e.get("asks_back") and not e.get("option"))
+                           and read._confidence(e.get("confidence")) >= threshold)
+                      and read.evidence_in(str(e.get("evidence") or ""), reply)), None)
+        answered = read_ok and (_read_short(entry, found) if is_short else found is not None)
         if not read_ok:
             _unread(ctx, entry, lines, read=False)
         elif answered:
-            if found.get("option") in labels:   # a typed "no" is that option (SR-614)
-                entry["option"] = found["option"]
             _unread(ctx, entry, lines, read=True)
         else:
             entry["non_answer"] = True

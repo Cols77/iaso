@@ -127,14 +127,64 @@ def test_a_yes_to_the_short_version_alone_approves_nothing(world, hook_input, mo
     assert "approval" not in {e["kind"] for e in entries}
 
 
-def test_a_correction_is_read_as_the_owner_wrote_it(long, hook_input, monkeypatch):
-    ai, fix = model(), "Almost: three seconds, not two."
+OWN = "Public pages, three seconds, and never cache prices."
+
+
+def read_as(answer=None, option=None, evidence=OWN, **more):
+    return {"entries": [{"id": "reply", "answer": answer, "option": option, "confidence": .99,
+                         "evidence": evidence, **more}]}
+
+
+@pytest.mark.parametrize(("picked", "read"), [
+    (OWN, read_as("change", owner_text.SHORT_OWN)),                     # typed instead of an option
+    (OWN, read_as("change")),
+    (OWN, read_as("change", confidence=.6, asks_back=True)),    # as the real reader answered
+    (f"{owner_text.SHORT_NO}\n{OWN}", read_as("change", owner_text.SHORT_OWN)),      # beside one
+    (f"{owner_text.SHORT_YES}\n{OWN}", read_as("change", owner_text.SHORT_OWN)),
+    (OWN, None),                                                        # the reader is down
+])
+def test_a_typed_version_settles_it_beside_or_instead_of_an_option(
+        long, hook_input, monkeypatch, picked, read):
+    ai = model()
     held(long, ai)
-    reply(long, hook_input, monkeypatch, fix, read={"entries": [{
-        "id": "reply", "answer": "change", "option": None, "confidence": .99, "evidence": fix}]})
+    q = asked(long)[0]
+    assert "type your own version in the text box" in q["question"]
+    monkeypatch.setattr("iaso.understand.dispatch.configured", lambda core, **kw: FakeDispatcher(
+        {"read": read} if read else {}, reason=None if read else "offline"))
+    label, _, note = picked.partition("\n")
+    answer(long, hook_input, q["question"], {
+        "answers": {q["question"]: label},
+        **({"annotations": {q["question"]: {"notes": note}}} if note else {})},
+        options=q["options"], raw=True)
+    assert not asked(long)
+    logged = [e.payload for e in open_core(long).events() if short.is_short(
+        e.payload.get("asked"))]
+    assert len(logged) == 1 and OWN in logged[0]["answer"] and not logged[0].get("non_answer")
     judged(long, ai)
     text, = seen(ai)
-    assert SHORT in text and fix in text and "log line" not in text
+    assert OWN in text and "log line" not in text
+
+
+@pytest.mark.parametrize(("typed", "read"), [
+    ("What does short mean here?", read_as("open", evidence="What does short mean here?")),
+    ("no", None)])                              # the reader is down: a bare no waits for it
+def test_a_question_back_or_an_unread_no_leaves_it_open(
+        long, hook_input, monkeypatch, typed, read):
+    ai = model()
+    held(long, ai)
+    q = asked(long)[0]
+    monkeypatch.setattr("iaso.understand.dispatch.configured", lambda core, **kw: FakeDispatcher(
+        {"read": read} if read else {}, reason=None if read else "offline"))
+    answer(long, hook_input, q["question"], typed, options=q["options"])
+    assert [x["key"] for x in asked(long)] == [q["key"]]
+    held(long, ai)
+    assert not seen(ai)
+
+
+def test_both_questions_fit_the_window_with_the_longest_short_version():
+    text = "x" * short.SHORT_MAX
+    assert len(owner_text.SHORT_QUESTION.format(size=999_999, limit=60_000, short=text)) <= 2_000
+    assert len(owner_text.SHORT_OWN_QUESTION.format(short=text)) <= 2_000
 
 
 @pytest.mark.parametrize("no", [owner_text.SHORT_NO, "no"])     # picked, or typed
