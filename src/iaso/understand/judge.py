@@ -1948,10 +1948,9 @@ def queue_for_capture(core: Any, result: Any, *, prompt_digest: str | None = Non
 
 
 def system_prompt() -> str:
-    try:
-        return (HERE / "agents" / "judge.md").read_text(encoding="utf-8").strip()
-    except OSError:
-        return ""
+    from iaso.understand import agents
+
+    return agents.load(kind)   # the evaluation runs what the worker runs
 
 
 def matches(answer: Mapping[str, Any], expect: Mapping[str, Any]) -> bool:
