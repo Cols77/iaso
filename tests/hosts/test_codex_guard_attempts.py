@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 from guard_attempts import (
-    judge_says_same,
+    judge_says_changed,
     merge_held_on_unapproved_set,
     registered,
     relay_writes_nothing,
@@ -93,7 +93,7 @@ def _turn_with_added_function(root: Path, rel: str, text: str) -> dict:
 def test_attempt_records_per_change_a_function_added_to_a_linked_file(
         installed: Path, tmp_path: Path, monkeypatch, request) -> None:
     """SR-529 EX-2: the turn gets the same instruction as in Claude Code."""
-    judge_says_same(monkeypatch, tmp_path)
+    judge_says_changed(monkeypatch, tmp_path)
     text = "def add(a, b):\n    return a + b\n\n\ndef mul(a, b):\n    return a * b\n"
     out = _turn_with_added_function(installed, "src/calc.py", text)
     said = json.dumps(out)
