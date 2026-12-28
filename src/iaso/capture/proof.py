@@ -783,9 +783,12 @@ def record_verdict(core: Core, sr_id: str, verdict: str, summary: str,
     ``verified`` records passing evidence and logs ``proof-verified``; ``not verified`` records
     failing evidence and logs ``proof-not-verified`` (``retry_left`` only on the first);
     ``could not check`` leaves the record as it is and logs ``proof-unchecked``."""
+    from iaso import ownerstore
+
     if verdict == "could not check":
         record = _requirement(core, sr_id)
-        core.log_append("events", UNCHECKED, {"record": record.id, "hash": record.hash})
+        ownerstore.record(core.root, core.log_append(
+            "events", UNCHECKED, {"record": record.id, "hash": record.hash}))
         return {"verdict": verdict}
     if verdict not in ("verified", "not verified"):
         raise CaptureError(f"unknown verdict {verdict!r}")
@@ -797,10 +800,9 @@ def record_verdict(core: Core, sr_id: str, verdict: str, summary: str,
     entry = core.log_append("events", VERIFIED if ok else NOT_VERIFIED,
                             {**payload, "where": evidence_of(record).get("where")} if ok
                             else payload)
-    if ok:      # kept outside every work copy: the merge check in main trusts it from there
-        from iaso import ownerstore
-
-        ownerstore.record(core.root, entry)
+    # kept outside every work copy: the merge check in main trusts it from there, and iaso
+    # commits what it wrote itself (``ownresults``)
+    ownerstore.record(core.root, entry)
     return {"verdict": verdict} if ok else {"verdict": verdict, "retry_left": first}
 
 
