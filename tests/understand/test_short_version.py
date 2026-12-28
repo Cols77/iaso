@@ -139,7 +139,7 @@ def read_as(answer=None, option=None, evidence=OWN, **more):
 @pytest.mark.parametrize(("picked", "read"), [
     (OWN, read_as("change", owner_text.SHORT_OWN)),                     # typed instead of an option
     (OWN, read_as("change")),
-    (OWN, read_as("change", confidence=.6, asks_back=True)),    # as the real reader answered
+    (OWN, read_as("change", confidence=.6)),                # as sure as the real reader is
     (f"{owner_text.SHORT_NO}\n{OWN}", read_as("change", owner_text.SHORT_OWN)),      # beside one
     (f"{owner_text.SHORT_YES}\n{OWN}", read_as("change", owner_text.SHORT_OWN)),
 ])
@@ -167,6 +167,8 @@ def test_a_typed_version_settles_it_beside_or_instead_of_an_option(
 
 @pytest.mark.parametrize(("typed", "read"), [
     ("What does short mean here?", read_as("open", evidence="What does short mean here?")),
+    ("say it without the log part", read_as(    # it asks for the question to change (SR-468)
+        "change", evidence="say it without the log part", asks_back=True)),
     (OWN, None)])                       # no reader: nothing is guessed (SR-468 EX-5)
 def test_a_question_back_or_an_unread_reply_leaves_it_open(
         long, hook_input, monkeypatch, typed, read):
