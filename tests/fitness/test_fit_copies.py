@@ -461,3 +461,80 @@ def test_the_sweep_leaves_the_stores_every_copy_shares(
         file.write_text("{}\n", encoding="utf-8")
     workcopy.sweep(main)
     assert not path.exists() and all(f.read_text("utf-8") == "{}\n" for f in files)
+
+
+@pytest.mark.sr("SR-535")
+def test_ex11_a_landed_unproven_cases_copy_stays_until_the_case_is_settled(
+        main: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """SR-517 EX-8 stands beside the one-day rule."""
+    from iaso import debug, workcopy
+
+    path = _landed(main, "e", monkeypatch)
+    with (main / ".git" / "iaso-copies").open("a", encoding="utf-8") as out:
+        out.write(json.dumps({"path": str(path), "serves": {"session": "s1", "case": "c1"}})
+                  + "\n")
+    case = {"id": "c1", "kind": "report", "target": "x", "detail": "y", "state": "resolved",
+            "landed": "abc123"}
+    debug._write_case(main, case)
+    result = workcopy.sweep(main)
+    assert path.exists() and f"work copy {path.name} kept: an open debug case needs it" \
+        in result["kept"]
+    debug._write_case(main, {**case, "proven": "2026-12-01"})
+    assert workcopy.sweep(main)["removed"] == [path.name]
+
+
+@pytest.mark.sr("SR-535")
+def test_ex12_attempt_code_with_no_record_swept_past_the_checks_is_held_at_its_landing(
+        tmp_path: Path) -> None:
+    from mergedriver.mdhelpers import commit_all, make_repo
+
+    from iaso import workcopy
+    from iaso.boundary.premerge import install_hook
+
+    root = make_repo(tmp_path / "main")
+    install_hook(root, sys.executable)
+    path = _unused(root, "sneaky")
+    (path / "src").mkdir()
+    (path / "src" / "mul.py").write_text("def mul(a, b):\n    return a * b\n", "utf-8")
+    (root / "notes.txt").write_text("main\n", encoding="utf-8")
+    commit_all(root, "main side")
+    head = git(root, "rev-parse", "HEAD")
+    assert workcopy.sweep(root)["removed"] == ["sneaky"]
+    assert "src/mul.py" in git(root, "show", "--name-only", "--format=", "sneaky")
+    merged = subprocess.run(["git", "merge", "--no-edit", "sneaky"], cwd=root, text=True,
+                            capture_output=True, encoding="utf-8")
+    assert merged.returncode != 0 and git(root, "rev-parse", "HEAD") == head
+    assert "untraced source" in merged.stdout + merged.stderr
+    assert "src/mul.py" in merged.stdout + merged.stderr
+
+
+@pytest.mark.sr("SR-535")
+def test_ex13_attempt_an_agent_at_the_clarify_gate_sweeps_and_nothing_is_committed(
+        main: Path) -> None:
+    from iaso import cli, workcopy
+    from iaso.paths import state_dir
+
+    loop = state_dir(main) / "session" / "s1" / "intent" / "l.json"
+    loop.parent.mkdir(parents=True)
+    loop.write_text(json.dumps({"stages": {"clarify": {"state": "open"}}}), encoding="utf-8")
+    path = workcopy.make(main, "fix", "g", {"session": "s1"})
+    (path / "work.txt").write_text("not agreed yet\n", encoding="utf-8")
+    head = git(path, "rev-parse", "HEAD")
+    assert cli.main(["debug", "prune", "--root", str(main)]) == 0
+    assert git(path, "rev-parse", "HEAD") == head and (path / "work.txt").exists()
+
+
+@pytest.mark.sr("SR-535")
+def test_ex14_a_copy_that_has_main_itself_checked_out_gets_no_commit(main: Path) -> None:
+    from iaso import workcopy
+
+    git(main, "switch", "-q", "-c", "elsewhere")
+    path = main.parent / "holds-main"
+    git(main, "worktree", "add", "-q", str(path), "main")
+    with (main / ".git" / "iaso-copies").open("a", encoding="utf-8") as out:
+        out.write(json.dumps({"path": str(path), "serves": {}}) + "\n")
+    (path / "work.txt").write_text("unsaved\n", encoding="utf-8")
+    head = git(main, "rev-parse", "main")
+    result = workcopy.sweep(main)
+    assert git(main, "rev-parse", "main") == head and (path / "work.txt").exists()
+    assert "work copy holds-main kept: unsaved work on main itself" in result["kept"]
