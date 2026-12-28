@@ -49,6 +49,10 @@ HOOKS: tuple[tuple[str, str, str | None, bool], ...] = (
     # Python route of the same decision)
     ("pre-tool", "PreToolUse", POST_EDIT_MATCHER, False),
 )
+# the tools the plugin's pre-tool hook sees, and its time limit (plugin/hooks/hooks.json)
+PLUGIN_PRE_TOOL_MATCHER = (f"Bash|{POST_EDIT_MATCHER}|Read|Grep|Glob|Agent|Task|"
+                           "AskUserQuestion|mcp__iaso_ask__ask_owner")
+PLUGIN_PRE_TOOL_TIMEOUT_S = 10
 GATE_SCRIPT = ".claude/iaso/gate.sh"
 GATE_COMMAND = 'sh "$CLAUDE_PROJECT_DIR/' + GATE_SCRIPT + '"'
 # hook names whose module is not named after them
