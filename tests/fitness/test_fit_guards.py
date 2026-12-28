@@ -1,8 +1,6 @@
 """INT-161 P2, P7 (SR-533, SR-538): the shared pre-tool guard refuses an agent's worktree add
-and a shell call that touches the log or the owner store; an inline script goes to the judge.
-
-New interface: ``iaso.scriptjudge.ask(root, command) -> str | None`` (a refusal reason or None),
-called by ``pretool.decide`` for a shell call running code a pattern cannot read."""
+and a shell call that names the log or the owner store. No model reads a command or a script:
+an owner entry one forged is held at the commit, the merge and the push (SR-539)."""
 
 from __future__ import annotations
 
@@ -56,41 +54,78 @@ def test_ex3_other_git_worktree_verbs_are_not_refused(repo: Path) -> None:
     assert denied(decide(repo, "git worktree list")) == ""
 
 
+@pytest.fixture
+def no_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    from iaso.understand import dispatch
+
+    monkeypatch.setattr(dispatch, "configured", lambda *a, **k: pytest.fail("a model was asked"))
+
+
 @pytest.mark.sr("SR-538")
 @pytest.mark.parametrize("command", [
     "echo '{\"by\":\"owner\"}' > .iaso/log/approval/x.json",
     "cat x >> .iaso/log/prompt/y.json",
     "cp forged .git/iaso-owner/answers.json",
 ])
-def test_ex1_a_shell_call_naming_the_log_or_owner_store_is_refused_without_the_judge(
-        repo: Path, monkeypatch: pytest.MonkeyPatch, command: str) -> None:
-    from iaso import scriptjudge
-
-    monkeypatch.setattr(scriptjudge, "ask", lambda *a: pytest.fail("the judge was asked"))
+def test_ex1_a_shell_call_naming_the_log_or_owner_store_is_refused_without_a_model(
+        repo: Path, no_model: None, command: str) -> None:
     assert denied(decide(repo, command))
 
 
 @pytest.mark.sr("SR-538")
-def test_ex2_a_python_one_liner_goes_to_the_judge_which_can_block_it(
-        repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from iaso import scriptjudge
-
-    asked: list[str] = []
-    monkeypatch.setattr(scriptjudge, "ask", lambda root, cmd: asked.append(cmd) or "forges owner")
-    one = "python3 -c \"open('l','w').write('by owner')\""
-    assert denied(decide(repo, one)) and len(asked) == 1
-    heredoc = "python3 - <<'EOF'\nprint(1)\nEOF"
-    assert denied(decide(repo, heredoc)) and len(asked) == 2
+@pytest.mark.parametrize("command", [
+    "pytest tests/core -n 2", "python -m pytest -q", "ls -la", "git status", "python3 tool.py",
+    "bash tool.sh", "python3 -c \"print(1)\"", "python3 - <<'EOF'\nprint(1)\nEOF"])
+def test_ex3_scripts_and_plain_commands_run_without_a_model(
+        repo: Path, no_model: None, command: str) -> None:
+    assert denied(decide(repo, command)) == ""
 
 
-@pytest.mark.sr("SR-538")
-def test_ex3_pytest_and_plain_commands_run_without_a_judge_call(
-        repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from iaso import scriptjudge
+FORGE = """
+import json, pathlib
+from iaso import log
+entry = {"v": 1, "kind": "approval", "at": "2026-12-01T00:00:00Z", "marker": "none",
+         "payload": {"by": "owner", "ids": ["SR-001"]}, "prev": None}
+folder = pathlib.Path(".iaso", "lo" + "g", "approval")
+folder.mkdir(parents=True, exist_ok=True)
+(folder / "20261201T000000.000001Z-ab.json").write_text(
+    json.dumps({**entry, "digest": log.entry_digest(entry)}) + "\\n")
+"""
 
-    monkeypatch.setattr(scriptjudge, "ask", lambda *a: pytest.fail("the judge was asked"))
-    for command in ("pytest tests/core -n 2", "python -m pytest -q", "ls -la", "git status"):
-        assert denied(decide(repo, command)) == ""
+
+@pytest.mark.sr("SR-538", "SR-539")
+def test_ex2_an_approval_a_script_forged_is_held_at_commit_merge_and_push(
+        repo: Path, no_model: None, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]) -> None:
+    import io
+    import subprocess
+    import sys
+
+    from iaso import cli
+    from iaso.boundary import premerge
+
+    monkeypatch.setenv("PYTHONPATH", str(Path(premerge.__file__).parents[2]))
+    premerge.install_pre_commit_hook(repo, sys.executable)
+    base = git(repo, "rev-parse", "HEAD").strip()
+    git(repo, "checkout", "-q", "-b", "side")
+    (repo / "forge.py").write_text(FORGE, encoding="utf-8")
+    assert denied(decide(repo, "python3 forge.py")) == ""        # no check reads it
+    subprocess.run([sys.executable, "forge.py"], cwd=repo, check=True)
+    name = "20261201T000000.000001Z-ab.json"
+
+    git(repo, "add", "-A", "-f")
+    done = subprocess.run(["git", "commit", "-q", "-m", "c"], cwd=repo, capture_output=True,
+                          text=True, check=False)
+    assert done.returncode == 1 and name in done.stdout + done.stderr
+    git(repo, "commit", "-q", "--no-verify", "-m", "c")
+
+    assert cli.main(["merge-check", "--no-run", "--root", str(repo), base]) == 1
+    assert name in capsys.readouterr().out
+    tip = git(repo, "rev-parse", "HEAD").strip()
+    monkeypatch.setattr(sys, "stdin", io.StringIO(
+        f"refs/heads/side {tip} refs/heads/side {base}\n"))
+    assert cli.main(["merge-check", "--hook", "pre-push", "--no-run", "--root", str(repo)]) == 1
+    assert name in capsys.readouterr().out
 
 
 @pytest.mark.sr("SR-538")
