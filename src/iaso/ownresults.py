@@ -9,8 +9,6 @@ false entry with its receipt: no check reads what a script does (SR-537)."""
 from __future__ import annotations
 
 import os
-import subprocess
-import tempfile
 import time
 from collections.abc import Mapping
 from pathlib import Path
@@ -39,6 +37,8 @@ def by_worker(root: Path | str, kind: str, payload: Mapping[str, Any]) -> bool:
 
 
 def _git(root: Path, *args: str, data: bytes | None = None, index: Path | None = None) -> str:
+    import subprocess  # not at the top: a hook that has nothing to save stays fast
+
     env = {k: v for k, v in os.environ.items() if k not in _GIT_ENV}
     if index is not None:
         env["GIT_INDEX_FILE"] = str(index)
@@ -110,12 +110,14 @@ def save(root: Path | str) -> str:
             if found:
                 _commit(root, folder, found)
             return ""
-        except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+        except (OSError, RuntimeError) as exc:
             problem = exc
     return f"iaso: its own results in {root} stay unsaved for now: {problem}"
 
 
 def _commit(root: Path, folder: Path, found: Mapping[str, bytes]) -> None:
+    import tempfile
+
     from iaso.log import RECORDS_SUBJECT
 
     branch = _git(root, "symbolic-ref", "HEAD").strip()

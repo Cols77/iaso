@@ -197,3 +197,24 @@ def test_a_test_run_still_counts_after_such_a_commit_and_after_no_other(
     same = _evidence_tree(core, now) == _evidence_tree(core, tested)
     assert same is (since == "iaso's own results")
     assert _records_only(copy, "HEAD", log.RECORDS_SUBJECT) is same
+
+
+@pytest.mark.sr("SR-704")
+def test_iasos_title_on_an_agents_commit_opens_nothing(
+        copy: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The agent gives its own commit the title of iaso's: code no requirement is named for,
+    and an approval in the owner's name. Both are found as in any commit."""
+    from iaso.boundary import premerge
+    from iaso.claims import claims_check
+
+    before = head(copy)
+    own = Path(judged(copy, monkeypatch)).name
+    assert log.commit_written() == []
+    entry = open_core(copy).log_append("events", "approval", {**payload(copy), "by": "owner"})
+    (copy / "code.txt").write_text("two\n", encoding="utf-8")
+    run_git(copy, "add", "-A", "--sparse")
+    run_git(copy, "commit", "-q", "--no-verify", "-m", log.RECORDS_SUBJECT)
+    assert head(copy) in claims_check(copy, f"{before}..HEAD")["unclaimed_commits"]
+    held = "\n".join(str(line) for line in premerge.owner_holds(copy, before))
+    assert entry.name.split("/")[1] in held
+    assert own not in held
