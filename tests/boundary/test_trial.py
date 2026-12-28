@@ -72,6 +72,11 @@ def _opt_in() -> None:
     path.write_text("on\n", encoding="utf-8")
 
 
+def _at_plan(root: Path) -> None:
+    stages.set_stage(root, "INT-001", "clarify")
+    stages.advance(root, "INT-001")
+
+
 def _off(root: Path, *rules: str) -> None:
     """The project switches ``rules`` off (kept out of git, which a merge check would compare)."""
     write(root, ".iaso/config.yaml", "trial: {" + ", ".join(f"{r}: false" for r in rules) + "}\n")
@@ -92,7 +97,7 @@ def stops(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, hook_
     def stages_(off: tuple[str, ...]) -> bool:
         root = request.getfixturevalue("repo")
         _off(root, *off)
-        stages.set_stage(root, "INT-001", "clarify")
+        _at_plan(root)
         return bool(_denied(_edit(root, "src/x.py")))
 
     def wording(off: tuple[str, ...]) -> bool:
@@ -274,8 +279,9 @@ def test_neither_a_refused_deletion_nor_a_failed_retry_releases_a_refused_link(m
 def test_the_push_still_holds_on_a_listed_link(
         moved, landings, monkeypatch, capsys) -> None:  # noqa: F811
     """EX-13: also when the trial ends between the landing and the push."""
-    root, _wt = moved
+    root, wt = moved
     before = git(root, "rev-parse", "HEAD").strip()
+    _refresh(wt, None)
     assert _landing(root)[:2] == (0, 0)
     premerge._note_passed(root)
     git(root, "-c", "iaso.mergeHold=false", "commit", "-q", "--no-verify", "-m", "land feat")
@@ -285,6 +291,10 @@ def test_the_push_still_holds_on_a_listed_link(
         monkeypatch.setattr(trial, "UNTIL", until)
         code, said = _push(root, before, monkeypatch, capsys)
         assert code == 1 and LINK in said, said
+        # what is wrong with it, and each way to fix it
+        for words in ("target moved", "its last refresh failed: no model could judge",
+                      f"iaso repin {LINK}", f"iaso relink {LINK}", f"iaso unlink {LINK}"):
+            assert words in said, said
 
 
 # ---- stages ------------------------------------------------------------------------------------
@@ -292,6 +302,24 @@ def test_the_push_still_holds_on_a_listed_link(
 
 def _warning(got: dict) -> str:
     return str(got.get("hookSpecificOutput", {}).get("additionalContext") or "")
+
+
+def test_a_source_file_is_refused_while_the_questions_are_open(
+        repo: Path, tmp_path: Path, running) -> None:
+    """EX-17: the edit, the file on disk and the gate, all as without the trial."""
+    wt = tmp_path / "wt"
+    write(repo, "src/x.py", "x = 1\n")
+    commit(repo, "x")
+    git(repo, "worktree", "add", "-q", "-b", "wt", str(wt))
+    stages.set_stage(wt, "INT-001", "clarify")
+    assert _denied(_edit(wt, "src/x.py"))
+    assert _denied(pretool.decide(wt, "s1", "Bash", {"command": "touch src/x.py"}))
+    file = wt / "src/x.py"
+    assert not file.stat().st_mode & 0o200
+    file.chmod(0o644)
+    file.write_text("x = 2\n", encoding="utf-8")
+    with pytest.raises(stages.FrozenChanged):
+        stages.advance(wt, "INT-001")
 
 
 def test_a_locked_file_is_edited_with_one_warning_per_stage(
@@ -325,7 +353,7 @@ def test_an_edit_after_proven_only_warns(repo: Path, running) -> None:
 
 
 def test_a_record_file_still_refuses_a_direct_edit(repo: Path, running) -> None:
-    stages.set_stage(repo, "INT-001", "clarify")
+    _at_plan(repo)
     path = ".iaso/requirements/SR-001.md"
     assert _denied(_edit(repo, path))
     assert _denied(pretool.decide(repo, "s1", "Bash", {"command": f"touch src/x.py {path}"}))
@@ -338,7 +366,7 @@ def test_a_warning_never_skips_the_checks_of_the_calls_after_it(
 
     from iaso.hosts import neutral
 
-    stages.set_stage(repo, "INT-001", "clarify")
+    _at_plan(repo)
     neutral.run_tool_guard(
         {"session_id": "s1", "cwd": str(repo)},
         [("Edit", {"file_path": str(repo / "src/x.py")}),
@@ -353,13 +381,13 @@ def test_a_host_that_shows_only_refusals_gets_the_warning_with_the_next_prompt(
 
     from iaso.hosts import neutral
 
-    stages.set_stage(repo, "INT-001", "clarify")
+    _at_plan(repo)
     neutral.run_tool_guard({"session_id": "s1", "cwd": str(repo)},
                            [("Edit", {"file_path": str(repo / "src/x.py")})],
                            root=str(repo), start=time.monotonic())
     assert not _denied(json.loads(capsys.readouterr().out or "{}"))
     (kept,) = repo.rglob("agent_notes.json")
-    assert "INT-001 is at clarify" in kept.read_text(encoding="utf-8")
+    assert "INT-001 is at plan" in kept.read_text(encoding="utf-8")
 
 
 def test_a_record_changed_at_build_reopens_its_gates(

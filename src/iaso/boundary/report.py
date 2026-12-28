@@ -332,7 +332,7 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     from iaso import trial
     from iaso.boundary.fidelity import decider_scores, fidelity_rows, repinned_unjudged
     from iaso.boundary.fullrun import full_run, record_merge_evidence
-    from iaso.boundary.gates import claims_gate, link_rows
+    from iaso.boundary.gates import claims_gate, link_rows, stale_fix
     from iaso.boundary.glance import glance_rows
     from iaso.boundary.premerge import (
         default_branch_of,
@@ -354,7 +354,7 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
         touched_requirements,
     )
     from iaso.trace import untraced_paths
-    from iaso.trial_list import split_links
+    from iaso.trial_list import last_failures, split_links
 
     try:
         _git(core, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}")
@@ -394,10 +394,15 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
         # covered. Asked of the links themselves: no date, switch or opt-out lifts it
         index = core.index()
         known = {r["link"] for r in links}
-        links += [{"link": r.link, "kind": "to", "target": r.what, "state": "stale", "moved": "",
-                   "fix": f"review the change, then iaso repin {r.link}"}
+        links += [{"link": r.link, "kind": "to", "target": r.what, "state": "stale",
+                   "moved": " and ".join(end for end, pin, now in zip(
+                       ("source", "target"), r.pin, r.now, strict=True) if pin != now),
+                   "fix": stale_fix(r.link)}
                   for r in new_stale(core, fork, set(changed_paths(core, base)[0]), index)
                   if r.link not in known]
+    if hook and links:
+        failed = last_failures(core, {r["link"] for r in links})
+        links = [{**r, "why": failed.get(r["link"], "")} for r in links]
 
     verification = _verification(core, touched, paths, fork)
     if (coverage is not None and not coverage.unchecked and not paths

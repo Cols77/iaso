@@ -45,7 +45,7 @@ def _write(root: Path | str, intent: str, stage: str) -> None:
     held = _state(root, intent)
     _chmod(root, held.get("fingerprint") or {}, True)   # SR-591: unfreeze, then
     fingerprint = _frozen_files(root, stage)            # freeze this stage's
-    if not (free := relaxed(root)):
+    if not (free := relaxed(root, stage)):
         _chmod(root, fingerprint, False)
     tmp = path.with_suffix(".tmp")
     # a loop (re)starting at clarify is named by its caller, "" until its intent is known: a
@@ -117,7 +117,7 @@ def advance(root: Path | str, intent: str) -> str:
         raise ValueError(f"{intent} has no stage after {now}")
     changed = check_fingerprint(root, intent)
     # changes made while the trial let them through never hold the gate, even after its end date
-    if changed and not (relaxed(root) or _state(root, intent).get("relaxed")):
+    if changed and not (relaxed(root, now) or _state(root, intent).get("relaxed")):
         if now == "clarify":
             # nothing is earlier to reopen to: the changes (a merge of main, a lock file a
             # tool rewrote, a new file) are reported once and the fingerprint is taken again,
@@ -266,13 +266,15 @@ def _chmod(root: Path | str, rels: Iterable[str], writable: bool) -> None:
             pass
 
 
-def relaxed(root: Path | str) -> bool:
-    """SR-703: the trial runs here, so a stage's lock warns instead of refusing."""
+def relaxed(root: Path | str, stage: str = "") -> bool:
+    """SR-703: the trial runs here, so the lock of ``stage`` (default: the present one) warns
+    instead of refusing. Never at clarify: nothing is built while questions are open (EX-17)."""
     from iaso import trial
     from iaso.config import load_config
 
     try:
-        return trial.on(load_config(Path(root)), "stages")
+        return (stage or _state(root, "").get("stage")) != "clarify" and trial.on(
+            load_config(Path(root)), "stages")
     except Exception:  # noqa: BLE001 - unreadable settings keep the lock
         return False
 

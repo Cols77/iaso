@@ -55,7 +55,7 @@ def link_rows(core: Any, touched: Sequence[str]) -> list[dict[str, Any]]:
             link = state.link
             target = link.target.record or link.target.test or link.target.path or "?"
             if state.state == "stale":
-                fix = f"review the change, then iaso repin {link.id}"
+                fix = stale_fix(link.id)
             else:
                 fix = f"restore {target}, or relink {link.source} to where it went"
             rows.append({"link": link.id, "kind": link.kind, "target": target,
@@ -63,7 +63,16 @@ def link_rows(core: Any, touched: Sequence[str]) -> list[dict[str, Any]]:
     return rows
 
 
+def stale_fix(link: str) -> str:
+    """The three ways out of a moved link (SR-703 EX-13)."""
+    return (f"review the change, then iaso repin {link}; or, when the code went elsewhere, "
+            f"iaso relink {link} <new place> --note <why>; or, when that file no longer matters "
+            f"to the record, iaso unlink {link} --note <why>")
+
+
 def link_line(row: dict[str, Any]) -> str:
     moved = f" ({row['moved']} moved)" if row.get("moved") else ""
+    if row.get("why"):
+        moved += f" (its last refresh failed: {row['why']})"
     return (f"  {row['state']} link {row['link']} {row['kind']} {row['target']}{moved}: "
             f"{row['fix']}")

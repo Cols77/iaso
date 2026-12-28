@@ -55,18 +55,28 @@ def _logged(core: Any, kind: str, since: str = "") -> list[Any]:
             *kinds_of_other_checkouts(core.paths, (kind,), since=since)]
 
 
+def _tried(core: Any, ids: Collection[str]) -> list[tuple[Any, list[Mapping[str, Any]]]]:
+    """Each link of ``ids``, with the notes of its refreshes that failed, oldest first."""
+    notes: dict[tuple[Any, ...], list[Mapping[str, Any]]] = {}
+    for entry in _logged(core, KIND):
+        notes.setdefault(tuple(entry.payload.get("key") or ()), []).append(entry.payload)
+    return [(x, notes.get(_key(x)) or [])
+            for r in core.index().values() for x in r.links if x.id in ids]
+
+
+def last_failures(core: Any, ids: Collection[str]) -> dict[str, str]:
+    """Why the last refresh of each link of ``ids`` failed, where one was noted."""
+    return {link.id: str(tried[-1].get("why")) for link, tried in _tried(core, ids) if tried}
+
+
 def split_links(core: Any, ids: Collection[str], main: bool) -> tuple[set[str], list[str]]:
     """The stale links of ``ids`` that hold a landing, and a line for each other one. Into a work
     branch (not ``main``) nothing is held."""
     if not ids:
         return set(), []
-    notes: dict[tuple[Any, ...], list[Mapping[str, Any]]] = {}
-    for entry in _logged(core, KIND):
-        notes.setdefault(tuple(entry.payload.get("key") or ()), []).append(entry.payload)
     held: set[str] = set()
     lines = []
-    for link in (x for r in core.index().values() for x in r.links if x.id in ids):
-        tried = notes.get(_key(link)) or []
+    for link, tried in _tried(core, ids):
         refused = next((n for n in tried if n.get("meaning")), None)
         if refused and main:
             held.add(link.id)
