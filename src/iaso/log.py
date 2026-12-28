@@ -1587,9 +1587,19 @@ def commit_written(root: Path | str | None = None) -> list[str]:
     """End of one unit of work (a command, a hook, a worker job): in a main checkout on the
     default branch, one commit of exactly the record files and shared log entries this process
     wrote and git does not ignore (DEC-634). Never another session's file, never other staged
-    work, never a local kind. A commit skipped earlier in ``root`` is made now. Never raises:
-    returns one line for each checkout where something stays uncommitted."""
+    work, never a local kind. A commit skipped earlier in ``root`` is made now. In a work copy:
+    iaso's own results only (``ownresults.save``). Never raises: returns one line for each
+    checkout where something stays uncommitted."""
+    from iaso import ownresults
+
     lines = []
+    for key in sorted({*_WRITTEN, *([os.path.realpath(root)] if root else [])}):
+        try:
+            line = ownresults.save(key)
+        except Exception as exc:  # noqa: BLE001 - as below
+            line = f"iaso: its own results in {key} stay unsaved for now: {exc}"
+        if line:
+            lines.append(" ".join(line.split()))
     for key in _keys(root):
         try:
             line = _commit_in(Path(key))
@@ -1842,6 +1852,8 @@ def append_many(paths: IasoPaths, stream: LogStream,
     by that time; the entries start a chain of their own and the head stays where it is, since
     an entry never sorts before the one it chains to.
     """
+    from iaso import ownresults
+
     if stream not in STREAMS:
         raise ValueError(f"unknown log stream: {stream}")
     pending: list[tuple[str, dict[str, Any]]] = []
@@ -1889,7 +1901,7 @@ def append_many(paths: IasoPaths, stream: LogStream,
                 prev = entry["digest"]
                 if at is None:
                     data[stream] = {"digest": prev, "name": name}
-                if OWNER_HOOK:
+                if OWNER_HOOK or ownresults.by_worker(paths.root, kind, payload):
                     from iaso import ownerstore
 
                     ownerstore.record(paths.root, entry)
