@@ -160,6 +160,25 @@ def test_the_agent_cannot_pick_a_side(raised: tuple[Path, Path, Any],
                 "both, combined", "--decides", "SR-005")[0] == 0    # settled: refuses nothing
 
 
+@pytest.mark.parametrize("chosen", ["feat-x's version", "by a regular expression"])
+def test_a_captured_decision_cannot_retire_an_open_conflict(
+        raised: tuple[Path, Path, Any], tmp_path: Path, chosen: str) -> None:
+    """report-5a256391: capture refuses the ``supersedes`` that ``iaso decide`` refuses."""
+    _other, mine, dec = raised
+    doc = tmp_path / "doc.json"
+    doc.write_text(json.dumps({"intent": {"quote": "q", "readback": "r"}, "decisions": [
+        {"question": "which relay", "chosen": chosen, "alternatives": ["none"],
+         "supersedes": [dec.id]}]}), encoding="utf-8")
+    before = set(open_core(mine).index())
+    code, _out, err = _run(mine, "capture", "--file", str(doc))
+    assert code == 3 and "iaso conflict ask" in err, err
+    assert set(open_core(mine).index()) == before    # nothing written
+    [q] = _asked(mine)["questions"]
+    _owner_picks(mine, q, "both, combined")
+    code, _out, err = _run(mine, "capture", "--file", str(doc))
+    assert code == 0, err    # settled: refuses nothing
+
+
 def test_the_stop_line_names_the_command(tmp_path: Path, hook_input: Any) -> None:
     _other, mine = _lanes(tmp_path)
     _start_turn(mine)

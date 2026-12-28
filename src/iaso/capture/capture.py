@@ -388,7 +388,8 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
     for refusal in [*(unbacked_choice(core, [], str(c["chosen"]), rid)
                       for rid, c in plan.updates if "chosen" in c),
                     *(unbacked_choice(core, [r for r in d["decides"] if not r.startswith("#")],
-                                      d["fields"]["chosen"]) for d in plan.decisions)]:
+                                      d["fields"]["chosen"], old, supersede=bool(old))
+                      for d in plan.decisions for old in d["supersedes"] or [None])]:
         if refusal:
             raise Refused(refusal)   # SR-259: only the owner's answer settles an early conflict
     index = core.index()
