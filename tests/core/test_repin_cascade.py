@@ -325,6 +325,18 @@ def test_cli_prints_the_diagnosis(project: Path, capsys, monkeypatch) -> None:
     assert data["diagnoses"][0]["outcome"] == "owner"
 
 
+def test_after_tests_refuses_a_note_instead_of_dropping_it(project: Path, capsys,
+                                                           monkeypatch) -> None:
+    _edit(project, REFORMATTED)
+    monkeypatch.setattr(links, "default_runner", lambda core, budget_s=None: _runner)
+    monkeypatch.setattr(repin, "open_judge", lambda core: Judge(True))
+    monkeypatch.setattr(repin, "open_decider_tier", lambda core: None)
+    assert main(["repin", "--after-tests", LINK, "--note", "same meaning",
+                 "--root", str(project)]) == 2   # main returns argparse's usage exit
+    assert "--note is not used with --after-tests" in capsys.readouterr().err
+    assert _state(project) == "stale"
+
+
 def _snapshot(repo: Path) -> dict[str, bytes]:
     """Every file in the project (records, logs, the pin blob store); not git's object store
     and not the derived read cache."""

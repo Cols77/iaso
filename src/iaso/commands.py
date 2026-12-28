@@ -317,12 +317,15 @@ def cmd_repin(command: str, argv: list[str]) -> int:
                         help="change nothing (no record file, no log entry) and list what it "
                              "would repin; with --after-tests it asks the models only (judge, "
                              "Sonnet and the Opus diagnosis; no tests, no question)")
-    parser.add_argument("--note", default="")
+    parser.add_argument("--note", default="",
+                        help="kept with a plain repin; refused with --after-tests")
     args = parser.parse_args(argv)
     if not args.selector and not args.all_stale:
         parser.error("name a link id, a record ID, or --all-stale")
     if args.after_tests and (not args.selector or args.all_stale):
         parser.error("--after-tests takes one link id or record ID")
+    if args.after_tests and args.note:
+        parser.error("--note is not used with --after-tests")
     core = _core(args)
     refused: list[tuple[str, str]] = []
     would: list[tuple[str, str]] = []
