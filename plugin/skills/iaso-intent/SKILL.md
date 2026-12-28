@@ -76,7 +76,9 @@ Stage A, clarify and integrate, until `iaso intent gate clarify` passes:
   Otherwise, picked: add `--evaluator` to each `iaso proof --plan` of the loop
   (`"evaluator": true` in a capture document's proof). Declined: nothing changes.
 - Capture with `iaso capture --prompt <digest> --file <doc.json>` (`"mode": "escalated"`
-  in the intent for a big one), naming in `supersedes` every record a new one replaces.
+  in the intent for a big one), naming in `supersedes` every record a new one replaces, and in
+  `answer_links` each answer of the owner a record rests on: the judge sees no other answer,
+  and asks them again what they already settled (iaso-records, references/capture-doc.md).
   A part the owner agrees to put off, here or in a later stage, goes under `later` with why:
   it becomes an idea they can come back to. What they rule out for good stays under `wont`.
 - Last, the step's study: run `iaso study candidates --json` and propose at most

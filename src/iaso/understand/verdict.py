@@ -24,6 +24,7 @@ from typing import Any
 
 from iaso.contracts import DispatchError, Job, NoModel
 from iaso.judgment.verdict import DECIDER, MODEL
+from iaso.understand import short
 
 STEP = "the verdict"
 CLAIM_KIND = {"intent": "intent-readback", "requirement": "example-restatement"}
@@ -83,7 +84,10 @@ def _premise_text(entry: Mapping[str, Any]) -> str:
     for answer in premise.get("answers") or ():
         options = "; ".join(_option_text(o) for o in answer.get("options") or ())
         parts.append(f"Question: {answer.get('question')}\nOptions: {options}\n"
-                     f"Answer: {answer.get('answer')}")
+                     f"Answer: {answer.get('answer')}" + "".join(
+                         f"\n{name}: {answer[key]}" for name, key in (
+                             ("Written beside it", "note"), ("Confirmed as meaning", "reading"))
+                         if answer.get(key)))
     return "\n\n".join(parts)
 
 
@@ -265,6 +269,27 @@ def _ask(core: Any, dispatcher: Any, sub: Job, part: list[Mapping[str, Any]], sy
     return answer
 
 
+def _ask_short(core: Any, job: Job, oversized: list[Mapping[str, Any]], dispatcher: Any,
+               guard: Any) -> tuple[set[str], str]:
+    """The records whose owner is now asked to confirm a short version of their words, and why
+    the judge model could not write one ('' when it could be asked)."""
+    from iaso.understand import dispatch
+
+    try:
+        dispatcher = dispatcher or dispatch.configured(
+            core, model=str(core.config.understand.judge_model), role="verdict")
+        if gap := dispatcher.available():
+            return set(), gap
+        if guard is not None:
+            dispatcher = dispatch.Unlocked(dispatcher, guard)
+        return short.ask(core, job, oversized, dispatcher,
+                         lambda entry: input_size(job, entry), INPUT_MAX), ""
+    except NoModel as exc:
+        return set(), str(exc)
+    except DispatchError as exc:
+        return set(), exc.message
+
+
 def cascade(core: Any, job: Job, *, system: str, schema: Mapping[str, Any],
             on_step: Callable[[str], None] = lambda text: None, decider: Any = _UNSET,
             dispatcher: Any = None, guard: Any = None) -> Cascaded:
@@ -275,25 +300,27 @@ def cascade(core: Any, job: Job, *, system: str, schema: Mapping[str, Any],
     from iaso.understand import dispatch
 
     entries = [r for r in job.inputs.get("records") or () if isinstance(r, Mapping)]
-    oversized: list[Mapping[str, Any]] = []
+    # SR-614: too long as the owner said it, a record is read through the short version they
+    # confirmed; with none, they are asked for one and it is held
+    entries = [short.fold(core, r) if input_size(job, r) > INPUT_MAX else r for r in entries]
+    oversized = [r for r in entries if input_size(job, r) > INPUT_MAX]
     size_line = ""
-    sizes = []
-    for entry in entries:
-        size = input_size(job, entry)
-        if size > INPUT_MAX:
-            oversized.append(entry)
-            sizes.append(f"{entry.get('id')} ({size:,} characters)")
     if oversized:
         from iaso.judgment import notice_once
 
-        oversized_reason = (f"the records are too large for the judge model: {', '.join(sizes)} "
-                            f"(limit {INPUT_MAX:,} characters)")
-        size_line = notice_once(
-            core.root, "verdict-input-size",
-            f"iaso: judgment waits until the whole record fits. {oversized_reason}",
-        ) or ""
+        sizes = ", ".join(f"{r.get('id')} ({input_size(job, r):,} characters)" for r in oversized)
+        limit = f"(limit {INPUT_MAX:,} characters)"
+        asked, gap = _ask_short(core, job, oversized, dispatcher, guard)
+        # a permanent failure (``queue.PERMANENT``) unless writing the short version can be retried
+        cause = (f"the records are too large to judge: {sizes} {limit}; no short version could "
+                 f"be written: {gap}" if gap else
+                 f"the records are too large for the judge model: {sizes} {limit}")
+        waits = ("until the owner answers whether a shorter version of their words is right"
+                 if asked else "until the whole record fits")
+        size_line = notice_once(core.root, "verdict-input-size",
+                                f"iaso: judgment waits {waits}. {cause}") or ""
         if len(oversized) == len(entries):
-            raise Waiting(oversized_reason, size_line)
+            raise Waiting(cause, size_line)
         entries = [entry for entry in entries if entry not in oversized]
 
     backend = open_decider(core) if decider is _UNSET else decider

@@ -136,9 +136,17 @@ def hook_line(interpreter: str, hook: str = HOOK) -> str:
     return f'{launcher.prefix(interpreter)} merge-check --hook {hook} || exit $?'
 
 
+# report-cfaa991c: in iaso's own repository a work copy's merge is checked by the iaso of the tree
+# being merged, not by the checkout that installed the hook. shortcut: only the two hooks that
+# check a merge; the others keep the installed iaso, whose newer checks an older tree may lack.
+_TREE_CODE = ('t=$(git rev-parse --show-toplevel 2>/dev/null)/src\n'
+              '[ -f "$t/iaso/boundary/premerge.py" ] && '
+              'export PYTHONPATH="$t${PYTHONPATH:+:$PYTHONPATH}"\n')
+
+
 def hook_text(interpreter: str) -> str:
     return (f"#!/bin/sh\n{HOOK_MARKER} (written by iaso; a quick check, no test run)\n"
-            + launcher.git_hook_line(interpreter, HOOK, f"merge-check --hook {HOOK}"))
+            + _TREE_CODE + launcher.git_hook_line(interpreter, HOOK, f"merge-check --hook {HOOK}"))
 
 
 def commit_hook_text(interpreter: str) -> str:
@@ -152,6 +160,7 @@ def commit_hook_text(interpreter: str) -> str:
             '|| [ -d "$d/rebase-merge" ] || [ -d "$d/rebase-apply" ] || exit 0\n'
             "if env | grep -q '^GITHEAD_' && grep -qs '" + HOOK_MARKER + "' "
             f'"$(git rev-parse --git-path hooks/{HOOK})"; then exit 0; fi\n'
+            + _TREE_CODE
             + launcher.git_hook_line(interpreter, COMMIT_HOOK,
                                      f"merge-check --hook {COMMIT_HOOK}"))
 
@@ -344,11 +353,19 @@ def ff_hold_state(root: Path) -> bool:
     return NO_FF in words
 
 
+def _no_ff_marks(root: Path) -> list[str]:
+    """The config keys saying iaso added ``--no-ff``: ``NO_FF_KEY``, and the same key under the
+    name iaso had when an older install wrote it (``ff_hold`` never writes it again)."""
+    found = _git(root, "config", "--bool", "--get-regexp", r"^[a-z]+\.nofastforward$") or ""
+    return [line.split()[0] for line in found.splitlines() if line.endswith(" true")]
+
+
 def ff_release(root: Path, *, dry_run: bool = False) -> bool:
-    """Remove the ``--no-ff`` iaso added (``iaso.noFastForward``); an owner's own option
+    """Remove the ``--no-ff`` iaso added (``_no_ff_marks``); an owner's own option
     stays. Returns whether it changed the config."""
     root = Path(root)
-    if (_git(root, "config", "--bool", "--get", NO_FF_KEY) or "").strip() != "true":
+    marks = _no_ff_marks(root)
+    if not marks:
         return False
     key = _ff_key(root)
     words = [w for w in (_git(root, "config", "--get", key) or "").split() if w != NO_FF]
@@ -358,7 +375,8 @@ def ff_release(root: Path, *, dry_run: bool = False) -> bool:
         _git(root, "config", key, " ".join(words))
     else:
         _git(root, "config", "--unset", key)
-    _git(root, "config", "--unset", NO_FF_KEY)
+    for mark in marks:
+        _git(root, "config", "--unset", mark)
     return True
 
 
@@ -383,6 +401,26 @@ def hook_state(root: Path, hook: str = HOOK) -> str:
         return "iaso" if _is_iaso(path, hook) else "non-iaso"
     except ForeignHookError:
         return "non-iaso"
+
+
+def disabled_hooks(root: Path) -> list[str]:
+    """report-8d97b508: the merge check's hooks that were installed here and that git no longer
+    runs: deleted, renamed, not executable, or left behind by a changed ``core.hooksPath``. The
+    ``--no-ff`` mark or any merge hook of iaso's still there tells they were installed: an
+    install brings them together and every uninstall takes them all away (not so pre-commit and
+    pre-push, which are no sign). A hook of the owner's own is not named.
+    shortcut: a hook edited in place is not seen; the push still judges what it let through."""
+    root = Path(root)
+    if not _no_ff_marks(root) and not any(
+            hook_state(root, hook) == "iaso" for hook in (HOOK, COMMIT_HOOK, POST_HOOK, LAND_HOOK)):
+        return []
+    return [hook for hook in (HOOK, COMMIT_HOOK) if not os.access(hook_path(root, hook), os.X_OK)]
+
+
+def disabled_line(root: Path) -> list[str]:
+    """The line status, the push and the landing say about ``disabled_hooks``."""
+    gone = disabled_hooks(root)
+    return [owner_text.MERGE_HOOKS_GONE.format(hooks=", ".join(gone))] if gone else []
 
 
 # --------------------------------------------------------------------------- the check
@@ -1538,7 +1576,9 @@ def _passed(root: Path) -> bool:
 def _start_landing(root: Path, before_ref: str = "ORIG_HEAD", checked: bool = False) -> int:
     """SR-296: work that landed on the default branch (a merge commit or a fast-forward)
     starts the landing job, detached, so the hook stays within its time limit. ``checked``: a
-    fast-forward the check just passed; a merge commit is looked up (``_passed``)."""
+    fast-forward the check just passed; a merge commit is looked up (``_passed``). Every merge
+    gets the whole job, one made with the check's hooks gone too (the owner's answers on SR-286
+    and SR-296): that is said here, and the next push judges what no check covered."""
     try:
         here = (_git(root, "symbolic-ref", "--short", "-q", "HEAD") or "").strip()
         if here == default_branch_of(root):
@@ -1549,6 +1589,8 @@ def _start_landing(root: Path, before_ref: str = "ORIG_HEAD", checked: bool = Fa
                 from iaso.boundary import landing
 
                 landing.spawn(root, head, before, checked or _passed(root))
+                for line in disabled_line(root):
+                    print(line)
     except Exception:  # noqa: BLE001 - advisory: never fails the hook
         pass
     return 0

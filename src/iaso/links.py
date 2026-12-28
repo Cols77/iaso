@@ -8,7 +8,8 @@ Repinning refreshes pins, logs a ``repin`` event and never confirms anything.
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -440,7 +441,6 @@ def records_for_paths(core: Core, paths: Iterable[str]) -> dict[str, tuple[str, 
 REPIN_NOTE = "tests pass, meaning unchanged"
 NO_MODEL = "no model could judge whether the meaning changed; nothing was repinned"
 CHANGED = "the model says the meaning changed: {reason}"
-HISTORY_DEPTH = 30
 
 
 @dataclass
@@ -450,6 +450,8 @@ class AfterTests:
     would: list[tuple[str, str]] = field(default_factory=list)     # dry run: (link id, why)
     # SR-114: what Opus found for each link Sonnet says changed (see ``_diagnosis_item``)
     diagnoses: list[dict[str, Any]] = field(default_factory=list)
+    # SR-245: (link id, why) where the judge was reached and gave no verdict (too large, unusable)
+    undecided: list[tuple[str, str]] = field(default_factory=list)
     unreachable: str = ""   # SR-174: why no model could judge (the check waits, nothing decided)
     # SR-300 EX-3: the refused links whose change went to the owner as one question: handled,
     # so no debug case (SR-325 is for a step that fails, not for one that asks)
@@ -508,9 +510,11 @@ def _definition_pinned(text: str, pin_hash: str) -> str | None:
 def _git_text(root: Path, args: list[str]) -> str | None:
     import subprocess
 
+    from iaso import timebox
+
     try:
-        result = subprocess.run(["git", *args], cwd=root, capture_output=True, timeout=10,
-                                check=False)
+        result = subprocess.run(["git", *args], cwd=root, capture_output=True,
+                                timeout=timebox.cap(10), check=False)
     except (OSError, subprocess.SubprocessError):
         return None
     if result.returncode != 0:
@@ -521,14 +525,25 @@ def _git_text(root: Path, args: list[str]) -> str | None:
         return None
 
 
-def _log_versions(root: Path, rev: str, flags: list[str], rel: str) -> list[tuple[str, str]]:
+def _in_time() -> None:
+    """Raise ``TimeoutError`` once the caller's time limit (``timebox.until``) has passed: a
+    history read cut short must not be taken for a version that is not there."""
+    from iaso import timebox
+
+    if timebox.left() == 0:
+        raise TimeoutError(OUT_OF_TIME)
+
+
+def _log_versions(root: Path, rev: str, flags: list[str], rel: str) -> Iterator[tuple[str, str]]:
     """One ``git log`` listing of ``rel``: ``(commit, path)`` of each distinct content, newest
-    first, at most ``HISTORY_DEPTH`` of them. A branch that merges main often has hundreds of
-    merge commits carrying one version; counting commits (``-n``) ran out before the pinned
-    version, so contents are counted (report-a425a319)."""
+    first. A branch that merges main often has hundreds of merge commits carrying one version
+    (report-a425a319), so skip repeated blobs. A pin can match any reachable version
+    (report-2016732c)."""
+    # shortcut: uncapped, so a pin that is nowhere costs one git show per version (a hook cuts
+    # it at HISTORY_SCAN_S); read them with git cat-file --batch if that is ever too slow
     listing = _git_text(root, ["log", *flags, "--format=@%H", "--raw", "--no-abbrev", rev, "--",
                                rel]) or ""
-    found: list[tuple[str, str]] = []
+    _in_time()
     seen: set[str] = set()
     sha = None
     for line in listing.splitlines():
@@ -539,35 +554,37 @@ def _log_versions(root: Path, rev: str, flags: list[str], rel: str) -> list[tupl
             blob = meta.split()[3]
             if blob not in seen and set(blob) != {"0"}:   # a deletion has no content
                 seen.add(blob)
-                found.append((sha, paths[-1]))
-                if len(found) >= HISTORY_DEPTH:
-                    break
-    return found
+                yield sha, paths[-1]
 
 
-def _versions(root: Path, rel: str) -> list[tuple[str, str]]:
-    """``(commit, path)`` of ``rel``'s last versions, newest first: HEAD's, then, during a merge,
-    the incoming side's, whose history HEAD does not reach until the merge is recorded. The path
-    is the file's at that commit: a renamed file (the IASO rename moved every one) is followed."""
+def _versions(root: Path, rel: str) -> Iterator[tuple[str, str]]:
+    """``(commit, path)`` of ``rel``'s versions, each listing newest first: HEAD's, then, during
+    a merge, the incoming side's, whose history HEAD does not reach until the merge is recorded.
+    The path is the file's at that commit: a renamed file (the IASO rename moved every one) is
+    followed."""
+    from iaso.convert import restore_old
+
     revs = ["HEAD"] + (["MERGE_HEAD"] if _git_text(root, ["rev-parse", "-q", "--verify",
                                                          "MERGE_HEAD"]) else [])
-    found: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
     for rev in revs:
         # --full-history: a merge that kept one side's file hides the other side's versions;
         # --diff-merges: a merge names its files too, so a version only a merge made is found
         # (report-645da35a). --follow alone loses a merge that renamed and changed the file
         # (the IASO rename merged into a branch), so the plain path is listed too.
         flags = ["--full-history", "--diff-merges=first-parent"]
-        listings = [_log_versions(root, rev, ["--follow", *flags], rel),
-                    _log_versions(root, rev, flags, rel)]
-        from iaso.convert import restore_old
-
+        # The plain path first: it is listed several times faster, and read lazily.
+        listings = [_log_versions(root, rev, flags, rel),
+                    _log_versions(root, rev, ["--follow", *flags], rel)]
         # --follow misses a small file whose conversion to IASO changed too much of it (SR-432)
         before = restore_old(rel)
         if before != rel:
             listings.append(_log_versions(root, rev, flags, before))
-        found += [v for listing in listings for v in listing if v not in found]
-    return found
+        for listing in listings:
+            for version in listing:
+                if version not in seen:
+                    seen.add(version)
+                    yield version
 
 
 def _texts_at(root: Path, sha: str, at: str, rel: str) -> list[str]:
@@ -578,17 +595,20 @@ def _texts_at(root: Path, sha: str, at: str, rel: str) -> list[str]:
     new one, so the current path and the old-name path are tried too."""
     from iaso.convert import restore_old, rewrite_text
 
+    _in_time()
     for path in dict.fromkeys((at, rel, restore_old(rel))):
         text = _git_text(root, ["show", f"{sha}:{path}"])
         if text is not None:
             text = text.replace("\r\n", "\n")   # a Windows checkout commits CRLF
             return [text] if path == rel else [text, rewrite_text(text)]
+    _in_time()
     return []
 
 
 def end_texts(root: Path, link: Link) -> tuple[str, str] | None:
-    """``(the end as the pin saw it, the end now)``: the pinned version is looked for among
-    the file's committed versions (newest first); None when it is not found."""
+    """``(the end as the pin saw it, the end now)``: the pinned version is the one kept when
+    the pin was made, else looked for among the file's committed versions; None when it is not
+    found. ``TimeoutError`` when the caller's time limit passes first."""
     from iaso.hashing import split_test_node, symbol_qualname, target_path
     from iaso.normalize import sha256_text
 
@@ -606,21 +626,23 @@ def end_texts(root: Path, link: Link) -> tuple[str, str] | None:
         now = _segment((Path(root) / rel).read_text(encoding="utf-8"), qualname)
     except (OSError, UnicodeDecodeError):
         return None
-    seen: list[str] = []
-    for sha, at in _versions(root, rel):
-        for text in _texts_at(root, sha, at, rel):
-            before = _segment(text, qualname)
-            if before is not None and sha256_text(before) == link.pin.target:
-                return before, now or ""
-            seen.append(text)
     # shortcut: a loose blob can be pruned by git gc after ~2 weeks; record the pin in a ref if
     # repins come later than that
-    text = _kept_text(root, link.pin.target)
+    text = _kept_text(root, link.pin.target)   # one read, before walking a whole history
     before = None if text is None else _segment(text, qualname)
     if before is not None and sha256_text(before) == link.pin.target:
         return before, now or ""
+    seen: list[str] = []
+    for sha, at in _versions(root, rel):
+        for committed in _texts_at(root, sha, at, rel):
+            before = _segment(committed, qualname)
+            if before is not None and sha256_text(before) == link.pin.target:
+                return before, now or ""
+            if qualname:
+                seen.append(committed)
     if qualname:   # the definition was renamed after the pin: the pinned text has the old name
         for held in seen + ([text] if text is not None else []):
+            _in_time()
             before = _definition_pinned(held, link.pin.target)
             if before is not None:
                 return before, now or ""
@@ -632,6 +654,7 @@ REPIN_BUDGET_S = 120.0  # an explicit repin is not a hook: the turn budget would
 # SR-310: inside a hook the stale check gets the hook's remaining time, never more; a link it
 # cannot reach in time waits (SR-174), it is not refused and no case is opened
 OUT_OF_TIME = "the stale check ran out of the hook's time"
+HISTORY_SCAN_S = 5.0   # in a hook, the most one link's search for its pinned version may take
 
 
 def test_budget_s(core: Core, budget_s: float | None) -> float:
@@ -802,6 +825,7 @@ def repin_after_tests(core: Core, selector: str, *,
             candidates = [s for s in candidates if not target_path(s.link.target)]
         elif detail.startswith("no test covers"):
             untested = f" (no test gate: {detail})"
+    from iaso import timebox
     from iaso.understand.judge import record_text
 
     index = core.index()
@@ -812,22 +836,32 @@ def repin_after_tests(core: Core, selector: str, *,
             continue
         target = index.get(link.target.record or "")
         holder = index.get(link.source)
-        texts = (_record_texts(core.root, target, link, holder)
-                 if link.target.record is not None else end_texts(core.root, link))
+        record = index.get(link.id.split("#")[0])
+        reworded: str | None = ""
+        remaining = left()
+        try:
+            with (nullcontext() if remaining is None
+                  else timebox.until(min(remaining, HISTORY_SCAN_S))):
+                texts = (_record_texts(core.root, target, link, holder)
+                         if link.target.record is not None else end_texts(core.root, link))
+                if (texts is not None and state.moved != "target" and record is not None
+                        and link.pin is not None):
+                    reworded = (_pinned_text(core.root, record, link.pin.source, link, record)
+                                or None)
+        except TimeoutError:   # the search was cut short: nothing decided, the link waits
+            result.refused.append((link.id, OUT_OF_TIME))
+            result.unreachable = OUT_OF_TIME
+            continue
         if texts is None:
             result.refused.append((link.id, "the earlier version of the end could not be "
                                    "found in git, so there is nothing to compare"))
             continue
-        record = index.get(link.id.split("#")[0])
         path = target_path(link.target) or (target.path if target is not None else "")
-        reworded = ""
-        if state.moved != "target" and record is not None and link.pin is not None:
-            reworded = _pinned_text(core.root, record, link.pin.source, link, record) or ""
-            if not reworded:
-                result.refused.append((link.id, "the requirement as pinned could not be found "
-                                       "in git, so there is nothing to compare its wording to"))
-                continue
-        shown = dict(requirement=f"{record.id}: {record.title}\n{record_text(record)}"
+        if reworded is None:
+            result.refused.append((link.id, "the requirement as pinned could not be found "
+                                   "in git, so there is nothing to compare its wording to"))
+            continue
+        shown = dict(requirement=judged_requirement(record, link)
                      if record is not None else link.id,
                      link_id=link.id, link_kind=link.kind, path=path,
                      before=texts[0], after=texts[1], requirement_before=reworded)
@@ -848,6 +882,7 @@ def repin_after_tests(core: Core, selector: str, *,
             gap = gap or meaning_check.judge_gap(core)
             result.refused.append((link.id, f"{NO_MODEL}: judge gave it less than its threshold "
                                    f"and the meaning judge cannot run ({gap})"))
+            result.unreachable = gap or NO_MODEL   # SR-245: nothing decided, the link waits
             continue
         if out_of_time(link.id):   # judge used the time up: Sonnet does not start
             continue
@@ -864,11 +899,14 @@ def repin_after_tests(core: Core, selector: str, *,
             result.refused.append((link.id, f"{NO_MODEL}: {meaning.reason}"))
             if meaning.unreachable:
                 result.unreachable = meaning.reason
+            else:   # too large or out of schema decides nothing either: the link waits (SR-245)
+                result.undecided.append((link.id, meaning.reason))
         elif not meaning.unchanged and target is not None:   # SR-300 EX-3, SR-221
             _ask_owner(core, result, record, target, link, shown, meaning.reason, session,
                        dry_run)
-        elif not meaning.unchanged and out_of_time(link.id):   # Opus would outlive the hook
-            pass
+        elif not meaning.unchanged and end is not None and time.monotonic() >= end:
+            # judged, so it does not wait; only Opus's diagnosis would outlive the hook
+            result.refused.append((link.id, CHANGED.format(reason=meaning.reason)))
         elif not meaning.unchanged:
             _diagnose(core, result, record, link, shown, meaning.reason, diagnoser,
                       session, dry_run, auto, budget_s=left(), own_change=link.id in own)
@@ -877,6 +915,18 @@ def repin_after_tests(core: Core, selector: str, *,
     if not dry_run:
         note_refused(core, result, states)
     return result
+
+
+def judged_requirement(record: Record, link: Link) -> str:
+    """What the meaning judge reads of ``record``: its text, and the example ``link`` is for,
+    which the judge otherwise picks itself (report-0fc374cb)."""
+    from iaso.understand.judge import record_text
+
+    text = f"{record.id}: {record.title}\n{record_text(record)}"
+    if link.example:
+        text += (f"\n\nThis link is for example {link.example}: read a change at this link "
+                 "against that example, not another one.")
+    return text
 
 
 def _later_decisions(index: Mapping[str, Record], link: Link,
@@ -895,9 +945,9 @@ def _later_decisions(index: Mapping[str, Record], link: Link,
 
 def _pinned_text(root: Path, record: Record, pin_hash: str, link: Link | None = None,
                  holder: Record | None = None) -> str | None:
-    """What ``record`` asserted at the version whose hash is ``pin_hash``, looked for among its
-    file's committed versions (newest first), then in the version kept when the pin was made
-    (SR-166 EX-2). A pin made on a version never committed and never kept (report-8e07785e)
+    """What ``record`` asserted at the version whose hash is ``pin_hash``: the version kept when
+    the pin was made (SR-166 EX-2), else looked for among its file's committed versions.
+    A pin made on a version never committed and never kept (report-8e07785e)
     reads ``record`` as committed together with ``link``: the oldest commit in which
     ``holder``, the record holding the link, has it with this pin. None when none is found."""
     from iaso.model import parse_record
@@ -909,14 +959,14 @@ def _pinned_text(root: Path, record: Record, pin_hash: str, link: Link | None = 
         except Exception:  # noqa: BLE001 - a version that does not parse is not the pinned one
             return None
 
+    kept = parsed(_kept_text(root, pin_hash), record.path)
+    if kept is not None and kept.hash == pin_hash:
+        return record_text(kept)
     for sha, at in _versions(root, record.path):
         for text in _texts_at(root, sha, at, record.path):
             old = parsed(text, record.path)
             if old is not None and old.hash == pin_hash:
                 return record_text(old)
-    kept = parsed(_kept_text(root, pin_hash), record.path)
-    if kept is not None and kept.hash == pin_hash:
-        return record_text(kept)
     if link is None or link.pin is None or holder is None:
         return None
     first = None

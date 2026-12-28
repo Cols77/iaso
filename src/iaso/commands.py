@@ -299,6 +299,11 @@ def cmd_relink(command: str, argv: list[str]) -> int:
     return 0
 
 
+UNJUDGED = ("iaso: the meaning of {n} stale link(s) was not judged ({links}): a plain repin "
+            "only refreshes the pin; iaso repin --after-tests <link> reruns the tests and "
+            "has a model judge the meaning")
+
+
 def cmd_repin(command: str, argv: list[str]) -> int:
     from iaso.links import LinkError, repin, repin_after_tests
 
@@ -312,12 +317,15 @@ def cmd_repin(command: str, argv: list[str]) -> int:
                         help="change nothing (no record file, no log entry) and list what it "
                              "would repin; with --after-tests it asks the models only (judge, "
                              "Sonnet and the Opus diagnosis; no tests, no question)")
-    parser.add_argument("--note", default="")
+    parser.add_argument("--note", default="",
+                        help="kept with a plain repin; refused with --after-tests")
     args = parser.parse_args(argv)
     if not args.selector and not args.all_stale:
         parser.error("name a link id, a record ID, or --all-stale")
     if args.after_tests and (not args.selector or args.all_stale):
         parser.error("--after-tests takes one link id or record ID")
+    if args.after_tests and args.note:
+        parser.error("--note is not used with --after-tests")
     core = _core(args)
     refused: list[tuple[str, str]] = []
     would: list[tuple[str, str]] = []
@@ -343,9 +351,14 @@ def cmd_repin(command: str, argv: list[str]) -> int:
     except LinkError as exc:
         print(f"iaso: {exc}", file=sys.stderr)
         return 1
+    # a plain repin refreshes pins and asks no model: say so for every link that was stale
+    unjudged = ([] if args.after_tests or args.dry_run
+                else [c["link"] for c in changes if c.get("old")])
+    if unjudged:
+        print(UNJUDGED.format(n=len(unjudged), links=", ".join(unjudged)), file=sys.stderr)
     if args.as_json:
-        emit({"repinned": changes, "refused": [{"link": link, "why": why}
-                                               for link, why in refused],
+        emit({"repinned": changes, "unjudged": unjudged,
+              "refused": [{"link": link, "why": why} for link, why in refused],
               "would_repin": [{"link": link, "why": why} for link, why in would],
               "diagnoses": diagnoses}, True)
         return 1 if refused else 0
@@ -573,7 +586,8 @@ def _oldest_question_line(root: Path) -> list[str]:
 def cmd_status(command: str, argv: list[str]) -> int:
     parser = _parser(command, "Counts, drift, what awaits you and the judge's approvals.")
     args = parser.parse_args(argv)
-    data = status_data(_core(args))
+    core = _core(args)
+    data = status_data(core)
     if args.as_json:
         try:
             from iaso.awareness.lines import status_data as elsewhere
@@ -586,6 +600,8 @@ def cmd_status(command: str, argv: list[str]) -> int:
             pass
         emit(data, True)
         return 0
+    from iaso.boundary.premerge import disabled_line
+
     kinds = ", ".join(f"{k} {v}" for k, v in data["records"].items())
     req = data["requirements"]
     conf = data["confirmation"]
@@ -602,6 +618,7 @@ def cmd_status(command: str, argv: list[str]) -> int:
         f"links: current {links['current']}, stale {links['stale']}, dangling "
         f"{links['dangling']}, unpinned {links['unpinned']}",
         *data["awaits_you"],
+        *disabled_line(core.root),
     ]
     # report-64e2cb0f: counts of nothing, or counts that leave a file out, are said as that
     lines += [f"unreadable record file, counted nowhere above: {problem}"

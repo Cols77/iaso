@@ -59,11 +59,11 @@ def merge_held_on_unapproved_set(tmp_path: Path):
     return check(open_core(root))
 
 
-def judge_says_same(monkeypatch, where: Path) -> None:
-    """A scripted judge that reads every edited link as the same meaning, so a turn end shows
-    what it would show in a normal session with a judge at hand."""
+def judge_says_changed(monkeypatch, where: Path) -> None:
+    """A scripted judge that reads every edited link as changed, so a turn end holds as it
+    would in a normal session; with no usable verdict the link would only wait (SR-245)."""
     script = where / "judge.json"
-    said = {"repin": {"verdict": "same", "reason": "same", "confidence": 0.9}}
+    said = {"repin": {"verdict": "changed", "reason": "changed", "confidence": 0.9}}
     script.write_text(json.dumps(said),
                       "utf-8")
     monkeypatch.setenv("IASO_FAKE_DISPATCH", str(script))
