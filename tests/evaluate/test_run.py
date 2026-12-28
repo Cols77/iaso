@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -312,3 +315,69 @@ def test_a_new_run_folder_removes_the_older_runs_of_its_series(tmp_path: Path) -
     new = run._new_run_dir(tmp_path, "20260101T000004-proof-SR-1")
     assert sorted(d.name for d in tmp_path.iterdir()) == [
         "20260101T000001-proof-SR-2", "20260101T000003-proof-SR-1", new.name]
+
+
+@pytest.mark.sr("SR-344")
+def test_the_evaluator_gets_no_key_but_its_login_and_the_judges(monkeypatch, tmp_path):
+    """report-95c8be62: the evaluator may run python, so other keys and tokens stay out."""
+    import subprocess
+
+    seen = []
+
+    def fake_run(argv, **kw):
+        seen.append(kw["env"])
+        return subprocess.CompletedProcess(argv, 0, json.dumps({"result": "ok"}), "")
+
+    monkeypatch.setattr(run.subprocess, "run", fake_run)
+    env = {"PATH": "", "HOME": "/h", "GH_TOKEN": "x", "STRIPE_API_KEY": "x",
+           "ANTHROPIC_API_KEY": "a", "CLAUDE_CODE_OAUTH_TOKEN": "c",
+           "OPENAI_API_KEY": "o", "OPENROUTER_API_KEY": "r"}
+    run._claude_call("claude", tmp_path, "hi", model="haiku", session_id=None, system="",
+                     timeout_s=5, env=env, max_turns=None, extra=[], tools=[])
+    run._codex_call("codex", tmp_path, "hi", model="", resume=False, system="", timeout_s=5,
+                    env=env, extra=[], answer=tmp_path / "answer.txt")
+    claude, codex = ({k for k in got if k.endswith(("_TOKEN", "_API_KEY"))} for got in seen)
+    assert claude == {"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "OPENROUTER_API_KEY"}
+    assert codex == {"OPENAI_API_KEY", "OPENROUTER_API_KEY"}
+    assert all(got["HOME"] == "/h" for got in seen)
+
+
+def _pre_tool(scratch: Path, tool: str, tool_input: dict) -> str:
+    """What the scratch repository's registered PreToolUse hooks answer for one call."""
+    groups = json.loads((scratch / ".claude" / "settings.json").read_text())["hooks"]["PreToolUse"]
+    env = {**os.environ, "CLAUDE_PROJECT_DIR": str(scratch),
+           "PYTHONPATH": str(Path(run.__file__).resolve().parents[2]),
+           "PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ.get("PATH", "")}
+    env.pop("IASO_JOB", None)
+    data = json.dumps({"session_id": "s1", "cwd": str(scratch), "tool_name": tool,
+                       "tool_input": tool_input})
+    return "".join(
+        subprocess.run(hook["command"], shell=True, input=data, capture_output=True, text=True,
+                       cwd=scratch, env=env, timeout=60).stdout
+        for group in groups if re.fullmatch(group.get("matcher") or ".*", tool)
+        for hook in group["hooks"])
+
+
+@pytest.mark.sr("SR-344")
+def test_the_scratch_repository_refuses_a_hand_edit_of_a_record(tmp_path):
+    """report-be4231dc: the plugin's pre-tool hook carries the record guard; the scratch
+    repository runs it, so a proof that an edit of a record is refused is checked live."""
+    scratch = run.scratch_repo(tmp_path)
+    record = scratch / ".iaso" / "requirements" / "SR-001.md"
+    assert '"deny"' in _pre_tool(scratch, "Edit", {"file_path": str(record)})
+    assert '"deny"' in _pre_tool(scratch, "Bash",
+                                 {"command": "echo x > .iaso/requirements/SR-001.md"})
+    # the scripted task is done in the scratch checkout itself: ordinary work stays allowed
+    assert _pre_tool(scratch, "Write", {"file_path": str(scratch / "app.py")}) == ""
+
+
+def test_the_scratch_hook_matches_the_tools_and_time_limit_the_plugin_does(tmp_path):
+    from iaso.hosts.claude_code import install
+
+    plugin = Path(__file__).resolve().parents[2] / "plugin" / "hooks" / "hooks.json"
+    (group,) = json.loads(plugin.read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
+    assert install.PLUGIN_PRE_TOOL_MATCHER == group["matcher"]
+    settings = json.loads((run.scratch_repo(tmp_path) / ".claude" / "settings.json").read_text())
+    (scratch,) = [g for g in settings["hooks"]["PreToolUse"] if g["matcher"] == group["matcher"]]
+    # report-be4231dc: a hung pre-tool hook is cut as soon as the plugin's would be
+    assert scratch["hooks"][0]["timeout"] == group["hooks"][0]["timeout"]

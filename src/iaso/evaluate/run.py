@@ -3,6 +3,7 @@ working through the task's requests one turn each, the scripted owner answering 
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
@@ -156,6 +157,7 @@ def scratch_repo(parent: Path, host: Path | None = None, *, agent: str = "claude
     from iaso.hosts.claude_code import install
 
     install.install(root)
+    _guard_as_the_plugin(root)
     _hear_stand_in(root)
     return root
 
@@ -169,6 +171,25 @@ def _test_with_the_hosts_python(scratch: Path, host: Path | None) -> None:
 
     python = test_interpreter(host, load_config(host).verify.python) if host else sys.executable
     update_section(scratch, "verify", {"python": python})
+
+
+def _guard_as_the_plugin(root: Path) -> None:
+    """report-be4231dc: the legacy install's PreToolUse runs ``gate.sh``, which checks only the
+    gate; the plugin's ``pre-tool`` hook, which carries the record guard, takes its place. The
+    main checkout guard stays off: the scripted task is done in this checkout."""
+    from iaso.capture.configfile import update_section
+    from iaso.hosts.claude_code import install
+
+    settings = install.read_settings(root)
+    prefix = install.choose_launcher(root).hook_prefix
+    groups = settings["hooks"]["PreToolUse"]
+    groups[:] = [g for g in groups
+                 if not any(install.is_iaso_command(h.get("command")) for h in g["hooks"])]
+    groups.append({"matcher": install.PLUGIN_PRE_TOOL_MATCHER,
+                   "hooks": [{"type": "command", "command": f"{prefix} hook pre-tool",
+                              "timeout": install.PLUGIN_PRE_TOOL_TIMEOUT_S}]})
+    (root / ".claude" / "settings.json").write_text(install._dump(settings), encoding="utf-8")
+    update_section(root, "merge", {"guard_main": False})
 
 
 def _hear_stand_in(root: Path) -> None:
@@ -361,6 +382,41 @@ def _codex_cause(text: str) -> str:
     return text.strip()[-300:]
 
 
+def _codex_diagnostic(text: str) -> str:
+    """Remove Codex token accounting at the edge of a captured stream."""
+    tokens = r"tokens used\n[ \t]*[0-9]+(?:,[0-9]{3})*"
+    return re.sub(rf"\A{tokens}(?:\n|\Z)|\n{tokens}\Z", "", text.strip()).strip()
+
+
+def _codex_sandbox_denial(text: str) -> str:
+    """Find an explicit Codex sandbox denial even when other diagnostics follow it."""
+    match = re.search(r"^[ \t]*(?:Error:[ \t]*)?sandbox denied\b[^\n]*",
+                      text, re.IGNORECASE | re.MULTILINE)
+    return match[0].strip()[:300] if match else ""
+
+
+def _codex_storage_diagnostic(stdout: str, stderr: str) -> str:
+    """Find a complete storage diagnostic after removing token accounting from each stream."""
+    if _codex_sandbox_denial(f"{stdout}\n{stderr}"):
+        return ""
+    stdout, stderr = _codex_diagnostic(stdout), _codex_diagnostic(stderr)
+    cause = (
+        r"(?:(?:EDQUOT|ENOSPC): )?"
+        r"(?:no space left on device|(?:disk )?quota exceeded)"
+        r"(?: \(os error \d+\)|, [a-z]+)?"
+    )
+    write_error = r'Error: Failed to write last message file "[^"\n]+"\n\n?Caused by:\n[ \t]*'
+    if re.fullmatch(rf"(?:{write_error}|Error: )?{cause}", stderr, re.IGNORECASE):
+        return stderr
+
+    # Stdout can contain the model's reply. Require Codex's full write error across
+    # the remaining output when the diagnostic includes stdout.
+    for diagnostic in (f"{stdout}\n{stderr}".strip(), f"{stderr}\n{stdout}".strip()):
+        if re.fullmatch(write_error + cause, diagnostic, re.IGNORECASE):
+            return diagnostic
+    return ""
+
+
 def sandbox_leftovers(temp: Path) -> list[Path]:
     """The folders a Codex sandbox makes in a folder it may write, to keep them read-only,
     that are not there now."""
@@ -375,6 +431,14 @@ def remove_leftovers(absent: list[Path]) -> None:
             path.rmdir()
         except OSError:
             pass
+
+
+def _without_secrets(env: Any, *own: str) -> dict[str, str]:
+    """report-95c8be62: the evaluator may run python, so it gets no key or token but those of
+    its own model login (``own`` name prefixes) and the OpenRouter judge's."""
+    return {k: v for k, v in env.items()
+            if not k.upper().endswith(("_API_KEY", "_TOKEN"))
+            or k.startswith((*own, "OPENROUTER_API_KEY"))}
 
 
 def _codex_call(binary: str, cwd: Path, message: str, *, model: str, resume: bool, system: str,
@@ -394,6 +458,7 @@ def _codex_call(binary: str, cwd: Path, message: str, *, model: str, resume: boo
     env = {k: v for k, v in (os.environ if env is None else env).items()
            if k not in ("IASO_JOB", "IASO_WORKER", "CLAUDE_CODE_SESSION_ATTENDED")
            and k not in GIT_HOOK_VARS}
+    env = _without_secrets(env, "OPENAI_", "CODEX_", "AZURE_OPENAI_")
     env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
     env[providers.MARKER] = "codex"
     out = {"text": "", "session_id": "last" if resume else None, "capped": False, "error": ""}
@@ -404,15 +469,22 @@ def _codex_call(binary: str, cwd: Path, message: str, *, model: str, resume: boo
     except subprocess.TimeoutExpired:
         return {**out, "capped": True, "error": "the call ran out of time"}
     except OSError as exc:
-        return {**out, "error": str(exc)}
+        return {**out, "error": str(exc),
+                "storage_error": errno.errorcode.get(exc.errno) in ("ENOSPC", "EDQUOT")}
     try:
         reply = answer.read_text(encoding="utf-8").strip()
     except OSError:
         reply = ""
     out["session_id"] = "last"   # the folder now holds a session to resume
     if done.returncode != 0 or not reply:
-        return {**out, "text": reply, "error": _codex_cause(f"{done.stdout}\n{done.stderr}")
-                or f"codex gave no answer (exit code {done.returncode})"}
+        streams = f"{done.stdout}\n{done.stderr}"
+        denial = _codex_sandbox_denial(streams)
+        if denial:
+            return {**out, "text": reply, "error": denial, "storage_error": False}
+        storage = _codex_storage_diagnostic(done.stdout, done.stderr)
+        return {**out, "text": reply, "error": _codex_cause(storage or streams)
+                or f"codex gave no answer (exit code {done.returncode})",
+                "storage_error": bool(storage)}
     return {**out, "text": reply}
 
 
@@ -433,6 +505,8 @@ def _claude_call(binary: str, scratch: Path, message: str, *, model: str, sessio
     env = {k: v for k, v in (os.environ if env is None else env).items()
            if k not in ("IASO_JOB", "IASO_WORKER", "CLAUDE_CODE_SESSION_ATTENDED")
            and k not in GIT_HOOK_VARS}
+    env = _without_secrets(env, "ANTHROPIC_", "CLAUDE_CODE_OAUTH_TOKEN",
+                           *(["AWS_"] if env.get("CLAUDE_CODE_USE_BEDROCK") else []))
     # the agent's shell finds the iaso command of the interpreter running the benchmark
     env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
     if tools:   # iaso's hooks: a question tool is present although nobody attends (DEC-407)

@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from iaso.contracts import OUT_OF_QUOTA
 from iaso.evaluate import run as runmod
 from iaso.paths import state_dir
 
@@ -414,9 +415,15 @@ def _evaluate(root: Path, name: str, subject: str, model: str, minutes: int, cla
                          extra=[], tools=["Read", "Glob", "Grep", "Write", "Edit"])
         runmod.record_use(root, f"proof {name}", chosen, time.monotonic() - began, got)
         verdict, summary, checked, limit = _read_verdict(workspace)
-        if got.get("error"):   # the session itself, not the tree: the evaluator's own limit
-            limit = verdict != "not verified"   # a failure it found still goes to the owner
-            verdict, summary = "could not check", f"the evaluator's session failed: {got['error']}"
+        if error := got.get("error"):   # the session itself, not the tree: the evaluator's own
+            # limit, unless it ran out of time, disk space or the provider's quota: none is a
+            # defect; a failure it found still goes to the owner
+            full = got.get("storage_error")
+            limit = limit or (verdict != "not verified" and not (
+                got.get("capped") or full or OUT_OF_QUOTA.search(str(error))))
+            verdict, summary = "could not check", (
+                f"the evaluator ran out of disk space: {error}" if full and not limit
+                else f"the evaluator's session failed: {error}")
         elif _fingerprint(root) != before:
             verdict, summary, limit = "could not check", TREE_NOT_HELD, False
         check, expect, failure = _read_check(workspace) if verdict == "could not check" \
@@ -550,8 +557,9 @@ def evaluate_proofs(core: Any, ids: list[str], *, run: Any = evaluate,
             "Exercise this intent end to end through the proofs of its requirements below; "
             "give one verdict for the whole.\n\n")
         try:
+            # DEC-468: 30 minutes per proof unless another limit is named
             got = run(Path(core.root), name, told + "\n".join(subject(r) for r in members),
-                      **kw)
+                      **{**kw, "minutes": kw.get("minutes") or 30 * len(members)})
         except Exception as exc:  # noqa: BLE001 - one evaluator's crash keeps the others' verdicts
             got = Verdict(name, "could not check",
                           f"the evaluator's run failed: {type(exc).__name__}: {exc}", Path())
