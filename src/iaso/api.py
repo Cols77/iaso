@@ -85,7 +85,7 @@ class Core:
             own = list(_log.read(self.paths, "events"))
             held = {e.digest for e in own}      # DEC-116: the owner's words other checkouts hold
             more = [e for e in _log.other_checkouts(self.paths) if e.digest not in held]
-            self._events = sorted(own + more, key=lambda e: e.at) if more else own
+            self._events = sorted(more + own, key=lambda e: e.at) if more else own
         return self._events
 
     def forget_log(self) -> None:
@@ -110,7 +110,7 @@ class Core:
         held = {e.digest for e in own}
         more = [e for e in _log.other_checkouts(self.paths, wanted)
                 if e.digest not in held]
-        return sorted(own + more, key=lambda e: e.at) if more else own
+        return sorted(more + own, key=lambda e: e.at) if more else own
 
     # -- CoreAPI
     def index(self) -> Mapping[str, Record]:
