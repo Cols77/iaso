@@ -188,3 +188,20 @@ def test_a_loop_in_another_work_copy_stays_with_a_session_not_known_to_be_gone(
     assert old.read_text(encoding="utf-8") == before
     assert gate.is_closed(wt, OLD)
     assert not cmd_intent.loop_path(taker, NEW, DIGEST).exists()
+
+
+def test_ex6_a_takeover_before_the_clarify_gate_passed_leaves_code_locked(
+        repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """SR-302 EX-6: taking a loop over is no way around its gates: the hold on the old session
+    is lifted, and the new one's work copy is locked as the loop's own stage locks it."""
+    from iaso import stages
+
+    old, _wt, taker = _in_a_sibling(repo, tmp_path, monkeypatch, {})
+    data = files.read_json(old)
+    data["stages"]["clarify"] = {"state": "open"}
+    files.write_json_atomic(old, data)
+    assert not stages.frozen(taker, "src/pkg/mod.py")
+    assert _adopt(taker) == 0
+    mine = files.read_json(cmd_intent.loop_path(taker, NEW, DIGEST))
+    assert mine["stages"]["clarify"] == {"state": "open"}
+    assert stages.frozen(taker, "src/pkg/mod.py") and stages.frozen(taker, "tests/test_mod.py")
