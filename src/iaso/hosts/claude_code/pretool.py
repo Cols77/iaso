@@ -17,6 +17,7 @@ and ``iaso.understand.files`` only."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import shlex
@@ -370,6 +371,13 @@ def decide(root: Path | str, session: str, tool: str,
             reason = ""
         if reason:
             return _deny(reason)
+    command = str((tool_input or {}).get("command") or "") if tool == "Bash" else ""
+    if "worktree" in command:       # SR-533: a copy the agent makes with git itself
+        with contextlib.suppress(Exception):    # a hook never blocks on its own failure
+            from iaso import workcopy
+
+            cwd = Path(root).resolve() / str((data or {}).get("cwd") or ".")
+            workcopy.note_agents(command, cwd, session)
     if tool == "AskUserQuestion" and tool_input:
         reason = incomplete_question(tool_input)
         if reason:

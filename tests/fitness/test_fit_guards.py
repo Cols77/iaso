@@ -1,5 +1,6 @@
-"""INT-161 P2, P7 (SR-533, SR-538): the shared pre-tool guard refuses an agent's worktree add
-and a shell call that touches the log or the owner store; an inline script goes to the judge.
+"""INT-161 P2, P7 (SR-533, SR-538): the shared pre-tool guard notes an agent's worktree
+add and refuses a shell call that touches the log or the owner store; an inline script goes to the
+judge.
 
 New interface: ``iaso.scriptjudge.ask(root, command) -> str | None`` (a refusal reason or None),
 called by ``pretool.decide`` for a shell call running code a pattern cannot read."""
@@ -11,7 +12,7 @@ from pathlib import Path
 import pytest
 from conftest import git
 
-from iaso import guard, main_guard
+from iaso import guard, main_guard, workcopy
 from iaso.hosts.claude_code import pretool
 
 
@@ -34,14 +35,66 @@ def denied(answer: dict) -> str:
     return out["permissionDecisionReason"] if out.get("permissionDecision") == "deny" else ""
 
 
+@pytest.fixture
+def agent(repo: Path) -> Path:
+    """A checkout with the folder of session s1, whose agent runs the commands below."""
+    (repo / ".iaso" / "session" / "s1").mkdir(parents=True)
+    return repo
+
+
+def _noted(repo: Path) -> dict[str, str]:
+    return {r["path"]: r["serves"].get("session") for r in workcopy.ledger(repo)}
+
+
 @pytest.mark.sr("SR-533")
-@pytest.mark.parametrize("command", ["git worktree add ../x", "git worktree move a b",
-                                     "cd /tmp && git -C . worktree add -b q ../q"])
-def test_ex1_an_agents_worktree_add_or_move_is_refused_naming_the_one_command(
-        repo: Path, command: str) -> None:
-    reason = denied(decide(repo, command))   # every host's hook decides through pretool.decide
-    assert "iaso workcopy" in reason
-    assert guard.denied("Bash", {"command": command})
+@pytest.mark.parametrize("command", [
+    "git worktree add ../x", "cd .iaso && git -C .. worktree add -b q ../x HEAD",
+    "GIT_TRACE=0 git worktree add --detach ../x"])
+def test_ex1_an_agents_own_copy_is_let_through_and_noted_for_its_session(
+        agent: Path, command: str) -> None:
+    assert denied(decide(agent, command)) == ""     # every host's hook decides through this
+    assert not guard.denied("Bash", {"command": command})
+    assert _noted(agent) == {str(agent.parent / "x"): "s1"}
+
+
+@pytest.mark.sr("SR-533")
+def test_ex1_the_sweep_takes_an_agents_copy_once_its_session_has_ended(agent: Path) -> None:
+    (agent / ".git" / "info" / "exclude").write_text(".iaso/\n", encoding="utf-8")
+    copy = agent.parent / "x"
+    decide(agent, "git worktree add -b x ../x")
+    git(agent, "worktree", "add", "-q", "-b", "x", str(copy))
+    (copy / "work.txt").write_text("mine\n", encoding="utf-8")
+    assert workcopy.sweep(agent)["removed"] == [] and copy.exists()
+    (agent / ".iaso" / "session" / "s1" / "ended.json").write_text("{}", encoding="utf-8")
+    assert workcopy.sweep(agent)["removed"] == ["x"]
+    assert git(agent, "show", "x:work.txt") == "mine\n"
+
+
+@pytest.mark.sr("SR-533")
+def test_ex4_a_moved_copy_is_noted_at_its_new_place_only(agent: Path) -> None:
+    decide(agent, "git worktree add ../x")
+    decide(agent, "git worktree move ../x ../y")
+    assert _noted(agent) == {str(agent.parent / "y"): "s1"}
+    (agent.parent / "theirs").mkdir()
+    decide(agent, "git worktree move ../theirs ../z")       # the owner's own stays theirs
+    assert _noted(agent) == {str(agent.parent / "y"): "s1"}
+
+
+@pytest.mark.sr("SR-533")
+@pytest.mark.parametrize("why", ["a variable", "a folder already there", "a session unknown here",
+                                 "another project"])
+def test_ex5_a_copy_iaso_cannot_be_sure_of_is_only_listed(agent: Path, why: str) -> None:
+    command = "git worktree add " + ('"$HOME/x"' if why == "a variable" else "../x")
+    if why == "a folder already there":     # maybe the owner's: git refuses the command
+        (agent.parent / "x").mkdir()
+    elif why == "a session unknown here":
+        (agent / ".iaso" / "session" / "s1").rmdir()
+    elif why == "another project":
+        other = agent.parent / "other"
+        other.mkdir()
+        git(other, "init", "-q")
+        command = f"cd {other} && {command}"
+    assert denied(decide(agent, command)) == "" and _noted(agent) == {}
 
 
 @pytest.mark.sr("SR-533")

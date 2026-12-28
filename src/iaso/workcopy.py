@@ -50,7 +50,66 @@ def ledger(root: Path) -> list[dict[str, Any]]:
     file = _ledger_file(root)
     rows = [json.loads(x) for x in file.read_text("utf-8").splitlines() if x] \
         if file.exists() else []
-    return list({r["path"]: r for r in rows}.values())
+    return [r for r in {r["path"]: r for r in rows}.values() if r["serves"] is not None]
+
+
+def _worktree_call(words: list[str]) -> tuple[str, str, list[str]] | None:
+    """``(verb, -C folder, its paths and names)`` when ``words`` is git's ``worktree add`` or
+    ``worktree move``."""
+    from iaso.guard import _ASSIGN, _PREFIX_WORDS, _base
+
+    rest = list(words)
+    while rest and (_ASSIGN.match(rest[0]) or rest[0] in _PREFIX_WORDS):
+        rest.pop(0)
+    if not rest or _base(rest.pop(0)).lower() != "git":
+        return None
+    at = ""
+    while rest and rest[0].startswith("-"):
+        at = rest[1] if rest[0] == "-C" and rest[1:] else at
+        rest = rest[2:] if rest[0] in ("-C", "-c") else rest[1:]
+    if rest[:1] != ["worktree"] or rest[1:2] not in (["add"], ["move"]):
+        return None
+    names, args = [], iter(rest[2:])
+    for arg in args:
+        if arg in ("-b", "-B", "--reason"):
+            next(args, "")
+        elif not arg.startswith("-"):
+            names.append(arg)
+    return rest[1], at, names
+
+
+def note_agents(command: str, cwd: Path, session: str) -> None:
+    """SR-533: the copies an agent's ``command`` makes or moves with git itself, put in the
+    ledger for its session, so the sweep treats them as the one command's. The hook calls it
+    before the command runs. What it cannot be sure of is left out, and so only listed: a path in
+    a variable, a folder already there (maybe the owner's), a session main does not know."""
+    from iaso.guard import commands
+    from iaso.stale import _safe_session
+
+    here, sid = Path(cwd), _safe_session(session)
+    for words in commands(command):
+        if words[0] in ("cd", "pushd") and len(words) > 1 and not words[1].startswith("-"):
+            here = (here / Path(words[1]).expanduser()).resolve()
+            continue
+        verb, at, names = _worktree_call(words) or ("", "", [])
+        if len(names) < (2 if verb == "move" else 1) or any(
+                c in name for name in (str(here), at, *names[:2]) for c in "$`*?"):
+            continue
+        base = here / Path(at).expanduser()
+        main = main_root(base)
+        first = (base / Path(names[0]).expanduser()).resolve()
+        rows = []
+        if verb == "move":
+            serves = {r["path"]: r["serves"] for r in ledger(main)}.get(str(first))
+            to = (base / Path(names[1]).expanduser()).resolve()
+            if serves is not None:
+                rows = [{"path": str(first), "serves": None},      # no copy there any more
+                        {"path": str(to / first.name if to.is_dir() else to), "serves": serves}]
+        elif sid and not first.exists() and (state_dir(main) / "session" / sid).is_dir():
+            rows = [{"path": str(first), "serves": {"session": sid}}]
+        if rows:
+            with _ledger_file(main).open("a", encoding="utf-8") as out:
+                out.writelines(json.dumps(row) + "\n" for row in rows)
 
 
 def make(root: Path, kind: str, slug: str, serves: dict[str, Any], *,
