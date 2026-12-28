@@ -3,6 +3,7 @@ working through the task's requests one turn each, the scripted owner answering 
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
@@ -361,6 +362,41 @@ def _codex_cause(text: str) -> str:
     return text.strip()[-300:]
 
 
+def _codex_diagnostic(text: str) -> str:
+    """Remove Codex token accounting at the edge of a captured stream."""
+    tokens = r"tokens used\n[ \t]*[0-9]+(?:,[0-9]{3})*"
+    return re.sub(rf"\A{tokens}(?:\n|\Z)|\n{tokens}\Z", "", text.strip()).strip()
+
+
+def _codex_sandbox_denial(text: str) -> str:
+    """Find an explicit Codex sandbox denial even when other diagnostics follow it."""
+    match = re.search(r"^[ \t]*(?:Error:[ \t]*)?sandbox denied\b[^\n]*",
+                      text, re.IGNORECASE | re.MULTILINE)
+    return match[0].strip()[:300] if match else ""
+
+
+def _codex_storage_diagnostic(stdout: str, stderr: str) -> str:
+    """Find a complete storage diagnostic after removing token accounting from each stream."""
+    if _codex_sandbox_denial(f"{stdout}\n{stderr}"):
+        return ""
+    stdout, stderr = _codex_diagnostic(stdout), _codex_diagnostic(stderr)
+    cause = (
+        r"(?:(?:EDQUOT|ENOSPC): )?"
+        r"(?:no space left on device|(?:disk )?quota exceeded)"
+        r"(?: \(os error \d+\)|, [a-z]+)?"
+    )
+    write_error = r'Error: Failed to write last message file "[^"\n]+"\n\n?Caused by:\n[ \t]*'
+    if re.fullmatch(rf"(?:{write_error}|Error: )?{cause}", stderr, re.IGNORECASE):
+        return stderr
+
+    # Stdout can contain the model's reply. Require Codex's full write error across
+    # the remaining output when the diagnostic includes stdout.
+    for diagnostic in (f"{stdout}\n{stderr}".strip(), f"{stderr}\n{stdout}".strip()):
+        if re.fullmatch(write_error + cause, diagnostic, re.IGNORECASE):
+            return diagnostic
+    return ""
+
+
 def sandbox_leftovers(temp: Path) -> list[Path]:
     """The folders a Codex sandbox makes in a folder it may write, to keep them read-only,
     that are not there now."""
@@ -404,15 +440,22 @@ def _codex_call(binary: str, cwd: Path, message: str, *, model: str, resume: boo
     except subprocess.TimeoutExpired:
         return {**out, "capped": True, "error": "the call ran out of time"}
     except OSError as exc:
-        return {**out, "error": str(exc)}
+        return {**out, "error": str(exc),
+                "storage_error": errno.errorcode.get(exc.errno) in ("ENOSPC", "EDQUOT")}
     try:
         reply = answer.read_text(encoding="utf-8").strip()
     except OSError:
         reply = ""
     out["session_id"] = "last"   # the folder now holds a session to resume
     if done.returncode != 0 or not reply:
-        return {**out, "text": reply, "error": _codex_cause(f"{done.stdout}\n{done.stderr}")
-                or f"codex gave no answer (exit code {done.returncode})"}
+        streams = f"{done.stdout}\n{done.stderr}"
+        denial = _codex_sandbox_denial(streams)
+        if denial:
+            return {**out, "text": reply, "error": denial, "storage_error": False}
+        storage = _codex_storage_diagnostic(done.stdout, done.stderr)
+        return {**out, "text": reply, "error": _codex_cause(storage or streams)
+                or f"codex gave no answer (exit code {done.returncode})",
+                "storage_error": bool(storage)}
     return {**out, "text": reply}
 
 
