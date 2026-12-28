@@ -24,6 +24,7 @@ from iaso.capture.records import (
     record_fields,
     rewrite,
     short_title,
+    supersede_decision,
 )
 from iaso.contracts import CaptureResult, Target
 from iaso.links import kind_allowed, live_examples
@@ -216,7 +217,12 @@ class _Plan:
                 fields["quote"] = " ".join(str(item["quote"]).split())
             if recommended is not None:
                 fields["recommended"] = recommended
-            self.decisions.append({"fields": fields, "decides": decides})
+            olds = [str(o) for o in _as_list(item.get("supersedes"), "supersedes")]
+            for old in olds:
+                if old not in index or index[old].kind != "decision":
+                    raise CaptureError(f"decisions[{n}]: supersedes {old} is not an "
+                                       "existing decision")
+            self.decisions.append({"fields": fields, "decides": decides, "supersedes": olds})
         self.updates: list[tuple[str, dict[str, Any]]] = []
         self.merged: list[str] = []
         self._cover(index)
@@ -256,7 +262,8 @@ class _Plan:
                     best, found = score, rid
             return found
 
-        taken: set[str] = {o for r in self.requirements for o in r["supersedes"]}
+        taken: set[str] = {o for r in [*self.requirements, *self.decisions]
+                           for o in r["supersedes"]}
         for item in self.requirements:
             if not item["supersedes"]:
                 f = item["fields"]
@@ -268,7 +275,8 @@ class _Plan:
         kept = []
         for item in self.decisions:
             f = item["fields"]
-            old = closest("decision", f"{f['title']} {f['question']}", taken)
+            old = None if item["supersedes"] else \
+                closest("decision", f"{f['title']} {f['question']}", taken)
             if old:
                 taken.add(old)
                 keys = ("title", "chosen", "alternatives", "rationale")
@@ -413,6 +421,7 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
         lines += [f"SR (new) would be proposed: {r['fields']['title']}"
                   for r in plan.requirements]
         lines += [f"DEC (new) would be proposed: {d['fields']['title']}" for d in plan.decisions]
+        lines += [f"{old} would be superseded" for d in plan.decisions for old in d["supersedes"]]
         lines += [f"{rid} would be updated" for rid, _ in plan.updates]
         lines += [f"iaso: {m}" for m in plan.merged]
         lines += [f"idea (new) would be added: {i['idea']}" for i in plan.later]
@@ -469,6 +478,8 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
         decides = [sr_ids[int(r[1:]) - 1] if r.startswith("#") else r for r in item["decides"]]
         for target in decides or [intent_id]:
             links.append(core.add_link(record.id, "decides", Target(record=target)).id)
+        for old in item["supersedes"]:
+            links += supersede_decision(core, record.id, core.index()[old])
     if plan.intent is not None and plan.intent["mode"] == "escalated":
         anchor = core.index()[intent_id]
         members = [i for i in written if i != intent_id]

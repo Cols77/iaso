@@ -204,6 +204,52 @@ def test_capture_supersedes_adds_the_link_and_names_nothing_for_it(calc: Path) -
         run(open_core(calc), _relay_doc("another", supersedes=["INT-999"]))
 
 
+@pytest.mark.sr("SR-383")
+def test_a_captured_decision_supersedes_the_decisions_it_names(calc: Path) -> None:
+    """report-5a256391: a decision's supersedes was dropped without a word."""
+    from iaso.capture.capture import CaptureError
+    from iaso.capture.capture import capture as run
+
+    def doc(question: str, chosen: str, **extra: object) -> dict:
+        return {"intent": {"quote": "q", "readback": "r"},
+                "decisions": [{"question": question, "chosen": chosen,
+                               "alternatives": ["none"], **extra}]}
+
+    asked = "Which store keeps the owner answers?"
+    first, old = run(open_core(calc), doc(asked, "the log")).written
+    second, other = run(open_core(calc), doc("How long are drawings kept?", "a year",
+                                             decides=[first])).written
+    with pytest.raises(CaptureError):
+        run(open_core(calc), doc(asked, "another", supersedes=[first]))
+    dry = run(open_core(calc), doc(asked, "the tool", supersedes=[old, other]), dry_run=True)
+    assert f"{old} would be superseded" in dry.lines
+    third, new = run(open_core(calc), doc(asked, "the tool", supersedes=[old, other])).written
+    core = open_core(calc)
+    assert _live(core, "decision") == [new]
+    assert core.index()[old].fields["chosen"] == "the log"
+    # each link of both is carried over once, whatever its kind
+    assert sorted((k.kind, k.target.record) for k in core.index()[new].links) == sorted([
+        ("supersedes", old), ("supersedes", other), ("derives_from", third),
+        ("derives_from", first), ("derives_from", second), ("decides", third),
+        ("decides", first)])
+
+
+@pytest.mark.sr("SR-383")
+def test_a_carried_link_already_there_under_another_kind_is_kept(calc: Path) -> None:
+    """One old decision derives from an intent the other one decides: both links stay."""
+    from iaso.capture.capture import capture as run
+
+    first, sr = run(open_core(calc), _cover_doc("Drawings are kept a year")).written
+    a = run(open_core(calc), {"intent": first, "decisions": [
+        {"question": "Where do drawings go?", "chosen": "a shelf", "decides": [sr]}]}).written[0]
+    b = run(open_core(calc), {"intent": {"quote": "q", "readback": "r"}, "decisions": [
+        {"question": "Who signs invoices?", "chosen": "nobody", "decides": [first]}]}).written[1]
+    new = run(open_core(calc), {"intent": {"quote": "q", "readback": "r"}, "decisions": [
+        {"question": "Is paper needed at all?", "chosen": "no", "supersedes": [a, b]}]}).written[1]
+    links = {(k.kind, k.target.record) for k in open_core(calc).index()[new].links}
+    assert {("derives_from", first), ("decides", first), ("decides", sr)} <= links
+
+
 def _cover_doc(statement: str) -> dict:
     return {"intent": {"quote": "q", "readback": "r"},
             "requirements": [{"title": statement, "statement": statement}]}
