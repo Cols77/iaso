@@ -188,11 +188,13 @@ SETTINGS = {
 @pytest.mark.sr("SR-537")
 @pytest.mark.parametrize("setting", SETTINGS)
 def test_what_the_owner_does_in_their_terminal_passes_at_commit_merge_and_push(
-        repo: Path, monkeypatch: pytest.MonkeyPatch, setting: str) -> None:
+        repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+        setting: str) -> None:
     base = git(repo, "rev-parse", "HEAD").strip()
     monkeypatch.setenv("PYTHONPATH", str(Path(premerge.__file__).parents[2]))
     premerge.install_pre_commit_hook(repo, sys.executable)
     entry = SETTINGS[setting](open_core(repo))
+    assert "saving your answer" in capsys.readouterr().err   # the save is slow and was silent
     assert ownerstore.recorded(repo, entry)
     git(repo, "add", "-A", "-f")
     git(repo, "commit", "-q", "-m", "their setting")     # through the commit check

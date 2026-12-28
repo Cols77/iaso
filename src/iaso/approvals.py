@@ -192,6 +192,8 @@ def require_owner(command: str, question: str) -> None:
                       "(stdin and stdout both terminals; in mintty, prefix winpty).")
     if answer.strip().lower() not in ("y", "yes"):
         raise Declined(f"iaso {command}: nothing written")
+    print("iaso: saving your answer, this can take a minute; wait for the line that says it "
+          "is done", file=sys.stderr, flush=True)
     log.OWNER_HOOK = True   # for the rest of this process, which is this one command
 
 
