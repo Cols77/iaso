@@ -59,5 +59,5 @@ def test_commands_that_change_the_work_are_refused_with_the_reason(waiting: Path
     assert "commit" in text and "reading" in text and "tests" in text, command
 
 
-def test_an_open_gate_lets_everything_through(repo: Path) -> None:
+def test_no_question_waiting_lets_everything_through(repo: Path) -> None:
     assert pretool.decide(repo, SESSION, "Bash", {"command": "git commit -m x"}) == {}
