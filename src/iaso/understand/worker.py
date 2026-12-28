@@ -998,6 +998,8 @@ class _Pass:
                 [j for j in jobs.pending(self.root, self.session) if j.id not in seen])
             if not waiting:
                 break
+            # report-470898e5: a record another process changed meanwhile is read as it is now
+            self.core.store.invalidate()
             if limit > 1 and len(batch := self._batch(waiting, limit)) > 1:
                 seen.update(j.id for j in batch)
                 self._run_batch(batch, limit)
