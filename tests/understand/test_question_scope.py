@@ -142,6 +142,27 @@ def test_another_checkouts_questions_are_not_judged_unless_one_is_on_this_branch
     assert files.CLI_SESSION not in judged
 
 
+def test_another_checkout_is_not_opened_for_a_question_already_answered(
+        two_records: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    key = judge.question_key(ASK_1)
+    index = open_core(two_records).index()
+    files.write_json_atomic(judge.questions_path(two_records, files.CLI_SESSION), [
+        {"key": key, "job": "judge-0000000000000001",
+         "records": [{"id": "SR-001", "hash": index["SR-001"].hash}], "question": ASK_1,
+         "header": "Totals", "options": [{"label": "Up", "description": ""}]}])
+    wt = _branch_changing_sr001(two_records, tmp_path)
+    judged, real = [], judge.open_questions
+    monkeypatch.setattr(judge, "open_questions", lambda core, session, **kw: (
+        judged.append(session) or real(core, session, **kw)))
+    assert [q["key"] for q in judge.to_ask(open_core(wt), SESSION)] == [key]
+    assert files.CLI_SESSION in judged
+    judged.clear()
+    open_core(two_records).log_append("events", "question-answer", {
+        "session": "s-other", "question": ASK_1, "answer": "Up", "asked": {"key": key}})
+    assert judge.to_ask(open_core(wt), SESSION) == []
+    assert files.CLI_SESSION not in judged
+
+
 @pytest.mark.sr("SR-310")
 def test_the_waiting_questions_are_not_counted_past_the_hooks_budget(
         two_records: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
