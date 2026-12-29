@@ -23,6 +23,9 @@ REASON = ("iaso: edits in main's checkout are refused; do this work on a branch 
           "is not in main yet and name the worktree's folder and branch, and when the work is done "
           "offer to merge it into main. A loop opened here is taken over in the worktree with "
           "iaso intent adopt.")
+HINT = ("this writes in main's checkout. In your reply, tell the user that the change is not in "
+        "main yet and where it is. Work belongs on a branch in a worktree (iaso workcopy makes "
+        "it), landed by merge.")
 IASO_WRITES = frozenset({"capture", "decide", "link", "unlink", "relink", "repin", "proof"})
 GIT_WRITES = frozenset({"add", "apply", "rm", "mv", "stash", "cherry-pick", "revert", "rebase"})
 PATH_COMMANDS = frozenset({"rm", "mv", "cp", "touch", "mkdir", "chmod", "ln"})
