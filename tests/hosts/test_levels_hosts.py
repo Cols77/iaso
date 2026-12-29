@@ -69,7 +69,7 @@ def test_codex_applies_the_level_and_a_warning_comes_with_the_same_call(
     shown = codex_patch(on_codex, TWO_FILES.format(second="src/other.py"))
     assert ("permissionDecision" in shown) == (level == "block")
     assert ("guard.main" in shown.get("additionalContext", "")) == (level == "warn")
-    rows = [r for r in journal(on_codex) if r["check"] == "guard.main"]
+    rows = [r for r in journal(on_codex) if r.get("check") == "guard.main"]
     assert {(r["host"], r["level"]) for r in rows} == ({("codex", level)} if level != "off"
                                                        else set())
 
@@ -171,5 +171,5 @@ def test_a_cut_check_on_hermes_bites_as_the_level_says(
     assert ("guard.timeout" in (seen or "")) == (level == "warn")
     real_plugin.IASO[:] = argv
     real_plugin.pre_llm_call(session_id="h1", user_message="go on")
-    counted = [r["level"] for r in journal(project) if r["check"] == "guard.timeout"]
+    counted = [r["level"] for r in journal(project) if r.get("check") == "guard.timeout"]
     assert counted == ([level] if level != "off" else [])
