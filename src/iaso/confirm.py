@@ -372,6 +372,8 @@ def checked(core: Core, escalated: Collection[str] | None = None
     point for callers holding a Core), kept while the log and the records stay as they are.
     ``escalated``: ``escalated_of`` when not given."""
     escalated = (escalated_of(core) if escalated is None else escalated) or ()
+    if look := getattr(core, "_look", None):
+        look()      # an approval another process wrote meanwhile counts too
     index, config = core.index(), core.config
     log = getattr(core, "_log_generation", None)       # moves when this core logs or forgets
     held = getattr(core, "_checked", None)

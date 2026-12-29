@@ -24,3 +24,13 @@ def test_an_answer_given_meanwhile_is_seen_at_the_next_look(
             "events", "question-answer", {"session": "s", "question": f"q{n}?", "answer": "yes"})
     assert len(running.events_of(("question-answer",))) == 3
     assert len([e for e in running.events() if e.kind == "question-answer"]) == 3
+
+
+def test_what_was_checked_is_checked_again_once_another_process_logs(repo: Path) -> None:
+    from iaso import confirm
+
+    running = open_core(repo)
+    before = confirm.checked(running)
+    assert confirm.checked(running) is before
+    open_core(repo).log_append("events", "note", {"x": 1})
+    assert confirm.checked(running) is not before

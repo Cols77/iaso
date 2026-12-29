@@ -883,10 +883,14 @@ def watched(paths: IasoPaths) -> list[str]:
     from iaso.levels import _git_dir
 
     git = _git_dir(paths.root, common=True)
-    return [str(paths.log_dir), *([str(git / "worktrees")] if git else []),
-            *(path for _, path in _kind_dirs(paths, "events")),
-            *(os.path.join(state_dir(other), "log", kind) for other in sibling_roots(paths)
-              for kind in OWNER_WORDS_KINDS)]
+    out = [str(paths.log_dir), *([str(git / "worktrees")] if git else []),
+           *(path for _, path in _kind_dirs(paths, "events"))]
+    for other in sibling_roots(paths):
+        folder = os.path.join(state_dir(other), "log")
+        out.append(folder)      # moves when a first entry of a kind makes its folder
+        with contextlib.suppress(OSError):
+            out += [os.path.join(folder, k) for k in os.listdir(folder) if k in OWNER_WORDS_KINDS]
+    return out
 
 
 def signs(folders: Iterable[str]) -> list[int]:
