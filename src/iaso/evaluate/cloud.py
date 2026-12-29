@@ -13,6 +13,7 @@ import io
 import json
 import re
 import shlex
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -99,7 +100,10 @@ def _ssh(where: str, command: str, limit: float, data: bytes = b"") -> bytes:
 
     def run(argv: list[str], data: bytes = b"") -> subprocess.CompletedProcess[bytes]:
         try:
-            return subprocess.run(argv, input=data, capture_output=True, timeout=limit)
+            # on Windows gcloud is a .cmd: only its full path starts it, and a " in the command
+            # would end the argument there
+            return subprocess.run([shutil.which(argv[0]) or argv[0], *argv[1:]], input=data,
+                                  capture_output=True, timeout=limit)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise ValueError(f"{machine or host} could not be reached: "
                              f"{type(exc).__name__}") from None
@@ -261,7 +265,7 @@ def fetch(core: Any) -> tuple[list[dict[str, Any]], list[str], bool]:
             continue
         raw = _ssh(job["where"], f"cd {folder} && if [ -e done ] && [ -s result.json ]; then "
                    "echo done; cat result.json; elif [ -e done ]; then echo failed; "
-                   "tail -c 600 log; elif ps -ww -p \"$(cat pid)\" -o args= | "
+                   "tail -c 600 log; elif ps -ww -p $(cat pid) -o args= | "    # no quotes: see run
                    f"grep -q {job['run']}; then echo running; else echo failed; "
                    "echo the machine went off before the evaluator was done; fi", FETCH_S)
         state, _, rest = raw.partition(b"\n")

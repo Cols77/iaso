@@ -3,16 +3,21 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 import pytest
+from fakecommand import system_path, write_command
 
 from iaso.hosts.claude_code import plugin_refresh as pr
 
 pytestmark = pytest.mark.sr("SR-619")
+
+SAYS = ("import sys\nwith open({calls!r}, 'a') as out:\n"
+        "    out.write(' '.join(sys.argv[1:]) + '\\n')\n")
 
 
 @pytest.fixture
@@ -26,13 +31,10 @@ def env(tmp_path: Path, monkeypatch):
     (config / "plugins" / "installed_plugins.json").write_text(json.dumps(entries), "utf-8")
     calls = tmp_path / "calls.txt"
     bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    fake = bin_dir / "claude"
-    fake.write_text(f'#!/bin/sh\necho "$@" >> {calls}\n', "utf-8")
-    fake.chmod(0o755)
+    write_command(bin_dir, "claude", SAYS.format(calls=str(calls)))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config))
     monkeypatch.setenv("CLAUDE_PLUGIN_ROOT", str(plugin))
-    monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin")
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{system_path()}")
     root = tmp_path / "repo"
     root.mkdir()
     return root, config, calls
@@ -68,10 +70,10 @@ def test_every_session_start_checks_in_the_background(env) -> None:
 def test_sessions_starting_together_share_one_check(env, tmp_path: Path) -> None:
     root, _, calls = env
     release = tmp_path / "release"
-    fake = tmp_path / "bin" / "claude"      # an update that runs until released (30 s at most)
-    fake.write_text(f'#!/bin/sh\necho "$@" >> {calls}\n'
-                    f'for i in $(seq 300); do [ -e {release} ] && exit; sleep 0.1; done\n',
-                    "utf-8")
+    # an update that runs until released (30 s at most)
+    write_command(tmp_path / "bin", "claude", SAYS.format(calls=str(calls)) + (
+        "import os, time\nfor _ in range(300):\n"
+        f"    if os.path.exists({str(release)!r}):\n        break\n    time.sleep(0.1)\n"))
     roots = [tmp_path / f"copy{i}" for i in range(10)]
     for each in roots:
         each.mkdir()

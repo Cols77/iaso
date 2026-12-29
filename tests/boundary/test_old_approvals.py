@@ -117,7 +117,7 @@ def test_with_no_landing_since_the_push_is_only_to_be_repeated(
         git(repo, "push", "-q", "--no-verify", "origin", "main:shared")
         git(repo, "fetch", "-q")
     elif remote == "still empty":
-        shutil.rmtree(bare)
+        bare.rename(tmp_path / "gone")      # git's files are read-only: Windows removes none
         git(repo, "init", "-q", "--bare", "-b", "main", str(bare))
         git(repo, "update-ref", "-d", "refs/remotes/origin/main")
     code, said = _push(repo, "main")
@@ -245,7 +245,9 @@ def test_an_agents_program_is_known_with_its_ending(tmp_path: Path, name: str) -
     program.chmod(0o755)
     ask = ("from iaso import approvals; approvals.AGENTS = {'no-such-host'}; "
            "print(approvals._under_an_agent())")
-    out = subprocess.run([str(program), sys.executable, "-c", ask], text=True, check=True,
+    # Windows runs no such script; it does not say what runs above, so the answer is yes there too
+    above = [] if sys.platform == "win32" else [str(program)]
+    out = subprocess.run([*above, sys.executable, "-c", ask], text=True, check=True,
                          capture_output=True,
                          env={**os.environ, "PYTHONPATH": str(Path(premerge.__file__).parents[2])})
     assert out.stdout.strip() == "True"
