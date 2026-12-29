@@ -197,3 +197,28 @@ def test_clarify_card_answered_before_any_edit(tmp_path: Path, hook_input: Any) 
     [dec] = _decisions(mine)
     assert dec.fields["chosen"] == "feat-x's version"
     assert open_core(mine).status([dec.id])[dec.id].confirmation == "confirmed"
+
+
+@pytest.mark.parametrize("who", ["s1", "s2", ""])
+def test_a_conflict_reaches_only_the_session_whose_change_raised_it(
+        who: str, tmp_path: Path, hook_input: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """In a checkout several sessions share. Nobody known for it (a landing): only counted."""
+    from iaso import levels
+
+    path = levels.machine_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("preset: trial\n", encoding="utf-8")
+    _other, mine = _lanes(tmp_path)
+    _start_turn(mine)
+    if who:
+        monkeypatch.setenv("IASO_SESSION_ID", who)
+        change(mine, OURS)
+        monkeypatch.delenv("IASO_SESSION_ID")
+    else:
+        requirement(mine, "SR-005", "relay checks", OURS, feature="FEAT-002")
+    before = levels.counts(mine).get("ask.version", {})
+    told = "".join(_turn(mine, hook_input)[1] for _ in range(2))
+    assert told.count("SR-005 says something else") == (who == "s1"), told
+    monkeypatch.setattr(levels, "SESSION", "")
+    after = levels.counts(mine).get("ask.version", {})
+    assert (after.get("warn", 0) - before.get("warn", 0) == 1) == (who == ""), (before, after)

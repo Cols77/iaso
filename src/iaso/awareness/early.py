@@ -44,6 +44,7 @@ class EarlyConflict:
     ours_label: str = ""             # "" (this work) or, off both branches, the 2nd branch
     # (theirs, ours) as the question shows them when their words read the same: what differs
     differ: tuple[str, str] | None = None
+    session: str = ""                # whose change raised it; "" when nobody is known
 
 
 @dataclass
@@ -701,24 +702,33 @@ def card(conflict: EarlyConflict) -> list[str]:
 REQUESTED_FILE = "early-requested.json"
 
 
-def request_cards(core: Any, conflicts: Sequence[EarlyConflict]) -> None:
+def request_cards(core: Any, conflicts: Sequence[EarlyConflict], *,
+                  session: str | None = None) -> None:
     """Hand these conflicts to the stop hook, which gives each to the agent to ask the owner
     through the question tool (``stop.early_asks``; nothing is shown to the owner as a card,
     DEC-384), and put them in the stated set (``turn_conflicts``), so the owner's answer
     ("keep feat-x's") is relayed against the question asked, even when nothing is written yet
-    (the clarify read-back)."""
+    (the clarify read-back). ``session``: whose change raised them, by default the one that
+    runs this command, when it names itself; "" from the stop hook's claim, which cannot tell."""
     if not conflicts:
         return
     import json
     import os
 
     from iaso.normalize import utc_now
+    from iaso.stale import SESSION_ENV, current_session
 
     path = core.paths.session / REQUESTED_FILE
     now = utc_now()
+    if session is None:
+        named = any(os.environ.get(n) for n in SESSION_ENV)
+        session = current_session(core.root) if named else ""
+    before = {(c.get("record"), c.get("branch")): str(c.get("session") or "")
+              for c in requested(core.paths.session)}
     cards = [{"record": c.record, "title": c.title, "branch": c.branch, "claim": c.claim,
               "theirs": c.theirs, "ours": c.ours, "judgment": c.judgment,
-              "theirs_hash": c.theirs_hash, "ours_label": c.ours_label, "at": now}
+              "theirs_hash": c.theirs_hash, "ours_label": c.ours_label, "at": now,
+              "session": session or before.get((c.record, c.branch), "")}
              for c in conflicts]
     # several steps of one turn may ask (the clarify read-back, capture, the stop hook's
     # claim): each card keeps its own time, and a newer one of the same pair replaces it
@@ -758,7 +768,8 @@ def turn_conflicts(session_dir: Any, turn_start: str = "") -> list[EarlyConflict
             theirs=str(item.get("theirs") or ""), ours=str(item.get("ours") or ""),
             judgment=str(item.get("judgment") or ""),
             theirs_hash=str(item.get("theirs_hash") or ""),
-            ours_label=str(item.get("ours_label") or "")))
+            ours_label=str(item.get("ours_label") or ""),
+            session=str(item.get("session") or "")))
     return out
 
 
@@ -882,7 +893,7 @@ class Claimed:
 
 def claim(core: Any, ids: Sequence[str], *, summary: str, intent: str | None,
           new: Iterable[str] = (), backend: Any = None,
-          check: EarlyCheck | None = None) -> Claimed:
+          check: EarlyCheck | None = None, session: str | None = None) -> Claimed:
     """The ONE place a branch's claim on records is written (R17): ``iaso capture``
     (``after_capture``) and the stop hook (``turn.claim_changes``: a direct edit, ``iaso
     new``, an edit after the clarify read-back; ``iaso inflight sync`` too) both come here.
@@ -897,7 +908,7 @@ def claim(core: Any, ids: Sequence[str], *, summary: str, intent: str | None,
     ids = [i for i in ids if i in index]
     mine = [index[i] for i in ids if index[i].kind != "decision"]
     result = check or check_records(core, mine, new=new, backend=backend, note=True)
-    request_cards(core, result.conflicts)
+    request_cards(core, result.conflicts, session=session)
     entries = [*raise_conflicts(core, result.conflicts, intent=intent), *result.held]
     claimed = {i: inflight.record_entry(index[i]) for i in ids
                if index[i].kind in CLAIMED_KINDS}

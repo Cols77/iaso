@@ -519,3 +519,22 @@ def test_warnings_are_queued_for_the_agent_and_the_owner_text_stays_cards(
     assert _note(project)["paths"] == ["src/mul.py"]          # untraced, queued
     notes = project / ".iaso" / "session" / "s1" / "agent_notes.json"
     assert json.loads(notes.read_text("utf-8")) == [warning]   # the warning, queued
+
+
+@pytest.mark.sr("SR-706")
+def test_the_landing_jobs_files_are_no_sessions_turn(repo: Path, tmp_path: Path) -> None:
+    from iaso.background import landing_job
+    from iaso.hosts.claude_code.stop import GitStatusJob, changed_paths
+
+    (repo / "built.txt").write_text("by the landing\n", encoding="utf-8")
+    touched = tmp_path / "touched.txt"
+    touched.write_text("mine.txt\n", encoding="utf-8")
+    with landing_job(repo):
+        job = GitStatusJob(repo)
+        assert changed_paths(repo, touched, 1.0) == ["mine.txt"]
+        job.wait()
+    assert changed_paths(repo, touched, 1.0, job=job) == ["mine.txt"]
+    assert changed_paths(repo, touched, 1.0) == ["mine.txt", "built.txt"]
+    mark = repo / ".iaso" / "cache" / "landing.pid"     # a job killed before it could tidy up
+    mark.write_text("999999999", encoding="utf-8")
+    assert "built.txt" in changed_paths(repo, touched, 1.0)
