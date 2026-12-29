@@ -27,11 +27,6 @@ from typing import Any, TextIO
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 REASON = ("iaso: edits are on hold until the owner has answered: {reason}. Run iaso clarify "
           "--wait, show the owner what it returns, and do not build until they have answered.")
-INTENT_REASON = ("iaso: edits to this project's files are held ({reason}) because your message "
-                 "\"{fragment}\" may change a confirmed record and no intent loop ran for it. "
-                 "Reading, searching, tests and cloud runs still work; the owner's /iaso go "
-                 "releases the hold.")
-INTENT_CHANGE_PREFIX = "intent change:"   # gate.INTENT_CHANGE, kept here to avoid an import
 FALLBACK_REASON = "your request is still being checked"
 
 
@@ -88,12 +83,11 @@ _KEYWORDS = frozenset({"then", "do", "else", "elif", "!", "if", "while", "until"
 _WRAP_ARG = frozenset({"-u", "-g", "-n", "-C"})   # a wrapper option that takes a value
 _QUOTED = r"\"[^\"]*\"|'[^']*'"
 _REDIR = re.compile(r"^(?:[0-9]*|&)?(>>?)(.*)$|^.+?[0-9]*(>>?)([^>].*)$", re.S)
-SHELL_REASON = ("iaso: a question to the owner is waiting, so changes to the work and commits "
-                "wait for the answer (matched `{command}`; {reason}). Reading, searching and "
-                "running tests still work. Run iaso clarify --wait, show the owner what it "
-                "returns, and make this change only after they have answered. Do not look for "
-                "another way or an unconventional one (python -c, a script) to change files "
-                "while the question is pending.")
+SHELL_REASON = ("iaso: changes to the work and commits are on hold: {reason} (matched "
+                "`{command}`). Reading, searching and running tests still work. Run iaso "
+                "clarify --wait, act on what it returns, and make this change only once it has "
+                "answered. Do not look for another way or an unconventional one (python -c, a "
+                "script) to change files meanwhile.")
 
 
 def _redirects(seg: str) -> list[str]:
@@ -389,14 +383,7 @@ def decide(root: Path | str, session: str, tool: str,
         conflict = refusal(Path(root).resolve(), session, tool, tool_input or {}) \
             if tool in EDIT_TOOLS else ""
         return _deny(conflict) if conflict else {}
-    if _unrelated_to_hold(root, session, state, path):
-        return {}   # SR-378: only an edit that touches the held record waits
     reason = state.reason if state.reason and "\\" not in state.reason else FALLBACK_REASON
-    if not shell and reason.startswith(INTENT_CHANGE_PREFIX):
-        from iaso.understand.cmd_clarify import prompt_fragment
-
-        return _deny(INTENT_REASON.format(reason=reason, fragment=prompt_fragment(
-            root, session, state.message_digest)))
     return _deny(SHELL_REASON.format(command=shell, reason=reason) if shell
                  else REASON.format(reason=reason))
 
@@ -433,35 +420,6 @@ def _rel(root: Path | str, path: str) -> str:
 
 def _edit_path(tool_input: dict[str, Any]) -> str:
     return str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
-
-
-def _unrelated_to_hold(root: Path | str, session: str, held: Any, path: str) -> bool:
-    """An intent-change hold ("intent change: SR-1 EX-1") that a later owner message has
-    passed over waits only for files linked to its record. Any doubt keeps the hold."""
-    from iaso.understand.gate import INTENT_CHANGE
-
-    reason = held.reason
-    if not reason.startswith(INTENT_CHANGE) or not path:
-        return False
-    base = str(Path(root).resolve()).replace("\\", "/") + "/"
-    # resolved and slashed alike, so a Windows "C:\..." path outside the repo is seen too
-    edited = str(Path(path).resolve()).replace("\\", "/")
-    if Path(path).is_absolute() and not edited.startswith(base):
-        return True   # not work in this repository (e.g. the owner's memory folder)
-    try:
-        from iaso.api import open_core
-        from iaso.understand.cmd_clarify import latest_prompt
-
-        core = open_core(Path(root))
-        latest = latest_prompt(core, session)
-        if latest is None or str(latest.get("digest")) == held.message_digest:
-            return False   # the held message is still the newest: it holds every edit
-
-        rel = path.removeprefix(base)
-        held = reason.removeprefix(INTENT_CHANGE).split()[:1]
-        return not set(held) & set(core.records_for_paths([rel])[rel])
-    except Exception:  # noqa: BLE001 - the guard never blocks on its own failure
-        return False
 
 
 def main(*, root: Path | str | None = None, watchdog: bool = True, start: float | None = None,

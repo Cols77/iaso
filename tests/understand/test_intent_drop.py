@@ -21,10 +21,10 @@ def _drop(repo: Path, *argv: str) -> int:
 def test_drop_removes_every_copy_and_lets_the_session_go(
         repo: Path, capsys: pytest.CaptureFixture) -> None:
     old = cmd_intent.open_loop(repo, OLD, DIGEST)
-    gate.close(repo, OLD, DIGEST, gate.INTENT_CHANGE)
+    gate.close(repo, OLD, DIGEST, "your request is being checked")
     assert cmd_intent.run("intent", ["adopt", "--root", str(repo), "--session", NEW]) == 0
-    gate.close(repo, OLD, DIGEST, gate.INTENT_CHANGE)  # adopt opened it; the drop must too
-    gate.close(repo, NEW, DIGEST, gate.INTENT_CHANGE)
+    gate.close(repo, OLD, DIGEST, "your request is being checked")  # the drop opens it too
+    gate.close(repo, NEW, DIGEST, "your request is being checked")
     assert _drop(repo, "--digest", "b" * 12) == 0
     assert "dropped" in capsys.readouterr().out
     assert not old.exists() and not cmd_intent.loop_path(repo, NEW, DIGEST).exists()

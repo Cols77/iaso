@@ -7,7 +7,7 @@ prose; ``legacy_ids`` reads a past typed approval only to re-check it. A typed a
 switches automatic confirmation at once (``switch_now``, SR-115), logged as the owner's config event
 exactly as the owner's terminal writes it; the same words inside a sentence switch nothing.
 An undo of a record the judge or the owner's words confirmed is written at once (``undo_now``);
-a typed go releases a failed check in ``clarify.on_prompt``. No command is run for any of
+a typed go lets the loop's waiting step pass (``cmd_intent``). No command is run for any of
 them and none carries a ``--prompt`` digest."""
 
 from __future__ import annotations

@@ -5,7 +5,7 @@ backend's ``intent_change`` gives the candidates and its ``contradiction`` label
 ``contradicts`` (the request negates, replaces or reverses a confirmed ``then`` or the
 statement) or ``extends`` (new behaviour beside a confirmed one). Everything else, a mention
 with tidy-up words included, is benign and raises no flag. The agent stays the cascade's
-LLM tier: a flag asks it to read the change back and ask before editing.
+LLM tier: a flag asks it to put the change to the owner; edits go on meanwhile.
 """
 
 from __future__ import annotations
@@ -18,8 +18,8 @@ from iaso.contracts import IntentFlag
 if TYPE_CHECKING:
     from iaso.api import Core
 
-INSTRUCTION = ("iaso: this may {verb} {id} (confirmed){about}. If it does, read back the "
-               "change and ask before editing; if not, proceed.")
+INSTRUCTION = ("iaso: this may {verb} {id} (confirmed){about}. If it does, ask the owner "
+               "about it now; edits go on meanwhile. If not, proceed.")
 
 
 def intent_flags(core: Core, prompt: str, matched: Sequence[str],

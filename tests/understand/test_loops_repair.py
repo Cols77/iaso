@@ -22,7 +22,7 @@ def _stale_pair(repo: Path, tmp_path: Path) -> Path:
     data["intent"] = "INT-001"
     data["stages"]["clarify"] = {"state": "passed"}
     files.write_json_atomic(old, data)
-    gate.close(repo, OLD, DIGEST, gate.INTENT_CHANGE)
+    gate.close(repo, OLD, DIGEST, "your request is being checked")
     wt = tmp_path / "wt"
     git(repo, "worktree", "add", "-q", "-b", "impl/y", str(wt))
     assert cmd_intent.run("intent", ["adopt", "--root", str(wt), "--session", NEW]) == 0
