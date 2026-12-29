@@ -20,6 +20,7 @@ from iaso.boundary import merge_report, render
 from iaso.boundary.premerge import PremergeReport, check
 from iaso.boundary.report import MergeReport
 from iaso.present import insights, owner_text
+from iaso.verify import open_verify
 
 pytestmark = pytest.mark.sr("SR-260")
 
@@ -123,7 +124,7 @@ def test_a_flag_the_judges_did_not_clear_is_work_the_landing_does_and_no_questio
 
 
 def _branch(repo: Path) -> None:
-    """A branch whose own check holds nothing and whose landing would hold nothing either."""
+    """A branch of an approved project, with nothing on it yet."""
     project(repo)
     approvals.approve(open_core(repo), ["SR-001", "SR-002", "INT-001"])
     commit(repo, "project")
@@ -143,6 +144,16 @@ def _at_the_commit(repo: Path) -> PremergeReport:
     git(repo, "checkout", "-q", "main")
     git(repo, "merge", "--no-commit", "--no-ff", "--no-verify", "feat")
     return check(open_core(repo))
+
+
+def test_a_branch_whose_landing_holds_nothing_is_told_so(repo: Path) -> None:
+    _branch(repo)
+    write(repo, "README.md", "hello\n")
+    commit(repo, "readme")
+    open_verify(open_core(repo)).run(full=True)
+    report, short, _ = _texts(repo)
+    assert short == "iaso merge-check: main..HEAD: nothing holds the merge"
+    assert report.exit == 0 == _at_the_commit(repo).exit
 
 
 def test_a_failing_test_the_landing_holds_on_is_foretold(repo: Path) -> None:
@@ -195,3 +206,26 @@ def test_a_question_and_an_unapproved_set_the_landing_holds_on_are_foretold(repo
     landing = _at_the_commit(repo)
     assert [q["key"] for q in landing.questions] == [q["key"] for q in report.questions]
     assert landing.unapproved_sets == report.unapproved_sets
+
+
+def test_source_no_requirement_owns_is_foretold(repo: Path) -> None:
+    """report-153f8f69: a changed source file no requirement owns holds the commit into main
+    unless a loop closed the branch (SR-200 EX-13); the branch's check names it."""
+    _branch(repo)
+    write(repo, "src/pkg/loose.py", "Y = 1\n")
+    commit(repo, "loose source")
+    report, short, full = _texts(repo)
+    assert report.exit == 0 and report.integrity == ()
+    assert short.splitlines()[0].endswith(owner_text.PREMERGE_LANDING_HELD)
+    for text in (short, full):
+        assert owner_text.PREMERGE_UNTRACED_PREVIEW_HEADER in text
+        assert "  untraced source src/pkg/loose.py: no requirement owns it" in text
+    assert "untraced src/pkg/loose.py: no read-back" not in full   # never "none of this holds"
+    landing = _at_the_commit(repo)
+    assert landing.exit == 1 and landing.untraced == ("src/pkg/loose.py",)
+    git(repo, "merge", "--abort")
+    git(repo, "checkout", "-q", "feat")
+    open_core(repo).log_append("events", "intent-closed", {
+        "intent": "INT-001", "head": git(repo, "rev-parse", "HEAD").strip()})
+    report, short, full = _texts(repo)      # EX-14: listed, and foretold as no hold
+    assert report.landing_untraced == () and "loose.py" not in short and "loose.py" in full

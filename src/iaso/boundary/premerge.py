@@ -934,7 +934,7 @@ def _untraced(core: Any, base: str, paths: Sequence[str], tips: Sequence[str],
     before = base_config(core, base)
     found = _not_copies_of_owned(core, untraced_paths(
         core, paths, configs=[core.config, before]))
-    return found if _untraced_holds(core, base, found, tips=tips, into_default=True) else []
+    return found if _untraced_holds(core, base, found, tips=tips) else []
 
 
 def open_questions_on(core: Any, required: Sequence[str]) -> list[dict[str, Any]]:
@@ -1402,6 +1402,10 @@ def hold_lines(report: Any, into: str) -> list[str]:
                              "not shown working" else owner_text.PREMERGE_PROOF_EVALUATOR
                              if r.get("evaluate") else owner_text.PREMERGE_PROOF_NOT_CONFIRMED)
                             .format(**r) for r in proofs]))
+    loose = getattr(report, "landing_untraced", ())
+    if loose:
+        out.append(owner_text.PREMERGE_UNTRACED_PREVIEW_HEADER)
+        out.extend(_capped([f"  {row}" for row in loose]))
     return out
 
 

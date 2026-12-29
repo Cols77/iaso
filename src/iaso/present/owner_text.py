@@ -162,6 +162,8 @@ PREMERGE_SET = "  \"{title}\" waits for the judge to approve: {waiting}"
 PREMERGE_HELD = "they hold the merge"   # DEC-271: only a merge into the default branch
 # SR-260 EX-36: a branch checked against the default branch is told what its landing holds on
 PREMERGE_WILL_HOLD = "they will hold the landing, not this check"
+PREMERGE_UNTRACED_PREVIEW_HEADER = ("source no requirement owns (it will hold the landing, not "
+                                    "this check):")
 PREMERGE_TESTS_PREVIEW_HEADER = "test evidence (it will hold the landing, not this check):"
 PREMERGE_LANDING_HELD = "nothing holds this check; the landing will be held on what follows"
 PREMERGE_QUESTION = ("  a question waits for you on \"{title}\"; the agent asks it with the "

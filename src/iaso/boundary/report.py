@@ -85,8 +85,9 @@ class MergeReport:
     # DEC-271: tests, questions and proofs hold only a merge into the default branch
     into_default: bool = True
     # SR-260 EX-36: a branch checked against the default branch; what only its landing holds on
-    # is foretold (tests, questions, sets, proofs) and never holds here
+    # is foretold (tests, questions, sets, proofs, ``landing_untraced``) and never holds here
     preview: bool = False
+    landing_untraced: tuple[str, ...] = ()
     # SR-516: an escalated set the range touches whose whole current membership the judge has
     # not approved, on a merge into the default branch (exit 4), or on its ``preview``
     unapproved_sets: tuple[Mapping[str, Any], ...] = ()   # {set, title, waiting}
@@ -132,7 +133,7 @@ def exit_code(report: MergeReport) -> int:
 def landing_holds(report: MergeReport) -> bool:
     """SR-260 EX-36: whether the landing this branch's check foretells would be held: the same
     report under the rule of a merge into the default branch."""
-    return report.preview and bool(exit_code(
+    return report.preview and bool(report.landing_untraced or exit_code(
         _replace(report, into_default=True)))
 
 
@@ -396,10 +397,12 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     problems, base_digests = log_integrity(
         core, base, only=None if coverage is None else set(paths))
     integrity = list(problems) + _validation_errors(core)
-    if _untraced_holds(core, base, untraced):
-        integrity += [f"{UNTRACED_HOLD}{p}: no requirement owns it and no intent loop closed "
-                      "this branch; record a requirement linked implemented_by it"
-                      for p in untraced]
+    loose = [f"{UNTRACED_HOLD}{p}: no requirement owns it and no intent loop closed "
+             "this branch; record a requirement linked implemented_by it"
+             for p in untraced] if (into_default or preview) and _untraced_holds(
+                 core, base, untraced) else []
+    if into_default:
+        integrity += loose
     id_collisions = _id_collisions(core, fork)
     glance = glance_rows(core, base_digests.get("events", set()))
     claims = claims_gate(core, fork)
@@ -470,6 +473,7 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
         not_shown=tuple(_not_shown(core, touched)),
         questions=tuple(questions), proofs=tuple(proofs),
         into_default=into_default, unapproved_sets=tuple(sets), preview=preview,
+        landing_untraced=tuple(loose) if preview else (),
         landed=() if coverage is None else tuple(coverage.covered), backlog=let_through)
     unmerged, conflicts = _merge_state(core, hook, settle)
     report = _replace(report, unmerged=tuple(unmerged), intent_conflicts=tuple(conflicts),
@@ -503,11 +507,10 @@ UNTRACED_HOLD = "untraced source "
 
 
 def _untraced_holds(core: Any, base: str, untraced: Sequence[str],
-                    tips: Sequence[str] = ("HEAD",), into_default: bool | None = None) -> bool:
+                    tips: Sequence[str] = ("HEAD",)) -> bool:
     """SR-200 EX-13 to EX-15, DEC-756: a merge into the default branch holds on untraced
     source unless a loop closed the branch (an ``intent-closed`` event whose head is in the
     range). shortcut: commits after the recorded head are not re-checked; upgrade if they escape."""
-    from iaso.boundary.premerge import default_branch_of
     from iaso.merge import GitError, _git
 
     def ancestor(a: str, b: str) -> bool:
@@ -518,14 +521,6 @@ def _untraced_holds(core: Any, base: str, untraced: Sequence[str],
             return False
 
     if not untraced:
-        return False
-    if into_default is None:   # the git hook says it; a run by hand reads the checkout
-        try:
-            here = _git(core, "symbolic-ref", "--short", "-q", "HEAD").strip()
-        except (GitError, OSError):
-            return False
-        into_default = here == default_branch_of(core.root)
-    if not into_default:
         return False
     for event in core.events_of(["intent-closed"]):
         head = str(event.payload.get("head") or "")
@@ -617,7 +612,8 @@ def _render(report: MergeReport) -> list[str]:
 
     out.extend(hold_lines(report, "the default branch"))
     held = [p for p in report.integrity if p.startswith(UNTRACED_HOLD)]
-    listed = () if held else report.untraced   # SR-200 EX-13: held ones are not "listed"
+    # SR-200 EX-13: held ones, here or at the landing, are not "listed"
+    listed = () if held or report.landing_untraced else report.untraced
     if report.awaiting or listed:
         out.append("listed for you (none of this holds the merge):")
         out.extend(_awaiting_lines(report))
