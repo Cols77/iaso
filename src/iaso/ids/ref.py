@@ -10,6 +10,7 @@ fetched. ``ids`` alone moves it (sp6 plan 3.1).
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from collections.abc import Mapping
 from pathlib import Path
@@ -25,7 +26,8 @@ class NoGit(RuntimeError):
 
 
 class CannotWrite(RuntimeError):
-    """git reads the repository but cannot write to it: a sandbox keeps ``.git`` read-only."""
+    """git reads the repository but cannot write to it, as when a sandbox keeps ``.git``
+    read-only."""
 
     exit_code = 2
 
@@ -35,8 +37,11 @@ class Moved(RuntimeError):
 
 
 def git(root: Path, *args: str, data: bytes | None = None) -> subprocess.CompletedProcess:
+    # no repository hook: serve() runs outside the sandbox, and an agent can write a hooks
+    # folder that lies in the work tree
     try:
-        return subprocess.run(["git", *args], cwd=root, input=data, capture_output=True)
+        return subprocess.run(["git", "-c", f"core.hooksPath={os.devnull}", *args], cwd=root,
+                              input=data, capture_output=True)
     except OSError as exc:  # git missing, or the root is gone
         raise NoGit(str(exc)) from exc
 

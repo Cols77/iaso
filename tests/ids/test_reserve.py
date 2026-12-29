@@ -211,3 +211,40 @@ def test_the_hook_runs_no_git_in_the_checkout_that_asks(tmp_path: Path, monkeypa
     assert ran and set(ran) == {root}
     assert [(r["id"], r["branch"], r["worktree"]) for r in ref_data(root)["recent"]] == [
         (i, "w", other.as_posix()) for i in ("INT-001", "SR-001", "SR-002")]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a shell script as git hook")
+def test_the_hooks_git_runs_no_hook_an_agent_can_write(tmp_path: Path) -> None:
+    """report-b9061526: ``core.hooksPath`` may lie in the work tree, which the agent writes."""
+    from iaso.awareness import inflight
+
+    root = make_repo(tmp_path / "r")
+    script = root / ".githooks" / "reference-transaction"
+    script.parent.mkdir()
+    script.write_text(f"#!/bin/sh\necho ran >> '{tmp_path / 'ran'}'\n", encoding="utf-8")
+    script.chmod(0o755)
+    run_git(root, "config", "core.hooksPath", ".githooks")
+    cache = IasoPaths(root).cache
+    cache.mkdir(parents=True, exist_ok=True)
+    (cache / "ids-wanted.json").write_text(json.dumps(
+        {"request": "a" * 32, "counts": {"requirement": 1}}), encoding="utf-8")
+    ids.serve(root)
+    inflight.update(root, lambda data: {**data, "claims": [{"id": "x", "branch": "main"}]})
+    assert ref_data(root)["high"]["SR"] == 1 and inflight.read(root)[1]["claims"]
+    assert not (tmp_path / "ran").exists()
+    run_git(root, "update-ref", "refs/x", "HEAD")      # the script does run for other writers
+    assert (tmp_path / "ran").exists()
+
+
+def test_a_request_the_hook_would_refuse_is_never_left(tmp_path: Path, monkeypatch) -> None:
+    from iaso.ids import ref
+
+    def refuse(*_a: object) -> str:
+        raise ref.CannotWrite("no space left on device")
+
+    root = make_repo(tmp_path / "r")
+    monkeypatch.setattr(ref, "update", refuse)
+    with pytest.raises(ref.CannotWrite, match="at most 50 IDs at once, not 51") as caught:
+        ids.reserve(IasoPaths(root), "requirement", 51)
+    assert "no space left" in str(caught.value) and "same command" not in str(caught.value)
+    assert not (IasoPaths(root).cache / "ids-wanted.json").exists()

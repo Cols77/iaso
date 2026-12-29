@@ -245,6 +245,12 @@ def _from_hook(paths: IasoPaths, counts: Mapping[str, int], why: Exception
                ) -> dict[str, list[str]]:
     """The IDs ``serve`` reserved for this checkout's request; without them, leave a request
     and raise ``CannotWrite``, which tells the agent to run its command again."""
+    from iaso.present.owner_text import ID_READ_ONLY, ID_TOO_MANY
+
+    reason = " ".join(str(why).split())
+    if sum(counts.values()) > _ref.RECENT_MAX:
+        raise _ref.CannotWrite(ID_TOO_MANY.format(
+            why=reason, n=sum(counts.values()), most=_ref.RECENT_MAX)) from why
     file = paths.cache / WANTED
     name = uuid.uuid4().hex   # not the process id: each sandboxed command counts its own from 1
     mine = file.with_name(f"{WANTED}.{name}")
@@ -264,9 +270,7 @@ def _from_hook(paths: IasoPaths, counts: Mapping[str, int], why: Exception
     mine.write_text(json.dumps({"request": name, "counts": dict(counts)}),
                     encoding="utf-8")
     os.replace(mine, file)
-    from iaso.present.owner_text import ID_READ_ONLY
-
-    raise _ref.CannotWrite(ID_READ_ONLY.format(why=" ".join(str(why).split()))) from why
+    raise _ref.CannotWrite(ID_READ_ONLY.format(why=reason)) from why
 
 
 def serve(root: Path) -> None:
