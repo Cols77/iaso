@@ -146,7 +146,7 @@ def _save(path: Path, row: dict[str, Any]) -> None:
 
 
 @contextlib.contextmanager
-def _locked(path: Path) -> Iterator[None]:
+def _locked(path: Path, pause: float = 0.005) -> Iterator[None]:
     """One writer at a time per case file: a sidecar made exclusively, holding its owner's
     token, removed only by its owner; one with an mtime older than LOCK_STALE_S is a dead
     holder's and is broken.
@@ -165,7 +165,7 @@ def _locked(path: Path) -> Iterator[None]:
                 if time.time() - lock.stat().st_mtime > LOCK_STALE_S:
                     lock.unlink()
                     continue
-            time.sleep(0.005)
+            time.sleep(pause)
     try:
         yield
     finally:
