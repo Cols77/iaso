@@ -101,6 +101,16 @@ CARD_SAY = ("  Ask the owner with the question tool ({ours}'s, {theirs}'s, or co
 CARD_SAY_COMBINED = ("  Ask the owner with the question tool ({ours}'s, {theirs}'s, or the "
                      "combined one): file your plain wording of {ic} first (/iaso conflicts "
                      "says how) and ask exactly what is filed; never in prose")
+# SR-703: the hold on starting or stretching the trial
+TRIAL_HOLDS = ("held for the owner: this merge starts, extends or widens the trial of relaxed "
+               "checks:")
+TRIAL_RELEASE = "  only the owner decides this; an agent asks them and waits"
+# SR-703: the trial's wording rule
+COMBINE_FIRST = ("The agent first writes one version that keeps everything both ask for; iaso "
+                 "applies it when the judge agrees, and the owner is asked only when it would "
+                 "drop something")
+COMBINED_KEEPS_BOTH = ("iaso: {record} \"{title}\" now holds the combined version: the judge finds "
+                       "it keeps everything both ask for; it is listed at the landing")
 CONFLICTS_HEADER = "intent conflicts wait for your choice (/iaso conflicts):"
 NO_CONFLICTS = "iaso: no intent conflict waits for you"
 # report-6b5d0287: never an all-clear over a pair no judge looked at (early.open_unjudged)

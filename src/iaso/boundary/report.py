@@ -91,6 +91,8 @@ class MergeReport:
     # own merge check already covered; left out of every section above
     landed: tuple[str, ...] = ()
     owner_holds: tuple[str, ...] = ()    # SR-539: not the owner's word (exit 1)
+    trial: tuple[str, ...] = ()          # SR-703: what the trial let through: listed only
+    trial_holds: tuple[str, ...] = ()    # SR-703: starts or stretches the trial (exit 1)
     # the listed backlog the pre-push hook let through (``backlog``): {at, proofs, sets, questions}
     backlog: Mapping[str, Any] = field(default_factory=dict)
 
@@ -114,7 +116,8 @@ def exit_code(report: MergeReport) -> int:
     if report.error:
         return 2
     if report.integrity or report.links or report.id_collisions or report.unmerged or \
-            report.stale_links or report.untested_links or report.owner_holds:
+            report.stale_links or report.untested_links or report.owner_holds or \
+            report.trial_holds:
         return 1
     main = report.into_default   # DEC-271: a work branch catching up holds on 1 and conflicts
     if main and (verification_holds(report.verification) or report.regressions or
@@ -155,7 +158,9 @@ def _escalated_sets(index: Mapping[str, Any]) -> dict[str, list[str]]:
 def _unapproved_sets(core: Any, base: str, paths: Sequence[str]) -> list[dict[str, Any]]:
     """SR-516: a set holds a landing on the members it adds or rewords since ``base``, each
     until an approval pins it as it reads now; on all its members when its own intent is
-    reworded. Refreshed links, and edits to the code a member covers, hold nothing here."""
+    reworded. Refreshed links, and edits to the code a member covers, hold nothing here. Nor
+    does a member another record replaced, once every record replacing it is approved: the
+    judge reads no replaced record, so nothing could ever approve it (report-5bc0be98)."""
     from iaso.capture.spec import escalated_sets, members
     from iaso.ids.collision import same_record
     from iaso.merge import GitError, _git
@@ -173,12 +178,25 @@ def _unapproved_sets(core: Any, base: str, paths: Sequence[str]) -> list[dict[st
             return True     # not there before: added
         return not same_record(before, (Path(core.root) / path).read_text(encoding="utf-8"))
 
+    by: dict[str, list[str]] = {}
+    for record in index.values():
+        for link in record.links:
+            if link.kind == "supersedes" and link.target.record:
+                by.setdefault(link.target.record, []).append(record.id)
+
+    def approved(record_id: str, seen: tuple[str, ...] = ()) -> bool:
+        if _set_confirmed(core, [record_id]):
+            return True
+        later = by.get(record_id)
+        return bool(later) and record_id not in seen and all(
+            approved(r, (*seen, record_id)) for r in later)
+
     out = []
     for anchor, linked_members in escalated_sets(core)[0].items():
         current = list(dict.fromkeys([*members(core, anchor), *linked_members]))
         # each member on its own approval: the judge approves them one by one (SR-248 EX-10)
         whole = reworded(anchor)
-        waiting = [m for m in current if (whole or reworded(m)) and not _set_confirmed(core, [m])]
+        waiting = [m for m in current if (whole or reworded(m)) and not approved(m)]
         if waiting:
             out.append({"set": anchor, "title": index[anchor].title, "waiting": waiting})
     return out
@@ -335,15 +353,17 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     changes and trailers, the commits it brought (their proofs) and the log entries it
     changed; when every commit of the range landed that way, full verification is not
     pending: nothing pushed awaits the suite."""
+    from iaso import trial
     from iaso.boundary.fidelity import decider_scores, fidelity_rows, repinned_unjudged
     from iaso.boundary.fullrun import full_run, record_merge_evidence
-    from iaso.boundary.gates import claims_gate, link_rows
+    from iaso.boundary.gates import claims_gate, link_rows, stale_fix
     from iaso.boundary.glance import glance_rows
     from iaso.boundary.premerge import (
         default_branch_of,
         delivered_proofs,
         held_work,
         merged_messages,
+        new_stale,
         open_questions_on,
         unstaged_iaso,
     )
@@ -358,6 +378,7 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
         touched_requirements,
     )
     from iaso.trace import untraced_paths
+    from iaso.trial_list import last_failures, split_links
 
     try:
         _git(core, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}")
@@ -392,6 +413,20 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     glance = glance_rows(core, base_digests.get("events", set()))
     claims = claims_gate(core, fork)
     links = link_rows(core, touched)
+    if hook and coverage is not None:
+        # SR-703 EX-13: a link its landing only listed holds the push, though that landing is
+        # covered. Asked of the links themselves: no date, switch or opt-out lifts it
+        index = core.index()
+        known = {r["link"] for r in links}
+        links += [{"link": r.link, "kind": "to", "target": r.what, "state": "stale",
+                   "moved": " and ".join(end for end, pin, now in zip(
+                       ("source", "target"), r.pin, r.now, strict=True) if pin != now),
+                   "fix": stale_fix(r.link)}
+                  for r in new_stale(core, fork, set(changed_paths(core, base)[0]), index)
+                  if r.link not in known]
+    if hook and links:
+        failed = last_failures(core, {r["link"] for r in links})
+        links = [{**r, "why": failed.get(r["link"], "")} for r in links]
 
     verification = _verification(core, touched, paths, fork)
     if (coverage is not None and not coverage.unchecked and not paths
@@ -425,6 +460,11 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
         here = ""
     default = default_branch_of(core.root)
     into_default = here == default
+    listed: list[str] = []
+    if not hook and trial.on("links"):     # the push check is not relaxed
+        held_links, listed = split_links(
+            core, {r["link"] for r in links if r["state"] == "stale"}, into_default)
+        links = [r for r in links if r["state"] != "stale" or r["link"] in held_links]
     # report-683650f8: a branch checked against the default branch previews the proofs its
     # landing will owe (listed, never held here: DEC-271), so none appears first at landing
     preview = not into_default and base.removeprefix("origin/") == default
@@ -475,13 +515,16 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     if not hook:   # the pre-push hook makes no live judge call; the pre-merge hook did these
         from iaso.boundary.premerge import drift_problems, owner_holds
 
-        report = _replace(report, **drift_problems(core, fork, paths))
+        report = _replace(report, **drift_problems(core, fork, paths, into_default))
+        report = _replace(report, trial=tuple(dict.fromkeys([*listed, *report.trial])))
         # SR-539 EX-1, EX-2: the staged tree, as at the merge hook; pre-push checks each ref itself
         try:
             tip = _git(core, "write-tree").strip()
         except (GitError, OSError):   # unmerged paths, which hold already
             tip = "HEAD"
-        report = _replace(report, owner_holds=tuple(owner_holds(Path(core.root), fork, tip)))
+        report = _replace(
+            report, owner_holds=tuple(owner_holds(Path(core.root), fork, tip)),
+            trial_holds=tuple(trial.holds(Path(core.root), fork, tip)) if into_default else ())
     code = exit_code(report)
     evidence = None
     if code == 0 and run_full and identity is not None:

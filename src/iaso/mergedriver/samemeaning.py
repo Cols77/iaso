@@ -2,7 +2,7 @@
 by iaso itself: main's wording is kept (whichever side main is in the merge) and the other
 wording is noted on the record. A judge reads by meaning (no word rules); a difference in an
 example or a decision's answer, an unreachable judge or a doubt leaves the conflict open for the
-owner."""
+owner. During the trial (SR-703) a second reading may apply the agent's combined version."""
 
 from __future__ import annotations
 
@@ -11,28 +11,81 @@ import json
 from pathlib import Path
 from typing import Any
 
+from iaso import trial
 from iaso.contracts import IntentConflict, Job
+from iaso.trial_list import BY
 
 KIND = "samemeaning"
+KEEPS = "keepsboth"
 NEVER = ("chosen", "body")   # a decision's answer; the notes are merged by text
 
 
-def _same(core: Any, dispatcher: Any, name: str, ours: str, theirs: str) -> bool:
+def _says(dispatcher: Any, kind: str, answer_key: str, inputs: dict[str, Any]) -> bool:
+    """The judge's plain yes to ``kind``'s one question; anything else is a no."""
     from iaso.understand import agents
     from iaso.understand import schema as schema_check
 
-    inputs = {"field": name, "ours": ours, "theirs": theirs}
     digest = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode("utf-8")).hexdigest()
     schema = json.loads((Path(__file__).resolve().parent.parent / "understand" / "schemas"
-                         / f"{KIND}.json").read_text(encoding="utf-8"))
-    job = Job(id=f"{KIND}-{digest[:16]}", kind=KIND, schema=schema["id"], inputs=inputs)
-    answer = dict(dispatcher.run(job, system=agents.load(KIND),
+                         / f"{kind}.json").read_text(encoding="utf-8"))
+    job = Job(id=f"{kind}-{digest[:16]}", kind=kind, schema=schema["id"], inputs=inputs)
+    answer = dict(dispatcher.run(job, system=agents.load(kind),
                                  user=json.dumps(inputs, ensure_ascii=False, indent=1),
                                  schema=schema, on_step=lambda step: None))
-    return not schema_check.problems(answer, schema) and answer.get("same_meaning") is True
+    return not schema_check.problems(answer, schema) and answer.get(answer_key) is True
+
+
+def _fixed(value: Any) -> Any:
+    """What a combined version may not touch in ``value``: everything but plain wording. An
+    example's id and the owner's quote in it are not wording."""
+    if isinstance(value, dict):
+        return {k: v for k, v in value.items() if k not in ("given", "when", "then", "criterion")}
+    plain = isinstance(value, str) or (isinstance(value, list)
+                                       and all(isinstance(v, str) for v in value))
+    return type(value) if plain else [value]
+
+
+def combinable(core: Any, conflict: IntentConflict) -> bool:
+    """SR-703: the trial lets one combined version settle this clash. Never for a decision's
+    answer, the notes, the owner's own words or a part one side removed."""
+    return trial.on("wording") and bool(conflict.fields) and all(
+        n not in (*NEVER, "quote") and v.get("ours") is not None
+        and _fixed(v["ours"]) == _fixed(v.get("theirs")) for n, v in conflict.fields.items())
+
+
+def settle_combined(core: Any, conflict: IntentConflict) -> bool:
+    """SR-703 EX-6, EX-7: apply the agent's combined version when the judge finds, field by
+    field, that it keeps everything both sides ask for. A no or no judge: the owner is asked.
+    Never where the owner already chose a side (``answer.settling``)."""
+    from iaso.awareness.answer import settling
+    from iaso.mergedriver import conflicts as cf
+
+    values = (conflict.proposed or {}).get("fields")
+    if not isinstance(values, dict) or not combinable(core, conflict) or any(
+            _fixed(values.get(n)) != _fixed(v["ours"]) for n, v in conflict.fields.items()) \
+            or settling(core, conflict) is not None:
+        return False
+    try:
+        from iaso.understand.dispatch import configured
+
+        dispatcher = configured(core)
+        if dispatcher.available() is not None or not all(
+                _says(dispatcher, KEEPS, "keeps_both", {
+                    "field": n, "ours": v["ours"], "theirs": v["theirs"],
+                    "combined": values.get(n)}) for n, v in conflict.fields.items()):
+            return False
+    except Exception:  # noqa: BLE001 - no judge, no settling: the owner is asked
+        return False
+    cf.apply_choice(core, conflict, "combined", by=BY)
+    return True
 
 
 def settle(core: Any, conflict: IntentConflict) -> bool:
+    """The clash is settled with no question: one meaning in two wordings, or the trial's rule."""
+    return _settle_same(core, conflict) or settle_combined(core, conflict)
+
+
+def _settle_same(core: Any, conflict: IntentConflict) -> bool:
     """Keep ours when every conflicting field is a text the judge reads as the same thing."""
     from iaso.mergedriver import conflicts as cf
 
@@ -47,7 +100,8 @@ def settle(core: Any, conflict: IntentConflict) -> bool:
         dispatcher = configured(core)
         if dispatcher.available() is not None:
             return False
-        if not all(_same(core, dispatcher, n, str(v["ours"]), str(v["theirs"]))
+        if not all(_says(dispatcher, KIND, "same_meaning",
+                         {"field": n, "ours": v["ours"], "theirs": v["theirs"]})
                    for n, v in fields.items()):
             return False
     except Exception:  # noqa: BLE001 - no judge, no settling: the owner is asked

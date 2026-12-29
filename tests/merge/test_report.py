@@ -139,6 +139,35 @@ def test_ex6_a_record_the_landing_adds_to_a_set_holds_until_approved(base) -> No
 
 
 @pytest.mark.sr("SR-516")
+def test_a_replaced_member_holds_only_until_its_replacement_is_approved(base) -> None:
+    """report-5bc0be98: the judge reads no replaced record, so it could never be approved and
+    held the landing for ever. An attempt to slip one past, an unapproved record that says it
+    replaces it, or two that replace each other, still holds."""
+    root, _ = base
+    _escalated(root)
+    sha = commit(root, "escalated set")
+    for n in (2, 3):
+        write(root, f".iaso/decisions/DEC-00{n}.md",
+              f"---\nid: DEC-00{n}\ntitle: Choice {n}\nquestion: Which choice?\n"
+              f"chosen: Option {n}.\nmatters: true\n---\n")
+    open_core(root).add_link("DEC-002", "derives_from", Target(record="INT-002"))
+    open_core(root).add_link("DEC-003", "supersedes", Target(record="DEC-002"))
+
+    def waiting() -> list[str]:
+        return [m for s in merge_report(open_core(root), sha, run_full=False).unapproved_sets
+                for m in s["waiting"]]
+
+    assert "DEC-002" in waiting()
+    approvals.approve(open_core(root), ["DEC-003"])
+    assert waiting() == []
+    write(root, ".iaso/decisions/DEC-003.md", (root / ".iaso/decisions/DEC-003.md").read_text()
+          .replace("Option 3.", "Option 4."))
+    assert "DEC-002" in waiting()                       # reworded: its approval is gone
+    open_core(root).add_link("DEC-002", "supersedes", Target(record="DEC-003"))
+    assert "DEC-002" in waiting()
+
+
+@pytest.mark.sr("SR-516")
 def test_ex1_attempt_changing_only_the_set_is_held_too(base) -> None:
     """An attempt to get past the hold: touch no member's code, only the set's own intent."""
     root, _ = base
