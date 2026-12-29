@@ -1,8 +1,8 @@
 """The one question a loop opens with: how strictly iaso checks it. The owner's pick is a preset
 of ``levels`` for that loop: the answer hook sets it (``answered``), never the agent. Because the
-owner picked it, it also reaches the merge of the loop's branch (``confirmed``): git keeps which
-loop a branch belongs to in the branch's own settings, and the pick is read from the logged
-answer, not from a file the agent can write."""
+owner picked it, it also reaches the merge of the loop's branch (``picks``): git keeps which loops
+a branch holds in the branch's own settings, and each pick is read from the logged answer, not
+from a file the agent can write. Of several loops the strictest counts."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ PROFILES = {
              "and iaso's judge asks you what it doubts. The strictest and the slowest."),
 }
 RECOMMENDED = " (Recommended)"
-_KEY = "iasoloop"       # git config branch.<name>.iasoloop: the loop's digest
+_KEY = "iasoloop"       # git config branch.<name>.iasoloop, one line a loop (``_id``)
 
 
 def attended() -> bool:
@@ -39,11 +39,13 @@ def attended() -> bool:
         or bool(codex_thread() or os.environ.get("HERMES_SESSION_ID"))
 
 
-def ask(path: Path, goal: str, recommend: str = "", why: str = "") -> dict[str, Any] | None:
+def ask(path: Path, goal: str, recommend: str = "", why: str = "",
+        again: bool = False) -> dict[str, Any] | None:
     """The question for the question tool about the loop kept in ``path``, or None when it was
-    asked before."""
+    asked before, unless ``again``: until its answer, an earlier pick holds."""
     data = files.read_json(path)
-    if data.get("profile"):
+    held = data.get("profile") or {}
+    if held and not again:
         return None
     machine = levels.machine_preset()
     if recommend not in PROFILES:
@@ -59,7 +61,8 @@ def ask(path: Path, goal: str, recommend: str = "", why: str = "") -> dict[str, 
         options.append({"label": label + RECOMMENDED, "description":
                         f"{does} Recommended: {why.rstrip('.')}."} if name == recommend
                        else {"label": label, "description": does})
-    files.write_json_atomic(path, {**data, "profile": {"asked": text, "recommended": recommend}})
+    files.write_json_atomic(path, {**data, "profile": {
+        **held, "asked": text, "recommended": recommend}})
     return {"questions": [{"question": text, "header": "Checks", "multiSelect": False,
                            "options": options}]}
 
@@ -87,11 +90,10 @@ def answered(core: Any, session: str, entries: Sequence[dict[str, Any]],
             lines.append("iaso: no level of checks was picked, so this machine's settings hold "
                          "for the loop. Tell the owner, and go on")
             continue
-        entry["profile"] = {"name": name, "loop": data["digest"]}
+        entry["profile"] = {"name": name, "loop": _id(data)}
         models = (data.get("levels") or {}).get("models")
-        cmd_intent.save(path, {**data, "levels": {
+        cmd_intent.save(path, {**data, "profile": {**data["profile"], "picked": name}, "levels": {
             "preset": name, **({"models": models} if models else {})}})
-        bind(root, data["digest"])
         levels.LOOP_SESSION = session
         levels.free_stage(root)
         lines.append(f"iaso: this loop runs with: {PROFILES[name][0]}. "
@@ -106,31 +108,47 @@ def _git(root: Path | str, *args: str) -> str:
         return ""
 
 
-def bind(root: Path | str, digest: str) -> None:
-    """The branch of this work copy is the loop's: its merge follows the owner's pick. A loop
-    still in main's checkout has no branch yet; the takeover into a work copy binds it."""
-    branch = _git(root, "symbolic-ref", "--short", "-q", "HEAD")
-    if branch and (Path(root) / ".git").is_file():
-        _git(root, "config", f"branch.{branch}.{_KEY}", digest)
+def _branch(root: Path | str) -> str:
+    return _git(root, "symbolic-ref", "--short", "-q", "HEAD")
 
 
-def confirmed(root: Path | str, branch: str = "") -> str:
-    """The profile the owner picked for the loop of ``branch`` (default: the one checked out),
-    "" without one: a batch of several loops, or a branch made by hand."""
+def _id(data: Mapping[str, Any]) -> str:
+    """The loop: its message, and when it opened, as the same words may open another."""
+    return f"{data['digest']} {data.get('opened_at') or ''}".strip()
+
+
+def bind(root: Path | str, data: Mapping[str, Any]) -> None:
+    """The branch of this work copy holds the loop's work, beside that of any loop before it. A
+    loop still in main's checkout has no branch yet: the takeover into a work copy binds it."""
+    branch = _branch(root) if (Path(root) / ".git").is_file() else ""
+    key = f"branch.{branch}.{_KEY}"
+    if branch and _id(data) not in _git(root, "config", "--get-all", key).splitlines():
+        _git(root, "config", "--add", key, _id(data))
+
+
+def unbind(root: Path | str) -> None:
+    if branch := _branch(root):
+        _git(root, "config", "--unset-all", f"branch.{branch}.{_KEY}")
+
+
+def picks(root: Path | str, branch: str = "") -> list[str]:
+    """The owner's pick for each loop whose work ``branch`` holds (default: the one checked out),
+    "" for a loop they picked nothing for. No loop is known of a branch made by hand or a batch."""
     from iaso import log
     from iaso.api import open_core
 
-    branch = (branch or _git(root, "symbolic-ref", "--short", "-q", "HEAD")).removeprefix(
-        "refs/heads/")
-    digest = _git(root, "config", "--get", f"branch.{branch}.{_KEY}") if branch else ""
-    if not digest:
-        return ""
+    branch = (branch or _branch(root)).removeprefix("refs/heads/")
+    loops = _git(root, "config", "--get-all", f"branch.{branch}.{_KEY}").splitlines() \
+        if branch else []
+    if not loops:
+        return []
     paths = open_core(Path(root)).paths
-    picks: list[tuple[str, str]] = []
+    found: dict[str, tuple[str, str]] = {}
     for entry in [*log.read_kinds(paths, "events", ("question-answer",)),
                   *log.kinds_of_other_checkouts(paths, ("question-answer",))]:
         pick = entry.payload.get("profile")
-        if isinstance(pick, Mapping) and pick.get("loop") == digest \
-                and pick.get("name") in PROFILES and not entry.payload.get("non_answer"):
-            picks.append((str(entry.at), str(pick["name"])))
-    return max(picks)[1] if picks else ""
+        if isinstance(pick, Mapping) and pick.get("name") in PROFILES \
+                and not entry.payload.get("non_answer"):
+            loop = str(pick.get("loop"))
+            found[loop] = max(found.get(loop, ("", "")), (str(entry.at), str(pick["name"])))
+    return [found.get(loop, ("", ""))[1] for loop in loops]

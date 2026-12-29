@@ -21,7 +21,8 @@ import json
 import os
 import re
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 BLOCK, WARN, SILENT, OFF = LEVELS = ("block", "warn", "silent", "off")
@@ -90,7 +91,7 @@ HOST = ""       # who runs iaso now, for the journal; the hook runner sets both
 SESSION = ""
 LOOP_SESSION = ""   # the session a loop command names with --session: that loop's levels count
 MERGING = ""        # the branch whose merge is checked
-_PICKED: dict[tuple[str, str], str] = {}    # what the owner picked for a branch, read once
+_PICKED: dict[tuple[str, str], list[str]] = {}  # the picks for a branch's loops, read once
 OPENING: dict[str, str] = {}    # the levels of the loop this very command opens
 HINT_WIDTH = 300
 HINTS_A_CALL = 3
@@ -228,18 +229,32 @@ def level(name: str, root: Path | str) -> str:
         raise KeyError(name)
     machines = any(_covers(p, name) for p in (MACHINE_ONLY if _work_copy(root) else MAIN_TOO))
     loop, machine = {} if machines else _loop(root), _safe(machine_file())
-    if name.startswith("merge.") and name != "merge.owner-words" and (picked := _pick(root)):
-        loop = {"preset": picked}
-    names = [n for n in (name, FOLLOWS.get(name)) if n]
-    return max((_of(loop, n) or _of(machine, n) or BLOCK for n in names), key=LEVELS.index)
+    loops = [loop]
+    if name.startswith("merge.") and name != "merge.owner-words":
+        # each loop's work keeps the owner's pick for it; one without a pick, the machine's
+        loops = [{"preset": p} if p else {} for p in _picks(root)] or loops
+    return max((min((_of(held, n) or _of(machine, n) or BLOCK for held in loops),
+                    key=LEVELS.index) for n in (name, FOLLOWS.get(name)) if n), key=LEVELS.index)
 
 
-def _pick(root: Path | str) -> str:
+@contextmanager
+def merging(branch: str) -> Iterator[None]:
+    """The merge or push of ``branch`` is checked: the picks for its loops count, not those for
+    the branch checked out here."""
+    global MERGING
+    before, MERGING = MERGING, branch
+    try:
+        yield
+    finally:
+        MERGING = before
+
+
+def _picks(root: Path | str) -> list[str]:
     key = (str(root), MERGING)
     if key not in _PICKED:
         from iaso.understand import profile
 
-        _PICKED[key] = profile.confirmed(root, MERGING)
+        _PICKED[key] = profile.picks(root, MERGING)
     return _PICKED[key]
 
 
@@ -401,15 +416,22 @@ def asked(lines: Iterable[str], models: str = "") -> dict[str, str]:
 
 
 def set_loop(root: Path | str, lines: Iterable[str], models: str = "") -> dict[str, str]:
-    """Give this session's open loop its levels, replacing the old; no line clears them."""
+    """Give this session's open loop its levels, replacing the old; no line clears them, save
+    when only the models are named. Not where the owner picked them: only they change that."""
     from iaso.understand.files import write_json_atomic
 
+    lines = list(lines)
     held = asked(lines, models)
     got = _open_loop(root)
     if got is None:
         raise ValueError("no intent loop of this session is open here, and only a loop has "
                          "levels of its own")
     path, data = got
+    if (picked := (data.get("profile") or {}).get("picked")) and (lines or not models):
+        raise ValueError(f"the owner picked how strictly this loop is checked ({picked}); to "
+                         "change it, ask them again: iaso intent open --wait --ask-again")
+    if models and not lines:
+        held = {**(data.get("levels") or {}), **held}
     write_json_atomic(path, {**data, "levels": held})
     free_stage(root)
     return held
@@ -425,12 +447,14 @@ def free_stage(root: Path | str) -> None:
 
 def clear_loop(root: Path | str) -> None:
     """The branch of this work copy landed, whichever session landed it: no loop left in the
-    copy keeps its levels."""
+    copy keeps its levels, and what is added to the branch later has no pick."""
     from iaso.paths import state_dir
+    from iaso.understand import profile
     from iaso.understand.files import write_json_atomic
 
     if not _work_copy(root):
         return
+    profile.unbind(root)
     for path in (state_dir(Path(root)) / "session").glob("*/intent/*.json"):
         try:
             data = json.loads(path.read_text(encoding="utf-8"))

@@ -97,7 +97,7 @@ def test_only_a_logged_answer_softens_a_merge(
     repo, path, asked = opened
     monkeypatch.setattr(levels, "SESSION", SESSION)
     git(repo, "checkout", "-q", "-b", "intent/x")
-    git(repo, "config", "branch.intent/x.iasoloop", files.read_json(path)["digest"])
+    git(repo, "config", "branch.intent/x.iasoloop", profile._id(files.read_json(path)))
     levels.set_loop(repo, ["trial"])                        # the agent's own choice
     assert levels.level("merge.tests", repo) == "block"
     levels.forget()
@@ -106,10 +106,112 @@ def test_only_a_logged_answer_softens_a_merge(
     assert levels.level("merge.owner-words", repo) == "block"
 
 
+@pytest.fixture
+def bound(opened: tuple, hook_input: Any, tmp_path: Path,
+          monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, Path]:
+    """The owner picked hints only, and the loop went on in a work copy on intent/x."""
+    repo, path, asked = opened
+    _answer(repo, hook_input, asked, "Hints only")
+    copy = tmp_path / "copy"
+    git(repo, "worktree", "add", "-q", "-b", "intent/x", str(copy))
+    assert _run(copy, "adopt") == 0
+    monkeypatch.setattr(levels, "SESSION", SESSION)
+    assert _at(copy) == "warn"
+    return repo, copy, path
+
+
+def _at(root: Path, branch: str = "") -> str:
+    levels.forget()
+    with levels.merging(branch):
+        return levels.level("merge.tests", root)
+
+
+def _second(copy: Path, engine: Any, capsys: pytest.CaptureFixture[str]) -> dict | None:
+    """A second loop in the same work copy, and the question it asked."""
+    engine.dispatcher.script = {"clarify": NO_GAP}
+    _say(copy, "/iaso intent add divide next to subtract")
+    worker.run_once(open_core(copy), SESSION)
+    capsys.readouterr()
+    assert _run(copy, "open", "--wait", "--timeout", "5") == 0
+    first = capsys.readouterr().out.splitlines()[0]
+    return json.loads(first) if first.startswith("{") else None
+
+
+@pytest.mark.parametrize("attended", ["1", ""])
+def test_a_pick_reaches_no_later_loop_on_the_branch(
+        bound: tuple, engine_standins: Any, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str], attended: str) -> None:
+    repo, copy, _ = bound
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ATTENDED", attended)
+    assert bool(_second(copy, engine_standins, capsys)) == bool(attended)
+    assert _at(repo, "intent/x") == "block"
+
+
+def test_the_strictest_of_a_branchs_picks_counts(
+        opened: tuple, hook_input: Any, tmp_path: Path, engine_standins: Any,
+        capsys: pytest.CaptureFixture[str]) -> None:
+    repo, _path, asked = opened
+    machine("preset: trial")
+    _answer(repo, hook_input, asked, "Every check stops")
+    copy = tmp_path / "copy"
+    git(repo, "worktree", "add", "-q", "-b", "intent/x", str(copy))
+    assert _run(copy, "adopt") == 0
+    _answer(copy, hook_input, _second(copy, engine_standins, capsys), "Hints only")
+    assert _at(repo, "intent/x") == "block" and _at(repo, "main") == "warn"
+
+
+def test_a_pick_is_over_at_the_landing_and_follows_a_rename(bound: tuple) -> None:
+    from iaso import stages
+
+    repo, copy, _ = bound
+    git(copy, "branch", "-m", "intent/x", "intent/y")
+    assert _at(repo, "intent/y") == "warn" and _at(repo, "intent/x") == "block"
+    stages.close(copy)
+    assert _at(repo, "intent/y") == "block"
+
+
+@pytest.mark.parametrize("extra", [
+    (), ("--models", "claude-opus-5-6"), ("--levels", "trial")])
+def test_opening_again_keeps_the_owners_pick(
+        opened: tuple, hook_input: Any, capsys: pytest.CaptureFixture[str],
+        extra: tuple) -> None:
+    repo, path, asked = opened
+    _answer(repo, hook_input, asked, "Every check stops")
+    worker.run_once(open_core(repo), SESSION)
+    capsys.readouterr()
+    assert _run(repo, "open", "--wait", "--timeout", "5", *extra) == 0
+    assert files.read_json(path)["levels"] == {"preset": "full", "models": "claude-opus-5-6"}
+    assert ("the owner picked" in capsys.readouterr().out) == ("--levels" in extra)
+    assert _run(repo, "open", "--wait", "--ask-again") == 0
+    _answer(repo, hook_input, json.loads(capsys.readouterr().out.splitlines()[0]), "Hints only")
+    assert files.read_json(path)["levels"]["preset"] == "trial"
+
+
+def test_a_push_follows_each_branchs_own_pick(
+        bound: tuple, monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from iaso.boundary import cli, prepush
+
+    _repo, copy, _ = bound
+    seen: list[str] = []
+
+    def report(core: Any, *_a: object, **_k: object) -> SimpleNamespace:
+        seen.append(levels.level("merge.tests", core.root))
+        return SimpleNamespace(backlog={}, full_run={}, exit=0)
+
+    monkeypatch.setattr(cli, "_print_report", report)
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    monkeypatch.setattr(prepush, "hook_bases", lambda *_a: [
+        ("refs/heads/main", "one"), ("refs/heads/intent/x", "two"), ("HEAD", "three")])
+    assert cli._check_push(open_core(copy), True) == 0
+    assert seen == ["block", "warn", "warn"]
+
+
 def test_another_answer_picks_nothing(opened: tuple, hook_input: Any) -> None:
     repo, path, asked = opened
     said = _answer(repo, hook_input, asked, "whatever you like")
-    assert "levels" not in files.read_json(path) and "Hints only" not in said
+    assert "preset" not in files.read_json(path)["levels"] and "Hints only" not in said
 
 
 def test_every_profile_is_a_preset() -> None:

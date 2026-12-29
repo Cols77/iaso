@@ -637,10 +637,19 @@ def _record_file(path: str) -> bool:
     return path.endswith(".md") and path.startswith(tuple(f".iaso/{d}/" for d in RECORD_DIRS))
 
 
-def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
-                 operation: str = "merge", unstaged: tuple[str, ...] = (),
-                 unreadable: tuple[Mapping[str, Any], ...] | None = None,
-                 settled: tuple[str, ...] = (), hook: str | None = None) -> PremergeReport:
+def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]],
+                 **how: Any) -> PremergeReport:
+    """``_checked``, with the levels the owner picked for the loops of the branch merged."""
+    from iaso import levels
+
+    with levels.merging(", ".join(name for _, name in heads)):
+        return _checked(core, base, heads, **how)
+
+
+def _checked(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
+             operation: str = "merge", unstaged: tuple[str, ...] = (),
+             unreadable: tuple[Mapping[str, Any], ...] | None = None,
+             settled: tuple[str, ...] = (), hook: str | None = None) -> PremergeReport:
     """The check of ``heads`` merging into ``base``: ``HEAD`` and the staged result while a
     merge is in progress; for a fast-forward, the commit it left against the one before."""
     from dataclasses import replace
@@ -657,8 +666,6 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
         unreadable = tuple(_unreadable(core))
     ours = labels_of(root, [])[0]
     theirs = ", ".join(name for _, name in heads)
-
-    levels.MERGING = theirs     # the owner's pick for that loop reaches its own merge
     if operation == "fast-forward":
         changed = _git(root, "diff", "--name-only", "-z", base, heads[0][0]) or ""
     else:

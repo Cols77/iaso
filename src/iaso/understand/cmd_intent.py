@@ -165,6 +165,9 @@ def open_loop(root: Path, session: str, digest: str, at: str = "") -> Path:
             "stages": {stage: {"state": "open"} for stage in STAGES}, "tasks": None,
             "stopped": None})
         _set_stage(root, "", "clarify")
+        from iaso.understand import profile
+
+        profile.bind(root, files.read_json(path))
     return path
 
 
@@ -391,7 +394,10 @@ def cmd_open(core: Any, args: argparse.Namespace) -> int:
              args.as_json)
         return 0
     # before the loop exists: the check of the request has a level too
-    levels.OPENING = levels.asked(args.levels, args.models)
+    wanted = levels.asked(args.levels, args.models)
+    before = levels._open_loop(root)
+    if not (before and (before[1].get("profile") or {}).get("picked")):
+        levels.OPENING = wanted
     outcome = cmd_clarify.wait(core, session, timeout=args.timeout, stream=sys.stderr)
     logged = cmd_clarify.latest_prompt(core, session)
     opened = None
@@ -403,11 +409,14 @@ def cmd_open(core: Any, args: argparse.Namespace) -> int:
     if opened:
         outcome = ready_in_loop(root, str(logged.get("session") or session or "default"), outcome)
     if opened:
-        if levels.OPENING:
-            levels.LOOP_SESSION = opened.parent.parent.name     # the loop just opened, no other
-            levels.set_loop(root, args.levels, args.models)
-            levels.OPENING = {}
         lines = [*outcome.lines, "iaso: intent loop open: " + opened.as_posix()]
+        levels.OPENING = {}
+        if wanted:
+            levels.LOOP_SESSION = opened.parent.parent.name     # the loop just opened, no other
+            try:
+                levels.set_loop(root, args.levels, args.models)
+            except ValueError as exc:       # the owner's pick stands, and the loop is open
+                lines.append(f"iaso: {exc}")
         lines += [*filter(None, [levels.notice(root)]), *levels.hints(root)]
     else:   # report-b04c212a: with no loop, never "start building"
         lines = [NO_LOOP if line == cmd_clarify.READY else line for line in outcome.lines]
@@ -425,6 +434,7 @@ ASK_PROFILE = ("iaso: ask the owner exactly this with the question tool, the tex
 def _profile_question(core: Any, session: str | None, args: argparse.Namespace) -> Any:
     """The question a loop opens with, asked before iaso checks anything: that check follows the
     answer. None when it was asked, when nobody is there, or when no loop was commanded."""
+    from iaso import levels
     from iaso.understand import clarify, cmd_clarify, profile
 
     logged = cmd_clarify.latest_prompt(core, session)
@@ -433,7 +443,11 @@ def _profile_question(core: Any, session: str | None, args: argparse.Namespace) 
         return None
     path = open_loop(Path(core.root), str(logged.get("session") or session or "default"),
                      str(logged["digest"]), str(logged.get("at") or ""))
-    return profile.ask(path, words, args.profile, args.why)
+    question = profile.ask(path, words, args.profile, args.why, again=args.ask_again)
+    if question and args.models:
+        levels.LOOP_SESSION = path.parent.parent.name
+        levels.set_loop(core.root, (), args.models)
+    return question
 
 
 def cmd_review_plan(core: Any, args: argparse.Namespace) -> int:
@@ -1330,9 +1344,9 @@ def cmd_adopt(core: Any, args: argparse.Namespace) -> int:
     print(f"iaso: {data.get('intent') or 'the loop'} taken over from session {old_session}")
     from iaso.understand import profile
 
-    if data.get("profile"):
-        profile.bind(root, data["digest"])
-    elif data.get("idea") and profile.attended():     # opened on an idea: nobody was asked yet
+    profile.bind(root, data)
+    # opened on an idea: nobody was asked yet
+    if not data.get("profile") and data.get("idea") and profile.attended():
         print(json.dumps(profile.ask(mine, str(data["idea"].get("text") or "")),
                          ensure_ascii=False), ASK_PROFILE.split(" Then run")[0], sep="\n")
     return 0
@@ -1397,7 +1411,7 @@ def cmd_drop(core: Any, args: argparse.Namespace) -> int:
     from iaso import stages
 
     for r in {_r, *(r for r, _ in holders)}:
-        stages.close(r)   # SR-589: a dropped loop, like a landed one, leaves nothing locked
+        stages.close(r, landed=False)   # SR-589: a dropped loop leaves nothing locked either
     for r, held_by in holders:
         reset_head(r, held_by)
         held = gate.state(r, held_by)
@@ -1447,6 +1461,8 @@ def run(command: str, argv: list[str]) -> int:
     opener.add_argument("--models", default="", help="the models the loop will run on")
     opener.add_argument("--profile", default="", choices=("", "trial", "landing", "full"),
                         help="the profile you recommend in the question the loop opens with")
+    opener.add_argument("--ask-again", action="store_true",
+                        help="put that question again: the owner wants another profile")
     opener.add_argument("--why", default="", help="why you recommend it, in one short sentence")
     gater = verbs.add_parser("gate")
     gater.add_argument("stage", choices=("clarify", "plan"))
