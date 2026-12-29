@@ -308,3 +308,60 @@ def test_sr403_ex4_the_latest_run_of_a_test_that_exists_stays(repo: Path) -> Non
     put(repo, "test-run", _run("tests/test_a.py::test_a", "r1"))
     compact(repo)
     assert len(live(repo, "test-run")) == 1 and segment(repo, "test-run") == []
+
+
+# --- an undo and the approvals it takes back (DEC-1196)
+
+
+def _approval(root: Path, *ids: str, at: str = OLD, hashes: dict[str, str] | None = None) -> str:
+    index = open_core(root).index()
+    return put(root, "approval", {"by": "auto-model", "records": [
+        {"id": i, "hash": (hashes or {}).get(i, index[i].hash)} for i in ids]}, at=at)["digest"]
+
+
+def _undo(root: Path, record_id: str, at: str) -> str:
+    return put(root, "revocation", {
+        "by": "undone", "via": "typed", "prompt_digest": "sha256:" + "a" * 64,
+        "records": [{"id": record_id, "hash": open_core(root).index()[record_id].hash}]},
+        at=at)["digest"]
+
+
+def _in_force(root: Path, write_record) -> None:
+    for i in ("SR-001", "SR-002"):
+        write_record(root, record(i, f"rule {i}", statement="s", examples=[ex(1)]))
+
+
+def test_an_undo_leaves_with_the_approvals_it_took_back(repo: Path, write_record) -> None:
+    """Though their record is still in force: neither says anything any more."""
+    _in_force(repo, write_record)
+    gone = [_approval(repo, "SR-001"), _approval(repo, "SR-001", at="2026-10-02T10:00:00Z")]
+    undo = _undo(repo, "SR-001", "2026-10-03T10:00:00Z")
+    again = _approval(repo, "SR-001", at="2026-10-04T10:00:00Z")
+    other = _approval(repo, "SR-002")
+    compact(repo)
+    assert {e["digest"] for e in segment(repo, "approval")} == set(gone)
+    assert [e["digest"] for e in segment(repo, "revocation")] == [undo]
+    assert {e.digest for e in open_core(repo).log_read("events", ["approval"])
+            if ":" not in e.name} == {again, other}
+    assert errors(repo) == [] and compact(repo) == []
+
+
+@pytest.mark.parametrize("why", ["it approves another record too", "it took nothing back"])
+def test_an_undo_stays_while_an_approval_it_took_back_does(
+        repo: Path, write_record, why: str) -> None:
+    _in_force(repo, write_record)
+    if why == "it took nothing back":
+        _approval(repo, "SR-001", hashes={"SR-001": "sha256:" + "0" * 64})
+    else:
+        _approval(repo, "SR-001", "SR-002")
+    _undo(repo, "SR-001", "2026-10-03T10:00:00Z")
+    assert compact(repo) == []
+
+
+def test_an_undo_that_counts_for_nothing_archives_no_approval(repo: Path, write_record) -> None:
+    _in_force(repo, write_record)
+    _approval(repo, "SR-001")
+    put(repo, "revocation", {"by": "owner", "records": [
+        {"id": "SR-001", "hash": open_core(repo).index()["SR-001"].hash}]},
+        at="2026-10-03T10:00:00Z")          # no proof of it here
+    assert compact(repo) == []

@@ -330,7 +330,10 @@ def remaining_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
                 approvals.append((record_hash, by, entry))
             elif approvals:
                 kept = [a for a in approvals if a[0] != record_hash]
-                remaining[record_id] = kept if len(kept) < len(approvals) else approvals[:-1]
+                # an archived undo went there with every approval it took back: no other is its
+                archived = "/" in entry.name and ":" in entry.name
+                remaining[record_id] = kept if len(kept) < len(approvals) or archived \
+                    else approvals[:-1]
     return remaining
 
 

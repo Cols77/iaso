@@ -19,7 +19,7 @@ import json
 import os
 import subprocess
 import time
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -241,24 +241,48 @@ def archive_old(core: Any) -> list[str]:
     return log.archive(core.paths, [n for n in old if brought.get(n) == {me}])
 
 
+def versions(entry: Any) -> set[tuple[str, str]]:
+    """``(id, hash)`` of each record version an approval or a revocation names."""
+    payload = entry.get("payload") if isinstance(entry, Mapping) else entry.payload
+    items = payload.get("records") if isinstance(payload, Mapping) else None
+    return {(str(r.get("id")), str(r.get("hash")))
+            for r in (items if isinstance(items, list) else ()) if isinstance(r, Mapping)}
+
+
+def taken_back(root: Path | str, entry: Mapping[str, Any],
+               undos: Iterable[Mapping[str, Any]]) -> bool:
+    """``undos`` took back every record version the approval ``entry`` names."""
+    left = versions(entry)
+    named = bool(left)
+    for undo in undos:
+        if str(undo.get("at")) >= str(entry.get("at")) and (
+                not claims_owner(undo) or recorded(root, undo)):
+            left -= versions(undo)
+    return named and not left
+
+
 def bring_back(core: Any) -> list[str]:
     """Give an archived approval this machine has the proof of its own file again; the paths
     written. Another machine of the owner's archived the copy it took in by hand, and dropped the
     original with it; once this one's is on the remote's default branch, it counts there too. One
-    of replaced records only stays: the landing's compaction put it there, and would again."""
+    of replaced records only stays, as one archived with its undo does: the landing's compaction
+    put it there, and would again."""
     from iaso import log
     from iaso.boundary.landing import named_records
 
     index, statuses = core.index(), core.status()
     folder = core.paths.log_kind_dir("approval")
     live = {e.digest for e in core.log_read("events", ["approval"]) if ":" not in e.name}
+    undos = [raw for *_, line in log.segment_lines(core.paths, "events", {"revocation"})
+             if (raw := log._parse_entry(line))]
     back = []
     for _kind, _part, _number, line in log.segment_lines(core.paths, "events", {"approval"}):
         raw = log._parse_entry(line)
         name = raw and log.migrated_name(raw)
         if name and raw["digest"] not in live and recorded(core.root, raw) and any(
                 i in index and statuses[i].superseded_by is None
-                for i in named_records(raw["payload"])):
+                for i in named_records(raw["payload"])) and not taken_back(
+                core.root, raw, undos):
             log._write_new(core.paths, folder, line + b"\n", [name])
             live.add(raw["digest"])
             back.append((folder / name).relative_to(core.paths.root).as_posix())

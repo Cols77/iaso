@@ -32,7 +32,8 @@ from iaso.paths import state_dir
 
 _ID = re.compile(r"^(?:INT|SR|DEC|FEAT|NC)-\d+$")
 # kinds that state a setting or a gate: never compacted, whatever their age
-# a revocation in the archive would no longer take its approval back in another clone (SR-539)
+# a revocation in the archive would no longer take its approval back in another clone (SR-539),
+# so it goes there only together with it (``_undone``)
 NEVER = frozenset({"config", "judge-setup", "calibration", "gate", "intent-gate", "revocation"})
 # shortcut: only these record-less kinds are compacted by age (no hook reads them by age);
 # widen once every hook reader of another kind is known not to need its old entries
@@ -461,11 +462,36 @@ def _evidence_kept(entries: list[Any], alive: Callable[[str], bool] = lambda n: 
         or any(str(n.get("id")) in regressed for n in e.payload.get("nodes") or ()))}
 
 
+def _undone(core: Any) -> dict[str, set[str]]:
+    """DEC-1196: each undo that counts, and each approval wholly taken back -> the entries it
+    may only be archived with: the undo's approvals, the approval's undos."""
+    from iaso.confirm import checked
+    from iaso.ownerstore import versions
+
+    given: dict[tuple[str, str], list[Any]] = {}
+    left: dict[str, set[tuple[str, str]]] = {}      # approval -> the versions nothing took back
+    out: dict[str, set[str]] = {}
+    for entry, problem in checked(core):
+        named = versions(entry)
+        if entry.kind == "approval":
+            left[entry.name] = named
+            for version in named:
+                given.setdefault(version, []).append(entry.name)
+        elif problem is None and named and all(v in given for v in named):
+            for version in named:
+                for name in given[version]:
+                    left[name] = left[name] - {version}
+                    out.setdefault(entry.name, set()).add(name)
+                    out.setdefault(name, set()).add(entry.name)
+    return {name: others for name, others in out.items() if not left.get(name)}
+
+
 def compaction(core: Any, since_at: str, tracked: set[str],
                pending: Collection[str] = ()) -> list[str]:
     """The committed entry files (``kind/file``) older than the records they served: every
     record they name superseded or retired; test-run evidence a newer run replaced; an entry
-    of a ``BY_AGE`` kind naming no record, older than ``since_at``. An entry a staying entry
+    of a ``BY_AGE`` kind naming no record, older than ``since_at``; an undo together with every
+    approval it took back (``_undone``), their records in force or not. An entry a staying entry
     cites (its digest, or its payload's ``digest``) stays, and so on down the chain. A record
     of ``pending`` (an in-flight branch's, SR-301) is not retired for being absent here."""
     from iaso import log
@@ -483,10 +509,15 @@ def compaction(core: Any, since_at: str, tracked: set[str],
     kept_runs = _evidence_kept(runs, lambda n: (Path(core.root) / n.split("::")[0]).exists())
     live = [e for e in [*core.events(), *core.events_of(log.BULK_KINDS), *evidence]
             if ":" not in e.name]
+    here = {e.name for e in live}
     moving: dict[str, Any] = {}
+    undone = _undone(core)
+    paired: dict[str, set[str]] = {}    # moves for no other reason -> what must move with it
     for entry in live:
         telemetry = entry.kind in log.TELEMETRY_KINDS   # local files: tracked or not
-        if (entry.name not in tracked and not telemetry) or entry.kind in NEVER:
+        if entry.name not in tracked and not telemetry:
+            continue
+        if entry.kind in NEVER and entry.name not in undone:
             continue
         named = named_records(entry.payload)
         if telemetry:
@@ -499,12 +530,15 @@ def compaction(core: Any, since_at: str, tracked: set[str],
             move = all(gone(i) for i in named)
         else:
             move = entry.kind in BY_AGE and entry.at < since_at
+        if entry.name in undone and (not move or entry.kind in NEVER):
+            move, paired[entry.name] = True, undone[entry.name] & here
         if move:
             moving[entry.name] = entry
     cited = {r for e in live if e.name not in moving for r in _refs(e.payload)}
     while True:
         back = [n for n, e in moving.items()
-                if e.digest in cited or e.payload.get("digest") in cited]
+                if e.digest in cited or e.payload.get("digest") in cited
+                or paired.get(n, set()) - moving.keys()]
         if not back:
             break
         for name in back:
