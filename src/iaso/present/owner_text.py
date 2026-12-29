@@ -36,6 +36,14 @@ ID_UNRESERVED = ("iaso: {ids} is not reserved (no git repository); /iaso merge-f
                  "a collision later")
 ID_BUSY = ("iaso: could not reserve an ID (another session is creating records); try again "
            "in a moment")
+ID_READ_ONLY = ("iaso: nothing was written yet: git cannot write here ({why}). In Codex, whose "
+                "sandbox keeps .git read-only, iaso's hook reserves the IDs before your next "
+                "command: run the same command again. If this line comes back there, that hook "
+                "is not running: ask the owner to trust iaso's hooks in Codex (/hooks), or to "
+                "approve this one command outside the sandbox. Anywhere else, fix the cause in "
+                "brackets first.")
+ID_TOO_MANY = ("iaso: nothing was written: git cannot write here ({why}), and iaso's Codex hook "
+               "reserves at most {most} IDs at once, not {n}: write fewer new records at a time")
 RENUMBERED = ("iaso: {old} \"{title}\" from the merged branch is now {new} ({references} "
               "references in {files} files; {approval}; {commits} commits' trailers mapped)")
 APPROVAL_CARRIED = "the owner's approval carried"
@@ -364,8 +372,8 @@ CARD_SETTLED = ("  Already answered by you before work began: {chosen} ({side}'s
 EARLY_DEC_STATE = "awaits your choice — {say}"
 EARLY_DRY_RUN = "iaso: nothing recorded (a preview)"
 INFLIGHT_BUSY = ("iaso: could not record this work's intent for the other branches (another "
-                 "session is recording at the same moment); it is retried at the end of the "
-                 "turn")
+                 "session is recording at the same moment, or git cannot write in this shell); "
+                 "it is retried at the end of the turn")
 INFLIGHT_NONE = "intent in flight on other branches: none"
 INFLIGHT_HEADER = "intent in flight on other branches:"
 INFLIGHT_LINE = '  {branch}: "{summary}" ({records})'
