@@ -566,6 +566,10 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
             lines += ideas.put_off(core.root, plan.later, str(intent_id), plan.intent_supersedes)
         except (OSError, ValueError) as exc:   # the records are written: say it, undo nothing
             lines.append(f"iaso: the parts put off are not in the ideas: {exc}")
+    if written or updated:
+        from iaso.understand.lineage import unlinked_lines
+
+        lines += unlinked_lines(core, prompt_digest)
     lines += levels.hints(core.root)
     result = CaptureResult(written=tuple(written), updated=tuple(updated),
                            needs_owner_again=tuple(again), links=tuple(links),

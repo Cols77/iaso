@@ -49,6 +49,11 @@ Rules:
   ("what does that mean?", "what would I lose with option 2?") or asks for the question itself
   to be changed ("say it without that word", "show me both versions") and picks no offered
   choice. A message that picks a choice and also asks something is an answer: set `option`.
+- A message that picks a choice as it stands and also asks for something more ("the first one, and
+  also tell me when it fails", "yes, that is what I meant, but it should also send a mail") is an
+  answer: set `option` to that choice and `evidence` to the words that pick it, and be as sure as if
+  the rest were not there. What it adds is a new request, not a change to the choice and no reason to
+  doubt it. A plain yes picks the choice the question recommends.
 - Never answer `accepted` for something the person only asked a question about.
 
 Answer with the JSON object the schema describes and nothing else.
