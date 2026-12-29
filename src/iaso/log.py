@@ -105,8 +105,7 @@ OWNER_TEXT_RECORD_FIELDS: dict[str, tuple[str, ...]] = {
     "rejection": ("premise",),
 }
 # SR-376: telemetry. The live entry files are ignored by git (the records folder's .gitignore);
-# the landing moves every one older than the landing into the kind's tracked segment, liveness
-# not consulted.
+# the landing moves those of replaced or retired records into the kind's tracked segment.
 TELEMETRY_KINDS = frozenset({"judgment"})
 # Nearly every entry of a log in use, and almost no reader wants them ("offer" has none left,
 # SR-403): ``Core.events`` leaves them out, a caller names them (``Core.events_of``).
