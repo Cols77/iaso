@@ -134,7 +134,7 @@ def check(wt: Path, main: str, row: dict[str, Any], retry: dict[str, str] | None
                 "commit": _fixing_commit(wt, old, main,
                                          lambda rev: tried_at(wt, rev, retry, runner))}
     finally:
-        _git(wt, "checkout", "-q", branch)
+        _git(wt, "checkout", "-q", branch, check=False)     # refused only in a session's copy
 
 
 # --- the diagnosis's verdict (SR-654) ---------------------------------------------------

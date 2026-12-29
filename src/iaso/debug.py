@@ -960,6 +960,7 @@ def on_branch(core: Any, work: Any, *, dry_run: bool = False) -> tuple[Any, str]
         wt, branch = selfdebug._worktree(root, "repin")
         prev = selfdebug._git(wt, "rev-parse", "HEAD").strip()
         head = selfdebug._git(root, "rev-parse", "HEAD").strip()
+        selfdebug.keep(wt)
         selfdebug._git(wt, "reset", "-q", "--hard", head)
         wt_core = open_core(wt)
         result = work(wt_core)
@@ -984,8 +985,9 @@ def on_branch(core: Any, work: Any, *, dry_run: bool = False) -> tuple[Any, str]
             Path(f.name).unlink(missing_ok=True)
     except Exception as exc:  # noqa: BLE001 - the case is reported open with the reason
         if wt is not None:
-            selfdebug._git(wt, "reset", "-q", "--hard", *([prev] if prev else []), check=False)
-            selfdebug._git(wt, "clean", "-fdq", check=False)
+            with contextlib.suppress(Exception):    # what cannot be kept is not taken out either
+                selfdebug.keep(wt)
+                selfdebug._git(wt, "reset", "-q", "--hard", *([prev] if prev else []))
         why = str(getattr(exc, "stderr", None) or exc).strip()
         return result, f"the repin pass failed: {why}"
     for row in all_cases(root):   # one announcement: an unlanded earlier pass is replaced
