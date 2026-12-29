@@ -97,6 +97,7 @@ def record_text(record: Any) -> str:
     fields = record.fields
     if record.kind == "intent":
         lines = [_flat(fields.get("readback") or record.title)]
+        lines += [f"{topic}: {said}" for topic, said in (fields.get("problem") or {}).items()]
         lines += [f"will: {w}" for w in _items(fields.get("will"))]
         lines += [f"won't: {w}" for w in _items(fields.get("wont"))]
         return "\n".join(lines)

@@ -1,0 +1,8 @@
+Two of the live loops, as the list printed them (the others left out here):
+
+intent · when iaso blocks an agent, let me agree or discuss it to it in chat instead of pasting commands
+  clarify · intent/guard-asks-in-chat
+  left: plan, build, proven
+intent · The intent loop becomes where the owner and the AI agree on the problem worth solving and the high-level design before the plan is written: exploring starts with the problem, one living design study starts as a sketch in the browser room before the clarify gate and grows through the plan and the delivery, the owner comments on it there and decides through the question tool, and the coverage judge checks the problem, the design and their checks against each other.
+  build · intent/problem-design
+  left: proof: The loop's exploring questions start with the problem, proof: A design sketch is shown before the clarify gate, proof: One living design study follows the loop from sketch to delivery, proof: The owner comments on a part of the design study in the room, proof: The coverage judge reads answers and checks problem, design and checks, proof: Problem questions and sketch make sense without iaso records, proof: The owner and the AI share one agreed meaning per project term, proof: The shared vocabulary is refined in each loop, proof: The owner browses the project's concepts like an encyclopedia, proven

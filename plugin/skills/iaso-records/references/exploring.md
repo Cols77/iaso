@@ -5,6 +5,30 @@ exploring questions through the question tool, one per question-tool call, each 
 last answer (what the owner means, what they will do with it, how they will see it working),
 even when the automatic check says nothing needs asking. Every under-specified part is asked,
 details that do not change what gets built included, each with your recommended answer as the
-first option; nothing is assumed silently. Once the owner says go (they type "go" or "ok"), ask
-no more exploring questions: the remaining unknowns become labelled assumptions (`iaso decide
-... --recommend <it>`), which never block.
+first option; nothing is assumed silently. Once the owner says go (they type "go" or "ok", or
+answer a question with "go"), ask no more exploring questions, that one included: the
+remaining unknowns become labelled assumptions (`iaso decide ... --recommend <it>`), which
+never block.
+
+## The problem comes first
+
+On every loop, small and clear ones too, the first questions are about the problem, before any
+detail of what to build. Five topics: who it is for; the situation they are in; what hurts
+today; what success looks like; what is out of scope. Ask one question per question-tool call,
+never several topics in one: the next builds on the answer you just got. They are topics, not a
+number of questions: while an answer leaves two readings, ask about that topic again, however
+many times you have. What the opening request already answers, say back as the recommended
+answer instead of asking it cold. Ask in the project's own words and the owner's: no record
+number, and no word of iaso's they were never told.
+
+Keep the answers in the intent you capture: `"problem": {"who": "...", "situation": "...",
+"hurts": "...", "success": "...", "out_of_scope": "..."}`. Leave out a topic the owner did not
+answer, never fill it yourself: the clarify gate's judge names it and you ask.
+
+## The project's words
+
+The notes in `.iaso/concepts/` hold the project's words, each with its one agreed meaning and
+its other names: read their titles, names and summaries first. When the request or your design
+uses a project word that has no note, or with another meaning than its note, ask
+the owner which meaning holds, then write or correct the note before the design uses the word.
+Every word used as its note says: ask nothing. Add words as loops use them, never all at once.

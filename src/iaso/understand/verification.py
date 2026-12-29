@@ -90,17 +90,20 @@ def ask_skip(core: Any, intent: str, data: dict[str, Any], rid: str, reason: str
     text = (f"Skip the probe of {rid} before the plan gate? Why: {reason}. Cost of running it: "
             f"{cost}. What stays unchecked: {unchecked}.")
     data["verification"]["lines"].setdefault(rid, {})["skip"] = text
-    return {"questions": [{"question": text, "header": "Probe skip", "multiSelect": False,
-                           "options": [{"label": SKIP_YES, "description": "the plan gate passes "
-                                        "without this probe"},
-                                       {"label": SKIP_NO, "description": "run the probe first"}]}]}
+    return skip_question(text, "Probe skip", (SKIP_YES, "the plan gate passes without this probe"),
+                         (SKIP_NO, "run the probe first"))
+
+
+def skip_question(text: str, header: str, yes: tuple[str, str],
+                  no: tuple[str, str]) -> dict[str, Any]:
+    """The question-tool question that lets the owner skip a step; only their yes skips it."""
+    return {"questions": [{"question": text, "header": header, "multiSelect": False,
+                           "options": [{"label": label, "description": what}
+                                       for label, what in (yes, no)]}]}
 
 
 def _skipped(core: Any, row: Mapping[str, Any]) -> bool:
-    return bool(row.get("skip")) and any(
-        e.kind == "question-answer" and e.payload.get("question") == row["skip"]
-        and e.payload.get("answer") == SKIP_YES and not e.payload.get("non_answer")
-        for e in core.events())
+    return bool(row.get("skip")) and answer(core, row["skip"]) == SKIP_YES
 
 
 def question(core: Any, intent: str, data: Mapping[str, Any]) -> dict[str, Any]:
@@ -129,18 +132,21 @@ def question(core: Any, intent: str, data: Mapping[str, Any]) -> dict[str, Any]:
                                                           "checked instead"}]}]}
 
 
-def _answer(core: Any, session: str, asked: str) -> str | None:
-    """The owner's last question-tool answer in ``session`` to exactly ``asked``, in any checkout
-    (a loop opened in main keeps its answers in main's log)."""
+def answer(core: Any, asked: str, *, session: str = "", since: str = "") -> str | None:
+    """The owner's last question-tool answer to exactly ``asked``, in any checkout (a loop opened
+    in main keeps its answers in main's log): of ``session`` when named, not before ``since``."""
     from iaso.api import open_core
     from iaso.understand import cmd_intent
+    from iaso.understand.judge import question_key
+    from iaso.words import events_of
 
-    found = [(str(e.at), str(e.payload.get("answer")))
+    key = question_key(asked)
+    found = [(str(e.at), str(e.payload.get("answer") or ""))
              for n, checkout in enumerate(cmd_intent._checkouts(Path(core.root)))
-             for e in (core if n == 0 else open_core(checkout)).events()
-             if e.kind == "question-answer" and e.payload.get("session") == session
-             and not e.payload.get("non_answer") and e.payload.get("via") == "question-tool"
-             and str(e.payload.get("question")).split() == asked.split()]
+             for e in events_of(core if n == 0 else open_core(checkout), ("question-answer",))
+             if e.payload.get("via") == "question-tool" and not e.payload.get("non_answer")
+             and session in ("", e.payload.get("session")) and str(e.at) >= since
+             and question_key(str(e.payload.get("question") or "")) == key]
     return sorted(found, key=lambda row: row[0])[-1][1] if found else None   # a tie: the later
 
 
@@ -184,7 +190,7 @@ def holds(core: Any, intent: str, data: Mapping[str, Any], session: str) -> list
     if held["shown"] != lines(core, intent, data):
         return ["the verification plan is not agreed: it changed since the owner saw it "
                 "(iaso intent verify --show)"]
-    said = _answer(core, session, held.get("question") or "")
+    said = answer(core, held.get("question") or "", session=session)
     if said is None:
         return ["the verification plan is not agreed: the owner has not answered it. Put the "
                 "question verify --show prints to them in the question tool, word for word"]

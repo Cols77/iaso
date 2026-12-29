@@ -165,12 +165,11 @@ for (const surface of SURFACES) {
       await band.unmount()
     })
 
-    test('SR-410 EX-5: a title longer than the pane is cut with an ellipsis on one line', async ($, on) => {
+    test('SR-410 EX-5 (DEC-884): a title longer than the pane wraps and is shown whole', async ($, on) => {
       const long = 'a very long loop goal that runs far beyond the eighty columns of the docked pane and then some more'
       const { view, band } = await open($, on, surface, { loops: [loopRow('aaaaaaaaaaaa', long, true)] }, 'loops')
-      const line = await view.find({ type: 'Text', text: /…$/ })
-      expect(line).toBeDefined()
-      expect(line!.text.length).toBeLessThanOrEqual(80)
+      expect(await view.find({ type: 'Text', text: /…$/ })).toBeUndefined()
+      expect((await view.findAll({ type: 'Text' })).map(t => t.text).join(' ')).toContain(long)
       await view.unmount()
       await band.unmount()
     })

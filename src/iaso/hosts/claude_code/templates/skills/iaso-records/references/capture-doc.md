@@ -10,6 +10,8 @@ sha256 of the owner's message: `message_digest` in `{iaso} clarify --wait --json
 {
   "intent": {"quote": "add multiply next to add",
              "readback": "Add multiply beside add",
+             "problem": {"who": "people adding prices by hand",
+                         "hurts": "they multiply in their head"},
              "will": ["multiply(a, b) returns a * b"],
              "wont": ["no floats yet"],
              "assumptions": ["integers only, like add"]},

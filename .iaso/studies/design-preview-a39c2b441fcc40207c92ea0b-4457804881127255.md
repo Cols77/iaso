@@ -1,5 +1,5 @@
 ---
-title: "Design preview: iaso's settings open as a pane beside the chat, from the band,..."
+title: Settings open as a pane beside the chat, from the band
 topic: "Design preview: iaso's settings open as a pane beside the chat, from the band,..."
 loop: "a39c2b441fcc40207c92ea0b"
 step: "plan"

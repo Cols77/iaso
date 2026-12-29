@@ -742,9 +742,12 @@ def shown_proof(root: Any, record: Any) -> str | None:
     if rel in own:
         return None
     try:
-        text = (Path(root) / rel).read_text(encoding="utf-8", errors="replace")
+        raw = (Path(root) / rel).read_bytes()
     except OSError:
         return None
+    if b"\0" in raw:      # a picture or a recording: its bytes say nothing in a question
+        return f"Open it: {rel}"
+    text = raw.decode("utf-8", errors="replace")
     printed = "\n".join(text.strip("\n").splitlines()[-SHOWN_LINES:])
     return f"What it printed ({rel}):\n{printed}" if printed.strip() else None
 

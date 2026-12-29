@@ -52,12 +52,19 @@ Stage A, clarify and integrate, until `{iaso} intent gate clarify` passes:
   gaps are derived from it. Explore first, before any record is written, as iaso-records
   says (its references/exploring.md); a labelled assumption is recorded with
   `{iaso} decide --question Q --chosen <it> --alt B --recommend <it>`.
+- The problem comes first, one question per question-tool call, even when the request repeats
+  an earlier record (ask that after); then the design sketch before
+  the clarify gate: when the loop has three or more requirements, adds a feature, or touches a
+  screen or another host, draw it as [the design presentation
+  guide](references/design-presentation.md) says under "Sketch". Else pass the gate with
+  `--no-sketch "<why, in one line>"`.
 - Check each candidate against every live record, confirmed or still proposed:
   `{iaso} brief --all` lists them, `{iaso} show <ID>` gives the examples it
   touches, `{iaso} inflight` the same intent on another branch, and capture prints "may
-  change" and "contradicts" lines. A contradiction or an extension is a question to the
-  owner, naming the earlier intent or requirement and its example, asked before the
-  candidate is written; never a silent choice. On the answer that the new one replaces it,
+  change" and "contradicts" lines. A contradiction, an overlap or an extension is a question
+  to the owner, naming the earlier intent or requirement by title and its example, with
+  replace, keep both and merge as options, asked before the candidate is written; never a
+  silent choice, nor a plain "is this the same?". On the answer that the new one replaces it,
   capture with `"supersedes": ["INT-###"]` in the intent (and in each requirement that
   replaces one); on the answer that both stand, capture a decision with `"decides"` naming
   the earlier record. The clarify gate judges the records itself and refuses while a
@@ -95,9 +102,10 @@ Stage A, clarify and integrate, until `{iaso} intent gate clarify` passes:
   is about structure or flow). The band shows it; the owner accepts it at a depth or says not
   now, and chooses, not you.
 - Findings for the gate, in a file: open conflicts (high), unanswered blocking questions
-  (high), "may change" flags with no decision and no supersedes link (medium), weak edges
-  from `{iaso} align` (low). Fix and judge again until only low remain, then
-  `{iaso} intent gate clarify --findings <file>`.
+  (high), "may change" flags with no decision and no supersedes link (medium), weak edges from
+  `{iaso} align` (low). Fix and judge again until only low remain, then `{iaso} intent gate
+  clarify --findings <file>`. A suggestion it prints is asked before you go on, even though the
+  gate passed.
 
 Stage B, update records and plans, only once `{iaso} intent status` shows clarify passed,
 until `{iaso} intent gate plan` passes: apply the record updates (`{iaso} relink` moves

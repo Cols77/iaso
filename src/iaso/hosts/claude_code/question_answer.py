@@ -34,7 +34,7 @@ import json
 import re
 import subprocess
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -48,6 +48,23 @@ from iaso.hosts.claude_code.hookio import (
 )
 from iaso.paths import state_dir
 from iaso.present import owner_text
+
+SAID_GO = re.compile(r"\W*(?:/iaso(?::iaso)?\s+)?go(?:\s+ahead)?\W*", re.IGNORECASE)
+GO_ON = ("iaso: the owner said go, which ends the exploring questions: ask no more of them, this "
+         "one included. Write the intent and its requirements now from what they already said, "
+         "leave out each problem topic they did not answer, and record every other unknown as a "
+         "labelled assumption with your recommended answer (iaso decide --question Q --chosen "
+         "<it> --alt B --recommend <it>). Tell the owner the assumptions in your reply. Only a "
+         "clash or overlap with an earlier record and the judge's own questions are still asked.")
+
+
+def _go_ends_exploring(ctx: HookContext, answers: Iterable[object]) -> bool:
+    """SR-567 EX-5: a bare go given as the answer to an exploring question counts as go; an
+    agent that was told nothing asked the same question again (vm-run.1WBm)."""
+    from iaso.hosts.claude_code.pretool import _exploring
+
+    return any(isinstance(a, str) and SAID_GO.fullmatch(a) for a in answers) \
+        and _exploring(ctx.root, ctx.session_id)
 
 
 def _answered(response: object) -> dict | None:
@@ -152,10 +169,13 @@ def handle(ctx: HookContext) -> HookOutput | None:
             entries[-1].update(unassigned=True, presentations=possible, host_question_id=None)
         if item.get("response_question_id") is not None:
             entries[-1]["response_question_id"] = item["response_question_id"]
+    go = _go_ends_exploring(ctx, answers.values())
     if entries:     # on disk before anything slow: a cut from here on loses no answer
         _keep(ctx, entries, questions)
     lines = finish_kept(ctx)    # an earlier answer first: the latest one stays the latest
     lines += _process(ctx, entries, time_left_s(ctx))
+    if go:
+        lines.append(GO_ON)
     return HookOutput(additional_context="\n".join(lines)) if lines else None
 
 

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from iaso import study
+from iaso.study import brief_check
 from iaso.understand import files
 
 
@@ -59,13 +60,19 @@ def records(core: Any, intent: str) -> list[dict[str, str]]:
             for rid in [*required, *decisions]]
 
 
+def identity(root: Path, path: Path, loop: dict[str, Any]) -> str:
+    """The name of the loop's one design page, kept when another checkout takes the loop over."""
+    return str(loop.get("preview_loop") or digest([
+        root.resolve().as_posix(), path.parent.parent.name, loop["digest"],
+        loop["opened_at"]])[:24])
+
+
 def candidate(core: Any, path: Path, loop: dict[str, Any], args: Any) -> dict[str, Any]:
-    from iaso.study import video
+    from iaso.study import living
 
     root = Path(core.root).resolve()
     body = text(args.preview_file)
-    if video.clips_in(body):
-        raise ValueError("offer a narrated walkthrough as an optional study at the owner's depth")
+    brief_check.check(root, body)
     baseline = loop.get("baseline") or ""
     if args.baseline:
         historical = commit(root, args.baseline)
@@ -83,28 +90,34 @@ def candidate(core: Any, path: Path, loop: dict[str, Any], args: Any) -> dict[st
             snapshot = baseline or "an unknown baseline"
             raise ValueError(f"no baseline evidence at {name} in {snapshot}")
         sources.append({"path": name, "object": object_id})
-    identity = loop.get("preview_loop") or digest([
-        root.as_posix(), path.parent.parent.name, loop["digest"], loop["opened_at"]])[:24]
-    data = {"loop": identity, "message": loop["digest"], "worktree": root.as_posix(),
+    ident = identity(root, path, loop)
+    living.require_change(root, ident, "plan", body)
+    data = {"loop": ident, "message": loop["digest"], "worktree": root.as_posix(),
             "intent": args.intent, "baseline": baseline, "sources": sources,
             "plan": text(args.plan_file), "records": records(core, args.intent), "body": body}
     inputs = digest(data)
     previous = loop.get("presentation") or {}
     predecessor = previous.get("slug", "")
+    earlier = [*previous.get("earlier", ()), *filter(None, [previous.get("revision")])]
     if inputs == previous.get("inputs"):
         predecessor = previous.get("previous", "")
-    return {**data, "inputs": inputs, "previous": predecessor,
+        earlier = previous.get("earlier", [])
+    return {**data, "inputs": inputs, "previous": predecessor, "earlier": earlier,
             "revision": digest([inputs, predecessor])}
 
 
 def publish(root: Path, data: dict[str, Any], title: str) -> dict[str, str]:
-    # The brief is immutable. Later evidence is attached to this revision separately.
-    # The worktree stays in the untracked loop state: a tracked file holds no machine path.
-    keys = ("intent", "baseline", "sources", "plan", "previous", "revision")
+    # SR-632: the loop's one draft becomes the plan stage. The worktree stays in the loop state.
+    from iaso.study import living
+
+    keys = ("intent", "baseline", "sources", "plan", "previous", "revision", "earlier")
     fields = {key: data[key] for key in keys}
-    slug = study.publish_preview(root, loop=data["loop"], title=title, body=data["body"],
-                                 records=data["records"], presentation=fields)
-    binding = {key: data[key] for key in ("inputs", "previous", "revision", "worktree")}
+    # one page under two names, before and after delivery: it supersedes nothing
+    if fields["previous"] in (living.draft(data["loop"]), living.final(data["loop"])):
+        fields["previous"] = ""
+    slug = living.publish(root, loop=data["loop"], stage="plan", title=title, body=data["body"],
+                          records=data["records"], presentation=fields)
+    binding = {key: data[key] for key in ("inputs", "previous", "revision", "earlier", "worktree")}
     return {**binding, "slug": slug}
 
 
@@ -112,12 +125,17 @@ def delivery_path(root: Path, slug: str) -> Path:
     return study.folder(root) / f"{slug}.delivery.json"
 
 
-def save_delivery(core: Any, held: dict[str, Any], body: str, paths: list[str]) -> None:
-    root = Path(core.root)
+def committed(root: Path, paths: list[str]) -> tuple[str, dict[str, str]]:
     ref = commit(root, "HEAD")
     objects = {name: blob(root, ref, name) for name in paths}
     if not ref or not objects or not all(objects.values()):
         raise ValueError("commit the implementation before recording delivery and its evidence")
+    return ref, objects
+
+
+def save_delivery(core: Any, held: dict[str, Any], body: str, paths: list[str]) -> None:
+    root = Path(core.root)
+    ref, objects = committed(root, paths)
     data = {"revision": held["revision"], "commit": ref, "body": body, "paths": objects}
     files.write_json_atomic(delivery_path(root, held["slug"]), data)
 
@@ -138,9 +156,22 @@ def current(root: Path, found: dict[str, Any]) -> bool:
     slug = found.get("preview_of") or found["slug"]
     if not study._SLUG.fullmatch(slug):
         return False
+    if pinned := found.get("preview_revision"):     # a walkthrough of an earlier plan revision
+        try:
+            if (study.get(root, slug).get("presentation") or {}).get("revision") != pinned:
+                return False
+        except LookupError:
+            return False
     family = slug.rsplit("-", 1)[0]
+    revision = (found.get("presentation") or {}).get("revision")
     checkouts = dict.fromkeys([root, *(w.path for w in gitfiles.worktrees(root))])
     for checkout in checkouts:
+        # SR-632: one name per loop; a draft left in the checkout the loop moved from is older
+        # than one that lists its revision
+        same = study.folder(checkout) / f"{slug}.md"
+        shown = ((study._parse(same) or {}).get("presentation") or {}) if same.is_file() else {}
+        if revision and revision in shown.get("earlier", ()):
+            return False
         for source in study.folder(checkout).glob(f"{family}-*.md"):
             other = study._parse(source)
             fields = (other or {}).get("presentation")

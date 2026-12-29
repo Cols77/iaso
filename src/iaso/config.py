@@ -164,6 +164,9 @@ class PresentConfig:
     # retired (SR-173): the intent card's full | compact | off; read as off, ignored
     card: str = ""
     ascii: bool = False          # the status card without glyphs
+    # SR-607: off where nobody looks (a benchmark's throwaway project): no design is published
+    # or opened. It says nothing about whether somebody answers questions
+    design: bool = True
 
 
 @dataclass(frozen=True)

@@ -467,6 +467,30 @@ LIVE_OVERLAP = 1.5
 LIVE_LIMIT = 8   # judged per new requirement: a related pair can rank 4th by words alone
 
 
+def _example_of(index: Mapping[str, Any], record: Any) -> str:
+    """One example of ``record``, or of the first requirement derived from it (SR-569)."""
+    for rec in (record, *(r for r in index.values() if any(
+            link.kind == "derives_from" and link.target.record == record.id
+            for link in r.links))):
+        for e in rec.examples:
+            return f"given {e.given}, when {e.when}, then {e.then}"
+    return "none written"
+
+
+def settle_line(index: Mapping[str, Any], new_id: str, old: Any, kind: str, why: str) -> str:
+    """SR-569: one clash or overlap with ``old`` as the agent asks it, the same words at capture
+    and at the clarify gate: the earlier record's title, its example and the three answers."""
+    return (f"{new_id} {kind} {old.id} ({old.title}; {why}); its example: "
+            f"{_example_of(index, old)}. replace: capture \"supersedes\": [\"{old.id}\"] "
+            f"on the new {old.kind} (or iaso link <new {old.kind}> supersedes {old.id}); "
+            f'keep both: a decision of the new intent with "decides": ["{old.id}"]; merge: '
+            f"reword the new one to extend {old.id} and keep both")
+
+
+ASK_NOW = ("iaso: ask the owner now with the question tool, quoting the earlier record's title "
+           "and its example, with three options: replace, keep both and merge: ")
+
+
 def check_live(core: Any, ids: Sequence[str], *, exclude: Sequence[str] = (),
                backend: Any = None, limit: int = LIVE_LIMIT, note: bool = False) -> list[str]:
     """SR-165: the live requirements whose meaning the new requirements ``ids`` may change
@@ -480,7 +504,8 @@ def check_live_rows(core: Any, ids: Sequence[str], *, exclude: Sequence[str] = (
                     backend: Any = None, limit: int = LIVE_LIMIT,
                     note: bool = False) -> list[tuple[str, bool]]:
     """``check_live`` with, per line, whether the verdict is confident (judge above its bar).
-    ``note`` (capture): a pair the judge could not answer on is kept (``note_unjudged``)."""
+    ``note`` (capture): a pair the judge could not answer on is kept (``note_unjudged``), and a
+    clash or an overlap is given as the question to ask (SR-569)."""
     try:
         from iaso import query
 
@@ -500,7 +525,10 @@ def check_live_rows(core: Any, ids: Sequence[str], *, exclude: Sequence[str] = (
             judge = judge if judge is not None else _backend(core, backend)
             for rank, (_, old_id) in enumerate(hits):
                 verdict, why, sure = _judge(judge, query.record_text(index[old_id]), new)
-                if verdict == "contradicts":
+                if note and verdict in ("contradicts", "overlaps"):
+                    out.append((ASK_NOW + settle_line(index, new_id, index[old_id], verdict,
+                                                      why), sure))
+                elif verdict == "contradicts":
                     out.append((f"{new_id} contradicts {old_id} ({why}): supersede {old_id} "
                                 f"(supersedes: [{old_id}]) or reword it (updates), or bring "
                                 "it to the owner", sure))
@@ -522,6 +550,7 @@ def check_live_rows(core: Any, ids: Sequence[str], *, exclude: Sequence[str] = (
 
 def intent_conflicts(core: Any, intent_id: str, *, backend: Any = None,
                      limit: int = LIVE_LIMIT, verdicts: list[dict[str, Any]] | None = None,
+                     earlier: Iterable[str] = (),
                      ) -> tuple[list[dict[str, str]], list[str]]:
     """report-0ac085dc: the live intents and requirements, confirmed or not, that ``intent_id``
     or a requirement deriving from it contradicts and that nothing settles yet, as
@@ -530,7 +559,9 @@ def intent_conflicts(core: Any, intent_id: str, *, backend: Any = None,
     record is superseded, or a decision of this intent decides it (the owner was asked). The
     clarify gate refuses while one is left, so a contradicting intent never passes on the
     agent's own findings alone. SR-608: each verdict given is appended to ``verdicts``
-    with the judge's model and version, for the gate's check record."""
+    with the judge's model and version, for the gate's check record. ``earlier``: the
+    requirements there when the loop opened; a newer one added to the same intent is checked
+    against those of the intent too, or the agent would extend a live intent unasked."""
     from iaso import query
     from iaso.judgment.decider import DeciderBackend
 
@@ -553,18 +584,23 @@ def intent_conflicts(core: Any, intent_id: str, *, backend: Any = None,
     skip = query.retired_ids(index) | own
     olds = [r for r in index.values()
             if r.kind in ("intent", "requirement") and r.id not in skip]
+    before = set(earlier)
+    extended = [index[i] for i in sorted((own & before) - query.retired_ids(index))
+                if index[i].kind == "requirement"]
     judge = None
     found: list[dict[str, str]] = []
     notes: list[str] = []
     for new in news:
         wanted = query.terms(query.record_text(new))
-        # an intent is the owner's whole request: any shared word makes a record a candidate
+        # an intent is the owner's whole request, and a requirement of the same intent is about
+        # the same thing: any shared word makes a record a candidate
         floor = 0.0 if new.kind == "intent" else LIVE_OVERLAP
         scored = sorted(((query.overlap(wanted, query.terms(query.record_text(r))), r.id)
-                         for r in olds), reverse=True)
+                         for r in (olds + extended if before and new.kind == "requirement"
+                                   and new.id not in before else olds)), reverse=True)
         unjudged: dict[str, list[str]] = {}
         for score, old_id in scored[:limit]:
-            if score <= floor or old_id in settled:
+            if score <= (0.0 if old_id in own else floor) or old_id in settled:
                 continue
             if judge is None:
                 judge = _backend(core, backend)

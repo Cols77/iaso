@@ -126,6 +126,14 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/studies" and self.command == "GET":
                 self._send(200, service.studies())
                 return
+            if path == "/api/concepts" and self.command == "GET":
+                self._send(200, service.concepts())
+                return
+            match = re.fullmatch(r"/api/concepts/([a-z0-9][a-z0-9-]{0,79})", path)
+            if match:
+                self._send(200, service.concept(match.group(1)) if self.command == "GET"
+                           else service.correct_concept(match.group(1), payload))
+                return
             if path == "/api/understanding" and self.command == "POST":
                 self._send(200, service.save_understanding(payload))
                 return
@@ -135,11 +143,13 @@ class Handler(BaseHTTPRequestHandler):
             if match and self.command == "GET":
                 self._send(200, *service.study_media(*match.groups()))
                 return
-            match = re.fullmatch(r"/api/studies/([A-Za-z0-9][A-Za-z0-9-]{0,79})/(open|mark)", path)
+            match = re.fullmatch(
+                r"/api/studies/([A-Za-z0-9][A-Za-z0-9-]{0,79})/(open|mark|comment)", path)
             if match and self.command == "POST":
                 slug, action = match.groups()
                 self._send(
                     200, service.open_study(slug) if action == "open"
+                    else service.comment_study(slug, payload) if action == "comment"
                     else service.mark_study(slug, payload)
                 )
                 return

@@ -85,6 +85,7 @@ OWNER_WORDS_KINDS = frozenset({
     "pre-intent",         # iaso's first reading of a message, kept verbatim
     "question-answer",    # the owner's answer to a question of iaso's
     "answer-bound",       # SR-362: an answer given before its rewording, pointed at its keys
+    "room-comment",       # SR-633: the owner's comment on a part of the loop's design page
     "premise",            # the messages a record's judgment read (committed before DEC-116)
     "owner-words",        # DEC-116: the text split out of a shared entry, joined by digest
 })

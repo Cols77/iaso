@@ -131,6 +131,7 @@ def scratch_repo(parent: Path, host: Path | None = None, *, agent: str = "claude
     """A git repository with a first commit (so hooks work), adopted by iaso with the hooks of
     ``agent`` installed (Claude Code's by the owner's choice, DEC-306; SR-466: Codex's from a
     Codex session; SR-477: Hermes's) and a judge named from ``host``."""
+    from iaso.capture.configfile import update_section
     from iaso.commands import init_repo
     root = Path(parent) / "scratch"
     root.mkdir(parents=True)
@@ -143,13 +144,13 @@ def scratch_repo(parent: Path, host: Path | None = None, *, agent: str = "claude
     init_repo(root)
     _name_the_judge(root, host)
     _test_with_the_hosts_python(root, host)
+    update_section(root, "present", {"design": False})   # SR-607, on every host
     if agent == "codex":
         from iaso.hosts.codex import install as codex_install
 
         codex_install.install(root)
         return root
     if agent == "hermes":   # SR-477: iaso installed for Hermes; the judge answers through it too
-        from iaso.capture.configfile import update_section
         from iaso.hosts.hermes import install as hermes_install
 
         update_section(root, "understand", {"dispatch": "hermes", "model": judge_model})
@@ -175,17 +176,19 @@ def _test_with_the_hosts_python(scratch: Path, host: Path | None) -> None:
 
 
 def _hear_stand_in(root: Path) -> None:
-    """DEC-407: the scratch repository's hooks log the answers to the stand-in question tool
-    as they log AskUserQuestion's (the plugin's hooks.json does the same, by matcher). The
-    hook is synchronous: the scripted owner answers at once, and the agent's next step may
-    capture the evaluator pick, which reads the logged answer (``proof.require_pick``)."""
+    """DEC-407: the scratch repository's hooks check a call to the stand-in question tool and
+    log its answers as they do AskUserQuestion's (the plugin's hooks.json does the same, by
+    matcher); without the check a live run asks what a real session is refused. The answer hook
+    is synchronous: the scripted owner answers at once, and the agent's next step may capture
+    the evaluator pick, which reads the logged answer (``proof.require_pick``)."""
     from iaso.hosts.claude_code import install
 
     settings = install.read_settings(root)
     prefix = install.choose_launcher(root, "path").hook_prefix
-    settings.setdefault("hooks", {}).setdefault("PostToolUse", []).append({
-        "matcher": ask_gate.STAND_IN_TOOL,
-        "hooks": [{"type": "command", "command": f"{prefix} hook question-answer"}]})
+    for event, name in (("PreToolUse", "pre-tool"), ("PostToolUse", "question-answer")):
+        settings.setdefault("hooks", {}).setdefault(event, []).append({
+            "matcher": ask_gate.STAND_IN_TOOL,
+            "hooks": [{"type": "command", "command": f"{prefix} hook {name}"}]})
     (root / ".claude" / "settings.json").write_text(install._dump(settings), encoding="utf-8")
 
 

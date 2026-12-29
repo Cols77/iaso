@@ -24,6 +24,7 @@ from understand.fakes import FakeDispatcher, owner_answers_plan
 from understand.test_read_job import int_text, record_text
 
 SESSION = "s1"
+REPO_SRC = Path(__file__).resolve().parents[2] / "src/iaso"
 WORDS = "let me pick models in the settings pane"
 ROOT = Path(__file__).resolve().parents[2]
 BASES = ("plugin/skills", "src/iaso/hosts/claude_code/templates/skills")
@@ -290,6 +291,48 @@ def test_sr569_ex2_an_overlap_is_a_question_until_answered(
 
 
 @pytest.mark.sr("SR-569")
+def test_sr569_a_requirement_added_under_the_earlier_intent_is_checked_too(
+        repo: Path, models: FakeDispatcher, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture) -> None:
+    """vm-run.SFd6: the agent added its requirement to the intent that was already there, so the
+    earlier requirement passed as the loop's own and the owner was never asked."""
+    from iaso.awareness import early
+    from iaso.capture.capture import capture
+
+    old_int, old_sr = capture(open_core(repo), OLD).written[:2]
+    digest = log_prompt(repo, "/iaso intent tasks repeat", session=SESSION)
+    cmd_intent.open_loop(repo, SESSION, digest)
+    _loop.digest = digest   # type: ignore[attr-defined]
+    capture(open_core(repo), {"intent": old_int, "requirements": NEW["requirements"]})
+    monkeypatch.setattr(early, "_backend", lambda core, backend: _Judge("overlaps"))
+    capsys.readouterr()
+    assert _gate(repo, tmp_path, old_int) == 1
+    assert f"overlaps {old_sr}" in capsys.readouterr().err
+    # answered: both stand
+    capture(open_core(repo), {"intent": old_int, "decisions": [
+        {"question": "Keep both?", "chosen": "Keep both", "decides": [old_sr]}]})
+    assert _gate(repo, tmp_path, old_int) == 0
+
+
+@pytest.mark.sr("SR-569")
+def test_sr569_capture_already_gives_the_whole_question(repo: Path) -> None:
+    """vm-run.7A3M: capture said only "supersede, reword, or leave it", so the owner was offered
+    two of the three answers and no example, before the gate ever ran."""
+    from iaso.capture.capture import capture
+
+    old_sr = capture(open_core(repo), OLD).written[1]
+    close = {**OLD["requirements"][0], "title": "A recurring task shows its next date",
+             "statement": "A recurring task done today is created again N days after it is "
+                          "done, and the list shows the next date beside its name."}
+    said = capture(open_core(repo), {**NEW, "requirements": [close]},
+                   backend=_Judge("overlaps")).lines
+    asked = next(line for line in said if f"overlaps {old_sr}" in line)
+    for part in ("ask the owner now", "it is created again on Thursday",
+                 "replace", "keep both", "merge"):
+        assert part in asked
+
+
+@pytest.mark.sr("SR-569")
 def test_sr569_ex3_no_overlap_no_fit_question(
         repo: Path, models: FakeDispatcher, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture) -> None:
@@ -446,3 +489,72 @@ def test_sr594_the_plan_gate_waits_for_its_judge_too(intent: Path, models: FakeD
     assert "the plan gate waits" in capsys.readouterr().err
     models.script["planscope"] = {"findings": []}
     assert _run(intent, *gate) == 0
+
+
+@pytest.mark.sr("SR-634")
+def test_sr634_every_kind_the_judge_is_told_of_is_one_its_answer_may_hold() -> None:
+    """An unknown kind would discard the whole answer and leave the gate unjudged."""
+    import re
+
+    here = REPO_SRC / "understand"
+    told = re.findall(r"^- ([a-z-]+):", (here / "agents/coverage.md").read_text("utf-8"), re.M)
+    schema = json.loads((here / "schemas/coverage.json").read_text("utf-8"))
+    held = schema["properties"]["findings"]["items"]["properties"]["kind"]["enum"]
+    assert told and sorted(told) == sorted(held)
+
+
+@pytest.mark.sr("SR-637")
+@pytest.mark.sr("SR-634")
+@pytest.mark.parametrize("kind", ["problem-uncovered", "no-check", "undefined-term"])
+def test_sr634_ex2_ex3_the_judge_reads_the_design_and_its_finding_reaches_the_owner(
+        intent: Path, models: FakeDispatcher, tmp_path: Path, kind: str,
+        capsys: pytest.CaptureFixture) -> None:
+    from iaso.study import living
+    from iaso.understand import cmd_intent, files
+
+    folder = intent / ".iaso" / "concepts"
+    folder.mkdir()
+    (folder / "pane.md").write_text(
+        "---\ntitle: Pane\nsummary: One part of the screen.\nexplains: []\nnames: [panel]\n---\n",
+        encoding="utf-8")
+    path = cmd_intent.loops(intent, SESSION)[-1][0]
+    cmd_intent.save(path, {**files.read_json(path), "intent": "INT-001", "preview_loop": "p1"})
+    living.publish(intent, loop="p1", stage="sketch", title="It", records=[],
+                   body="```mermaid\nflowchart LR\n    A --> B\n```\nThe pane folds.")
+    models.script = {"coverage": {"findings": [
+        {"kind": kind, "what": "adopters", "question": "Who opens it?", "options": ["Both"]}]}}
+    assert _clarify(intent, tmp_path) != 0
+    assert "Who opens it?" in capsys.readouterr().err
+    given = models.ran("coverage")[0].inputs
+    assert "The pane folds." in given["design"]
+    assert given["vocabulary"] == [
+        {"term": "Pane", "also": ["panel"], "meaning": "One part of the screen."}]
+
+
+@pytest.mark.sr("SR-630")
+def test_sr630_ex4_the_judge_sees_which_problem_answer_is_missing(
+        intent: Path, models: FakeDispatcher, tmp_path: Path) -> None:
+    from iaso.api import open_core
+    from iaso.capture.capture import capture
+
+    capture(open_core(intent), {"updates": [{"id": "INT-001", "problem": {"who": "adopters"}}]})
+    models.script = {"coverage": {"findings": []}}
+    _clarify(intent, tmp_path)
+    assert models.ran("coverage")[0].inputs["intent"]["problem"] == {"who": "adopters"}
+    prompt = (REPO_SRC / "understand/agents/coverage.md").read_text("utf-8")
+    assert "each of the five problem answers that is missing" in " ".join(prompt.split())
+
+
+@pytest.mark.sr("SR-568")
+def test_sr568_a_later_round_is_told_what_was_already_raised(
+        intent: Path, models: FakeDispatcher, tmp_path: Path) -> None:
+    """The live run of 2026-12-23: each round named something else and the gate never passed."""
+    models.script = {"coverage": {"findings": [
+        {"kind": "uncovered", "what": "the save", "question": "Saved where?",
+         "options": ["Here"]}]}}
+    assert _clarify(intent, tmp_path) != 0
+    assert "raised_before" not in models.ran("coverage")[0].inputs
+    models.script = {"coverage": {"findings": []}}
+    assert _clarify(intent, tmp_path) == 0
+    assert models.ran("coverage")[1].inputs["raised_before"] == [
+        {"what": "the save", "question": "Saved where?"}]

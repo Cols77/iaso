@@ -1,5 +1,5 @@
 ---
-title: "Clarifier questions: all at once, or blocking first and the rest paced?"
+title: 'Clarifier questions: ask all at once or pace after blocking ones?'
 topic: "the October rule that the clarifier asks every gap that changes what gets built in one turn (DEC-106), against the new wording that asks blocking gaps at once and paces the others by principle, three a turn (SR-223, SR-334); both sides laid out, nothing chosen"
 step: "build"
 loop: "8297b5279d17"
