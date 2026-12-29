@@ -121,3 +121,8 @@ def test_the_oldest_learned_answers_are_forgotten_first(tmp_path: Path,
     for head in heads[:7]:
         assert pub.contains(root, head, heads[-1], allow_git=True)
     assert [pub.contains(root, head, heads[-1]) for head in heads[:7]] == [False] * 3 + [True] * 4
+
+
+def test_the_inflight_caches_keep_the_order_learned(tmp_path: Path) -> None:
+    inflight._write_json(tmp_path / "c.json", {"b": True, "a": True})
+    assert list(inflight._read_json(tmp_path / "c.json")) == ["b", "a"]

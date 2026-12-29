@@ -23,7 +23,7 @@ from iaso.paths import state_dir
 VERSION = 1
 CHANGING = "changing.json"
 LANDED = "awareness-landed.json"
-LANDED_MAX = 2048
+LANDED_MAX = 1024
 GIT_TIMEOUT_S = 2.0
 
 
