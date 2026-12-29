@@ -575,7 +575,7 @@ def _full_run_line(run: Mapping[str, Any], verification: Mapping[str, Any]) -> s
         return f"full run: waived by the owner for this exact change ({reasons})"
     if run.get("needed"):
         return (f"full run: needed ({reasons}); not run (--no-run or validate --merge): "
-                "iaso merge-check runs it once")
+                "iaso merge-check --run runs it once")
     latest = run.get("run_id")
     return "full run: not needed" + (f" (latest full run {latest} holds)" if latest else "")
 
@@ -767,11 +767,10 @@ def _verification_lines(report: MergeReport, failing_line: Any) -> list[str]:
                        "owner for this exact change")
         else:
             out.append(f"verification: full verification pending ({reasons}); it holds the "
-                       f"{merge} until a full run passes (iaso merge-check runs it once)")
-            if not preview:     # nothing to ask the owner before the landing
-                out[-1] += (", or the owner waives it for this change: ask them once with the "
-                            f"question tool (iaso tests ask-waiver --merge {report.base} prints "
-                            "it); their waive answer is the waiver")
+                       f"{merge} until a full run passes (iaso merge-check --run runs it once), or "
+                       "the owner waives it for this change: ask them once with the question "
+                       f"tool (iaso tests ask-waiver --merge {report.base} prints it); their "
+                       "waive answer is the waiver")
             if verification.get("full_run_not_counted"):   # same line: the report stays short
                 out[-1] += (". No recorded full run was counted: "
                             + str(verification["full_run_not_counted"]))

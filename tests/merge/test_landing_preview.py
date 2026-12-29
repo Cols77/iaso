@@ -171,7 +171,9 @@ def test_a_failing_test_the_landing_holds_on_is_foretold(repo: Path) -> None:
         assert owner_text.PREMERGE_TESTS_PREVIEW_HEADER in text
         assert "unverified acceptance tests: SR-001 EX-1 tests/test_mod.py" in text
         assert "holds the landing" in text and "holds the merge:" not in text
-        assert "owner waives it" not in text      # nothing to ask the owner before the landing
+        assert "or the owner waives it" in text   # a waiver given on the branch counts
+        assert "(iaso merge-check --run runs it once)" in text
+        assert "iaso merge-check runs it once" not in text      # by hand it runs nothing bare
     landing = _at_the_commit(repo)
     assert landing.exit == 5 and landing.failing_tests[0]["id"] == "SR-001"
 
