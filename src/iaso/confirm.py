@@ -372,17 +372,17 @@ def checked(core: Core, escalated: Collection[str] | None = None
     point for callers holding a Core), kept while the log and the records stay as they are.
     ``escalated``: ``escalated_of`` when not given."""
     escalated = (escalated_of(core) if escalated is None else escalated) or ()
-    events = core.events()      # one list, that an append through this core only lengthens
-    basis = (events, core.index(), core.config)
+    index, config = core.index(), core.config
+    log = getattr(core, "_log_generation", None)       # moves when this core logs or forgets
     held = getattr(core, "_checked", None)
-    if held is None or held[2] != len(events) or any(
-            a is not b for a, b in zip(held[0], basis, strict=True)):
-        held = core._checked = (basis, [], len(events))
-    for given, out in held[1]:
+    if log is None or held is None or held[0] != log or held[1] is not index \
+            or held[2] is not config:
+        held = core._checked = (log, index, config, [])
+    for given, out in held[3]:
         if given == escalated:
             return out
-    out = checked_entries(confirm_events(core), core.config.approve.affirmations, escalated, core)
-    held[1].append((escalated, out))
+    out = checked_entries(confirm_events(core), config.approve.affirmations, escalated, core)
+    held[3].append((escalated, out))
     return out
 
 

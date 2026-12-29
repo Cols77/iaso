@@ -92,17 +92,17 @@ def test_the_questions_of_all_checkouts_are_found_in_one_look_at_each(
     git(repo, "branch", "-M", "main")
     listed: list[str] = []
     git_calls: list[str] = []
-    real_list, real_git = log.os.listdir, judge._git
-    monkeypatch.setattr(log.os, "listdir", lambda p=".": listed.append(str(p)) or real_list(p))
+    real_list, real_git = log._entry_files, judge._git
+    monkeypatch.setattr(log, "_entry_files", lambda p: listed.append(str(p)) or real_list(p))
     monkeypatch.setattr(judge, "_git", lambda root, *a: (
         git_calls.append(a[0]) or real_git(root, *a)))
     core = open_core(repo)
     found = judge.unanswered_siblings(core, "s")
     assert sorted(q["key"] for _core, q, _mine in found) == [f"open {n}" for n in range(4)]
     assert git_calls == ["for-each-ref"]
-    # each checkout lists its own folder too, for its own log's order
+    # one look from the others, and two of its own: its log's order, then the entries
     words = [p for p in listed if p.endswith("question-answer")]
-    assert max(words.count(p) for p in set(words)) <= 2, words
+    assert max(words.count(p) for p in set(words)) <= 3, words
     listed.clear()
     log.other_checkouts(core.paths, ("question-answer",))
     log.other_checkouts(core.paths, ("question-answer",))
