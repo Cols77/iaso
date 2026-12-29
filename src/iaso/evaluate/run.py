@@ -461,7 +461,9 @@ def _codex_call(binary: str, cwd: Path, message: str, *, model: str, resume: boo
     env = _without_secrets(env, "OPENAI_", "CODEX_", "AZURE_OPENAI_")
     env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
     env[providers.MARKER] = "codex"
-    out = {"text": "", "session_id": "last" if resume else None, "capped": False, "error": ""}
+    # Codex says no use in a form iaso reads: the call is counted, its use as unknown
+    out = {"text": "", "session_id": "last" if resume else None, "capped": False, "error": "",
+           "raw": None, "host": "codex"}
     text = message if resume or not system else f"{system}\n\n{message}"
     try:
         done = subprocess.run(argv, input=text, capture_output=True, text=True,
@@ -543,10 +545,10 @@ KEEP_RUNS = 2
 
 
 def record_use(root: Path, kind: str, model: str, seconds: float, got: dict[str, Any]) -> None:
-    """The token use of a ``claude`` call made here; a stand-in's reply (no ``raw``) is none."""
+    """The token use of a host's call made here; a stand-in's reply (no ``raw``) is none."""
     if "raw" in got:
-        usage.record(root, host="claude-code", kind=kind, model=model, seconds=seconds,
-                     raw=got["raw"], result="error" if got.get("error") else "ok")
+        usage.record(root, host=got.get("host", "claude-code"), kind=kind, model=model,
+                     seconds=seconds, raw=got["raw"], result="error" if got.get("error") else "ok")
 
 
 def _rmtree(path: Path) -> None:

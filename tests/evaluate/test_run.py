@@ -342,6 +342,22 @@ def test_the_evaluator_gets_no_key_but_its_login_and_the_judges(monkeypatch, tmp
     assert all(got["HOME"] == "/h" for got in seen)
 
 
+def test_a_codex_call_is_counted_with_its_host(tmp_path: Path, monkeypatch) -> None:
+    """report-e52fa781: only Claude's calls were, so the totals left Codex out."""
+    from iaso import usage
+
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    monkeypatch.setattr(run.subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(
+        argv, 1, "", "boom"))
+    got = run._codex_call("codex", tmp_path, "hi", model="m", resume=False, system="",
+                          timeout_s=5, env={}, extra=[], answer=tmp_path / "answer.txt")
+    monkeypatch.undo()
+    run.record_use(tmp_path, "proof SR-001", "m", 1.0, got)
+    row = json.loads((tmp_path / ".git" / usage.FILE).read_text(encoding="utf-8"))
+    assert (row["host"], row["result"], row["input"]) == ("codex", "error", None)
+    assert "proof SR-001 m: 1 calls (1 failed, 1 of unknown use)" in usage.totals(tmp_path)[0]
+
+
 def _pre_tool(scratch: Path, tool: str, tool_input: dict) -> str:
     """What the scratch repository's registered PreToolUse hooks answer for one call."""
     groups = json.loads((scratch / ".claude" / "settings.json").read_text())["hooks"]["PreToolUse"]
