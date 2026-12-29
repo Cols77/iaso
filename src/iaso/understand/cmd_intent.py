@@ -57,6 +57,12 @@ EXPLORE = (
     "them. Stop when the problem is clear or the owner says go. Next, capture the intent and "
     "its requirements as proposed records and submit them for judgment (iaso intent gate clarify "
     "--intent INT-### --findings FILE); build only after the clarify and plan gates pass.")
+# SR-630: a vague request, on which the check has questions about what to build
+PROBLEM_FIRST = (
+    "The problem comes before the check's own questions. Unless you have done it in this loop, "
+    "first ask the owner about it through the question tool, one question per call: who it is "
+    "for, the situation, what hurts today, what success looks like, what is out of scope. Cover "
+    "all five, then:")
 # where the owner is not asked (ask.problem below block)
 EXPLORE_ALONE = (
     "The owner is not asked about the problem here. Settle it yourself from their words before "
@@ -262,6 +268,9 @@ def ready_in_loop(root: Path, session: str, outcome: Any) -> Any:
     live = [d for _, d in loops(root, session)
             if d.get("digest") == outcome.digest
             and not d.get("handed_to") and not _passed(d, "build")]
+    if outcome.state == "ask" and live and not live[-1].get("intent") \
+            and levels.level("ask.problem", root) == levels.BLOCK:
+        return dataclasses.replace(outcome, lines=[PROBLEM_FIRST, *outcome.lines])
     if outcome.state not in ("ready", "couldnt_check") or not live or _passed(live[-1], "plan"):
         return outcome
     if _passed(live[-1], "clarify"):
