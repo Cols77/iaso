@@ -166,12 +166,3 @@ def check_key(root: Path, session: str, payload: Mapping[str, Any], command: str
     return digest
 
 
-def logged_digest(events: Any, session: str) -> str | None:
-    """The key digest the session's first ``mod-hello`` entry registered (written with no
-    marker), or None."""
-    for entry in events:
-        if entry.kind == HELLO_KIND and entry.payload.get("session") == session \
-                and entry.marker == "none":
-            digest = entry.payload.get("key_digest")
-            return str(digest) if digest else None
-    return None

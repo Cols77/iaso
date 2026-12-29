@@ -62,15 +62,6 @@ def open(core: Any, session: str, digest: str, by: str, reason: str = "",  # noq
     return True
 
 
-open_gate = open
-
-
-def pending_digest(root: Path, session: str) -> str | None:
-    """The message the gate is closed for, or None when it is open."""
-    current = state(root, session)
-    return current.message_digest if current.state == "closed" else None
-
-
 def closed_reason(root: Path, session: str) -> str:
     return state(root, session).reason
 

@@ -12,8 +12,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from iaso.contracts import NodeEvidence
-
 NOTE_CHANGED = "test source changed since the pass"
 
 
@@ -34,11 +32,6 @@ def regression_instruction(node_id: str, run_id: str | None, test_changed: bool)
     note = f" ({NOTE_CHANGED})" if test_changed else ""
     return (f"iaso: regression: {node_id} passed in run {run_id or '?'} and now fails{note}. "
             "Tell the owner, with a read-back, and ask how to proceed.")
-
-
-def classify_failure(evidence: NodeEvidence) -> str:
-    """``regression`` or ``not yet passing`` for a failing node (R3)."""
-    return "regression" if evidence.regression else "not yet passing"
 
 
 def same_tree(before: Mapping[str, Any], after: Mapping[str, Any], env_before: str,

@@ -71,13 +71,6 @@ def active(root: Path, session: str, turn_start: float) -> bool:
     return beat is not None and beat >= turn_start - HEARTBEAT_SLACK_S
 
 
-def background_owned(root: Path, session: str) -> bool:
-    """True when the panel says it gives the model the session background itself (its
-    ``prompt.compose`` section); the session-start hook then leaves the brief out."""
-    held = registration(root, session)
-    return held is not None and held.get("active") is True and held.get("background") is True
-
-
 def write_host(root: Path, session: str) -> None:
     """``host.json``: the interpreter running iaso, which the panel runs ``iaso mod`` with
     (it cannot read the plugin's data folder from its own environment), and the plugin folder

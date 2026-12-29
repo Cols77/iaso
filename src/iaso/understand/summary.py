@@ -18,10 +18,6 @@ from iaso.paths import state_dir
 from iaso.present import owner_text
 from iaso.understand import files
 
-UNDER_BUDGET_S = 0.35        # the upkeep (the log's cards, the offers) needs this much left
-CALIBRATE_S = 0.9            # rerunning the calibration needs this much left
-
-
 # --------------------------------------------------------------------------- debug cases
 
 
