@@ -68,7 +68,7 @@ def land(root: Path) -> None:
     git(root, "push", "-q", "--no-verify", "origin", "HEAD:main", "HEAD:work")
 
 
-@pytest.mark.sr("SR-537")
+@pytest.mark.sr("SR-710")
 def test_it_counts_elsewhere_once_that_copy_has_seen_it_on_shared_main(
         owners: Path, other: Path) -> None:
     assert state(other, "SR-001")[0] == "proposed"          # on a branch only
@@ -82,7 +82,7 @@ def test_it_counts_elsewhere_once_that_copy_has_seen_it_on_shared_main(
     assert state(other, "SR-001")[0] == "proposed"          # no remote, no shared main
 
 
-@pytest.mark.sr("SR-537")
+@pytest.mark.sr("SR-710")
 @pytest.mark.parametrize("later", [False, True])
 def test_an_undo_holds_elsewhere_too_whenever_it_arrives(
         owners: Path, other: Path, later: bool) -> None:
@@ -97,7 +97,7 @@ def test_an_undo_holds_elsewhere_too_whenever_it_arrives(
     assert state(other, "SR-001")[0] == state(owners, "SR-001")[0] == "proposed"
 
 
-@pytest.mark.sr("SR-539")
+@pytest.mark.sr("SR-710")
 def test_a_judge_approval_nothing_here_shows_is_held_before_shared_main(
         owners: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     base = git(owners, "rev-parse", "origin/main").strip()
