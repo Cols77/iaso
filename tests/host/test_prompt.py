@@ -388,6 +388,30 @@ def test_confirmation_change_is_injected_again(records: Path, hook_input) -> Non
 
 
 @pytest.mark.sr("SR-277")
+@pytest.mark.parametrize("level", ["warn", "off"])
+def test_the_state_is_worked_out_only_while_a_confirmed_record_is_checked(
+        level: str, records: Path, hook_input, monkeypatch: pytest.MonkeyPatch) -> None:
+    from iaso import api, levels
+
+    levels.forget()
+    levels.machine_file().parent.mkdir(parents=True, exist_ok=True)
+    levels.machine_file().write_text(f"ask.change: {level}\n", encoding="utf-8")
+    worked_out, real = [], api.Core.status
+    monkeypatch.setattr(api.Core, "status", lambda self, ids=None: (
+        worked_out.append(ids) or real(self, ids)))
+    header, *lines = _run(records, hook_input, "SR-003 stale links").splitlines()
+    state = "" if level == "off" else " [proposed]"
+    assert f"SR-003{state} Links pin both ends" in lines
+    assert ("iaso show <ID> for its state" in header) is (level == "off")
+    assert bool(worked_out) is (level == "warn")
+    # given once all the same, and again after an edit
+    assert "SR-003" not in _run(records, hook_input, "again SR-003 stale links")
+    path = records / ".iaso" / "requirements" / "SR-003.md"
+    path.write_text(path.read_text("utf-8").replace("a moved end", "any moved end"), "utf-8")
+    assert f"SR-003{state} Links pin both ends" in _run(records, hook_input, "SR-003 stale links")
+
+
+@pytest.mark.sr("SR-277")
 def test_records_cut_by_the_budget_come_on_a_later_prompt(records: Path, hook_input,
                                                           write_record) -> None:
     (records / ".iaso" / "config.yaml").write_text("hooks:\n  prompt_tokens: 10\n", "utf-8")

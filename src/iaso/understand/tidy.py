@@ -130,8 +130,26 @@ def enqueue(core: Any, session: str) -> None:
     from iaso.understand import queue
 
     job = build(core, session)
-    if job is not None:
+    if job is not None and not _with_another(Path(core.root), job):
         queue.enqueue(core, job)
+
+
+def _with_another(root: Path, job: Job) -> bool:
+    """Whether another session of this checkout read the same questions, answers and requests, or
+    is about to. The job is about every session's questions, and each session at work in main's
+    checkout paid a model call for it: up to nine for one job, over half of 709 in four days. One
+    that failed, or whose worker is gone, does not count."""
+    from iaso.understand import jobs, worker
+
+    for path in files.session_dir(root, job.session).parent.glob(f"*/jobs/{job.id}.json"):
+        other = path.parent.parent.name
+        if other == job.session:
+            continue
+        done = jobs.result(root, other, job.id)
+        if done.status == "ok" if done is not None else worker._lock_is_held(
+                root, other, files.lock_path(root, other)):
+            return True
+    return False
 
 
 def _withdraw(core: Any, session: str, asked: Mapping[str, Any], reason: str, say: str,

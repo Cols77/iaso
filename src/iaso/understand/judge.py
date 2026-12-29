@@ -898,13 +898,14 @@ def open_questions(core: Any, session: str, *, statuses: Mapping[str, Any] | Non
     # a stale link's question (job ``stale:<link>``) lives as long as the link is stale
     # (``drop_settled_questions``), and a loop's own (``loop:``, a reopen or a model
     # disagreement) until it is answered, whether or not its record is confirmed
-    return [q for q in asked if not settled(q) and (
+    return [q for q in asked if (
         str(q.get("job") or "").startswith(OWN_LIFE) or any(
             str(r.get("id")) in index and index[str(r.get("id"))].hash == r.get("hash")
             and str(r.get("id")) not in closed
             and str(r.get("id")) in statuses
             and statuses[str(r.get("id"))].confirmation != "confirmed"
-            for r in q.get("records") or () if isinstance(r, Mapping)))]
+            for r in q.get("records") or () if isinstance(r, Mapping)))
+        and not settled(q)]     # last: it reads every decision
 
 
 def to_ask(core: Any, session: str) -> list[Mapping[str, Any]]:
@@ -970,14 +971,21 @@ def _cli_questions(core: Any, ours: set[str],
     a landing's judge files them there, where no agent session asks them, yet they hold every
     merge on their records (``premerge.open_questions_on``). The session working on one of
     their records asks them; its answer closes them wherever they were filed (``_closures``).
-    SR-592: a checkout is opened only when one of its questions is on ``ours``, and every
-    checkout's questions are judged with this command's one read (``read``: statuses, log)."""
+    SR-592: a checkout is opened only when one of its questions is on ``ours`` and may still be
+    open, and every checkout's questions are judged with this command's one read (``read``:
+    statuses, log)."""
     from iaso import log
     from iaso.api import open_core
 
+    def may_be_open(q: Mapping[str, Any]) -> bool:      # what ``open_questions`` asks at least
+        return not _closed(q, *read.closures) and (
+            str(q.get("job") or "").startswith(OWN_LIFE) or any(
+                i in read.statuses and read.statuses[i].confirmation != "confirmed"
+                for i in _ids_of(q)))
+
     out: list[Mapping[str, Any]] = []
     for root in (Path(core.root), *log.sibling_roots(core.paths)):
-        if not any(_ids_of(q) & ours for q in _logged_questions(
+        if not any(_ids_of(q) & ours and may_be_open(q) for q in _logged_questions(
                 root, files.CLI_SESSION, heads=lambda: read.heads)):
             continue
         try:
