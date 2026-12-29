@@ -104,6 +104,32 @@ def test_confirmation_seals_the_version_that_used_the_answer(world, by):  # noqa
     assert latest_problem is not None
 
 
+def test_an_answer_linked_again_after_an_approval_counts_until_the_next_one(world):  # noqa: F811
+    record_id = "SR-001"
+    source = _plain_answer(world, "other")
+    path = world / ".iaso/requirements/SR-001.md"
+    original = path.read_text(encoding="utf-8")
+
+    def counts(words):
+        path.write_text(original.replace("within two seconds", words), encoding="utf-8")
+        core = open_core(world)
+        return [e.digest for e in premise.answer_entries(core, core.index()[record_id])] == [source]
+
+    bind(world, source, record_id)
+    counts("within three seconds")
+    assert approve(world, source, record_id) == [None]
+    bind(world, source, record_id)      # the approved wording itself: opens nothing
+    assert not counts("within four seconds")
+    bind(world, source, record_id)
+    assert counts("within four seconds")
+    assert counts("within five seconds")        # still a draft (SR-209 EX-4)
+    assert approve(world, source, record_id) == [None, None]
+    assert counts("within five seconds")
+    assert not counts("within six seconds")     # approved since: asked about again (SR-248 EX-9)
+    *earlier, latest = approve(world, source, record_id)
+    assert earlier == [None, None] and latest is not None
+
+
 def test_unresolved_reply_can_be_bound_from_capture_without_copying_words(world):  # noqa: F811
     from iaso.capture.capture import capture
     from iaso.understand.lineage import evidence_for, request_evidence

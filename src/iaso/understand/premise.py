@@ -294,6 +294,7 @@ class EvidenceHistory:
     def __init__(self) -> None:
         self.inactive: set[tuple[str, str]] = set()
         self.cutoffs: dict[tuple[str, str], str] = {}
+        self.reopened: dict[tuple[str, str], set[str]] = {}    # wordings linked after the cutoff
         self.targets: dict[str, set[str]] = {}
         self.by_key: dict[str, set[tuple[str, str]]] = {}
         self.renumbers: set[tuple[str, str]] = set()
@@ -321,6 +322,10 @@ class EvidenceHistory:
                     continue
                 rid = str(item.get("id"))
                 self.targets.setdefault(digest, set()).add(rid)
+                # a capture's own link (it names no question), after an approval used the answer
+                if event.kind == "answer-bound" and not asked.get("key") \
+                        and self.cutoffs.get((digest, rid), item.get("hash")) != item.get("hash"):
+                    self.reopened.setdefault((digest, rid), set()).add(str(item.get("hash")))
                 if item.get("supersedes"):
                     self.inactive.add((str(item["supersedes"]), rid))
                 keys = [item["key"]] if item.get("key") else asked.get("keys") or [asked.get("key")]
@@ -335,13 +340,19 @@ class EvidenceHistory:
                     source, rid = str(digest), str(item.get("id"))
                     targets = self.targets.get(source)
                     if targets is None or rid in targets:
-                        self.cutoffs.setdefault((source, rid), str(item.get("hash")))
+                        at = str(item.get("hash"))
+                        if self.cutoffs.setdefault((source, rid), at) != at \
+                                and self.reopened.pop((source, rid), None):
+                            self.cutoffs[source, rid] = at      # used again: closed again
 
     def applies(self, source: str, item: Mapping[str, Any], rid: str, version: str,
                 confirmed: Collection[str], *, branch: str = "") -> bool:
         origin = str(item.get("id")), str(item.get("hash"))
         alias = self.aliases.get((rid, version))
-        if (source, rid) in self.inactive or self.cutoffs.get((source, rid), version) != version:
+        if (source, rid) in self.inactive:
+            return False
+        if self.cutoffs.get((source, rid), version) != version \
+                and origin[1] not in self.reopened.get((source, rid), ()):
             return False
         if alias == origin:
             return ((source, origin[0]) not in self.inactive
