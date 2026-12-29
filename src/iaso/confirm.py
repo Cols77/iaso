@@ -233,6 +233,8 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
         return ownerstore.remote_tip(core.root) if core is not None else ""
 
     def landed(entry: LogEntry) -> bool:
+        """For a reader only. This picture of shared main can be moved, so a push takes nothing
+        from here: ``premerge.owner_entries`` wants the receipt or the remote itself."""
         return bool(shared_tip()) and ownerstore.on_remote(core.root, entry.name, entry,
                                                            shared_tip())
 
