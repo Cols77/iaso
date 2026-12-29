@@ -379,6 +379,18 @@ def test_the_evaluator_gets_no_secret_under_another_usual_name(monkeypatch, tmp_
 
 
 @pytest.mark.sr("SR-344")
+@pytest.mark.parametrize("login", [
+    {"GIT_CONFIG_KEY_0": "url.https://x-access-token:FAKE@github.com/.insteadOf",
+     "GIT_CONFIG_VALUE_0": "https://github.com/"},
+    {"GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
+     "GIT_CONFIG_VALUE_0": "AUTHORIZATION: basic FAKE"},
+    {"GIT_CONFIG_PARAMETERS": "'http.extraheader'='AUTHORIZATION: basic FAKE'"}])
+def test_the_evaluator_gets_no_login_from_gits_settings(monkeypatch, tmp_path, login):
+    got = _env_given(monkeypatch, tmp_path, {"GIT_CONFIG_COUNT": "1", **login, "GOPATH": "g"})
+    assert "GOPATH" in got and not [k for k in got if k.startswith("GIT_CONFIG")]
+
+
+@pytest.mark.sr("SR-344")
 def test_the_evaluator_keeps_the_login_its_provider_is_set_to(monkeypatch, tmp_path):
     aws = {"AWS_SECRET_ACCESS_KEY": "a", "ACME_KEY": "k", "OTHER_KEY": "o"}
     bedrock = _env_given(monkeypatch, tmp_path, {**aws, "CLAUDE_CODE_USE_BEDROCK": "1"})

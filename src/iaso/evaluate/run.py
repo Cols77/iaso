@@ -443,12 +443,18 @@ _SECRET = re.compile(r"(?:^|_)(?:(?:API)?KEYS?|(?:AUTH)?TOKENS?|SECRETS?|PATS?)(
 # name (git refuses every command when GIT_CONFIG_COUNT says there is one and it is missing)
 _NO_SECRET = re.compile(r"_PATH$|(?:^|_)(?:MAX|MIN)_(?:.*_)?TOKENS$|^GIT_CONFIG_KEY_\d+$", re.I)
 
+_GIT_SETTING = re.compile(r"^GIT_CONFIG_(?:COUNT|PARAMETERS|(?:KEY|VALUE)_\d+)$")
+_GIT_LOGIN = re.compile(r"https?://[^/\s]*@|extraheader|authorization:|password", re.I)
+
 
 def _without_secrets(env: Any, prefixes: Sequence[str] = (),
                      names: Sequence[str] = ()) -> dict[str, str]:
     """report-95c8be62: the evaluator may run python, so it gets no secret but those of its own
     model login (``prefixes``, ``names``) and the judge's (``EVAL_JUDGE_ENV``, OpenRouter's). Not
     an allow list: proxies, certificates and build tools are set by variables nobody can list."""
+    git = [k for k in env if _GIT_SETTING.match(k)]
+    if any(_GIT_LOGIN.search(env[k]) for k in git):     # all or none: git refuses a missing one
+        env = {k: v for k, v in env.items() if k not in git}
     keep = {*names, "OPENROUTER_API_KEY", env.get(EVAL_JUDGE_ENV)}
     return {k: v for k, v in env.items() if not _SECRET.search(k) or _NO_SECRET.search(k)
             or k in keep or k.startswith(tuple(prefixes))}
