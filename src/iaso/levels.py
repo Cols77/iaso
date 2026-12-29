@@ -1,9 +1,10 @@
-"""How hard each of iaso's checks and questions bites: ``block``, ``warn`` or ``off``.
+"""How hard each of iaso's checks and questions bites: ``block``, ``warn``, ``silent`` or ``off``.
 
 ``CHECKS`` names them all. A step that would be refused passes its reason to ``stop``: at
 ``block`` the reason comes back and refuses, as ever; at ``warn`` the step goes on, the reason
-becomes a short hint for the agent (``hints``) and one line in ``journal``; at ``off`` nothing
-is said, and the caller skips the work (``off``). Without a settings file everything blocks.
+becomes a short hint for the agent (``hints``) and one line in ``journal``; ``silent`` writes the
+line and tells the agent nothing (to measure what a hint changes); at ``off`` the caller skips
+the work (``off``). Without a settings file everything blocks.
 
 A lower level removes a stop, never the truth: nothing here approves a record, passes a test or
 writes the owner's word. Four things have no level, because iaso breaks without them: this
@@ -16,11 +17,12 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import time
 from collections.abc import Iterable
 from pathlib import Path
 
-BLOCK, WARN, OFF = LEVELS = ("block", "warn", "off")
+BLOCK, WARN, SILENT, OFF = LEVELS = ("block", "warn", "silent", "off")
 CHECKS = {
     "guard.owner-words": "commands and files that only the owner writes",
     "guard.records": "a record changed by hand instead of through iaso",
@@ -30,15 +32,51 @@ CHECKS = {
     "guard.edit-conflict": "an edit of a record another branch holds in another version",
     "guard.message": "a step held once so a message from another session is read",
     "guard.question-form": "a question to the owner with an option left unexplained",
+    "turn.regression": "a test that passed before fails at the end of the turn",
+    "turn.tests": "the covering tests of the turn's changes not run",
+    "turn.links": "links this turn's changes made out of date",
+    "gate.findings": "the agent's own findings above low",
+    "gate.questions": "open questions on the loop's records",
+    "gate.disagreement": "two models that judge a record differently",
+    "gate.contradiction": "a record that contradicts a live one (a model reads them)",
+    "gate.coverage": "what the records leave out of the owner's words (a model reads them)",
+    "gate.examples": "an example the plan gives no test",
+    "gate.scope": "plan items beyond the records (a model reads them)",
+    "gate.critic": "what a second model would do differently",
+    "gate.proof": "a requirement with no proof shown and checked",
+    "gate.untraced": "changed source no requirement owns",
+    "merge.owner-words": "an entry in the owner's name that they never wrote",
+    "merge.conflict": "two versions of a record left open by the merge",
+    "merge.links": "links out of date, or to files no test covers",
+    "merge.records": "errors in the records",
+    "merge.uncommitted": "record files changed in main's checkout and left out of the merge",
+    "merge.untraced": "source no requirement owns",
+    "merge.tests": "failing or missing tests, or no full run",
+    "merge.proof": "a delivered requirement not shown working",
+    "merge.questions": "open questions on the merged records",
+    "merge.approval": "requirements the judge has not approved",
+    "merge.contradiction": "a requirement that contradicts a live one (a model reads them)",
+    "merge.base": "a push whose range iaso cannot read",
+    "ask.judge": "what iaso's judge asks the owner about a record",
+    "ask.request": "what is unclear in the request the owner typed",
+    "ask.version": "which branch's version of a record to keep",
+    "ask.change": "a request that may change a confirmed record (a model reads each request)",
+    "ask.model": "which larger model fixes a fault iaso's fixer could not",
+    "ask.study": "whether a step of the loop deserves a study",
 }
 PRESETS: dict[str, dict[str, str]] = {
     "full": {},
-    "trial": {"*": WARN},
+    # off: a model answers while the agent waits, so a warning would cost what a stop costs
+    "trial": {"*": WARN, **dict.fromkeys((
+        "gate.contradiction", "gate.coverage", "gate.scope", "gate.critic", "merge.contradiction",
+        "ask.request", "ask.change", "ask.study"), OFF)},
     "off": {"*": OFF},
 }
 # what one loop's levels never change: a merge concerns every session, and the owner's word is
 # the owner's; the machine's own file can
 MACHINE_ONLY = ("merge.*", "guard.owner-words")
+# a question nobody asks holds nothing: the check on the left is never harder than the one right
+FOLLOWS = {"gate.questions": "ask.judge", "merge.questions": "ask.judge"}
 
 HOST = ""       # who runs iaso now, for the journal; the hook runner sets both
 SESSION = ""
@@ -92,13 +130,15 @@ def _covers(pattern: str, name: str) -> bool:
 
 def parse(text: str) -> dict[str, str]:
     """``{name, family or *: level}`` of a settings text, one ``name: level`` a line; ``preset``
-    takes a preset's name and ``models`` says what the loop runs on."""
+    takes a preset's name, ``models`` says what the loop runs on, and ``snapshot: on`` keeps the
+    exact files of each stop (``_files``)."""
     out: dict[str, str] = {}
     for line in text.splitlines():
         key, colon, value = (part.strip() for part in line.split("#")[0].partition(":"))
         if not (key or colon):
             continue
         if not (key == "models" or (key == "preset" and value in PRESETS)
+                or (key == "snapshot" and value in ("on", "off"))
                 or (_known(key) and value in LEVELS)):
             raise Unreadable(f"iaso can't read this line, so nothing is relaxed: {line.strip()}")
         out[key] = value
@@ -134,8 +174,10 @@ def level(name: str, root: Path | str) -> str:
     """How hard ``name`` bites here: the loop's levels, else the machine's, else ``block``."""
     if name not in CHECKS:
         raise KeyError(name)
-    loop = "" if any(_covers(p, name) for p in MACHINE_ONLY) else _of(_safe(loop_file(root)), name)
-    return loop or _of(_safe(machine_file()), name) or BLOCK
+    machines = any(_covers(p, name) for p in MACHINE_ONLY)
+    loop, machine = {} if machines else _safe(loop_file(root)), _safe(machine_file())
+    names = [n for n in (name, FOLLOWS.get(name)) if n]
+    return max((_of(loop, n) or _of(machine, n) or BLOCK for n in names), key=LEVELS.index)
 
 
 def off(name: str, root: Path | str) -> bool:
@@ -151,12 +193,10 @@ def stop(name: str, reason: str | None, root: Path | str, about: str = "",
         return ""
     at = level(name, root)
     if at != OFF:
-        _note(name, at, reason, root)
+        _note(name, at, reason, root, about)
     if at == WARN:
-        short = " ".join((hint or reason).removeprefix("iaso: ").split())
-        short = short if len(short) <= HINT_WIDTH else short[:HINT_WIDTH - 3].rstrip() + "..."
-        _HINTS.append((f"{name}:{about or _same(reason)}",
-                       f"iaso: only a hint, nothing was stopped ({name}): {short}"))
+        _HINTS.append((f"{name}:{about or _same(reason)}", "iaso: only a hint, nothing was "
+                       f"stopped ({name}): {_short(hint or reason)}"))
     return reason if at == BLOCK else ""
 
 
@@ -171,11 +211,14 @@ def hints(root: Path | str) -> list[str]:
     lines = [Line(text, subject=f"hint:{about}") for about, text in _HINTS]
     _HINTS.clear()
     if not SESSION:
-        return list(dict.fromkeys(line.text for line in lines))[:HINTS_A_CALL]
+        out = list(dict.fromkeys(line.text for line in lines))[:HINTS_A_CALL]
+        _told(root, out)
+        return out
     emitter = Emitter(seen_path(state_dir(Path(root)) / "session", SESSION), "hints", None,
                       HINTS_A_CALL)
     out = emitter.add(lines)
     emitter.close()
+    _told(root, out)
     return out
 
 
@@ -184,25 +227,75 @@ def forget() -> None:
     _HINTS.clear()
 
 
+def _short(text: str) -> str:
+    """``text`` on one line, cut after the last sentence that fits, never inside one."""
+    text = " ".join(text.removeprefix("iaso: ").split())
+    if len(text) <= HINT_WIDTH:
+        return text
+    ends = [m.end() for m in re.finditer(r"[.;:](?= )", text)]
+    return text[:max((e for e in ends if e <= HINT_WIDTH), default=(ends or [len(text)])[0])]
+
+
 def _same(reason: str) -> str:
     return hashlib.sha256(reason.encode("utf-8")).hexdigest()[:12]
 
 
-def _note(name: str, at: str, reason: str, root: Path | str) -> None:
+def _note(name: str, at: str, reason: str, root: Path | str, about: str = "") -> None:
     """One line in the journal all work copies share, never in git: what each check is worth is
     counted from it. A note that cannot be written stops nothing.
     shortcut: the file only grows, one short line a stop; cut it when a machine's passes 50 MB."""
+    row = {"check": name, "level": at, "models": _safe(loop_file(root)).get("models", ""),
+           "copy": Path(root).name, "about": about, "why": reason[:2000], "same": _same(reason)}
+    if _safe(machine_file()).get("snapshot") == "on":
+        row["files"] = _files(root)
+    _write(root, row)
+
+
+def _told(root: Path | str, said: list[str]) -> None:
+    """Which hints iaso handed to the agent, in the journal beside the stops."""
+    if said:
+        _write(root, {"told": said})
+
+
+def _files(root: Path | str) -> str:
+    """``<commit> <tree>``: the checkout's files as they are now, untracked ones too, as git
+    objects: ``git archive <tree>`` unpacks them. Short-lived: git clears a tree no commit holds
+    after about two weeks, so copy the ``.git`` folder to keep them longer."""
+    import subprocess
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as folder:
+        env = {**os.environ, "GIT_INDEX_FILE": str(Path(folder) / "index")}
+        out = []
+        for args in (("rev-parse", "HEAD"), ("read-tree", "HEAD"), ("add", "-A"),
+                     ("write-tree",)):
+            try:
+                out.append(subprocess.run(["git", *args], cwd=root, env=env, check=True, text=True,
+                                          capture_output=True, timeout=30).stdout.strip())
+            except (OSError, subprocess.SubprocessError):
+                return ""
+    return f"{out[0]} {out[-1]}"
+
+
+def _write(root: Path | str, row: dict[str, object]) -> None:
     path = journal(root)
-    row = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "check": name, "level": at,
-           "host": HOST, "session": SESSION, "models": _safe(loop_file(root)).get("models", ""),
-           "copy": Path(root).name, "why": reason.splitlines()[0][:200],
-           "same": _same(reason)}
+    row = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "host": HOST,
+           "session": SESSION or os.environ.get("CLAUDE_CODE_SESSION_ID", ""), **row}
     try:
         if path:
             with path.open("a", encoding="utf-8", newline="\n") as handle:
                 handle.write(json.dumps(row, ensure_ascii=False) + "\n")
     except OSError:
         pass
+
+
+def notice(root: Path | str) -> str:
+    """The one line that tells the agent to decide by itself, where the owner is not asked."""
+    if level("ask.judge", root) == BLOCK:
+        return ""
+    return ("iaso: checks only warn here (iaso levels lists them): ask the owner nothing iaso "
+            "does not print as a question; decide yourself and note the choice in one line of "
+            "your reply")
 
 
 def set_loop(root: Path | str, lines: Iterable[str], models: str = "") -> dict[str, str]:
@@ -226,6 +319,13 @@ def set_loop(root: Path | str, lines: Iterable[str], models: str = "") -> dict[s
     tmp.write_text("".join(f"{k}: {v}\n" for k, v in held.items()), encoding="utf-8")
     os.replace(tmp, path)
     return held
+
+
+def carry_loop(source: Path | str, root: Path | str) -> None:
+    """A loop that goes on in another checkout keeps its levels."""
+    old, new = loop_file(source), loop_file(root)
+    if old and new and old != new and old.is_file():
+        new.write_text(old.read_text(encoding="utf-8"), encoding="utf-8")
 
 
 def clear_loop(root: Path | str) -> None:

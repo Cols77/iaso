@@ -27,7 +27,6 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from iaso import trial
 from iaso.awareness import inflight
 from iaso.present import owner_text as text
 
@@ -342,17 +341,6 @@ def check_records(core: Any, mine: Sequence[Any], *, ours: Mapping[str, str] | N
                             or record.id not in planned
                             and now == inflight.substance_of(record)):
                     continue  # the default branch, or this one, already says it
-                if record.id not in planned and trial.on("wording") and (
-                        words := _other_words(core, claim, entry, record)):
-                    # DEC-1212: a clash in wording alone waits for the merge
-                    judge = judge if judge is not None else _backend(core, backend)
-                    verdict, why, sure = _judge(judge, words, record)
-                    if verdict == "benign" and sure:
-                        result.lines.append(overlap_line(
-                            record.id, record.title, str(claim["branch"]),
-                            str(claim.get("summary") or ""), str(entry.get("text") or ""),
-                            our_text, why, sure))
-                        continue
                 known = _known(my_branch, every, record.id, claim)
                 if known is not None and not include_known:
                     result.lines.append(known_line(record.id, record.title, known))
@@ -432,22 +420,6 @@ def _not_changed_here(claim: Mapping[str, Any], entry: Mapping[str, Any], record
     if planned or not claim.get("since_fork"):
         return False
     return bool(entry.get("base")) and entry.get("base") == str(getattr(record, "hash", ""))
-
-
-def _other_words(core: Any, claim: Mapping[str, Any], entry: Mapping[str, Any],
-                 record: Any) -> str:
-    """The other branch's whole statement when it is the one thing that differs from ``record``
-    (its examples and every other field are the same); "" when more does or it cannot be read."""
-    where = (str(claim.get("branch") or ""), str(entry.get("path") or record.path))
-    other = (inflight._records_at(core.root, [where]) or {}).get(where)
-
-    def rest(r: Any) -> dict[str, Any]:
-        return {k: v for k, v in r.fields.items() if k not in ("statement", "title", "links")}
-
-    if other is None or other.hash != entry.get("hash") or rest(other) != rest(record) \
-            or other.body != record.body:
-        return ""
-    return str(other.fields.get("statement") or "")
 
 
 def _same_version(entry: Mapping[str, Any], record: Any, *, planned: bool) -> bool:

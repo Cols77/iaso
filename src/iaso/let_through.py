@@ -1,17 +1,58 @@
-"""SR-703: what the trial let through, listed at the landing, and the one moved link that still
-holds it: a link whose refresh the judge refused on its meaning."""
+"""What the checks that only warn here (``levels``) let through, listed at the landing: ``soften``
+takes what would hold out of a merge's report; the rest lists what work already did."""
 
 from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Mapping, Sequence
+from dataclasses import replace
 from datetime import date, timedelta
 from typing import Any
 
-from iaso import trial
+from iaso import levels
 
 KIND = "link-refresh"   # local (DEC-1214): it stays on the machine where the refresh ran
-BY = "iaso-trial"
-HEADER = "listed by the trial (none of this holds the merge; a link holds the next push):"
+BY = "iaso-trial"        # as logged since SR-703
+HEADER = "listed only, none of this holds the merge:"
+# a report's section -> the check that lets it hold; what is in no row always holds
+HOLDS = {"owner_holds": "merge.owner-words", "intent_conflicts": "merge.conflict",
+         "stale_links": "merge.links", "untested_links": "merge.links", "links": "merge.links",
+         "validate_errors": "merge.records", "outside": "merge.uncommitted",
+         "untraced": "merge.untraced", "failing_tests": "merge.tests",
+         "verify_lines": "merge.tests", "regressions": "merge.tests", "failing": "merge.tests",
+         "unverified": "merge.tests", "proofs": "merge.proof", "questions": "merge.questions",
+         "unapproved_sets": "merge.approval", "contradictions": "merge.contradiction"}
+
+
+def _said(row: Any) -> str:
+    """One row of a report's section, in a few words."""
+    if isinstance(row, Mapping):
+        keys = ("title", "titles", "question", "link", "line", "id", "record")
+        row = next((row[k] for k in keys if row.get(k)), "")
+        row = row if isinstance(row, str) else ", ".join(map(str, row))
+    return " ".join(str(row).split())
+
+
+def soften(report: Any, root: Any, holding: Mapping[str, Sequence[Any]]) -> Any:
+    """``report`` without what holds nothing here: each section of ``holding`` (what would hold,
+    by the report's field) whose check does not block is emptied, noted, and listed in one line.
+    ``soft`` names those checks: such a report passes, but it is never a green one."""
+    by: dict[str, list[str]] = {}
+    gone: dict[str, list[str]] = {}
+    for field, rows in holding.items():
+        if rows and levels.level(HOLDS[field], root) != levels.BLOCK:
+            by.setdefault(HOLDS[field], []).extend(filter(None, map(_said, rows)))
+            gone.setdefault(HOLDS[field], []).append(field)
+    lines = []
+    for check, rows in by.items():
+        more = f" and {len(rows) - 3} more" if len(rows) > 3 else ""
+        line = f"{'; '.join(rows[:3])}{more}"
+        levels.stop(check, "\n".join(rows), root, about=check, hint=line)
+        lines.append(f"  {check} ({levels.CHECKS[check]}): {line}")
+    if not by:
+        return report
+    empty = {f: type(getattr(report, f))() for fields in gone.values() for f in fields
+             if hasattr(report, f)}
+    return replace(report, **empty, soft=tuple(by), let_through=(*lines, *report.let_through))
 
 
 def _end(link: Any) -> str:
@@ -28,7 +69,7 @@ def _key(link: Any) -> tuple[Any, ...]:
 def note_refused(core: Any, result: Any, states: Iterable[Any]) -> None:
     """One entry per link a refresh left stale; ``meaning`` when the judge says it changed. In
     the main checkout's log: a work copy is removed, with its own log, before its branch lands."""
-    if not trial.on("links"):
+    if levels.level("merge.links", core.root) == levels.BLOCK:
         return
     from iaso.api import open_core
     from iaso.paths import holds_records
@@ -69,28 +110,10 @@ def last_failures(core: Any, ids: Collection[str]) -> dict[str, str]:
     return {link.id: str(tried[-1].get("why")) for link, tried in _tried(core, ids) if tried}
 
 
-def split_links(core: Any, ids: Collection[str], main: bool) -> tuple[set[str], list[str]]:
-    """The stale links of ``ids`` that hold a landing, and a line for each other one. Into a work
-    branch (not ``main``) nothing is held."""
-    if not ids:
-        return set(), []
-    held: set[str] = set()
-    lines = []
-    for link, tried in _tried(core, ids):
-        refused = next((n for n in tried if n.get("meaning")), None)
-        if refused and main:
-            held.add(link.id)
-            continue
-        said = "no refresh recorded here" if not tried else (
-            f"refresh refused, it will hold the landing: {refused['why']}" if refused
-            else f"refresh tried: {tried[-1].get('why')}")
-        lines.append(f"  moved link {link.id} -> {_end(link)}: {said}")
-    return held, lines
-
-
 def other_lines(core: Any, paths: Sequence[str]) -> list[str]:
     """The combined wordings and dropped limits of the work in ``paths`` (changed files)."""
-    if not trial.started():
+    if levels.BLOCK == levels.level("ask.version", core.root) == levels.level(
+            "ask.judge", core.root):
         return []
     index = core.index()
     changed = set(paths)

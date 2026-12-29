@@ -354,6 +354,19 @@ def _verification(ctx: HookContext, core: Any, verify: Any, index: Any, all_stat
 
 
 def handle(ctx: HookContext, *, verify: Any = LAZY, unjudged: Any = LAZY) -> HookOutput | None:
+    """The turn's end; what its checks only warn about here (``levels``) waits for the next
+    prompt, as a stop that blocks nothing tells the agent nothing."""
+    from iaso import levels
+
+    levels.SESSION = ctx.session_id
+    levels.forget()
+    try:
+        return _handle(ctx, verify=verify, unjudged=unjudged)
+    finally:
+        queue_notes(ctx, levels.hints(ctx.root))
+
+
+def _handle(ctx: HookContext, *, verify: Any = LAZY, unjudged: Any = LAZY) -> HookOutput | None:
     """SR-375, SR-373: the inline work is what the next step needs (this turn's paths, their
     records, the covering selection, the regression check, the one next action, the status
     line); the rest goes to the background worker. ``unjudged`` is accepted for the callers
@@ -489,6 +502,7 @@ def _next_action(ctx: HookContext, core: Any, index: Any, turn: Mapping[str, Any
         stale_reasons, notes = stale_hold(ctx, core, index, turn, turn_start)
         return (HookOutput(block_reason="\n".join(stale_reasons)) if stale_reasons
                 else None), notes
+    from iaso import levels
     from iaso.present.delta import Line, open_emitter
 
     emitter = open_emitter(ctx, "stop", config=core.config)
@@ -501,6 +515,13 @@ def _next_action(ctx: HookContext, core: Any, index: Any, turn: Mapping[str, Any
     reasons = emitter.add(regressions)
     owner = ""
     if reasons:
+        tests = [*v.open_regressions, *(str(m["node"]) for m in v.open_masked)]
+        if not levels.stop("turn.regression", "\n".join(reasons), ctx.root,
+                           about=",".join(tests), hint=(
+                f"{len(tests)} test(s) that passed before now fail: {', '.join(tests[:3])}. Fix "
+                "them, or say in your reply why they fail")):
+            reasons = []
+    if reasons:
         for n in v.open_regressions:
             asked[f"regression:{n}"] = v.regressing[n].last_run or "?"
         for m in v.open_masked:
@@ -511,9 +532,9 @@ def _next_action(ctx: HookContext, core: Any, index: Any, turn: Mapping[str, Any
                      + (f" and {len(titles) - 2} more" if len(titles) > 2 else "")
                      + " worked before and now fails")
     if not reasons and (v.not_run or v.unselected):
-        reasons = emitter.add([Line(tests_instruction(changed,
-                                                      float(core.config.verify.turn_budget_s)),
-                                    subject="tests", must=True, per_turn=True)])
+        said = tests_instruction(changed, float(core.config.verify.turn_budget_s))
+        if levels.stop("turn.tests", said, ctx.root, about="tests"):
+            reasons = emitter.add([Line(said, subject="tests", must=True, per_turn=True)])
     if not reasons and queued:
         emitter.close()
         return None, []   # R1: never a block; the note waits for the next prompt hook
@@ -554,14 +575,17 @@ def _questions_line(core: Any, session: str) -> list[Any]:
     except Exception:  # noqa: BLE001 - an advisory lane never fails the stop
         return []
     out = []
+    from iaso import levels
+
     if applied:   # SR-362: an earlier answer closed a question as it was filed: said once
         from iaso.hosts.claude_code.question_answer import EARLIER_APPLIED
 
         text = "\n".join(EARLIER_APPLIED.format(answer=" ".join(a.split())[:120],
                                                 new=" ".join(q.split())[:200])
                          for q, a in applied)
-        out.append(Line(text, subject="earlier-applied", must=True,
-                        state=hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]))
+        if levels.stop("ask.judge", text, core.root):
+            out.append(Line(text, subject="earlier-applied", must=True,
+                            state=hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]))
     if keys:
         state = hashlib.sha256("\n".join(keys).encode("utf-8")).hexdigest()[:16]
         out.append(Line(ASK_WAITING.format(n=len(keys), s="s" if len(keys) > 1 else ""),
@@ -603,7 +627,10 @@ def owner_output(ctx: HookContext, core: Any) -> HookOutput | None:
             from iaso.understand.summary import ASK_OWNER
 
             titles = "; ".join(f'"{c.title}"' for c in open_conflicts(core))
-            queue_notes(ctx, [f"{ASK_OWNER} {titles}"] if titles else [])
+            from iaso.awareness.answer import MERGE_HINT, version_asks
+
+            queue_notes(ctx, version_asks(core.root, [f"{ASK_OWNER} {titles}"] if titles else [],
+                                          MERGE_HINT.format(titles=titles)))
     except Exception:  # noqa: BLE001 - an advisory lane never fails the stop
         line = ""
     return HookOutput(system_message=line) if line else None
@@ -630,7 +657,7 @@ def early_asks(ctx: HookContext, core: Any, turn: Mapping[str, Any]) -> list[str
     (DEC-742: the ask is handed on right after the write; this one waits for the next prompt):
     asked means the owner answered, this turn, a question ``iaso conflict ask`` filed for it.
     Never fails the stop."""
-    from iaso.awareness.answer import ask_now
+    from iaso.awareness.answer import ask_now, early_hint, version_asks
 
     conflicts = early_conflicts(ctx, core, turn)
     if not conflicts:
@@ -650,7 +677,8 @@ def early_asks(ctx: HookContext, core: Any, turn: Mapping[str, Any]) -> list[str
                 for b in e.branches}
     except Exception:  # noqa: BLE001 - every conflict is said, as before
         done = set()
-    return [ask_now(c) for c in conflicts if (c.record, c.branch) not in done]
+    return [line for c in conflicts if (c.record, c.branch) not in done
+            for line in version_asks(core.root, [ask_now(c)], early_hint(c))]
 
 
 def queue_notes(ctx: HookContext, notes: Sequence[str]) -> None:
@@ -707,9 +735,11 @@ def stale_hold(ctx: HookContext, core: Any, index: Mapping[str, Any],
     else queued for the next prompt hook (``stale.take_before``). Without a baseline of this
     turn nothing is held. Never fails the stop."""
     try:
-        from iaso import main_guard, stale, trial
+        from iaso import levels, main_guard, stale
         from iaso.mergedriver.driver import git_operation
 
+        if levels.off("turn.links", ctx.root):
+            return [], []
         cwd = Path(ctx.root) / str(ctx.data.get("cwd") or ".")
         if any(main_guard.main_checkout(d, ctx.root) for d in {cwd, Path(ctx.root)}):
             # SR-384: in main's checkout a stale link is resolved on a branch; the repins
@@ -723,8 +753,13 @@ def stale_hold(ctx: HookContext, core: Any, index: Mapping[str, Any],
                                  check=lambda: deadline.check("stale links"))
         if not state.valid:
             return [], []
-        if trial.on("links"):   # SR-703: moved links wait for the landing's refresh
+        if levels.level("turn.links", ctx.root) != levels.BLOCK:
+            # moved links wait for the landing's refresh: no test run and no model here
             stale.ask_lost_tests(core, ctx.session_id)
+            moved = stale.unresolved(core, ctx.session_id, state)
+            levels.stop("turn.links", ", ".join(r.link for r in moved), ctx.root, about="links",
+                        hint=f"your changes moved the code of {len(moved)} link(s) to "
+                             "requirements; the landing refreshes them")
             return [], []
         before = []
         key = "before:" + ",".join(r.link for r in state.before)

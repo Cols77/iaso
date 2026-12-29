@@ -920,6 +920,7 @@ def lines(root: Path, workflow: str = "", session: str = "") -> list[tuple[str, 
     """``(key, text)`` for the next turn: the latest landing's line, the notes for the session
     that landed, then the open debug cases (SR-300) with how many were resolved; ``workflow``
     names the shipped workflow (SR-385)."""
+    from iaso import levels
     from iaso.understand import summary
 
     folder = state_dir(Path(root)) / "cache" / "landed"
@@ -940,11 +941,14 @@ def lines(root: Path, workflow: str = "", session: str = "") -> list[tuple[str, 
     for case in _unpicked(root):     # SR-514: a model chooser waits for the owner
         ask = case["question"]
         labels = "; ".join(f"{o['label']} ({o['description']})" for o in ask["options"])
-        out.append((f"model-pick:{case['id']}:{len(labels)}",
-                    f"iaso: {case['id']} waits for the owner's model pick. Ask it once with "
-                    f"the question tool, the question text exactly as: {ask['question']} "
-                    f"Options (label exactly, with its description): {labels}. Nothing else "
-                    "to do: iaso runs the case again on the answer."))
+        said = (f"iaso: {case['id']} waits for the owner's model pick. Ask it once with "
+                f"the question tool, the question text exactly as: {ask['question']} "
+                f"Options (label exactly, with its description): {labels}. Nothing else "
+                "to do: iaso runs the case again on the answer.")
+        if levels.stop("ask.model", said, root, about=str(case["id"]), hint=(
+                f"iaso's fixer gave up on {case['id']}. If your work needs it, fix it yourself "
+                f"from iaso debug show {case['id']}")):
+            out.append((f"model-pick:{case['id']}:{len(labels)}", said))
     open_rows, resolved = summary.open_cases(root)
     if open_rows:
         out.append((f"cases:{len(open_rows)}:{resolved}",

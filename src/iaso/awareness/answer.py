@@ -522,6 +522,25 @@ def ask_now(conflict: Any) -> str:
     return f"{EARLY_ASK.format(id=conflict.record)} {question(conflict)}"
 
 
+def early_hint(conflict: Any) -> str:
+    """What the agent is told of ``conflict`` where the owner is not asked."""
+    return (f"{conflict.record} says something else on {conflict.branch}: \"{conflict.theirs}\". "
+            "Go on with the wording you judge best, one that keeps both where it can, and say in "
+            "your reply which you took; the merge settles the two")
+
+
+MERGE_HINT = ("a merge left two versions of {titles}. Write one version that keeps what both ask "
+              "for (iaso conflict propose), and say in your reply what you chose")
+
+
+def version_asks(root: Any, asks: Sequence[str], hint: str) -> list[str]:
+    """``asks``, the lines that have the agent ask the owner which version to keep, where they
+    are asked at all (``levels``); else none, and the agent gets ``hint``."""
+    from iaso import levels
+
+    return [a for a in asks if levels.stop("ask.version", a, root, hint=hint)]
+
+
 EARLY_ASK = ("iaso: only the owner can settle this; run `iaso conflict ask {id}` and pass the "
              "question it prints to the question tool word for word (their pick is bound to "
              "that question); choose nothing yourself:")

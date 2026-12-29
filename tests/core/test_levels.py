@@ -10,8 +10,16 @@ from pathlib import Path
 
 import pytest
 from conftest import git
+from core.test_stage_wiring import (  # noqa: F401
+    QUESTION,
+    _judge_question,
+    _low,
+    _run,
+    loop,
+)
 
 from iaso import cli, levels, stages
+from iaso.api import open_core
 from iaso.hosts.claude_code import pretool
 from iaso.understand import gate
 
@@ -89,15 +97,28 @@ def test_a_hint_is_said_once_a_session_and_each_stop_is_counted(
     levels.stop("guard.main", "iaso: not here", repo)
     assert levels.hints(repo) == []
     for n in range(9):
-        levels.stop("guard.stage", f"file {n} " + "x" * 900, repo)
+        levels.stop("guard.stage", f"file {n} is locked. " + "Then " + "more " * 90 + "end.", repo)
     said = levels.hints(repo)
-    assert len(said) == levels.HINTS_A_CALL and all(len(s) < 400 for s in said)
+    assert len(said) == levels.HINTS_A_CALL and said[0].endswith("file 0 is locked.")
     machine("preset: off")
     assert levels.stop("guard.main", "iaso: not here", repo) == "" and levels.hints(repo) == []
     assert levels.counts(repo)["guard.main"] == {"warn": 3, "different": 1}
     assert cli.main(["levels", "--json", "--root", str(repo)]) == 0
     rows = {r["check"]: r for r in json.loads(capsys.readouterr().out)}
     assert rows["guard.stage"]["caught"] == {"warn": 9, "different": 9}
+
+
+def test_the_silent_level_counts_and_says_nothing(repo: Path) -> None:
+    machine("*: silent", "snapshot: on")
+    (repo / "new.txt").write_text("new\n", encoding="utf-8")
+    assert levels.stop("guard.main", "not here", repo, about="main") == ""
+    assert levels.hints(repo) == [] and not levels.off("guard.main", repo)
+    (row,) = map(json.loads, levels.journal(repo).read_text(encoding="utf-8").splitlines())
+    assert (row["level"], row["about"], row["why"]) == ("silent", "main", "not here")
+    commit, tree = row["files"].split()     # the exact files of that moment, untracked ones too
+    assert commit == git(repo, "rev-parse", "HEAD").strip()
+    assert git(repo, "show", f"{tree}:new.txt") == "new\n"
+    assert git(repo, "diff", "--cached", "--name-only") == ""
 
 
 def test_every_work_copy_counts_in_one_journal_git_never_sees(repo: Path, tmp_path: Path) -> None:
@@ -187,3 +208,50 @@ def test_the_shell_half_of_the_edit_hold_lets_a_warned_edit_go_on(repo: Path) ->
     assert "deny" in run()
     machine("guard.request-check: warn")
     assert run() == "" and gate.is_closed(repo, "s1")   # iaso still checks the request
+
+
+# ---- the loop's gates --------------------------------------------------------------------------
+
+
+def _closed(root: Path) -> list[object]:
+    return list(open_core(root).log_read("events", ["intent-closed"]))
+
+
+def test_a_loop_goes_on_with_hints_and_keeps_what_it_let_through(
+        loop: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:  # noqa: F811
+    machine("preset: trial")
+    _judge_question(loop, QUESTION)
+    found = tmp_path / "found.json"
+    found.write_text(json.dumps([{"level": "high", "what": "no error case"}]), encoding="utf-8")
+    for stage in ("clarify", "plan"):
+        assert _run(loop, "gate", stage, "--intent", "INT-001", "--findings", str(found)) == 0
+    out = capsys.readouterr()
+    assert "only a hint from: gate.findings, gate.questions" in out.out
+    assert "no error case" in out.err and QUESTION in out.err
+    assert _run(loop, "done", "--intent", "INT-001") == 0
+    said = capsys.readouterr().out
+    assert "gate.proof" in said and "every proof shown" not in said
+    assert _closed(loop) == []      # the merge check still sees work no loop proved
+
+
+def test_a_loop_waits_for_no_judge_where_its_checks_are_off(
+        loop: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    from iaso.understand import cmd_intent
+
+    def asked(*_a: object, **_k: object) -> None:
+        raise AssertionError("a judge was asked")
+
+    machine("preset: trial")
+    monkeypatch.setattr(cmd_intent, "_stage_judge", asked)
+    monkeypatch.setattr("iaso.awareness.early.intent_conflicts", asked)
+    monkeypatch.setattr("iaso.understand.critic.review", asked, raising=False)
+    for stage in ("clarify", "plan"):
+        assert _run(loop, "gate", stage, "--intent", "INT-001",
+                    "--findings", _low(tmp_path)) == 0
+
+
+def test_a_loops_levels_end_with_it(loop: Path) -> None:  # noqa: F811
+    levels.set_loop(loop, ["gate.*=warn"])
+    assert levels.level("gate.proof", loop) == "warn"
+    stages.close(loop)
+    assert levels.level("gate.proof", loop) == "block"

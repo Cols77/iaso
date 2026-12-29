@@ -134,6 +134,10 @@ def conflicts_line(core: Any) -> str | None:
         from iaso.present.owner_text import CONFLICTS_BRIEF
     except ImportError:
         return None
+    from iaso import levels
+
+    if levels.level("ask.version", core.root) != levels.BLOCK:
+        return None     # /iaso conflicts still lists them
     count = open_conflict_count(core)
     return CONFLICTS_BRIEF.format(n=count) if count else None
 
@@ -228,8 +232,12 @@ def _handle(ctx: HookContext, verify: Any, timer: StepTimer) -> HookOutput:
         del lines[HARD_CAP - 1:]  # the cap holds: at worst the brief's last line makes room
         lines += emitter.add([Line(leftover)])
         ctx.keep(lines)
+    from iaso import levels
     from iaso.hosts.claude_code.hookio import hard_limit_note
 
+    if told := levels.notice(ctx.root):
+        lines += emitter.add([Line(told, must=True)])
+        ctx.keep(lines)
     clamped = hard_limit_note(ctx.root)  # SR-310 EX-7: a limit asked above the host's is said
     if clamped:  # SR-277, SR-374: through the emitter, once per session; never cut by the budget
         lines += emitter.add([Line(clamped, must=True)])

@@ -159,6 +159,7 @@ def _owner_held(root: Path, lines: list[str], default_base: str, url: str
 
 
 def _check_push(core: Any, run_full: bool, url: str = "") -> int:
+    from iaso import levels
     from iaso.boundary import backlog
     from iaso.boundary.landed import landed
     from iaso.boundary.premerge import default_branch_of, disabled_line
@@ -170,7 +171,10 @@ def _check_push(core: Any, run_full: bool, url: str = "") -> int:
     settings = merge_settings(core)
     lines = sys.stdin.read().splitlines()
     # SR-539: every pushed ref is checked for owner words the owner store lacks
-    held = _owner_held(Path(core.root), lines, str(settings["default_base"]), url)
+    held = [] if levels.off("merge.owner-words", core.root) else [
+        (ref, why) for ref, why in
+        _owner_held(Path(core.root), lines, str(settings["default_base"]), url)
+        if levels.stop("merge.owner-words", "\n".join(why), core.root, about=ref)]
     bases = hook_bases(Path(core.root), lines, str(settings["default_base"]))
     for ref, why in held:
         print(f"iaso pre-push: {ref}", *why, sep="\n")
@@ -189,9 +193,10 @@ def _check_push(core: Any, run_full: bool, url: str = "") -> int:
     for ref, base in bases:
         print(f"iaso pre-push: {ref}")
         if not base:
-            print("  the remote holds a commit this repository does not have, so nothing could be "
-                  "checked: run git fetch, take its commits in, then push again")
-            worst = max(worst, 1)
+            print(said := "  the remote holds a commit this repository does not have, so nothing "
+                  "could be checked: run git fetch, take its commits in, then push again")
+            if levels.stop("merge.base", said, core.root, about=ref):
+                worst = max(worst, 1)
             continue
         # the full report reads the working tree: only the ref that is HEAD gets it
         tip = subprocess.run(["git", "rev-parse", ref], cwd=core.root, capture_output=True,

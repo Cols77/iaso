@@ -91,8 +91,8 @@ class MergeReport:
     # own merge check already covered; left out of every section above
     landed: tuple[str, ...] = ()
     owner_holds: tuple[str, ...] = ()    # SR-539: not the owner's word (exit 1)
-    trial: tuple[str, ...] = ()          # SR-703: what the trial let through: listed only
-    trial_holds: tuple[str, ...] = ()    # SR-703: starts or stretches the trial (exit 1)
+    let_through: tuple[str, ...] = ()    # what the checks that only warn here let pass: listed
+    soft: tuple[str, ...] = ()           # ... and those checks: it passes, but is not green
     # the listed backlog the pre-push hook let through (``backlog``): {at, proofs, sets, questions}
     backlog: Mapping[str, Any] = field(default_factory=dict)
 
@@ -116,12 +116,13 @@ def exit_code(report: MergeReport) -> int:
     if report.error:
         return 2
     if report.integrity or report.links or report.id_collisions or report.unmerged or \
-            report.stale_links or report.untested_links or report.owner_holds or \
-            report.trial_holds:
+            report.stale_links or report.untested_links or report.owner_holds:
         return 1
     main = report.into_default   # DEC-271: a work branch catching up holds on 1 and conflicts
-    if main and (verification_holds(report.verification) or report.regressions or
-                 report.failing or report.unverified or report.proofs):
+    untested = "merge.tests" not in report.soft and (
+        verification_holds(report.verification) or report.regressions or report.failing
+        or report.unverified)
+    if main and (untested or report.proofs):
         return 5
     if report.intent_conflicts or report.contradictions or (main and (
             report.questions or report.unapproved_sets)):
@@ -312,7 +313,7 @@ def _id_collisions(core: Any, fork: str) -> list[dict[str, Any]]:
 def _validation_errors(core: Any) -> list[str]:
     from iaso.validate import validate
 
-    return [f"validate: {f.line()}" for f in validate(core) if f.severity == "error"]
+    return [f"{VALIDATE_HOLD}{f.line()}" for f in validate(core) if f.severity == "error"]
 
 
 def _legacy_log_lines(core: Any) -> int:
@@ -353,7 +354,6 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     changes and trailers, the commits it brought (their proofs) and the log entries it
     changed; when every commit of the range landed that way, full verification is not
     pending: nothing pushed awaits the suite."""
-    from iaso import trial
     from iaso.boundary.fidelity import decider_scores, fidelity_rows, repinned_unjudged
     from iaso.boundary.fullrun import full_run, record_merge_evidence
     from iaso.boundary.gates import claims_gate, link_rows, stale_fix
@@ -367,6 +367,7 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
         open_questions_on,
         unstaged_iaso,
     )
+    from iaso.let_through import last_failures
     from iaso.merge import (
         GitError,
         _git,
@@ -378,7 +379,6 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
         touched_requirements,
     )
     from iaso.trace import untraced_paths
-    from iaso.trial_list import last_failures, split_links
 
     try:
         _git(core, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}")
@@ -414,8 +414,7 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     claims = claims_gate(core, fork)
     links = link_rows(core, touched)
     if hook and coverage is not None:
-        # SR-703 EX-13: a link its landing only listed holds the push, though that landing is
-        # covered. Asked of the links themselves: no date, switch or opt-out lifts it
+        # a link its landing only listed is the push's to judge, though that landing is covered
         index = core.index()
         known = {r["link"] for r in links}
         links += [{"link": r.link, "kind": "to", "target": r.what, "state": "stale",
@@ -460,11 +459,6 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
         here = ""
     default = default_branch_of(core.root)
     into_default = here == default
-    listed: list[str] = []
-    if not hook and trial.on("links"):     # the push check is not relaxed
-        held_links, listed = split_links(
-            core, {r["link"] for r in links if r["state"] == "stale"}, into_default)
-        links = [r for r in links if r["state"] != "stale" or r["link"] in held_links]
     # report-683650f8: a branch checked against the default branch previews the proofs its
     # landing will owe (listed, never held here: DEC-271), so none appears first at landing
     preview = not into_default and base.removeprefix("origin/") == default
@@ -515,19 +509,19 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     if not hook:   # the pre-push hook makes no live judge call; the pre-merge hook did these
         from iaso.boundary.premerge import drift_problems, owner_holds
 
-        report = _replace(report, **drift_problems(core, fork, paths, into_default))
-        report = _replace(report, trial=tuple(dict.fromkeys([*listed, *report.trial])))
+        report = _replace(report, **drift_problems(core, fork, paths))
         # SR-539 EX-1, EX-2: the staged tree, as at the merge hook; pre-push checks each ref itself
         try:
             tip = _git(core, "write-tree").strip()
         except (GitError, OSError):   # unmerged paths, which hold already
             tip = "HEAD"
         report = _replace(
-            report, owner_holds=tuple(owner_holds(Path(core.root), fork, tip)),
-            trial_holds=tuple(trial.holds(Path(core.root), fork, tip)) if into_default else ())
+            report, owner_holds=tuple(owner_holds(Path(core.root), fork, tip)))
+    report = _soften(report, Path(core.root))
     code = exit_code(report)
     evidence = None
-    if code == 0 and run_full and identity is not None:
+    # a green entry says the full run passed: not where a missing one only warns
+    if code == 0 and "merge.tests" not in report.soft and run_full and identity is not None:
         index = core.index()
         evidence = record_merge_evidence(core, {
             "base": base, "fork": fork, "head": head,
@@ -541,6 +535,33 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
 
 
 UNTRACED_HOLD = "untraced source "
+VALIDATE_HOLD = "validate: "
+
+
+def _soften(report: MergeReport, root: Path) -> MergeReport:
+    """``let_through.soften`` for this report, whose ``integrity`` mixes three checks: untraced
+    source, record errors, and a damaged log, which always holds."""
+    from iaso.let_through import soften
+
+    untraced, wrong, log = [], [], []
+    for line in report.integrity:
+        (untraced if line.startswith(UNTRACED_HOLD) else
+         wrong if line.startswith(VALIDATE_HOLD) else log).append(line)
+    v = report.verification
+    untested = [*report.regressions, *report.failing, *report.unverified] or (
+        [str(v.get("error") or "no evidence of a full run")] if verification_holds(v) else [])
+    out = soften(report, root, {
+        "owner_holds": report.owner_holds, "links": report.links,
+        "stale_links": report.stale_links, "untested_links": report.untested_links,
+        "validate_errors": wrong, "untraced": untraced,
+        "intent_conflicts": report.intent_conflicts, "contradictions": report.contradictions,
+        # DEC-271: these hold only a merge into the default branch
+        **({"regressions": untested, "failing": report.failing, "unverified": report.unverified,
+            "proofs": report.proofs, "questions": report.questions,
+            "unapproved_sets": report.unapproved_sets} if report.into_default else {})})
+    return _replace(out, integrity=tuple([
+        *log, *(wrong if "merge.records" not in out.soft else ()),
+        *(untraced if "merge.untraced" not in out.soft else ())]))
 
 
 def _untraced_holds(core: Any, base: str, untraced: Sequence[str],
@@ -792,6 +813,8 @@ def _fidelity_lines(report: MergeReport) -> list[str]:
 
 def _verification_lines(report: MergeReport, failing_line: Any) -> list[str]:
     verification = report.verification
+    if "merge.tests" in report.soft:
+        return []       # one line under ``let_through`` says it
     out = [_full_run_line(report.full_run, verification)]
     if not verification.get("available"):
         error = verification.get("error")

@@ -32,8 +32,9 @@ def handle(ctx: HookContext) -> HookOutput | None:
         recorded = _recorded(ctx)
         if not recorded:
             return None  # imports below cost the budget: an agent that edited nothing skips them
-        from iaso import stale
+        from iaso import levels, stale
 
+        levels.SESSION = ctx.session_id
         active = bool(ctx.data.get("stop_hook_active"))
         reasons: list[str] = []
         for root, ids in recorded.items():
@@ -47,10 +48,15 @@ def handle(ctx: HookContext) -> HookOutput | None:
             rows = stale.stale_rows(core, {i.split("#")[0] for i in wanted}, wanted)
             if not rows:
                 continue
+            lines = stale.hold_lines(rows, 1, 1)
             if active:
                 question_released(core, ctx.session_id, rows, core.index(), 1)
-            else:
-                reasons += [*stale.hold_lines(rows, 1, 1)]
+            elif levels.stop("turn.links", "\n".join(lines), root, about="links"):
+                reasons += lines
+        if hints := levels.hints(ctx.root):     # for the main agent, with its next prompt
+            from iaso.hosts.claude_code.stop import queue_notes
+
+            queue_notes(ctx, hints)
         return HookOutput(block_reason="\n".join(reasons)) if reasons else None
     except Exception:  # noqa: BLE001 - an advisory lane never fails the stop
         return None

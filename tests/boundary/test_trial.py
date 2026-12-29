@@ -1,12 +1,11 @@
-"""SR-703 (INT-189): the two-week trial. Each of its four relaxed checks is tried with the trial
-running, over, not turned on here, and switched off for the machine; then what still holds."""
+"""Four checks this machine turned down to a warning (``levels``), each tried blocking, warning
+and switched back; then what still holds beside them, and the merge's own checks one by one."""
 
 from __future__ import annotations
 
 import io
 import json
 import sys
-from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -32,8 +31,6 @@ from core.test_stage_wiring import (  # noqa: F401
 )
 from merge_helpers import commit, write
 from mergedriver.mdhelpers import conflicted, ex, parse, record
-from mergedriver.test_commit_hold import _adopted
-from mergedriver.test_commit_hold import _git as _hooked
 from mergedriver.test_merge_holds import delivered  # noqa: F401
 from mergedriver.test_untraced_hold import MUL, _lanes, _merge
 from test_push_new_work import _push, landings  # noqa: F401
@@ -52,39 +49,36 @@ from understand.fakes import FakeDispatcher, as_worker
 from understand.test_judge_cascade import world  # noqa: F401
 from understand.test_judge_questions import answer, applied_on, notes, written
 
-from iaso import links, stages, trial, trial_list
+from iaso import let_through, levels, links, stages
 from iaso.api import open_core
 from iaso.boundary import merge_report, one_question, premerge, render
-from iaso.boundary.premerge import install_post_hook
 from iaso.capture import proof
 from iaso.capture.capture import capture
-from iaso.guard import denied
 from iaso.hosts.claude_code import pretool
 
 pytestmark = pytest.mark.sr("SR-703")
-RULES = trial.RULES
+RULES = {"links": "turn.links", "stages": "guard.stage", "wording": "ask.version",
+         "readings": "ask.judge"}
 LIMIT = "only the pages visitors load"
 LINK = "SR-001#1"
 
 
-def _day(n: int) -> str:
-    return (date.today() + timedelta(days=n)).isoformat()
-
-
 @pytest.fixture
-def running(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The trial's last day is a week ahead and this machine opted in."""
+def running() -> None:
+    """This machine turned the four checks, and the landing's own look at links, to a warning."""
     _opt_in()
-    monkeypatch.setattr(trial, "UNTIL", _day(7))
 
 
 def _opt_in(*off: str) -> None:
-    """The machine's own file: the trial is on, but for the rules in ``off``."""
-    path = Path.home() / ".config" / "iaso" / "trial"
+    """The machine's own file; the rules in ``off`` keep blocking."""
+    names = [n for r, n in RULES.items() if r not in off] + ["merge.links"]
+    machine(*(f"{n}: warn" for n in names))
+
+
+def machine(*lines: str) -> None:
+    path = levels.machine_file()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(["on", *(f"{r}: off" for r in off)]) + "\n", encoding="utf-8")
-    (path.parent / "levels").write_text(
-        f"guard.stage: {'block' if 'stages' in off else 'warn'}\n", encoding="utf-8")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def _at_plan(root: Path) -> None:
@@ -142,19 +136,9 @@ def _narrow(root: Path, *questions: dict) -> Any:
         **{"INT-001": {"clear": True, "assumptions": [limit]}}))
 
 
-@pytest.mark.parametrize("rule", [r for r in RULES if r != "stages"])    # levels have no date
-def test_every_check_is_back_the_day_after_the_end_date(
-        rule: str, stops, running, monkeypatch: pytest.MonkeyPatch) -> None:
-    """EX-9: with nothing run to bring it back."""
-    monkeypatch.setattr(trial, "UNTIL", _day(-1))
-    assert stops(rule)
-
-
 @pytest.mark.parametrize("rule", RULES)
-def test_a_machine_that_did_not_opt_in_is_unchanged(
-        rule: str, stops, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_machine_that_did_not_opt_in_is_unchanged(rule: str, stops) -> None:
     """EX-12"""
-    monkeypatch.setattr(trial, "UNTIL", _day(7))
     assert stops(rule)
 
 
@@ -170,25 +154,8 @@ def test_a_machine_switching_one_rule_off_brings_back_only_that_check(
 @pytest.mark.parametrize("rule", RULES)
 def test_a_project_cannot_switch_a_rule_off(rule: str, repo: Path, running) -> None:
     """EX-10: nothing in a project's own settings is read."""
-    write(repo, ".iaso/config.yaml", f"trial: {{{rule}: false}}\n")
-    open_core(repo)
-    assert trial.on(rule)
-
-
-def test_a_machine_file_that_says_something_else_relaxes_nothing(running) -> None:
-    path = Path.home() / ".config" / "iaso" / "trial"
-    for text in ("on\nlink: off\n", "stages: of\n", "off\n"):
-        path.write_text(text, encoding="utf-8")
-        assert not any(trial.on(r) for r in RULES), text
-
-
-def test_the_last_day_still_counts_and_an_unreadable_date_does_not(
-        running, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(trial, "UNTIL", _day(0))
-    assert trial.on("links")
-    for bad in ("", "soon", "2027-13-40"):
-        monkeypatch.setattr(trial, "UNTIL", bad)
-        assert not trial.on("links") and not trial.started()
+    write(repo, ".iaso/config.yaml", f"levels: {{{RULES[rule]}: block}}\n")
+    assert levels.level(RULES[rule], repo) == "warn"
 
 
 # ---- links -------------------------------------------------------------------------------------
@@ -239,79 +206,38 @@ def _landing(root: Path) -> tuple[int, int, str]:
     return quick.exit, report.exit, "\n".join(said)
 
 
-def test_a_link_no_model_could_refresh_is_listed_and_lands(moved) -> None:
-    """EX-2"""
+@pytest.mark.parametrize("unchanged", [None, False])
+def test_a_link_no_model_could_refresh_is_listed_and_lands(moved, unchanged) -> None:
+    """EX-2: also one whose refresh the judge refused."""
     root, wt = moved
-    _refresh(wt, None)
+    _refresh(wt, unchanged)
     quick, report, said = _landing(root)
     assert quick == report == 0, said
-    assert said.count(f"moved link {LINK} -> src/mod.py: refresh tried") == 2, said
+    assert said.count("merge.links (") == 2 and f"{LINK} -> src/mod.py" in said, said
 
 
-def test_a_link_nobody_tried_to_refresh_is_listed_and_lands(moved) -> None:
+def test_a_moved_link_holds_the_landing_where_the_check_blocks(moved) -> None:
+    levels.machine_file().unlink()
     quick, report, said = _landing(moved[0])
-    assert quick == report == 0 and "no refresh recorded here" in said, said
-
-
-def test_a_refresh_refused_on_meaning_holds_the_landing(moved) -> None:
-    """EX-3"""
-    root, wt = moved
-    _refresh(wt, False)
-    quick, report, said = _landing(root)
-    assert quick == report == 1 and f"{LINK} -> src/mod.py" in said, said
-
-
-def test_a_refused_link_still_holds_once_its_work_copy_is_gone(moved) -> None:
-    root, wt = moved
-    _refresh(wt, False)
-    git(root, "worktree", "remove", "--force", str(wt))
-    quick, report, said = _landing(root)
     assert quick == report == 1 and LINK in said, said
 
 
-def test_a_refused_link_is_only_listed_when_main_comes_into_a_work_branch(moved) -> None:
-    root, wt = moved
-    _refresh(wt, False)
-    git(wt, "checkout", "-q", "-b", "other", "main")
-    git(wt, "merge", "-q", "--no-commit", "--no-ff", "--no-verify", "feat")
-    quick = premerge.check(open_core(wt))
-    assert quick.exit == 0 and "it will hold the landing" in "\n".join(quick.lines), quick.lines
-
-
-def test_neither_a_refused_deletion_nor_a_failed_retry_releases_a_refused_link(moved) -> None:
-    """EX-15: the attempts are refused or change nothing; an accepted refresh is the way out."""
-    root, wt = moved
-    _refresh(wt, False)
-    (note,) = open_core(root).log_read("events", [trial_list.KIND])
-    path = f".iaso/log/{note.name}"
-    assert denied("Bash", {"command": f"rm {path}"})
-    assert denied("Edit", {"file_path": str(root / path)})
-    _refresh(wt, None)
-    quick, report, said = _landing(root)
-    assert quick == report == 1 and LINK in said, said
-    git(root, "merge", "--abort")
-    _refresh(wt, True)
-    commit(wt, "refreshed")
-    quick, report, said = _landing(root)
-    assert quick == report == 0 and "moved link" not in said, said
-
-
-def test_the_push_still_holds_on_a_listed_link(
-        moved, landings, monkeypatch, capsys) -> None:  # noqa: F811
-    """EX-13: also when the trial ends between the landing and the push."""
+@pytest.mark.parametrize("push", ["warn", "block"])
+def test_a_link_a_landing_only_listed_is_the_pushs_to_judge(
+        push: str, moved, landings, monkeypatch, capsys) -> None:  # noqa: F811
+    """EX-13: the landing that let it pass is not a checked one; the push looks again."""
     root, wt = moved
     before = git(root, "rev-parse", "HEAD").strip()
     _refresh(wt, None)
-    assert _landing(root)[:2] == (0, 0)
-    premerge._note_passed(root)
+    git(root, "merge", "-q", "--no-commit", "--no-ff", "--no-verify", "feat")
+    assert premerge.run_hook(open_core(root)) == 0
     git(root, "-c", "iaso.mergeHold=false", "commit", "-q", "--no-verify", "-m", "land feat")
     premerge.run_post_commit(root)
-    assert landings == [True]
-    for until in (_day(7), _day(-1), ""):
-        monkeypatch.setattr(trial, "UNTIL", until)
-        code, said = _push(root, before, monkeypatch, capsys)
-        assert code == 1 and LINK in said, said
-        # what is wrong with it, and each way to fix it
+    assert landings == [False]
+    machine(f"merge.links: {push}")
+    code, said = _push(root, before, monkeypatch, capsys)
+    assert LINK in said and (code == 1) is (push == "block"), said
+    if push == "block":     # what is wrong with it, and each way to fix it
         for words in ("target moved", "its last refresh failed: no model could judge",
                       f"iaso repin {LINK}", f"iaso relink {LINK}", f"iaso unlink {LINK}"):
             assert words in said, said
@@ -338,6 +264,7 @@ def test_a_source_file_is_edited_while_the_questions_are_open(
 def test_a_warned_edit_does_not_pass_the_clarify_gate(
         loop: Path, tmp_path: Path, running) -> None:  # noqa: F811
     """EX-22: with a question open, an agent that already edits code tries the gate, then done."""
+    machine("guard.stage: warn")
     _judge_question(loop, QUESTION)
     assert not _denied(_edit(loop, "src/x.py"))
     write(loop, "src/x.py", "x = 2\n")
@@ -464,7 +391,7 @@ def test_a_combined_wording_that_keeps_both_is_applied_and_listed(
     from iaso.ownerstore import claims_owner
 
     assert not claims_owner(entry)      # never taken for the owner's word
-    assert "SR-005" in "\n".join(trial_list.other_lines(core, [f".iaso/log/{entry.name}"]))
+    assert "SR-005" in "\n".join(let_through.other_lines(core, [f".iaso/log/{entry.name}"]))
 
 
 def test_a_combined_wording_that_drops_something_is_asked(
@@ -508,28 +435,6 @@ def test_a_combined_wording_never_replaces_the_side_the_owner_chose(
     assert len(_clash(repo, monkeypatch, keeps=True)) == 1
 
 
-def test_an_early_clash_waits_only_when_the_statement_alone_differs(repo: Path) -> None:
-    """DEC-1212: another example on each side is asked early, as before."""
-    from iaso.awareness.early import _other_words
-
-    path = ".iaso/requirements/SR-005.md"
-    here = repo / path
-    here.parent.mkdir(parents=True, exist_ok=True)
-    seen = []
-    for branch, examples in (("same", [ex(1)]), ("more", [ex(1), ex(2)])):
-        git(repo, "checkout", "-q", "-b", branch, "main")
-        write(repo, path, record(statement="Reports are sent by mail.", examples=examples))
-        commit(repo, branch)
-        other = open_core(repo).index()["SR-005"].hash
-        git(repo, "checkout", "-q", "main")
-        write(repo, path, record(statement="Reports are sent daily.", examples=[ex(1)]))
-        core = open_core(repo)
-        seen.append(_other_words(core, {"branch": branch}, {"path": path, "hash": other},
-                                 core.index()["SR-005"]))
-        here.unlink()
-    assert seen == ["Reports are sent by mail.", ""]
-
-
 def test_a_narrower_reading_is_dropped_and_listed_not_asked(
         world: Path, running) -> None:  # noqa: F811
     """EX-8"""
@@ -543,101 +448,15 @@ def test_a_narrower_reading_is_dropped_and_listed_not_asked(
         for entry in applied.entries:
             core.log_append("events", entry["kind"], entry["payload"])
     path = ".iaso/intents/INT-001.md"
-    assert "still has a limit" in trial_list.other_lines(core, [path])[0]
+    assert "still has a limit" in let_through.other_lines(core, [path])[0]
     text = (world / path).read_text(encoding="utf-8")
     write(world, path, text.replace("Make pages load faster", "Make every page load faster"))
-    (line,) = trial_list.other_lines(open_core(world), [path])
+    (line,) = let_through.other_lines(open_core(world), [path])
     assert "dropped a limit" in line and LIMIT in line
-    assert trial_list.other_lines(open_core(world), []) == []
+    assert let_through.other_lines(open_core(world), []) == []
 
 
-# ---- the trial's own limits --------------------------------------------------------------------
-
-
-def _switch(until: str, more: str = "") -> str:
-    return f'UNTIL = "{until}"   # the last day\n{more}'
-
-
-@pytest.mark.parametrize(("before", "after", "held"), [
-    (None, _switch("2027-01-10"), "until 2027-01-10"),
-    (_switch("2027-01-10"), _switch("2027-01-20"), "until 2027-01-20"),
-    (_switch(""), _switch("2027-01-10"), "until 2027-01-10"),
-    (_switch("2027-01-10"), _switch("2027-01-10", "on = True\n"), "decides"),
-    (_switch(""), _switch("", "on = True\n"), "decides"),
-    (_switch("2027-01-10"), "UNTIL = str(9999)\n", "decides"),
-    (_switch(""), 'UNTIL = "" or "2099-12-31"\n', "decides"),
-    (_switch("2027-01-10"), 'UNTIL = "2027-01-10"; UNTIL = "2099-12-31"\n', "decides"),
-    (_switch("2027-01-10", "\n"), _switch("2027-01-10", 'UNTIL = "2099-12-31"\n'), "decides"),
-    (_switch("2027-01-10"), _switch("2027-01-05"), ""),
-    (_switch("2027-01-10"), _switch(""), ""),
-    (_switch("2027-01-10"), None, ""),
-    (None, _switch(""), "decides"),     # removed (free), then back in another form
-])
-def test_starting_or_extending_the_trial_is_held_and_ending_it_is_not(
-        repo: Path, before: str | None, after: str | None, held: str) -> None:
-    """EX-11"""
-    def put(text: str | None) -> None:
-        write(repo, trial.FILE, text or "")
-        if text is None:
-            (repo / trial.FILE).unlink()
-        write(repo, "notes.txt", f"{text}\n")
-
-    put(before)
-    commit(repo, "before")
-    git(repo, "checkout", "-q", "-b", "feat")
-    put(after)
-    commit(repo, "after")
-    git(repo, "checkout", "-q", "main")
-    git(repo, "merge", "-q", "--no-commit", "--no-ff", "--no-verify", "feat")
-    quick = premerge.check(open_core(repo))
-    report = merge_report(open_core(repo), "HEAD", run_full=False)
-    assert quick.trial_holds == report.trial_holds
-    if held:
-        assert held in "\n".join(quick.trial_holds) and quick.exit == report.exit == 1
-        assert "only the owner decides this" in "\n".join(quick.lines)
-    else:
-        assert quick.trial_holds == ()
-    git(repo, "merge", "--abort")       # the same change into a work branch is never held
-    git(repo, "checkout", "-q", "-b", "work")
-    git(repo, "merge", "-q", "--no-commit", "--no-ff", "--no-verify", "feat")
-    assert premerge.check(open_core(repo)).trial_holds == ()
-
-
-def test_a_package_in_the_switchs_place_is_held(repo: Path) -> None:
-    write(repo, trial.FILE, _switch("2027-01-10"))
-    commit(repo, "before")
-    (repo / trial.FILE).unlink()
-    write(repo, "src/iaso/trial/__init__.py", _switch("2099-12-31"))
-    commit(repo, "after")
-    assert "would take the place" in "\n".join(trial.holds(repo, "HEAD~1", "HEAD"))
-
-
-def test_the_merge_that_starts_the_trial_waits_in_gits_own_hooks(tmp_path: Path) -> None:
-    """Rehearses the landing: held as a fast-forward and as a merge, then finished once."""
-    root = _adopted(tmp_path / "main")
-    install_post_hook(root, sys.executable)
-    write(root, "notes.txt", "base\n")
-    commit(root, "base")
-    _hooked(root, "checkout", "-q", "-b", "feat")
-    write(root, trial.FILE, _switch("2027-01-10"))
-    commit(root, "start the trial")
-    _hooked(root, "checkout", "-q", "main")
-    head = git(root, "rev-parse", "HEAD")
-    for how in ("--ff", "--no-ff"):
-        merged = _hooked(root, "merge", how, "--no-edit", "feat")
-        said = merged.stdout + merged.stderr
-        assert "would run until 2027-01-10" in said and "only the owner decides this" in said, said
-        assert git(root, "rev-parse", "HEAD") == head
-    done = _hooked(root, "-c", "iaso.mergeHold=false", "commit", "--no-edit")
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert len(git(root, "rev-list", "--parents", "-n", "1", "HEAD").split()) == 3
-    assert "merge-override" in [e.kind for e in open_core(root).events()]
-
-
-def test_the_trial_is_not_running_in_the_code_as_built() -> None:
-    """The date is written by the merge that lands the trial, in the form the hold reads."""
-    text = (Path(__file__).resolve().parents[2] / trial.FILE).read_text(encoding="utf-8")
-    assert trial._UNTIL.search(text) is not None
+# ---- what still holds beside them ----------------------------------------------------------------
 
 
 def test_a_large_request_still_holds_with_one_question(
@@ -923,8 +742,57 @@ def test_the_judge_reads_each_waiting_member_before_the_one_question(
     assert _ask(root)[0] is not None
 
 
-def test_the_one_question_is_not_made_without_the_trial(base) -> None:  # noqa: F811
+def test_the_one_question_is_not_made_where_the_judge_asks(base) -> None:  # noqa: F811
     root, _ = base
     _judged(root, *_waiting(root, "Totals"))
     asked, said = _ask(root)
-    assert asked is None and "does not run" in said
+    assert asked is None and "asks the owner about each" in said
+
+
+# ---- the merge's own checks, one by one ----------------------------------------------------------
+
+ROW = {"id": "SR-001", "title": "Totals", "why": "not run"}
+SECTIONS = {"merge.owner-words": {"owner_holds": ("  an entry",)},
+            "merge.conflict": {"intent_conflicts": (ROW,)},
+            "merge.links": {"stale_links": ("  SR-001#1",)},
+            "merge.records": {"integrity": ("validate: SR-001 is wrong",)},
+            "merge.untraced": {"integrity": ("untraced source src/x.py",)},
+            "merge.tests": {"verification": {}},
+            "merge.proof": {"proofs": (ROW,)},
+            "merge.questions": {"questions": (ROW,)},
+            "merge.approval": {"unapproved_sets": (ROW,)},
+            "merge.contradiction": {"contradictions": ("  SR-001 contradicts SR-002",)}}
+
+
+@pytest.mark.parametrize("check", SECTIONS)
+def test_each_merge_check_holds_only_where_it_blocks(check: str, repo: Path) -> None:
+    from iaso.boundary.report import MergeReport, _soften, exit_code
+
+    clean = {"base": "main", "verification": {"available": True}}
+    report = MergeReport(**{**clean, **SECTIONS[check]})
+    machine(*(f"{c}: warn" for c in SECTIONS if c != check))
+    held = _soften(report, repo)
+    assert exit_code(held) != 0 and held.soft == ()
+    machine(f"{check}: warn")
+    passed = _soften(report, repo)
+    assert exit_code(passed) == 0 and passed.soft == (check,)
+    assert check in "\n".join(render(passed)) and levels.counts(repo)[check]["warn"] == 1
+
+
+def test_a_damaged_log_holds_at_every_level(repo: Path) -> None:
+    from iaso.boundary.report import MergeReport, _soften, exit_code
+
+    machine("*: off")
+    assert exit_code(_soften(MergeReport(
+        base="main", verification={"available": True}, integrity=("a broken chain",)), repo)) == 1
+
+
+def test_a_merge_goes_on_with_hints_and_never_counts_as_checked(
+        delivered, tmp_path: Path) -> None:  # noqa: F811
+    root, _ = delivered
+    git(root, "merge", "-q", "--no-commit", "--no-ff", "--no-verify", "feat-x")
+    machine("merge.proof: warn")
+    report = premerge.check(open_core(root))
+    assert report.exit == 0 and "merge.proof" in report.soft and not report.proofs
+    assert "merge.proof (" in "\n".join(report.lines)
+    assert premerge.run_hook(open_core(root)) == 0 and not premerge._passed_path(root).exists()

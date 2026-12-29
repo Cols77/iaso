@@ -195,7 +195,7 @@ def _open_questions(core: Any, session: str) -> list[Mapping[str, Any]]:
     (one per principle, SR-361): all asked at once with the question tool, never as prose."""
     from iaso.understand import judge
 
-    gaps = clarify.gap_questions(core, session)
+    gaps = judge.put_to_owner("ask.request", core.root, clarify.gap_questions(core, session))
     keys = {g["key"] for g in gaps}
     return [*gaps, *(q for q in _by_principle(judge.to_ask(core, session))
                      if q.get("key") not in keys)]
@@ -338,12 +338,18 @@ def wait(core: Any, session: str | None = None, *, timeout: float | None = None,
         return _with_asks(core, session or "default", Outcome("ready", "", [READY]))
     session = str(logged.get("session") or session or "default")
     digest = str(logged["digest"])
+    from iaso import levels
     from iaso.awareness import edit_conflict
+    from iaso.understand import judge
 
-    pending_edits = edit_conflict.questions(root, session)
+    pending_edits = judge.put_to_owner("ask.version", root,
+                                       edit_conflict.questions(root, session))
     if pending_edits:
         return _ask(core, session, digest, [*pending_edits, *_open_questions(core, session)], [])
     limit = float(timeout if timeout is not None else core.config.understand.clarify_wait_s)
+    if levels.off("ask.request", root) and not gate.is_closed(root, session):
+        return _judged(core, session, digest, _since(core, session, logged),
+                       str(logged.get("at") or ""))
     if clarify.commanded_words(str(logged.get("text") or "")) is None:
         # SR-171: no commanded check of this message; one still holding the gate keeps its digest
         held = gate.state(root, session)
@@ -424,6 +430,9 @@ def run(command: str, argv: list[str]) -> int:
 
     core = open_core(resolve_root(args.root))
     stream = sys.stderr
+    from iaso import levels
+
+    levels.SESSION = args.session or levels.SESSION
     outcome = wait(core, args.session, timeout=args.timeout, stream=stream)
     from iaso.stale import SESSION_ENV, current_session
     from iaso.understand import cmd_intent
@@ -433,5 +442,6 @@ def run(command: str, argv: list[str]) -> int:
     logged = latest_prompt(core, session) or {}
     outcome = cmd_intent.ready_in_loop(
         Path(core.root), str(logged.get("session") or session or "default"), outcome)
+    outcome.lines = [*outcome.lines, *levels.hints(core.root)]
     emit(outcome.as_json() if args.as_json else outcome.lines, args.as_json)
     return 0

@@ -2,7 +2,8 @@
 by iaso itself: main's wording is kept (whichever side main is in the merge) and the other
 wording is noted on the record. A judge reads by meaning (no word rules); a difference in an
 example or a decision's answer, an unreachable judge or a doubt leaves the conflict open for the
-owner. During the trial (SR-703) a second reading may apply the agent's combined version."""
+owner. Where the owner is not asked (``levels``), a second reading may apply the agent's
+combined version."""
 
 from __future__ import annotations
 
@@ -11,9 +12,9 @@ import json
 from pathlib import Path
 from typing import Any
 
-from iaso import trial
+from iaso import levels
 from iaso.contracts import IntentConflict, Job
-from iaso.trial_list import BY
+from iaso.let_through import BY
 
 KIND = "samemeaning"
 KEEPS = "keepsboth"
@@ -46,15 +47,15 @@ def _fixed(value: Any) -> Any:
 
 
 def combinable(core: Any, conflict: IntentConflict) -> bool:
-    """SR-703: the trial lets one combined version settle this clash. Never for a decision's
-    answer, the notes, the owner's own words or a part one side removed."""
-    return trial.on("wording") and bool(conflict.fields) and all(
+    """One combined version may settle this clash: where the owner is not asked (``levels``), and
+    never for a decision's answer, the notes, the owner's own words or a part one side removed."""
+    return levels.level("ask.version", core.root) != levels.BLOCK and bool(conflict.fields) and all(
         n not in (*NEVER, "quote") and v.get("ours") is not None
         and _fixed(v["ours"]) == _fixed(v.get("theirs")) for n, v in conflict.fields.items())
 
 
 def settle_combined(core: Any, conflict: IntentConflict) -> bool:
-    """SR-703 EX-6, EX-7: apply the agent's combined version when the judge finds, field by
+    """Apply the agent's combined version when the judge finds, field by
     field, that it keeps everything both sides ask for. A no or no judge: the owner is asked.
     Never where the owner already chose a side (``answer.settling``)."""
     from iaso.awareness.answer import settling
@@ -81,7 +82,7 @@ def settle_combined(core: Any, conflict: IntentConflict) -> bool:
 
 
 def settle(core: Any, conflict: IntentConflict) -> bool:
-    """The clash is settled with no question: one meaning in two wordings, or the trial's rule."""
+    """The clash is settled with no question: one meaning in two wordings, or both kept."""
     return _settle_same(core, conflict) or settle_combined(core, conflict)
 
 

@@ -71,6 +71,9 @@ def close(root: Path | str) -> None:
         return
     _chmod(root, _state(root, "").get("fingerprint") or {}, True)
     path.unlink(missing_ok=True)
+    from iaso import levels
+
+    levels.clear_loop(root)     # they were this loop's own
 
 
 def own_write(root: Path | str, path: Path, data: bytes) -> None:

@@ -271,6 +271,10 @@ def intent_lines(ctx: HookContext, core: Any, index: Mapping[str, Any],
     flagged: dict[str, dict[str, Any]] = {}
     if not confirmed:
         return out, flagged
+    from iaso import levels
+
+    if levels.off("ask.change", core.root):
+        return out, flagged
     judgments: list[Any] | None = None
     try:
         backend = judgment_backend(core, backend)
@@ -299,21 +303,24 @@ def intent_lines(ctx: HookContext, core: Any, index: Mapping[str, Any],
             flagged[judgment.subject] = {"backend": judgment.backend, "tier": judgment.tier,
                                          "confidence": judgment.confidence}
             subject = index.get(judgment.subject)
-            out.append(Line(f"iaso: this may change {judgment.subject} (confirmed). If it "
-                            "does, read back the change and ask before editing; if not, "
-                            "proceed.", subject=f"flag:{judgment.subject}",
-                            state=getattr(subject, "hash", "") or "-", must=True,
-                            # trigger 1 is about THIS request (decision 5): each prompt
-                            # that may change the record gets its own instruction; only
-                            # the record lines are deduplicated per session (R9)
-                            per_turn=True))
+            said = (f"iaso: this may change {judgment.subject} (confirmed). If it does, read "
+                    "back the change and ask before editing; if not, proceed.")
+            if levels.stop("ask.change", said, core.root, about=judgment.subject, hint=(
+                    f"this may change {judgment.subject} (confirmed): if it does, bring the "
+                    "record up to date with the work and say so in your reply")):
+                out.append(Line(said, subject=f"flag:{judgment.subject}",
+                                state=getattr(subject, "hash", "") or "-", must=True,
+                                # trigger 1 is about THIS request (decision 5): each prompt
+                                # that may change the record gets its own instruction; only
+                                # the record lines are deduplicated per session (R9)
+                                per_turn=True))
             _append_jsonl(ctx.session_dir / "intent_flags.jsonl",
                           {"at": _utc_now(), "session": ctx.session_id,
                            "prompt_digest": digest, "subject": judgment.subject,
                            "confidence": judgment.confidence,
                            "backend": judgment.backend, "tier": judgment.tier})
     compare = [r.id for r in confirmed if injected is None or r.id in injected]
-    if compare:
+    if compare and levels.level("ask.change", core.root) == levels.BLOCK:
         out.append(Line("iaso: compare this request with the confirmed examples of "
                         + ", ".join(compare)
                         + "; if it contradicts or extends them, read back the change and ask "
@@ -460,7 +467,11 @@ def _handle(ctx: HookContext, *, verify: Any = LAZY, backend: Any = LAZY) -> Hoo
     tests are not injected: the agent pulls them with ``iaso show``. ``verify`` is accepted
     for the hook interface and unused."""
     del verify
+    from iaso import levels
     from iaso.present.delta import Line, open_emitter
+
+    levels.SESSION = ctx.session_id
+    levels.forget()
 
     text = ctx.data.get("prompt")
     text = text if isinstance(text, str) else ""
@@ -547,7 +558,8 @@ def _handle(ctx: HookContext, *, verify: Any = LAZY, backend: Any = LAZY) -> Hoo
         hold = clarify.intent_change_hold(core, ctx.session_id, digest)
         if hold and clarify.commanded_words(text) is None:
             gate.close(ctx.root, ctx.session_id, digest, hold)
-    hint = escalation_hint(core, index, strong, list(flagged)) if strong else None
+    asks = levels.level("ask.change", core.root) == levels.BLOCK
+    hint = escalation_hint(core, index, strong, list(flagged)) if strong and asks else None
     from iaso.present import insights  # SR-374: the intent when not named, a known issue
 
     advisory = []
@@ -559,6 +571,7 @@ def _handle(ctx: HookContext, *, verify: Any = LAZY, backend: Any = LAZY) -> Hoo
     out = [*records, *rest, *understood]
     ctx.keep(out)
     emitter.close()
+    out += levels.hints(ctx.root)
     return HookOutput(text="\n".join(out))
 
 
