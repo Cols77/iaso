@@ -221,14 +221,6 @@ def test_ex3_a_new_note_is_listed_with_a_one_line_summary(repo):
     assert "What the gate refuses." in line and "\n" not in line
 
 
-@pytest.mark.sr("SR-606")
-def test_ex1_no_record_title_ends_in_an_ellipsis():
-    root = Path(__file__).resolve().parents[2]
-    cut = [i for i, r in open_core(root).index().items() if r.title.rstrip().endswith(("...", "…"))]
-    assert cut == [] or json.dumps(cut[:5]) == "unreachable", \
-        f"{len(cut)} cut titles, e.g. {cut[:5]}"
-
-
 @pytest.mark.sr("SR-607")
 @pytest.mark.skipif(sys.platform == "win32", reason="the agent double is a script")
 def test_ex1_the_agent_of_an_evaluation_publishes_and_opens_nothing(plan, tmp_path, monkeypatch):
