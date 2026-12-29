@@ -118,12 +118,13 @@ def claim_changes(core: Any, data: Mapping[str, Any] | None, *,
             return inflight.refresh(core, changing=data)
         return False
     titles = ", ".join(index[i].title for i in sorted(missing))
+    from iaso import trial
     from iaso.awareness.early import claim
 
     new = _created(core, register, data, {i: changed[i] for i in missing})
     claim(core, sorted(missing), summary=titles, intent=None, new=new,
-          backend=backend if backend is not None else _hook_backend(core) if new
-          else None)
+          backend=backend if backend is not None else _hook_backend(core)
+          if new or trial.on("wording") else None)
     return True
 
 

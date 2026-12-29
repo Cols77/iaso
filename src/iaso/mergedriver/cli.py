@@ -220,6 +220,12 @@ def _conflict(argv: list[str]) -> int:
                 return 1
             return 0
         try:
+            from iaso.mergedriver.samemeaning import combinable
+
+            conflict = mod.find(core, ref)
+            if not conflict.proposed and combinable(core, conflict):   # SR-703
+                raise mod.ConflictError(f"{owner_text.COMBINE_FIRST} (iaso conflict propose "
+                                        f"{conflict.ic} --file <fields.yaml>)")
             emit(mod.ask(core, ref, current_session(core.root), question=args.question,
                          header=args.header, options=args.options), True)
         except mod.ConflictError as exc:
@@ -242,6 +248,12 @@ def _conflict(argv: list[str]) -> int:
                 print("iaso: a suggestion needs its reason (--why)", file=sys.stderr)
                 return 2
             conflict = mod.propose(core, ref, _values(args.file), take=args.take, why=args.why)
+            from iaso.mergedriver.samemeaning import settle_combined
+
+            if settle_combined(core, conflict):   # SR-703
+                print(owner_text.COMBINED_KEEPS_BOTH.format(
+                    record=conflict.record, title=conflict.title))
+                return 0
             print((owner_text.PROPOSED if conflict.proposed else owner_text.SUGGESTED).format(
                 record=conflict.record, title=conflict.title))
             for line in mod.conflict_card(core, conflict):

@@ -234,10 +234,18 @@ def run_tool_guard(data: dict[str, Any], calls: Sequence[tuple[str, dict[str, An
     from iaso.hosts.claude_code import hookio, pretool
 
     def guard(ctx: HookContext) -> _ToolDecision | None:
+        warned = ""
         for tool, args in calls:
             decision = pretool.decide(ctx.root, ctx.session_id, tool, args, ctx.data)
-            if decision:
+            if "permissionDecision" in decision.get("hookSpecificOutput", {}):
                 return _ToolDecision(decision)
+            if decision:    # SR-703: a warning skips no other call's check, and these hosts
+                #             show the agent only refusals here, so it goes with the next prompt
+                warned = str(decision["hookSpecificOutput"].get("additionalContext"))
+        if warned:
+            from iaso.hosts.claude_code.stop import queue_notes
+
+            queue_notes(ctx, [warned])
         return None
 
     return hookio.run_hook("pre-tool", guard, stdin=io.StringIO(json.dumps(data)),

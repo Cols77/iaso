@@ -45,13 +45,15 @@ def _write(root: Path | str, intent: str, stage: str) -> None:
     held = _state(root, intent)
     _chmod(root, held.get("fingerprint") or {}, True)   # SR-591: unfreeze, then
     fingerprint = _frozen_files(root, stage)            # freeze this stage's
-    _chmod(root, fingerprint, False)
+    if not (free := relaxed(root)):
+        _chmod(root, fingerprint, False)
     tmp = path.with_suffix(".tmp")
     # a loop (re)starting at clarify is named by its caller, "" until its intent is known: a
     # second loop in this work copy never inherits the first one's name (SR-589)
     name = intent if stage == "clarify" else intent or held.get("intent") or ""
     tmp.write_text(json.dumps({"intent": name, "stage": stage,
-                               "root": str(Path(root).resolve()), "fingerprint": fingerprint}),
+                               "root": str(Path(root).resolve()), "fingerprint": fingerprint,
+                               **({"relaxed": True} if free else {})}),
                    encoding="utf-8")
     tmp.replace(path)
 
@@ -88,7 +90,8 @@ def own_write(root: Path | str, path: Path, data: bytes) -> None:
     try:
         path.write_bytes(data)
     finally:
-        _chmod(root, [rel], False)
+        if not state.get("relaxed"):   # as the stage left its files, whoever writes this one
+            _chmod(root, [rel], False)
     state.setdefault("fingerprint", {})[rel] = hashlib.sha1(data).hexdigest()
     stage_file = _file(root)
     tmp = stage_file.with_suffix(".tmp")
@@ -113,7 +116,9 @@ def advance(root: Path | str, intent: str) -> str:
     if now is None or now == "proven":
         raise ValueError(f"{intent} has no stage after {now}")
     changed = check_fingerprint(root, intent)
-    if changed:
+    # changes made while the trial let them through never hold the gate, even after its end date
+    held = _state(root, intent)
+    if changed and not (relaxed(root) or held.get("relaxed") or held.get("warned")):
         if now == "clarify":
             # nothing is earlier to reopen to: the changes (a merge of main, a lock file a
             # tool rewrote, a new file) are reported once and the fingerprint is taken again,
@@ -260,6 +265,38 @@ def _chmod(root: Path | str, rels: Iterable[str], writable: bool) -> None:
             path.chmod(mode | 0o200 if writable else mode & ~0o222)
         except OSError:
             pass
+
+
+def relaxed(root: Path | str) -> bool:
+    """SR-703: the trial runs on this machine, so a stage's lock warns instead of refusing: at
+    every stage, clarify included, and whatever model is at work (EX-17, EX-18)."""
+    from iaso import trial
+
+    return trial.on("stages")
+
+
+def warns(root: Path | str) -> bool | None:
+    """SR-703: whether a change this stage locks is its first, the one to warn about (kept in
+    the stage file); None while locks refuse."""
+    if not relaxed(root):
+        return None
+    state = _state(root, "")
+    if not state.get("stage") or state.get("warned"):
+        return False
+    path = _file(root)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps({**state, "warned": True}), encoding="utf-8")
+    tmp.replace(path)
+    return True
+
+
+def let_through(root: Path | str, rel: str) -> bool:
+    """SR-703: whether the trial lets a write of the locked ``rel`` go on. A file made read-only
+    before the trial becomes writable again."""
+    if not relaxed(root):
+        return False
+    _chmod(root, [rel], True)
+    return True
 
 
 def frozen(root: Path | str, rel: str) -> str:
