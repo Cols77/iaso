@@ -243,14 +243,19 @@ def _turn_upkeep(core: Any, session: str, turn: Mapping[str, Any], transcript: A
         except Exception:  # noqa: BLE001 - the upkeep never costs the owner their summary
             pass
         try:
+            from iaso import levels
             from iaso.understand import backlog, question, tidy
 
             backlog.resume(core, session)    # a pass a failure interrupted goes on (spec 8)
             # SR-162: the model reads the open questions after this turn; SR-554: none open
             # anywhere, nothing to read (and no record-wide status to build)
-            if _questions_waiting(core.root):
+            # where the owner is asked nothing, no model sorts what waits for them; the first
+            # turn end with the check at block again reads all of it
+            asks = levels.level("ask.judge", core.root)
+            if asks == levels.BLOCK and _questions_waiting(core.root):
                 tidy.enqueue(core, session)
-            question.enqueue(core, session, transcript)   # SR-167: a question to raise
+            if asks != levels.OFF:
+                question.enqueue(core, session, transcript)   # SR-167: a question to raise
         except Exception:  # noqa: BLE001 - queueing never costs the owner their summary
             pass
     return confirmations
@@ -381,8 +386,10 @@ def after_stop(core: Any, session: str) -> None:
         if not isinstance(data, Mapping):
             return
         turn = data.get("turn") if isinstance(data.get("turn"), Mapping) else {}
+        from iaso import levels
         from iaso.understand import worker
 
+        levels.SESSION = session        # its loop's levels count, as in its hooks
         for line in _turn_upkeep(core, session, turn, data.get("transcript")):
             worker.say(core.root, session, line)
         from iaso.hosts.claude_code.snapshot import refresh_counts

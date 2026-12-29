@@ -165,3 +165,33 @@ def test_the_same_questions_are_read_once_for_all_sessions(
     tidy.enqueue(core, SESSION)
     worker.release(repo, "s-other", token)
     assert jobs.job_path(repo, SESSION, first.id).exists() is again
+
+
+def test_no_model_sorts_the_questions_where_nobody_is_asked_until_the_level_is_back(
+        repo: Path, world, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``question`` still looks at every level but off; ``tidy`` starts at block alone."""
+    from iaso import levels
+    from iaso.understand import jobs, question, summary
+
+    monkeypatch.setattr(worker, "start_detached", lambda root, session: None)
+    monkeypatch.setattr(question, "enqueue", lambda core, session, transcript: read.append(1))
+    digest = _waiting(repo)
+    levels.machine_file().parent.mkdir(parents=True, exist_ok=True)
+
+    def turn_ends() -> tuple[bool, bool]:
+        read.clear()
+        summary.queue_after_stop(repo, SESSION, {"turn_start": 1.0, "prompt_digest": digest})
+        summary.after_stop(open_core(repo), SESSION)
+        return any(j.kind == "tidy" for j in jobs.queued(repo, SESSION)), bool(read)
+
+    read: list[int] = []
+    for level, expected in (("off", (False, False)), ("silent", (False, True)),
+                            ("warn", (False, True))):
+        levels.machine_file().write_text(f"ask.judge: {level}\n", encoding="utf-8")
+        assert turn_ends() == expected, level
+        assert _left(repo) == [ASKED], "the question still waits"
+    levels.machine_file().unlink()      # back to block, as with no levels file
+    assert turn_ends() == (True, True)
+    _close(world, digest, "remove the worktree but not the branch")
+    worker.run_once(open_core(repo), SESSION)
+    assert _left(repo) == []
