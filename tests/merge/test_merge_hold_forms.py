@@ -105,3 +105,15 @@ def test_a_malformed_claims_policy_is_listed_by_both_and_holds_neither(merging: 
     quick, report, text = _both(merging)
     assert quick == report == 0, text
     assert "exempt must be a list of globs" in text
+
+
+def test_an_older_iasos_closed_gate_holds_no_merge(merging: Path) -> None:
+    """The file an older version left when a request changed an intent: valid then, no fault now."""
+    from iaso.understand import files
+
+    _run(merging, broken=False)
+    files.write_json_atomic(files.gate_path(merging, "an-old-session"), {
+        "state": "closed", "message_digest": "sha256:old", "reason": "intent change: DEC-001",
+        "since": "2026-11-12T00:00:00Z"})
+    quick, report, text = _both(merging)
+    assert quick == report == 0, text
