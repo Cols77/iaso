@@ -336,6 +336,18 @@ def decide(root: Path | str, session: str, tool: str,
     wording are kept apart by ``incomplete_question``, which has them asked in separate calls
     (SR-611). ``data``: the hook's input. A check that only warns here (``levels``) is noted and
     the next one still looks; the call then goes on with their hints."""
+    patch = (tool_input or {}).get("patch")
+    if tool in EDIT_TOOLS and isinstance(patch, str):   # Hermes: the patch body names the files
+        from iaso.guard import patch_paths
+
+        noted: dict[str, Any] = {}
+        for path in patch_paths(patch):
+            got = decide(root, session, tool, {"file_path": path}, data)
+            if (got.get("hookSpecificOutput") or {}).get("permissionDecision") == "deny":
+                return got
+            noted = noted or got    # a hint refuses nothing: read the other files
+        if noted:
+            return noted
     from iaso import levels
 
     levels.SESSION = session or levels.SESSION

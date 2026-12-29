@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -344,6 +345,9 @@ def config_from_mapping(data: Mapping[str, Any] | None) -> Config:
     return dataclasses.replace(_build(Config, data), source_dirs_set="source_dirs" in data)
 
 
+_UNREADABLE: set[str] = set()     # said once in a process, however often it is loaded
+
+
 def load_config(root: Path) -> Config:
     """Config for ``root``; defaults when ``.iaso/config.yaml`` is absent."""
     iaso_dir = state_dir(Path(root))
@@ -365,8 +369,14 @@ def load_config(root: Path) -> Config:
     loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
     try:
         data = yaml.load(path.read_text(encoding="utf-8"), Loader=loader) or {}
-    except yaml.YAMLError:
-        data = {}
+    except (yaml.YAMLError, UnicodeDecodeError) as exc:
+        # not cached: each command says it until the file is repaired
+        if key not in _UNREADABLE:
+            _UNREADABLE.add(key)
+            why = " ".join(str(exc).split())[:200]
+            print(f"iaso: {path} cannot be read, so its settings are not used and the "
+                  f"defaults apply: {why}", file=sys.stderr)
+        return Config()
     if not isinstance(data, dict):
         data = {}
     try:

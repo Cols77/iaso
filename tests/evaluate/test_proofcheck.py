@@ -245,6 +245,32 @@ def test_sr397_ex10_the_sandbox_finds_claude_and_reaches_the_judge(core, tmp_pat
     assert "no judge key is set up" in proofcheck.live(core.root, str(claude), {"PATH": "/bin"})
 
 
+@pytest.mark.parametrize("host", ["claude-code", "codex", "hermes"])
+def test_sr397_ex10_the_evaluator_keeps_the_key_variable_the_judge_names(
+        core, tmp_path, monkeypatch, host) -> None:
+    """report-95c8be62: the brief says the judge's key is in the environment; under a name of
+    its own it was removed with the other secrets."""
+    from iaso.capture.configfile import update_section
+    from iaso.evaluate import hermes_host
+
+    update_section(core.root, "judgment", {"backend": "judge",
+                                           "judge": {"credential_env": "TEAM_API_KEY"}})
+    monkeypatch.setenv("TEAM_API_KEY", "sk-team")
+    monkeypatch.setenv("OTHER_KEY", "o")
+    seen = {}
+
+    def sandbox(*args, **kw):
+        seen.update(kw)
+        return {"text": "done", "error": ""}
+
+    monkeypatch.setattr(proofcheck.runmod, "_codex_call", sandbox)
+    proofcheck._evaluate(core.root, "SR-001", "subject", "haiku", 1, sandbox, "claude", host, {},
+                         codex=host == "codex")
+    clean = hermes_host.clean_env if host == "hermes" else proofcheck.runmod._without_secrets
+    got = clean(seen["env"])
+    assert got.get("TEAM_API_KEY") == "sk-team" and "OTHER_KEY" not in got
+
+
 def test_dec471_an_evaluator_that_changes_the_tree_could_not_check(core) -> None:
     rows = go(core, ["SR-001"], Fake(touch=core.root))
     assert (rows[0]["verdict"] == "could not check"
@@ -928,13 +954,18 @@ def test_5b54fe3b_review_a_dirty_or_uncopyable_tree_is_could_not_check(core, tmp
     fake = Fake()
     row = go(core, ["SR-001"], fake)[0]
     assert "uncommitted changes" in row["summary"] and not fake.calls
+    subprocess.run(["git", "-C", str(core.root), "checkout", "--", "README.md"], check=True)
+    assert proofcheck._uncopied(core.root) == ""
+    (core.root / "new.py").write_text("x = 1\n", encoding="utf-8")    # report-2ac4de3c
+    row = go(core, ["SR-001"], Fake({"SR-001": ("not verified", "it failed")}))[0]
+    assert row["verdict"] == "not verified" and "not committed: new.py" in row["summary"]
+    (core.root / "new.py").unlink()
     ws = tmp_path / "ws"
     ws.mkdir()
     (ws / "tree").mkdir()
     (ws / "tree" / "x").write_text("x", encoding="utf-8")   # clone refuses a non-empty folder
     from iaso.evaluate import run as runmod
 
-    subprocess.run(["git", "-C", str(core.root), "checkout", "--", "README.md"], check=True)
     assert "could not be made" in proofcheck._make_copy(core.root, ws)
     del runmod
 

@@ -266,6 +266,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args[0] == "--version":
         print(f"iaso {__version__}")
         return 0
+    # what a host's hook runs, and the processes it leaves work to
+    if args[0] in ("hook", "turn", "map") or args[:2] in (
+            ["understand", "backlog"], ["understand", "worker"]):
+        from iaso.launcher import repo_hooks_off
+
+        with repo_hooks_off():
+            return _command(args)
+    return _command(args)
+
+
+def _command(args: list[str]) -> int:
     command = args[0]
     module_name = ROUTES.get(command)
     if module_name is None:

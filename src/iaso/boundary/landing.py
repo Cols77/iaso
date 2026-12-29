@@ -23,7 +23,7 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import UTC
 from pathlib import Path
 from typing import Any
@@ -48,6 +48,11 @@ def _git(root: Path, *args: str) -> str:
 
 def marker(root: Path, head: str) -> Path:
     return state_dir(Path(root)) / "cache" / "landed" / f"{head}.json"
+
+
+def checked_note(root: Path, head: str) -> Path:
+    """What says ``head`` passed its merge check until the job's own marker is there."""
+    return marker(root, head).with_suffix(".checked")
 
 
 def tidy_subject(head: str) -> str:
@@ -140,8 +145,13 @@ def spawn(root: Path, head: str, before: str, checked: bool = False) -> bool:
         return False
     try:
         from iaso.background import launch
+        from iaso.understand import files
         from iaso.understand.cmd_intent import own_session
 
+        if checked:     # report-b83aebee: a job that is killed leaves no marker of its own
+            files.write_json_atomic(checked_note(root, head), {
+                "line": f"iaso: landing {head[:12]}: its merge check let it through",
+                "head": head, "before": before, "checked": True})
         merged_by = own_session()
         launch([sys.executable, "-m", "iaso.boundary.landing", "--head", head,
                 "--before", before, *(["--checked"] if checked else []),
@@ -257,7 +267,12 @@ def _in_use(path: Path) -> bool:
     return text is not None and str(path) in text
 
 
-def sweep_eval_scratch(root: Path, older_than_s: float = 86400, *,
+SCRATCH = ("iaso-eval-*", "iaso-proof-*", "iaso-cov-*", "iaso-pytest-*",
+           "pytest-of-*/pytest-[0-9]*")
+
+
+def sweep_eval_scratch(root: Path, older_than_s: float = 86400,
+                       names: Sequence[str] = SCRATCH, *,
                        now: float | None = None) -> list[str]:
     """Report report-0ab44aff, SR-301: the evaluator's leftover ``iaso-eval-*`` folders in the
     temp folder, untouched for a day, are removed unless one holds a worktree of this repository
@@ -271,9 +286,7 @@ def sweep_eval_scratch(root: Path, older_than_s: float = 86400, *,
     held = worktrees(root)
     gone: list[str] = []
     tmp = Path(tempfile.gettempdir())
-    found = [*tmp.glob("iaso-eval-*"), *tmp.glob("iaso-proof-*"), *tmp.glob("iaso-cov-*"),
-             *tmp.glob("iaso-pytest-*"), *tmp.glob("pytest-of-*/pytest-[0-9]*")]
-    for path in sorted(found):
+    for path in sorted(p for name in names for p in tmp.glob(name)):
         try:
             if not path.is_dir() or path.is_symlink() or path.stat().st_mtime >= cutoff:
                 continue

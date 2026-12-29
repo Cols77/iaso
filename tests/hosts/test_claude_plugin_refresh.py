@@ -84,6 +84,42 @@ def test_sessions_starting_together_share_one_check(env, tmp_path: Path) -> None
     assert len(_calls(calls, 2)) == 2       # the next session start checks again
 
 
+def test_only_this_projects_own_install_is_updated(env, tmp_path: Path, monkeypatch) -> None:
+    """report-73b22d98: installs of one version share a folder, and the first one listed, of
+    another project, was updated in place of this one's."""
+    root, config, calls = env
+    listed = config / "plugins" / "installed_plugins.json"
+    entry = json.loads(listed.read_text("utf-8"))["plugins"]["iaso@iaso"][0]
+    other = tmp_path / "other"
+    other.mkdir()
+
+    def installs(*entries: dict) -> None:
+        listed.write_text(json.dumps({"plugins": {"iaso@iaso": [{**entry, **e}
+                                                                for e in entries]}}), "utf-8")
+
+    (tmp_path / "bin" / "claude").write_text(f'#!/bin/sh\necho "$PWD $@" >> {calls}\n', "utf-8")
+    installs({"scope": "local", "projectPath": str(other)},
+             {"scope": "project", "projectPath": str(root)})
+    assert _start(root).wait(timeout=30) == 0
+    mine = f"{root} plugin update iaso@iaso -s project"
+    assert _calls(calls, 1) == [mine]
+    # a git worktree of the project runs the project's install
+    copy = tmp_path / "copy"
+    for args in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q",
+                                  "--allow-empty", "-m", "x"],
+                 ["worktree", "add", "-q", str(copy)]):
+        subprocess.run(["git", *args], cwd=root, check=True)
+    time.sleep(0.5)     # the fake update ends
+    assert _start(copy).wait(timeout=30) == 0
+    assert _calls(calls, 2) == [mine] * 2
+    # with no install of its own, nobody else's is touched
+    installs({"scope": "local", "projectPath": str(other)})
+    time.sleep(0.5)
+    assert _start(root).wait(timeout=30) == 0
+    time.sleep(1)
+    assert _calls(calls, 2) == [mine] * 2
+
+
 def test_an_update_on_disk_is_told_once_a_restart_is_needed(env) -> None:
     root, config, _ = env
     pr.at_session_start(root)

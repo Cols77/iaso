@@ -212,7 +212,9 @@ def _serves_warnings(core: Any, ids: list[str], paths: list[str]) -> list[str]:
 
 
 def _git_path(root: Path, rel: str) -> Path:
-    out = subprocess.run(["git", "rev-parse", "--git-path", rel], cwd=root,
+    from iaso.launcher import repo_hooks_env
+
+    out = subprocess.run(["git", "rev-parse", "--git-path", rel], cwd=root, env=repo_hooks_env(),
                          capture_output=True, text=True, check=True, encoding="utf-8")
     path = Path(out.stdout.strip())
     return path if path.is_absolute() else (Path(root) / path)

@@ -366,6 +366,20 @@ def _paths(tool_input: Mapping[str, Any]) -> Iterable[str]:
             yield edit["file_path"]
 
 
+_PATCH_FILE = re.compile(r"\*\*\*\s*(?:(?:Add|Update|Delete)\s+File|Move\s+to):\s*(.+)")
+_PATCH_MOVE = re.compile(r"\*\*\*\s*Move\s+File:\s*(.+?)\s*->\s*(.+)")
+
+
+def patch_paths(body: str) -> list[str]:
+    """The files a patch body names (Codex's ``apply_patch``, Hermes's ``patch`` mode). An
+    indented header counts: Codex applies it too."""
+    found: list[str] = []
+    for line in body.split("\n"):
+        match = _PATCH_FILE.match(line.strip()) or _PATCH_MOVE.match(line.strip())
+        found += match.groups() if match else ()
+    return found
+
+
 def _inside(path: str, folder: str) -> bool:
     """``path``, absolute or relative, names ``folder`` or something in it, however it is
     spelled (``./``, ``../``, ``\\``, other case: two of the platforms ignore it)."""
