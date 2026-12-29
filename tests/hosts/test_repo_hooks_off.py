@@ -15,7 +15,7 @@ from iaso.boundary import premerge, prepush
 from iaso.cli import main
 from iaso.hosts import common
 from iaso.paths import IasoPaths
-from iaso.understand import cmd_worker, worker
+from iaso.understand import worker
 
 SRC = Path(__file__).resolve().parents[2] / "src"
 SCRIPTS = ("post-index-change", "reference-transaction", "prepare-commit-msg", "commit-msg",
@@ -86,20 +86,45 @@ def test_no_process_a_hook_leaves_work_to_runs_one(repo, ran):
     assert git(repo, "rev-parse", "HEAD") != head       # the worker did make the commit
 
 
-def test_the_jobs_of_a_worker_run_none(repo, ran, monkeypatch):
+WORKER = ["understand", "worker", "--session", "s", "--once"]
+
+
+@pytest.mark.parametrize("claims_self_debug", [False, True])
+def test_the_jobs_of_a_worker_run_none(repo, ran, monkeypatch, claims_self_debug):
+    """Files an agent can write never switch the scripts on: not a self-debug setting either."""
+    if claims_self_debug:
+        with (repo / ".iaso" / "config.yaml").open("a", encoding="utf-8") as f:
+            f.write("\ndebug:\n  self_fix: true\n  source: /nowhere\n")
     monkeypatch.setattr(worker, "run_once", lambda core, session: git(repo, "status"))
-    assert cmd_worker.run("understand", ["worker", "--session", "s", "--once"]
-                          + ["--root", str(repo)]) == 0
+    assert main([*WORKER, "--root", str(repo)]) == 0
     assert ran() == set()
+
+
+def test_a_record_commit_that_fails_runs_none_to_the_workers_last_step(repo, ran):
+    log.append(IasoPaths(repo), "events", "approval", {"by": "judge"})
+    key = str(repo.resolve())
+    assert background.ask(repo, "s", "commit", key=key, records={},
+                          written=log._WRITTEN.pop(key))
+    for name in ("user.name", "user.email"):
+        git(repo, "config", name, "")
+    git(repo, "config", "user.useConfigOnly", "true")
+    head = git(repo, "rev-parse", "HEAD")
+    ran()
+    said = iaso(repo, "understand", "worker", "--session", "s", "--root", str(repo))
+    assert ran() == set()
+    assert "stays uncommitted" in said and git(repo, "rev-parse", "HEAD") == head
 
 
 def test_the_fixers_commit_passes_the_checks_of_the_repository(repo, ran, monkeypatch):
     """A worker that may fix iaso itself commits the fix: the commit check must see it."""
-    monkeypatch.setattr(selfdebug, "applies", lambda core: None)
-    monkeypatch.setattr(worker, "run_once", lambda core, session: selfdebug._git(
-        repo, "commit", "-q", "--allow-empty", "-m", "a fix"))
-    assert cmd_worker.run("understand", ["worker", "--session", "s", "--once"]
-                          + ["--root", str(repo)]) == 0
+    def fix(core, session):
+        (repo / "fixed.py").write_text("x = 1\n", encoding="utf-8")
+        git(repo, "add", "fixed.py")
+        assert ran() == set()
+        selfdebug._commit(repo, core, {"id": "report-1", "detail": "a fix"}, "sonnet")
+
+    monkeypatch.setattr(worker, "run_once", fix)
+    assert main([*WORKER, "--root", str(repo)]) == 0
     assert "commit-msg" in ran()
 
 

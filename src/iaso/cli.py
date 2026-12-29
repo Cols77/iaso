@@ -264,8 +264,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args[0] == "--version":
         print(f"iaso {__version__}")
         return 0
-    # what a host's hook runs, and the processes it leaves work to; the worker sees to itself
-    if args[0] in ("hook", "turn", "map") or args[:2] == ["understand", "backlog"]:
+    # what a host's hook runs, and the processes it leaves work to
+    if args[0] in ("hook", "turn", "map") or args[:2] in (
+            ["understand", "backlog"], ["understand", "worker"]):
         from iaso.launcher import repo_hooks_off
 
         with repo_hooks_off():
