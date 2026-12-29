@@ -805,7 +805,7 @@ def _checked(core: Any, intent: str, data: Mapping[str, Any]) -> tuple[list[dict
 def _logged_verdicts(core: Any, ids: Sequence[str]) -> dict[tuple[str, str, str], list[dict]]:
     """Every judge verdict the log holds on ``ids``, by (record, action, pair), oldest first."""
     wanted, out = set(ids), {}
-    for entry in core.log_read("events", ["judgment"]):
+    for entry in core.log_read("events", ["judgment"], having=[f'"{i}"' for i in ids]):
         p = entry.payload
         if p.get("subject") in wanted:
             # a contradiction verdict is on a pair: each pair is its own question

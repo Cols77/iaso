@@ -194,8 +194,9 @@ class Core:
 
     def log_read(self, stream: LogStream, kinds: Iterable[str] | None = None,
                  since_offset: int = 0, *,
-                 since: Collection[str] | None = None) -> Iterator[LogEntry]:
-        return _log.read(self.paths, stream, kinds, since_offset, since=since)
+                 since: Collection[str] | None = None,
+                 having: Collection[str] = ()) -> Iterator[LogEntry]:
+        return _log.read(self.paths, stream, kinds, since_offset, since=since, having=having)
 
 
 def open_core(root: Path) -> Core:

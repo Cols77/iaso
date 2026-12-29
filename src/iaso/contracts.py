@@ -284,7 +284,8 @@ class CoreAPI(Protocol):
                         at: float | None = None) -> list[LogEntry]: ...
     def log_read(self, stream: LogStream, kinds: Iterable[str] | None = None,
                  since_offset: int = 0, *,
-                 since: Collection[str] | None = None) -> Iterator[LogEntry]: ...
+                 since: Collection[str] | None = None,
+                 having: Collection[str] = ()) -> Iterator[LogEntry]: ...
 
 
 @runtime_checkable
