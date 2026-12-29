@@ -71,6 +71,7 @@ TABLE: tuple[Row, ...] = (
     Row(("workcopy", "migrate"), _OWNER, legacy=True),   # SR-535: the owner's clean-up
     Row(("loops", "repair", "--apply"), _OWNER),   # SR-291 EX-11: the dry run stays open
     Row(("config", "evaluator"), _OWNER, legacy=True),   # SR-434
+    Row(("config", "runner"), _OWNER, legacy=True),
     Row(("config", "show"), _OWNER, legacy=True),
     Row(("turn", "start"), _LOG, legacy=True),
     Row(("hook", "prompt"), _LOG, legacy=True),
