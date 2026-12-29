@@ -894,7 +894,8 @@ def owner_entries(root: Path, base: str, tip: str = "HEAD", starts: Sequence[str
         from iaso.api import open_core
         from iaso.confirm import checked
 
-        return {e.digest for e, problem in checked(open_core(root)) if problem is None}
+        return {e.digest for e, problem in checked(open_core(root), seen_on_main=False)
+                if problem is None}
 
     for path, status, _, entry in _changed_entries(root, base, tip, "AMT"):
         if not path:
