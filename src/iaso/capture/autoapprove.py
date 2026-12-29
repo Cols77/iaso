@@ -217,6 +217,10 @@ def after_round(core: Core, record: Any, decider: Mapping[str, Any]) -> dict[str
     return _decider_auto(record, decider, auto_approve_state(core))
 
 
+# the one refusal that rests on ``escalated`` (``confirm.checked`` looks for it)
+SET_ONLY = "belongs to an escalated spec set (only the owner's set approval confirms it)"
+
+
 def recheck(entry: LogEntry, config: Mapping[str, Any] | None,
             calibrations: Mapping[str, LogEntry], prompts: set[str],
             approved: set[str], escalated: Collection[str] = (),
@@ -288,6 +292,5 @@ def recheck(entry: LogEntry, config: Mapping[str, Any] | None,
         if record_id in approved:
             return f"auto-judge approval of {record_id}, which had an approval before"
         if record_id in escalated:
-            return (f"auto-judge approval of {record_id}, which belongs to an escalated spec "
-                    "set (only the owner's set approval confirms it)")
+            return f"auto-judge approval of {record_id}, which {SET_ONLY}"
     return None

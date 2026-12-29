@@ -372,6 +372,8 @@ def checked(core: Core, escalated: Collection[str] | None = None
     point for callers holding a Core), kept while the log and the records stay as they are.
     ``escalated``: ``escalated_of`` when not given."""
     escalated = (escalated_of(core) if escalated is None else escalated) or ()
+    from iaso.capture.autoapprove import SET_ONLY
+
     if look := getattr(core, "_look", None):
         look()      # an approval another process wrote meanwhile counts too
     index, config = core.index(), core.config
@@ -381,7 +383,8 @@ def checked(core: Core, escalated: Collection[str] | None = None
             or held[2] is not config:
         held = core._checked = (log, index, config, [])
     for given, out in held[3]:
-        if given == escalated:
+        # sets that refused nothing changed nothing: the same check without them says the same
+        if given == escalated or not escalated and not any(p and SET_ONLY in p for _, p in out):
             return out
     out = checked_entries(confirm_events(core), config.approve.affirmations, escalated, core)
     held[3].append((escalated, out))

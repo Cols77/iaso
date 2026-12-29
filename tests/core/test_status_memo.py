@@ -143,6 +143,9 @@ def test_the_approvals_are_checked_once_for_the_same_log(
     core.status()
     core.status(["SR-001"])
     assert confirm.checked(core) is before and len(runs) == 1
+    core.log_append("events", "note", {"x": 0})
+    with_sets = confirm.checked(core, {"SR-999": frozenset({"SR-999"})})
+    assert confirm.checked(core, ()) is with_sets and len(runs) == 2    # they refused nothing
     core.log_append("events", "note", {"x": 1})
     core.status()
-    assert len(runs) == 2
+    assert len(runs) == 3
