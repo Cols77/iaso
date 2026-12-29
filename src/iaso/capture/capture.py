@@ -446,10 +446,16 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
         lines += _inflight_preview(core, plan, backend)
         return CaptureResult(lines=tuple(lines), dry_run=True)
 
-    # one reservation for the whole read-back (sp6 4.2)
+    # one reservation for the whole read-back (sp6 4.2), the early conflicts' decisions included
+    foreseen = 0
+    if plan.updates:
+        with contextlib.suppress(Exception):   # advisory: after the write the check says it
+            from iaso.awareness.early import foreseen as conflicts_of
+
+            foreseen = conflicts_of(core, plan.updates)
     core.store.prereserve({"intent": int(plan.intent is not None),
                            "requirement": len(plan.requirements),
-                           "decision": len(plan.decisions)})
+                           "decision": len(plan.decisions) + foreseen})
     statuses_before = core.status([rid for rid, _ in plan.updates]) if plan.updates else {}
     written: list[str] = []
     links: list[str] = []

@@ -519,6 +519,10 @@ def ask_now(conflict: Any) -> str:
 EARLY_ASK = ("iaso: only the owner can settle this; run `iaso conflict ask {id}` and pass the "
              "question it prints to the question tool word for word (their pick is bound to "
              "that question); choose nothing yourself:")
+EARLY_UNRAISED = ("iaso: the records are written: do not run this capture again. git cannot write "
+                  "in this shell, so the decision that asks the owner which version holds is not "
+                  "written yet: run {asks}, which writes it and prints its question; what is "
+                  "left at the end of the turn iaso writes then")
 ASKED_FILE = "early_questions.json"   # per session: the early questions handed to the agent
 
 
