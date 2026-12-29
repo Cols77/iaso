@@ -452,6 +452,7 @@ class PremergeReport:
     intent_conflicts: tuple[Mapping[str, Any], ...] = ()  # {ic, record, title, card}
     collisions: tuple[Mapping[str, Any], ...] = ()       # {id, line}
     unstaged: tuple[str, ...] = ()       # .iaso/ paths that differ from the index committed
+    now_staged: bool = False             # iaso staged them: the next commit takes them in
     outside: tuple[str, ...] = ()        # .iaso/ edits the merge does not touch
     unreadable: tuple[Mapping[str, Any], ...] = ()       # {path, line}
     settled: tuple[str, ...] = ()        # R17: conflicts the owner's earlier answer settled
@@ -626,7 +627,7 @@ def check(core: Any, operation: str | None = None, *, hook: str | None = None,
     if not heads:
         return PremergeReport(skipped="no merge in progress")
     return _merge_check(core, "HEAD", heads, unstaged=unstaged, unreadable=unreadable,
-                        settled=settled)
+                        settled=settled, hook=hook)
 
 
 def _record_file(path: str) -> bool:
@@ -639,11 +640,12 @@ def _record_file(path: str) -> bool:
 def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
                  operation: str = "merge", unstaged: tuple[str, ...] = (),
                  unreadable: tuple[Mapping[str, Any], ...] | None = None,
-                 settled: tuple[str, ...] = ()) -> PremergeReport:
+                 settled: tuple[str, ...] = (), hook: str | None = None) -> PremergeReport:
     """The check of ``heads`` merging into ``base``: ``HEAD`` and the staged result while a
     merge is in progress; for a fast-forward, the commit it left against the one before."""
     from dataclasses import replace
 
+    from iaso import levels
     from iaso.claims import claims_check, load_policy
     from iaso.let_through import other_lines, soften
     from iaso.merge import required_records, touched_requirements
@@ -669,6 +671,10 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     # in the full report only (SR-374 EX-6)
     outside = tuple(p for p in unstaged if p not in paths)
     unstaged = tuple(p for p in unstaged if p in paths)
+    # git wrote this commit's tree before its hook ran, so staging them still holds it once
+    now_staged = bool(hook and unstaged and not unreadable
+                      and levels.level("merge.uncommitted", root) != levels.BLOCK
+                      and _git(root, "add", "--sparse", "--", *unstaged) is not None)
     # (commit, message) pairs: an incoming commit's trailers are read through any renumber
     messages: list[tuple[str, str]] = []
     for sha, _ in heads:
@@ -744,7 +750,8 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
                             unapproved_sets=tuple(sets),
                             verify_lines=verify_lines,
                             intent_conflicts=tuple(conflicts), collisions=tuple(collisions),
-                            unstaged=unstaged, outside=outside, unreadable=unreadable,
+                            unstaged=unstaged, now_staged=now_staged, outside=outside,
+                            unreadable=unreadable,
                             settled=settled, stale_links=tuple(stale_links),
                             untested_links=tuple(untested_links),
                             validate_errors=tuple(validate_errors), untraced=tuple(untraced),
@@ -1512,7 +1519,9 @@ def render(report: PremergeReport) -> list[str]:
         out.extend(_capped([str(r["line"]) for r in report.unreadable]))
     if report.unstaged:
         out.append(owner_text.PREMERGE_UNSTAGED_HEADER)
-        out.extend(_capped([owner_text.PREMERGE_UNSTAGED.format(path=path, finish=finish)
+        said = owner_text.PREMERGE_NOW_STAGED if report.now_staged else \
+            owner_text.PREMERGE_UNSTAGED
+        out.extend(_capped([said.format(path=path, finish=finish)
                             for path in report.unstaged]))
     # only what holds is printed (SR-374 EX-6): a record file outside the merge holds the
     # default branch only (SR-260)

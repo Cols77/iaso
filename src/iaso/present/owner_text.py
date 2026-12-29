@@ -216,6 +216,7 @@ FOREIGN_COMMIT_HOOK = ("iaso: your own prepare-commit-msg hook was kept; say \"c
                        "and cherry-picks")
 PREMERGE_UNSTAGED_HEADER = "iaso's files changed but are not part of what git will record:"
 PREMERGE_UNSTAGED = "  {path} is left out; say \"{finish}\" to include it"
+PREMERGE_NOW_STAGED = "  {path} was left out; iaso staged it: run the same commit again"
 PREMERGE_OUTSIDE_HEADER = "uncommitted record files in main's checkout, no part of this merge:"
 PREMERGE_OUTSIDE = ("  {path} holds the merge: abort it, have the work that wrote it commit it "
                     "(git add -- {path} && git commit -m \"iaso: records written\" "

@@ -10,7 +10,9 @@ A lower level removes a stop, never the truth: nothing here approves a record, p
 writes the owner's word. Four things have no level, because iaso breaks without them: this
 machine's settings file (an agent that writes it switches off the rest), record files that are
 unreadable, in conflict or share an ID, a damaged log, and two questions with one wording in one
-call. Standard library only: the tool-call hook imports it on every call."""
+call. A merge that iaso itself completes at the commit (a settled conflict, a record file left out)
+holds once at every level, and the same commit then passes: git had already written its tree.
+Standard library only: the tool-call hook imports it on every call."""
 
 from __future__ import annotations
 
@@ -32,6 +34,7 @@ CHECKS = {
     "guard.edit-conflict": "an edit of a record another branch holds in another version",
     "guard.message": "a step held once so a message from another session is read",
     "guard.question-form": "a question to the owner with an option left unexplained",
+    "guard.trailer": "a commit message whose SR: line is missing or names no record",
     "turn.regression": "a test that passed before fails at the end of the turn",
     "turn.tests": "the covering tests of the turn's changes not run",
     "turn.links": "links this turn's changes made out of date",

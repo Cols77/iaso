@@ -133,8 +133,17 @@ def exempting_glob(policy: ClaimsPolicy, path: str) -> str | None:
 
 
 def check_msg(root: Path, message: str) -> tuple[int, list[str]]:
-    """``(exit code, lines)`` for one commit message (spec 5.9)."""
-    root = Path(root)
+    """``(exit code, lines)`` for one commit message (spec 5.9); where ``guard.trailer`` does not
+    block, what would refuse it is a hint."""
+    from iaso import levels
+
+    code, lines = _check_msg(Path(root), message)
+    if code and not levels.stop("guard.trailer", "\n".join(lines), root):
+        return 0, levels.hints(root)
+    return code, lines
+
+
+def _check_msg(root: Path, message: str) -> tuple[int, list[str]]:
     if not (state_dir(root)).is_dir():
         return 0, [NOT_INITIALIZED]
     policy = load_policy(root)
