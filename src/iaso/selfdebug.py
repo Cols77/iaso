@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -426,9 +427,49 @@ def _staged(wt: Path, base: str = "HEAD") -> str:
     return _git(wt, "diff", "--cached", base, "--", ".", f":(exclude){state_dir(wt).name}/log")
 
 
-def _undo(wt: Path) -> None:
-    _git(wt, "reset", "-q", "--hard", "HEAD")
-    _git(wt, "clean", "-fdq")
+UNDONE = "refs/iaso/undone/"
+UNDONE_DAYS = 14        # how long what was taken out of a copy stays in git
+
+
+class TakenOver(BaseException):     # noqa: N818 - no error: a round's failure handling lets it by
+    """A session works in the case's copy: the fixer ends and leaves the copy as it is."""
+
+
+def session_in(wt: Path) -> bool:
+    """SR-708: an open session has this copy (its newest ledger row names it)."""
+    main, there = workcopy.main_root(wt), str(Path(wt).resolve())
+    sid = next((r["serves"].get("session") for r in reversed(workcopy.ledger(main))
+                if r["path"] == there and r["serves"]), None)
+    home = state_dir(main) / "session" / str(sid)
+    return bool(sid) and home.is_dir() and not (home / "ended.json").exists()
+
+
+def _tree(wt: Path) -> str:
+    """What the copy holds now, as a git tree; the log's entries are no part of a fix."""
+    _changed(wt)
+    _git(wt, "reset", "-q", "--", f"{state_dir(wt).name}/log", check=False)
+    return _git(wt, "write-tree").strip()
+
+
+def keep(wt: Path) -> None:
+    """SR-708: what is not committed in the copy stays in git for ``UNDONE_DAYS``, whoever
+    wrote it (``git for-each-ref refs/iaso/undone``)."""
+    _tree(wt)
+    if sha := _git(wt, "stash", "create").strip():      # a commit; the stash list is not touched
+        _git(wt, "update-ref", f"{UNDONE}{wt.name}/{sha[:12]}", sha)
+    for line in _git(wt, "for-each-ref", "--format=%(creatordate:unix) %(refname)",
+                     UNDONE).splitlines():
+        at, ref = line.split(" ", 1)
+        if int(at) < time.time() - UNDONE_DAYS * 86400:
+            _git(wt, "update-ref", "-d", ref, check=False)      # another fixer may be first
+
+
+def _undo(wt: Path, tree: str = "HEAD") -> None:
+    """The copy goes back to ``tree``; what that takes out is kept. A session's copy is left."""
+    if session_in(wt):
+        return
+    keep(wt)
+    _git(wt, "read-tree", "--reset", "-u", tree)
 
 
 def keep_round(wt: Path, label: str) -> None:
@@ -676,13 +717,14 @@ def _put_back(core: Any, wt: Path, case: dict[str, Any]) -> str:
         Path(p).stem for p in _unlinked(wt)}
     base = f"{state_dir(wt).name}/"
     edited = [p for p in _changed(wt) if p.startswith(base) and Path(p).stem in ids]
+    if not edited:
+        return ""
+    keep(wt)
     for path in edited:
         if _git(wt, "ls-tree", "HEAD", "--", path).strip():
             _git(wt, "checkout", "HEAD", "--", path)
         else:
             _git(wt, "rm", "-q", "-f", "--", path)
-    if not edited:
-        return ""
     names = sorted({Path(p).stem for p in edited})
     core.log_append("events", "selfdebug-guard", {"case": case["id"], "put_back": names})
     return f"the fix's edits to {', '.join(names)} were put back: {RECORD_RULE}"
@@ -722,6 +764,7 @@ def _checked(core: Any, wt_core: Any, wt: Path, test: str, runner: Runner, judge
     if rewritten := _rewritten(wt):     # SR-499 EX-3: only the owner changes what a record says
         return "owner", _ask_rewording(core, session, case, rewritten)
     if dropped := _unlinked(wt):        # SR-501 EX-4: put back, so the next round starts linked
+        keep(wt)
         _git(wt, "checkout", _base(wt), "--", *dropped)
         return "fail", "; ".join(dropped.values())
     guarded = _trace_new_code(core, wt_core, wt, case, judge)    # SR-499
@@ -909,7 +952,7 @@ def _step_to_try(wt: Path, main: str,
         return said, caseflow.test_of(wt, str(said.get("test") or ""))
     finally:
         _undo(wt)
-        _git(wt, "checkout", "-q", branch)
+        _git(wt, "checkout", "-q", branch, check=False)     # refused only in a session's copy
 
 
 def _seen_on(said: dict[str, Any]) -> dict[str, Any]:
@@ -933,7 +976,7 @@ def look_landed(core: Any, wt: Path, row: dict[str, Any], call: Callable[[], dic
             here = _git(wt, "branch", "--show-current").strip()
             passes = caseflow.tried_at(wt, main, retry, runner)
             fails, why = None if passes is None else not passes, retry["test"]
-            _git(wt, "checkout", "-q", here)
+            _git(wt, "checkout", "-q", here, check=False)
         else:       # an older case that kept no step
             said, retry = _step_to_try(wt, main, call)
             seen = _seen_on(said)
@@ -1078,6 +1121,16 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
         why = f"{model} is not a free model; a free-only run never uses a paid one"
         debug._update(root, [case_id], waiting=why, resume_pick="")
         return Outcome("waiting", branch, why, rounds=tried, question=saved.get("question"))
+    theirs = "the session working in its copy"
+
+    def yielded() -> Outcome:       # the job waits and runs again; the case says why
+        debug._update(root, [case_id], waiting=theirs)
+        return Outcome("waiting", branch, "a session works on this case; it runs again when "
+                       "that session has ended", rounds=tried)
+
+    there = _checked_out(root, branch)
+    if there is not None and session_in(there):
+        return yielded()
     try:
         wt, branch = _worktree(root, case_id, _copy_slug({**case, **saved}))
     except workcopy.Refused as exc:
@@ -1089,7 +1142,10 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
 
     def runner(paths: list[str]) -> tuple[bool, str]:     # type: ignore[misc] # SR-388
         with _out(guard):       # never wait for the heavy lock holding the guard
-            return own(paths)
+            got = own(paths)
+        if session_in(wt):
+            raise TakenOver
+        return got
 
     # SR-388: separate agent runs; the diagnosis and the review are read-only
     def agent(name: str, schema: dict[str, Any], **how: Any) -> FixerDispatcher:
@@ -1127,8 +1183,11 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                        "model": model})
         debug._update(root, [case_id], models=models)   # SR-328: the model per stage
         with _out(guard):
-            return call(round=n, case=case, worktree=wt, model=model, previous=list(tried),
+            said = call(round=n, case=case, worktree=wt, model=model, previous=list(tried),
                         **given)
+        if session_in(wt):
+            raise TakenOver
+        return said
 
     def limited(kind: str, why: str) -> Outcome:
         """SR-655: a limit is waited for and never counted; the same time limit twice in a row
@@ -1162,6 +1221,8 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
             try:
                 return _confirm(core, wt, saved, lambda: stage(
                     checker, "check", 0, evidence=evidence, older_cases={}), runner)
+            except TakenOver:
+                return yielded()
             except Exception as exc:  # noqa: BLE001 - a check that breaks confirms nothing
                 if _limit(exc):
                     return Outcome("waiting", branch, str(exc))
@@ -1215,10 +1276,10 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                 try:
                     slip = ""
                     if cause is None:
-                        before = _staged(wt)
+                        before, found = _staged(wt), _tree(wt)
                         said = stage(diagnoser, "diagnosis", n, evidence=evidence, check=checked)
                         if _staged(wt) != before:   # DEC-777: the stage's slip, not the fix's
-                            _undo(wt)
+                            _undo(wt, found)
                             slip = ("the read-only diagnosis changed a file; the change was "
                                     "undone")
                         verdict = caseflow.verdict_of(said)
@@ -1298,6 +1359,8 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
                 if len(tried) > 1 and caseflow.same_failure(tried[-1], tried[-2]):
                     return stop(f"the same failure twice: {tried[-1]}")
             return stop(tried[-1])
+        except TakenOver:
+            return yielded()
         finally:
             debug._update(root, [case_id], stage=end, round=0, pid=0, **after)
 
