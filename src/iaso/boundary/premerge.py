@@ -457,6 +457,8 @@ class PremergeReport:
     validate_errors: tuple[str, ...] = ()  # SR-306: every validate error of the result
     untraced: tuple[str, ...] = ()       # SR-200 EX-13: source no requirement owns (holds, 1)
     owner_holds: tuple[str, ...] = ()    # SR-539: not the owner's word (holds)
+    trial: tuple[str, ...] = ()          # SR-703: what the trial let through: listed only
+    trial_holds: tuple[str, ...] = ()    # SR-703: starts or stretches the trial (holds)
     contradictions: tuple[str, ...] = ()  # SR-165: new requirements against live ones
     contradiction_notes: tuple[str, ...] = ()  # unsure verdicts: shown, never held on
     judge_note: str = ""                 # set when the contradiction check could not judge
@@ -633,10 +635,12 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
                  settled: tuple[str, ...] = ()) -> PremergeReport:
     """The check of ``heads`` merging into ``base``: ``HEAD`` and the staged result while a
     merge is in progress; for a fast-forward, the commit it left against the one before."""
+    from iaso import trial
     from iaso.claims import claims_check, load_policy
     from iaso.merge import required_records, touched_requirements
     from iaso.mergedriver.conflicts import conflict_rows
     from iaso.mergedriver.driver import labels_of
+    from iaso.trial_list import other_lines
 
     root = Path(core.root)
     if unreadable is None:
@@ -693,7 +697,8 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
 
     conflicts = conflict_rows(core, hook=True)
     collisions = _collisions(core)
-    stale_links, untested_links = _link_problems(core, base, paths, index)
+    main = ours == default_branch_of(root)   # DEC-271: tests, questions, proofs hold main only
+    stale_links, untested_links, listed = _link_problems(core, base, paths, index, main)
     from iaso.validate import validate
 
     findings = validate(core)   # one pass, shared by both checks (it re-reads the log chain)
@@ -708,7 +713,6 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     # what git records at this hook is the index, whatever else the checkout holds
     verification = _verification(core, touched, paths, base, index_is_change=True)
     failing_tests = failing_tests_of(core, verification)
-    main = ours == default_branch_of(root)   # DEC-271: tests, questions, proofs hold main only
     untraced = _untraced(core, base, paths, [sha for sha, _ in heads], main) \
         if operation in ("merge", "fast-forward") else []
     proofs = delivered_proofs(core, messages, base=base, paths=paths) if main else []
@@ -721,7 +725,8 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     # the commit that finishes it ("finish the merge") records the settled version
     tip = heads[0][0] if operation == "fast-forward" else (_git(root, "write-tree") or "").strip()
     owner = owner_holds(root, base, tip) if tip else []
-    held = bool(collisions or unstaged or unreadable or settled or owner
+    stretched = trial.holds(root, base, tip) if tip and main else []
+    held = bool(collisions or unstaged or unreadable or settled or owner or stretched
                 or stale_links or untested_links or validate_errors or untraced
                 or (main and any(map(_record_file, outside))))
     code = 1 if held else 5 if main and (verification_holds(verification) or proofs) else \
@@ -738,6 +743,8 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
                             untested_links=tuple(untested_links),
                             validate_errors=tuple(validate_errors), untraced=tuple(untraced),
                             owner_holds=tuple(owner),
+                            trial=tuple(listed + other_lines(core, paths)),
+                            trial_holds=tuple(stretched),
                             contradictions=tuple(contradictions),
                             contradiction_notes=tuple(contradiction_notes),
                             judge_note=judge_note, into_default=main,
@@ -1236,20 +1243,35 @@ def merged_messages(root: Path, base: str, *, own_too: bool = False,
     return out
 
 
-def _link_problems(core: Any, base: str, paths: Sequence[str],
-                   index: Mapping[str, Any]) -> tuple[list[str], list[str]]:
-    """SR-166 EX-3: the stale links of the changed files' records, and the implemented_by
-    links this merge adds (not in ``base``) to files no test covers."""
+def new_stale(core: Any, base: str, paths: Collection[str], index: Mapping[str, Any]) -> list[Any]:
+    """The stale links of the changed files' records that were not stale at ``base`` yet: those
+    are old debt."""
     from iaso import stale
 
-    changed = set(paths)
-    try:   # only the links this merge made stale: those already stale at base are old debt
+    try:
         near = [r for r in stale.stale_rows(core)
-                if r.what in changed or getattr(index.get(r.record), "path", "") in changed]
-        stale_links = [f"  {r.link} -> {r.what}"
-                       for r in stale.new_rows(Path(core.root), base, near)]
+                if r.what in paths or getattr(index.get(r.record), "path", "") in paths]
+        return stale.new_rows(Path(core.root), base, near)
     except Exception:  # noqa: BLE001 - an unreadable link state is not this check's hold
-        stale_links = []
+        return []
+
+
+def _link_problems(core: Any, base: str, paths: Sequence[str],
+                   index: Mapping[str, Any], main: bool = True
+                   ) -> tuple[list[str], list[str], list[str]]:
+    """SR-166 EX-3: the stale links of the changed files' records, and the implemented_by
+    links this merge adds (not in ``base``) to files no test covers; SR-703: the stale links
+    the trial only lists."""
+    from iaso import trial
+    from iaso.trial_list import split_links
+
+    changed = set(paths)
+    rows = new_stale(core, base, changed, index)
+    listed: list[str] = []
+    if trial.on("links"):
+        held, listed = split_links(core, {r.link for r in rows}, main)
+        rows = [r for r in rows if r.link in held]
+    stale_links = [f"  {r.link} -> {r.what}" for r in rows]
     untested: list[str] = []
     tmap = None
     before_of: dict[str, str] = {}
@@ -1270,13 +1292,13 @@ def _link_problems(core: Any, base: str, paths: Sequence[str],
 
                     tmap = open_verify(core).test_map()
                     if not tmap.test_files:   # a project with no tests: nothing is covered yet
-                        return stale_links, []
+                        return stale_links, [], listed
                 covered = tmap.covering(target) or tmap.verified_tests(target)
             except Exception:  # noqa: BLE001 - no test map: cannot tell, so not held
-                return stale_links, []
+                return stale_links, [], listed
             if not covered:
                 untested.append(f"  {link.id} -> {target}")
-    return stale_links, untested
+    return stale_links, untested, listed
 
 
 def _errors(core: Any, base: str = "", findings: Sequence[Any] | None = None) -> list[str]:
@@ -1328,19 +1350,23 @@ def _digest_of(text: str | bytes) -> str | None:
     return str(raw.get("digest")) if isinstance(raw, dict) else None
 
 
-def drift_problems(core: Any, base: str, paths: Sequence[str]) -> dict[str, Any]:
+def drift_problems(core: Any, base: str, paths: Sequence[str], main: bool) -> dict[str, Any]:
     """The stale, untested-link and contradiction sections of a merge into ``base`` (SR-165,
     SR-166), as ``PremergeReport`` fields, for ``merge-check``'s report too."""
     index = core.index()
-    stale_links, untested_links = _link_problems(core, base, paths, index)
+    from iaso.trial_list import other_lines
+
+    stale_links, untested_links, listed = _link_problems(core, base, paths, index, main)
     contradictions, notes, judge_note = _contradictions(core, base, paths, index)
     return dict(stale_links=tuple(stale_links), untested_links=tuple(untested_links),
                 contradictions=tuple(contradictions), contradiction_notes=tuple(notes),
-                judge_note=judge_note)
+                judge_note=judge_note, trial=tuple(listed + other_lines(core, paths)))
 
 
 def drift_lines(report: Any) -> list[str]:
     """The lines of ``drift_problems``' sections (a premerge or a merge-check report)."""
+    from iaso.trial_list import HEADER
+
     out: list[str] = []
     for rows, header in ((report.contradictions, owner_text.PREMERGE_CONTRADICTIONS_HEADER),
                          (report.contradiction_notes, owner_text.PREMERGE_CONTRADICTIONS_NOTE)):
@@ -1351,7 +1377,8 @@ def drift_lines(report: Any) -> list[str]:
     for rows, header in ((getattr(report, "validate_errors", ()),
                           owner_text.PREMERGE_VALIDATE_HEADER),
                          (report.stale_links, owner_text.PREMERGE_STALE_HEADER),
-                         (report.untested_links, owner_text.PREMERGE_UNTESTED_HEADER)):
+                         (report.untested_links, owner_text.PREMERGE_UNTESTED_HEADER),
+                         (getattr(report, "trial", ()), HEADER)):
         if rows:
             out += [header, *_capped(rows)]
     return out
@@ -1404,8 +1431,10 @@ def _contradictions(core: Any, base: str, paths: Sequence[str], index: Mapping[s
 def owner_lines(report: Any) -> list[str]:
     """SR-539: the ``owner_holds`` of a premerge or a merge-check report."""
     held = list(getattr(report, "owner_holds", ()))
-    return held and ["not the owner's word, held until the owner's own entry covers it:",
-                     *_capped(held)]
+    out = held and ["not the owner's word, held until the owner's own entry covers it:",
+                    *_capped(held)]
+    stretched = list(getattr(report, "trial_holds", ()))
+    return out + (stretched and [owner_text.TRIAL_HOLDS, *stretched, owner_text.TRIAL_RELEASE])
 
 
 def hold_lines(report: Any, into: str) -> list[str]:
@@ -1435,6 +1464,10 @@ def hold_lines(report: Any, into: str) -> list[str]:
         out.append(owner_text.PREMERGE_SETS_HEADER.format(held=hold))
         out.extend(_capped([owner_text.PREMERGE_SET.format(
             title=r["title"], waiting=", ".join(r["waiting"])) for r in sets]))
+        from iaso import trial
+
+        if trial.on("readings"):    # SR-703 EX-19
+            out.append("  iaso spec ask makes the one question that can approve them")
     failing = getattr(report, "failing_tests", ())
     if failing:
         out.append(owner_text.PREMERGE_FAILING_HEADER.format(
