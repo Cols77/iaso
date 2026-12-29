@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -28,6 +29,7 @@ from iaso.hosts.claude_code.hookio import (
     HookContext,
     HookOutput,
     Kept,
+    find_hook_root,
     read_json,
     safe_session_id,
 )
@@ -180,8 +182,10 @@ def handle_event(event: TurnEvent, *, deadline: Deadline | None = None,
                       extra={"via": via(event), "host": event.host, "display": display})
     if kept is not None:
         ctx.kept = kept
+    from iaso import levels
     from iaso import log as iaso_log
 
+    levels.HOST, levels.SESSION = event.host, ctx.session_id
     was_owner = iaso_log.OWNER_HOOK
     iaso_log.OWNER_HOOK = event.kind == "prompt"   # SR-537: the prompt hook writes the owner's word
     try:
@@ -214,11 +218,11 @@ def handle_event(event: TurnEvent, *, deadline: Deadline | None = None,
     return output
 
 
-def as_json(output: TurnOutput) -> str:
-    """``TurnOutput`` as one JSON object (``--format json``)."""
+def as_json(output: TurnOutput, **extra: Any) -> str:
+    """``TurnOutput`` as one JSON object (``--format json``), with what one host adds."""
     return json.dumps({"agent_context": list(output.agent_context),
                        "owner_lines": list(output.owner_lines), "block": output.block,
-                       "status_line": output.status_line}, ensure_ascii=False)
+                       "status_line": output.status_line, **extra}, ensure_ascii=False)
 
 
 @dataclass(frozen=True)
@@ -229,24 +233,81 @@ class _ToolDecision:
         return json.dumps(self.output)
 
 
+_PATCH_FILE = re.compile(r"\*\*\*\s*(?:(Add|Update|Delete|Move)\s+File|Move\s+to)\s*:\s*(.+)")
+
+
+def patch_calls(text: str) -> list[tuple[str, dict[str, Any]]]:
+    """Every file a multi-file patch (Codex ``apply_patch``, Hermes ``patch``) names, as the edit
+    call the guard reads: an added file with its content, an updated one with its hunks."""
+    calls: list[tuple[str, dict[str, Any]]] = []
+    added: list[str] | None = None
+    edit: dict[str, str] | None = None
+    for line in text.split("\n"):
+        found = _PATCH_FILE.match(line.strip())     # both hosts apply an indented header too
+        if found:
+            verb, names = found.group(1), found.group(2).strip()
+            added = [] if verb == "Add" else None
+            edit = None
+            for name in re.split(r"\s*->\s*", names) if verb == "Move" else [names]:
+                calls.append(("Edit", {"file_path": name}))
+            if verb == "Add":
+                calls[-1] = ("Write", {"file_path": names, "content": ""})
+            elif verb == "Update":
+                calls[-1] = ("MultiEdit", {"file_path": names, "edits": []})
+        elif calls and added is not None and line.startswith("+"):
+            added.append(line[1:] + "\n")
+            calls[-1][1]["content"] = "".join(added)
+        elif calls and "edits" in calls[-1][1]:
+            if line.startswith("@@"):
+                edit = None
+            elif line[:1] in (" ", "-", "+"):
+                if edit is None:
+                    edit = {"old_string": "", "new_string": ""}
+                    calls[-1][1]["edits"].append(edit)
+                for key, sides in (("old_string", " -"), ("new_string", " +")):
+                    if line[0] in sides:
+                        edit[key] += line[1:] + "\n"
+    return calls
+
+
+def hook_place(data: dict[str, Any], root: str | None = None) -> tuple[Path, str]:
+    """The adopted project a host's hook input is about, and its session."""
+    return find_hook_root(data, root) or Path("."), safe_session_id(data.get("session_id"))
+
+
+def guard_calls(root: Path, session: str, calls: Sequence[tuple[str, dict[str, Any]]],
+                data: dict[str, Any], host: str) -> dict[str, Any]:
+    """The guard's one answer to all the ``calls`` a host's tool call stands for: the first
+    refusal, else the hints of every check that only warned (none skips a later call's check).
+    Hints a refusal overtakes come with the next prompt: the session gets each only once."""
+    from iaso import levels
+    from iaso.hosts.claude_code import pretool
+
+    levels.HOST = host
+    said: list[str] = []
+    for tool, args in calls:
+        decision = pretool.decide(root, session, tool, args, data)
+        shown = decision.get("hookSpecificOutput", {})
+        if "permissionDecision" in shown:
+            if said:
+                from iaso.hosts.claude_code.stop import queue_notes
+
+                queue_notes(HookContext(name="pre-tool", data=data, root=root,
+                                        session_id=session, deadline=Deadline(0)), said)
+            return decision
+        if shown.get("additionalContext"):
+            said.append(str(shown["additionalContext"]))
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                   "additionalContext": "\n".join(said)}} if said else {}
+
+
 def run_tool_guard(data: dict[str, Any], calls: Sequence[tuple[str, dict[str, Any]]], *,
-                   root: str | None, start: float) -> int:
-    from iaso.hosts.claude_code import hookio, pretool
+                   root: str | None, start: float, host: str = "codex") -> int:
+    from iaso.hosts.claude_code import hookio
 
     def guard(ctx: HookContext) -> _ToolDecision | None:
-        warned = ""
-        for tool, args in calls:
-            decision = pretool.decide(ctx.root, ctx.session_id, tool, args, ctx.data)
-            if "permissionDecision" in decision.get("hookSpecificOutput", {}):
-                return _ToolDecision(decision)
-            if decision:    # SR-703: a warning skips no other call's check, and these hosts
-                #             show the agent only refusals here, so it goes with the next prompt
-                warned = str(decision["hookSpecificOutput"].get("additionalContext"))
-        if warned:
-            from iaso.hosts.claude_code.stop import queue_notes
-
-            queue_notes(ctx, [warned])
-        return None
+        answer = guard_calls(ctx.root, ctx.session_id, calls, ctx.data, host)
+        return _ToolDecision(answer) if answer else None
 
     return hookio.run_hook("pre-tool", guard, stdin=io.StringIO(json.dumps(data)),
                            root=root, budget_ms=hookio.hook_budget("pre_tool"),

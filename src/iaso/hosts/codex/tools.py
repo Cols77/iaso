@@ -7,8 +7,6 @@ from typing import Any
 
 from iaso.hosts import neutral
 
-PATCH_HEADERS = ("*** Add File: ", "*** Update File: ", "*** Delete File: ", "*** Move to: ")
-
 
 def _answers(data: dict[str, Any]) -> dict[str, str]:
     """Codex keys its single-choice answers by question ID."""
@@ -44,17 +42,11 @@ def run(event: str, data: dict[str, Any], *, root: str | None, start: float) -> 
         command = args.get("command") if isinstance(args, dict) else None
         if data.get("hook_event_name") != "PreToolUse" or not isinstance(command, str):
             return 0
-        calls = []
+        calls: list[tuple[str, dict[str, Any]]] = []
         if tool == "Bash":
             calls.append(("Bash", args))
         elif tool == "apply_patch":
-            for line in command.split("\n"):
-                text = line.strip()   # Codex applies an indented file header too
-                for header in PATCH_HEADERS:
-                    if text.startswith(header):
-                        path = text.removeprefix(header)
-                        calls.append(("Edit", {"file_path": path}))
-                        break
+            calls = neutral.patch_calls(command)
         return neutral.run_tool_guard(data, calls, root=root, start=start) if calls else 0
     if data.get("hook_event_name") != "PostToolUse" or tool != "request_user_input":
         return 0

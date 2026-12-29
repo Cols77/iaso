@@ -721,7 +721,8 @@ def test_hermes_register_drives_callbacks(project: Path, tmp_path: Path, monkeyp
     assert set(ctx.hooks) == {"on_session_start", "pre_llm_call", "post_tool_call",
                               "pre_verify", "transform_llm_output", "post_llm_call",
                               # SR-475: every iaso event Claude Code has
-                              "pre_tool_call", "subagent_stop", "on_session_finalize"}
+                              "pre_tool_call", "subagent_stop", "on_session_finalize",
+                              "transform_tool_result"}      # a warning's way to the agent
     ctx.hooks["on_session_start"](session_id="h1", model="m", platform="cli")
     context = ctx.hooks["pre_llm_call"](session_id="h1", user_message="hello",
                                         is_first_turn=True)
