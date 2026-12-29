@@ -342,6 +342,52 @@ def test_the_evaluator_gets_no_key_but_its_login_and_the_judges(monkeypatch, tmp
     assert all(got["HOME"] == "/h" for got in seen)
 
 
+def _env_given(monkeypatch, tmp_path: Path, env: dict, host: str = "claude") -> dict:
+    """The environment the evaluator's own process gets when iaso's has ``env``."""
+    seen = []
+
+    def fake_run(argv, **kw):
+        seen.append(kw["env"])
+        return subprocess.CompletedProcess(argv, 0, json.dumps({"result": "ok"}), "")
+
+    monkeypatch.setattr(run.subprocess, "run", fake_run)
+    if host == "codex":
+        run._codex_call("codex", tmp_path, "hi", model="", resume=False, system="", timeout_s=5,
+                        env=env, extra=[], answer=tmp_path / "answer.txt")
+    else:
+        run._claude_call("claude", tmp_path, "hi", model="haiku", session_id=None, system="",
+                         timeout_s=5, env=env, max_turns=None, extra=[], tools=[])
+    return seen[0]
+
+
+@pytest.mark.sr("SR-344")
+@pytest.mark.parametrize("host", ["claude", "codex"])
+def test_the_evaluator_gets_no_secret_under_another_usual_name(monkeypatch, tmp_path, host):
+    """report-95c8be62: not every secret's name ends in _API_KEY or _TOKEN."""
+    secrets = ("OAUTH_CLIENT_SECRET", "AWS_SECRET_ACCESS_KEY", "AWS_ACCESS_KEY_ID",
+               "AWS_BEARER_TOKEN_BEDROCK", "GITHUB_PAT", "DB_PASSWORD", "IASO_WORKER")
+    needed = {"CODEX_HOME": str(tmp_path), "HTTPS_PROXY": "p", "SSL_CERT_FILE": "c",
+              "GOPATH": "g", "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "9"}
+    got = _env_given(monkeypatch, tmp_path, {**dict.fromkeys(secrets, "x"), **needed}, host)
+    assert not set(secrets) & set(got)
+    assert needed.items() <= got.items()
+
+
+@pytest.mark.sr("SR-344")
+def test_the_evaluator_keeps_the_login_its_provider_is_set_to(monkeypatch, tmp_path):
+    aws = {"AWS_SECRET_ACCESS_KEY": "a", "ACME_KEY": "k", "OTHER_KEY": "o"}
+    bedrock = _env_given(monkeypatch, tmp_path, {**aws, "CLAUDE_CODE_USE_BEDROCK": "1"})
+    assert "AWS_SECRET_ACCESS_KEY" in bedrock and "ACME_KEY" not in bedrock
+    config = tmp_path / "config.toml"
+    config.write_text('model_provider = "acme"\n[model_providers.acme]\nenv_key = "ACME_KEY"\n'
+                      '[model_providers.other]\nenv_key = "OTHER_KEY"\n')
+    env = {**aws, "CODEX_HOME": str(tmp_path)}
+    assert set(aws) & set(_env_given(monkeypatch, tmp_path, env, "codex")) == {"ACME_KEY"}
+    config.write_text('model_provider = "amazon-bedrock"\n')
+    assert set(aws) & set(_env_given(monkeypatch, tmp_path, env, "codex")) == {
+        "AWS_SECRET_ACCESS_KEY"}
+
+
 def _pre_tool(scratch: Path, tool: str, tool_input: dict) -> str:
     """What the scratch repository's registered PreToolUse hooks answer for one call."""
     groups = json.loads((scratch / ".claude" / "settings.json").read_text())["hooks"]["PreToolUse"]
@@ -381,3 +427,27 @@ def test_the_scratch_hook_matches_the_tools_and_time_limit_the_plugin_does(tmp_p
     (scratch,) = [g for g in settings["hooks"]["PreToolUse"] if g["matcher"] == group["matcher"]]
     # report-be4231dc: a hung pre-tool hook is cut as soon as the plugin's would be
     assert scratch["hooks"][0]["timeout"] == group["hooks"][0]["timeout"]
+
+
+@pytest.mark.sr("SR-344")
+def test_the_agent_keeps_the_key_variable_the_repositorys_judge_names(monkeypatch, tmp_path):
+    """report-95c8be62: the judge's key may have a name of its own; a case's agent reaches it."""
+    from iaso.capture.configfile import update_section
+    from iaso.commands import init_repo
+
+    root = tmp_path / "root"
+    root.mkdir()
+    init_repo(root)
+    update_section(root, "judgment", {"backend": "judge",
+                                      "judge": {"credential_env": "TEAM_API_KEY"}})
+    monkeypatch.setenv("TEAM_API_KEY", "j")
+    monkeypatch.setenv("OTHER_KEY", "o")
+    given = []
+
+    def claude(*args, env, **kw):
+        given.append(env)
+        return {"text": "ok", "session_id": "s1", "error": "", "capped": False}
+
+    go(tmp_path, claude)
+    got = _env_given(monkeypatch, tmp_path, given[0])
+    assert got.get("TEAM_API_KEY") == "j" and "OTHER_KEY" not in got

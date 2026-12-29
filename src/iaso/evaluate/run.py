@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -299,6 +300,8 @@ EVALUATOR_SANDBOX = "IASO_EVAL_SANDBOX"
 # workspace, and every checkout of the repository it checks (os.pathsep-separated)
 EVAL_WORKSPACE = "IASO_EVAL_WORKSPACE"
 EVAL_TREE = "IASO_EVAL_TREE"
+# the name of the variable the judge's key is read from (its value is never in this one)
+EVAL_JUDGE_ENV = "IASO_EVAL_JUDGE_ENV"
 
 
 def copy_argvs(tree: Any, home: Any) -> list[list[str]]:
@@ -433,12 +436,30 @@ def remove_leftovers(absent: list[Path]) -> None:
             pass
 
 
+# the words that make a variable's name a secret's (AWS_SECRET_ACCESS_KEY, GITHUB_PAT)
+_SECRET = re.compile(r"(?:^|_)(?:API)?(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PAT)(?:_|$)", re.I)
+
+
 def _without_secrets(env: Any, *own: str) -> dict[str, str]:
-    """report-95c8be62: the evaluator may run python, so it gets no key or token but those of
-    its own model login (``own`` name prefixes) and the OpenRouter judge's."""
-    return {k: v for k, v in env.items()
-            if not k.upper().endswith(("_API_KEY", "_TOKEN"))
-            or k.startswith((*own, "OPENROUTER_API_KEY"))}
+    """report-95c8be62: the evaluator may run python, so it gets no secret but those of its own
+    model login (``own`` name prefixes) and the judge's (``EVAL_JUDGE_ENV``, OpenRouter's). Not an
+    allow list: proxies, certificates and build tools are set by variables nobody can list."""
+    keep = (*own, "OPENROUTER_API_KEY", *filter(None, [env.get(EVAL_JUDGE_ENV)]))
+    return {k: v for k, v in env.items() if not _SECRET.search(k) or k.startswith(keep)}
+
+
+def _codex_login(env: Mapping[str, str]) -> list[str]:
+    """The prefixes of the variables Codex logs in with: OpenAI's, and those of the model
+    provider its own config chooses."""
+    home = env.get("CODEX_HOME") or str(Path.home() / ".codex")
+    try:
+        config = tomllib.loads((Path(home) / "config.toml").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        config = {}
+    chosen = config.get("model_provider")
+    key = config.get("model_providers", {}).get(chosen, {}).get("env_key")
+    return ["OPENAI_", "CODEX_", "AZURE_OPENAI_", *([key] if key else []),
+            *(["AWS_"] if chosen == "amazon-bedrock" else [])]
 
 
 def _codex_call(binary: str, cwd: Path, message: str, *, model: str, resume: bool, system: str,
@@ -458,7 +479,7 @@ def _codex_call(binary: str, cwd: Path, message: str, *, model: str, resume: boo
     env = {k: v for k, v in (os.environ if env is None else env).items()
            if k not in ("IASO_JOB", "IASO_WORKER", "CLAUDE_CODE_SESSION_ATTENDED")
            and k not in GIT_HOOK_VARS}
-    env = _without_secrets(env, "OPENAI_", "CODEX_", "AZURE_OPENAI_")
+    env = _without_secrets(env, *_codex_login(env))
     env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
     env[providers.MARKER] = "codex"
     out = {"text": "", "session_id": "last" if resume else None, "capped": False, "error": ""}
@@ -638,6 +659,9 @@ def _run_task(root: Path, task: Any, home: Path, *, model: str, owner: Any,
               runs_dir: Path | None, claude, now, binary: str,
               limits: dict[str, int | None] | None, host: str = "claude-code",
               models: Any = None, built: bool = False) -> RunResult:
+    from iaso.config import load_config
+    from iaso.judgment.decider import credential_env
+
     limits = {**NO_LIMITS, **(limits or {})}
     run_cap_s = limits["minutes"] * 60 if limits["minutes"] else None
     root = Path(root)
@@ -645,6 +669,7 @@ def _run_task(root: Path, task: Any, home: Path, *, model: str, owner: Any,
                            f"{time.strftime('%Y%m%dT%H%M%S')}-{task.name}-"
                            + re.sub(r"[^\w.-]", "-", model))
     scratch = scratch_repo(home, host=root, agent=host, judge_model=model, built=built)
+    env = {**os.environ, EVAL_JUDGE_ENV: credential_env(load_config(scratch))}
     transcript: list[Turn] = []
     state: dict[str, Any] = {"session": None, "start": now(), "out_of_time": False}
 
@@ -657,7 +682,7 @@ def _run_task(root: Path, task: Any, home: Path, *, model: str, owner: Any,
         else:
             began = time.monotonic()
             got = claude(binary, scratch, message, model=model, session_id=state["session"],
-                         system=task.agent_brief, timeout_s=left, env=None,
+                         system=task.agent_brief, timeout_s=left, env=env,
                          max_turns=limits["turns"],
                          ask={"brief": task.owner_brief, "request": task.requests[n - 1],
                               "owner_model": str(getattr(owner, "model", "haiku"))})
