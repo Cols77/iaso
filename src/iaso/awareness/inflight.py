@@ -59,7 +59,8 @@ VERSION = 1
 CACHE = "inflight.json"
 MERGED_CACHE = "inflight-merged.json"
 LANDED_CACHE = "inflight-landed.json"
-LANDED_MAX = 512
+LANDED_MAX = 2048
+MEET_CACHE = "inflight-meet.json"
 RETRIES = 50
 RETRY_S = 3.0
 GIT_TIMEOUT_S = 5.0
@@ -123,10 +124,11 @@ def _read_json(path: Path) -> Any:
 
 
 def _write_json(path: Path, data: Any) -> None:
+    """In the order given: a cache cut to its last entries drops the oldest learned."""
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(f".{path.name}.{os.getpid()}.{time.monotonic_ns()}.tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False, sort_keys=True) + "\n",
+        tmp.write_text(json.dumps(data, ensure_ascii=False) + "\n",
                        encoding="utf-8", newline="\n")
         os.replace(tmp, path)
     except OSError:
@@ -393,6 +395,38 @@ def _unlanded(root: Path, claims: list[dict[str, Any]], *, default: str,
         out.append({**claim, "records": kept,
                     "features": sorted({str(e["feature"]) for e in kept.values()
                                         if isinstance(e, Mapping) and e.get("feature")})})
+    return out
+
+
+def _without_merged(root: Path, claims: list[dict[str, Any]], head: str | None, *,
+                    default: str, allow_git: bool, deadline: Any,
+                    paths: Mapping[str, str]) -> list[dict[str, Any]]:
+    """report-d20cca03: ``claims`` without the versions this branch (at ``head``) merged: those
+    the commit where it meets the claim's branch already holds. This branch's own text proves
+    nothing: two branches never merged may say the same, and a third version still conflicts.
+    That commit is cached by the two tips; unknown, the claim stays."""
+    common = gitfiles.common_dir(root)
+    if common is None or not head:
+        return claims
+    tips = gitfiles.branch_tips(common)
+    raw = _read_json(_cache_path(root, MEET_CACHE))
+    known = dict(raw) if isinstance(raw, dict) else {}
+    learned = False
+    out: list[dict[str, Any]] = []
+    for claim in claims:
+        tip = tips.get(str(claim.get("branch") or ""))
+        key = f"{head}:{tip}"
+        if tip and key not in known and allow_git and not _expired(deadline):
+            code, said = _git(root, "merge-base", "--all", head, tip)
+            if code == 0:       # 1 may be a timeout: never remembered
+                bases = said.decode().split()
+                # several: git merges them first, so what one says proves nothing
+                known[key] = bases[0] if len(bases) == 1 else ""
+                learned = True
+        out += _unlanded(root, [claim], default=default, default_tip=known.get(key) or None,
+                         allow_git=allow_git, deadline=deadline, paths=paths)
+    if learned:
+        _write_json(_cache_path(root, MEET_CACHE), dict(list(known.items())[-LANDED_MAX:]))
     return out
 
 
@@ -882,7 +916,8 @@ def fork_claim(core: Any, default: str, records: Mapping[str, Mapping[str, str]]
 def others(core: Any, *, allow_git: bool = False, deadline: Any = None
            ) -> tuple[str | None, list[dict[str, Any]]]:
     """``(this branch, the active claims of every other branch)``, the default branch's
-    changes since this branch started included (``fork_claim``)."""
+    changes since this branch started included (``fork_claim``), without the versions this
+    branch's own history already holds."""
     from iaso.awareness.publish import default_branch
 
     root = Path(core.root)
@@ -894,6 +929,9 @@ def others(core: Any, *, allow_git: bool = False, deadline: Any = None
     live = (active(root, data, default=default, allow_git=allow_git, deadline=deadline,
                    paths=record_paths(core)) if data.get("claims") else [])
     out = [c for c in live if c.get("branch") != me.branch]
+    if me.branch != default:    # merged into this branch: nothing left to choose here either
+        out = _without_merged(root, out, me.head, default=default, allow_git=allow_git,
+                              deadline=deadline, paths=record_paths(core))
     landed = since_fork(core, allow_git=allow_git, deadline=deadline)
     if landed:
         # a record the default branch still claims (an edit not committed yet) is read
