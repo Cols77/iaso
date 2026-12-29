@@ -937,12 +937,44 @@ def _untraced(core: Any, base: str, paths: Sequence[str], tips: Sequence[str],
     return found if _untraced_holds(core, base, found, tips=tips) else []
 
 
-def open_questions_on(core: Any, required: Sequence[str]) -> list[dict[str, Any]]:
+def _main_as_landed(core: Any, main: Any) -> tuple[Any, Any]:
+    """``main``, the main checkout's core, and its ``QuestionRead``, as the commit that lands the
+    branch of the work copy ``core`` will read them: main's questions and log, main's records
+    with those the branch reworded, added or removed, and the branch's own approvals."""
+    from iaso.merge import changed_paths
+    from iaso.model import parse_record
+    from iaso.understand import judge
+
+    tip, root = "main-worktree/HEAD", Path(core.root)
+    changed = set(changed_paths(core, tip)[0])
+    fork = (_git(root, "merge-base", tip, "HEAD") or "").strip()
+    theirs, ours = main.index(), core.index()
+
+    def reworded(record: Any) -> bool:   # a refreshed link leaves main's own words standing
+        before = _git(root, "show", f"{fork}:./{record.path}")
+        return before is None or parse_record(before, record.path).hash != record.hash
+
+    # shortcut: a record reworded on both sides reads as the branch has it, until main is merged in
+    main.store._index = {
+        **{i: r for i, r in theirs.items() if r.path not in changed or i in ours},
+        **{i: r for i, r in ours.items() if r.path in changed and (
+            i not in theirs or theirs[i].hash == r.hash or reworded(r))}}
+    read = judge.QuestionRead(main)
+    # a work copy lacks most of the log: only what it reads as approved counts
+    read.statuses = {**main.status(), **{i: s for i, s in core.status().items()
+                                         if s.confirmation == "confirmed"}}
+    return main, read
+
+
+def open_questions_on(core: Any, required: Sequence[str], *,
+                      landing: bool = False) -> list[dict[str, Any]]:
     """SR-260 EX-30: the judge's questions still waiting for the owner, in every session
     of this checkout and, from a work copy, of the main one, whose questions hold the landing
     too (``judge.open_questions``), that ask about a record of ``required``: ``{key, question,
-    records, titles}``, judged against this checkout's records. Another work copy's questions
-    hold nothing here. Unreadable questions name nothing (the status line's rule)."""
+    records, titles, in_main}``, judged against this checkout's records. Another work copy's
+    questions hold nothing here. Unreadable questions name nothing (the status line's rule).
+    ``landing`` (a branch's check against the default branch) reads the main checkout's
+    (``in_main``) as the commit that lands the branch will (``_main_as_landed``)."""
     want = set(required)
     if not want:
         return []
@@ -961,6 +993,9 @@ def open_questions_on(core: Any, required: Sequence[str]) -> list[dict[str, Any]
         roots = list(dict.fromkeys((here, (main_root(here) / prefix).resolve())))
     except (OSError, RuntimeError):     # not a git checkout
         roots = [here]
+    main_checkout = roots[-1]
+    if landing:     # a question filed in both holds the landing: main's is the one listed
+        roots.reverse()
     filed = [(root, path) for root in roots
              for path in sorted((state_dir(root) / "session").glob("*/judge_questions.json"))]
     for root, path in filed:
@@ -968,9 +1003,11 @@ def open_questions_on(core: Any, required: Sequence[str]) -> list[dict[str, Any]
             if root != here and root not in reads:
                 # a work copy lacks most of the log: main says which of its questions are open
                 main = open_core(root)
-                reads[root] = (main, judge.QuestionRead(main))
+                reads[root] = _main_as_landed(core, main) if landing else (
+                    main, judge.QuestionRead(main))
             asked = judge.open_questions(reads[root][0], path.parent.name, read=reads[root][1])
-            if root != here:    # one about a wording this branch replaced holds nothing here
+            if root != here and not landing:
+                # one about a wording this branch replaced holds nothing here
                 asked = [q for q in asked if str(q.get("job") or "").startswith(judge.OWN_LIFE)
                          or any(str(r.get("id")) in index
                                 and index[str(r.get("id"))].hash == r.get("hash")
@@ -989,7 +1026,8 @@ def open_questions_on(core: Any, required: Sequence[str]) -> list[dict[str, Any]
                              "titles": [index[i].title for i in ids if i in index],
                              "header": question.get("header"),
                              "options": list(question.get("options") or ()),
-                             "session": path.parent.name, "at": question.get("at")})
+                             "session": path.parent.name, "at": question.get("at"),
+                             "in_main": root == main_checkout})
     return rows
 
 
@@ -1371,12 +1409,16 @@ def hold_lines(report: Any, into: str) -> list[str]:
     with its options, so the agent asks exactly it and the answer is matched to it."""
     out: list[str] = []
     held = getattr(report, "into_default", True)   # DEC-271: a work branch only lists them
-    hold = owner_text.PREMERGE_HELD if held else (
-        owner_text.PREMERGE_WILL_HOLD if getattr(report, "preview", False) else "")
-    questions = getattr(report, "questions", ())
-    if questions:
+    preview = getattr(report, "preview", False)
+    hold = owner_text.PREMERGE_HELD if held else owner_text.PREMERGE_WILL_HOLD if preview else ""
+    asked = getattr(report, "questions", ())
+    # a work copy's own questions are not read at its landing in main
+    own = [q for q in asked if preview and not q["in_main"]]
+    for questions, hold_q in (([q for q in asked if q not in own], hold), (own, "")):
+        if not questions:
+            continue
         out.append(owner_text.PREMERGE_QUESTIONS_HEADER.format(
-            held=f" ({hold})" if hold else ""))
+            held=f" ({hold_q})" if hold_q else ""))
         out.extend(_capped([owner_text.PREMERGE_QUESTION.format(
             title='", "'.join(q.get("titles") or q["records"]),
             question=" ".join(str(q.get("question") or q.get("key") or "").split()),

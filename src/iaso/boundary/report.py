@@ -132,9 +132,10 @@ def exit_code(report: MergeReport) -> int:
 
 def landing_holds(report: MergeReport) -> bool:
     """SR-260 EX-36: whether the landing this branch's check foretells would be held: the same
-    report under the rule of a merge into the default branch."""
-    return report.preview and bool(report.landing_untraced or exit_code(
-        _replace(report, into_default=True)))
+    report under the rule of a merge into the default branch, which reads only the questions
+    filed in the main checkout."""
+    return report.preview and bool(report.landing_untraced or exit_code(_replace(
+        report, into_default=True, questions=tuple(q for q in report.questions if q["in_main"]))))
 
 
 def verification_holds(verification: Mapping[str, Any]) -> bool:
@@ -447,7 +448,7 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     if into_default:
         held = touched_requirements(core, *held_work(Path(core.root)))
         asked_on += required_records(core, held)
-    questions = open_questions_on(core, asked_on)
+    questions = open_questions_on(core, asked_on, landing=preview)
     sets = _unapproved_sets(core, fork, paths) if into_default or preview else []
     let_through: dict[str, Any] = {}
     if hook and into_default:

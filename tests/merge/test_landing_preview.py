@@ -9,6 +9,7 @@ it did not clear is work the landing does."""
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -18,7 +19,7 @@ from iaso import approvals
 from iaso.api import open_core
 from iaso.boundary import merge_report, render
 from iaso.boundary.premerge import PremergeReport, check
-from iaso.boundary.report import MergeReport
+from iaso.boundary.report import MergeReport, landing_holds
 from iaso.present import insights, owner_text
 from iaso.verify import open_verify
 
@@ -206,6 +207,89 @@ def test_a_question_and_an_unapproved_set_the_landing_holds_on_are_foretold(repo
     landing = _at_the_commit(repo)
     assert [q["key"] for q in landing.questions] == [q["key"] for q in report.questions]
     assert landing.unapproved_sets == report.unapproved_sets
+
+
+def _work_copy(repo: Path) -> Path:
+    """A linked work copy whose branch rewords SR-002; no judge approved anything yet."""
+    project(repo)
+    commit(repo, "project")
+    copy = repo.parent / "copy"
+    git(repo, "worktree", "add", "-q", "-b", "feat", str(copy))
+    reword(copy, "SR-002")
+    repin_all(copy)
+    commit(copy, "reword SR-002")
+    return copy
+
+
+def _ask(checkout: Path, question: str, worded_in: Path, record: str = "SR-002") -> None:
+    """An ended session of ``checkout`` asked about ``record`` as it reads in ``worded_in``."""
+    asked = {"key": question.lower(), "question": question, "job": "judge-old",
+             "options": [{"label": "A", "description": "a"}],
+             "records": [{"id": record, "hash": open_core(worded_in).index()[record].hash}]}
+    path = checkout / ".iaso" / "session" / question.split()[0].lower() / "judge_questions.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps([asked]), encoding="utf-8")
+
+
+def _landing_questions(repo: Path) -> list[str]:
+    git(repo, "merge", "--no-commit", "--no-ff", "--no-verify", "feat")
+    return [q["question"] for q in check(open_core(repo)).questions]
+
+
+def test_a_work_copys_own_question_is_not_said_to_hold_the_landing(repo: Path) -> None:
+    """report-abc33d46: the commit in main reads main's questions only, so one filed in the work
+    copy is listed there under the plain header."""
+    copy = _work_copy(repo)
+    _ask(copy, "Copy asks?", copy)
+    report, short, full = _texts(copy)
+    assert [q["question"] for q in report.questions] == ["Copy asks?"] and report.exit == 0
+    for text in (short, full):
+        assert owner_text.PREMERGE_QUESTIONS_HEADER.format(held="") in text
+        assert owner_text.PREMERGE_WILL_HOLD not in "\n".join(
+            line for line in text.splitlines() if "question" in line)
+    clear = replace(report, verification={"available": True}, failing={}, unverified={},
+                    proofs=(), unapproved_sets=(), landing_untraced=())
+    assert not landing_holds(clear)     # the question alone holds no landing
+    assert _landing_questions(repo) == []
+
+
+def test_a_question_filed_in_main_on_the_branchs_wording_is_foretold(repo: Path) -> None:
+    """report-abc33d46: main's questions are read against the records the landing brings: the
+    branch's wording of SR-002, not main's, and main's later wording of a record the branch
+    left alone."""
+    copy = _work_copy(repo)
+    write(copy, "src/pkg/mod.py", "def add(a, b):\n    return b + a\n")
+    repin_all(copy)     # SR-001's file changes on both sides, its words in main only
+    commit(copy, "reorder add")
+    _ask(repo, "Old wording?", repo)
+    reword(repo, "SR-001")
+    commit(repo, "main rewords SR-001")
+    _ask(repo, "Branch wording?", copy)
+    _ask(repo, "Main moved?", repo, "SR-001")
+    _ask(copy, "Copy asks?", copy)
+    for checkout in (repo, copy):
+        _ask(checkout, "Both ask?", copy)
+    report, short, _ = _texts(copy)
+    foretold = ["Both ask?", "Branch wording?", "Main moved?"]
+    assert [q["question"] for q in report.questions] == [*foretold, "Copy asks?"]
+    assert [q["question"] for q in report.questions if q["in_main"]] == foretold
+    lines = short.splitlines()
+    will = lines.index(owner_text.PREMERGE_QUESTIONS_HEADER.format(
+        held=f" ({owner_text.PREMERGE_WILL_HOLD})"))
+    plain = lines.index(owner_text.PREMERGE_QUESTIONS_HEADER.format(held=""))
+    assert [q in x for q, x in zip(foretold, lines[will + 1:plain], strict=True)] == [True] * 3
+    assert "Copy asks?" in lines[plain + 1]
+    assert report.exit == 0 and landing_holds(report)
+    assert _landing_questions(repo) == foretold
+
+
+def test_a_question_the_branchs_approval_settles_is_not_foretold(repo: Path) -> None:
+    copy = _work_copy(repo)
+    _ask(repo, "Branch wording?", copy)
+    approvals.approve(open_core(copy), ["SR-002"])
+    commit(copy, "approval")
+    assert _texts(copy)[0].questions == ()
+    assert _landing_questions(repo) == []
 
 
 def test_source_no_requirement_owns_is_foretold(repo: Path) -> None:
