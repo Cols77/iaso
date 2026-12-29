@@ -147,3 +147,18 @@ def test_attempt_session_hooks_that_fire_at_the_wrong_time_end_no_session(
     ctx.hooks["on_session_finalize"](session_id="h1", platform="cli", reason="session_boundary")
     (ended,) = calls("session-end", wait=1)
     assert ended["reason"] == "session_boundary"
+
+
+@pytest.mark.sr("SR-259")
+@pytest.mark.parametrize("header", ["*** Update File: {}", "*** Move File: notes.md -> {}"])
+def test_attempt_a_record_edited_by_a_patch_body_is_refused_naming_capture(
+        project: Path, real_plugin, header: str) -> None:
+    """report-7127f6e6: Hermes's patch mode names its files in the patch alone, not in ``path``."""
+    record = next((project / ".iaso" / "requirements").glob("SR-*.md")).relative_to(project)
+    body = f"*** Begin Patch\n{header.format(record.as_posix())}\n@@\n-a\n+b\n*** End Patch"
+    refused = real_plugin.pre_tool_call(session_id=SESSION, tool_name="patch",
+                                        args={"mode": "patch", "patch": body, "path": "ok.txt"})
+    assert refused and refused["action"] == "block" and "iaso capture" in refused["message"]
+    ordinary = body.replace(record.as_posix(), "notes/new.md")
+    assert real_plugin.pre_tool_call(session_id=SESSION, tool_name="patch",
+                                     args={"mode": "patch", "patch": ordinary}) is None

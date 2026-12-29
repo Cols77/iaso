@@ -535,6 +535,16 @@ def _shown(options: Any) -> list[list[str]]:
             for o in options or [] if isinstance(o, Mapping)]
 
 
+def _shown_as(options: Any, filed: Any) -> bool:
+    """``options``, as a host's question tool showed them, are the ``filed`` ones. Hermes's
+    ``clarify`` shows labels alone: they must match in order, and the versions the owner chose
+    between are then in the question's own words, which its key binds."""
+    shown = _shown(options)
+    if any(description for _label, description in shown):
+        return shown == filed
+    return [label for label, _ in shown] == [label for label, _ in filed or ()]
+
+
 def filed_options(early: Early) -> list[dict[str, str]]:
     """The options ``ask`` files for ``early``: each side's label and its version's words
     (what differs, when the words agree)."""
@@ -569,7 +579,7 @@ def answer_problem(core: Any, payload: Mapping[str, Any],
         return "owner-answer approval is of no early decision"
     question = " ".join(str(record.fields.get("question") or "").split())
     if question_key(str(logged.get("question") or "")) != question_key(question) \
-            or _shown(logged.get("options")) != _shown(filed_options(early)):
+            or not _shown_as(logged.get("options"), _shown(filed_options(early))):
         return "owner-answer approval cites an answer to another question"
     take = (payload.get("choice") or {}).get("take")
     if take not in (early.raised_on, early.other, BOTH) or logged.get("answer") != option(take):
@@ -661,7 +671,7 @@ def apply_asked(core: Any, filed_at: Sequence[tuple[Any, Any]],
             if early is None \
                     or (record.hash != hit.get("hash")
                         and not _rewritten(record, early, str(take))) \
-                    or _shown(entry.get("options")) != hit.get("shown") \
+                    or not _shown_as(entry.get("options"), hit.get("shown")) \
                     or _hashes(where, early, _current(where)) != hit.get("versions"):
                 lines.append(EARLY_NOT_APPLIED.format(dec=dec, answer=_short(answer, 60)))
                 continue
@@ -713,7 +723,7 @@ def _picks(core: Any, waiting: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         key = question_key(str(said.get("question") or ""))
         if not said.get("non_answer") and not said.get("unassigned") and any(
                 q.get("key") == key and said.get("answer") in (q.get("takes") or {})
-                and q.get("shown") == _shown(said.get("options"))
+                and _shown_as(said.get("options"), q.get("shown"))
                 and e.at >= str(q.get("at") or "") for q in waiting):
             picks[key] = e
     return picks

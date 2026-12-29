@@ -327,6 +327,14 @@ def decide(root: Path | str, session: str, tool: str,
     than the host's 10 s, and a call whose guard is cut runs unchecked. Questions with identical
     wording are kept apart by ``incomplete_question``, which has them asked in separate calls
     (SR-611). ``data``: the hook's input."""
+    patch = (tool_input or {}).get("patch")
+    if tool in EDIT_TOOLS and isinstance(patch, str):   # Hermes: the patch body names the files
+        from iaso.guard import patch_paths
+
+        for path in patch_paths(patch):
+            refused = decide(root, session, tool, {"file_path": path}, data)
+            if refused:
+                return refused
     if tool_input is not None:
         from iaso.guard import denied
 

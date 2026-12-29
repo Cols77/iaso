@@ -7,9 +7,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from iaso.guard import patch_paths
 from iaso.hosts import neutral
-
-PATCH_HEADERS = ("*** Add File: ", "*** Update File: ", "*** Delete File: ", "*** Move to: ")
 
 
 def _answers(data: dict[str, Any]) -> dict[str, str]:
@@ -62,13 +61,7 @@ def run(event: str, data: dict[str, Any], *, root: str | None, start: float) -> 
         if tool == "Bash":
             calls.append(("Bash", args))
         elif tool == "apply_patch":
-            for line in command.split("\n"):
-                text = line.strip()   # Codex applies an indented file header too
-                for header in PATCH_HEADERS:
-                    if text.startswith(header):
-                        path = text.removeprefix(header)
-                        calls.append(("Edit", {"file_path": path}))
-                        break
+            calls += [("Edit", {"file_path": path}) for path in patch_paths(command)]
         code = neutral.run_tool_guard(data, calls, root=root, start=start) if calls else 0
         if tool == "Bash" and "iaso" in command:
             _reserve_ids(root)
