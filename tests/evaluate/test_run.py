@@ -472,6 +472,59 @@ def test_the_scratch_repository_refuses_a_hand_edit_of_a_record(tmp_path):
     assert _pre_tool(scratch, "Write", {"file_path": str(scratch / "app.py")}) == ""
 
 
+def _codex_refuses(scratch: Path, tool: str, text: str) -> str:
+    """Why the PreToolUse hook installed for Codex refuses a call, "" when it does not."""
+    (group,) = json.loads((scratch / ".codex" / "hooks.json").read_text())["hooks"]["PreToolUse"]
+    data = {"hook_event_name": "PreToolUse", "session_id": "s1", "cwd": str(scratch),
+            "tool_name": tool, "tool_input": {"command": text}}
+    out = subprocess.run(group["hooks"][0]["command"], shell=True, input=json.dumps(data),
+                         capture_output=True, text=True, cwd=scratch, check=True,
+                         timeout=60).stdout
+    shown = json.loads(out or "{}").get("hookSpecificOutput") or {}
+    return shown["permissionDecisionReason"] if shown.get("permissionDecision") == "deny" else ""
+
+
+def _hermes_refuses(tool: str, args: dict) -> str:
+    """Why the plugin installed for Hermes refuses a call, "" when it does not."""
+    from iaso.hosts.hermes import install
+
+    source = (install.plugin_dir() / "plugin.py").read_text(encoding="utf-8")
+    plugin = {"__name__": "iaso_hermes_scratch"}
+    exec(compile(source, "plugin.py", "exec"), plugin)
+    refused = plugin["pre_tool_call"](session_id="s1", tool_name=tool, args=args)
+    return refused["message"] if refused else ""
+
+
+@pytest.mark.sr("SR-384")
+@pytest.mark.sr("SR-259")
+@pytest.mark.parametrize("agent", ["codex", "hermes"])
+def test_the_codex_and_hermes_scratch_takes_the_tasks_edits_and_no_hand_edit_of_a_record(
+        tmp_path, monkeypatch, agent):
+    """report-47ecc6c7: the scripted task is done in the scratch checkout on every host. The
+    installed hook runs as its own process: the test's own has no guard of main's checkout."""
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes"))
+    monkeypatch.setenv("PYTHONPATH", str(Path(run.__file__).resolve().parents[2]))
+    monkeypatch.setenv("PATH", str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"])
+    scratch = run.scratch_repo(tmp_path, agent=agent, judge_model="m")
+    monkeypatch.chdir(scratch)
+
+    def edit(path: str) -> str:
+        if agent == "hermes":
+            return _hermes_refuses("write_file", {"path": path, "content": "x = 1\n"})
+        return _codex_refuses(scratch, "apply_patch",
+                              f"*** Begin Patch\n*** Add File: {path}\n+x = 1\n*** End Patch\n")
+
+    def shell(command: str) -> str:
+        return (_hermes_refuses("terminal", {"command": command}) if agent == "hermes"
+                else _codex_refuses(scratch, "Bash", command))
+
+    assert edit("app.py") == ""
+    assert shell("echo x > app.py") == shell("git add app.py && git commit -m app") == ""
+    record = ".iaso/requirements/SR-001.md"
+    assert "iaso capture" in edit(record)
+    assert "iaso capture" in shell(f"echo x > {record}")
+
+
 def test_the_scratch_hook_matches_the_tools_and_time_limit_the_plugin_does(tmp_path):
     from iaso.hosts.claude_code import install
 
