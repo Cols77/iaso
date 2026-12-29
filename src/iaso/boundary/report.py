@@ -84,6 +84,9 @@ class MergeReport:
     proofs: tuple[Mapping[str, Any], ...] = ()        # {id, title, why}
     # DEC-271: tests, questions and proofs hold only a merge into the default branch
     into_default: bool = True
+    # SR-260 EX-36: a branch checked against the default branch; what only its landing holds on
+    # is foretold (tests, proofs) and never holds here
+    preview: bool = False
     # SR-516: an escalated set the range touches whose whole current membership the judge has
     # not approved, on a merge into the default branch (exit 4)
     unapproved_sets: tuple[Mapping[str, Any], ...] = ()   # {set, title, waiting}
@@ -124,6 +127,13 @@ def exit_code(report: MergeReport) -> int:
             report.questions or report.unapproved_sets)):
         return 4
     return 0
+
+
+def landing_holds(report: MergeReport) -> bool:
+    """SR-260 EX-36: whether the landing this branch's check foretells would be held: the same
+    report under the rule of a merge into the default branch."""
+    return report.preview and bool(exit_code(
+        _replace(report, into_default=True)))
 
 
 def verification_holds(verification: Mapping[str, Any]) -> bool:
@@ -372,6 +382,17 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     untraced = untraced_paths(core, paths, configs=[core.config, before])
     untraced = _not_copies_of_owned(core, untraced)
 
+    # DEC-256: a proof holds only what a merge brings into the default branch (EX-29)
+    try:
+        here = _git(core, "symbolic-ref", "--short", "-q", "HEAD").strip()
+    except (GitError, OSError):
+        here = ""
+    default = default_branch_of(core.root)
+    into_default = here == default
+    # report-683650f8: a branch checked against the default branch previews what its landing
+    # will hold on (listed, never held here: DEC-271), so nothing appears first at landing
+    preview = not into_default and base.removeprefix("origin/") == default
+
     problems, base_digests = log_integrity(
         core, base, only=None if coverage is None else set(paths))
     integrity = list(problems) + _validation_errors(core)
@@ -409,16 +430,6 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     if fidelity:
         decider_scores(core, fidelity)
     repinned = repinned_unjudged(core, touched, paths)
-    # DEC-256: a proof holds only what a merge brings into the default branch (EX-29)
-    try:
-        here = _git(core, "symbolic-ref", "--short", "-q", "HEAD").strip()
-    except (GitError, OSError):
-        here = ""
-    default = default_branch_of(core.root)
-    into_default = here == default
-    # report-683650f8: a branch checked against the default branch previews the proofs its
-    # landing will owe (listed, never held here: DEC-271), so none appears first at landing
-    preview = not into_default and base.removeprefix("origin/") == default
     proofs = []
     if into_default or preview:
         delivered = merged_messages(core.root, base, own_too=preview,
@@ -458,7 +469,7 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
         legacy_log_lines=_legacy_log_lines(core),
         not_shown=tuple(_not_shown(core, touched)),
         questions=tuple(questions), proofs=tuple(proofs),
-        into_default=into_default, unapproved_sets=tuple(sets),
+        into_default=into_default, unapproved_sets=tuple(sets), preview=preview,
         landed=() if coverage is None else tuple(coverage.covered), backlog=let_through)
     unmerged, conflicts = _merge_state(core, hook, settle)
     report = _replace(report, unmerged=tuple(unmerged), intent_conflicts=tuple(conflicts),
@@ -739,12 +750,17 @@ def _fidelity_lines(report: MergeReport) -> list[str]:
 
 
 def _verification_lines(report: MergeReport, failing_line: Any) -> list[str]:
+    from iaso.present.owner_text import PREMERGE_TESTS_PREVIEW_HEADER
+
     verification = report.verification
-    out = [_full_run_line(report.full_run, verification)]
+    preview = getattr(report, "preview", False)
+    out = [PREMERGE_TESTS_PREVIEW_HEADER] if preview and verification_holds(verification) else []
+    merge = "landing" if preview else "merge"
+    out.append(_full_run_line(report.full_run, verification))
     if not verification.get("available"):
         error = verification.get("error")
         out.append("verification: unavailable" + (f" ({error})" if error else "")
-                   + "; it holds the merge: green needs test evidence (fix the cause and "
+                   + f"; it holds the {merge}: green needs test evidence (fix the cause and "
                      "rerun iaso merge-check)")
         return out
     if verification.get("full_pending"):
@@ -754,10 +770,11 @@ def _verification_lines(report: MergeReport, failing_line: Any) -> list[str]:
                        "owner for this exact change")
         else:
             out.append(f"verification: full verification pending ({reasons}); it holds the "
-                       "merge until a full run passes (iaso merge-check runs it once), or the "
-                       "owner waives it for this change: ask them once with the question "
-                       f"tool (iaso tests ask-waiver --merge {report.base} prints it); their "
-                       "waive answer is the waiver")
+                       f"{merge} until a full run passes (iaso merge-check runs it once)")
+            if not preview:     # nothing to ask the owner before the landing
+                out[-1] += (", or the owner waives it for this change: ask them once with the "
+                            f"question tool (iaso tests ask-waiver --merge {report.base} prints "
+                            "it); their waive answer is the waiver")
             if verification.get("full_run_not_counted"):   # same line: the report stays short
                 out[-1] += (". No recorded full run was counted: "
                             + str(verification["full_run_not_counted"]))
@@ -782,11 +799,11 @@ def _verification_lines(report: MergeReport, failing_line: Any) -> list[str]:
         out.append("acceptance tests this change can affect (other requirements): "
                    + _names(list(affected)))
     if report.failing or report.unverified:
-        out.append("verification holds the merge: every acceptance test the change can affect "
+        out.append(f"verification holds the {merge}: every acceptance test the change can affect "
                    "needs a passing run on the current code (iaso tests run --nodes <test>)")
     if report.regressions:
         regressions = list(report.regressions)
         out.append(f"regression: {_names(regressions)} passed in an earlier run and now fails; "
-                   "the merge waits until a run passes them (iaso tests run --nodes <id>), or "
+                   f"the {merge} waits until a run passes them (iaso tests run --nodes <id>), or "
                    "the owner decides")
     return out

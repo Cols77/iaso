@@ -8,6 +8,7 @@ it did not clear is work the landing does."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -16,7 +17,9 @@ from merge_helpers import commit, git, project, repin_all, reword, write
 from iaso import approvals
 from iaso.api import open_core
 from iaso.boundary import merge_report, render
-from iaso.present import owner_text
+from iaso.boundary.premerge import PremergeReport, check
+from iaso.boundary.report import MergeReport
+from iaso.present import insights, owner_text
 
 pytestmark = pytest.mark.sr("SR-260")
 
@@ -61,8 +64,6 @@ def test_only_changed_behaviour_owes_a_proof(repo: Path) -> None:
 def test_a_question_the_landing_holds_on_travels_with_its_options(repo: Path) -> None:
     """A judge question an ended session filed on SR-001 reaches the merge check with its
     text and options, so the session that lands asks it once through the question tool."""
-    import json
-
     project(repo)
     core = open_core(repo)
     approvals.approve(core, ["SR-002", "INT-001"])
@@ -119,3 +120,45 @@ def test_a_flag_the_judges_did_not_clear_is_work_the_landing_does_and_no_questio
     core.log_append_many("events", [("question-answer", {
         "question": asked, "answer": "The change was needed", "via": "question-tool"})])
     assert testchange.owner_needed(answers_by_key(open_core(repo)), node, srs)
+
+
+def _branch(repo: Path) -> None:
+    """A branch whose own check holds nothing and whose landing would hold nothing either."""
+    project(repo)
+    approvals.approve(open_core(repo), ["SR-001", "SR-002", "INT-001"])
+    commit(repo, "project")
+    git(repo, "checkout", "-q", "-b", "feat")
+
+
+def _texts(repo: Path) -> tuple[MergeReport, str, str]:
+    """The branch's check against main: the report, what merge-check prints, the full report."""
+    core = open_core(repo)
+    report = merge_report(core, "main", run_full=False)
+    short = "\n".join(x.text for x in insights.lines("merge", core, {"report": report}))
+    return report, short, "\n".join(render(report))
+
+
+def _at_the_commit(repo: Path) -> PremergeReport:
+    """What git's merge step on main says of the same branch."""
+    git(repo, "checkout", "-q", "main")
+    git(repo, "merge", "--no-commit", "--no-ff", "--no-verify", "feat")
+    return check(open_core(repo))
+
+
+def test_a_failing_test_the_landing_holds_on_is_foretold(repo: Path) -> None:
+    """report-63e424c3: a covering acceptance test with no passing run holds the commit into
+    main, so the branch's check says it, and its own exit stays green."""
+    _branch(repo)
+    write(repo, "src/pkg/mod.py", "def add(a, b):\n    return b + a\n")
+    repin_all(repo)
+    commit(repo, "reorder add")
+    report, short, full = _texts(repo)
+    assert report.exit == 0 and not report.into_default
+    assert short.splitlines()[0].endswith(owner_text.PREMERGE_LANDING_HELD)
+    for text in (short, full):
+        assert owner_text.PREMERGE_TESTS_PREVIEW_HEADER in text
+        assert "unverified acceptance tests: SR-001 EX-1 tests/test_mod.py" in text
+        assert "holds the landing" in text and "holds the merge:" not in text
+        assert "owner waives it" not in text      # nothing to ask the owner before the landing
+    landing = _at_the_commit(repo)
+    assert landing.exit == 5 and landing.failing_tests[0]["id"] == "SR-001"
