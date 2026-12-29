@@ -657,7 +657,6 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
         unreadable = tuple(_unreadable(core))
     ours = labels_of(root, [])[0]
     theirs = ", ".join(name for _, name in heads)
-    from iaso import levels
 
     levels.MERGING = theirs     # the owner's pick for that loop reaches its own merge
     if operation == "fast-forward":
