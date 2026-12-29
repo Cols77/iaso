@@ -34,6 +34,7 @@ CHECKS = {
     "guard.request-check": "edits while iaso still checks the owner's typed request",
     "guard.edit-conflict": "an edit of a record another branch holds in another version",
     "guard.message": "a step held once so a message from another session is read",
+    "guard.timeout": "a change let through or not when iaso's check ran out of time (Hermes)",
     "guard.question-form": "a question to the owner with an option left unexplained",
     "guard.trailer": "a commit message whose SR: line is missing or names no record",
     "turn.regression": "a test that passed before fails at the end of the turn",
