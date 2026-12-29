@@ -13,6 +13,7 @@ Import-light: the submodules load only when called.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from iaso.ids.ref import REF
@@ -23,7 +24,7 @@ if TYPE_CHECKING:
 
 __all__ = ["REF", "IdBusy", "approval_aliases", "carried", "collisions", "format_id",
            "local_next", "merge_fix", "observe", "peek", "renumber_problems", "reserve",
-           "state", "sync", "trailer_aliases"]
+           "reserve_all", "serve", "state", "sync", "trailer_aliases"]
 
 
 def __getattr__(name: str) -> Any:
@@ -39,6 +40,19 @@ def reserve(paths: IasoPaths, kind: str, count: int = 1, *,
     from iaso.ids.reservation import reserve as _reserve
 
     return _reserve(paths, kind, count, local=local)
+
+
+def reserve_all(paths: IasoPaths, counts: Mapping[str, int], *,
+                local: Iterable[str] | None = None) -> dict[str, list[str]]:
+    from iaso.ids.reservation import reserve_all as _reserve_all
+
+    return _reserve_all(paths, counts, local=local)
+
+
+def serve(root: Path) -> None:
+    from iaso.ids.reservation import serve as _serve
+
+    _serve(root)
 
 
 def format_id(kind: str, number: int) -> str:

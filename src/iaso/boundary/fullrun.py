@@ -548,12 +548,19 @@ def runner_fetch(root: Any, run: str) -> tuple[str, str]:
     if not prefix:
         raise ValueError("no runner set: the owner sets git config iaso.runner '<command that "
                          "runs its last argument on the runner>'")
-    out = subprocess.run([*shlex.split(prefix),
-                          f"cat {run}.sh && echo {_RUNNER_SPLIT} && cat {run}.log {run}.out"],
-                         cwd=root, capture_output=True, text=True, timeout=300)
+    try:
+        out = subprocess.run([*shlex.split(prefix),
+                              f"cat {run}.sh && echo {_RUNNER_SPLIT} && cat {run}.log {run}.out"],
+                             cwd=root, capture_output=True, text=True, timeout=300)
+    except subprocess.TimeoutExpired:
+        raise ValueError(f"the runner gave no answer in 5 minutes, so {run} was not read; is it "
+                         "switched on?") from None
     script, sep, text = out.stdout.partition(_RUNNER_SPLIT)
     if out.returncode != 0 or not sep:
-        raise ValueError(f"could not read {run} from the runner: {out.stderr.strip()[-200:]}")
+        # report-7173351b: a machine that is off answers with ssh's own words
+        raise ValueError(f"could not read {run} from the runner. If the machine is switched off, "
+                         "start it and run this again. It said: "
+                         + (" ".join(out.stderr.split())[-200:] or "nothing"))
     head = _RUNNER_HEAD.search(script)
     if head is None:
         raise ValueError(f"{run}'s script names no commit it checked out")

@@ -31,8 +31,7 @@ per session and nothing else.
 
 - `/iaso`: iaso in plain words. `/iaso status` says what awaits you; `/iaso explain
   <anything>` says why something exists; `/iaso review` walks you through
-  what to confirm; `/iaso impact <anything>` says what a change would reach; `/iaso view`
-  opens the records in Obsidian.
+  what to confirm; `/iaso impact <anything>` says what a change would reach.
 - Skills that ground the agent's work in your records and clarify your intent before it builds.
 - Background checks on session start, each prompt, each edit and each turn's end, each bounded
   by a timeout so iaso never holds your session.

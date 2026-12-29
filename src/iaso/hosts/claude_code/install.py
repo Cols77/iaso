@@ -638,8 +638,11 @@ def _commit_msg_path(root: Path) -> Path | None:
         try:
             import subprocess
 
+            from iaso.launcher import repo_hooks_env
+
             out = subprocess.run(["git", "rev-parse", "--git-path", "hooks"], cwd=root,
-                                 capture_output=True, text=True, check=True, timeout=10)
+                                 env=repo_hooks_env(), capture_output=True, text=True,
+                                 check=True, timeout=10)
         except (OSError, subprocess.SubprocessError):
             return None
         hooks_dir = Path(out.stdout.strip())
@@ -742,12 +745,21 @@ def run_cli(command: str, argv: list[str]) -> int:
         return exc.code if isinstance(exc.code, int) else 2
     action = action or args.action
     root = resolve_root(args.root)
+    from iaso.hosts.claude_code import plugin_refresh
+
     try:
         if action == "status":
             emit({"status": status(root)} if args.as_json else status(root), args.as_json)
             return 0
         if action == "uninstall":
             report = uninstall(root, dry_run=args.dry_run)
+        elif plugin_refresh.serves(root):   # report-e9ef9e44: its hooks would run beside these
+            from iaso.present import owner_text
+
+            report = InstallReport()
+            commit_msg_adoption(root, sys.executable, report.lines, args.dry_run)
+            git_adoption(root, sys.executable, report.lines, args.dry_run)
+            report.lines.append(owner_text.HOOKS_FROM_PLUGIN)
         else:
             report = install(root, launcher=args.launcher, dry_run=args.dry_run)
     except InstallError as exc:

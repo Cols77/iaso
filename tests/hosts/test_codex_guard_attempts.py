@@ -142,3 +142,12 @@ def test_attempt_merge_hold_an_unapproved_escalated_set(tmp_path: Path, request)
     report = merge_held_on_unapproved_set(tmp_path)
     assert report.exit == 4 and [s["set"] for s in report.unapproved_sets] == ["INT-002"]
     registered(request, HOST, "merge-hold")
+
+
+@pytest.mark.sr("SR-259")
+def test_attempt_a_record_edited_by_apply_patch_is_refused_naming_capture(
+        installed: Path) -> None:
+    record = next((installed / ".iaso" / "requirements").glob("SR-*.md")).relative_to(installed)
+    body = PATCH.replace("src/calc.py", record.as_posix())
+    assert "iaso capture" in _denied(
+        _installed_hook(installed, "PreToolUse", "apply_patch", {"command": body}))

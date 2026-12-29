@@ -69,6 +69,16 @@ def test_find_root_prefers_iaso_dir(tmp_path: Path) -> None:
 
 
 
+def test_a_folder_with_session_files_alone_is_no_repository(tmp_path: Path) -> None:
+    """report-3074fcc7: a stray /tmp/.iaso/session made every folder below /tmp part of it."""
+    work = tmp_path / "x"
+    work.mkdir()
+    (tmp_path / ".iaso" / "session" / "s1").mkdir(parents=True)
+    assert find_root(work) == work.resolve()
+    (tmp_path / ".iaso" / "requirements").mkdir()
+    assert find_root(work) == tmp_path.resolve()
+
+
 def test_config_yaml_overrides_and_cache(tmp_path: Path) -> None:
     (tmp_path / ".iaso").mkdir()
     (tmp_path / ".iaso" / "config.yaml").write_text(

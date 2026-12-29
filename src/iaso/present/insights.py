@@ -258,7 +258,14 @@ _INFO = ("full run:", "verification: no full", "confirmed but not covered",
 def merge(core: Any, ctx: Mapping[str, Any]) -> list[Line]:
     """(6): only what would hold the merge (EX-6); in full, the whole report."""
     from iaso.boundary.premerge import drift_lines, hold_lines, owner_lines
-    from iaso.boundary.report import _verification_lines, collision_lines, render
+    from iaso.boundary.report import (
+        _verification_lines,
+        collision_lines,
+        landing_holds,
+        render,
+        verification_holds,
+    )
+    from iaso.present.owner_text import PREMERGE_LANDING_HELD
 
     report = ctx["report"]
     if ctx.get("full") or report.error:
@@ -287,7 +294,8 @@ def merge(core: Any, ctx: Mapping[str, Any]) -> list[Line]:
     out += drift_lines(report)
     out += owner_lines(report)
     out += hold_lines(report, "the default branch")
-    if report.into_default and report.exit == 5:
+    if (report.into_default and report.exit == 5) or (
+            report.preview and verification_holds(report.verification)):
         out += [x for x in _verification_lines(report, failing_line) if not x.startswith(_INFO)]
     if report.intent_conflicts:
         from iaso.present.owner_text import CONFLICTS_HEADER
@@ -296,7 +304,8 @@ def merge(core: Any, ctx: Mapping[str, Any]) -> list[Line]:
         for conflict in report.intent_conflicts:
             out += [str(x) for x in conflict.get("card") or []]
     head = f"iaso merge-check: {report.base}..HEAD: " + (
-        "nothing holds the merge" if not report.exit else
+        (PREMERGE_LANDING_HELD if landing_holds(report) else "nothing holds the merge")
+        if not report.exit else
         f"held (exit {report.exit}); iaso context merge {report.base} prints the full report")
     from iaso.launcher import runnable  # report-bfc940e8: hints a person can run at a terminal
 

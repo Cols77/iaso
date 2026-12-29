@@ -341,6 +341,18 @@ def decide(root: Path | str, session: str, tool: str,
     than the host's 10 s, and a call whose guard is cut runs unchecked. Questions with identical
     wording are kept apart by ``incomplete_question``, which has them asked in separate calls
     (SR-611). ``data``: the hook's input."""
+    patch = (tool_input or {}).get("patch")
+    if tool in EDIT_TOOLS and isinstance(patch, str):   # Hermes: the patch body names the files
+        from iaso.guard import patch_paths
+
+        noted: dict[str, Any] = {}
+        for path in patch_paths(patch):
+            got = decide(root, session, tool, {"file_path": path}, data)
+            if (got.get("hookSpecificOutput") or {}).get("permissionDecision") == "deny":
+                return got
+            noted = noted or got    # a trial's notice refuses nothing: read the other files
+        if noted:
+            return noted
     locked = ""
     if tool_input is not None:
         from iaso.guard import denied

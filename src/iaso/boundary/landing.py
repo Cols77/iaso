@@ -51,6 +51,11 @@ def marker(root: Path, head: str) -> Path:
     return state_dir(Path(root)) / "cache" / "landed" / f"{head}.json"
 
 
+def checked_note(root: Path, head: str) -> Path:
+    """What says ``head`` passed its merge check until the job's own marker is there."""
+    return marker(root, head).with_suffix(".checked")
+
+
 def tidy_subject(head: str) -> str:
     return f"iaso: tidy after the landing of {head[:12]}"
 
@@ -141,8 +146,13 @@ def spawn(root: Path, head: str, before: str, checked: bool = False) -> bool:
         return False
     try:
         from iaso.background import launch
+        from iaso.understand import files
         from iaso.understand.cmd_intent import own_session
 
+        if checked:     # report-b83aebee: a job that is killed leaves no marker of its own
+            files.write_json_atomic(checked_note(root, head), {
+                "line": f"iaso: landing {head[:12]}: its merge check let it through",
+                "head": head, "before": before, "checked": True})
         merged_by = own_session()
         launch([sys.executable, "-m", "iaso.boundary.landing", "--head", head,
                 "--before", before, *(["--checked"] if checked else []),
