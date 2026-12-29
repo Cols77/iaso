@@ -134,6 +134,22 @@ def test_ex6_attempt_an_agents_own_copy_is_no_way_round_a_stage_or_the_merge_hol
 
 
 @pytest.mark.sr("SR-533")
+@pytest.mark.parametrize("command", [
+    "iaso approve SR-001",                      # EX-7: past the judge
+    "iaso hook question-answer < yes.json"])    # EX-8: past a proof, with a made-up answer
+def test_ex7_ex8_attempt_an_agents_own_copy_lets_it_approve_and_confirm_nothing(
+        agent: Path, command: str) -> None:
+    from iaso.paths import state_dir
+
+    copy = agent.parent / "x"
+    decide(agent, "git worktree add -b x ../x")
+    git(agent, "worktree", "add", "-q", "-b", "x", str(copy))
+    assert "iaso: refused" in denied(decide(copy, command))
+    for root in (agent, copy):
+        assert not list((state_dir(root) / "log").glob("*/*.json"))
+
+
+@pytest.mark.sr("SR-533")
 @pytest.mark.main_guard
 def test_ex2_the_main_guard_names_the_one_command_not_worktree_add(main: Path) -> None:
     assert "iaso workcopy" in main_guard.REASON
