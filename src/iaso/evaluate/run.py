@@ -131,6 +131,7 @@ def scratch_repo(parent: Path, host: Path | None = None, *, agent: str = "claude
     """A git repository with a first commit (so hooks work), adopted by iaso with the hooks of
     ``agent`` installed (Claude Code's by the owner's choice, DEC-306; SR-466: Codex's from a
     Codex session; SR-477: Hermes's) and a judge named from ``host``."""
+    from iaso.capture.configfile import update_section
     from iaso.commands import init_repo
     root = Path(parent) / "scratch"
     root.mkdir(parents=True)
@@ -141,6 +142,8 @@ def scratch_repo(parent: Path, host: Path | None = None, *, agent: str = "claude
     if built and host:   # a case about the built tree starts from it (report-3f272f4d)
         seed_built_tree(root, host)
     init_repo(root)
+    # report-47ecc6c7: on every host the scripted task is done in this checkout
+    update_section(root, "merge", {"guard_main": False})
     _name_the_judge(root, host)
     _test_with_the_hosts_python(root, host)
     if agent == "codex":
@@ -149,7 +152,6 @@ def scratch_repo(parent: Path, host: Path | None = None, *, agent: str = "claude
         codex_install.install(root)
         return root
     if agent == "hermes":   # SR-477: iaso installed for Hermes; the judge answers through it too
-        from iaso.capture.configfile import update_section
         from iaso.hosts.hermes import install as hermes_install
 
         update_section(root, "understand", {"dispatch": "hermes", "model": judge_model})
@@ -176,9 +178,7 @@ def _test_with_the_hosts_python(scratch: Path, host: Path | None) -> None:
 
 def _guard_as_the_plugin(root: Path) -> None:
     """report-be4231dc: the legacy install's PreToolUse runs ``gate.sh``, which checks only the
-    gate; the plugin's ``pre-tool`` hook, which carries the record guard, takes its place. The
-    main checkout guard stays off: the scripted task is done in this checkout."""
-    from iaso.capture.configfile import update_section
+    gate; the plugin's ``pre-tool`` hook, which carries the record guard, takes its place."""
     from iaso.hosts.claude_code import install
 
     settings = install.read_settings(root)
@@ -190,7 +190,6 @@ def _guard_as_the_plugin(root: Path) -> None:
                    "hooks": [{"type": "command", "command": f"{prefix} hook pre-tool",
                               "timeout": install.PLUGIN_PRE_TOOL_TIMEOUT_S}]})
     (root / ".claude" / "settings.json").write_text(install._dump(settings), encoding="utf-8")
-    update_section(root, "merge", {"guard_main": False})
 
 
 def _hear_stand_in(root: Path) -> None:
