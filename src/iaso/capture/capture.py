@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 UPDATABLE = {"intent": ("readback", "will", "wont", "assumptions", "title"),
              "requirement": ("statement", "title", "examples", "add_examples", "proof",
                              "guards"),
-             "decision": ("chosen", "alternatives", "rationale", "title")}
+             "decision": ("chosen", "alternatives", "rationale", "title", "recommended")}
 
 
 def check_quote(core: Core, prompt: str, quote: str) -> Mapping[str, Any]:
@@ -324,6 +324,10 @@ class _Plan:
                 out[key] = _guards(value, f"{record.id}.guards")
             else:
                 out[key] = " ".join(str(value).split())
+        now = {**record.fields, **out}
+        if "recommended" in out and out["recommended"] not in [now.get("chosen"),
+                                                               *(now.get("alternatives") or [])]:
+            raise CaptureError(f"{record.id}: recommended must be an option")
         return out
 
 
@@ -337,13 +341,14 @@ UNCHECKED_NOTE = ("quote not checked (no --prompt): it is kept as the agent's qu
 
 def _check_quotes(core: Core, plan: _Plan, prompt: str | None) -> bool:
     """Check every quote the document stores as the owner's words against the logged
-    prompt (before anything is written), and pin each example quote to that prompt
-    (``prompt`` on the example; R8 A: triage counts only verified words). Returns whether
+    prompt (before anything is written), and pin each example or decision quote to that
+    prompt (``prompt`` on it; R8 A: triage counts only verified words). Returns whether
     a quote was left unchecked: no ``--prompt`` was given."""
     examples = [e for item in plan.requirements for e in item["fields"]["examples"]
                 if e.get("quote")]
     added = [e for _, changes in plan.updates for e in changes.get("examples") or []
              if e.get("quote") and not e.get("prompt")]
+    decisions = [d["fields"] for d in plan.decisions if d["fields"].get("quote")]
     if not prompt:
         return plan.intent is not None or bool(examples) or bool(added)
     from iaso.approvals import quote_in_prompt
@@ -362,6 +367,9 @@ def _check_quotes(core: Core, plan: _Plan, prompt: str | None) -> bool:
     for example in added:  # an update keeps earlier examples' quotes as they were
         if quote_in_prompt(normalize_text(str(example["quote"])), text):
             example["prompt"] = prefix
+    for fields in decisions:  # report-a707e125: so the judge is shown the message; a quote of an
+        if quote_in_prompt(normalize_text(fields["quote"]), text):  # answer stays unpinned
+            fields["prompt"] = prefix
     return False
 
 
