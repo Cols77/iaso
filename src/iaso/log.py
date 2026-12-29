@@ -1265,15 +1265,19 @@ def _chain_row(raw: Mapping[str, Any] | None) -> list[str] | None:
             str(raw.get("digest", ""))[-16:], str(raw.get("prev") or "")[-16:]]
 
 
-def chain_order(paths: IasoPaths, stream: LogStream,
-                since_offset: int = 0) -> list[tuple[str, str, int]]:
+def chain_order(paths: IasoPaths, stream: LogStream, since_offset: int = 0, *,
+                bulk: bool = True) -> list[tuple[str, str, int]]:
     """``(name, kind, offset)`` of every entry of ``stream``, in the full read's order (by ``at``,
     the
     chain through every kind, the name; the same keys and dedup as ``_all_entries``), through
     a cache of those fields alone (``log_chain_pack``): a read of some kinds is ordered
     exactly as the full read without holding the other kinds' payloads (report-30e224a3).
-    An entry counts under its own ``kind`` field, whatever folder holds it."""
-    pack = _read_json(paths.log_chain_pack(stream))
+    An entry counts under its own ``kind`` field, whatever folder holds it. Not ``bulk``: without
+    the folders of ``BULK_KINDS``, through a cache of its own, so the time does not grow with them.
+    shortcut: two entries of one second chained through a bulk one are then ordered by name (its
+    microseconds); keep the bulk rows' chain if a clock is ever seen running back."""
+    pack_path = paths.log_chain_pack(stream if bulk else f"{stream}-lean")
+    pack = _read_json(pack_path)
     valid = isinstance(pack, dict) and pack.get("v") == PACK_VERSION
     cached = pack["files"] if valid and isinstance(pack.get("files"), dict) else {}
     cached_segments = (pack["segments"] if valid and isinstance(pack.get("segments"), dict)
@@ -1282,6 +1286,8 @@ def chain_order(paths: IasoPaths, stream: LogStream,
     segments: dict[str, Any] = {}
     misses: list[tuple[str, str, int]] = []
     for kind, directory in _kind_dirs(paths, stream):
+        if not bulk and kind in BULK_KINDS:
+            continue
         for item in _entry_files(directory):
             try:
                 st = item.stat()
@@ -1380,7 +1386,7 @@ def chain_order(paths: IasoPaths, stream: LogStream,
         data: dict[str, Any] = {"v": PACK_VERSION, "files": fresh, "segments": segments}
         if not legacy_present:  # the order rests on the entry files alone: keep it
             data.update(live=LIVE_ONLY, order=[[name, kind] for name, kind, _ in ordered])
-        _write_json_atomic(paths.log_chain_pack(stream), data)
+        _write_json_atomic(pack_path, data)
     return ordered
 
 
@@ -1397,7 +1403,7 @@ def read_kinds(paths: IasoPaths, stream: LogStream, kinds: Iterable[str],
     texts = [t.encode("utf-8") for t in having]
     wanted = set(kinds)
     if order is None:
-        order = chain_order(paths, stream, since_offset)
+        order = chain_order(paths, stream, since_offset, bulk=bool(wanted & BULK_KINDS))
     chosen = [item for item in order if item[1] in wanted]
     raws: dict[str, Any] = {}
     folders: set[str] = set()
@@ -1454,12 +1460,12 @@ def _raw_named(paths: IasoPaths, stream: LogStream, name: str,
 
 
 def last_of(paths: IasoPaths, stream: LogStream, kinds: Collection[str],
-            match: Callable[[LogEntry], bool], *,
-            order: Sequence[tuple[str, str, int]] | None = None) -> LogEntry | None:
+            match: Callable[[LogEntry], bool]) -> LogEntry | None:
     """The latest entry of ``kinds`` in the full read's order that ``match`` accepts, read one
     entry at a time from the newest: the latest of a large kind without loading the kind."""
     archives: dict[tuple[str, str], list[bytes]] = {}
-    for name, kind, offset in reversed(order or chain_order(paths, stream)):
+    order = chain_order(paths, stream, bulk=not BULK_KINDS.isdisjoint(kinds))
+    for name, kind, offset in reversed(order):
         if kind not in kinds:
             continue
         raw = _raw_named(paths, stream, name, archives)
