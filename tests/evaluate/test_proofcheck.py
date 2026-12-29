@@ -928,13 +928,18 @@ def test_5b54fe3b_review_a_dirty_or_uncopyable_tree_is_could_not_check(core, tmp
     fake = Fake()
     row = go(core, ["SR-001"], fake)[0]
     assert "uncommitted changes" in row["summary"] and not fake.calls
+    subprocess.run(["git", "-C", str(core.root), "checkout", "--", "README.md"], check=True)
+    assert proofcheck._uncopied(core.root) == ""
+    (core.root / "new.py").write_text("x = 1\n", encoding="utf-8")    # report-2ac4de3c
+    row = go(core, ["SR-001"], Fake({"SR-001": ("not verified", "it failed")}))[0]
+    assert row["verdict"] == "not verified" and "not committed: new.py" in row["summary"]
+    (core.root / "new.py").unlink()
     ws = tmp_path / "ws"
     ws.mkdir()
     (ws / "tree").mkdir()
     (ws / "tree" / "x").write_text("x", encoding="utf-8")   # clone refuses a non-empty folder
     from iaso.evaluate import run as runmod
 
-    subprocess.run(["git", "-C", str(core.root), "checkout", "--", "README.md"], check=True)
     assert "could not be made" in proofcheck._make_copy(core.root, ws)
     del runmod
 
