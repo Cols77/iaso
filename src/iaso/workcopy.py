@@ -262,11 +262,22 @@ def _archive(main: Path, tree: Path) -> None:
     partial.replace(target)
 
 
-def _busy(tree: Path, serves: dict[str, Any]) -> str:
+def _open_cases(main: Path, trees: list[Path]) -> set[str]:
+    """The ids of the unsettled debug cases of main and of every work copy (a fixer started
+    from a copy files its case there); where main has the case, main's word counts."""
+    from iaso import debug
+
+    known = {str(c["id"]): debug.state(c) for c in debug.all_cases(main)}
+    states = [(str(c["id"]), debug.state(c)) for t in trees if t != main
+              for c in debug.all_cases(t) if str(c["id"]) not in known]
+    return {i for i, state in (*known.items(), *states) if state != "resolved"}
+
+
+def _busy(tree: Path, serves: dict[str, Any], cases: set[str]) -> str:
     """Why a copy is in use: a live session (its folder has no ``ended.json``), until the copy's
     work has been in main for a day, or process, a job not marked finished, an open debug case or
     loop, or any process working inside it."""
-    from iaso import debug, progress, selfdebug
+    from iaso import progress, selfdebug
     from iaso.boundary.landing import _loop_reason
 
     main = main_root(tree)
@@ -286,9 +297,8 @@ def _busy(tree: Path, serves: dict[str, Any]) -> str:
                 return "a process works in it"
         except OSError:
             pass
-    for case in (c for c in debug.all_cases(main) if debug.state(c) != "resolved"):
-        if case["id"] == serves.get("case") or tree.name == f"debug-{selfdebug._slug(case['id'])}":
-            return "an open debug case needs it"
+    if any(c == serves.get("case") or tree.name == f"debug-{selfdebug._slug(c)}" for c in cases):
+        return "an open debug case needs it"
     branch = _git(tree, "branch", "--show-current").strip()
     return _loop_reason(main, tree, branch) if branch else ""
 
@@ -307,6 +317,7 @@ def sweep(root: Path, *, migrate: bool = False, apply: bool = True) -> dict[str,
     serving = {str(Path(r["path"]).resolve()): r["serves"] for r in ledger(main)}
     listing = _git(main, "worktree", "list", "--porcelain").split("\n\n")
     trees = [Path(b.splitlines()[0][len("worktree "):]).resolve() for b in listing if b.strip()]
+    cases = _open_cases(main, trees)
     removed: list[str] = []
     kept: list[str] = []
     for tree in sorted((t for t in trees if t != main), key=lambda t: -len(t.parts)):
@@ -316,7 +327,7 @@ def sweep(root: Path, *, migrate: bool = False, apply: bool = True) -> dict[str,
                             "(the owner's `iaso workcopy migrate` moves it in)")
             continue
         try:
-            if why := _busy(tree, serving.get(str(tree), {})) or landing._held(main, tree):
+            if why := _busy(tree, serving.get(str(tree), {}), cases) or landing._held(main, tree):
                 kept.append(f"work copy {tree.name} kept: {why}")
                 continue
             if work := landing.ignored_work(tree):
