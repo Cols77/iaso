@@ -170,11 +170,11 @@ def approved_ends(core: Core) -> dict[str, set[str]]:
     """``{SR: ends}``: the owning ends listed by valid approvals of each requirement at its
     current hash (what the owner confirmed it owns), an approval a renumber carried
     included (R17)."""
-    from iaso.confirm import checked_entries, pinned_through_renumbers
+    from iaso.confirm import checked, pinned_through_renumbers
 
     index = core.index()
     out: dict[str, set[str]] = {}
-    pairs = checked_entries(core.events(), core.config.approve.affirmations, core=core)
+    pairs = checked(core, ())
     for entry, problem, items in pinned_through_renumbers(core, pairs):
         if problem is not None or entry.kind != "approval":
             continue

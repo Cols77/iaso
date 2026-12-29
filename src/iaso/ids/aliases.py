@@ -24,7 +24,9 @@ from iaso.contracts import LogEntry, Record
 
 
 def entries(core: Any) -> list[LogEntry]:
-    return [e for e in core.events() if e.kind == "renumber"]
+    from iaso.words import events_of
+
+    return list(events_of(core, ("renumber",)))
 
 
 def _mapping(payload: Mapping[str, Any]) -> dict[str, str]:

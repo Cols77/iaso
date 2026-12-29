@@ -379,8 +379,20 @@ _SNAPSHOT: dict[Any, Any] = {}
 
 
 def _prompt_snapshot(paths: Any) -> tuple[dict[str, Mapping[str, Any]], list[tuple[str, str]]]:
-    """The latest entry by digest and the sorted digests, parsed again only when a prompt log
-    changed (report-e8bbe3f7: each lookup parsed the whole 4.5 MB log, 68 times per judge job)."""
+    """The latest entry by digest and the sorted digests."""
+    return _prompt_log(paths)[1:]
+
+
+def prompt_entries(paths: Any) -> list[Mapping[str, Any]]:
+    """Every entry of the prompt logs, in order."""
+    return _prompt_log(paths)[0]
+
+
+def _prompt_log(paths: Any) -> tuple[list[Mapping[str, Any]], dict[str, Mapping[str, Any]],
+                                     list[tuple[str, str]]]:
+    """The entries, the latest by digest and the sorted digests, parsed again only when a prompt
+    log changed (report-e8bbe3f7: each lookup parsed the whole 4.5 MB log, 68 times per judge
+    job)."""
     key = []
     for log in paths.prompt_logs:
         try:
@@ -390,10 +402,11 @@ def _prompt_snapshot(paths: Any) -> tuple[dict[str, Mapping[str, Any]], list[tup
             key.append((str(log), None, None))
     # the logs are append-only: an append moves the size, so the key moves
     if _SNAPSHOT.get("key") != key:
-        latest = {str(entry.get("digest", "")): entry for entry in _entries(paths.prompt_lines())}
+        entries = _entries(paths.prompt_lines())
+        latest = {str(entry.get("digest", "")): entry for entry in entries}
         keys = sorted((digest.removeprefix("sha256:"), digest) for digest in latest)
         _SNAPSHOT.clear()
-        _SNAPSHOT.update(key=key, value=(latest, keys))
+        _SNAPSHOT.update(key=key, value=(entries, latest, keys))
     return _SNAPSHOT["value"]
 
 
