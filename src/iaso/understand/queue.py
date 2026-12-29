@@ -118,6 +118,7 @@ def _retry(core: Any, session: str, *, judging: bool = False) -> list[str]:
         selfdebug.resume_picked(core, session)   # an answered model chooser runs its case again
     again: list[str] = []
     in_row, waits = consecutive_failures(root, session), _waits(root, session)
+    own = job_failures(root, session)
     for sid in [session, *(() if judging else _ended(root, session))]:
         for outcome in failures(core, sid):
             if sid != session and not outcome.job.startswith(SELFDEBUG):
@@ -126,6 +127,8 @@ def _retry(core: Any, session: str, *, judging: bool = False) -> list[str]:
                 continue
             if not due(outcome, in_row, waits=waits) or jobs.load(root, sid, outcome.job) is None:
                 continue
+            if own.get(outcome.job, 0) >= GIVE_UP:
+                continue            # SR-325 EX-5: it has its debug case; asked again for nothing
             if sid != session:      # report-1515dad2: a gone session's waiting selfdebug job
                 _adopt(core, session, sid, outcome.job)
                 continue
@@ -267,6 +270,17 @@ def close(core: Any, session: str, job_id: str, why: str) -> bool:
     finally:
         worker.release(root, session, token)
     return True
+
+
+GIVE_UP = 3     # SR-325 EX-5: one job's failures in a row before no turn end queues it again
+
+
+def job_failures(root: Path, session: str) -> dict[str, int]:
+    """Each failing job's own failures in a row (``jobs`` of ``failures.json``)."""
+    data = files.read_json(files.failures_path(Path(root), session))
+    raw = data.get("jobs") if isinstance(data, dict) else None
+    return {str(k): n for k, n in raw.items() if isinstance(n, int)} \
+        if isinstance(raw, dict) else {}
 
 
 def consecutive_failures(root: Path, session: str) -> int:

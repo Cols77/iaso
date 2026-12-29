@@ -442,9 +442,9 @@ def add(root: Path, slug: str, body: str, records: list[dict[str, str]] | None =
     EX-8): never before acceptance, and 'Markdown only' has no diagram. ``records``: the
     records it is written from, ``{id, title, hash}`` (SR-360 EX-1), listed at its end; with
     none it says no record covers the topic (EX-3). A study the owner asked to rewrite is
-    written again at its depth."""
+    written again at its depth; one they only opened can be corrected, and is new again."""
     found = get(root, slug)
-    if found["status"] not in ("accepted", "new") and found.get("refresh") != "asked":
+    if found["status"] not in ("accepted", "new", "opened") and found.get("refresh") != "asked":
         raise ValueError(f"the study {found['title']} is not accepted by the owner"
                          + (" yet: propose it and wait" if found["status"] == "idea" else ""))
     _publish(root, found, body, records)

@@ -82,6 +82,14 @@ def test_an_unread_study_can_be_added_again_corrected(intent: Path, tmp_path: Pa
     assert held["status"] == "new"
     study.add(intent, held["slug"], "corrected body")
     assert "corrected body" in study.get(intent, held["slug"])["body"]
+    # report-be2d3c33: a broken picture is seen once the study is open, so it can be put right then
+    study.mark(intent, held["slug"], "opened")
+    study.add(intent, held["slug"], "corrected again")
+    assert "corrected again" in study.get(intent, held["slug"])["body"]
+    assert study.get(intent, held["slug"])["status"] == "new"
+    study.mark(intent, held["slug"], "known")
+    with pytest.raises(ValueError, match="not accepted"):
+        study.add(intent, held["slug"], "once more")
 
 
 def test_sr292_ex1_i_know_this_stops_studies_on_the_topic(intent: Path, tmp_path: Path,

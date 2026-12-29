@@ -50,6 +50,8 @@ class EarlyConflict:
 class EarlyCheck:
     conflicts: list[EarlyConflict] = field(default_factory=list)
     lines: list[str] = field(default_factory=list)     # warnings and known conflicts
+    # claim entries of conflicts a decision here already asks, for a register that lacks them
+    held: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _clip(value: str, width: int = 160) -> str:
@@ -349,10 +351,12 @@ def check_records(core: Any, mine: Sequence[Any], *, ours: Mapping[str, str] | N
                 differ = (_differing(theirs_now, record)
                           if theirs_now and record.id not in planned
                           and same_start(theirs, our_text) else None)
-                result.conflicts.append(EarlyConflict(
+                conflict = EarlyConflict(
                     record=record.id, title=record.title, branch=str(claim["branch"]),
                     claim=str(claim.get("id")), theirs=theirs, ours=our_text,
-                    theirs_hash=str(entry.get("hash") or ""), differ=differ))
+                    theirs_hash=str(entry.get("hash") or ""), differ=differ)
+                if include_known or not _held(core, result, conflict, my_branch):
+                    result.conflicts.append(conflict)
                 continue
             if record.id in new_set and feature and feature in (claim.get("features") or []):
                 judge = judge if judge is not None else _backend(core, backend)
@@ -366,10 +370,12 @@ def check_records(core: Any, mine: Sequence[Any], *, ours: Mapping[str, str] | N
                     if known is not None:
                         result.lines.append(known_line(record.id, record.title, known))
                         continue
-                    result.conflicts.append(EarlyConflict(
+                    conflict = EarlyConflict(
                         record=record.id, title=record.title, branch=str(claim["branch"]),
                         claim=str(claim.get("id")), theirs=_clip(theirs, 240), ours=our_text,
-                        judgment=why))
+                        judgment=why)
+                    if not _held(core, result, conflict, my_branch):
+                        result.conflicts.append(conflict)
                 else:
                     if note and could_not_judge(why):
                         note_unjudged(core, record=record.id, title=record.title,
@@ -379,6 +385,30 @@ def check_records(core: Any, mine: Sequence[Any], *, ours: Mapping[str, str] | N
                         record.id, record.title, str(claim["branch"]),
                         str(claim.get("summary") or ""), theirs, our_text, why, sure))
     return result
+
+
+def _held(core: Any, result: EarlyCheck, conflict: EarlyConflict, my_branch: str | None) -> bool:
+    """Whether a decision in this checkout already asks ``conflict`` though no claim names it (a
+    capture that could not write git's register): its line and claim entry go to ``result``. An
+    answered one counts only while the other branch holds the version it was answered on."""
+    from iaso.awareness.answer import early_decisions
+
+    index = core.index()
+    for early in early_decisions(index, conflict.record):
+        status = core.status([early.dec])[early.dec]
+        answered = status.confirmation == "confirmed"
+        if {*early.branches} != {my_branch, conflict.branch} or status.superseded_by \
+                or answered and early.hashes.get(conflict.branch, "") != conflict.theirs_hash:
+            continue
+        entry = _entry(conflict, index[early.dec])
+        if answered:
+            entry.update(state="confirmed",
+                         chosen=inflight.neutral_chosen(early.chosen, early.raised_on))
+        result.held.append(entry)
+        result.lines.append(known_line(conflict.record, conflict.title,
+                                       {**entry, "raised_on": early.raised_on}))
+        return True
+    return False
 
 
 def _now(core: Any, claim: Mapping[str, Any], entry: Mapping[str, Any], record: Any
@@ -813,6 +843,22 @@ def question(conflict: EarlyConflict) -> str:
     return text.EARLY_QUESTION.format(branch=conflict.branch, theirs=theirs, ours=ours)
 
 
+def _entry(conflict: EarlyConflict, decision: Any) -> dict[str, Any]:
+    """The claim's entry of ``conflict``, asked by ``decision``."""
+    entry = {"record": conflict.record, "branch": conflict.branch,
+             "with": conflict.claim, "dec": decision.id,
+             "question": decision.fields.get("question", ""), "state": "proposed",
+             "chosen": ""}
+    block = decision.fields.get("early")
+    if block:
+        # each side's version as asked, so the side the owner turns down can tell
+        # whether it still holds that version (``answer.superseded``)
+        entry["versions"] = {branch: {"hash": block["hashes"].get(branch, ""),
+                                      "text": block["texts"].get(branch, "")}
+                             for branch in (block["raised_on"], block["other"])}
+    return entry
+
+
 def raise_conflicts(core: Any, conflicts: Sequence[EarlyConflict], *,
                     intent: str | None) -> list[dict[str, Any]]:
     """Record each conflict once as a proposed decision that matters (it decides the
@@ -854,18 +900,7 @@ def raise_conflicts(core: Any, conflicts: Sequence[EarlyConflict], *,
                         title=f"{conflict.record} {conflict.title}: which version holds",
                         extra=extra)
         index = core.index()
-        entry = {"record": conflict.record, "branch": conflict.branch,
-                 "with": conflict.claim, "dec": record.id,
-                 "question": record.fields.get("question", ""), "state": "proposed",
-                 "chosen": ""}
-        block = extra.get("early")
-        if block:
-            # each side's version as asked, so the side the owner turns down can tell
-            # whether it still holds that version (``answer.superseded``)
-            entry["versions"] = {branch: {"hash": block["hashes"].get(branch, ""),
-                                          "text": block["texts"].get(branch, "")}
-                                 for branch in (block["raised_on"], block["other"])}
-        entries.append(entry)
+        entries.append(_entry(conflict, record))
     return entries
 
 
@@ -882,7 +917,8 @@ class Claimed:
 
 
 def claim(core: Any, ids: Sequence[str], *, summary: str, intent: str | None,
-          new: Iterable[str] = (), backend: Any = None) -> Claimed:
+          new: Iterable[str] = (), backend: Any = None,
+          check: EarlyCheck | None = None) -> Claimed:
     """The ONE place a branch's claim on records is written (R17): ``iaso capture``
     (``after_capture``) and the stop hook (``turn.claim_changes``: a direct edit, ``iaso
     new``, an edit after the clarify read-back; ``iaso inflight sync`` too) both come here.
@@ -891,13 +927,14 @@ def claim(core: Any, ids: Sequence[str], *, summary: str, intent: str | None,
     conflict, caught deterministically; a new record in a feature another branch claims is
     judged (``backend``). Each conflict is raised ONCE as a proposed decision that matters
     and its card is drawn by the stop hook, so every card the owner sees has a decision the
-    owner's words answer. Raises ``inflight.InflightBusy`` when the register kept moving."""
+    owner's words answer. ``check``: that check, when the caller made it. Raises
+    ``inflight.InflightBusy`` when the register kept moving."""
     index = core.index()
     ids = [i for i in ids if i in index]
     mine = [index[i] for i in ids if index[i].kind != "decision"]
-    result = check_records(core, mine, new=new, backend=backend, note=True)
+    result = check or check_records(core, mine, new=new, backend=backend, note=True)
     request_cards(core, result.conflicts)
-    entries = raise_conflicts(core, result.conflicts, intent=intent)
+    entries = [*raise_conflicts(core, result.conflicts, intent=intent), *result.held]
     claimed = {i: inflight.record_entry(index[i]) for i in ids
                if index[i].kind in CLAIMED_KINDS}
     done = Claimed(check=result, entries=entries)
@@ -914,24 +951,36 @@ def after_capture(core: Any, *, written: Sequence[str], updated: Sequence[str],
     flight, show each conflict as an early card, record it once as a DEC and record this
     branch's claim (``claim``; nothing is recorded on a dry run). Returns the lines to
     print."""
+    from iaso.awareness.answer import EARLY_UNRAISED
+    from iaso.ids.ref import CannotWrite
+
     index = core.index()
     ids = [i for i in [*updated, *written] if i in index]
     if not ids:
         return []
+    mine = [index[i] for i in ids if index[i].kind != "decision"]
+    check = check_records(core, mine, new=written, backend=backend, note=not dry_run)
+    lines = notes(check.conflicts) + check.lines
     if dry_run:
-        mine = [index[i] for i in ids if index[i].kind != "decision"]
-        result = check_records(core, mine, new=written, backend=backend)
-        lines = notes(result.conflicts) + result.lines
         return [*lines, text.EARLY_DRY_RUN] if lines else []
     if not summary and intent and intent in index:
         summary = index[intent].title
     try:
-        done = claim(core, ids, summary=summary, intent=intent, new=written,
-                     backend=backend)
+        claim(core, ids, summary=summary, intent=intent, check=check)
     except inflight.InflightBusy:
-        return [text.INFLIGHT_BUSY]
-    lines = notes(done.check.conflicts)
-    return [*lines, *done.check.lines]
+        lines.append(text.INFLIGHT_BUSY)
+    except CannotWrite:
+        lines.append(EARLY_UNRAISED.format(asks=", then ".join(
+            f"`iaso conflict ask {c.record}`" for c in check.conflicts)))
+    return lines
+
+
+def foreseen(core: Any, updates: Iterable[tuple[str, Any]]) -> int:
+    """How many conflicts a capture of ``updates`` will raise, so that it holds their decisions'
+    IDs before it writes. A new requirement's conflict is judged only once it is written."""
+    index = core.index()
+    mine = [index[i] for i, _ in updates if i in index and index[i].kind != "decision"]
+    return len(check_records(core, mine, planned=[r.id for r in mine]).conflicts)
 
 
 def preview(core: Any, requirements: Sequence[Mapping[str, Any]],

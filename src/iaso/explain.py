@@ -63,6 +63,9 @@ def _state(core: Any, record_id: str, status: Any) -> str:
 
     if status is None:
         return "?"
+    newer = status.superseded_by
+    if newer and core.status([newer])[newer].confirmation == "confirmed":
+        return f"replaced by {newer}"       # it waits on nobody; an unapproved one replaces nothing
     return confirmed_label(core, record_id, status) or _STATE.get(status.confirmation,
                                                                   status.confirmation)
 

@@ -39,8 +39,8 @@ checks nothing of the request and answers `ask` with iaso's judge's questions, o
   iaso is set up here the old way and they say "move iaso to the plugin", run
   `{iaso} plugin migrate` and report it.
 - `go`, `undo <ID>` or `auto-approve on|off`, typed as the
-  whole message: iaso's prompt hook already acted on it when the message arrived (released
-  the failed check, took that record back, switched
+  whole message: iaso's prompt hook already acted on it when the message arrived (let
+  the loop's waiting step pass, took that record back, switched
   automatic confirmation) and logged it as the owner's own. Run nothing to approve, release
   or switch: run `{iaso} status --card`
   and report the status, and for auto-approve whether it is on and, when not in effect yet,

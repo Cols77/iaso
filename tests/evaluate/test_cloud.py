@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 import pytest
+from fakecommand import write_command
 from logs.gitrepo import commit_all, run_git
 
 from iaso import approvals, cli, log, ownerstore, workcopy
@@ -78,6 +79,9 @@ def iaso(root: Path, *args: str) -> int:
 
 def sent(copy: Path, machine: Path) -> Path:
     """Start it and wait for the machine to be done; its folder for the run."""
+    if sys.platform == "win32":
+        pytest.skip("the far machine is always Linux; here this computer's own sh, nohup and ps "
+                    "play it, and Windows has none")
     assert iaso(copy, "evaluate", "proof", "SR-001", "--cloud") == 0
     [folder] = (machine / ".iaso-cloud").iterdir()
     for _ in range(300):
@@ -142,17 +146,21 @@ def test_a_google_cloud_machine_that_is_off_is_switched_on(
         starts: bool) -> None:
     """It refuses the first login, as a machine just switched on does."""
     said = tmp_path / "gcloud.txt"
-    tool = tmp_path / "bin/gcloud"
-    tool.write_text(f"""#!/bin/sh
-echo "$2 $3 $4 $5 $6 $7 $8" >> "{said}"
-if [ "$2" = instances ]; then {"touch '" + str(tmp_path / "on") + "'" if starts else
-                               "echo no such machine >&2; exit 1"}; exit; fi
-[ -e "{tmp_path}/on" ] || exit 255
-[ -e "{tmp_path}/up" ] || {{ touch "{tmp_path}/up"; exit 255; }}
-for last; do :; done
-HOME="{machine}" exec sh -c "$last"
-""", encoding="utf-8")
-    tool.chmod(0o755)
+    write_command(tmp_path / "bin", "gcloud", f"""import os, pathlib, sys
+with open({str(said)!r}, "a") as out:
+    print(*sys.argv[2:9], file=out)
+on, up = (pathlib.Path({str(tmp_path)!r}, n) for n in ("on", "up"))
+if sys.argv[2] == "instances":
+    sys.exit(on.touch() if {starts} else "no such machine")
+if not on.exists():
+    sys.exit(255)
+if not up.exists():
+    up.touch()
+    sys.exit(255)
+assert '"' not in sys.argv[-1]      # a .cmd ends the argument there
+os.environ["HOME"] = {str(machine)!r}
+os.execvp("sh", ["sh", "-c", sys.argv[-1]])
+""")
     monkeypatch.setattr(cloud, "UP_WAIT_S", 0.0)
     cloud.set_runner(repo, "gcloud:far-one/zone-1/project-2:~/clone")
     if not starts:

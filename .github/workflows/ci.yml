@@ -14,7 +14,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - run: uv sync --group dev
-      - run: uv run pytest -n 2 -p no:cacheprovider -ra -o faulthandler_timeout=600 --deselect tests/plugin/test_bundle_fresh.py
+      - run: uv run pytest -n 2 -m "not load_bound" -p no:cacheprovider -ra -o faulthandler_timeout=600 --deselect tests/plugin/test_bundle_fresh.py
+      - name: tests with a time budget, alone (beside others each waits minutes for a free CPU)
+        if: ${{ !cancelled() }}
+        run: uv run pytest -n 0 -m load_bound -p no:cacheprovider -ra -o faulthandler_timeout=600
       - name: bundle is fresh (main only, DEC-604)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: uv run pytest -n 0 -p no:cacheprovider tests/plugin/test_bundle_fresh.py

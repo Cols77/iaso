@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -142,6 +143,8 @@ def scratch_repo(parent: Path, host: Path | None = None, *, agent: str = "claude
     if built and host:   # a case about the built tree starts from it (report-3f272f4d)
         seed_built_tree(root, host)
     init_repo(root)
+    # report-47ecc6c7: on every host the scripted task is done in this checkout
+    update_section(root, "merge", {"guard_main": False})
     _name_the_judge(root, host)
     _test_with_the_hosts_python(root, host)
     update_section(root, "present", {"design": False})   # SR-607, on every host
@@ -178,9 +181,7 @@ def _test_with_the_hosts_python(scratch: Path, host: Path | None) -> None:
 
 def _guard_as_the_plugin(root: Path) -> None:
     """report-be4231dc: the legacy install's PreToolUse runs ``gate.sh``, which checks only the
-    gate; the plugin's ``pre-tool`` hook, which carries the record guard, takes its place. The
-    main checkout guard stays off: the scripted task is done in this checkout."""
-    from iaso.capture.configfile import update_section
+    gate; the plugin's ``pre-tool`` hook, which carries the record guard, takes its place."""
     from iaso.hosts.claude_code import install
 
     settings = install.read_settings(root)
@@ -192,7 +193,6 @@ def _guard_as_the_plugin(root: Path) -> None:
                    "hooks": [{"type": "command", "command": f"{prefix} hook pre-tool",
                               "timeout": install.PLUGIN_PRE_TOOL_TIMEOUT_S}]})
     (root / ".claude" / "settings.json").write_text(install._dump(settings), encoding="utf-8")
-    update_section(root, "merge", {"guard_main": False})
 
 
 def _hear_stand_in(root: Path) -> None:
@@ -314,6 +314,8 @@ EVALUATOR_SANDBOX = "IASO_EVAL_SANDBOX"
 # workspace, and every checkout of the repository it checks (os.pathsep-separated)
 EVAL_WORKSPACE = "IASO_EVAL_WORKSPACE"
 EVAL_TREE = "IASO_EVAL_TREE"
+# the name of the variable the judge's key is read from (its value is never in this one)
+EVAL_JUDGE_ENV = "IASO_EVAL_JUDGE_ENV"
 
 
 def copy_argvs(tree: Any, home: Any) -> list[list[str]]:
@@ -448,12 +450,55 @@ def remove_leftovers(absent: list[Path]) -> None:
             pass
 
 
-def _without_secrets(env: Any, *own: str) -> dict[str, str]:
-    """report-95c8be62: the evaluator may run python, so it gets no key or token but those of
-    its own model login (``own`` name prefixes) and the OpenRouter judge's."""
-    return {k: v for k, v in env.items()
-            if not k.upper().endswith(("_API_KEY", "_TOKEN"))
-            or k.startswith((*own, "OPENROUTER_API_KEY"))}
+# the words that make a variable's name a secret's (AWS_SECRET_ACCESS_KEY, GITHUB_PAT)
+_SECRET = re.compile(r"(?:^|_)(?:(?:API)?KEYS?|(?:AUTH)?TOKENS?|SECRETS?|PATS?)(?:_|$)"
+                     r"|PASS(?:WORDS?|WD|PHRASES?)(?:_|$)|_(?:PASS|PWD)$", re.I)
+# a file's place, a limit counted in tokens (CLAUDE_CODE_MAX_OUTPUT_TOKENS), or a git setting's
+# name (git refuses every command when GIT_CONFIG_COUNT says there is one and it is missing)
+_NO_SECRET = re.compile(r"_PATH$|(?:^|_)(?:MAX|MIN)_(?:.*_)?TOKENS$|^GIT_CONFIG_KEY_\d+$", re.I)
+
+_GIT_SETTING = re.compile(r"^GIT_CONFIG_(?:COUNT|PARAMETERS|(?:KEY|VALUE)_\d+)$")
+_GIT_LOGIN = re.compile(r"https?://[^/\s]*@|extraheader|authorization:|password", re.I)
+
+
+def _without_secrets(env: Any, prefixes: Sequence[str] = (),
+                     names: Sequence[str] = ()) -> dict[str, str]:
+    """report-95c8be62: the evaluator may run python, so it gets no secret but those of its own
+    model login (``prefixes``, ``names``) and the judge's (``EVAL_JUDGE_ENV``, OpenRouter's). Not
+    an allow list: proxies, certificates and build tools are set by variables nobody can list."""
+    git = [k for k in env if _GIT_SETTING.match(k)]
+    if any(_GIT_LOGIN.search(env[k]) for k in git):     # all or none: git refuses a missing one
+        env = {k: v for k, v in env.items() if k not in git}
+    keep = {*names, "OPENROUTER_API_KEY", env.get(EVAL_JUDGE_ENV)}
+    return {k: v for k, v in env.items() if not _SECRET.search(k) or _NO_SECRET.search(k)
+            or k in keep or k.startswith(tuple(prefixes))}
+
+
+def _claude_login(env: Mapping[str, str]) -> tuple[list[str], list[str]]:
+    """The prefixes and the names of the variables Claude Code logs in with
+    (code.claude.com/docs/en/env-vars): a cloud's own only when its switch is on."""
+    def on(*switches: str) -> bool:
+        return any(env.get(f"CLAUDE_CODE_USE_{s}", "").lower() not in
+                   ("", "0", "false", "no", "off") for s in switches)
+
+    return (["ANTHROPIC_", "CLAUDE_CODE_OAUTH_TOKEN",
+             *(["AWS_"] if on("BEDROCK", "MANTLE", "ANTHROPIC_AWS") else []),
+             *(["AZURE_"] if on("FOUNDRY") else [])],
+            ["CLAUDE_CODE_CLIENT_KEY", "CLAUDE_CODE_CLIENT_KEY_PASSPHRASE"])
+
+
+def _codex_login(env: Mapping[str, str]) -> tuple[list[str], list[str]]:
+    """The prefixes and the names of the variables Codex logs in with: OpenAI's, and those of
+    the model provider its own config chooses."""
+    home = env.get("CODEX_HOME") or str(Path.home() / ".codex")
+    try:
+        config = tomllib.loads((Path(home) / "config.toml").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        config = {}
+    chosen = config.get("model_provider")
+    key = config.get("model_providers", {}).get(chosen, {}).get("env_key")
+    return (["OPENAI_", "CODEX_", "AZURE_OPENAI_",
+             *(["AWS_"] if chosen == "amazon-bedrock" else [])], [key] if key else [])
 
 
 def _codex_call(binary: str, cwd: Path, message: str, *, model: str, resume: bool, system: str,
@@ -473,10 +518,12 @@ def _codex_call(binary: str, cwd: Path, message: str, *, model: str, resume: boo
     env = {k: v for k, v in (os.environ if env is None else env).items()
            if k not in ("IASO_JOB", "IASO_WORKER", "CLAUDE_CODE_SESSION_ATTENDED")
            and k not in GIT_HOOK_VARS}
-    env = _without_secrets(env, "OPENAI_", "CODEX_", "AZURE_OPENAI_")
+    env = _without_secrets(env, *_codex_login(env))
     env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
     env[providers.MARKER] = "codex"
-    out = {"text": "", "session_id": "last" if resume else None, "capped": False, "error": ""}
+    # Codex says no use in a form iaso reads: the call is counted, its use as unknown
+    out = {"text": "", "session_id": "last" if resume else None, "capped": False, "error": "",
+           "raw": None, "host": "codex"}
     text = message if resume or not system else f"{system}\n\n{message}"
     try:
         done = subprocess.run(argv, input=text, capture_output=True, text=True,
@@ -520,8 +567,7 @@ def _claude_call(binary: str, scratch: Path, message: str, *, model: str, sessio
     env = {k: v for k, v in (os.environ if env is None else env).items()
            if k not in ("IASO_JOB", "IASO_WORKER", "CLAUDE_CODE_SESSION_ATTENDED")
            and k not in GIT_HOOK_VARS}
-    env = _without_secrets(env, "ANTHROPIC_", "CLAUDE_CODE_OAUTH_TOKEN",
-                           *(["AWS_"] if env.get("CLAUDE_CODE_USE_BEDROCK") else []))
+    env = _without_secrets(env, *_claude_login(env))
     # the agent's shell finds the iaso command of the interpreter running the benchmark
     env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
     if tools:   # iaso's hooks: a question tool is present although nobody attends (DEC-407)
@@ -558,10 +604,10 @@ KEEP_RUNS = 2
 
 
 def record_use(root: Path, kind: str, model: str, seconds: float, got: dict[str, Any]) -> None:
-    """The token use of a ``claude`` call made here; a stand-in's reply (no ``raw``) is none."""
+    """The token use of a host's call made here; a stand-in's reply (no ``raw``) is none."""
     if "raw" in got:
-        usage.record(root, host="claude-code", kind=kind, model=model, seconds=seconds,
-                     raw=got["raw"], result="error" if got.get("error") else "ok")
+        usage.record(root, host=got.get("host", "claude-code"), kind=kind, model=model,
+                     seconds=seconds, raw=got["raw"], result="error" if got.get("error") else "ok")
 
 
 def _rmtree(path: Path) -> None:
@@ -653,6 +699,9 @@ def _run_task(root: Path, task: Any, home: Path, *, model: str, owner: Any,
               runs_dir: Path | None, claude, now, binary: str,
               limits: dict[str, int | None] | None, host: str = "claude-code",
               models: Any = None, built: bool = False) -> RunResult:
+    from iaso.config import load_config
+    from iaso.judgment.decider import credential_env
+
     limits = {**NO_LIMITS, **(limits or {})}
     run_cap_s = limits["minutes"] * 60 if limits["minutes"] else None
     root = Path(root)
@@ -660,6 +709,7 @@ def _run_task(root: Path, task: Any, home: Path, *, model: str, owner: Any,
                            f"{time.strftime('%Y%m%dT%H%M%S')}-{task.name}-"
                            + re.sub(r"[^\w.-]", "-", model))
     scratch = scratch_repo(home, host=root, agent=host, judge_model=model, built=built)
+    env = {**os.environ, EVAL_JUDGE_ENV: credential_env(load_config(scratch))}
     transcript: list[Turn] = []
     state: dict[str, Any] = {"session": None, "start": now(), "out_of_time": False}
 
@@ -672,7 +722,7 @@ def _run_task(root: Path, task: Any, home: Path, *, model: str, owner: Any,
         else:
             began = time.monotonic()
             got = claude(binary, scratch, message, model=model, session_id=state["session"],
-                         system=task.agent_brief, timeout_s=left, env=None,
+                         system=task.agent_brief, timeout_s=left, env=env,
                          max_turns=limits["turns"],
                          ask={"brief": task.owner_brief, "request": task.requests[n - 1],
                               "owner_model": str(getattr(owner, "model", "haiku"))})

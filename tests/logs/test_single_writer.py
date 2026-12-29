@@ -24,7 +24,7 @@ READERS = {"paths.py", "commands.py", "merge.py", "validate.py", "hosts/claude_c
            "hosts/claude_code/stop.py", "ids/mergefix.py", "mergedriver/conflicts.py",
            "guard.py", "hosts/claude_code/pretool.py", "boundary/premerge.py",
            "boundary/landing.py",  # names log paths to stage the tidy commit; writes none
-           "ownerstore.py", "scriptjudge.py",  # read the landed log names; name the folder in text
+           "ownerstore.py",  # read the landed log names; name the folder in text
            "understand/loops.py",  # reads the closed loops and the owner's answers; writes none
            "ownresults.py",  # reads iaso's own entries and commits them; writes none
            "access.py"}  # the ownership table names the log folder to refuse writes there

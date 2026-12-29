@@ -280,7 +280,7 @@ def _differing(conflict: IntentConflict) -> tuple[str, dict[str, list[str]]]:
 def _cached_judgment(core: Any, conflict: IntentConflict) -> Mapping[str, Any] | None:
     pair = [conflict.hashes["ours"], conflict.hashes["theirs"]]
     found = None
-    for entry in core.log_read("events", ["judgment"]):
+    for entry in core.log_read("events", ["judgment"], having=[conflict.ic]):
         payload = entry.payload
         if payload.get("action") == JUDGMENT_ACTION and payload.get("subject") == conflict.ic \
                 and list(payload.get("pair") or []) == pair:

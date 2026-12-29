@@ -42,6 +42,7 @@ from iaso.hosts.common import (
     read_text,
     remove_file,
     remove_shared_block,
+    shared_argv,
     shell_command,
     upsert_block,
     write_file,
@@ -204,8 +205,9 @@ def install(root: Path, *, launcher: str = "auto", dry_run: bool = False,
     hooks_path, config_path = _paths(root)
     hooks_data = _hooks_data(hooks_path, host_argv(root, argv))
     config_text, lines = _config_text(read_text(config_path) or "")
-    upsert_block(root, context_file(root, HOST), instruction_block(argv, HOST, hooks=True),
-                 report, dry_run)
+    context = context_file(root, HOST)
+    block = instruction_block(shared_argv(root, context, argv), HOST, hooks=True)
+    upsert_block(root, context, block, report, dry_run)
     write_file(root, hooks_path, json_text(hooks_data), report, dry_run)
     if config_text.strip():
         write_file(root, config_path, config_text, report, dry_run)

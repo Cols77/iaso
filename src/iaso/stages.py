@@ -63,17 +63,19 @@ def is_work_copy(root: Path | str) -> bool:
     return (Path(root) / ".git").is_file()
 
 
-def close(root: Path | str) -> None:
-    """SR-589 EX-5: the branch landed: the loop closes and every lock in its copy lifts."""
+def close(root: Path | str, *, landed: bool = True) -> None:
+    """SR-589 EX-5: the branch landed: the loop closes and every lock in its copy lifts. A
+    dropped loop (``landed`` false) lifts them too, and leaves the other loops their levels."""
     try:
         path = _file(root)
     except RuntimeError:
         return
     _chmod(root, _state(root, "").get("fingerprint") or {}, True)
     path.unlink(missing_ok=True)
-    from iaso import levels
+    if landed:
+        from iaso import levels
 
-    levels.clear_loop(root)     # they were this loop's own
+        levels.clear_loop(root)
 
 
 def own_write(root: Path | str, path: Path, data: bytes) -> None:

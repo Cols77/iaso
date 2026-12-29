@@ -138,6 +138,28 @@ def test_choice_left_unstaged_holds_the_commit(tmp_path: Path,
     assert run_git(root, "rev-parse", "-q", "--verify", "MERGE_HEAD").stdout.strip()
 
 
+@pytest.mark.sr("SR-706")
+def test_a_choice_left_unstaged_is_staged_where_the_check_only_warns(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import iaso.mergedriver.conflicts as conflicts
+    from iaso import levels
+
+    root = _diverged(tmp_path)
+    _git(root, "merge", "--no-edit", "feat-x")
+    monkeypatch.setattr(conflicts, "stage_choice", lambda *_a, **_k: None)
+    _relay_theirs(root)
+    levels.machine_file().parent.mkdir(parents=True, exist_ok=True)
+    levels.machine_file().write_text("merge.uncommitted: warn\n", encoding="utf-8")
+    head = _head(root)
+    commit = ("commit", "-m", "Merge feat-x\n\nSR: SR-005")
+    first = _git(root, *commit)
+    assert first.returncode != 0 and _head(root) == head
+    assert "iaso staged it" in first.stdout + first.stderr
+    again = _git(root, *commit)
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert "conflict:" not in _committed(root) and THEIRS_STATEMENT in _committed(root)
+
+
 # --------------------------------------------------------------- merges finished by hand
 
 

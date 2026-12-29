@@ -341,7 +341,7 @@ def _busy(tree: Path, serves: dict[str, Any], cases: dict[str, str]) -> str:
     work has been in main for a day, or process, a job not marked finished, an open debug case or
     loop, or any process working inside it."""
     from iaso import progress
-    from iaso.boundary.landing import _loop_reason
+    from iaso.boundary.landing import _loop_reason, works_in
 
     main = main_root(tree)
     if progress._alive(serves.get("pid")):
@@ -353,12 +353,8 @@ def _busy(tree: Path, serves: dict[str, Any], cases: dict[str, str]) -> str:
         return "its session has not ended"
     if why := _in_progress(tree):
         return f"a {why} is in progress"
-    for proc in Path("/proc").glob("[0-9]*/cwd"):
-        try:
-            if proc.resolve().is_relative_to(tree):
-                return "a process works in it"
-        except OSError:
-            pass
+    if works_in(tree):
+        return "a process works in it"
     if any(c == serves.get("case") or tree.name == f"debug-{slug}" for c, slug in cases.items()):
         return "an open debug case needs it"
     branch = _git(tree, "branch", "--show-current").strip()

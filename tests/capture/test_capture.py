@@ -86,6 +86,39 @@ def test_quote_must_be_verbatim_in_prompt(calc: Path, capsys) -> None:
     assert event_kinds(calc) == []
 
 
+def test_a_decision_quoting_the_typed_message_names_it_so_the_judge_reads_it(
+        calc: Path) -> None:
+    """report-a707e125: the owner answered the same point twice, because the judge was never
+    shown the message a decision quoted."""
+    from iaso.understand.premise import premise_of
+
+    assert capture(calc, DOC, "--prompt", log_prompt(calc, PROMPT)) == 0
+    said = "keep integers only for now, floats can wait"
+    doc = {"intent": "INT-001", "decisions": [
+        {"question": "Floats now?", "chosen": "later", "alternatives": ["now"],
+         "quote": "floats can wait"},
+        {"question": "Which type?", "chosen": "integers", "quote": "Integers (Recommended)"}]}
+    digest = log_prompt(calc, said)
+    assert capture(calc, doc, "--prompt", digest) == 0
+    core = open_core(calc)
+    typed, picked = core.index()["DEC-002"], core.index()["DEC-003"]
+    assert typed.fields["prompt"] == digest.removeprefix("sha256:")[:16]
+    assert said in [m["text"] for m in premise_of(core, typed).messages]
+    # words that are in no typed message (a picked option) are written, and tied to none
+    assert "prompt" not in picked.fields
+    assert said not in [m["text"] for m in premise_of(core, picked).messages]
+
+
+def test_an_update_corrects_what_a_decision_recommended(calc: Path, capsys) -> None:
+    """report-a707e125: the recommended line kept the old rule after the choice was corrected."""
+    assert capture(calc, DOC, "--prompt", log_prompt(calc, PROMPT)) == 0
+    fix = {"id": "DEC-001", "chosen": "whole numbers", "recommended": "whole numbers"}
+    assert capture(calc, {"updates": [fix]}) == 0
+    assert open_core(calc).index()["DEC-001"].fields["recommended"] == "whole numbers"
+    assert capture(calc, {"updates": [{"id": "DEC-001", "recommended": "neither"}]}) == 2
+    assert "recommended must be an option" in capsys.readouterr().err
+
+
 def test_update_of_confirmed_record_says_unconfirmed(repo: Path, write_record,
                                                      capsys) -> None:
     from iaso.approvals import approve

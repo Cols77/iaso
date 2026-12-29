@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from textwrap import shorten
 from typing import Any
 
 from iaso.capture.records import CaptureError
@@ -214,6 +215,25 @@ def request_evidence(core: Any, request: str) -> list[dict[str, Any]]:
             }
         )
     return rows
+
+
+def unlinked_lines(core: Any, request: str | None) -> list[str]:
+    """The owner's answers of ``request`` that no record names: the judge sees none of them
+    (SR-613 EX-1), so the capture says which and how to link one. Never linked by guess."""
+    from iaso.understand.premise import reply_text
+
+    if not request:
+        return []
+    said = {e.digest: e.payload for e in core.events_of(("question-answer",))}
+    rows = [(row["source"], said[row["source"]]) for row in request_evidence(core, request)
+            if row["status"] == "unresolved" and row["source"] in said]
+    if not rows:
+        return []
+    return ["iaso: the judge does not see these answers of the owner's, as no record names them. "
+            "Where a record rests on one, capture that record again with `answer_links`; leave "
+            "the others:",
+            *(f'  {source}: "{shorten(str(p.get("question")), 100, placeholder="...")}" -> '
+              f'"{shorten(reply_text(core, p), 100, placeholder="...")}"' for source, p in rows)]
 
 
 def evidence_lines(core: Any, record: Any) -> list[str]:

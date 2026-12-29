@@ -89,6 +89,20 @@ def test_a_runner_run_of_another_commit_is_refused(built, monkeypatch, capsys) -
     assert "not HEAD" in capsys.readouterr().err and _counted(built) is None
 
 
+def test_a_runner_that_is_off_is_said_in_plain_words(built, monkeypatch, capsys) -> None:
+    """report-7173351b: only ssh's own error was shown."""
+    real = subprocess.run
+    off = [lambda argv: SimpleNamespace(returncode=255, stdout="", stderr="ssh: port 22: refused"),
+           lambda argv: (_ for _ in ()).throw(subprocess.TimeoutExpired(argv, 300))]
+    subprocess.run(["git", "config", "iaso.runner", "reach-the-runner"], cwd=built, check=True)
+    for answer in off:
+        monkeypatch.setattr(subprocess, "run", lambda argv, *a, _answer=answer, **k: _answer(argv)
+                            if argv[0] == "reach-the-runner" else real(argv, *a, **k))
+        assert cmd_external("iaso tests external", ["--runner", "vm-run.AbCd",
+                                                    "--root", str(built)]) == 2
+        assert "switched o" in capsys.readouterr().err and _counted(built) is None
+
+
 def test_a_run_id_that_is_not_one_is_refused(built) -> None:
     with pytest.raises(ValueError, match="not a runner run id"):
         fullrun.runner_fetch(built, "vm-run.x; rm -rf ~")

@@ -155,6 +155,11 @@ def test_unresolved_reply_can_be_bound_from_capture_without_copying_words(world)
     )
     assert request_evidence(core, request)[0]["status"] == "unresolved"
     assert premise.answer_entries(core, core.index()["SR-001"]) == []
+    unlinked = capture(core, {"intent": "INT-001", "requirements": [
+        {"statement": "Drafts stay private"}]}, prompt_digest=request)
+    (named,) = [line for line in unlinked.lines if reply.digest in line]   # report-e51a19e5
+    assert "Which report?" in named and "Public only" in named
+    assert premise.answers_of(core, core.index()[unlinked.written[0]]) == ()   # named, not linked
     result = capture(
         core,
         {
@@ -171,6 +176,7 @@ def test_unresolved_reply_can_be_bound_from_capture_without_copying_words(world)
         },
         prompt_digest=request,
     )
+    assert not any(reply.digest in line for line in result.lines)
     record = core.index()[result.written[0]]
     rows = evidence_for(core, record)
     assert [(row["status"], row["source"], row["passage"]) for row in rows] == [

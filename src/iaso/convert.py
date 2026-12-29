@@ -52,12 +52,14 @@ def find_old(start: Path) -> Path | None:
 
 def _git(root: Path, *args: str):
     # lazy: every command checks for an old project, and the hook fast path imports no subprocess
+    import os
     import subprocess
 
     from iaso.background import child_env
 
-    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True,
-                          env=child_env())   # a hook's git variables must not redirect root
+    # child_env: a hook's git variables must not redirect root; no repository hook, as in ids.ref
+    return subprocess.run(["git", "-C", str(root), "-c", f"core.hooksPath={os.devnull}", *args],
+                          capture_output=True, text=True, env=child_env())
 
 
 def _texts(folder: Path):

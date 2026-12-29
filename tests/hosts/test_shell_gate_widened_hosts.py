@@ -16,7 +16,7 @@ pytestmark = pytest.mark.sr("SR-553")
 
 def _why_ok(why: str) -> bool:
     low = why.lower()
-    return all(w in low for w in ("rm", "question", "tests", "python -c", "another way"))
+    return all(w in low for w in ("rm", "on hold", "tests", "python -c", "another way"))
 
 
 def test_codex_refuses_rm_with_the_full_reason_and_lets_a_tmp_write_through(

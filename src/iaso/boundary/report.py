@@ -84,8 +84,12 @@ class MergeReport:
     proofs: tuple[Mapping[str, Any], ...] = ()        # {id, title, why}
     # DEC-271: tests, questions and proofs hold only a merge into the default branch
     into_default: bool = True
+    # SR-260 EX-36: a branch checked against the default branch; what only its landing holds on
+    # is foretold (tests, questions, sets, proofs, ``landing_untraced``) and never holds here
+    preview: bool = False
+    landing_untraced: tuple[str, ...] = ()
     # SR-516: an escalated set the range touches whose whole current membership the judge has
-    # not approved, on a merge into the default branch (exit 4)
+    # not approved, on a merge into the default branch (exit 4), or on its ``preview``
     unapproved_sets: tuple[Mapping[str, Any], ...] = ()   # {set, title, waiting}
     # report-ba903806 (the pre-push hook): the first-parent commits of the range a landing's
     # own merge check already covered; left out of every section above
@@ -128,6 +132,14 @@ def exit_code(report: MergeReport) -> int:
             report.questions or report.unapproved_sets)):
         return 4
     return 0
+
+
+def landing_holds(report: MergeReport) -> bool:
+    """SR-260 EX-36: whether the landing this branch's check foretells would be held: the same
+    report under the rule of a merge into the default branch, which reads only the questions
+    filed in the main checkout."""
+    return report.preview and bool(report.landing_untraced or exit_code(_replace(
+        report, into_default=True, questions=tuple(q for q in report.questions if q["in_main"]))))
 
 
 def verification_holds(verification: Mapping[str, Any]) -> bool:
@@ -402,13 +414,26 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     untraced = untraced_paths(core, paths, configs=[core.config, before])
     untraced = _not_copies_of_owned(core, untraced)
 
+    # DEC-256: a proof holds only what a merge brings into the default branch (EX-29)
+    try:
+        here = _git(core, "symbolic-ref", "--short", "-q", "HEAD").strip()
+    except (GitError, OSError):
+        here = ""
+    default = default_branch_of(core.root)
+    into_default = here == default
+    # report-683650f8: a branch checked against the default branch previews what its landing
+    # will hold on (listed, never held here: DEC-271), so nothing appears first at landing
+    preview = not into_default and base.removeprefix("origin/") == default
+
     problems, base_digests = log_integrity(
         core, base, only=None if coverage is None else set(paths))
     integrity = list(problems) + _validation_errors(core)
-    if _untraced_holds(core, base, untraced):
-        integrity += [f"{UNTRACED_HOLD}{p}: no requirement owns it and no intent loop closed "
-                      "this branch; record a requirement linked implemented_by it"
-                      for p in untraced]
+    loose = [f"{UNTRACED_HOLD}{p}: no requirement owns it and no intent loop closed "
+             "this branch; record a requirement linked implemented_by it"
+             for p in untraced] if (into_default or preview) and _untraced_holds(
+                 core, base, untraced) else []
+    if into_default:
+        integrity += loose
     id_collisions = _id_collisions(core, fork)
     glance = glance_rows(core, base_digests.get("events", set()))
     claims = claims_gate(core, fork)
@@ -452,16 +477,6 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     if fidelity:
         decider_scores(core, fidelity)
     repinned = repinned_unjudged(core, touched, paths)
-    # DEC-256: a proof holds only what a merge brings into the default branch (EX-29)
-    try:
-        here = _git(core, "symbolic-ref", "--short", "-q", "HEAD").strip()
-    except (GitError, OSError):
-        here = ""
-    default = default_branch_of(core.root)
-    into_default = here == default
-    # report-683650f8: a branch checked against the default branch previews the proofs its
-    # landing will owe (listed, never held here: DEC-271), so none appears first at landing
-    preview = not into_default and base.removeprefix("origin/") == default
     proofs = []
     if into_default or preview:
         delivered = merged_messages(core.root, base, own_too=preview,
@@ -476,8 +491,8 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     if into_default:
         held = touched_requirements(core, *held_work(Path(core.root)))
         asked_on += required_records(core, held)
-    questions = open_questions_on(core, asked_on)
-    sets = _unapproved_sets(core, fork, paths) if into_default else []
+    questions = open_questions_on(core, asked_on, landing=preview)
+    sets = _unapproved_sets(core, fork, paths) if into_default or preview else []
     let_through: dict[str, Any] = {}
     if hook and into_default:
         from iaso.boundary.backlog import split
@@ -501,7 +516,8 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
         legacy_log_lines=_legacy_log_lines(core),
         not_shown=tuple(_not_shown(core, touched)),
         questions=tuple(questions), proofs=tuple(proofs),
-        into_default=into_default, unapproved_sets=tuple(sets),
+        into_default=into_default, unapproved_sets=tuple(sets), preview=preview,
+        landing_untraced=tuple(loose) if preview else (),
         landed=() if coverage is None else tuple(coverage.covered), backlog=let_through)
     unmerged, conflicts = _merge_state(core, hook, settle)
     report = _replace(report, unmerged=tuple(unmerged), intent_conflicts=tuple(conflicts),
@@ -553,23 +569,25 @@ def _soften(report: MergeReport, root: Path) -> MergeReport:
     out = soften(report, root, {
         "owner_holds": report.owner_holds, "links": report.links,
         "stale_links": report.stale_links, "untested_links": report.untested_links,
-        "validate_errors": wrong, "untraced": untraced,
+        "validate_errors": wrong, "untraced": untraced or report.landing_untraced,
         "intent_conflicts": report.intent_conflicts, "contradictions": report.contradictions,
-        # DEC-271: these hold only a merge into the default branch
+        # DEC-271: these hold only a merge into the default branch, which a preview foretells
         **({"regressions": untested, "failing": report.failing, "unverified": report.unverified,
             "proofs": report.proofs, "questions": report.questions,
-            "unapproved_sets": report.unapproved_sets} if report.into_default else {})})
+            "unapproved_sets": report.unapproved_sets}
+           if report.into_default or report.preview else {})})
+    if "merge.untraced" in out.soft:
+        out = _replace(out, landing_untraced=())
     return _replace(out, integrity=tuple([
         *log, *(wrong if "merge.records" not in out.soft else ()),
         *(untraced if "merge.untraced" not in out.soft else ())]))
 
 
 def _untraced_holds(core: Any, base: str, untraced: Sequence[str],
-                    tips: Sequence[str] = ("HEAD",), into_default: bool | None = None) -> bool:
+                    tips: Sequence[str] = ("HEAD",)) -> bool:
     """SR-200 EX-13 to EX-15, DEC-756: a merge into the default branch holds on untraced
     source unless a loop closed the branch (an ``intent-closed`` event whose head is in the
     range). shortcut: commits after the recorded head are not re-checked; upgrade if they escape."""
-    from iaso.boundary.premerge import default_branch_of
     from iaso.merge import GitError, _git
 
     def ancestor(a: str, b: str) -> bool:
@@ -580,14 +598,6 @@ def _untraced_holds(core: Any, base: str, untraced: Sequence[str],
             return False
 
     if not untraced:
-        return False
-    if into_default is None:   # the git hook says it; a run by hand reads the checkout
-        try:
-            here = _git(core, "symbolic-ref", "--short", "-q", "HEAD").strip()
-        except (GitError, OSError):
-            return False
-        into_default = here == default_branch_of(core.root)
-    if not into_default:
         return False
     for event in core.events_of(["intent-closed"]):
         head = str(event.payload.get("head") or "")
@@ -641,7 +651,7 @@ def _full_run_line(run: Mapping[str, Any], verification: Mapping[str, Any]) -> s
         return f"full run: waived by the owner for this exact change ({reasons})"
     if run.get("needed"):
         return (f"full run: needed ({reasons}); not run (--no-run or validate --merge): "
-                "iaso merge-check runs it once")
+                "iaso merge-check --run runs it once")
     latest = run.get("run_id")
     return "full run: not needed" + (f" (latest full run {latest} holds)" if latest else "")
 
@@ -679,7 +689,8 @@ def _render(report: MergeReport) -> list[str]:
 
     out.extend(hold_lines(report, "the default branch"))
     held = [p for p in report.integrity if p.startswith(UNTRACED_HOLD)]
-    listed = () if held else report.untraced   # SR-200 EX-13: held ones are not "listed"
+    # SR-200 EX-13: held ones, here or at the landing, are not "listed"
+    listed = () if held or report.landing_untraced else report.untraced
     if report.awaiting or listed:
         out.append("listed for you (none of this holds the merge):")
         out.extend(_awaiting_lines(report))
@@ -812,14 +823,19 @@ def _fidelity_lines(report: MergeReport) -> list[str]:
 
 
 def _verification_lines(report: MergeReport, failing_line: Any) -> list[str]:
+    from iaso.present.owner_text import PREMERGE_TESTS_PREVIEW_HEADER
+
     verification = report.verification
     if "merge.tests" in report.soft:
         return []       # one line under ``let_through`` says it
-    out = [_full_run_line(report.full_run, verification)]
+    preview = getattr(report, "preview", False)
+    out = [PREMERGE_TESTS_PREVIEW_HEADER] if preview and verification_holds(verification) else []
+    merge = "landing" if preview else "merge"
+    out.append(_full_run_line(report.full_run, verification))
     if not verification.get("available"):
         error = verification.get("error")
         out.append("verification: unavailable" + (f" ({error})" if error else "")
-                   + "; it holds the merge: green needs test evidence (fix the cause and "
+                   + f"; it holds the {merge}: green needs test evidence (fix the cause and "
                      "rerun iaso merge-check)")
         return out
     if verification.get("full_pending"):
@@ -829,8 +845,8 @@ def _verification_lines(report: MergeReport, failing_line: Any) -> list[str]:
                        "owner for this exact change")
         else:
             out.append(f"verification: full verification pending ({reasons}); it holds the "
-                       "merge until a full run passes (iaso merge-check runs it once), or the "
-                       "owner waives it for this change: ask them once with the question "
+                       f"{merge} until a full run passes (iaso merge-check --run runs it once), or "
+                       "the owner waives it for this change: ask them once with the question "
                        f"tool (iaso tests ask-waiver --merge {report.base} prints it); their "
                        "waive answer is the waiver")
             if verification.get("full_run_not_counted"):   # same line: the report stays short
@@ -857,11 +873,11 @@ def _verification_lines(report: MergeReport, failing_line: Any) -> list[str]:
         out.append("acceptance tests this change can affect (other requirements): "
                    + _names(list(affected)))
     if report.failing or report.unverified:
-        out.append("verification holds the merge: every acceptance test the change can affect "
+        out.append(f"verification holds the {merge}: every acceptance test the change can affect "
                    "needs a passing run on the current code (iaso tests run --nodes <test>)")
     if report.regressions:
         regressions = list(report.regressions)
         out.append(f"regression: {_names(regressions)} passed in an earlier run and now fails; "
-                   "the merge waits until a run passes them (iaso tests run --nodes <id>), or "
+                   f"the {merge} waits until a run passes them (iaso tests run --nodes <id>), or "
                    "the owner decides")
     return out

@@ -6,7 +6,7 @@
 #   the environment: IASO_HOME/env/<version>-<wheel sha256, first 12>/
 #   IASO_HOME/current.json {python, version, wheel_sha256, plugin_root} names the ready one
 # When current.json is missing or names another wheel, this builds it under a lock
-# (mkdir IASO_HOME/lock; a lock older than 10 minutes is taken over), with uv when present,
+# (the folder IASO_HOME/lock; one older than 10 minutes is taken over), with uv when present,
 # else the first Python 3.12 or later of python3.12, python3, python, `py -3.12`, `py -3`
 # (-m venv and pip); then writes the user-level launcher IASO_HOME/bin/iaso (git's hooks and
 # the merge driver call it) and keeps the two newest environments.
@@ -75,6 +75,10 @@ venv_python() {  # the platform's own layout first: a venv from the other OS can
     else printf '%s' "$1/bin/python"; fi
   elif [ -f "$1/bin/python" ] || [ ! -f "$1/Scripts/python.exe" ]; then printf '%s' "$1/bin/python"
   else printf '%s' "$1/Scripts/python.exe"; fi
+}
+
+lock() {  # the file inside decides: two `mkdir` at once can both succeed (uutils, Ubuntu's own)
+  mkdir "$IASO_HOME/lock" 2>/dev/null && (set -C; : > "$IASO_HOME/lock/owner") 2>/dev/null
 }
 
 unlock() {
@@ -146,7 +150,7 @@ bootstrap() {
   finder=find
   [ -x /usr/bin/find ] && finder=/usr/bin/find
   waited=0
-  until mkdir "$IASO_HOME/lock" 2>/dev/null; do
+  until lock; do
     if [ -n "$("$finder" "$IASO_HOME/lock" -maxdepth 0 -mmin +10 2>/dev/null)" ]; then
       rm -rf "$IASO_HOME/lock"
       continue

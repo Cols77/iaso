@@ -139,6 +139,7 @@ def test_judged_record_is_not_waiting_on_a_judge(repo: Path, write_record) -> No
 
     write_record(repo, SR1)
     core = open_core(repo)
+    assert snapshot.build_snapshot(core).proposed == 1
     assert any("waiting on a judge" in x for x in awaiting_lines(core, core.status()))
     from understand.fakes import as_worker
 
@@ -147,5 +148,6 @@ def test_judged_record_is_not_waiting_on_a_judge(repo: Path, write_record) -> No
                                               "hash": core.index()["SR-001"].hash,
                                               "verdict": "supported", "score": 0.9})
     core = open_core(repo)
+    assert snapshot.build_snapshot(core).proposed == 0      # report-cf1d0c0d
     assert not any("waiting on a judge" in x for x in awaiting_lines(core, core.status()))
     assert not any("waiting on a judge" in x for x in review._awaiting(core, None))

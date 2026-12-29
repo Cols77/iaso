@@ -69,6 +69,29 @@ def test_ex3_unreachable_model_summary_says_not_checked_and_retries(
     assert queue.retry_failed(core, "s1") == []           # nothing left to retry
 
 
+@pytest.mark.sr("SR-325")
+def test_a_job_that_failed_three_times_is_not_queued_again(
+        repo: Path, fake: FakeDispatcher, monkeypatch: pytest.MonkeyPatch) -> None:
+    """report-7ac9be7f: every turn end ran it again, for good, and another job's success
+    between two failures set the count back to nothing."""
+    from iaso import debug
+
+    fake_kinds(monkeypatch, {"a": FakeKind("a"), "b": FakeKind("b")})
+    fake.script = {"a": DispatchError("answer", "the delegated session gave no JSON object"),
+                   "b": {"ok": True}}
+    core = Core(repo)
+    bad = _job("a")
+    queue.enqueue(core, bad)
+    for n in (1, 2, 3):
+        queue.enqueue(core, _job("b", n + 1))       # it works, after this one's failure
+        worker.run_once(core, "s1")
+        assert [r.job for r in queue.failures(core, "s1")] == [bad.id]
+        assert queue.consecutive_failures(repo, "s1") == 0
+        assert queue.retry_failed(core, "s1") == ([bad.id] if n < 3 else [])
+    assert len(fake.ran("a")) == 3
+    assert [c["id"] for c in debug.all_cases(repo)] == [f"job-{bad.id}"]
+
+
 def test_a_failed_needs_job_is_retried_before_its_dependent(
         repo: Path, fake: FakeDispatcher, monkeypatch: pytest.MonkeyPatch) -> None:
     fake_kinds(monkeypatch, {"a": FakeKind("a"), "b": FakeKind("b")})

@@ -76,15 +76,16 @@ _HOSTS_USAGE = ("usage: iaso hosts {install|uninstall|status} [codex|hermes] "
 class Rendered:
     """A ``TurnOutput`` rendered for one host format (what ``run_hook`` prints)."""
 
-    def __init__(self, kind: str, output: Any, fmt: str) -> None:
-        self.kind, self.output, self.fmt = kind, output, fmt
+    def __init__(self, kind: str, output: Any, fmt: str,
+                 extra: dict[str, Any] | None = None) -> None:
+        self.kind, self.output, self.fmt, self.extra = kind, output, fmt, extra or {}
 
     def render(self) -> str:
         out = self.output
         if self.fmt == "json":
             from iaso.hosts.neutral import as_json
 
-            return as_json(out)
+            return as_json(out, **self.extra)
         if self.fmt == "text":
             lines = [*out.agent_context, *out.owner_lines]
             if out.block:
@@ -138,8 +139,13 @@ def run_event(kind: str, data: dict[str, Any], *, host: str, fmt: str,
 
     def handler(ctx: Any) -> Rendered:
         event = event_from_data(kind, ctx.data, ctx.root, host, fmt)
+        extra: dict[str, Any] = {}
+        if host == "hermes" and kind == "prompt":
+            from iaso.hosts.hermes.tools import cut_level
+
+            extra["cut_level"] = cut_level(ctx.root, ctx.session_id, ctx.data.get("cut"))
         return Rendered(kind, handle_event(event, deadline=ctx.deadline, kept=ctx.kept,
-                                           display=display), fmt)
+                                           display=display), fmt, extra)
 
     return run_hook(EVENTS.get(kind, kind), handler,
                     stdin=io.StringIO(json.dumps(data)),
@@ -160,7 +166,8 @@ def hook_main(argv: list[str], start: float | None = None) -> int:
     fmt = str(opts.get("--format") or "claude")
     codex_tool = (host == "codex" and fmt == "claude" and not opts.get("--notify")
                   and rest[0] in ("pre-tool", "question-answer"))
-    if (kind is None and not codex_tool) or fmt not in FORMATS:
+    hermes_tool = host == "hermes" and rest[0] == "pre-tool"
+    if (kind is None and not codex_tool and not hermes_tool) or fmt not in FORMATS:
         sys.stderr.write(f"iaso: unknown hook event or format\n{_HOOK_USAGE}")
         return 2
     data: dict[str, Any] = {}
@@ -183,6 +190,10 @@ def hook_main(argv: list[str], start: float | None = None) -> int:
         from iaso.hosts.codex import tools
 
         return tools.run(rest[0], data, root=opts.get("--root"), start=start)
+    if hermes_tool:
+        from iaso.hosts.hermes.tools import pre_tool
+
+        return pre_tool(data, opts.get("--root"))
     if host in ("codex", "hermes") and rest[0] == "session-start":
         import importlib
 

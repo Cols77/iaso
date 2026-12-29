@@ -46,6 +46,9 @@ _stopped: set[str] = set()
 _children: set[str] = set()     # sessions of in-process child agents (delegation, review)
 _in_root: set[str] = set()      # sessions a hook has seen working inside ROOT (owner agents)
 _summaries: dict[str, str] = {}  # session -> the summary appended to its reply, not yet seen
+_hints: dict[str, list[str]] = {}   # session -> hints of the steps that went on, not yet shown
+_cut_level: dict[str, str] = {}     # session -> how hard a cut check bites, as iaso last said
+_cuts: dict[str, list[str]] = {}    # session -> the cut checks iaso has not been told of
 
 
 def _session_cwd() -> str:
@@ -245,8 +248,11 @@ def pre_llm_call(**kwargs: Any) -> dict[str, str] | None:
     _settle(session, None)  # the last reply ended without showing its summary
     _stopped.discard(session)  # a new owner message starts a new turn
     text = owner_text(str(kwargs.get("user_message") or ""))
-    out = _run("prompt", {"session_id": session, "text": text})
-    lines = [*_briefs.pop(session, []), *out["agent_context"]]
+    out = _run("prompt", {"session_id": session, "text": text,
+                          "cut": _cuts.pop(session, [])})
+    if out.get("cut_level"):
+        _cut_level[session] = str(out["cut_level"])
+    lines = [*_briefs.pop(session, []), *_hints.pop(session, []), *out["agent_context"]]
     return {"context": "\n".join(lines)} if lines else None
 
 
@@ -297,14 +303,36 @@ def pre_tool_call(**kwargs: Any) -> dict[str, str] | None:
     if out.get("cut") and tool == "terminal" \
             and not _WRITEISH.search(str(tool_input.get("command"))):
         return None   # SR-551: a cut check lets a terminal command through unless it writes
-    if out.get("cut"):   # SR-551: a cut check never lets a write-class tool through
-        return {"action": "block", "message": f"{out['cut']}: the check was cut, so this change "
-                                              "was not allowed; try again."}
+    session = _session(kwargs)
+    if out.get("cut"):   # SR-551: a cut check never lets a write-class tool through, unless the
+        level = _cut_level.get(session, "block")    # owner's levels say it only warns
+        if level != "off":
+            _cuts.setdefault(session, []).append(str(out["cut"]))
+        if level == "warn":
+            _hints.setdefault(session, []).append(
+                f"iaso: only a hint, nothing was stopped (guard.timeout): {out['cut']}, so this "
+                "change went through unchecked.")
+        return None if level in ("warn", "off") else {
+            "action": "block", "message": f"{out['cut']}: the check was cut, so this change "
+                                          "was not allowed; try again."}
     shown = out.get("hookSpecificOutput")
     shown = shown if isinstance(shown, dict) else {}
     reason = out.get("block") or (shown.get("permissionDecisionReason")
                                   if shown.get("permissionDecision") == "deny" else None)
-    return {"action": "block", "message": str(reason)} if reason else None
+    if reason:
+        return {"action": "block", "message": str(reason)}
+    if shown.get("additionalContext"):
+        _hints.setdefault(session, []).append(str(shown["additionalContext"]))
+    return None
+
+
+def transform_tool_result(**kwargs: Any) -> str | None:
+    """Hermes shows the agent nothing of a ``pre_tool_call`` that lets the call through, so the
+    step's hints follow its result; on a Hermes without this hook they come with the next
+    prompt."""
+    result = kwargs.get("result")
+    said = _hints.pop(_session(kwargs), []) if isinstance(result, str) else []
+    return "\n\n".join([result, *said]) if said else None
 
 
 def _answers(args: dict[str, Any], result: Any) -> tuple[list[dict[str, Any]], dict[str, str]]:
@@ -446,7 +474,8 @@ def post_llm_call(**kwargs: Any) -> None:
 HOOKS = (("on_session_start", on_session_start), ("pre_llm_call", pre_llm_call),
          ("post_tool_call", post_tool_call), ("pre_verify", pre_verify),
          ("transform_llm_output", transform_llm_output), ("post_llm_call", post_llm_call),
-         ("pre_tool_call", pre_tool_call), ("subagent_stop", subagent_stop),
+         ("pre_tool_call", pre_tool_call), ("transform_tool_result", transform_tool_result),
+         ("subagent_stop", subagent_stop),
          ("on_session_finalize", on_session_finalize))
 
 

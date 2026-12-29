@@ -28,9 +28,12 @@ or in your last message, is one only their eyes or hands can judge. Give it whol
 absolute path (`cd <folder> && ...`), what it shows, why it matters and what they asked for
 that it proves; never a bare `python app.py`.
 
-Open: `iaso intent open --wait` on the owner's words. It drafts the candidates (what will
-be done, what won't, assumptions labelled) and says which check it ran; act on that answer
-as iaso-clarify does (ready, ask, a choice question, couldn't check, waiting).
+Open: `iaso intent open --wait` on the owner's words. It first gives one question, how
+strictly iaso checks this loop; recommend an answer from the models you plan to use, with
+`--profile <trial|landing|full> --why <reason>`, ask it alone and as printed, then open again.
+It drafts the candidates (what will be done, what won't, assumptions labelled) and says which
+check it ran; act on that answer as iaso-clarify does (ready, ask, a choice question, couldn't
+check, waiting).
 In Codex the loop opens only from this thread's request as Codex's own hook recorded it. When
 `intent open` says none is recorded, tell the owner what it printed and stop: never record the
 message yourself (`iaso turn start`) to open the loop.

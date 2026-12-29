@@ -38,6 +38,7 @@ from iaso.hosts.common import (
     remove_file,
     remove_shared_block,
     self_recorded_count,
+    shared_argv,
     upsert_block,
     write_file,
 )
@@ -289,8 +290,9 @@ def install(root: Path, *, launcher: str = "auto", dry_run: bool = False,
             f"this Hermes profile's iaso plugin ({base}) is bound to {bound}: one iaso "
             f"project per Hermes profile. Run `iaso hosts uninstall hermes --root {bound}` "
             "there first, or use another profile (HERMES_HOME)")
-    upsert_block(root, context_file(root, HOST), instruction_block(argv, HOST, hooks=True),
-                 report, dry_run)
+    context = context_file(root, HOST)
+    block = instruction_block(shared_argv(root, context, argv), HOST, hooks=True)
+    upsert_block(root, context, block, report, dry_run)
     _write_plugin(root, base, argv, report, dry_run)
     _remove_plugin(root, root / LEGACY_DIR, report, dry_run)   # the old project copy
     report.lines.append(

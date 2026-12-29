@@ -34,6 +34,8 @@ def test_the_scale_follows_the_failures_in_a_row(repo: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"v": 1, "consecutive": 2, "last": {}}), encoding="utf-8")
     assert worker.budget_scale_for(repo, "s1") == 3
+    path.write_text(json.dumps({"v": 1, "consecutive": 40, "last": {}}), encoding="utf-8")
+    assert worker.budget_scale_for(repo, "s1") == 4     # report-39f53dd5: it grew for good
 
 
 def test_a_cascade_kind_also_runs_with_the_larger_budget(repo: Path, monkeypatch) -> None:

@@ -103,10 +103,13 @@ if (!gate || gate.exitCode !== 0) {
 
 // Build: the acceptance tests first, now that the build stage allows them, then one pipeline per item
 phase('Build')
+const band = (said) => 'iaso intent progress --task "' + said + '" --done 1 --total 3' + SESSION
 const accept = await agent([
   STATE, '', WORKTREE, '', HEAVY, '', QUESTION, '',
   'The plan gate passed: the loop is at build, where code and tests may change. The plan:', planText, '',
   'Write the acceptance tests the reviewed plan names, from the examples of each requirement (iaso show <SR>), each marked with its requirement. Run them under the lock: they must FAIL now for the right reason (the feature is missing), never for a typo. Write no implementation.',
+  'First tell the owner band the build began: ' + band('building, 0 of ' + plan.length + ' items checked'),
+  'If you cannot write them, tell it that instead: ' + band('build stopped at the acceptance tests'),
   'Return ok and a finding naming the test files.',
 ].join('\n'), { label: 'acceptance tests', phase: 'Build', model: LEVEL.sonnet, schema: STEP })
 if (!accept || !accept.ok) {
@@ -128,10 +131,12 @@ const buildPrompt = (it, earlier) => [
   earlier ? '\nThe first build failed. Its tests or review found: ' + earlier + '\nFix exactly that.' : '',
   'Return ok and a finding (what you changed, in plain words).',
 ].join('\n')
+let checks = 0   // items build at once: counted as each check starts
 const checkPrompt = (it, built) => [
   STATE, 'You test and review; you do not implement.', '', WORKTREE, '', HEAVY, '',
   itemText(it), 'The builder says: ' + built.finding, '',
   'Run the item tests under the lock, then review the diff (git diff HEAD) against the examples of the requirement (iaso show ' + (it.sr || '<SR>') + '). Other items are built in the same tree at the same time: judge only what this item changed. Say ok only if the tests pass and this item does what every example says and nothing else.',
+  'Then report it to the owner band: ' + band('building, ' + (checks += 1) + ' of ' + plan.length + ' items checked'),
   'Return ok and a finding (what failed or what you checked).',
 ].join('\n')
 
@@ -157,6 +162,9 @@ outcomes.forEach((o, i) => {
 })
 if (failed.length || questions.length) {
   log('Build left ' + failed.length + ' failed items and ' + questions.length + ' questions: stopping before Prove')
+  const open = [...failed, ...questions].map((f) => f.id).join(', ')
+  await agent(WORKTREE + '\nRun only this, it tells the owner the build stopped: ' + band('build stopped at ' + open),
+    { label: 'report the stop', phase: 'Build', model: LEVEL.sonnet })
   return { built, failed, questions, done: false }
 }
 

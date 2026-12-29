@@ -25,7 +25,7 @@ def _opened(repo: Path) -> Path:
     data["intent"] = "INT-001"
     data["stages"]["clarify"] = {"state": "passed"}
     files.write_json_atomic(path, data)
-    gate.close(repo, OLD, DIGEST, gate.INTENT_CHANGE)
+    gate.close(repo, OLD, DIGEST, "your request is being checked")
     return path
 
 

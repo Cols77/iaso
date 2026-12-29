@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 UPDATABLE = {"intent": ("readback", "will", "wont", "assumptions", "title", "problem"),
              "requirement": ("statement", "title", "examples", "add_examples", "proof",
                              "guards"),
-             "decision": ("chosen", "alternatives", "rationale", "title")}
+             "decision": ("chosen", "alternatives", "rationale", "title", "recommended")}
 
 
 def check_quote(core: Core, prompt: str, quote: str) -> Mapping[str, Any]:
@@ -329,6 +329,10 @@ class _Plan:
                 out[key] = _guards(value, f"{record.id}.guards")
             else:
                 out[key] = " ".join(str(value).split())
+        now = {**record.fields, **out}
+        if "recommended" in out and out["recommended"] not in [now.get("chosen"),
+                                                               *(now.get("alternatives") or [])]:
+            raise CaptureError(f"{record.id}: recommended must be an option")
         return out
 
 
@@ -342,13 +346,14 @@ UNCHECKED_NOTE = ("quote not checked (no --prompt): it is kept as the agent's qu
 
 def _check_quotes(core: Core, plan: _Plan, prompt: str | None) -> bool:
     """Check every quote the document stores as the owner's words against the logged
-    prompt (before anything is written), and pin each example quote to that prompt
-    (``prompt`` on the example; R8 A: triage counts only verified words). Returns whether
+    prompt (before anything is written), and pin each example or decision quote to that
+    prompt (``prompt`` on it; R8 A: triage counts only verified words). Returns whether
     a quote was left unchecked: no ``--prompt`` was given."""
     examples = [e for item in plan.requirements for e in item["fields"]["examples"]
                 if e.get("quote")]
     added = [e for _, changes in plan.updates for e in changes.get("examples") or []
              if e.get("quote") and not e.get("prompt")]
+    decisions = [d["fields"] for d in plan.decisions if d["fields"].get("quote")]
     if not prompt:
         return plan.intent is not None or bool(examples) or bool(added)
     from iaso.approvals import quote_in_prompt
@@ -367,6 +372,9 @@ def _check_quotes(core: Core, plan: _Plan, prompt: str | None) -> bool:
     for example in added:  # an update keeps earlier examples' quotes as they were
         if quote_in_prompt(normalize_text(str(example["quote"])), text):
             example["prompt"] = prefix
+    for fields in decisions:  # report-a707e125: so the judge is shown the message; a quote of an
+        if quote_in_prompt(normalize_text(fields["quote"]), text):  # answer stays unpinned
+            fields["prompt"] = prefix
     return False
 
 
@@ -455,10 +463,16 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
         lines += _inflight_preview(core, plan, backend)
         return CaptureResult(lines=tuple(lines), dry_run=True)
 
-    # one reservation per prefix for the whole read-back (sp6 4.2)
-    core.store.prereserve("intent", 1 if plan.intent is not None else 0)
-    core.store.prereserve("requirement", len(plan.requirements))
-    core.store.prereserve("decision", len(plan.decisions))
+    # one reservation for the whole read-back (sp6 4.2), the early conflicts' decisions included
+    foreseen = 0
+    if plan.updates:
+        with contextlib.suppress(Exception):   # advisory: after the write the check says it
+            from iaso.awareness.early import foreseen as conflicts_of
+
+            foreseen = conflicts_of(core, plan.updates)
+    core.store.prereserve({"intent": int(plan.intent is not None),
+                           "requirement": len(plan.requirements),
+                           "decision": len(plan.decisions) + foreseen})
     statuses_before = core.status([rid for rid, _ in plan.updates]) if plan.updates else {}
     written: list[str] = []
     links: list[str] = []
@@ -571,6 +585,10 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
             lines += ideas.put_off(core.root, plan.later, str(intent_id), plan.intent_supersedes)
         except (OSError, ValueError) as exc:   # the records are written: say it, undo nothing
             lines.append(f"iaso: the parts put off are not in the ideas: {exc}")
+    if written or updated:
+        from iaso.understand.lineage import unlinked_lines
+
+        lines += unlinked_lines(core, prompt_digest)
     lines += levels.hints(core.root)
     result = CaptureResult(written=tuple(written), updated=tuple(updated),
                            needs_owner_again=tuple(again), links=tuple(links),

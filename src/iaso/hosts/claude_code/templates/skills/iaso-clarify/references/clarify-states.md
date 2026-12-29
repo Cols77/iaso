@@ -27,15 +27,11 @@ owner's message and says which of these things happened:
   their request has not finished, and stop. On an ordinary message `waiting` means iaso's
   judge is still reading the records: go on with the work and run it again before the turn
   ends.
-- held (the request changes a record the owner confirmed and no intent loop ran for it): the
-  line names the record and its examples; build nothing, stop, and tell the owner in
-  one line that edits are held until they type `/iaso intent <their words>`, which opens the
-  loop for it, or `/iaso go`, which releases them. You cannot open it for them.
 
 With `--json` the answer is `{state, message_digest, lines}` (and `questions` on
-`ask`); `state` is `ready`, `ask`, `couldnt_check`, `waiting` or
-`held`. `message_digest` is the sha256 of the owner's message: the `<digest>` that `--prompt`
-takes (12 or more hex digits are enough).
+`ask`); `state` is `ready`, `ask`, `couldnt_check` or
+`waiting`. `message_digest` is the sha256 of the owner's message: the `<digest>` that
+`--prompt` takes (12 or more hex digits are enough).
 
 Once you are past that, `{iaso} clarify "<the request>"` says the depth, what confirmed
 records already answer, and (with `--questions q.json`, see

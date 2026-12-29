@@ -128,3 +128,20 @@ def test_a_proof_put_off_asks_nothing_and_never_reads_as_agreed(
 def test_without_a_settings_file_two_opening_questions_are_still_refused(repo: Path) -> None:
     cmd_intent.open_loop(repo, "s1", DIGEST)
     assert "one per call" in _ask(repo, 2)
+
+
+@pytest.mark.parametrize("profile, stops", [("full", True), ("landing", False), ("trial", False)])
+def test_these_checks_follow_the_three_profiles(
+        intent: Path, assumption: str, warns: None, gate: list[str], capsys, profile: str,
+        stops: bool) -> None:
+    levels.machine_file().write_text(f"preset: {profile}\n", encoding="utf-8")
+    assert _verify(intent, "--line", "SR-040", "--env") == 0
+    capsys.readouterr()
+    assert (_run(intent, *gate) != 0) is stops
+    assert ("only a hint" in capsys.readouterr().err) is not stops
+    ours = ["gate.verification-plan", "gate.real-environment", "gate.probe", "gate.sketch",
+            "gate.form", "gate.live-proof", "gate.assumptions", "gate.fix-scope", "ask.problem",
+            "ask.one-at-a-time", "ask.defects"]
+    assert {levels.level(n, intent) for n in ours} == {"block" if stops else "warn"}
+    # a proof put off is not agreed at a hint, so the merge's own check still finds it
+    assert levels.level("merge.proof", intent) == ("warn" if profile == "trial" else "block")

@@ -146,9 +146,9 @@ def route(core: Any) -> str:
             f"on {ISSUES_REPO}, with nothing of this project)")
 
 
-def _git(cwd: Path, *args: str, check: bool = True) -> str:
+def _git(cwd: Path, *args: str, check: bool = True, env: dict[str, str] | None = None) -> str:
     done = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True,
-                          encoding="utf-8")
+                          encoding="utf-8", env=env)
     if check and done.returncode:
         raise RuntimeError(f"git {args[0]} failed: {(done.stderr or done.stdout).strip()}")
     return done.stdout
@@ -874,8 +874,10 @@ def _commit(wt: Path, wt_core: Any, case: dict[str, Any], model: str) -> None:
     text += (f"\n\nSR: {', '.join(srs)}" if srs else "") + _coauthor(model)
     with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as f:
         f.write(text)
-    try:
-        _git(wt, "commit", "-q", "-F", f.name)
+    from iaso.launcher import repo_hooks_env
+
+    try:    # the one commit of a worker that the repository's own checks must see
+        _git(wt, "commit", "-q", "-F", f.name, env=repo_hooks_env())
     finally:
         Path(f.name).unlink(missing_ok=True)
 

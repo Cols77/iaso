@@ -154,10 +154,13 @@ def test_a_folder_a_live_process_names_survives_the_sweep_and_a_run_sweeps_at_it
     from iaso.verify import runner
 
     monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
-    old, by_cmd, by_env = (tmp_path / f"iaso-pytest-{n}" for n in ("old", "cmd", "env"))
-    for d in (old, by_cmd, by_env):
+    old, by_cmd, by_env, young = (tmp_path / f"iaso-pytest-{n}"
+                                  for n in ("old", "cmd", "env", "young"))
+    others = [tmp_path / "iaso-eval-a", tmp_path / "pytest-of-u" / "pytest-7"]
+    for d in (old, by_cmd, by_env, young, *others):
         (d / "sub").mkdir(parents=True)
-        os.utime(d, (time.time() - 2 * 86400,) * 2)
+        os.utime(d, (time.time() - 2 * 3600,) * 2)      # two hours: these are left for a day
+    os.utime(young, None)
     cmd = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)",
                             f"--basetemp={by_cmd}"])
     env = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"],
@@ -167,7 +170,8 @@ def test_a_folder_a_live_process_names_survives_the_sweep_and_a_run_sweeps_at_it
     finally:
         cmd.kill()
         env.kill()
-    assert not old.exists() and by_cmd.exists()
+    assert not old.exists() and by_cmd.exists() and young.exists()
+    assert all(d.exists() for d in others)
     assert by_env.exists() or sys.platform == "win32"   # Windows cannot read another's environment
 
 

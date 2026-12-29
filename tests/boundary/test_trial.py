@@ -339,7 +339,7 @@ def test_a_warning_never_skips_the_checks_of_the_calls_after_it(
     assert _denied(json.loads(capsys.readouterr().out))
 
 
-def test_a_host_that_shows_only_refusals_gets_the_warning_with_the_next_prompt(
+def test_a_host_with_several_files_in_one_call_gets_the_warning_with_that_call(
         repo: Path, running, capsys: pytest.CaptureFixture[str]) -> None:
     import time
 
@@ -349,9 +349,9 @@ def test_a_host_that_shows_only_refusals_gets_the_warning_with_the_next_prompt(
     neutral.run_tool_guard({"session_id": "s1", "cwd": str(repo)},
                            [("Edit", {"file_path": str(repo / "src/x.py")})],
                            root=str(repo), start=time.monotonic())
-    assert not _denied(json.loads(capsys.readouterr().out or "{}"))
-    (kept,) = repo.rglob("agent_notes.json")
-    assert "INT-001 is at plan" in kept.read_text(encoding="utf-8")
+    out = json.loads(capsys.readouterr().out)
+    assert not _denied(out)
+    assert "INT-001 is at plan" in out["hookSpecificOutput"]["additionalContext"]
 
 
 def test_a_record_changed_at_build_reopens_its_gates(
