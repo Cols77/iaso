@@ -64,8 +64,7 @@ def _last_model_version(core: Core) -> str | None:
     def decider(entry: LogEntry) -> bool:
         return str(entry.payload.get("backend") or "").startswith("judge:")
 
-    last = log.last_of(core.paths, "events", ("judgment",), decider,
-                       order=getattr(core, "_order", None))
+    last = log.last_of(core.paths, "events", ("judgment",), decider)
     return (str(last.payload["backend"]).split(":", 1)[1] or None) if last else None
 
 

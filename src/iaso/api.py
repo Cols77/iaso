@@ -34,7 +34,7 @@ class Core:
         self.store = Store(self.paths)
         self._config: Config | None = None
         self._events: list[LogEntry] | None = None
-        self._order: list[tuple[str, str, int]] | None = None   # log.chain_order, this pass
+        self._order: list[tuple[str, str, int]] | None = None   # log.chain_order, no bulk
         self._words: list[LogEntry] | None = None
         self._checked: Any = None       # what confirm.checked found of these events
         self._watched: list[str] = []       # log.watched and log.signs, as of what is held
@@ -90,7 +90,7 @@ class Core:
         and ``events_of`` reads them."""
         self._look()
         if self._events is None:
-            self._order = self._order or _log.chain_order(self.paths, "events")
+            self._order = self._order or _log.chain_order(self.paths, "events", bulk=False)
             wanted = {kind for _, kind, _ in self._order} - _log.BULK_KINDS
             own = _log.read_kinds(self.paths, "events", wanted, order=self._order)
             held = {e.digest for e in own}      # DEC-116: the owner's words other checkouts hold
@@ -131,9 +131,11 @@ class Core:
         self._look()
         if self._events is not None and wanted.isdisjoint(_log.BULK_KINDS):   # already paid for
             return [e for e in self._events if e.kind in wanted]
-        if self._order is None:   # the log's order, without payloads, until forget_log
-            self._order = _log.chain_order(self.paths, "events")
-        own = _log.read_kinds(self.paths, "events", wanted, order=self._order)
+        bulk = wanted & _log.BULK_KINDS     # their order is read for the one who names them only
+        if self._order is None and not bulk:   # the log's order, no payloads, until forget_log
+            self._order = _log.chain_order(self.paths, "events", bulk=False)
+        own = _log.read_kinds(self.paths, "events", wanted,
+                              order=None if bulk else self._order)
         if not wanted & _log.OWNER_WORDS_KINDS:
             return own
         held = {e.digest for e in own}
