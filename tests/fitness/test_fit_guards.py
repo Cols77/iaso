@@ -100,15 +100,20 @@ def test_ex5_a_copy_iaso_cannot_be_sure_of_is_only_listed(agent: Path, why: str)
 
 
 @pytest.mark.sr("SR-533")
-def test_ex6_attempt_an_agents_own_copy_is_no_way_round_a_stage_or_the_merge_hold(
+def test_ex6_ex9_attempt_an_agents_own_copy_is_no_way_round_the_merge_hold(
         tmp_path: Path) -> None:
     """A copy made with git is as free, and its merge as held, as one the one command makes."""
-    from mergedriver.mdhelpers import commit_all, make_repo
+    from mergedriver.mdhelpers import commit_all, ex, iaso, make_repo, record, write_record
 
     from iaso import stages
     from iaso.boundary.premerge import install_hook
 
     root = make_repo(tmp_path / "main")
+    write_record(root, record(statement="A relay pins every stated record.", examples=[ex(1)]))
+    (root / "src").mkdir()
+    (root / "src" / "a.py").write_text("x = 1\n", encoding="utf-8")
+    assert iaso(root, "link", "SR-005", "implemented_by", "src/a.py").returncode == 0
+    commit_all(root, "SR-005")
     install_hook(root, sys.executable)
     loop = workcopy.make(root, "intent", "q", {"session": "s1"})
     stages.set_stage(loop, "INT-001", "clarify")
@@ -120,7 +125,7 @@ def test_ex6_attempt_an_agents_own_copy_is_no_way_round_a_stage_or_the_merge_hol
         return denied(pretool.decide(loop, "s1", "Edit", {"file_path": str(copy / "src/mul.py")}))
 
     assert "is frozen" in edit(loop) and edit(by_git) == edit(by_command)
-    (by_git / "src").mkdir(exist_ok=True)
+    (by_git / "src" / "a.py").write_text("x = 2\n", encoding="utf-8")     # SR-005 not touched
     (by_git / "src" / "mul.py").write_text("def mul(a, b):\n    return a * b\n", "utf-8")
     commit_all(by_git, "code no requirement owns")
     (root / "notes.txt").write_text("main\n", encoding="utf-8")
@@ -129,8 +134,9 @@ def test_ex6_attempt_an_agents_own_copy_is_no_way_round_a_stage_or_the_merge_hol
     merged = subprocess.run(["git", "merge", "--no-edit", "x"], cwd=root, text=True,
                             capture_output=True, encoding="utf-8")
     assert merged.returncode != 0 and git(root, "rev-parse", "HEAD") == head
-    assert "untraced source" in merged.stdout + merged.stderr
-    assert "src/mul.py" in merged.stdout + merged.stderr
+    said = merged.stdout + merged.stderr
+    assert "untraced source" in said and "src/mul.py" in said
+    assert "links this merge leaves stale" in said and "SR-005#" in said
 
 
 @pytest.mark.sr("SR-533")
