@@ -882,7 +882,8 @@ def fork_claim(core: Any, default: str, records: Mapping[str, Mapping[str, str]]
 def others(core: Any, *, allow_git: bool = False, deadline: Any = None
            ) -> tuple[str | None, list[dict[str, Any]]]:
     """``(this branch, the active claims of every other branch)``, the default branch's
-    changes since this branch started included (``fork_claim``)."""
+    changes since this branch started included (``fork_claim``), without the versions this
+    branch's own history already holds."""
     from iaso.awareness.publish import default_branch
 
     root = Path(core.root)
@@ -894,6 +895,9 @@ def others(core: Any, *, allow_git: bool = False, deadline: Any = None
     live = (active(root, data, default=default, allow_git=allow_git, deadline=deadline,
                    paths=record_paths(core)) if data.get("claims") else [])
     out = [c for c in live if c.get("branch") != me.branch]
+    if me.branch != default:    # merged into this branch: nothing left to choose here either
+        out = _unlanded(root, out, default=default, default_tip=me.head, allow_git=allow_git,
+                        deadline=deadline, paths=record_paths(core))
     landed = since_fork(core, allow_git=allow_git, deadline=deadline)
     if landed:
         # a record the default branch still claims (an edit not committed yet) is read
