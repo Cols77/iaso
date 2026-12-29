@@ -342,6 +342,107 @@ def test_the_evaluator_gets_no_key_but_its_login_and_the_judges(monkeypatch, tmp
     assert all(got["HOME"] == "/h" for got in seen)
 
 
+def _env_given(monkeypatch, tmp_path: Path, env: dict, host: str = "claude") -> dict:
+    """The environment the evaluator's own process gets when iaso's has ``env``."""
+    seen = []
+
+    def fake_run(argv, **kw):
+        seen.append(kw["env"])
+        return subprocess.CompletedProcess(argv, 0, json.dumps({"result": "ok"}), "")
+
+    monkeypatch.setattr(run.subprocess, "run", fake_run)
+    if host == "codex":
+        run._codex_call("codex", tmp_path, "hi", model="", resume=False, system="", timeout_s=5,
+                        env=env, extra=[], answer=tmp_path / "answer.txt")
+    else:
+        run._claude_call("claude", tmp_path, "hi", model="haiku", session_id=None, system="",
+                         timeout_s=5, env=env, max_turns=None, extra=[], tools=[])
+    return seen[0]
+
+
+@pytest.mark.sr("SR-344")
+@pytest.mark.parametrize("host", ["claude", "codex"])
+def test_the_evaluator_gets_no_secret_under_another_usual_name(monkeypatch, tmp_path, host):
+    """report-95c8be62: not every secret's name ends in _API_KEY or _TOKEN."""
+    secrets = ("OAUTH_CLIENT_SECRET", "AWS_SECRET_ACCESS_KEY", "AWS_ACCESS_KEY_ID",
+               "AWS_BEARER_TOKEN_BEDROCK", "GITHUB_PAT", "DB_PASSWORD", "IASO_WORKER",
+               "PGPASSWORD", "MYSQL_PWD", "SMTP_PASS", "SSH_PASSPHRASE", "NPM_CONFIG__AUTHTOKEN",
+               "NGROK_AUTHTOKEN", "STRIPE_API_KEYS", "GITHUB_TOKENS", "APP_SECRETS")
+    needed = {"CODEX_HOME": str(tmp_path), "HTTPS_PROXY": "p", "SSL_CERT_FILE": "c",
+              "GOPATH": "g", "SSH_KEY_PATH": "k", "PWD": "/w", "OLDPWD": "/o",
+              "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "9", "MAX_THINKING_TOKENS": "9",
+              "CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS": "9", "GIT_CONFIG_COUNT": "1",
+              "GIT_CONFIG_KEY_0": "safe.directory", "GIT_CONFIG_VALUE_0": "*"}
+    got = _env_given(monkeypatch, tmp_path, {**dict.fromkeys(secrets, "x"), **needed}, host)
+    assert not set(secrets) & set(got)
+    assert needed.items() <= got.items()
+
+
+@pytest.mark.sr("SR-344")
+@pytest.mark.parametrize("login", [
+    {"GIT_CONFIG_KEY_0": "url.https://x-access-token:FAKE@github.com/.insteadOf",
+     "GIT_CONFIG_VALUE_0": "https://github.com/"},
+    {"GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
+     "GIT_CONFIG_VALUE_0": "AUTHORIZATION: basic FAKE"},
+    {"GIT_CONFIG_PARAMETERS": "'http.extraheader'='AUTHORIZATION: basic FAKE'"}])
+def test_the_evaluator_gets_no_login_from_gits_settings(monkeypatch, tmp_path, login):
+    got = _env_given(monkeypatch, tmp_path, {"GIT_CONFIG_COUNT": "1", **login, "GOPATH": "g"})
+    assert "GOPATH" in got and not [k for k in got if k.startswith("GIT_CONFIG")]
+
+
+@pytest.mark.sr("SR-344")
+def test_the_evaluator_keeps_the_login_its_provider_is_set_to(monkeypatch, tmp_path):
+    aws = {"AWS_SECRET_ACCESS_KEY": "a", "ACME_KEY": "k", "OTHER_KEY": "o"}
+    bedrock = _env_given(monkeypatch, tmp_path, {**aws, "CLAUDE_CODE_USE_BEDROCK": "1"})
+    assert "AWS_SECRET_ACCESS_KEY" in bedrock and "ACME_KEY" not in bedrock
+    config = tmp_path / "config.toml"
+    config.write_text('model_provider = "acme"\n[model_providers.acme]\nenv_key = "ACME_KEY"\n'
+                      '[model_providers.other]\nenv_key = "OTHER_KEY"\n')
+    env = {**aws, "CODEX_HOME": str(tmp_path)}
+    assert set(aws) & set(_env_given(monkeypatch, tmp_path, env, "codex")) == {"ACME_KEY"}
+    config.write_text('model_provider = "amazon-bedrock"\n')
+    assert set(aws) & set(_env_given(monkeypatch, tmp_path, env, "codex")) == {
+        "AWS_SECRET_ACCESS_KEY"}
+
+
+@pytest.mark.sr("SR-344")
+@pytest.mark.parametrize("switch,kept", [
+    ("CLAUDE_CODE_USE_BEDROCK", "AWS_SECRET_ACCESS_KEY"),
+    ("CLAUDE_CODE_USE_MANTLE", "AWS_SECRET_ACCESS_KEY"),
+    ("CLAUDE_CODE_USE_ANTHROPIC_AWS", "AWS_SECRET_ACCESS_KEY"),
+    ("CLAUDE_CODE_USE_FOUNDRY", "AZURE_CLIENT_SECRET")])
+def test_a_cloud_login_is_kept_only_when_its_switch_is_on(monkeypatch, tmp_path, switch, kept):
+    """report-95c8be62: Claude Code logs in to each of these with the cloud's own variables."""
+    cloud = {"AWS_SECRET_ACCESS_KEY": "a", "AZURE_CLIENT_SECRET": "z"}
+    on = _env_given(monkeypatch, tmp_path, {**cloud, switch: "1"})
+    assert set(cloud) & set(on) == {kept}
+    off = _env_given(monkeypatch, tmp_path, {**cloud, switch: "0"})
+    assert not set(cloud) & set(off)
+
+
+@pytest.mark.sr("SR-344")
+def test_the_evaluator_keeps_the_client_certificate_claude_logs_in_with(monkeypatch, tmp_path):
+    mtls = {"CLAUDE_CODE_CLIENT_CERT": "c", "CLAUDE_CODE_CLIENT_KEY": "k",
+            "CLAUDE_CODE_CLIENT_KEY_PASSPHRASE": "p"}
+    assert mtls.items() <= _env_given(monkeypatch, tmp_path, mtls).items()
+
+
+@pytest.mark.sr("SR-344")
+@pytest.mark.parametrize("host", ["claude", "codex"])
+def test_a_named_key_does_not_keep_the_secrets_its_name_begins(monkeypatch, tmp_path, host):
+    """report-95c8be62: the project chooses the judge's name, so as a prefix it let others in."""
+    (tmp_path / "config.toml").write_text(
+        'model_provider = "acme"\n[model_providers.acme]\nenv_key = "ACME_KEY"\n')
+    others = {"TEAM_KEY_ADMIN_TOKEN": "x", "ACME_KEY_ADMIN_TOKEN": "x",
+              "OPENROUTER_API_KEY_ADMIN": "x"}
+    env = {**others, "TEAM_KEY": "j", "ACME_KEY": "k", "OPENROUTER_API_KEY": "r",
+           run.EVAL_JUDGE_ENV: "TEAM_KEY", "CODEX_HOME": str(tmp_path)}
+    got = _env_given(monkeypatch, tmp_path, env, host)
+    assert not set(others) & set(got)
+    assert {"TEAM_KEY", "OPENROUTER_API_KEY"} <= set(got)
+    assert ("ACME_KEY" in got) == (host == "codex")
+
+
 def _pre_tool(scratch: Path, tool: str, tool_input: dict) -> str:
     """What the scratch repository's registered PreToolUse hooks answer for one call."""
     groups = json.loads((scratch / ".claude" / "settings.json").read_text())["hooks"]["PreToolUse"]
@@ -381,3 +482,27 @@ def test_the_scratch_hook_matches_the_tools_and_time_limit_the_plugin_does(tmp_p
     (scratch,) = [g for g in settings["hooks"]["PreToolUse"] if g["matcher"] == group["matcher"]]
     # report-be4231dc: a hung pre-tool hook is cut as soon as the plugin's would be
     assert scratch["hooks"][0]["timeout"] == group["hooks"][0]["timeout"]
+
+
+@pytest.mark.sr("SR-344")
+def test_the_agent_keeps_the_key_variable_the_repositorys_judge_names(monkeypatch, tmp_path):
+    """report-95c8be62: the judge's key may have a name of its own; a case's agent reaches it."""
+    from iaso.capture.configfile import update_section
+    from iaso.commands import init_repo
+
+    root = tmp_path / "root"
+    root.mkdir()
+    init_repo(root)
+    update_section(root, "judgment", {"backend": "judge",
+                                      "judge": {"credential_env": "TEAM_API_KEY"}})
+    monkeypatch.setenv("TEAM_API_KEY", "j")
+    monkeypatch.setenv("OTHER_KEY", "o")
+    given = []
+
+    def claude(*args, env, **kw):
+        given.append(env)
+        return {"text": "ok", "session_id": "s1", "error": "", "capped": False}
+
+    go(tmp_path, claude)
+    got = _env_given(monkeypatch, tmp_path, given[0])
+    assert got.get("TEAM_API_KEY") == "j" and "OTHER_KEY" not in got

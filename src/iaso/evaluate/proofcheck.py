@@ -393,7 +393,9 @@ def _evaluate(root: Path, name: str, subject: str, model: str, minutes: int, cla
             system = BRIEF + live(root, binary, env, "codex" if codex else "claude")
             message = f"{subject}\nThe built tree is at {root}."
         from iaso.config import load_config, model_of
+        from iaso.judgment.decider import credential_env
 
+        env[runmod.EVAL_JUDGE_ENV] = credential_env(load_config(root))
         began = time.monotonic()
         if codex:
             chosen = model_of(load_config(root), model, "codex")
