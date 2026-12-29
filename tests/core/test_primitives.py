@@ -173,7 +173,9 @@ def test_every_route_names_a_module_path() -> None:
                 # SR-646: `iaso ideas`, the ledger of draft ideas
                 "ideas",
                     # SR-664: `iaso overview`, where the project stands
-                    "overview"}
+                    "overview",
+                    # SR-706: `iaso levels`, how hard each check bites here
+                    "levels"}
     assert set(cli.ROUTES) == expected
     for module in cli.ROUTES.values():
         assert re.fullmatch(r"iaso(\.[a-z_]+)+", module)

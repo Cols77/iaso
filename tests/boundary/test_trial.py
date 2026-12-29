@@ -56,7 +56,7 @@ from iaso.capture import proof
 from iaso.capture.capture import capture
 from iaso.hosts.claude_code import pretool
 
-pytestmark = pytest.mark.sr("SR-703")
+pytestmark = pytest.mark.sr("SR-706", "SR-707")
 RULES = {"links": "turn.links", "stages": "guard.stage", "wording": "ask.version",
          "readings": "ask.judge"}
 LIMIT = "only the pages visitors load"

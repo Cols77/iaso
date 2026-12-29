@@ -59,7 +59,7 @@ fi
 state=
 while IFS= read -r line || [ -n "$line" ]; do state="$state$line"; done < "$file"
 case "$state" in
-  *'"holds": "no"'*) exit 0 ;;   # this check only warns here: iaso's Python hook says it
+  *'"holds": "no"'*) exit 0 ;;   # this check only warns here: iaso's edit hook says it
   *'"state": "closed"'*|*'"state":"closed"'*) ;;
   *) exit 0 ;;
 esac
