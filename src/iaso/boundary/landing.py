@@ -23,7 +23,7 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import UTC
 from pathlib import Path
 from typing import Any
@@ -257,7 +257,12 @@ def _in_use(path: Path) -> bool:
     return text is not None and str(path) in text
 
 
-def sweep_eval_scratch(root: Path, older_than_s: float = 86400, *,
+SCRATCH = ("iaso-eval-*", "iaso-proof-*", "iaso-cov-*", "iaso-pytest-*",
+           "pytest-of-*/pytest-[0-9]*")
+
+
+def sweep_eval_scratch(root: Path, older_than_s: float = 86400,
+                       names: Sequence[str] = SCRATCH, *,
                        now: float | None = None) -> list[str]:
     """Report report-0ab44aff, SR-301: the evaluator's leftover ``iaso-eval-*`` folders in the
     temp folder, untouched for a day, are removed unless one holds a worktree of this repository
@@ -271,9 +276,7 @@ def sweep_eval_scratch(root: Path, older_than_s: float = 86400, *,
     held = worktrees(root)
     gone: list[str] = []
     tmp = Path(tempfile.gettempdir())
-    found = [*tmp.glob("iaso-eval-*"), *tmp.glob("iaso-proof-*"), *tmp.glob("iaso-cov-*"),
-             *tmp.glob("iaso-pytest-*"), *tmp.glob("pytest-of-*/pytest-[0-9]*")]
-    for path in sorted(found):
+    for path in sorted(p for name in names for p in tmp.glob(name)):
         try:
             if not path.is_dir() or path.is_symlink() or path.stat().st_mtime >= cutoff:
                 continue
