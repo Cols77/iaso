@@ -303,8 +303,9 @@ def intent_lines(ctx: HookContext, core: Any, index: Mapping[str, Any],
             flagged[judgment.subject] = {"backend": judgment.backend, "tier": judgment.tier,
                                          "confidence": judgment.confidence}
             subject = index.get(judgment.subject)
-            said = (f"iaso: this may change {judgment.subject} (confirmed). If it does, read "
-                    "back the change and ask before editing; if not, proceed.")
+            said = (f"iaso: this may change {judgment.subject} (confirmed). If it does, ask "
+                    "the owner about it now, naming the record and the change; edits go on "
+                    "meanwhile. If not, proceed.")
             if levels.stop("ask.change", said, core.root, about=judgment.subject, hint=(
                     f"this may change {judgment.subject} (confirmed): if it does, bring the "
                     "record up to date with the work and say so in your reply")):
@@ -323,8 +324,8 @@ def intent_lines(ctx: HookContext, core: Any, index: Mapping[str, Any],
     if compare and levels.level("ask.change", core.root) == levels.BLOCK:
         out.append(Line("iaso: compare this request with the confirmed examples of "
                         + ", ".join(compare)
-                        + "; if it contradicts or extends them, read back the change and ask "
-                        "before editing.", subject="compare:" + ",".join(compare),
+                        + "; if it contradicts or extends them, ask the owner about it now; "
+                        "edits go on meanwhile.", subject="compare:" + ",".join(compare),
                         state=",".join(seen_key(index[i], statuses.get(i)) for i in compare)))
     return out, flagged
 
@@ -551,13 +552,6 @@ def _handle(ctx: HookContext, *, verify: Any = LAZY, backend: Any = LAZY) -> Hoo
         turn = read_json(turn_path)
         if isinstance(turn, dict):
             write_json_atomic(turn_path, {**turn, "flagged": list(flagged), "flags": flagged})
-        from iaso.understand import clarify, gate
-
-        # SR-378 EX-3, SR-225: an ordinary request that changes a confirmed record holds edits
-        # until the owner answers or types /iaso go; a commanded one is held by its check
-        hold = clarify.intent_change_hold(core, ctx.session_id, digest)
-        if hold and clarify.commanded_words(text) is None:
-            gate.close(ctx.root, ctx.session_id, digest, hold)
     asks = levels.level("ask.change", core.root) == levels.BLOCK
     hint = escalation_hint(core, index, strong, list(flagged)) if strong and asks else None
     from iaso.present import insights  # SR-374: the intent when not named, a known issue

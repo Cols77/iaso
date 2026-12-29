@@ -69,5 +69,5 @@ def test_the_refusal_names_the_command_and_forbids_another_way(repo: Path) -> No
     out = pretool.decide(repo, SESSION, "Bash", {"command": "rm src/a.py"})
     why = out["hookSpecificOutput"]["permissionDecisionReason"]
     low = why.lower()
-    assert "rm" in low and "question" in low and "tests" in low, why
+    assert "`rm" in low and "your request is being checked" in low and "tests" in low, why
     assert "python -c" in low and "another way" in low, why
