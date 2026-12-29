@@ -294,6 +294,7 @@ class EvidenceHistory:
     def __init__(self) -> None:
         self.inactive: set[tuple[str, str]] = set()
         self.cutoffs: dict[tuple[str, str], str] = {}
+        self.reopened: dict[tuple[str, str], set[str]] = {}    # wordings linked after the cutoff
         self.targets: dict[str, set[str]] = {}
         self.by_key: dict[str, set[tuple[str, str]]] = {}
         self.renumbers: set[tuple[str, str]] = set()
@@ -321,6 +322,10 @@ class EvidenceHistory:
                     continue
                 rid = str(item.get("id"))
                 self.targets.setdefault(digest, set()).add(rid)
+                # a capture's own link (it names no question), after an approval used the answer
+                if event.kind == "answer-bound" and not asked.get("key") \
+                        and self.cutoffs.get((digest, rid), item.get("hash")) != item.get("hash"):
+                    self.reopened.setdefault((digest, rid), set()).add(str(item.get("hash")))
                 if item.get("supersedes"):
                     self.inactive.add((str(item["supersedes"]), rid))
                 keys = [item["key"]] if item.get("key") else asked.get("keys") or [asked.get("key")]
@@ -335,17 +340,25 @@ class EvidenceHistory:
                     source, rid = str(digest), str(item.get("id"))
                     targets = self.targets.get(source)
                     if targets is None or rid in targets:
-                        self.cutoffs.setdefault((source, rid), str(item.get("hash")))
+                        at = str(item.get("hash"))
+                        if self.cutoffs.setdefault((source, rid), at) != at \
+                                and self.reopened.pop((source, rid), None):
+                            self.cutoffs[source, rid] = at      # used again: closed again
 
     def applies(self, source: str, item: Mapping[str, Any], rid: str, version: str,
                 confirmed: Collection[str], *, branch: str = "") -> bool:
         origin = str(item.get("id")), str(item.get("hash"))
         alias = self.aliases.get((rid, version))
-        if (source, rid) in self.inactive or self.cutoffs.get((source, rid), version) != version:
+        if (source, rid) in self.inactive:
+            return False
+        if self.cutoffs.get((source, rid), version) != version \
+                and origin[1] not in self.reopened.get((source, rid), ()):
             return False
         if alias == origin:
-            return ((source, origin[0]) not in self.inactive
-                    and self.cutoffs.get((source, origin[0]), origin[1]) == origin[1])
+            before = source, origin[0]
+            return before not in self.inactive and (
+                self.cutoffs.get(before, origin[1]) == origin[1]
+                or origin[1] in self.reopened.get(before, ()))
         if origin[0] != rid or origin in self.renumbers and origin[1] != version:
             return False
         if origin[1] != version and item.get("branch") and item["branch"] != branch:
@@ -364,7 +377,8 @@ def only_attached(core: Any, record: Any) -> bool:
     attached: set[str] = set()      # by a capture: a wording registered later names a key
     asked: set[str] = set()
     events = core.events()
-    ids = {record.id, *(old for (new, _), (old, _) in _answer_data(events)[3].aliases.items()
+    history = _answer_data(events)[3]
+    ids = {record.id, *(old for (new, _), (old, _) in history.aliases.items()
                         if new == record.id)}      # a merge may have renumbered the record
     for e in events:
         if e.kind not in ("answer-bound", *ANSWER_VIA) \
@@ -375,7 +389,10 @@ def only_attached(core: Any, record: Any) -> bool:
         if about and e.kind == "answer-bound" and not e.payload["asked"].get("key"):
             attached.add(str(e.payload.get("answer")))
         elif about:
-            asked.add(str(e.payload.get("answer")) if e.kind == "answer-bound" else e.digest)
+            digest = str(e.payload.get("answer")) if e.kind == "answer-bound" else e.digest
+            # used by an approval of another wording: only a capture's later link carries it here
+            if all(history.cutoffs.get((digest, i), record.hash) == record.hash for i in ids):
+                asked.add(digest)
     cited = {e.digest for e in answer_entries(core, record, verified_only=True)}
     return bool(cited) and cited <= attached - asked
 

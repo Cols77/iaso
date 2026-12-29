@@ -207,9 +207,11 @@ def _set_confirmed(core: Any, members: Sequence[str]) -> bool:
 
 
 def _not_copies_of_owned(core: Any, untraced: Sequence[str]) -> list[str]:
-    """SR-353: drop paths whose bytes equal those of a file a requirement links to."""
+    """SR-353: drop paths whose bytes equal those of a file a requirement links to; and files
+    the change deletes: no source is left there to own (SR-200 EX-13, report-7e28571f)."""
     if not untraced:
         return list(untraced)
+    from iaso.merge import GitError, _git
     from iaso.trace import owned_paths
 
     root = Path(core.root)
@@ -225,7 +227,14 @@ def _not_copies_of_owned(core: Any, untraced: Sequence[str]) -> list[str]:
         data = read(rel)
         if data is not None:
             owned.add(data)
-    return [p for p in untraced if read(p) not in owned]
+    deleted = {p for p in untraced if read(p) is None}
+    if deleted:     # not on disk is not yet deleted: a sparse checkout leaves files out
+        try:
+            deleted -= set(_git(core, "--literal-pathspecs", "ls-files", "-z", "--",
+                                *sorted(deleted)).split("\0"))
+        except (GitError, OSError):
+            deleted = set()
+    return [p for p in untraced if p not in deleted and read(p) not in owned]
 
 
 def _awaiting(core: Any, fork: str, paths: Sequence[str],
