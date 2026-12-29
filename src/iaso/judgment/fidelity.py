@@ -116,12 +116,10 @@ def judge(core: Any, sr: str, verdict: str, note: str, *, backend: str = "host-a
 
 def latest_judgments(core: Any) -> dict[str, Mapping[str, Any]]:
     """The latest accepted fidelity judgment payload per requirement, in log order."""
-    events = core.events() if hasattr(core, "events") else core.log_read("events",
-                                                                          ["judgment"])
+    from iaso import words
+
     latest: dict[str, Mapping[str, Any]] = {}
-    for entry in events:
-        if entry.kind != "judgment":
-            continue
+    for entry in words.events_of(core, ("judgment",)):
         payload = entry.payload
         # only an accepted judgment covers: the host agent's, or a backend's at tier accept
         if (payload.get("action") == "fidelity" and isinstance(payload.get("subject"), str)

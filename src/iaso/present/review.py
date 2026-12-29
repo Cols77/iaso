@@ -84,7 +84,7 @@ def _glance(core: Any, scope: set[str] | None) -> list[str]:
 
     lines = ["2. approvals you did not type (a glance; to undo one, say so in conversation, "
              "naming it by its title):"]
-    entries = list(core.log_read("events"))
+    entries = core.events()
     start = 0
     for n, entry in enumerate(entries):
         if entry.kind == "merge-evidence":

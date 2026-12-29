@@ -5,6 +5,7 @@ part would pass the cap, and every reader reads through all the parts."""
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -108,3 +109,39 @@ def test_a_part_already_past_the_cap_is_left_and_a_new_one_started(
     assert after["archive.jsonl"] == before["archive.jsonl"]
     assert list(after) == ["archive-0002.jsonl", "archive.jsonl"]
     assert len(after["archive-0002.jsonl"].splitlines()) == 1
+
+
+def test_a_sound_part_is_checked_once_and_any_change_to_it_is_seen(
+        repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    entries = [put(repo, n) for n in range(1, 4)]
+    archive_live(repo)
+    paths, read = open_core(repo).paths, []
+    real = log.entry_digest
+    monkeypatch.setattr(log, "entry_digest", lambda e: read.append(1) or real(e))
+    assert log.verify_chain(paths, "events") == [] and len(read) == 3
+    assert log.verify_chain(paths, "events") == [] and len(read) == 3     # not read again
+
+    part = repo / ".iaso" / "log" / KIND / "archive.jsonl"
+    good, stat = part.read_bytes(), part.stat()
+    part.write_bytes(good.replace(b'"n":"002"', b'"n":"009"'))      # same size, same time
+    os.utime(part, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    for _ in range(2):      # a damaged part is never taken for sound
+        assert log.verify_chain(paths, "events") == [
+            f"{KIND}/archive.jsonl line 2: digest {entries[1]['digest'][:19]} does not match "
+            "the entry (modified entry)"]
+    part.write_bytes(good)
+    assert log.verify_chain(paths, "events") == []
+
+
+def test_the_shared_read_leaves_the_bulk_out_and_a_named_kind_comes_alone(
+        repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for n in range(1, 4):
+        put(repo, n)
+    core = open_core(repo)
+    core.log_append("events", "rejection", {"records": []})
+    assert [e.kind for e in core.events()] == ["rejection"]
+    assert len(core.events_of([KIND])) == 3             # also once the others are held
+    everything = list(core.log_read("events"))
+    monkeypatch.setattr(log, "_all_entries", lambda *_a: pytest.fail("the whole log was read"))
+    for kind in (KIND, "rejection"):
+        assert list(core.log_read("events", [kind])) == [e for e in everything if e.kind == kind]

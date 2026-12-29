@@ -121,12 +121,12 @@ def test_ex4_a_hook_reads_live_entry_files_only(repo: Path, write_record,
     def session_start(ctx: Any) -> None:
         core = open_core(ctx.root)
         core.brief_lines()
-        seen.append(sum(e.kind == "judgment" for e in core.events()))
+        seen.append(len(core.events_of(("judgment",))))
 
     stdin = io.StringIO(json.dumps({"session_id": "s1", "cwd": str(repo)}))
     run_hook("SessionStart", session_start, stdin=stdin, stdout=io.StringIO(), root=repo)
     assert seen == [1] and opened == []
-    assert sum(e.kind == "judgment" for e in open_core(repo).events()) == 2  # reads through
+    assert len(open_core(repo).events_of(("judgment",))) == 2  # reads through
 
 
 def _run(node: str, run_id: str, outcome: str = "passed") -> dict[str, Any]:

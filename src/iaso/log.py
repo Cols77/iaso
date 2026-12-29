@@ -108,6 +108,9 @@ OWNER_TEXT_RECORD_FIELDS: dict[str, tuple[str, ...]] = {
 # the landing moves every one older than the landing into the kind's tracked segment, liveness
 # not consulted.
 TELEMETRY_KINDS = frozenset({"judgment"})
+# Nearly every entry of a log in use, and almost no reader wants them ("offer" has none left,
+# SR-403): ``Core.events`` leaves them out, a caller names them (``Core.events_of``).
+BULK_KINDS = TELEMETRY_KINDS | {"offer"}
 LOCAL_KINDS = frozenset({
     "verdict", "trial", "card-press", "card-settled", "card-withdrawn", "gate", "read-entry",
     "job-note", "triage", "merge-evidence", "repin", "relink", "unlink", "eval-run", "judge-setup",
@@ -1921,11 +1924,9 @@ def read(paths: IasoPaths, stream: LogStream, kinds: Iterable[str] | None = None
     then the name), optionally only of ``kinds``. ``since`` skips the names already applied;
     ``since_offset`` skips legacy lines before that byte offset. Bad files and lines are
     skipped (``verify_chain`` reports them)."""
-    wanted = set(kinds) if kinds is not None else None
     skip = set(since) if since else None
-    for entry in _all_entries(paths, stream, since_offset):
-        if wanted is not None and entry.kind not in wanted:
-            continue
+    for entry in (_all_entries(paths, stream, since_offset) if kinds is None
+                  else read_kinds(paths, stream, kinds, since_offset)):
         if skip is not None and entry.name in skip:
             continue
         yield entry
@@ -1976,8 +1977,6 @@ def verify_chain(paths: IasoPaths, stream: LogStream) -> list[str]:
     name whose
     suffix does not match its digest. A ``prev`` naming no entry here is no problem (SR-322)."""
     problems: list[str] = []
-    files: list[tuple[str, dict[str, Any]]] = []
-    digests: set[str] = set()
     for kind, directory in _kind_dirs(paths, stream):
         for item in sorted(_entry_files(directory), key=lambda e: e.name):
             name = f"{kind}/{item.name}"
@@ -2004,23 +2003,38 @@ def verify_chain(paths: IasoPaths, stream: LogStream) -> list[str]:
             if raw.get("kind") != kind:
                 problems.append(f"{name}: kind {raw.get('kind')!r} does not match its "
                                 "directory")
-            if isinstance(digest, str):
-                digests.add(digest)
-            files.append((name, raw))
-    for kind, part, number, line in segment_lines(paths, stream):
-        name = f"{kind}/{part} line {number}"
-        raw = _parse_entry(line)
-        if raw is None:
-            problems.append(f"{name}: not a JSON object")
-            continue
-        if raw.get("digest") != entry_digest(raw):
-            problems.append(f"{name}: digest {str(raw.get('digest'))[:19]} does not match the "
-                            "entry (modified entry)")
-        if raw.get("kind") != kind:
-            problems.append(f"{name}: kind {raw.get('kind')!r} does not match its directory")
-        if isinstance(raw.get("digest"), str):
-            digests.add(raw["digest"])
-        files.append((name, raw))
+    # nearly the whole log is in archive segments, which only grow at a landing: one found sound
+    # is known by its content's hash, so any change to it is read line by line again
+    pack = paths.cache / f"log-sound-{stream}.json"
+    held = _read_json(pack)
+    known = set(held["parts"]) if isinstance(held, dict) and held.get("v") == PACK_VERSION \
+        and isinstance(held.get("parts"), list) else set()
+    sound: set[str] = set()
+    for kind, directory in _kind_dirs(paths, stream):
+        for part in segment_parts(directory):
+            try:
+                data = part.read_bytes()
+            except OSError:
+                continue
+            key, before = f"{kind}:{sha256_bytes(data)}", len(problems)
+            for number, line in enumerate(() if key in known else data.splitlines(), 1):
+                if not line.strip():
+                    continue
+                name = f"{kind}/{part.name} line {number}"
+                raw = _parse_entry(line)
+                if raw is None:
+                    problems.append(f"{name}: not a JSON object")
+                    continue
+                if raw.get("digest") != entry_digest(raw):
+                    problems.append(f"{name}: digest {str(raw.get('digest'))[:19]} does not "
+                                    "match the entry (modified entry)")
+                if raw.get("kind") != kind:
+                    problems.append(f"{name}: kind {raw.get('kind')!r} does not match its "
+                                    "directory")
+            if len(problems) == before:
+                sound.add(key)
+    if sound != known:
+        _write_json_atomic(pack, {"v": PACK_VERSION, "parts": sorted(sound)})
     legacy: list[tuple[int, dict[str, Any] | None, str]] = []
     legacy_name = paths.log_path(stream).name
     for number, _, line in _legacy_lines(paths, stream):

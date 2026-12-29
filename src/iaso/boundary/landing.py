@@ -468,7 +468,8 @@ def compaction(core: Any, since_at: str, tracked: set[str],
     evidence = [e for e in core.log_read("evidence") if "/" in e.name]
     runs = [e for e in evidence if e.kind == "test-run"]
     kept_runs = _evidence_kept(runs, lambda n: (Path(core.root) / n.split("::")[0]).exists())
-    live = [e for e in [*core.events(), *evidence] if ":" not in e.name]
+    live = [e for e in [*core.events(), *core.events_of(log.BULK_KINDS), *evidence]
+            if ":" not in e.name]
     moving: dict[str, Any] = {}
     for entry in live:
         telemetry = entry.kind in log.TELEMETRY_KINDS   # local files: tracked or not

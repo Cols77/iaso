@@ -80,12 +80,13 @@ class Core:
         return self._config
 
     def events(self) -> list[LogEntry]:
-        """Every entry of the events stream (both formats), cached for this instance."""
+        """Every entry of the events stream (both formats) but ``log.BULK_KINDS``, cached for
+        this instance: those two are nearly the whole log, and ``events_of`` reads them."""
         if self._events is None:
-            own = list(_log.read(self.paths, "events"))
-            held = {e.digest for e in own}      # DEC-116: the owner's words other checkouts hold
-            more = [e for e in _log.other_checkouts(self.paths) if e.digest not in held]
-            self._events = sorted(more + own, key=lambda e: e.at) if more else own
+            self._order = self._order or _log.chain_order(self.paths, "events")
+            self._events = self.events_of(
+                ({kind for _, kind, _ in self._order} | _log.OWNER_WORDS_KINDS)
+                - _log.BULK_KINDS)
         return self._events
 
     def forget_log(self) -> None:
@@ -100,7 +101,7 @@ class Core:
         order alone (names and kinds) until ``forget_log``, so a long-lived reader (the
         worker's upkeep) stays small as the log grows."""
         wanted = set(kinds)
-        if self._events is not None:      # already paid for: no second read
+        if self._events is not None and wanted.isdisjoint(_log.BULK_KINDS):   # already paid for
             return [e for e in self._events if e.kind in wanted]
         if self._order is None:   # the log's order, without payloads, until forget_log
             self._order = _log.chain_order(self.paths, "events")
