@@ -5,6 +5,8 @@ from __future__ import annotations
 import calendar
 import time
 
+import pytest
+
 from iaso.contracts import JobError, JobResult
 from iaso.understand import queue
 
@@ -49,6 +51,16 @@ def test_a_timeout_keeps_what_names_the_environment() -> None:
     assert not is_infra(f"{plain.step}: {plain.message}")
     down = timed_out(120, b"retrying...\nAPI Error: You've hit your 5-hour limit")
     assert is_infra(f"{down.step}: {down.message}") and "5-hour limit" in down.message
+
+
+@pytest.mark.parametrize("said", [
+    "Not logged in \u00b7 Please run /login",
+    "the claude command is being updated: try again in a minute"])
+def test_a_host_that_cannot_answer_now_is_waited_for(said: str) -> None:
+    """report-39f53dd5, report-a7830a1c: these counted as the job's own failures."""
+    from iaso.contracts import is_infra
+
+    assert is_infra(f"run: {said}") and not queue.due(failed(said), 1, now=T + 30)
 
 
 def test_any_other_failure_is_run_again_at_once() -> None:

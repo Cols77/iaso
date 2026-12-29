@@ -157,10 +157,11 @@ class _Leave:
 
 def budget_scale_for(root: Path, session: str) -> int:
     """SR-325 EX-5, DEC-260: one more than the failures in a row, so each retry of a failed
-    job gets a larger budget than the last (the dispatcher's timeout is scaled by it)."""
+    job gets a larger budget than the last (the dispatcher's timeout is scaled by it). No
+    job is retried after ``GIVE_UP`` failures, so other jobs' failures raise it no further."""
     from iaso.understand import queue
 
-    return 1 + queue.consecutive_failures(root, session)
+    return 1 + min(queue.consecutive_failures(root, session), queue.GIVE_UP)
 
 
 def _pid_alive(pid: int) -> bool:

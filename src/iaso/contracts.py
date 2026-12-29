@@ -720,6 +720,7 @@ def host_unavailable(text: object) -> bool:
 # no work copy.
 INFRA = re.compile(f"{OUT_OF_QUOTA.pattern}|{NOT_INSTALLED.pattern}|No response from API|"
                    r"No space left on device|Errno 28|"
+                   r"not logged in|please run /login|command is being updated|"
                    r"Can't reach the API server", re.I)
 
 
