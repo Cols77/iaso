@@ -33,9 +33,11 @@ def _git(root: Path, *args: str) -> str | None:
 
 
 def markers(root: Path) -> dict[str, dict]:
-    """This checkout's landing markers, by the landed head."""
+    """This checkout's landing markers, by the landed head; for a landing whose job never
+    ended, the note its merge left (``landing.checked_note``)."""
     out: dict[str, dict] = {}
-    for path in (state_dir(root) / "cache" / "landed").glob("*.json"):
+    folder = state_dir(root) / "cache" / "landed"
+    for path in (*folder.glob("*.checked"), *folder.glob("*.json")):
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -96,7 +98,7 @@ def landed(root: Path, base: str) -> Coverage:
                 until = i + 1
             elif isinstance(before, str):
                 # ORIG_HEAD can be stale: a merge's own check covers it against its first parent
-                until = positions.get(before, i + 1 if mark.get("checked") else -1)
+                until = positions.get(before, i + 1)
             else:
                 until = -1
             if until > i:

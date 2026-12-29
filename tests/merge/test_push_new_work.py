@@ -88,6 +88,27 @@ def test_a_landing_made_with_the_hold_off_holds_the_next_push(
     assert code == 5 and '"Second"' in said and '"First"' not in said
 
 
+def test_a_landing_whose_job_was_killed_does_not_hold_the_next_push(
+        repo: Path, monkeypatch, capsys) -> None:
+    """report-b83aebee: the job writes its marker last, so its checked landing was judged again
+    at every push, for good."""
+    from iaso import background
+
+    started: list[list[str]] = []
+    monkeypatch.setenv("IASO_FAKE_DISPATCH", "1")       # past the guard for tests
+    monkeypatch.setattr(background, "launch", lambda argv, **kw: started.append(argv))
+    base = _head(repo)
+    _branch(repo, 1, "First")
+    _merge(repo, 1, check=True)
+    assert started and not landing.marker(repo, _head(repo)).exists()
+    assert _push(repo, base, monkeypatch, capsys)[0] == 0
+
+    _branch(repo, 2, "Second")
+    _merge(repo, 2, check=False)
+    code, said = _push(repo, base, monkeypatch, capsys)
+    assert code == 5 and '"Second"' in said and '"First"' not in said
+
+
 def test_the_check_must_have_passed_that_very_tree(repo: Path) -> None:
     premerge._note_passed(repo)
     assert premerge._passed(repo)
