@@ -60,9 +60,15 @@ def _case_path(root: Path | str, case_id: str) -> Path:
     return state_dir(Path(root)).joinpath(*STORE, re.sub(r"[^\w.-]", "_", case_id) + ".json")
 
 
+# a whole session id or digest, never a shorter run of letters and digits
+_WHOLE_ID = re.compile(r"\b(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+                       r"|(?:sha256:)?[0-9a-f]{64}|[0-9a-f]{40})\b")
+
+
 def _same(text: str) -> str:
-    """One cause, one id: the digest ignores the numbers (a pid, a line number)."""
-    return hashlib.sha1(re.sub(r"\d+", "", text).encode()).hexdigest()[:8]
+    """One cause, one id: the digest ignores the numbers (a pid, a line number) and whole ids
+    (the session a message names: one failure was 18 cases, one per session that met it)."""
+    return hashlib.sha1(re.sub(r"\d+", "", _WHOLE_ID.sub("", text)).encode()).hexdigest()[:8]
 
 
 def _symptom(kind: Any, target: Any, detail: Any) -> str:
@@ -101,7 +107,9 @@ def open_case(root: Path | str, *, id: str, kind: str, target: str, detail: str,
         rows = all_cases(root)
         old = next((r for r in rows if r["id"] == id), None) or next(
             (r for r in rows if r.get("symptom") == symptom), None) or next(
-            (r for r in rows if kind == "job-failed" and _symptom_of(r) == symptom), None)
+            (r for r in rows if _symptom_of(r) == symptom), None)
+        if old is not None:
+            old = _met_again(root, old, where, detail)
         fixed = bool(issue) and issue.get("state") == "fixed"
         row = old or {"id": id, "kind": kind, "target": target, "detail": detail,
                       "state": "open", "log": log, "session": where, "symptom": symptom,
@@ -129,6 +137,20 @@ def open_case(root: Path | str, *, id: str, kind: str, target: str, detail: str,
                            queue=True)
     except Exception:  # noqa: BLE001 - recording a case never fails the step that failed
         return None
+
+
+def _met_again(root: Path | str, row: dict[str, Any], session: str, detail: str
+               ) -> dict[str, Any]:
+    """``row`` with this occurrence in ``seen``: the session that met it and the ids its message
+    names, each pair once."""
+    ids = _WHOLE_ID.findall(detail)
+    seen = list(row.get("seen") or ())
+    if (session, ids) in [(row.get("session"), _WHOLE_ID.findall(str(row.get("detail")))),
+                          *((s["session"], s["ids"]) for s in seen)]:
+        return row
+    seen.append({"session": session, "ids": ids, "at": round(time.time(), 3)})
+    _update(root, [row["id"]], seen=seen)
+    return {**row, "seen": seen}
 
 
 def _save(path: Path, row: dict[str, Any]) -> None:
@@ -398,6 +420,8 @@ def loop_rows(root: Path | str) -> list[dict[str, Any]]:
             words, left, waits = "waits for the owner", ["the owner's answer"], "the owner"
         elif row.get("state") == "open" and stage == "held":
             words, left, waits = "held: no judge model", left, "a judge model"
+        elif row.get("state") == "open" and stage == "turn":
+            words, waits = "waits its turn: one fix at a time", "the fix that is running"
         elif row.get("branch") and not row.get("landed"):
             words, left = "fix committed, waits to land", ["landing", "the live check"]
         elif state(row) == LANDED:

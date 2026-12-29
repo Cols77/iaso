@@ -878,6 +878,8 @@ class _Pass:
                 need = jobs.result(self.root, self.session, job.needs)
                 if need is None or need.status != "ok":
                     continue
+            if job.kind in UNLIMITED and any(o.kind in UNLIMITED for o in out):
+                continue        # SR-388: one fix at a time; the next once this one is done
             out.append(job)
             if len(out) == limit:
                 break
