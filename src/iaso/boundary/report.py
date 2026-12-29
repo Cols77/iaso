@@ -167,7 +167,9 @@ def _escalated_sets(index: Mapping[str, Any]) -> dict[str, list[str]]:
 def _unapproved_sets(core: Any, base: str, paths: Sequence[str]) -> list[dict[str, Any]]:
     """SR-516: a set holds a landing on the members it adds or rewords since ``base``, each
     until an approval pins it as it reads now; on all its members when its own intent is
-    reworded. Refreshed links, and edits to the code a member covers, hold nothing here."""
+    reworded. Refreshed links, and edits to the code a member covers, hold nothing here. Nor
+    does a member another record replaced, once every record replacing it is approved: the
+    judge reads no replaced record, so nothing could ever approve it (report-5bc0be98)."""
     from iaso.capture.spec import escalated_sets, members
     from iaso.ids.collision import same_record
     from iaso.merge import GitError, _git
@@ -185,12 +187,25 @@ def _unapproved_sets(core: Any, base: str, paths: Sequence[str]) -> list[dict[st
             return True     # not there before: added
         return not same_record(before, (Path(core.root) / path).read_text(encoding="utf-8"))
 
+    by: dict[str, list[str]] = {}
+    for record in index.values():
+        for link in record.links:
+            if link.kind == "supersedes" and link.target.record:
+                by.setdefault(link.target.record, []).append(record.id)
+
+    def approved(record_id: str, seen: tuple[str, ...] = ()) -> bool:
+        if _set_confirmed(core, [record_id]):
+            return True
+        later = by.get(record_id)
+        return bool(later) and record_id not in seen and all(
+            approved(r, (*seen, record_id)) for r in later)
+
     out = []
     for anchor, linked_members in escalated_sets(core)[0].items():
         current = list(dict.fromkeys([*members(core, anchor), *linked_members]))
         # each member on its own approval: the judge approves them one by one (SR-248 EX-10)
         whole = reworded(anchor)
-        waiting = [m for m in current if (whole or reworded(m)) and not _set_confirmed(core, [m])]
+        waiting = [m for m in current if (whole or reworded(m)) and not approved(m)]
         if waiting:
             out.append({"set": anchor, "title": index[anchor].title, "waiting": waiting})
     return out
