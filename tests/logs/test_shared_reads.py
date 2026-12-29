@@ -124,3 +124,20 @@ def test_a_file_the_other_checkout_packed_is_not_opened(
     # an entry that changed since is read from its file
     words.write_text(words.read_text(encoding="utf-8") + "\n", encoding="utf-8")
     assert _said(repo) == ["later"] and words.name in reads
+
+
+def test_a_pack_found_sound_is_not_checked_again_until_it_changes(
+        repo: Path, words: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    other = open_core(words.parents[3])
+    log.read_kinds(other.paths, "events", ("question-answer",))
+    pack = other.paths.log_kind_pack("question-answer")
+    checks: list[int] = []
+    real = log.entry_digest
+    monkeypatch.setattr(log, "entry_digest", lambda e: checks.append(1) or real(e))
+    assert _said(repo) == ["later"] and checks
+    checks.clear()
+    assert _said(repo) == ["later"] and not checks      # as a next process reads it
+    # other words under the same digest: the pack changed, so it is checked, and not believed
+    pack.write_text(pack.read_text(encoding="utf-8").replace('"later"', '"now"'), encoding="utf-8")
+    assert _said(repo) == [] and checks
+    assert _said(repo) == [], "a pack found wrong is never noted as sound"

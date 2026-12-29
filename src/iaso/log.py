@@ -794,9 +794,11 @@ def shared_reads() -> Iterator[None]:
         _shared.reset(token)
 
 
-def _words_entry(path: str, name: str, packed: Any = None) -> LogEntry | None:
+def _words_entry(path: str, name: str, packed: Any = None,
+                 sound: bool = False) -> LogEntry | None:
     """One entry file of another checkout (``name``: kind/file; ``packed``: what its own pack
-    cache holds of it); None when unreadable or not matching its digest."""
+    cache holds of it, ``sound`` when that pack was checked before); None when unreadable or
+    not matching its digest."""
     held = _shared.get()
     if held is not None and path in held:
         return held[path]
@@ -805,15 +807,17 @@ def _words_entry(path: str, name: str, packed: Any = None) -> LogEntry | None:
     except OSError:
         return None
     entry = _to_entry("events", raw, -1, name) \
-        if raw is not None and raw.get("digest") == entry_digest(raw) else None
+        if raw is not None and (sound or raw.get("digest") == entry_digest(raw)) else None
     if held is not None and entry is not None:   # one caught half-written is read again
         held[path] = entry
     return entry
 
 
-def _folder_words(other: Path, kind: str) -> list[LogEntry]:
+def _folder_words(other: Path, kind: str, sound: dict[str, str]) -> list[LogEntry]:
     """The readable entries of one kind folder of another checkout, by name: a file unchanged
-    since that checkout packed it is not opened (thousands of them, on every read)."""
+    since that checkout packed it is not opened (thousands of them, on every read). ``sound``:
+    by folder, the hash of the pack whose entries all matched their digests; any change to the
+    pack has them checked again."""
     folder = state_dir(other) / "log" / kind
     still = _still.get()
     if still is not None and folder in still:
@@ -826,15 +830,24 @@ def _folder_words(other: Path, kind: str) -> list[LogEntry]:
             stat = item.stat()
             names[f"{kind}/{item.name}"] = [stat.st_size, stat.st_mtime_ns], item.path
     held = _shared.get() or {}
-    pack = _read_json(IasoPaths(other).log_kind_pack(kind)) \
-        if any(path not in held for _, path in names.values()) else None
+    pack, key = None, ""
+    if any(path not in held for _, path in names.values()):
+        with contextlib.suppress(OSError, ValueError):
+            data = IasoPaths(other).log_kind_pack(kind).read_bytes()
+            pack, key = json.loads(data), sha256_bytes(data)
+    known = bool(key) and sound.get(str(folder)) == key
     files = pack.get("files") if isinstance(pack, dict) and pack.get("v") == PACK_VERSION else None
     entries = []
     for name, (stat, path) in sorted(names.items()):
         hit = files.get(name) if isinstance(files, dict) else None
         same = type(hit) is list and len(hit) == 3 and hit[:2] == stat
-        if (entry := _words_entry(path, name, hit[2] if same else None)) is not None:
+        entry = _words_entry(path, name, hit[2] if same else None, known and same)
+        if entry is not None:
             entries.append(entry)
+        elif same:
+            key = ""
+    if key:
+        sound[str(folder)] = key
     if still is not None and len(entries) == len(names):   # one half-written is read again
         still[folder] = entries
     return entries
@@ -847,15 +860,20 @@ def other_checkouts(paths: IasoPaths, kinds: Collection[str] | None = None) -> l
     is not repeated (by digest)."""
     out: list[LogEntry] = []
     seen: set[str] = set()
+    cache = paths.cache / "log-words-sound.json"
+    noted = _read_json(cache)
+    sound = dict(noted) if isinstance(noted, dict) else {}
     for other in _worktree_roots(paths):
         for kind in sorted(OWNER_WORDS_KINDS):
             if kinds is not None and kind not in kinds:
                 continue
-            for entry in _folder_words(other, kind):
+            for entry in _folder_words(other, kind, sound):
                 if entry.digest in seen:
                     continue
                 seen.add(entry.digest)
                 out.append(entry)
+    if sound != noted and sound:
+        _write_json_atomic(cache, {f: key for f, key in sound.items() if os.path.isdir(f)})
     return out
 
 
