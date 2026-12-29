@@ -5,6 +5,7 @@ stubbed."""
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -141,3 +142,26 @@ def test_an_answer_a_later_answer_on_the_same_records_followed_closes_nothing(
     _close(world, digest, "remove the worktree but not the branch")
     _tidy(repo)
     assert _left(repo) == [ASKED]
+
+
+@pytest.mark.parametrize("before,again", [("done", False), ("running", False),
+                                          ("failed", True), ("worker gone", True)])
+def test_the_same_questions_are_read_once_for_all_sessions(
+        before: str, again: bool, repo: Path, world, monkeypatch: pytest.MonkeyPatch) -> None:
+    from iaso.understand import jobs, queue
+
+    monkeypatch.setattr(worker, "start_detached", lambda root, session: None)
+    _waiting(repo)
+    core = open_core(repo)
+    first = tidy.build(core, "s-other")
+    queue.enqueue(core, first)
+    if before == "done":
+        world.dispatcher.script = {"tidy": {"questions": []}}
+        worker.run_once(core, "s-other")
+        assert jobs.result(repo, "s-other", first.id).status == "ok"
+    elif before == "failed":
+        monkeypatch.setattr(jobs, "result", lambda *a, **k: SimpleNamespace(status="error"))
+    token = worker.acquire(repo, "s-other") if before == "running" else ""
+    tidy.enqueue(core, SESSION)
+    worker.release(repo, "s-other", token)
+    assert jobs.job_path(repo, SESSION, first.id).exists() is again
