@@ -32,8 +32,13 @@ def is_closed(root: Path, session: str) -> bool:
 
 def close(root: Path, session: str, digest: str, reason: str = "") -> GateState:
     """Close the gate for the owner message ``digest`` (the prompt hook's act)."""
+    from iaso import levels
+
     closed = GateState(state="closed", message_digest=digest, reason=reason, since=_now())
-    files.write_json_atomic(files.gate_path(Path(root), session), files.gate_to_json(closed))
+    # gate.sh, the shell half of the check, reads no levels: this file tells it to let edits go on
+    goes_on = levels.level("guard.request-check", root) != levels.BLOCK
+    files.write_json_atomic(files.gate_path(Path(root), session), {
+        **files.gate_to_json(closed), **({"holds": "no"} if goes_on else {})})
     return closed
 
 

@@ -22,6 +22,7 @@ import json
 import re
 import shlex
 import sys
+from functools import partial
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -42,19 +43,20 @@ def _deny(reason: str) -> dict[str, Any]:
                                    "permissionDecisionReason": reason}}
 
 
-def _allow(root: Path | str, locked: str) -> dict[str, Any]:
-    """Nothing refuses the call. SR-703: during the trial, the stage's first change to a file it
-    locks (``locked``) says so, with the stage and the next step."""
-    from iaso import stages
+def _allow(root: Path | str, told: str = "") -> dict[str, Any]:
+    """Nothing refuses the call: ``told`` and the hints of the checks that only warn here go
+    with it."""
+    from iaso import levels
 
-    if not locked or not stages.warns(root):
-        return {}
-    return {"hookSpecificOutput": {
-        "hookEventName": "PreToolUse",
-        "additionalContext": f"iaso: warning, not a refusal (said once per stage): {locked} is "
-                             f"locked at this stage. {stages.describe(root)}"}}
+    said = [*([told] if told else []), *levels.hints(root)]
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                   "additionalContext": "\n".join(said)}} if said else {}
 
 
+NOT_YOURS = ("iaso: the answers and notes of a question are the owner's to write. Ask it "
+             "again with the questions alone.")
+SAME_WORDING = ("iaso: Claude returns answers by wording. Ask the identically worded "
+                "questions in separate calls so each reply keeps its own question.")
 REASON_WORDS = re.compile(r"\b(because|since|reason|why|so that|so it|so the)\b"
                           r"|\brecommended\s*:\s*\S", re.I)   # the judge's "Recommended: <reason>"
 
@@ -63,14 +65,12 @@ def incomplete_question(tool_input: dict[str, Any]) -> str:
     """SR-267 EX-5 (DEC-437): what a question-tool call lacks, or "" when it is complete. Each
     option needs a description (its consequence); the "(Recommended)" one also needs its reason."""
     if tool_input.get("answers") or tool_input.get("annotations"):
-        return ("iaso: the answers and notes of a question are the owner's to write. Ask it "
-                "again with the questions alone.")
+        return NOT_YOURS
     items = tool_input.get("questions") or []
     wording = [q["question"] for q in items
                if isinstance(q, dict) and isinstance(q.get("question"), str)]
     if len(set(wording)) != len(wording):
-        return ("iaso: Claude returns answers by wording. Ask the identically worded "
-                "questions in separate calls so each reply keeps its own question.")
+        return SAME_WORDING
     missing: list[str] = []
     for q in items:
         for o in (q.get("options") or []) if isinstance(q, dict) else []:
@@ -340,19 +340,27 @@ def decide(root: Path | str, session: str, tool: str,
     open questions never refuse a call (SR-378), and nothing here reads them: that took longer
     than the host's 10 s, and a call whose guard is cut runs unchecked. Questions with identical
     wording are kept apart by ``incomplete_question``, which has them asked in separate calls
-    (SR-611). ``data``: the hook's input."""
-    locked = ""
+    (SR-611). ``data``: the hook's input. A check that only warns here (``levels``) is noted and
+    the next one still looks; the call then goes on with their hints."""
+    from iaso import levels
+
+    levels.SESSION = session or levels.SESSION
+    levels.forget()
+    stop = partial(levels.stop, root=root)
     if tool_input is not None:
-        from iaso.guard import denied
+        from iaso.guard import LEVELS_REASON, RECORD_REASON, denied
 
         reason = denied(tool, tool_input)
         if reason:
-            return _deny(_guard_row(reason, tool, tool_input))
+            name = "guard.records" if reason == RECORD_REASON else "guard.owner-words"
+            said = _guard_row(reason, tool, tool_input)
+            if reason == LEVELS_REASON or stop(name, said):
+                return _deny(said)
     if tool_input is not None and (tool == "Bash" or tool in EDIT_TOOLS):
         from iaso import main_guard
 
         reason = main_guard.refusal(root, tool, tool_input, data)  # SR-384
-        if reason:
+        if stop("guard.main", reason, about="main"):
             return _deny(reason)
     if tool == "Bash" and tool_input is not None:   # SR-538: inline or script code, judged
         from iaso import scriptjudge
@@ -366,9 +374,7 @@ def decide(root: Path | str, session: str, tool: str,
 
         try:
             rel = _rel(root, _edit_path(tool_input))
-            reason = _row_named(stages.frozen(root, rel), rel)
-            if reason and stages.let_through(root, rel):
-                locked, reason = rel, ""
+            reason = _locked(root, stages.frozen(root, rel), rel)
         except Exception:  # noqa: BLE001 - a hook never blocks on its own failure
             reason = ""
         if reason:
@@ -382,12 +388,10 @@ def decide(root: Path | str, session: str, tool: str,
             # SR-593, DEC-876: a record is written through iaso capture alone, at any stage
             record = next((rel for rel in targets if is_record_file(rel)), None)
             held = [rel for rel in targets if stages.frozen(root, rel)]
-            if record is not None:
-                reason = _row_named(RECORD_REASON, record)
-            elif held and all([stages.let_through(root, rel) for rel in held]):
-                locked, reason = held[0], ""
-            else:
-                reason = _row_named(stages.frozen(root, held[0]), held[0]) if held else ""
+            reason = stop("guard.records", _row_named(RECORD_REASON, record)) \
+                if record is not None else ""
+            if held and not reason:
+                reason = _locked(root, stages.frozen(root, held[0]), held[0])
         except Exception:  # noqa: BLE001 - a hook never blocks on its own failure
             reason = ""
         if reason:
@@ -401,22 +405,26 @@ def decide(root: Path | str, session: str, tool: str,
             workcopy.note_agents(command, cwd, session)
     if tool == "AskUserQuestion" and tool_input:
         reason = incomplete_question(tool_input)
-        if reason:
+        if reason == SAME_WORDING or stop(
+                "guard.owner-words" if reason == NOT_YOURS else "guard.question-form", reason):
             return _deny(reason)
+    told = ""
     if session and not (data or {}).get("agent_id"):   # SR-395: the main agent only
         from iaso.understand import loops
 
         got = loops.take_inbox(Path(root), session)
         if got:
-            return _deny(loops.message_label(got) + " This step was held once so you read it "
-                         "first; run it again if it still stands.")
+            told = loops.message_label(got)     # the owner's words reach the agent at any level
+            if levels.level("guard.message", root) == levels.BLOCK:
+                return _deny(told + " This step was held once so you read it first; run it "
+                             "again if it still stands.")
     shell = tool == "Bash" and shell_writes(str((tool_input or {}).get("command") or ""), root)
     if not (tool in EDIT_TOOLS or shell) or not session:
-        return _allow(root, locked)
+        return _allow(root, told)
     path = str((tool_input or {}).get("file_path") or "").replace("\\", "/")
     if ".." not in path and re.search(r"\.iaso/session/[^/]+/diagrams/", path):
         # a card's diagram is drawn while the card is open (SR-146), as gate.sh lets it
-        return _allow(root, locked)
+        return _allow(root, told)
     from iaso.understand import files
 
     state = files.gate_from_json(files.read_json(files.gate_path(Path(root), session)))
@@ -424,18 +432,40 @@ def decide(root: Path | str, session: str, tool: str,
         from iaso.awareness.edit_conflict import refusal
 
         conflict = refusal(Path(root).resolve(), session, tool, tool_input or {}) \
-            if tool in EDIT_TOOLS else ""
-        return _deny(conflict) if conflict else _allow(root, locked)
+            if tool in EDIT_TOOLS and not levels.off("guard.edit-conflict", root) else ""
+        return _deny(conflict) if stop("guard.edit-conflict", conflict, about=path, hint=(
+            "this record has another version on another branch; the two are settled when they "
+            "merge. Go on, and say in your reply what you chose")) else _allow(root, told)
     if _unrelated_to_hold(root, session, state, path):
-        return _allow(root, locked)   # SR-378: only an edit that touches the held record waits
+        return _allow(root, told)   # SR-378: only an edit that touches the held record waits
     reason = state.reason if state.reason and "\\" not in state.reason else FALLBACK_REASON
     if not shell and reason.startswith(INTENT_CHANGE_PREFIX):
         from iaso.understand.cmd_clarify import prompt_fragment
 
-        return _deny(INTENT_REASON.format(reason=reason, fragment=prompt_fragment(
-            root, session, state.message_digest)))
-    return _deny(SHELL_REASON.format(command=shell, reason=reason) if shell
-                 else REASON.format(reason=reason))
+        said = INTENT_REASON.format(reason=reason, fragment=prompt_fragment(
+            root, session, state.message_digest))
+    else:
+        said = SHELL_REASON.format(command=shell, reason=reason) if shell \
+            else REASON.format(reason=reason)
+    return _deny(said) if stop("guard.request-check", said, about=state.message_digest, hint=(
+        "iaso still reads the owner's request; what it finds comes with iaso clarify --wait. "
+        "Go on meanwhile")) else _allow(root, told)
+
+
+def _locked(root: Path | str, reason: str, rel: str) -> str:
+    """The stage's refusal of ``rel``, or "" when its lock refuses nothing here: the files it
+    made read-only are then writable again."""
+    from iaso import levels, stages
+
+    if not reason:
+        return ""
+    got = stages.active(root)
+    refused = levels.stop("guard.stage", _row_named(reason, rel), root,
+                          about=":".join(got or ()), hint=f"{rel} is locked at this stage. "
+                          + stages.describe(root).removeprefix("iaso: "))
+    if not refused:
+        stages.let_through(root)
+    return refused
 
 
 def _row_named(reason: str, rel: str) -> str:
@@ -517,6 +547,9 @@ def main(*, root: Path | str | None = None, watchdog: bool = True, start: float 
             from iaso.hosts.claude_code.hookio import find_hook_root
 
             base = find_hook_root(data) or Path(".")
+        from iaso import levels
+
+        levels.HOST = levels.HOST or "claude-code"
         tool_input = data.get("tool_input")
         answer = decide(base, str(data.get("session_id") or ""), str(data.get("tool_name") or ""),
                         tool_input if isinstance(tool_input, dict) else {}, data)

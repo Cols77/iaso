@@ -390,13 +390,17 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
             dry_run: bool = False, backend: Any = None) -> CaptureResult:
     """Write the read-back ``doc`` as proposed records; see the module docstring."""
     plan = _Plan(core, doc)
-    from iaso import access, stages
+    from iaso import access, levels, stages
 
     got = stages.active(core.root)   # SR-593/DEC-876: capture writes records at clarify and plan
     allowed = next(r for r in access.ROWS if r.name == "records").stages
-    if got and got[1] not in allowed and not dry_run and not stages.relaxed(core.root):
-        raise CaptureError(f"{got[0] or 'the loop'} is at {got[1]}, which freezes the intent "
-                           f"records; run iaso intent reopen --to plan --reason <why> first.")
+    if got and got[1] not in allowed and not dry_run:
+        frozen = levels.stop("guard.stage", (
+            f"{got[0] or 'the loop'} is at {got[1]}, which freezes the intent records; run iaso "
+            "intent reopen --to plan --reason <why> first."), core.root, about=got[1])
+        if frozen:
+            raise CaptureError(frozen)
+        stages.let_through(core.root)
     from iaso.approvals import Refused
     from iaso.awareness.answer import unbacked_choice
 
@@ -562,9 +566,7 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
             lines += ideas.put_off(core.root, plan.later, str(intent_id), plan.intent_supersedes)
         except (OSError, ValueError) as exc:   # the records are written: say it, undo nothing
             lines.append(f"iaso: the parts put off are not in the ideas: {exc}")
-    if got and got[1] not in allowed and stages.warns(core.root):   # SR-703: the trial's warning
-        lines.append("iaso: warning, not a refusal (said once per stage): the records are locked "
-                     f"at this stage. {stages.describe(core.root)}")
+    lines += levels.hints(core.root)
     result = CaptureResult(written=tuple(written), updated=tuple(updated),
                            needs_owner_again=tuple(again), links=tuple(links),
                            answered=tuple(answered), lines=tuple(lines))

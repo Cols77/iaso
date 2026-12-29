@@ -83,6 +83,8 @@ def _opt_in(*off: str) -> None:
     path = Path.home() / ".config" / "iaso" / "trial"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(["on", *(f"{r}: off" for r in off)]) + "\n", encoding="utf-8")
+    (path.parent / "levels").write_text(
+        f"guard.stage: {'block' if 'stages' in off else 'warn'}\n", encoding="utf-8")
 
 
 def _at_plan(root: Path) -> None:
@@ -140,7 +142,7 @@ def _narrow(root: Path, *questions: dict) -> Any:
         **{"INT-001": {"clear": True, "assumptions": [limit]}}))
 
 
-@pytest.mark.parametrize("rule", RULES)
+@pytest.mark.parametrize("rule", [r for r in RULES if r != "stages"])    # levels have no date
 def test_every_check_is_back_the_day_after_the_end_date(
         rule: str, stops, running, monkeypatch: pytest.MonkeyPatch) -> None:
     """EX-9: with nothing run to bring it back."""

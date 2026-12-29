@@ -372,13 +372,15 @@ def handle(ctx: HookContext, *, verify: Any = LAZY, unjudged: Any = LAZY) -> Hoo
     git_timeout = min(GIT_TIMEOUT_S, max(ctx.deadline.remaining_s(), 0.05))
     job = GitStatusJob(ctx.root, git_timeout) if turn_start > 0 else None
     try:   # SR-591: a frozen file changed by other means is reported at the turn's end
-        from iaso import stages
+        from iaso import levels, stages
 
-        got = stages.active(ctx.root)
+        got = None if levels.off("guard.stage", ctx.root) else stages.active(ctx.root)
         changed_frozen = stages.check_fingerprint(ctx.root, got[0]) if got else []
-        if changed_frozen and stages.warns(ctx.root) is not False:
-            queue_notes(ctx, [f"iaso: frozen files changed by other means at {got[1]}: "
-                              + ", ".join(changed_frozen[:8])])
+        if changed_frozen:
+            said = (f"iaso: frozen files changed by other means at {got[1]}: "
+                    + ", ".join(changed_frozen[:8]))
+            if levels.stop("guard.stage", said, ctx.root, about=":".join(got)):
+                queue_notes(ctx, [said])
     except Exception:  # noqa: BLE001 - never block the turn on a fingerprint
         pass
     from iaso.api import open_core
