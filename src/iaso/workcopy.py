@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -78,16 +79,36 @@ def _worktree_call(words: list[str]) -> tuple[str, str, list[str]] | None:
     return rest[1], at, names
 
 
+def _filled(word: str, known: dict[str, str]) -> str:
+    """``word`` with the ``known`` variables put in; any other stays as written."""
+    for _ in range(4):      # one variable may be set from another
+        word = re.sub(r"\$(?:(\w+)|\{(\w+)\})", lambda m: known.get(m[1] or m[2], m[0]), word)
+    return word
+
+
+def _plain_variables(command: str) -> dict[str, str]:
+    """HOME, and the variables ``command`` sets exactly once, to a value it spells out (never a
+    computed one, a loop's or one it reads in)."""
+    found = re.findall(r"(?:^|[;&\n]|\bexport\s)\s*([A-Za-z_]\w*)=(\"[^\"`]*\"|'[^'$]*'|"
+                       r"[^\s;&|\"'`()]+)(?=\s*(?:[;&\n]|$))", command)
+    return {"HOME": str(Path.home()), **{
+        name: value.strip("\"'") for name, value in found if "$(" not in value
+        and len(re.findall(rf"(?<![${{\w]){name}\b", command)) == 1}}
+
+
 def note_agents(command: str, cwd: Path, session: str) -> None:
     """SR-533: the copies an agent's ``command`` makes or moves with git itself, put in the
     ledger for its session, so the sweep treats them as the one command's. The hook calls it
-    before the command runs. What it cannot be sure of is left out, and so only listed: a path in
-    a variable, a folder already there (maybe the owner's), a session main does not know."""
+    before the command runs. A variable the command itself sets is read; what it cannot be sure
+    of is left out, and so only listed: a path known only once the command runs, a folder already
+    there (maybe the owner's), a session main does not know."""
     from iaso.guard import commands
     from iaso.stale import _safe_session
 
     here, sid = Path(cwd), _safe_session(session)
-    for words in commands(command):
+    known = _plain_variables(command)
+    for raw in commands(command):
+        words = [_filled(w, known) for w in raw]
         if words[0] in ("cd", "pushd") and len(words) > 1 and not words[1].startswith("-"):
             here = (here / Path(words[1]).expanduser()).resolve()
             continue

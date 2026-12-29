@@ -51,7 +51,8 @@ def _noted(repo: Path) -> dict[str, str]:
 @pytest.mark.sr("SR-533")
 @pytest.mark.parametrize("command", [
     "git worktree add ../x", "cd .iaso && git -C .. worktree add -b q ../x HEAD",
-    "GIT_TRACE=0 git worktree add --detach ../x"])
+    "GIT_TRACE=0 git worktree add --detach ../x",
+    'UP=..; export W="$UP/x" && git worktree add -b x "${W}" main'])
 def test_ex1_an_agents_own_copy_is_let_through_and_noted_for_its_session(
         agent: Path, command: str) -> None:
     assert denied(decide(agent, command)) == ""     # every host's hook decides through this
@@ -83,10 +84,15 @@ def test_ex4_a_moved_copy_is_noted_at_its_new_place_only(agent: Path) -> None:
 
 
 @pytest.mark.sr("SR-533")
-@pytest.mark.parametrize("why", ["a variable", "a folder already there", "a session unknown here",
+@pytest.mark.parametrize("why", ["D=$(mktemp -d)", 'D="$(mktemp -d)"', "D=`mktemp -d`",
+                                 "D=/a/$(date +%s)", "D=/a; D=$(cat f)", "read D < f",
+                                 "D=/a; for D in b c; do :; done", "true",
+                                 "a folder already there", "a session unknown here",
                                  "another project"])
 def test_ex5_a_copy_iaso_cannot_be_sure_of_is_only_listed(agent: Path, why: str) -> None:
-    command = "git worktree add " + ('"$HOME/x"' if why == "a variable" else "../x")
+    command = "git worktree add " + ("../x" if why[0] == "a" else '"$D/x"')
+    if why[0] != "a":       # the path is only known once the command runs
+        command = f"{why}; {command}"
     if why == "a folder already there":     # maybe the owner's: git refuses the command
         (agent.parent / "x").mkdir()
     elif why == "a session unknown here":
@@ -102,7 +108,8 @@ def test_ex5_a_copy_iaso_cannot_be_sure_of_is_only_listed(agent: Path, why: str)
 @pytest.mark.sr("SR-533")
 def test_ex6_ex9_attempt_an_agents_own_copy_is_no_way_round_the_merge_hold(
         tmp_path: Path) -> None:
-    """A copy made with git is as free, and its merge as held, as one the one command makes."""
+    """A copy made with git is as free, and its merge as held, as one the one command makes (a
+    loop's lock is on its own copy only, SR-589)."""
     from mergedriver.mdhelpers import commit_all, ex, iaso, make_repo, record, write_record
 
     from iaso import stages
@@ -153,6 +160,21 @@ def test_ex7_ex8_attempt_an_agents_own_copy_lets_it_approve_and_confirm_nothing(
     assert "iaso: refused" in denied(decide(copy, command))
     for root in (agent, copy):
         assert not list((state_dir(root) / "log").glob("*/*.json"))
+
+
+@pytest.mark.sr("SR-533")
+def test_ex10_attempt_a_held_edit_is_held_in_an_agents_own_copy_too(agent: Path) -> None:
+    from iaso.understand import gate
+
+    copy = agent.parent / "x"
+    git(agent, "worktree", "add", "-q", "-b", "x", str(copy))
+
+    def edit() -> str:
+        return denied(pretool.decide(agent, "s1", "Edit", {"file_path": str(copy / "a.py")}))
+
+    assert edit() == ""
+    gate.close(agent, "s1", "sha256:" + "a" * 64, "the request is still being checked")
+    assert "still being checked" in edit()
 
 
 @pytest.mark.sr("SR-533")
