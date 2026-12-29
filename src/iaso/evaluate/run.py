@@ -160,6 +160,7 @@ def scratch_repo(parent: Path, host: Path | None = None, *, agent: str = "claude
 
     # the one command ALLOWED_TOOLS lets the agent run; every turn's PATH holds it
     install.install(root, launcher="path")
+    _guard_as_the_plugin(root)
     _hear_stand_in(root)
     return root
 
@@ -173,6 +174,25 @@ def _test_with_the_hosts_python(scratch: Path, host: Path | None) -> None:
 
     python = test_interpreter(host, load_config(host).verify.python) if host else sys.executable
     update_section(scratch, "verify", {"python": python})
+
+
+def _guard_as_the_plugin(root: Path) -> None:
+    """report-be4231dc: the legacy install's PreToolUse runs ``gate.sh``, which checks only the
+    gate; the plugin's ``pre-tool`` hook, which carries the record guard, takes its place. The
+    main checkout guard stays off: the scripted task is done in this checkout."""
+    from iaso.capture.configfile import update_section
+    from iaso.hosts.claude_code import install
+
+    settings = install.read_settings(root)
+    prefix = install.choose_launcher(root, "path").hook_prefix
+    groups = settings["hooks"]["PreToolUse"]
+    groups[:] = [g for g in groups
+                 if not any(install.is_iaso_command(h.get("command")) for h in g["hooks"])]
+    groups.append({"matcher": install.PLUGIN_PRE_TOOL_MATCHER,
+                   "hooks": [{"type": "command", "command": f"{prefix} hook pre-tool",
+                              "timeout": install.PLUGIN_PRE_TOOL_TIMEOUT_S}]})
+    (root / ".claude" / "settings.json").write_text(install._dump(settings), encoding="utf-8")
+    update_section(root, "merge", {"guard_main": False})
 
 
 def _hear_stand_in(root: Path) -> None:
@@ -428,6 +448,14 @@ def remove_leftovers(absent: list[Path]) -> None:
             pass
 
 
+def _without_secrets(env: Any, *own: str) -> dict[str, str]:
+    """report-95c8be62: the evaluator may run python, so it gets no key or token but those of
+    its own model login (``own`` name prefixes) and the OpenRouter judge's."""
+    return {k: v for k, v in env.items()
+            if not k.upper().endswith(("_API_KEY", "_TOKEN"))
+            or k.startswith((*own, "OPENROUTER_API_KEY"))}
+
+
 def _codex_call(binary: str, cwd: Path, message: str, *, model: str, resume: bool, system: str,
                 timeout_s: float | None, env: dict[str, str] | None, extra: list[str],
                 answer: Path) -> dict[str, Any]:
@@ -445,6 +473,7 @@ def _codex_call(binary: str, cwd: Path, message: str, *, model: str, resume: boo
     env = {k: v for k, v in (os.environ if env is None else env).items()
            if k not in ("IASO_JOB", "IASO_WORKER", "CLAUDE_CODE_SESSION_ATTENDED")
            and k not in GIT_HOOK_VARS}
+    env = _without_secrets(env, "OPENAI_", "CODEX_", "AZURE_OPENAI_")
     env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
     env[providers.MARKER] = "codex"
     out = {"text": "", "session_id": "last" if resume else None, "capped": False, "error": ""}
@@ -491,6 +520,8 @@ def _claude_call(binary: str, scratch: Path, message: str, *, model: str, sessio
     env = {k: v for k, v in (os.environ if env is None else env).items()
            if k not in ("IASO_JOB", "IASO_WORKER", "CLAUDE_CODE_SESSION_ATTENDED")
            and k not in GIT_HOOK_VARS}
+    env = _without_secrets(env, "ANTHROPIC_", "CLAUDE_CODE_OAUTH_TOKEN",
+                           *(["AWS_"] if env.get("CLAUDE_CODE_USE_BEDROCK") else []))
     # the agent's shell finds the iaso command of the interpreter running the benchmark
     env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
     if tools:   # iaso's hooks: a question tool is present although nobody attends (DEC-407)

@@ -6,7 +6,7 @@ plan gate holds while the plan was not shown after its last change."""
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -151,10 +151,16 @@ def answer(core: Any, asked: str, *, session: str = "", since: str = "") -> str 
 
 
 def show(core: Any, intent: str, data: dict[str, Any]) -> list[str]:
+    from iaso import levels
+
     shown = lines(core, intent, data)
     asked = question(core, intent, data)
     data.setdefault("verification", {}).update(
         shown=shown, question=asked["questions"][0]["question"])
+    if levels.level("gate.verification-plan", core.root) != levels.BLOCK:
+        return [*shown, "iaso: the owner is not asked here: change a line that checks too little "
+                "(verify --line <ID> --check --by --when) and note the plan in one line of your "
+                "reply"]
     return [*shown, json.dumps(asked)]
 
 
@@ -173,35 +179,55 @@ def unchecked(core: Any, intent: str, data: Mapping[str, Any]) -> list[tuple[str
     return out
 
 
-def holds(core: Any, intent: str, data: Mapping[str, Any], session: str) -> list[str]:
-    """What keeps the plan gate closed: reasons, empty when the plan is agreed."""
+PLAN_HINT = ("choose the check of each requirement and assumption yourself (iaso intent verify "
+             "--show lists them) and note the plan in one line")
+
+
+def holds(core: Any, intent: str, data: Mapping[str, Any], session: str
+          ) -> Iterator[tuple[str, list[str], str]]:
+    """What keeps the plan gate closed, in the order it is settled: ``(the check's name in
+    levels, its reasons, the hint where it only warns)``."""
     held = data.get("verification") or {}
-    if held.get("shown") is None:
-        return ["the verification plan is not agreed: it was never shown to the owner "
-                "(iaso intent verify --show)"]
     rows = held.get("lines") or {}
+    unseen = held.get("shown") is None
+    if unseen:
+        yield "gate.verification-plan", [
+            "the verification plan is not agreed: it was never shown to the owner "
+            "(iaso intent verify --show)"], PLAN_HINT
     unsaid = [rid for rid in _rows(core, intent) if core.index()[rid.split("/")[0]].kind
               != "requirement" and rows.get(rid, {}).get("env") is None
               and rows.get(rid, {}).get("by") != "probe"]
     if unsaid:      # SR-622: the agent says it for each assumption, before the owner sees the plan
-        return [f"{rid}: say whether this assumption depends on the real environment (a terminal, "
-                "another host, another operating system): verify --line <ID> --env, or --no-env"
-                for rid in unsaid]
+        yield "gate.real-environment", [
+            f"{rid}: say whether this assumption depends on the real environment (a terminal, "
+            "another host, another operating system): verify --line <ID> --env, or --no-env"
+            for rid in unsaid], (
+            f"{len(unsaid)} assumption(s) may depend on a real terminal, host or operating system; "
+            f"try those there before you build: {', '.join(unsaid)}")
+    if not unseen and (why := _not_agreed(core, intent, data, held, session)):
+        yield "gate.verification-plan", [f"the verification plan is not agreed: {why}"], PLAN_HINT
+    unrun = [rid for rid, row in rows.items()
+             if (row.get("env") or (row.get("by") == "probe"
+                                    and row.get("when", "at build") == "before planning"))
+             and (not row.get("summary") or row.get("runs_on") == "unavailable")
+             and not _skipped(core, row)]
+    if unrun:
+        yield "gate.probe", [
+            f"{rid}: the probe before planning has no recorded result (run it in that "
+            "environment itself: for a terminal, one that draws, not output sent to a file)"
+            for rid in unrun], (
+            f"{len(unrun)} assumption(s) about a real environment were not tried in it: "
+            f"{', '.join(unrun)}. Try each there, or note in one line why you did not")
+
+
+def _not_agreed(core: Any, intent: str, data: Mapping[str, Any], held: Mapping[str, Any],
+                session: str) -> str:
     if held["shown"] != lines(core, intent, data):
-        return ["the verification plan is not agreed: it changed since the owner saw it "
-                "(iaso intent verify --show)"]
+        return "it changed since the owner saw it (iaso intent verify --show)"
     said = answer(core, held.get("question") or "", session=session)
     if said is None:
-        return ["the verification plan is not agreed: the owner has not answered it. Put the "
-                "question verify --show prints to them in the question tool, word for word"]
-    if said != PLAN_YES:
-        return [f"the verification plan is not agreed: the owner answered {said!r}. Make the "
-                "change they want (verify --line <ID> --check --by --when), then --show and put "
-                "the new question to them"]
-    return [f"{rid}: the probe before planning has no recorded result (run it in that "
-            "environment itself: for a terminal, one that draws, not output sent to a file)"
-            for rid, row in rows.items()
-            if (row.get("env") or (row.get("by") == "probe"
-                                   and row.get("when", "at build") == "before planning"))
-            and (not row.get("summary") or row.get("runs_on") == "unavailable")
-            and not _skipped(core, row)]
+        return ("the owner has not answered it. Put the question verify --show prints to them in "
+                "the question tool, word for word")
+    return "" if said == PLAN_YES else (
+        f"the owner answered {said!r}. Make the change they want (verify --line <ID> --check --by "
+        "--when), then --show and put the new question to them")

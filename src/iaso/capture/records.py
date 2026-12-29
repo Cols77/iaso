@@ -10,6 +10,7 @@ edit of a confirmed record is an unconfirmed edit (sp1 5.6).
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from iaso.contracts import KIND_PREFIX, Record, Target
@@ -30,8 +31,15 @@ def short_title(text: str, width: int = TITLE_WIDTH) -> str:
     """The title as one line; one over the limit is refused, never cut (SR-605)."""
     text = " ".join(str(text or "").split())
     if len(text) > width:
-        raise CaptureError(f"the title is {len(text)} characters, over the {width} limit: "
-                           f"write a shorter complete title (not a cut one): {text}")
+        from iaso import levels
+
+        # the checkout the command runs in: a title is read before any core is at hand
+        if said := levels.stop("gate.form", f"the title is {len(text)} characters, over the "
+                               f"{width} limit: write a shorter complete title (not a cut one): "
+                               f"{text}", Path.cwd(),
+                               hint=f"a title of {len(text)} characters is kept whole; a shorter "
+                                    f"one, {width} at most, is easier to read in a list"):
+            raise CaptureError(said)
     return text
 
 

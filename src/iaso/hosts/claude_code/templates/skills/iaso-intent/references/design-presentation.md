@@ -70,6 +70,8 @@ Say in one line why this loop gets a sketch, then run
 page the first time only, and prints the question to ask: ask it through the question tool in
 those exact words, the parts most likely to be wrong as options.
 
+- iaso prints no question: the owner is not asked. Hold the sketch against their words
+  yourself, note what you decided in one line, and go on.
 - It matches: run the clarify gate.
 - A correction: change the sketch and run the command again; the new one is asked again.
 - The wrong design: ask why through the question tool, then draw another from the reasons.

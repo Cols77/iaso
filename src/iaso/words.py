@@ -24,9 +24,16 @@ def events_of(core: Any, kinds: Collection[str]) -> Sequence[Any]:
 
 
 def held(core: Any) -> dict[str, Any]:
-    """Digest -> the text of every ``owner-words`` entry this machine can read."""
-    return {str(e.payload.get("digest")): e.payload.get("text")
-            for e in events_of(core, ("owner-words",)) if e.kind == "owner-words"}
+    """Digest -> the text of every ``owner-words`` entry this machine can read, but none filed
+    under another text's digest (SR-537): it would stand in for the owner's words."""
+    from iaso.approvals import prompt_digest
+    from iaso.log import words_digest
+
+    said = ((str(e.payload.get("digest")), e.payload.get("text"))
+            for e in events_of(core, ("owner-words",)) if e.kind == "owner-words")
+    return {digest: text for digest, text in said
+            if digest == words_digest(text) or (isinstance(text, str)
+                                                and digest == prompt_digest(text))}
 
 
 def joined(core: Any, entry: Any, said: Mapping[str, Any] | None = None) -> dict[str, Any]:

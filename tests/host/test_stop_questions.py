@@ -9,6 +9,7 @@ import io
 from pathlib import Path
 
 import pytest
+from host.fakes import agent_notes
 from host.test_answer_rejudge import ASK, judge_asks  # noqa: F401
 from host.test_stop import _block, run_stop, start_turn
 from understand.test_judge_job import SESSION
@@ -124,3 +125,20 @@ def test_ex9_an_answer_after_the_requirement_was_superseded_binds_to_its_replace
     (entry,) = logged(world)
     assert [r["id"] for r in entry["asked"]["records"]] == ["SR-002"]
     assert judge.unanswered(open_core(world), SESSION) == []
+
+
+@pytest.mark.parametrize("level", ["warn", "off"])
+def test_where_nobody_is_asked_the_turn_ends_and_the_question_stays_open(  # noqa: F811
+        level: str, world: Path, hook_input) -> None:
+    from iaso import levels
+
+    levels.forget()
+    levels.machine_file().parent.mkdir(parents=True, exist_ok=True)
+    levels.machine_file().write_text(f"ask.judge: {level}\n", encoding="utf-8")
+    judge_asks(world, (ASK, ["SR-001"]))
+    start_turn(world, SESSION)
+    assert _block(run_stop(world, hook_input, session=SESSION)) is None
+    assert judge.to_ask(open_core(world), SESSION) == []
+    assert judge.open_questions(open_core(world), SESSION)
+    told = [line for line in agent_notes(world, SESSION).splitlines() if ASK in line]
+    assert bool(told) is (level == "warn")

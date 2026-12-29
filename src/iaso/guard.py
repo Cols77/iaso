@@ -71,6 +71,7 @@ TABLE: tuple[Row, ...] = (
     Row(("workcopy", "migrate"), _OWNER, legacy=True),   # SR-535: the owner's clean-up
     Row(("loops", "repair", "--apply"), _OWNER),   # SR-291 EX-11: the dry run stays open
     Row(("config", "evaluator"), _OWNER, legacy=True),   # SR-434
+    Row(("config", "runner"), _OWNER, legacy=True),
     Row(("config", "show"), _OWNER, legacy=True),
     Row(("turn", "start"), _LOG, legacy=True),
     Row(("hook", "prompt"), _LOG, legacy=True),
@@ -310,22 +311,6 @@ def _row_for(args: Sequence[str]) -> Row | None:
     return None
 
 
-WORKTREE_REASON = ("iaso: refused: an agent never runs `git worktree add` or `git worktree "
-                   "move`; make a work copy with `iaso workcopy`, the one command that "
-                   "places it under .iaso/wt and records who it serves.")
-
-
-def _worktree_make(words: Sequence[str]) -> bool:
-    """SR-533: ``words`` is git's ``worktree add`` or ``worktree move`` (options ahead of the
-    verb, like ``-C dir``, skipped)."""
-    if _base(words[0]).lower() != "git":
-        return False
-    rest = list(words[1:])
-    while rest and rest[0].startswith("-"):
-        rest = rest[2:] if rest[0] in ("-C", "-c") else rest[1:]
-    return rest[:1] == ["worktree"] and rest[1:2] in (["add"], ["move"])
-
-
 _OWNER_PATHS = re.compile(r"\.iaso/log\b|iaso-owner")
 STORE_REASON = ("iaso: refused: a shell command naming iaso's log (.iaso/log) or the owner "
                 "store is the owner's and iaso's alone; the agent never runs one.")
@@ -335,17 +320,24 @@ IDEAS_REASON = ("iaso: refused: the idea ledger is written by iaso alone, so nob
                 "off as the owner's; read and change it with iaso ideas.")
 
 
+# never a level of its own (``levels``): who writes this file switches off every other check
+LEVELS_REASON = ("iaso: refused: ~/.config/iaso/levels says how hard iaso's checks bite on this "
+                 "machine, and only the owner writes it; iaso levels shows it, and iaso levels "
+                 "set gives the loop of this work copy its own.")
+_LEVELS_FILE = re.compile(r"\.config/+iaso\b.*\blevels\b", re.S)
+
+
 def denied_command(text: str) -> str | None:
     """The plain reason the shell command ``text`` is refused, or ``None``."""
     if MARKER_NAME in (text or ""):
         return MARKER_REASON
+    if _LEVELS_FILE.search(_without_heredocs(text or "").replace("\\", "/")):
+        return LEVELS_REASON
     if _OWNER_PATHS.search(_without_heredocs(text or "").replace("\\", "/")):   # SR-538
         return STORE_REASON
     if "iaso-ideas.json" in _without_heredocs(text or ""):   # SR-646
         return IDEAS_REASON
     for words in commands(text):
-        if _worktree_make(words):
-            return WORKTREE_REASON
         args = iaso_args(words)
         if args is None:
             continue
@@ -396,6 +388,8 @@ def denied(tool: str, tool_input: Mapping[str, Any] | None) -> str | None:
     if tool == "Bash" or tool == "PowerShell":
         return denied_command(str(tool_input.get("command") or ""))
     if tool in EDIT_TOOLS:
+        if any(_LEVELS_FILE.search(p.replace("\\", "/")) for p in _paths(tool_input)):
+            return LEVELS_REASON
         if any(_inside(p, ".iaso/log") for p in _paths(tool_input)):
             return LOG_REASON
         if any(_inside(p, "iaso-owner") for p in _paths(tool_input)):   # SR-537

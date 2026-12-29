@@ -128,11 +128,11 @@ def _take_backlog(core: Any, commit: str, base: str) -> int:
     return 0
 
 
-def _hook_pre_push(core: Any, run_full: bool) -> int:
+def _hook_pre_push(core: Any, run_full: bool, url: str = "") -> int:
     from iaso import log, ownerstore
     from iaso.boundary.landing import _commit
 
-    code = _check_push(core, run_full)
+    code = _check_push(core, run_full, url)
     if code and (moved := ownerstore.archive_old(core)):
         _commit(Path(core.root), [], moved, "push", subject=log.RECORDS_SUBJECT)
         print("iaso pre-push: iaso archived the approvals from before it kept proof, which count "
@@ -140,11 +140,30 @@ def _hook_pre_push(core: Any, run_full: bool) -> int:
     return code
 
 
-def _check_push(core: Any, run_full: bool) -> int:
+def _owner_held(root: Path, lines: list[str], default_base: str, url: str
+                ) -> list[tuple[str, list[str]]]:
+    """SR-539: what holds each pushed ref. ``url``: the remote git pushes to, asked once what its
+    default branch holds; an older hook does not name it, and this clone's copy speaks for it."""
+    from iaso.boundary.premerge import owner_holds
+    from iaso.boundary.prepush import ZERO, owner_bases, remote_main
+
+    pushes = any(line.rsplit(" ", 3)[1:2] not in ([], [ZERO]) for line in lines)
+    tip, unknown = remote_main(root, url, default_base) if url and pushes else (None, "")
+    held = []
+    for ref, base, sha, starts, landed in owner_bases(root, lines, default_base, tip):
+        why = [f"  {unknown}"] if unknown else owner_holds(
+            root, base, sha, starts, landed, copy=not url)
+        if why:                 # one ref may be pushed to two places
+            held.append((ref, why))
+    return held
+
+
+def _check_push(core: Any, run_full: bool, url: str = "") -> int:
+    from iaso import levels
     from iaso.boundary import backlog
     from iaso.boundary.landed import landed
-    from iaso.boundary.premerge import default_branch_of, disabled_line, owner_holds
-    from iaso.boundary.prepush import hook_bases, owner_bases
+    from iaso.boundary.premerge import default_branch_of, disabled_line
+    from iaso.boundary.prepush import hook_bases
 
     for line in disabled_line(Path(core.root)):
         print(line)
@@ -152,10 +171,11 @@ def _check_push(core: Any, run_full: bool) -> int:
     settings = merge_settings(core)
     lines = sys.stdin.read().splitlines()
     # SR-539: every pushed ref is checked for owner words the owner store lacks
-    held = [(ref, owner_holds(Path(core.root), base, sha)) for ref, base, sha in
-            owner_bases(Path(core.root), lines, str(settings["default_base"]))]
+    held = [] if levels.off("merge.owner-words", core.root) else [
+        (ref, why) for ref, why in
+        _owner_held(Path(core.root), lines, str(settings["default_base"]), url)
+        if levels.stop("merge.owner-words", "\n".join(why), core.root, about=ref)]
     bases = hook_bases(Path(core.root), lines, str(settings["default_base"]))
-    held = [(ref, why) for ref, why in held if why]     # one ref may be pushed to two places
     for ref, why in held:
         print(f"iaso pre-push: {ref}", *why, sep="\n")
     if not bases:
@@ -173,9 +193,10 @@ def _check_push(core: Any, run_full: bool) -> int:
     for ref, base in bases:
         print(f"iaso pre-push: {ref}")
         if not base:
-            print("  the remote holds a commit this repository does not have, so nothing could be "
-                  "checked: run git fetch, take its commits in, then push again")
-            worst = max(worst, 1)
+            print(said := "  the remote holds a commit this repository does not have, so nothing "
+                  "could be checked: run git fetch, take its commits in, then push again")
+            if levels.stop("merge.base", said, core.root, about=ref):
+                worst = max(worst, 1)
             continue
         # the full report reads the working tree: only the ref that is HEAD gets it
         tip = subprocess.run(["git", "rev-parse", ref], cwd=core.root, capture_output=True,
@@ -309,6 +330,8 @@ def run(command: str, argv: list[str]) -> int:
                              "merge finished by hand and of each rebase, cherry-pick or "
                              "revert step; post-merge the same check after git fast-forwarded "
                              "the default branch, which it puts back when the check holds")
+    parser.add_argument("--push-url", default="",
+                        help="with --hook pre-push: the address git pushes to")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--install-pre-push", action="store_true",
                        help="write the git pre-push hook running this check (init and hooks "
@@ -378,7 +401,7 @@ def run(command: str, argv: list[str]) -> int:
 
         return run_hook(core, args.hook)
     if args.hook == "pre-push":
-        return _hook_pre_push(core, not args.no_run)
+        return _hook_pre_push(core, not args.no_run, args.push_url)
     base = args.base or str(merge_settings(core)["default_base"])
     if args.take_backlog:
         return _take_backlog(core, args.take_backlog, base)

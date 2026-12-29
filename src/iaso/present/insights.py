@@ -68,8 +68,11 @@ def intent_line(core: Any, ctx: Mapping[str, Any]) -> Line | None:
 
 def _questions_line(core: Any) -> Line | None:
     """A question waiting on a record this checkout's branch changes (SR-374, SR-361)."""
+    from iaso import levels
     from iaso.understand import judge
 
+    if levels.level("ask.judge", core.root) != levels.BLOCK:
+        return None     # not put to the owner; iaso status still lists it
     sessions = state_dir(Path(core.root)) / "session"
     ours = None
     for path in sorted(sessions.glob("*/judge_questions.json")):

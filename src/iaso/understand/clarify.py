@@ -294,6 +294,18 @@ def conversation(transcript: Any, message: str) -> dict[str, Any] | None:
     return talk
 
 
+def last_message(transcript: Any) -> str:
+    """The agent's last message alone, "" when there is none: what the owner reads at the end
+    of the turn, without the notes it wrote between its steps (``conversation`` joins those)."""
+    if not isinstance(transcript, str) or not transcript:
+        return ""
+    try:
+        turns = _tail_turns(Path(transcript), TAIL_READS[:1])
+    except OSError:
+        return ""
+    return _cut_end(turns[-1][1], REPLY_BUDGET) if turns and turns[-1][0] == "agent" else ""
+
+
 def repository(root: Path) -> dict[str, Any]:
     """What the reader may say about the repository: its root, whether it is a git repository
     (the root or a folder above it holds ``.git``) and the branch checked out. Read from git's
@@ -611,6 +623,10 @@ def on_prompt(ctx: Any, core: Any, entry: Any, *, after: str | None = None) -> l
     if words is None:                     # SR-171 EX-1: an ordinary message is not checked;
         frozen_context(Path(core.root), session, digest, transcript, text)   # SR-208 EX-4:
         return []                         # the judge's pre-intent keeps the reply it answered
+    from iaso import levels
+
+    if levels.off("ask.request", core.root):    # nobody waits for a check nobody reads
+        return []
     gate.close(Path(core.root), session, digest, GATE_REASON_CHECKING)
     build(core, session, message={"digest": digest, "text": text}, after=after,
           transcript=transcript)

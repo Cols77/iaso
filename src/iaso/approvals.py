@@ -110,32 +110,74 @@ AGENTS = {"claude", "codex", "hermes"}    # the programs of the hosts iaso runs 
 _RUNS_SCRIPTS = re.compile(r"node|bun|python[\d.]*|(ba|da|z)?sh")
 
 
+_PROC = Path("/proc")
+
+
+def _above(pid: int) -> tuple[list[str], list[str], int]:
+    """A running program: the names it goes by, its command line, and the one that started it.
+    ``ps`` where the system has no ``/proc`` (macOS); no ``ps`` that answers is an OSError."""
+    if (_PROC / "self" / "stat").exists():
+        above = _PROC / str(pid)
+        parent = int((above / "stat").read_text("utf-8", "replace").rsplit(")", 1)[1].split()[1])
+        try:
+            args = (above / "cmdline").read_text("utf-8", "replace").split("\0")
+            return [(above / "comm").read_text("utf-8", "replace").strip()], args, parent
+        except OSError:
+            return [], [""], parent
+    import subprocess  # here, not at the top: the hooks' fast path imports no subprocess
+
+    try:
+        said = [subprocess.run(["ps", "-ww", *fields, "-p", str(pid)], capture_output=True,
+                               text=True, encoding="utf-8", errors="replace", check=False,
+                               timeout=10).stdout
+                for fields in (["-o", "ppid=", "-o", "comm="], ["-o", "args="])]
+    except subprocess.TimeoutExpired as exc:
+        raise OSError("ps did not answer") from exc
+    ppid, _, name = said[0].strip().partition(" ")
+    if not ppid.isdigit():
+        raise OSError(f"ps does not say what started {pid}")
+    return [Path(name.strip()).name], said[1].split() or [""], int(ppid)
+
+
 def _under_an_agent() -> bool:
     """An agent's program runs above this process, whatever this one's own environment says: a
     terminal an agent made up to answer itself. Its marker is no use here: the host gives it to
     the commands it starts and carries none itself. A script counts by its own name, a file or
-    folder another program was opened on does not.
-    shortcut: Linux only (/proc), and a process that left the agent's tree is not seen; there the
-    marker, the terminal check and the guard on the agent's commands stand alone. Upgrade when
-    iaso reads other systems' process trees."""
+    folder another program was opened on does not. Where the system does not say what runs above
+    (Windows), the terminal counts as an agent's: the owner answers iaso's question instead.
+    shortcut: a process that left the agent's tree is not seen; there the marker, the terminal
+    check and the guard on the agent's commands stand alone."""
     pid = os.getppid()
     while pid > 1:
-        above = Path(f"/proc/{pid}")
         try:
-            program, *args = (above / "cmdline").read_text("utf-8", "replace").split("\0")
-            program = Path(program.lstrip("-")).name
-            named = [(above / "comm").read_text("utf-8", "replace").strip(), program]
-            if _RUNS_SCRIPTS.fullmatch(program):
-                named += [Path(a).name for a in args if a[:1] != "-"][:1]
-            if AGENTS & {n.removesuffix(".exe").removesuffix(".js") for n in named}:
-                return True
+            named, (program, *args), pid = _above(pid)
         except OSError:
-            pass
-        try:
-            pid = int((above / "stat").read_text("utf-8", "replace").rsplit(")", 1)[1].split()[1])
-        except (OSError, ValueError, IndexError):
+            return not (_PROC / "self" / "stat").exists()
+        except (ValueError, IndexError):
             return False
+        program = Path(program.lstrip("-")).name
+        named.append(program)
+        if _RUNS_SCRIPTS.fullmatch(program):
+            named += [Path(a).name for a in args if a[:1] != "-"][:1]
+        if AGENTS & {n.removesuffix(".exe").removesuffix(".js") for n in named}:
+            return True
     return False
+
+
+def _drop_typed_ahead() -> None:
+    """Forget keys pressed before the question shows: they answer nothing the owner has read."""
+    try:
+        import termios
+    except ImportError:             # Windows
+        import msvcrt
+
+        while msvcrt.kbhit():       # type: ignore[attr-defined]
+            msvcrt.getwch()         # type: ignore[attr-defined]
+        return
+    try:
+        termios.tcflush(sys.stdin, termios.TCIFLUSH)
+    except (termios.error, ValueError, OSError):
+        pass
 
 
 def owner_terminal_answer(question: str) -> str | None:
@@ -147,6 +189,7 @@ def owner_terminal_answer(question: str) -> str | None:
     owner's terminal; the guard's own tests restore it."""
     if not _interactive() or _under_an_agent():
         return None
+    _drop_typed_ahead()
     try:
         return input(question)
     except EOFError:
@@ -172,9 +215,13 @@ def require_owner(command: str, question: str) -> None:
     if answer is None:
         raise Refused(f"iaso {command} refused: not an interactive terminal. Owner-only "
                       "commands write only after a y/N answered in the owner's own terminal "
-                      "(stdin and stdout both terminals; in mintty, prefix winpty).")
+                      "(stdin and stdout both terminals; in mintty, prefix winpty). Where "
+                      "iaso cannot see which program opened the terminal, as on Windows, it "
+                      "takes no yes there: answer its question in the chat instead.")
     if answer.strip().lower() not in ("y", "yes"):
         raise Declined(f"iaso {command}: nothing written")
+    print("iaso: saving your answer, this can take a minute; wait for the line that says it "
+          "is done", file=sys.stderr, flush=True)
     log.OWNER_HOOK = True   # for the rest of this process, which is this one command
 
 

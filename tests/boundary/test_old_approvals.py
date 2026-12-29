@@ -156,7 +156,7 @@ def test_a_colleagues_real_approval_is_held_until_they_land_it_never_archived(
     ownerstore.record(mine, {"note": "proof kept here from today only"})
     git(mine, "fetch", "-q")
     [held] = premerge.owner_holds(mine, "origin/main", "origin/feat")
-    assert "another developer's counts once they push it" in held
+    assert "another developer's counts once it is on the default branch" in held
     git(theirs, "push", "-q", "--no-verify", "origin", "feat:main")
     git(mine, "pull", "-q", "--no-verify", "origin", "main")
     assert not ownerstore.archive_old(open_core(mine)) and _state(mine) == "confirmed"

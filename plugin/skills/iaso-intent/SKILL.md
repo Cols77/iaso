@@ -144,7 +144,8 @@ they change any check, and there is no other approval. Make each change they ask
 `verify --line <ID> --check --by --when`, then `--show` again and put the new plan through the
 question tool again: the plan gate passes only on their yes to that question. A probe is
 skipped only on the owner's yes: `verify --line <ID> --ask-skip --reason --cost --unchecked`
-prints the question to put to the owner.
+prints the question to put to the owner. Where iaso prints no question, the owner is not
+asked: choose the checks yourself and note the choice in one line.
 
 Pass the revision-bound findings through
 `iaso intent gate plan --findings <file> --intent <intent> --plan-file <plan>

@@ -30,8 +30,7 @@ Run iaso as `iaso`. The owner's intent lives in files; read it before acting.
 - Asked to change a hook limit ("let hooks run up to N s"): set `hard_limit_s:` under
   `hooks:` in `.iaso/config.yaml` (soft budgets: `budget_ms:` there); never edit
   `.claude/settings.json` or the plugin's host timeouts. Above 119 s, set 119 and
-  tell the owner the host would cut a longer hook first.
-- Asked for a study, any words: references/study.md.
+  tell the owner the host would cut a longer hook first. Studies: references/study.md.
 Questions to the owner (the only place these rules are written; every other skill and the /iaso
 command point here; an intent loop's exploring questions: references/exploring.md): iaso's
 judge approves on the owner's behalf; no approval command exists, and you never decide on your
@@ -40,7 +39,8 @@ own that the owner approved.
    `header` and option `label` and `description` to the question tool, every question at once,
    as soon as it is raised; never restate one in prose. Put each in the owner's terms with
    `iaso question reword`, merging those that hinge on one principle; never drop, answer or
-   default one. At once: every judge question is asked at the next chance, even mid-task.
+   default one. At once: every judge question is asked at the next chance, even mid-task. Where
+   iaso says checks only warn, ask nothing it does not print: decide, note it in one line.
 2. Never answer, infer or default a question for the owner, never pick the recommended option
    for them, and never write or read `judge_questions.json` or any approval. A vague answer
    ("whatever's simplest") picks nothing: ask it again; it stops no later question, in this

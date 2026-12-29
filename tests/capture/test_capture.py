@@ -101,6 +101,39 @@ def test_update_of_confirmed_record_says_unconfirmed(repo: Path, write_record,
     assert "SR-009 was confirmed; this edit needs the owner again" in capsys.readouterr().out
 
 
+GUARDS = {"clarify-gate": "kept", "records-per-change": "kept", "untraced-line": "kept",
+          "judge": "kept", "proofs": "replaced by the evaluator's verdict",
+          "merge-hold": "kept"}
+
+
+@pytest.mark.sr("SR-496")
+def test_an_agent_can_state_the_guards_of_a_new_path(calc: Path, write_record) -> None:
+    """report-34b64388: the judge asked for a table that no capture could write."""
+    from iaso import guards
+
+    write_record(calc, SR_009)
+    new = {**DOC["requirements"][0], "guards": GUARDS}
+    doc = {**DOC, "requirements": [new], "updates": [{"id": "SR-009", "guards": GUARDS}]}
+    assert capture(calc, doc) == 0
+    index = open_core(calc).index()
+    (made,) = [r for r in index.values() if r.kind == "requirement" and r.id != "SR-009"]
+    for record in (made, index["SR-009"]):
+        assert record.fields["guards"] == GUARDS and guards.missing(record) == []
+
+
+@pytest.mark.sr("SR-496")
+@pytest.mark.parametrize("table", [
+    {"merge hold": "kept"}, {"judge": "yes"}, {"judge": "dropped"}, {"judge": "replaced by"},
+    {"judge": ""}, ["judge"]])
+def test_a_guard_table_that_says_nothing_real_is_refused(
+        calc: Path, write_record, capsys, table) -> None:
+    write_record(calc, SR_009)
+    before = tree_bytes(calc / ".iaso" / "requirements")
+    assert capture(calc, {"updates": [{"id": "SR-009", "guards": table}]}) == 2
+    assert "guards" in capsys.readouterr().err
+    assert tree_bytes(calc / ".iaso" / "requirements") == before
+
+
 def test_dry_run_writes_nothing(calc: Path, capsys) -> None:
     before = tree_bytes(calc)
     assert capture(calc, DOC, "--dry-run") == 0

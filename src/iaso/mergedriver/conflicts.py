@@ -224,6 +224,10 @@ def conflict_card(core: Any, conflict: IntentConflict, *, backend: Any = None) -
         lines.append(owner_text.CONFLICT_SUGGESTED.format(said=side, why=sug.get("why", "")))
     lines.append(judgment_line(core, conflict, backend))
     say = owner_text.CARD_SAY_COMBINED if conflict.proposed else owner_text.CARD_SAY
+    from iaso.mergedriver.samemeaning import combinable
+
+    if not conflict.proposed and combinable(core, conflict):
+        say = "  " + owner_text.COMBINE_FIRST
     lines.append(say.format(ours=ours, theirs=theirs, ic=conflict.ic))
     return lines
 

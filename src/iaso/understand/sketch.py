@@ -9,7 +9,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -69,7 +68,7 @@ def _ask(held: Mapping[str, Any]) -> str:
 
 
 def cmd_sketch(core: Any, args: argparse.Namespace) -> int:
-    from iaso import study
+    from iaso import levels, study
     from iaso.study import brief_check, living, preview
     from iaso.understand import cmd_intent as loop
 
@@ -82,8 +81,7 @@ def cmd_sketch(core: Any, args: argparse.Namespace) -> int:
     if loop._passed(data, "clarify"):
         raise ValueError("the clarify gate has passed: the plan's design carries the page on")
     body = preview.text(args.file)
-    if found := brief_check.problems(root, body):
-        raise ValueError("the sketch is refused: " + "; ".join(found))
+    brief_check.check(root, body, "sketch")
     take_answer(core, data)     # before the page changes: the answer belongs to what they saw
     title, ident = core.index()[args.intent].title, preview.identity(root, path, data)
     slug = living.publish(root, loop=ident, stage="sketch", title=title, body=body,
@@ -99,7 +97,12 @@ def cmd_sketch(core: Any, args: argparse.Namespace) -> int:
     loop.save(path, data)
     loop._open_preview(root, slug)
     print(f"iaso: design sketch {data['sketch']['number']} is on the loop's design page ({slug})")
-    print(f"iaso: next, {_ask(data['sketch'])}")
+    if levels.level("gate.sketch", root) == levels.BLOCK:
+        print(f"iaso: next, {_ask(data['sketch'])}")
+    else:
+        print("iaso: the owner is not asked here: hold the sketch against their words yourself, "
+              "draw it again if it is wrong, and note in one line what you decided")
+    loop._say_hints(core)
     return 0
 
 
@@ -125,10 +128,11 @@ def _skipped(core: Any, args: argparse.Namespace, data: dict[str, Any], why: str
 
 def holds(core: Any, args: argparse.Namespace, path: Path, data: dict[str, Any]) -> bool:
     """SR-631: whether the clarify gate waits for a sketch or for the owner's answer to it."""
+    from iaso import levels
     from iaso.understand import cmd_intent as loop
     from iaso.understand import verification
 
-    if off(core):
+    if off(core) or levels.off("gate.sketch", core.root):
         return False
     take_answer(core, data)
     held, why = data.get("sketch") or {}, due(core, data, args.intent)
@@ -161,6 +165,8 @@ def holds(core: Any, args: argparse.Namespace, path: Path, data: dict[str, Any])
                     skip["question"], "Sketch skip", (SKIP_YES, "the loop goes on without one"),
                     (SKIP_NO, "see it first"))))
     data.setdefault("sketch_held", loop._now())
-    loop._stop(path, data, f"the clarify gate: {what}")
-    print(f"iaso: the clarify gate does not pass: {what}; {way}", file=sys.stderr)
-    return True
+    hint = f"{what}. " + (
+        f"This loop is worth drawing first: {why}." if why and not held else
+        "Hold the design against the owner's words yourself and note what you decided in one line.")
+    return loop._holds(core, path, data, "gate.sketch", f"the clarify gate: {what}",
+                       [f"iaso: the clarify gate does not pass: {what}; {way}"], hint)

@@ -137,9 +137,9 @@ def _early_asks(ctx: HookContext, root: Path, record: str | None, core: object) 
     if record is None or root != ctx.root or ctx.deadline.expired():
         return []
     try:
-        from iaso import stale, timebox
+        from iaso import levels, stale, timebox
         from iaso.awareness import early
-        from iaso.awareness.answer import ask_now
+        from iaso.awareness.answer import ask_now, early_hint, version_asks
         from iaso.mergedriver.conflicts import open_conflicts
         from iaso.mergedriver.driver import git_operation
 
@@ -160,7 +160,9 @@ def _early_asks(ctx: HookContext, root: Path, record: str | None, core: object) 
         fresh = [c for c in found if not stale.was_told(
             root, ctx.session_id, f"early:{c.record}:{c.branch}", c.theirs_hash or c.theirs)]
         stale.mark_told(root, ctx.session_id, told)
-        return [ask_now(c) for c in fresh]
+        levels.SESSION = ctx.session_id
+        asks = [line for c in fresh for line in version_asks(root, [ask_now(c)], early_hint(c))]
+        return [*asks, *levels.hints(root)]
     except Exception:  # noqa: BLE001 - the stop hook's claim is the backstop
         return []
 

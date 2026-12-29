@@ -23,7 +23,7 @@ from iaso.paths import state_dir
 VERSION = 1
 CHANGING = "changing.json"
 LANDED = "awareness-landed.json"
-LANDED_MAX = 512
+LANDED_MAX = 1024
 GIT_TIMEOUT_S = 2.0
 
 
@@ -43,7 +43,7 @@ def _write(path: Path, data: Mapping[str, Any]) -> None:
     """Atomic: a reader in another worktree sees the old file or the new one, never half."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{time.monotonic_ns()}.tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, sort_keys=True) + "\n",
+    tmp.write_text(json.dumps(data, ensure_ascii=False) + "\n",
                    encoding="utf-8", newline="\n")
     os.replace(tmp, path)
 
@@ -205,16 +205,14 @@ def contains(root: Path, head: str | None, default_tip: str | None, *,
         if code not in (0, 1):
             return False
         known[key] = code == 0
-        _keep(cache, known, default_tip)
+        _keep(cache, known)
     return bool(known.get(key))
 
 
-def _keep(cache: Path, known: Mapping[str, Any], default_tip: str) -> None:
-    """Write the landed cache, at most ``LANDED_MAX`` entries: those of older default tips
-    go first (the file is sorted by key, so its order says nothing about age)."""
-    kept = sorted(known.items(), key=lambda item: default_tip in item[0])[-LANDED_MAX:]
+def _keep(cache: Path, known: Mapping[str, Any]) -> None:
+    """Write the landed cache, at most ``LANDED_MAX`` entries: the oldest learned go first."""
     try:
-        _write(cache, dict(kept))
+        _write(cache, dict(list(known.items())[-LANDED_MAX:]))
     except OSError:
         pass
 
@@ -240,7 +238,7 @@ def remember(root: Path, answers: Mapping[str, bool], default_tip: str) -> None:
     new = {f"{head}:{default_tip}": held for head, held in answers.items()
            if head != default_tip and f"{head}:{default_tip}" not in known}
     if new:
-        _keep(cache, {**known, **new}, default_tip)
+        _keep(cache, {**known, **new})
 
 
 def still_differs(root: Path, wt: Path, head: str | None, default_tip: str | None,
@@ -272,7 +270,7 @@ def still_differs(root: Path, wt: Path, head: str | None, default_tip: str | Non
             meta, _, name = entry.partition("\t")
             blobs[name] = meta.split()[2]
         known[key] = blobs
-        _keep(cache, known, default_tip)
+        _keep(cache, known)
 
     def blob(rel: str) -> str | None:
         # shortcut: raw bytes, sha1 only; under autocrlf or a sha256 repository every file

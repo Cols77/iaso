@@ -10,7 +10,7 @@ import pytest
 
 from iaso.api import open_core
 from iaso.boundary import merge_report, render
-from mergedriver.mdhelpers import commit_all, make_repo, run_git
+from mergedriver.mdhelpers import commit_all, ex, link, make_repo, record, run_git
 
 pytestmark = pytest.mark.sr("SR-200")
 
@@ -84,3 +84,70 @@ def test_ex15_a_merge_into_a_work_branch_is_not_held_on_untraced_source(tmp_path
     run_git(root, "checkout", "-q", "-b", "work")
     report = _merge(root)
     assert report.exit != 1, "\n".join(render(report))
+
+
+def _with_old_source(tmp_path: Path) -> tuple[Path, Path]:
+    """main holding src/old.py, which no requirement owns, and the checkout of branch ``feat``."""
+    root = make_repo(tmp_path / "main")
+    (root / "src").mkdir(exist_ok=True)
+    (root / "src/old.py").write_text(MUL, encoding="utf-8")
+    commit_all(root, "old source nobody owns")
+    run_git(root, "worktree", "add", "-q", "-b", "feat", str(tmp_path / "feat"))
+    return root, tmp_path / "feat"
+
+
+def _both_checks(root: Path):
+    """The report's and the landing hook's answer on the merge of feat: (report, held paths)."""
+    from iaso.boundary.premerge import _untraced
+
+    before = run_git(root, "rev-parse", "HEAD").stdout.strip()
+    report = _merge(root)
+    core = open_core(root)
+    changed = run_git(root, "diff", "--name-only", before, "HEAD").stdout.split()
+    return report, _untraced(core, before, changed, ["feat"], True)
+
+
+def test_a_deleted_file_nobody_owns_holds_nothing(tmp_path: Path) -> None:
+    root, feat = _with_old_source(tmp_path)
+    (feat / "src/old.py").unlink()
+    commit_all(feat, "delete old source")
+    report, held = _both_checks(root)
+    assert held == [] and "src/old.py" not in report.untraced
+    assert report.exit != 1, "\n".join(render(report))
+
+
+def test_a_new_or_changed_file_still_holds_beside_a_deleted_one(tmp_path: Path) -> None:
+    root, feat = _with_old_source(tmp_path)
+    (root / "src/other.py").write_text("x = 1\n", encoding="utf-8")
+    commit_all(root, "another file nobody owns")
+    run_git(feat, "merge", "-q", "--no-verify", "main")
+    (feat / "src/old.py").unlink()
+    (feat / "src/other.py").write_text("x = 2\n", encoding="utf-8")
+    (feat / "src/new.py").write_text("y = 1\n", encoding="utf-8")
+    commit_all(feat, "delete one, change one, add one")
+    report, held = _both_checks(root)
+    assert sorted(held) == list(report.untraced) == ["src/new.py", "src/other.py"]
+    assert report.exit == 1
+
+
+def test_a_file_only_left_out_of_a_sparse_checkout_still_holds(tmp_path: Path) -> None:
+    root, _ = _lanes(tmp_path, {"src/mul.py": MUL})
+    before = run_git(root, "rev-parse", "HEAD").stdout.strip()
+    run_git(root, "merge", "--no-ff", "--no-verify", "-m", "merge feat", "feat")
+    run_git(root, "update-index", "--skip-worktree", "src/mul.py")
+    (root / "src/mul.py").unlink()
+    assert merge_report(open_core(root), before, run_full=False).untraced == ("src/mul.py",)
+
+
+def test_a_deleted_file_a_requirement_still_links_to_is_a_broken_link(tmp_path: Path) -> None:
+    root, feat = _with_old_source(tmp_path)
+    rule = root / ".iaso/requirements/SR-007.md"
+    rule.parent.mkdir(parents=True, exist_ok=True)
+    rule.write_text(record("SR-007", "multiply", statement="It multiplies.", examples=[ex(1)],
+                           links=[link("implemented_by", path="src/old.py")]), encoding="utf-8")
+    commit_all(root, "a requirement links the file")
+    run_git(feat, "merge", "-q", "--no-verify", "main")
+    (feat / "src/old.py").unlink()
+    commit_all(feat, "delete linked source")
+    text = "\n".join(render(_both_checks(root)[0]))
+    assert "dangling" in text and "SR-007" in text, text

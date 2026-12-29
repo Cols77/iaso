@@ -536,8 +536,9 @@ def _trace_new_code(core: Any, wt_core: Any, wt: Path, case: dict[str, Any],
                     judge: Any) -> str:
     """SR-499: the guards of a normal session before the commit. Each source file the fix adds
     that no record links gets a proposed requirement linked to it, read by the judge before the
-    commit; code added to a linked file is read by the judge against the
+    commit; code added to a linked file, tests apart, is read by the judge against the
     requirement it is linked to. Returns why the round fails, or ``""``."""
+    from iaso import levels
     from iaso.capture.records import new_record
     from iaso.contracts import Target
 
@@ -572,15 +573,22 @@ def _trace_new_code(core: Any, wt_core: Any, wt: Path, case: dict[str, Any],
     if untraced:
         core.log_append("events", "selfdebug-guard", {"case": case["id"], "untraced": untraced,
                                                       "records": made})
+    beyond: list[str] = []
     for path, record in linked.items():
-        if path in changed and asker:
+        if path in changed and asker and not path.startswith("tests/") \
+                and not levels.off("gate.fix-scope", core.root):
             added = [ln for ln in _git(wt, "diff", "--cached", "-U0", base, "--", path)
                      .splitlines() if ln.startswith("+") and not ln.startswith("+++")]
             if any(re.match(r"\+\s*(def|class) ", ln) for ln in added):   # new behaviour
                 meaning = asker(requirement=_requirement_text(record), path=path,
                                 added="\n".join(added))
                 if not meaning.unchanged:
-                    return f"{path}: the added code is not within {record.id}: {meaning.reason}"
+                    said = f"{path}: the added code is not within {record.id}: {meaning.reason}"
+                    if levels.stop("gate.fix-scope", said, core.root):
+                        return said
+                    beyond.append(said)     # named when the fix lands
+    if beyond or case.get("beyond"):
+        debug._update(core.root, [str(case["id"])], beyond=beyond)
     return ""
 
 

@@ -8,7 +8,8 @@ details that do not change what gets built included, each with your recommended 
 first option; nothing is assumed silently. Once the owner says go (they type "go" or "ok", or
 answer a question with "go"), ask no more exploring questions, that one included: the
 remaining unknowns become labelled assumptions (`{iaso} decide ... --recommend <it>`), which
-never block.
+never block. Where iaso says the owner is not asked, ask none of these: settle each
+the same way.
 
 ## The problem comes first
 

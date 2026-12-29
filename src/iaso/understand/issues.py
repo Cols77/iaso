@@ -65,14 +65,18 @@ def ask_look(root: Path, session: str, answered: Callable[[dict[str, Any]], bool
     return None if ask is None or answered({"question": ask}) or _taken(root, session) else ask
 
 
-def _question(root: Path, session: str,
-              every: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
+def unseen(root: Path, session: str, every: list[dict[str, Any]] | None = None) -> int:
+    """How many open issues nobody looked at, as this session's own check found them."""
     found = jobs.result(root, session, build(None, session).id) if session else None
     new = (found.answer or {}).get("new") if found and found.status == "ok" else None
-    if not new:
-        return None
-    known = {str(r["id"]) for r in (debug.all_cases(root) if every is None else every)}
-    left = sum(f"github-{n}" not in known for n in new)
+    known = {str(r["id"]) for r in (debug.all_cases(root) if every is None else every)} \
+        if new else set()
+    return sum(f"github-{n}" not in known for n in new or ())
+
+
+def _question(root: Path, session: str,
+              every: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
+    left = unseen(root, session, every)
     return {"session": session, "here": True,
             "question": "Some issues opened on IASO's GitHub page have not been looked at yet. "
                         "Should this session look at them?",

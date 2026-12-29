@@ -288,6 +288,26 @@ def finish_kept(ctx: HookContext) -> list[str]:
     return said
 
 
+def finish_picks(ctx: HookContext, core: Any) -> list[str]:
+    """SR-259: apply the version picks a cut hook logged and never applied. Only the prompt
+    hook calls it (SR-537); without time left the next one does."""
+    from iaso import timebox
+    from iaso.awareness.answer import ASKED_FILE, apply_logged
+
+    def finish() -> list[str]:
+        return apply_logged(core, _pending_files(core, ctx.session_id, ASKED_FILE))
+
+    try:
+        with timebox.until(time_left_s(ctx)):
+            return _step(ctx, [], "logged picks", finish, [])
+    except Exception:  # noqa: BLE001 - the hook's own work goes on; the next one tries again
+        import traceback
+
+        log_error(ctx.root, ctx.name, "a logged version pick could not be applied\n"
+                  + traceback.format_exc())
+        return []
+
+
 def _process(ctx: HookContext, entries: list[dict], limit_s: float,
              given: float | None = None) -> list[str]:
     """Log the answers not logged yet and do what they settle, in ``limit_s``. ``given``: when
@@ -584,6 +604,7 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     each start only with time left. Returns the keys of the judge questions the answers were
     matched to."""
     from iaso.api import open_core
+    from iaso.boundary import one_question
     from iaso.mergedriver.conflicts import stage_choice
     from iaso.understand import files, gate, judge
 
@@ -613,6 +634,7 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
                                           lines, explained), [])
     _step(ctx, skipped, "waivers", lambda: _tag_waivers(core, ctx.session_id, live, key_of))
     _say_uncounted([e for e in live if not any(e is x for x in explained)], lines)
+    _step(ctx, skipped, "picked", lambda: _note_picks(core, ctx.session_id, live))
     logged = core.log_append_many("events", [("question-answer", e) for e in entries],
                                   at=given)
     for path, still_asked in closing:
@@ -622,6 +644,10 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     digest_of = {id(e): x.digest for x, e in zip(logged, entries, strict=True)}
     _step(ctx, skipped, "early", lambda: lines.extend(_early_answers(
         core, ctx.session_id, live, [digest_of.get(id(e), "") for e in live])))
+    approved = _step(ctx, skipped, "approve-all", lambda: one_question.approve(
+        core, _pending_files(core, ctx.session_id, one_question.ASKED_FILE), live,
+        [digest_of.get(id(e), "") for e in live], lines), []) \
+        if any(map(one_question.asked, live)) else []
     # after the answers are logged: a store it cannot read never costs an answer its entry
     _step(ctx, skipped, "replaced",
           lambda: _say_replaced(core, live, set(matched or ()), key_of, lines))
@@ -630,7 +656,7 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     from iaso.awareness import edit_conflict
 
     edit_conflict.apply_answers(core, ctx.session_id, live)
-    others = _share_proofs(core, live, elsewhere)
+    others = [*_share_proofs(core, live, elsewhere), *approved]
     judge.rejudge(core, ctx.session_id, [
         entry for entry, e in zip(logged, entries, strict=False) if any(e is x for x in live)])
     try:    # SR-514: an answered model chooser queues its case to run again on the pick
@@ -1017,6 +1043,12 @@ WITHOUT_VERSIONS = ("iaso: no answer was applied to {ic}: the question was asked
                     "exactly as iaso conflict ask printed it, the versions included")
 NOT_FILED = ("iaso: no answer was applied to {ic}: that question was not filed with iaso; the "
              "conflict stays open, file its question with iaso conflict ask {ic} and ask it")
+
+
+def _note_picks(core, session: str, entries: list[dict]) -> None:
+    from iaso.awareness.answer import ASKED_FILE, mark_picked
+
+    mark_picked(_pending_files(core, session, ASKED_FILE), entries)
 
 
 def _early_answers(core, session: str, entries: list[dict], digests: list[str]) -> list[str]:

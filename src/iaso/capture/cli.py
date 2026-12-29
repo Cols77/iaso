@@ -13,6 +13,7 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
+from iaso import levels
 from iaso.cliutil import EXIT_FINDINGS, EXIT_REFUSED, EXIT_USAGE, add_common, emit, resolve_root
 
 
@@ -125,7 +126,7 @@ def cmd_new(command: str, argv: list[str]) -> int:
             lines.append("iaso: " + UNCHECKED_NOTE.replace("give --prompt", "use iaso "
                                                             "intent --prompt"))
         emit({"id": record.id, "path": record.path, "hash": record.hash} if args.as_json
-             else lines, args.as_json)
+             else [*lines, *levels.hints(core.root)], args.as_json)
         return 0
 
     return _guarded(act)
@@ -312,15 +313,31 @@ def cmd_spec(command: str, argv: list[str]) -> int:
 
     parser = _parser(command, "An escalated spec (an INT with mode escalated and members): "
                      "show prints every member in full with the set hash; state says whether "
-                     "the judge approved each record.")
-    parser.add_argument("action", choices=["show", "state"])
-    parser.add_argument("anchor", metavar="INT")
+                     "the judge approved each record; ask prints the one "
+                     "question about the requirements that hold a landing.")
+    parser.add_argument("action", choices=["show", "state", "ask"])
+    parser.add_argument("anchor", metavar="INT", nargs="?")
+    parser.add_argument("--merge", metavar="BASE", default=None,
+                        help="ask: the branch the landing goes into (default: the default one)")
     args = parser.parse_args(argv)
     core = _core(args)
 
     def act() -> int:
         try:
-            if args.action == "show":
+            if args.action == "ask":
+                from iaso.boundary.one_question import ask
+                from iaso.stale import current_session
+                from iaso.understand.files import CLI_SESSION
+
+                found, said = ask(core, args.merge, current_session(core.root) or CLI_SESSION)
+                for line in said:
+                    print(line, file=sys.stderr)
+                if found is None:
+                    return EXIT_FINDINGS
+                emit(found, True)
+            elif args.anchor is None:
+                raise SpecError(f"spec {args.action} needs an INT")
+            elif args.action == "show":
                 lines = show_lines(core, args.anchor)
                 emit({"lines": lines} if args.as_json else lines, args.as_json)
             elif args.action == "state":
@@ -429,7 +446,7 @@ def cmd_config(command: str, argv: list[str]) -> int:
 
     parser = _parser(command, "Owner settings: auto-approve on|off and show run in your own "
                      "terminal only (logged in the event log); card is retired.")
-    parser.add_argument("setting", choices=["auto-approve", "evaluator", "show", "card"])
+    parser.add_argument("setting", choices=["auto-approve", "evaluator", "runner", "show", "card"])
     parser.add_argument("value", nargs="?", default=None)
     parser.add_argument("--backend", default="judge")
     parser.add_argument("--min-probability", type=float, default=0.9)
@@ -453,6 +470,15 @@ def cmd_config(command: str, argv: list[str]) -> int:
                 parser.error("evaluator takes always or ask")
             evaluatorpref.set_terminal(core, args.value)
             print(f"iaso: evaluator {args.value} (by: owner; logged)")
+            return 0
+        if args.setting == "runner":
+            from iaso.evaluate import cloud
+
+            try:
+                cloud.set_runner(core.root, args.value or "")
+            except ValueError as exc:
+                parser.error(str(exc))
+            print(f"iaso: proofs may be checked on {args.value}; kept on this computer only")
             return 0
         if args.value not in ("on", "off"):
             parser.error("auto-approve takes on or off")

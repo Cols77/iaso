@@ -1,0 +1,130 @@
+"""SR-706: where checks only warn, the agreed checks, the design sketch and the opening questions
+stop nothing and ask the owner nothing: the loop goes on, the agent gets a short hint and the
+stage keeps the name of what it was let through with."""
+
+# ruff: noqa: F811 - fixtures imported from the sibling test modules
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from iaso import levels
+from iaso.api import open_core
+from iaso.capture import proof, records
+from iaso.study import brief_check
+from iaso.understand import cmd_clarify, cmd_intent
+from understand.test_clarification_stage import (  # noqa: F401 - the fixtures of the loop
+    _loop,
+    _run,
+    intent,
+    models,
+)
+from understand.test_design_sketch import _grow, loop  # noqa: F401
+from understand.test_one_exploring_question import DIGEST, _ask
+from understand.test_verification_plan import _verify, assumption, gate  # noqa: F401
+
+pytestmark = pytest.mark.sr("SR-706")
+ASKS_SKETCH = True
+
+
+@pytest.fixture
+def warns(monkeypatch: pytest.MonkeyPatch) -> None:
+    """This machine's checks only warn, as in the trial."""
+    monkeypatch.setattr(levels, "SESSION", "")
+    monkeypatch.setattr(levels, "HINTS_A_CALL", 99)
+    levels.forget()
+    path = levels.machine_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("*: warn\n", encoding="utf-8")
+
+
+def test_every_hint_of_these_checks_is_whole_and_short(
+        intent: Path, assumption: str, warns: None, gate: list[str], capsys) -> None:
+    assert _verify(intent, "--line", "SR-040", "--env") == 0
+    capsys.readouterr()
+    assert _run(intent, *gate) == 0
+    said = [ln for ln in capsys.readouterr().err.splitlines() if "only a hint" in ln]
+    for name in ("gate.verification-plan", "gate.real-environment", "gate.probe"):
+        line, = [ln for ln in said if name in ln]
+        assert len(line.split("): ", 1)[1]) <= levels.HINT_WIDTH
+    stage = _loop(intent)["stages"]["plan"]
+    assert stage["state"] == "passed" and "gate.probe" in stage["let_through"]
+
+
+def test_the_plan_is_shown_without_a_question(intent: Path, warns: None, capsys) -> None:
+    assert _verify(intent, "--show") == 0
+    out = capsys.readouterr().out
+    assert "SR-040" in out and '"questions"' not in out and "the owner is not asked" in out
+    assert _verify(intent, "--line", "SR-040", "--ask-skip", "--reason", "slow", "--cost",
+                   "an hour", "--unchecked", "the colours") == 0
+    assert '"questions"' not in capsys.readouterr().out
+
+
+def test_a_due_sketch_holds_nothing_and_a_drawn_one_asks_nothing(
+        loop, write_record, warns: None, capsys) -> None:
+    _grow(loop.root, write_record)
+    assert loop.draw("## Which loop\n\nNo diagram and no status.\n") == 0
+    told = capsys.readouterr()
+    assert "ask the owner" not in told.out and "gate.form" in told.err
+    assert loop.gate() == 0
+    assert "gate.sketch" in capsys.readouterr().err
+    assert "gate.sketch" in _loop(loop.root)["stages"]["clarify"]["let_through"]
+
+
+def test_a_sketch_switched_off_is_not_looked_for(loop, write_record, warns: None, capsys) -> None:
+    levels.machine_file().write_text("*: off\n", encoding="utf-8")
+    _grow(loop.root, write_record)
+    assert loop.gate() == 0 and "sketch" not in capsys.readouterr().err
+
+
+def test_done_names_an_unchecked_assumption_and_goes_on(
+        intent: Path, assumption: str, warns: None, gate: list[str], capsys) -> None:
+    assert _run(intent, *gate) == 0
+    capsys.readouterr()
+    assert _run(intent, "done", "--intent", "INT-001") == 0
+    assert f"{assumption}: assumption unchecked" in capsys.readouterr().err
+
+
+def test_the_opening_questions_become_the_agents_own_work(repo: Path, warns: None) -> None:
+    cmd_intent.open_loop(repo, "s1", DIGEST)
+    ready = cmd_clarify.Outcome(state="ready", digest=DIGEST, lines=[cmd_clarify.READY])
+    told = " ".join(cmd_intent.ready_in_loop(repo, "s1", ready).lines)
+    assert "The owner is not asked" in told and "who it is for" in told
+    assert "through the question tool" not in told
+    assert "permissionDecisionReason" not in _ask(repo, 2)
+
+
+def test_a_long_title_is_kept_whole(repo: Path, warns: None, monkeypatch) -> None:
+    monkeypatch.chdir(repo)
+    title = "multiply returns the product of two whole numbers and " * 2
+    assert records.short_title(title) == " ".join(title.split())
+    levels.machine_file().unlink()
+    with pytest.raises(records.CaptureError, match="shorter"):
+        records.short_title(title)
+
+
+def test_a_design_page_with_a_missing_part_is_published(repo: Path, warns: None) -> None:
+    body = "## Which loop\n\nThe pane loop.\n"
+    brief_check.check(repo, body)
+    assert "gate.form" in " ".join(levels.hints(repo))
+    levels.machine_file().unlink()
+    with pytest.raises(ValueError, match="missing"):
+        brief_check.check(repo, body)
+
+
+def test_a_proof_put_off_asks_nothing_and_never_reads_as_agreed(
+        intent: Path, warns: None, capsys) -> None:
+    capsys.readouterr()
+    assert proof.run("proof", ["SR-040", "--root", str(intent), "--plan", "watch it", "--kind",
+                               "command", "--post-merge", "--post-reason",
+                               "only main loads it"]) == 0
+    out = capsys.readouterr().out
+    assert '"questions"' not in out and "gate.live-proof" in out
+    held = open_core(intent).index()["SR-040"]
+    assert proof.proof_of(held)["plan"] == "watch it" and not proof.post_merge(held)
+
+
+def test_without_a_settings_file_two_opening_questions_are_still_refused(repo: Path) -> None:
+    cmd_intent.open_loop(repo, "s1", DIGEST)
+    assert "one per call" in _ask(repo, 2)

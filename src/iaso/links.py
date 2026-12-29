@@ -456,6 +456,8 @@ class AfterTests:
     # SR-300 EX-3: the refused links whose change went to the owner as one question: handled,
     # so no debug case (SR-325 is for a step that fails, not for one that asks)
     asked: list[str] = field(default_factory=list)
+    # SR-703: the links the judge says changed in meaning, whatever became of them
+    changed: list[str] = field(default_factory=list)
 
 
 def _segment(text: str, qualname: str | None) -> str | None:
@@ -792,6 +794,7 @@ def repin_after_tests(core: Core, selector: str, *,
         for s in candidates:
             out_of_time(s.link.id)
         return result
+    from iaso.let_through import note_refused
     from iaso.understand import repin as meaning_check
 
     if judge is None:
@@ -802,6 +805,8 @@ def repin_after_tests(core: Core, selector: str, *,
         result.unreachable = meaning_check.judge_gap(core)
         result.refused += [(s.link.id, f"{NO_MODEL}: {result.unreachable}")
                            for s in candidates]
+        if not dry_run:
+            note_refused(core, result, states)
         return result
     untested = ""
     paths = sorted({p for p in (target_path(s.link.target) for s in candidates) if p})
@@ -888,6 +893,8 @@ def repin_after_tests(core: Core, selector: str, *,
             result.refused.append((link.id, f"{NO_MODEL} ({exc})"))
             result.unreachable = str(exc)
             continue
+        if meaning.unchanged is False:
+            result.changed.append(link.id)
         if meaning.unchanged is None:
             result.refused.append((link.id, f"{NO_MODEL}: {meaning.reason}"))
             if meaning.unreachable:
@@ -905,6 +912,8 @@ def repin_after_tests(core: Core, selector: str, *,
                       session, dry_run, auto, budget_s=left(), own_change=link.id in own)
         else:
             _repinned(core, result, link.id, "sonnet", meaning.reason + untested, dry_run)
+    if not dry_run:
+        note_refused(core, result, states)
     return result
 
 

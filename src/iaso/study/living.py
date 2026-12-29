@@ -63,8 +63,11 @@ def require_change(root: Path, loop: str, stage: str, body: str) -> None:
     """A later stage says what changed since the one the owner last saw (SR-632 EX-3)."""
     before = _held(root, draft(loop)).get("stage")
     if before and before != stage and not re.search(rf"^## {CHANGED}\s*$", body, re.M):
-        raise ValueError(f"the design needs a section '## {CHANGED}': the owner last saw the "
-                         f"{STAGES[before].lower()}")
+        from iaso import levels
+
+        if said := levels.stop("gate.form", f"the design needs a section '## {CHANGED}': the owner "
+                               f"last saw the {STAGES[before].lower()}", root):
+            raise ValueError(said)
 
 
 def parts(body: str) -> list[str]:

@@ -559,14 +559,10 @@ def _listed_assumptions(core: Any, intent: str) -> str:
     return out
 
 
-def evaluate_proofs(core: Any, ids: list[str], *, run: Any = evaluate,
-                    **kw: Any) -> list[dict[str, Any]]:
-    """One evaluator per intent (owner 2026-11-24, DEC-619; before that one per proof,
-    SR-399): the requirements of ``ids`` are grouped by the intent they derive from, an intent
-    id stands for its requirements that carry a proof, and each group gets one run that
-    exercises the intent through all their proofs and gives one verdict, recorded on each of
-    them (SR-397). A requirement of no intent is run alone. The groups run at the same time.
-    Refused before anything runs for a proof the owner did not pick the evaluator for."""
+def grouped(core: Any, ids: list[str]) -> dict[str, tuple[str, list[Any]]]:
+    """The requirements of ``ids`` by the intent they derive from, each with what its evaluator
+    is given: an intent id stands for its requirements that carry a proof, a requirement of no
+    intent is alone. Refused for a proof the owner did not pick the evaluator for."""
     from iaso.capture import proof
     from iaso.understand.cmd_intent import requirements_of
 
@@ -578,8 +574,7 @@ def evaluate_proofs(core: Any, ids: list[str], *, run: Any = evaluate,
             wanted += [r for r in requirements_of(core, i) if proof.proof_of(index[r])]
         else:
             wanted.append(i)
-    ids = list(dict.fromkeys(wanted))
-    records = [proof._requirement(core, i) for i in ids]
+    records = [proof._requirement(core, i) for i in dict.fromkeys(wanted)]
     for record in records:
         if not proof.evaluator_picked(record, core):
             raise ValueError(f"the owner did not pick the evaluator for {record.id}: show the "
@@ -587,9 +582,8 @@ def evaluate_proofs(core: Any, ids: list[str], *, run: Any = evaluate,
     groups: dict[str, list[Any]] = {}
     for record in records:
         groups.setdefault(_intent_of(index, record) or record.id, []).append(record)
-
-    def one(item: tuple[str, list[Any]]) -> Verdict:
-        name, members = item
+    out = {}
+    for name, members in groups.items():
         intent = index.get(name)
         said = "" if intent is None else str(
             intent.fields.get("readback") or intent.fields.get("statement") or "")
@@ -607,21 +601,50 @@ def evaluate_proofs(core: Any, ids: list[str], *, run: Any = evaluate,
                 f"result: {a.fields.get('result') or 'not run yet'}\n"
                 for a in assumptions_of(core, name))
             told += "\n"
-        try:
-            # DEC-468: 30 minutes per proof unless another limit is named
-            got = run(Path(core.root), name, told + "\n".join(subject(r) for r in members),
-                      **{**kw, "minutes": kw.get("minutes") or 30 * len(members)})
-        except Exception as exc:  # noqa: BLE001 - one evaluator's crash keeps the others' verdicts
-            got = Verdict(name, "could not check",
-                          f"the evaluator's run failed: {type(exc).__name__}: {exc}", Path())
-        _log_run(core, name, got, kw.get("model"))
-        return got
+        out[name] = (told + "\n".join(subject(r) for r in members), members)
+    return out
+
+
+def guarded(run: Any, root: Path, name: str, text: str, **kw: Any) -> Verdict:
+    try:
+        return run(root, name, text, **kw)
+    except Exception as exc:  # noqa: BLE001 - one evaluator's crash keeps the others' verdicts
+        return Verdict(name, "could not check",
+                       f"the evaluator's run failed: {type(exc).__name__}: {exc}", Path())
+
+
+def evaluate_proofs(core: Any, ids: list[str], *, run: Any = evaluate,
+                    **kw: Any) -> list[dict[str, Any]]:
+    """One evaluator per intent (owner 2026-11-24, DEC-619; before that one per proof,
+    SR-399): each group of ``grouped`` gets one run that exercises the intent through all their
+    proofs and gives one verdict, recorded on each of them (SR-397). The groups run at the same
+    time."""
+    groups = grouped(core, ids)
+
+    def one(item: tuple[str, tuple[str, list[Any]]]) -> Verdict:
+        name, (text, members) = item
+        # DEC-468: 30 minutes per proof unless another limit is named
+        return guarded(run, Path(core.root), name, text,
+                       **{**kw, "minutes": kw.get("minutes") or 30 * len(members)})
 
     with ThreadPoolExecutor(max_workers=len(groups) or 1) as pool:
         verdicts = list(pool.map(one, groups.items()))
+    return record(core, {n: [r.id for r in members] for n, (_, members) in groups.items()},
+                  {r.id: r.hash for _, members in groups.values() for r in members}, verdicts,
+                  model=kw.get("model"), folder=kw.get("runs_dir"))
+
+
+def record(core: Any, members: dict[str, list[str]], given: dict[str, str],
+           verdicts: list[Verdict], *, model: str | None = None,
+           folder: Path | None = None) -> list[dict[str, Any]]:
+    """Record each evaluator's verdict on its ``members``, whose words were ``given`` to it."""
+    from iaso.capture import proof
+
+    for v in verdicts:
+        _log_run(core, v.name, v, model)
     # written once every evaluator is done: a report in the tree while another runs would read
     # to that evaluator as the built tree changing under it (DEC-471)
-    folder, stamp = kw.get("runs_dir") or state_dir(Path(core.root)) / "proofs", \
+    folder, stamp = folder or state_dir(Path(core.root)) / "proofs", \
         time.strftime("%Y%m%dT%H%M%S")
     verdicts = [_report(folder, stamp, v) for v in verdicts]
     from iaso import log
@@ -630,26 +653,25 @@ def evaluate_proofs(core: Any, ids: list[str], *, run: Any = evaluate,
         log.note_write(core.root, v.report, new=True)
         if v.check:
             log.note_write(core.root, Path(v.check), new=True)
-    given = {r.id: r.hash for r in records}
     from iaso.api import open_core
 
     core = open_core(core.root)   # the records as they are now, not as read before the runs
     rows = []
     for v in verdicts:
         limited = []
-        for record in groups[v.name]:
+        for sr_id in members[v.name]:
             verdict, summary = v.verdict, v.summary
             # SR-397 EX-6: a verdict counts only for the words the evaluator was given
-            same = core.index()[record.id].hash == given[record.id]
+            now = core.index().get(sr_id)
+            same = now is not None and now.hash == given[sr_id]
             if verdict != "could not check" and not same:
                 verdict, summary = "could not check", \
                     "the requirement was reworded while the evaluator ran"
             limit = verdict == "could not check" and bool(getattr(v, "limit", False)) and same
-            got = proof.record_verdict(core, record.id, verdict, summary, str(v.report),
-                                       limit)
+            got = proof.record_verdict(core, sr_id, verdict, summary, str(v.report), limit)
             if limit:
-                limited.append(record.id)
-            rows.append({"id": record.id, "verdict": verdict, "summary": summary,
+                limited.append(sr_id)
+            rows.append({"id": sr_id, "verdict": verdict, "summary": summary,
                          "report": str(v.report), "retry_left": got.get("retry_left", False),
                          "limit": limit, "check": _relative(core.root, getattr(v, "check", "")),
                          "expect": getattr(v, "expect", ""),

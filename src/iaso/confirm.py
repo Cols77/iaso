@@ -65,6 +65,11 @@ def entry_problem(entry: LogEntry, prompt_digests: set[str],
                                      "prev": entry.prev}):
         return f"{entry.kind} entry does not match its digest (modified)"
     by = payload.get("by")
+    if by in ("owner-words", "agent-relayed") and entry.kind == "approval" and core is not None:
+        from iaso import ownerstore
+
+        if not ownerstore.holds(core.root, entry):   # SR-537: a script can log the words too
+            return f"{by} {entry.kind} {NOT_IN_STORE}"
     if by in ("owner-words", "undone", "agent-relayed"):
         # DEC-116: the owner's text is local; a machine without it takes the outcome as it
         # stands (the entry was validated once, where the words were) and re-checks nothing
@@ -175,6 +180,7 @@ def owner_answer_problem(payload: Mapping[str, Any], answers: Mapping[str, Mappi
     and is the owner's pick to the question iaso filed for that decision
     (``answer.answer_problem``)."""
     from iaso.awareness.answer import answer_problem
+    from iaso.boundary import one_question
 
     digest = str((payload.get("answer") or {}).get("digest"))
     logged = answers.get(digest)
@@ -184,7 +190,8 @@ def owner_answer_problem(payload: Mapping[str, Any], answers: Mapping[str, Mappi
                                if isinstance(r, Mapping)))
     if used.get(digest, decision) != decision:
         return f"owner-answer approval cites an answer that already confirmed {used[digest]}"
-    problem = answer_problem(core, payload, logged)
+    problem = one_question.problem(payload, logged) if one_question.asked(logged) \
+        else answer_problem(core, payload, logged)
     if problem is None:
         used[digest] = decision
     return problem

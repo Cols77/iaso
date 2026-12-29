@@ -394,7 +394,9 @@ def land(root: Path | str, case_id: str, session: str) -> tuple[bool, str]:
         if _git(root, "rev-parse", "-q", "--verify", "MERGE_HEAD", check=False):
             _git(root, "merge", "--abort")
     debug.landed(root, "HEAD")
-    return True, f"{branch} is in main; what first failed is tried again there"
+    beyond = "; ".join(row.get("beyond") or ())
+    return True, (f"{branch} is in main; what first failed is tried again there"
+                  + (f". Its requirement does not mention all of it: {beyond}" if beyond else ""))
 
 
 def added_test(root: Path, branch: str, head: str) -> dict[str, str] | None:
@@ -603,6 +605,43 @@ def question(rows: list[dict[str, Any]], bench: dict[str, Any] | None = None
                         {"label": PARK, "description": "Nothing more runs. They stay listed, and "
                                                        "come back only if the failure is seen "
                                                        "again."}]}
+
+
+def listed(root: Path, session: str, every: list[dict[str, Any]] | None = None
+           ) -> list[tuple[str, str]]:
+    """``(key, line)`` of each kind of question that only warns here: what would have been asked,
+    in one line and with no question, for the session that keeps the defects (any session while
+    none is open). Nothing is marked as asked."""
+    from iaso import coordinator, levels
+    from iaso.understand import issues
+
+    if coordinator.open_now(root) not in ("", None, session):
+        return []
+    every = debug.all_cases(root) if every is None else every
+    still = [r for r in every if r.get("state") == "open"]
+    kinds = (
+        ("ask.model", "model-pick", "defect(s) iaso's fixer stopped on, for the session that "
+         "fixes faults", [r for r in still if r.get("stopped") and not r.get("parked")
+                          and not r.get("resume_pick")]),
+        ("ask.defects", "seen", "fix(es) in main, not confirmed: they show only on the owner's "
+         "screen", [r for r in every if debug.state(r) == debug.LANDED and r.get("screen")
+                    and not r.get("not_looked")]),
+        ("ask.defects", "behaviour", "defect(s) that only a changed behaviour or requirement "
+         "fixes", [r for r in still if r.get("asked")]),
+        ("ask.defects", "issues", "real defect(s) reported on GitHub, not started",
+         [r for r in still if r.get("offered")]))
+    out = []
+    for check, kind, words, rows in kinds:
+        if rows and levels.level(check, root) == levels.WARN:
+            ids = [str(r["id"]) for r in casestate.order(rows)]
+            more = f" and {len(ids) - SHOWN_MAX} more" if len(ids) > SHOWN_MAX else ""
+            out.append((f"{kind}-list:{','.join(sorted(ids))}",
+                        f"iaso: {len(ids)} {words}: {', '.join(ids[:SHOWN_MAX])}{more}"))
+    if levels.level("ask.defects", root) == levels.WARN \
+            and (left := issues.unseen(root, session, every)):
+        out.append((f"look-list:{left}", f"iaso: {left} open issue(s) on iaso's GitHub page that "
+                                         "nobody looked at"))
+    return out
 
 
 def ask_stopped(root: Path, session: str, answered: Callable[[dict[str, Any]], bool],

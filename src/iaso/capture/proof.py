@@ -917,10 +917,12 @@ def record_verdict(core: Core, sr_id: str, verdict: str, summary: str,
     ``verified`` records passing evidence and logs ``proof-verified``; ``not verified`` records
     failing evidence and logs ``proof-not-verified`` (``retry_left`` only on the first);
     ``could not check`` leaves the record as it is and logs ``proof-unchecked``."""
+    from iaso import ownerstore
+
     if verdict == "could not check":
         record = _requirement(core, sr_id)
-        core.log_append("events", UNCHECKED, {"record": record.id, "hash": record.hash,
-                                              "limit": limit})
+        ownerstore.record(core.root, core.log_append(
+            "events", UNCHECKED, {"record": record.id, "hash": record.hash, "limit": limit}))
         return {"verdict": verdict}
     if verdict not in ("verified", "not verified"):
         raise CaptureError(f"unknown verdict {verdict!r}")
@@ -932,10 +934,9 @@ def record_verdict(core: Core, sr_id: str, verdict: str, summary: str,
     entry = core.log_append("events", VERIFIED if ok else NOT_VERIFIED,
                             {**payload, "where": evidence_of(record).get("where")} if ok
                             else payload)
-    if ok:      # kept outside every work copy: the merge check in main trusts it from there
-        from iaso import ownerstore
-
-        ownerstore.record(core.root, entry)
+    # kept outside every work copy: the merge check in main trusts it from there, and iaso
+    # commits what it wrote itself (``ownresults``)
+    ownerstore.record(core.root, entry)
     return {"verdict": verdict} if ok else {"verdict": verdict, "retry_left": first}
 
 
@@ -1104,6 +1105,7 @@ def set_evidence(core: Core, sr_id: str, where: str, summary: str, passed: bool,
 
 
 def run(command: str, argv: list[str]) -> int:
+    from iaso import levels
     from iaso.api import open_core
     from iaso.cliutil import EXIT_USAGE, add_common, emit, resolve_root
 
@@ -1180,16 +1182,26 @@ def run(command: str, argv: list[str]) -> int:
         if post is True:    # SR-341: only the owner's yes through the question tool records it
             from iaso.stale import current_session
 
-            proposal = propose_post_merge(core, args.sr, current_session(core.root),
-                                          args.post_reason)
             post = None
+            if levels.stop("gate.live-proof", f"{args.sr}: shown only after the merge",
+                           core.root, hint=(
+                    f"{args.sr} is not put off: nobody is asked to agree, so it stays listed as "
+                    "not shown working until you show it. Show it before the merge if you can, "
+                    "else right after it")):
+                proposal = propose_post_merge(core, args.sr, current_session(core.root),
+                                              args.post_reason)
         if args.confirm_limit is not None:
             confirm_sandbox_limit(core, args.sr, args.confirm_limit)
             lines.append(f"iaso: {args.sr} sandbox limit confirmed")
         if args.ask_sandbox:
             from iaso.stale import current_session
 
-            emit(ask_sandbox_exception(core, args.sr, current_session(core.root)), True)
+            asked = ask_sandbox_exception(core, args.sr, current_session(core.root))
+            if levels.level("gate.live-proof", core.root) == levels.BLOCK:
+                emit(asked, True)
+            else:
+                print(f"iaso: the owner is not asked here: {args.sr} stays not shown working, and "
+                      "the merge check says so; tell them in one line what was tried")
             return 0
         if args.plan is not None or args.kind is not None or post is not None \
                 or args.evaluator is not None or args.owner:
@@ -1239,7 +1251,7 @@ def run(command: str, argv: list[str]) -> int:
         print(f"iaso: {exc}", file=sys.stderr)
         return EXIT_USAGE
     guided_seen = seen_by_owner(core, record)
-    lines += proof_lines(record, guided_seen=guided_seen)
+    lines += [*proof_lines(record, guided_seen=guided_seen), *levels.hints(core.root)]
     if args.as_json:
         emit({"id": record.id, "proof": proof_of(record), "evidence": evidence_of(record),
               "shown_working": shown_working(record) or guided_seen, "lines": lines}, True)

@@ -63,10 +63,14 @@ def problems(root: Path, body: str) -> list[str]:
     return found
 
 
-def check(root: Path, body: str) -> None:
-    # shortcut: a body with none of the fixed headings is not read as a presentation and is
-    # not checked (older plain previews); upgrade when the guide's shape is mandatory.
-    if not re.search(r"^## (?:" + "|".join(SECTIONS) + ")", body, re.M):
+def check(root: Path, body: str, what: str = "design presentation") -> None:
+    from iaso import levels
+
+    # shortcut: a presentation with none of the fixed headings is not read as one and is not
+    # checked (older plain previews); upgrade when the guide's shape is mandatory.
+    if what != "sketch" and not re.search(r"^## (?:" + "|".join(SECTIONS) + ")", body, re.M):
         return
-    if found := problems(root, body):
-        raise ValueError("the design presentation is refused: " + "; ".join(found))
+    found = "; ".join(problems(root, body))
+    if found and levels.stop("gate.form", f"the {what} is refused: {found}", root,
+                             hint=f"the {what} is published as it is, but {found}"):
+        raise ValueError(f"the {what} is refused: {found}")

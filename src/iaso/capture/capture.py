@@ -34,7 +34,8 @@ if TYPE_CHECKING:
     from iaso.api import Core
 
 UPDATABLE = {"intent": ("readback", "will", "wont", "assumptions", "title", "problem"),
-             "requirement": ("statement", "title", "examples", "add_examples", "proof"),
+             "requirement": ("statement", "title", "examples", "add_examples", "proof",
+                             "guards"),
              "decision": ("chosen", "alternatives", "rationale", "title")}
 
 
@@ -71,6 +72,16 @@ def _examples(raw: Any, name: str, start: int = 1) -> list[dict[str, Any]]:
                                  str(item.get("when") or ""), str(item.get("then") or ""),
                                  item.get("quote")))
     return out
+
+
+def _guards(raw: Any, name: str) -> dict[str, str]:
+    """SR-496: the guard table of a path outside a normal session (``iaso.guards.entry``)."""
+    from iaso import guards
+
+    try:
+        return guards.entry(raw, name)
+    except ValueError as exc:
+        raise CaptureError(str(exc)) from exc
 
 
 def _inflight_check(core: Core, written: Sequence[str], updated: Sequence[str],
@@ -174,6 +185,8 @@ class _Plan:
                 from iaso.capture.proof import proof_entry
 
                 fields["proof"] = proof_entry(item["proof"], f"requirements[{n}].proof")
+            if item.get("guards") is not None:  # SR-496: a new path says what becomes of each
+                fields["guards"] = _guards(item["guards"], f"requirements[{n}].guards")
             olds = [str(o) for o in _as_list(item.get("supersedes"), "supersedes")]
             for old in olds:
                 if old not in index or index[old].kind != "requirement":
@@ -312,6 +325,8 @@ class _Plan:
                 from iaso.capture.proof import proof_entry
 
                 out[key] = proof_entry(value, f"{record.id}.proof")
+            elif key == "guards":
+                out[key] = _guards(value, f"{record.id}.guards")
             else:
                 out[key] = " ".join(str(value).split())
         return out
@@ -380,13 +395,17 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
             dry_run: bool = False, backend: Any = None) -> CaptureResult:
     """Write the read-back ``doc`` as proposed records; see the module docstring."""
     plan = _Plan(core, doc)
-    from iaso import access, stages
+    from iaso import access, levels, stages
 
     got = stages.active(core.root)   # SR-593/DEC-876: capture writes records at clarify and plan
     allowed = next(r for r in access.ROWS if r.name == "records").stages
     if got and got[1] not in allowed and not dry_run:
-        raise CaptureError(f"{got[0] or 'the loop'} is at {got[1]}, which freezes the intent "
-                           f"records; run iaso intent reopen --to plan --reason <why> first.")
+        frozen = levels.stop("guard.stage", (
+            f"{got[0] or 'the loop'} is at {got[1]}, which freezes the intent records; run iaso "
+            "intent reopen --to plan --reason <why> first."), core.root, about=got[1])
+        if frozen:
+            raise CaptureError(frozen)
+        stages.let_through(core.root)
     from iaso.approvals import Refused
     from iaso.awareness.answer import unbacked_choice
 
@@ -552,6 +571,7 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
             lines += ideas.put_off(core.root, plan.later, str(intent_id), plan.intent_supersedes)
         except (OSError, ValueError) as exc:   # the records are written: say it, undo nothing
             lines.append(f"iaso: the parts put off are not in the ideas: {exc}")
+    lines += levels.hints(core.root)
     result = CaptureResult(written=tuple(written), updated=tuple(updated),
                            needs_owner_again=tuple(again), links=tuple(links),
                            answered=tuple(answered), lines=tuple(lines))

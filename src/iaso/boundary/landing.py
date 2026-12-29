@@ -34,7 +34,8 @@ from iaso.paths import state_dir
 
 _ID = re.compile(r"^(?:INT|SR|DEC|FEAT|NC)-\d+$")
 # kinds that state a setting or a gate: never compacted, whatever their age
-NEVER = frozenset({"config", "judge-setup", "calibration", "gate", "intent-gate"})
+# a revocation in the archive would no longer take its approval back in another clone (SR-539)
+NEVER = frozenset({"config", "judge-setup", "calibration", "gate", "intent-gate", "revocation"})
 # shortcut: only these record-less kinds are compacted by age (no hook reads them by age);
 # widen once every hook reader of another kind is known not to need its old entries
 BY_AGE = frozenset({"merge-evidence", "prompt", "job-note", "mod-hello"})
@@ -825,7 +826,7 @@ def land(root: Path, head: str, before: str, session: str | None = None,
              f"compacted {moved} log entries" if moved else "",
              f"the configured build changed {len(built)} file(s), in the tidy commit" if built
              else "",
-             f"removed unused work copies {', '.join(gone)}" if gone else "",
+             f"removed unused work copies {', '.join(gone)} ({len(gone)} in all)" if gone else "",
              *kept,
              f"removed {len(ended)} ended session folders" if ended else "",
              f"removed {len(swept)} old evaluator scratch folders" if swept else "",
@@ -925,6 +926,7 @@ def lines(root: Path, workflow: str = "", session: str = "",
     """``(key, text)`` for the next turn: the latest landing's line, the notes for the session
     that landed, then the open debug cases (SR-300) with how many were resolved; ``workflow``
     names the shipped workflow (SR-385)."""
+    from iaso import levels
     from iaso.understand import summary
 
     folder = state_dir(Path(root)) / "cache" / "landed"
@@ -958,6 +960,10 @@ def lines(root: Path, workflow: str = "", session: str = "",
             (caseflow.ask_issues, "issues", "defects reported on GitHub wait for the owner's "
                                             "yes"),
             (issues.ask_look, "look", "issues on iaso's GitHub page wait for somebody to look")):
+        # building the question marks the case as asked: where nobody is asked it is not built
+        check = "ask.model" if kind == "model-pick" else "ask.defects"
+        if levels.level(check, root) != levels.BLOCK:
+            continue
         ask = ask_of(Path(root), session, picked, rows)
         if ask:
             labels = "; ".join(f"{o['label']} ({o['description']})" for o in ask["options"])
@@ -967,6 +973,7 @@ def lines(root: Path, workflow: str = "", session: str = "",
                         f"exactly as: {ask['question']} Options (label exactly, with its "
                         f"description): {labels}. Nothing else to do: iaso goes on by itself on "
                         "the answer."))
+    out.extend(caseflow.listed(Path(root), session, rows))
     open_rows, resolved = summary.open_cases(root)
     if open_rows:
         out.append((f"cases:{len(open_rows)}:{resolved}",
