@@ -210,6 +210,8 @@ def intent_rows(root: Path, agents: Mapping[str, Any] | None, now: datetime,
                     or digest in kept and kept[digest][4] >= last:
                 continue
             kept[digest] = (tree, path.parent.parent.name, data, step, last)
+    from iaso.understand.profile import PROFILES
+
     cores: dict[Path, Any] = {}      # the records of a checkout, read once and only if needed
     rows: dict[str, dict[str, Any]] = {}
     for digest, (tree, session, data, step, last) in kept.items():
@@ -243,7 +245,9 @@ def intent_rows(root: Path, agents: Mapping[str, Any] | None, now: datetime,
         rows[digest] = {
             "kind": "intent", "id": digest.removeprefix("sha256:")[:12], "intent": intent,
             "goal": _one_line(goal), "goal_full": goal,
-            "progress": step + (f" · {tasks.get('done') or 0}/{total}" if total else ""),
+            "progress": step + (f" · {tasks.get('done') or 0}/{total}" if total else "")
+            + (f" · {PROFILES[chosen][0].lower()}" if (chosen := (
+                data.get("levels") or {}).get("preset")) in PROFILES else ""),
             "done": [s for s in cmd_intent.STAGES if cmd_intent._passed(data, s)],
             "left": left, "waits": waits, "live": live,
             "state": ("waiting" if (running or {}).get("status") == "idle" else "working")

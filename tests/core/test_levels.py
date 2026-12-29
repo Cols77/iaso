@@ -311,8 +311,11 @@ def test_a_loops_levels_end_with_it(loop: Path, tmp_path: Path, end: str) -> Non
     assert levels.level("gate.proof", loop) == "warn"
     if end == "done":
         assert _run(loop, "done", "--intent", "INT-001") == 0
-    elif end == "landed":
-        stages.close(loop)
+    elif end == "landed":       # by another session, as landings are
+        with pytest.MonkeyPatch.context() as other:
+            other.setattr(levels, "SESSION", "s2")
+            other.setattr(levels, "LOOP_SESSION", "")
+            stages.close(loop)
     else:
         assert cmd_drop(loop) == 0
     assert {levels.level(n, loop) for n in levels.CHECKS} == {"block"}

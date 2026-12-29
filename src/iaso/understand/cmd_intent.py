@@ -385,6 +385,11 @@ def cmd_open(core: Any, args: argparse.Namespace) -> int:
         return EXIT_FINDINGS
     from iaso import levels
 
+    if question := _profile_question(core, session, args):
+        lines = [json.dumps(question, ensure_ascii=False), ASK_PROFILE]
+        emit({"loop": None, "question": question, "lines": lines} if args.as_json else lines,
+             args.as_json)
+        return 0
     # before the loop exists: the check of the request has a level too
     levels.OPENING = levels.asked(args.levels, args.models)
     outcome = cmd_clarify.wait(core, session, timeout=args.timeout, stream=sys.stderr)
@@ -409,6 +414,26 @@ def cmd_open(core: Any, args: argparse.Namespace) -> int:
     emit({**outcome.as_json(), "loop": opened.as_posix() if opened else None, "lines": lines}
          if args.as_json else lines, args.as_json)
     return 0
+
+
+ASK_PROFILE = ("iaso: ask the owner exactly this with the question tool, the text and options "
+               "unchanged and nothing beside it: it sets how hard every check bites in this loop. "
+               "Then run iaso intent open --wait again, answered or not: with no answer, this "
+               "machine's settings hold.")
+
+
+def _profile_question(core: Any, session: str | None, args: argparse.Namespace) -> Any:
+    """The question a loop opens with, asked before iaso checks anything: that check follows the
+    answer. None when it was asked, when nobody is there, or when no loop was commanded."""
+    from iaso.understand import clarify, cmd_clarify, profile
+
+    logged = cmd_clarify.latest_prompt(core, session)
+    words = clarify.commanded_words(str((logged or {}).get("text") or ""))
+    if words is None or not logged.get("digest") or not profile.attended():
+        return None
+    path = open_loop(Path(core.root), str(logged.get("session") or session or "default"),
+                     str(logged["digest"]), str(logged.get("at") or ""))
+    return profile.ask(path, words, args.profile, args.why)
 
 
 def cmd_review_plan(core: Any, args: argparse.Namespace) -> int:
@@ -1303,6 +1328,13 @@ def cmd_adopt(core: Any, args: argparse.Namespace) -> int:
         gate.open(open_core(old_root), old_session, held.message_digest, "handover",
                   f"the loop was taken over by session {session}")
     print(f"iaso: {data.get('intent') or 'the loop'} taken over from session {old_session}")
+    from iaso.understand import profile
+
+    if data.get("profile"):
+        profile.bind(root, data["digest"])
+    elif data.get("idea") and profile.attended():     # opened on an idea: nobody was asked yet
+        print(json.dumps(profile.ask(mine, str(data["idea"].get("text") or "")),
+                         ensure_ascii=False), ASK_PROFILE.split(" Then run")[0], sep="\n")
     return 0
 
 
@@ -1413,6 +1445,9 @@ def run(command: str, argv: list[str]) -> int:
                         help="how hard iaso's checks bite in this loop (repeat; iaso levels "
                              "lists them)")
     opener.add_argument("--models", default="", help="the models the loop will run on")
+    opener.add_argument("--profile", default="", choices=("", "trial", "landing", "full"),
+                        help="the profile you recommend in the question the loop opens with")
+    opener.add_argument("--why", default="", help="why you recommend it, in one short sentence")
     gater = verbs.add_parser("gate")
     gater.add_argument("stage", choices=("clarify", "plan"))
     gater.add_argument("--intent", required=True, metavar="INT-###")

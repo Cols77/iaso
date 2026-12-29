@@ -64,16 +64,19 @@ CHECKS = {
     "ask.model": "which larger model fixes a fault iaso's fixer could not",
     "ask.study": "whether a step of the loop deserves a study",
 }
+# off: a model answers while the agent waits, so a warning would cost what a stop costs
+_HINTS_ONLY = {"*": WARN, **dict.fromkeys((
+    "gate.contradiction", "gate.coverage", "gate.scope", "gate.critic", "ask.request",
+    "ask.change", "ask.study"), OFF)}
 PRESETS: dict[str, dict[str, str]] = {
     "full": {},
-    # off: a model answers while the agent waits, so a warning would cost what a stop costs
-    "trial": {"*": WARN, **dict.fromkeys((
-        "gate.contradiction", "gate.coverage", "gate.scope", "gate.critic", "merge.contradiction",
-        "ask.request", "ask.change", "ask.study"), OFF)},
+    "landing": {**_HINTS_ONLY, "merge.*": BLOCK, "guard.owner-words": BLOCK},
+    "trial": {**_HINTS_ONLY, "merge.contradiction": OFF},
     "off": {"*": OFF},
 }
 # what one loop's levels never change: a merge concerns every session, and the owner's word is
-# the owner's; the machine's own file can
+# the owner's; the machine's own file can, and so can a profile the owner picked for the loop
+# (``understand.profile``), save for the entries in their name
 MACHINE_ONLY = ("merge.*", "guard.owner-words")
 # in main's checkout, which every session uses, a loop's levels never reach the edit guards either
 MAIN_TOO = (*MACHINE_ONLY, "guard.*")
@@ -83,6 +86,8 @@ FOLLOWS = {"gate.questions": "ask.judge", "merge.questions": "ask.judge"}
 HOST = ""       # who runs iaso now, for the journal; the hook runner sets both
 SESSION = ""
 LOOP_SESSION = ""   # the session a loop command names with --session: that loop's levels count
+MERGING = ""        # the branch whose merge is checked
+_PICKED: dict[tuple[str, str], str] = {}    # what the owner picked for a branch, read once
 OPENING: dict[str, str] = {}    # the levels of the loop this very command opens
 HINT_WIDTH = 300
 HINTS_A_CALL = 3
@@ -220,8 +225,25 @@ def level(name: str, root: Path | str) -> str:
         raise KeyError(name)
     machines = any(_covers(p, name) for p in (MACHINE_ONLY if _work_copy(root) else MAIN_TOO))
     loop, machine = {} if machines else _loop(root), _safe(machine_file())
+    if name.startswith("merge.") and name != "merge.owner-words" and (picked := _pick(root)):
+        loop = {"preset": picked}
     names = [n for n in (name, FOLLOWS.get(name)) if n]
     return max((_of(loop, n) or _of(machine, n) or BLOCK for n in names), key=LEVELS.index)
+
+
+def _pick(root: Path | str) -> str:
+    key = (str(root), MERGING)
+    if key not in _PICKED:
+        from iaso.understand import profile
+
+        _PICKED[key] = profile.confirmed(root, MERGING)
+    return _PICKED[key]
+
+
+def machine_preset() -> str:
+    """The preset this machine is set to; "" when its file sets checks one by one."""
+    held = _safe(machine_file())
+    return held.get("preset", "" if held else "full")
 
 
 def off(name: str, root: Path | str) -> bool:
@@ -277,9 +299,10 @@ def hints(root: Path | str) -> list[str]:
 
 def forget() -> None:
     """A new call starts: hints an earlier one in this process left unsaid are not its own."""
-    global LOOP_SESSION, OPENING
+    global LOOP_SESSION, OPENING, MERGING
     _HINTS.clear()
-    LOOP_SESSION, OPENING = "", {}
+    _PICKED.clear()
+    LOOP_SESSION, OPENING, MERGING = "", {}, ""
 
 
 def _short(text: str) -> str:
@@ -299,7 +322,9 @@ def _note(name: str, at: str, reason: str, root: Path | str, about: str = "") ->
     """One line in the journal all work copies share, never in git: what each check is worth is
     counted from it. A note that cannot be written stops nothing.
     shortcut: the file only grows, one short line a stop; cut it when a machine's passes 50 MB."""
-    row = {"check": name, "level": at, "models": _loop(root).get("models", ""),
+    loop = _loop(root)
+    row = {"check": name, "level": at, "models": loop.get("models", ""),
+           "profile": loop.get("preset") or machine_preset(),
            "copy": Path(root).name, "about": about, "why": reason[:2000], "same": _same(reason)}
     if _safe(machine_file()).get("snapshot") == "on":
         row["files"] = _files(root)
@@ -383,17 +408,33 @@ def set_loop(root: Path | str, lines: Iterable[str], models: str = "") -> dict[s
                          "levels of its own")
     path, data = got
     write_json_atomic(path, {**data, "levels": held})
+    free_stage(root)
+    return held
+
+
+def free_stage(root: Path | str) -> None:
+    """The files the loop's stage locked open again where that lock only warns."""
     if level("guard.stage", root) != BLOCK:
         from iaso import stages
 
         stages.let_through(root)
-    return held
 
 
 def clear_loop(root: Path | str) -> None:
-    """The branch of this work copy landed: a loop nobody closed keeps no levels."""
-    if _work_copy(root) and (got := _open_loop(root)) and got[1].get("levels"):
-        set_loop(root, ())
+    """The branch of this work copy landed, whichever session landed it: no loop left in the
+    copy keeps its levels."""
+    from iaso.paths import state_dir
+    from iaso.understand.files import write_json_atomic
+
+    if not _work_copy(root):
+        return
+    for path in (state_dir(Path(root)) / "session").glob("*/intent/*.json"):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if data.pop("levels", None):
+                write_json_atomic(path, data)
+        except (OSError, ValueError, AttributeError):
+            continue
 
 
 def counts(root: Path | str) -> dict[str, dict[str, int]]:

@@ -586,7 +586,7 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     from iaso.api import open_core
     from iaso.boundary import one_question
     from iaso.mergedriver.conflicts import stage_choice
-    from iaso.understand import files, judge
+    from iaso.understand import files, judge, profile
 
     core = open_core(ctx.root)
     key_of = judge.question_key
@@ -612,6 +612,7 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     elsewhere = _step(ctx, skipped, "proofs",
                       lambda: _tag_proofs(core, ctx.session_id, live, key_of, closing,
                                           lines, explained), [])
+    _step(ctx, skipped, "profile", lambda: profile.answered(core, ctx.session_id, live, lines))
     _step(ctx, skipped, "waivers", lambda: _tag_waivers(core, ctx.session_id, live, key_of))
     _say_uncounted([e for e in live if not any(e is x for x in explained)], lines)
     _step(ctx, skipped, "picked", lambda: _note_picks(core, ctx.session_id, live))
@@ -983,7 +984,8 @@ def _say_unmatched(core: Any, entries: list[dict], waiting: Sequence[Any],
     waiting question the owner was not just asked is not named: they may have dismissed it."""
     from iaso.understand import judge
 
-    lost = [e for e in entries if not any(k in e for k in ("study", "proof", "waiver", "conflict"))
+    lost = [e for e in entries if not any(k in e for k in (
+        "study", "proof", "waiver", "conflict", "profile"))
             and not e.get("asked")]
     if not lost or not waiting:
         return
