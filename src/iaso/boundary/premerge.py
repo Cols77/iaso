@@ -100,12 +100,13 @@ SURE = 0.9    # below this the judge's "unchanged" does not drop a proof
 CAP = 10
 
 
-def _git(root: Path, *args: str, check: bool = False) -> str | None:
+def _git(root: Path, *args: str, check: bool = False,
+         env: Mapping[str, str] | None = None) -> str | None:
     from iaso import timebox
 
     try:
         # under a hook's time limit (``timebox.until``) no git call outlasts the time left
-        out = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True,
+        out = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, env=env,
                              encoding="utf-8", errors="replace", timeout=timebox.cap(60))
     except (OSError, subprocess.SubprocessError):
         return None
@@ -118,7 +119,8 @@ def _git(root: Path, *args: str, check: bool = False) -> str | None:
 
 
 def hook_path(root: Path, hook: str = HOOK) -> Path:
-    out = (_git(Path(root), "rev-parse", "--git-path", f"hooks/{hook}", check=True) or "")
+    out = (_git(Path(root), "rev-parse", "--git-path", f"hooks/{hook}", check=True,
+                env=launcher.repo_hooks_env()) or "")
     path = Path(out.strip())
     return path if path.is_absolute() else Path(root) / path
 

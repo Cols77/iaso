@@ -5,6 +5,7 @@ with ``--stay``: it waits for the session's work until the session ends."""
 from __future__ import annotations
 
 import argparse
+import contextlib
 import sys
 from pathlib import Path
 
@@ -27,15 +28,22 @@ def run(command: str, argv: list[str]) -> int:
         args = parser.parse_args(argv)
     except SystemExit as exc:
         return int(exc.code or 0)
+    from iaso import selfdebug
     from iaso.api import open_core
+    from iaso.cli import commit_records
+    from iaso.launcher import repo_hooks_off
     from iaso.paths import find_root
     from iaso.understand import worker
 
     core = open_core(find_root(Path(args.root or ".")))
-    if args.once:
-        worker.run_once(core, args.session)
-    else:
-        worker.run_loop(core, args.session, stay=args.stay)
+    # shortcut: where self-debug runs, its fix is committed in this process through the
+    # repository's checks, so they stay on for all of it; until that commit takes repo_hooks_env
+    with contextlib.nullcontext() if selfdebug.applies(core) is None else repo_hooks_off():
+        if args.once:
+            worker.run_once(core, args.session)
+        else:
+            worker.run_loop(core, args.session, stay=args.stay)
+        commit_records(core.root)
     return 0
 
 
