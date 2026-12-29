@@ -324,7 +324,11 @@ IDEAS_REASON = ("iaso: refused: the idea ledger is written by iaso alone, so nob
 LEVELS_REASON = ("iaso: refused: ~/.config/iaso/levels says how hard iaso's checks bite on this "
                  "machine, and only the owner writes it; iaso levels shows it, and iaso levels "
                  "set gives the loop of this work copy its own.")
-_LEVELS_FILE = re.compile(r"\.config/+iaso\b.*\blevels\b", re.S)
+# shortcut: the file named, or a copy or move into its folder; a path a script builds, or
+# another HOME, is not seen: this stops a slip, not an agent set on it
+_LEVELS_FILE = re.compile(r"\.config/+iaso\b.*\blevels\b|\.config\b.*\biaso/+levels(?![\w.-])|"
+                          r"\b(?:cp|mv|ln|install|rsync)\b[^;&|\n]*\.config/+iaso/?[\"']?\s*"
+                          r"(?:$|[;&|\n])", re.S)
 
 
 def denied_command(text: str) -> str | None:

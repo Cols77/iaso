@@ -402,7 +402,7 @@ def decide(root: Path | str, session: str, tool: str,
         got = loops.take_inbox(Path(root), session)
         if got:
             told = loops.message_label(got)     # the owner's words reach the agent at any level
-            if levels.level("guard.message", root) == levels.BLOCK:
+            if levels.held("guard.message", "a message of the owner waited", root):
                 return _deny(told + " This step was held once so you read it first; run it "
                              "again if it still stands.")
     shell = tool == "Bash" and shell_writes(str((tool_input or {}).get("command") or ""), root)

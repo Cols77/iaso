@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 from conftest import git
 from core.test_stage_wiring import (  # noqa: F401
+    DIGEST,
     QUESTION,
     _judge_question,
     _low,
@@ -43,6 +44,10 @@ def call(root: Path, tool: str, **tool_input: object) -> tuple[str, str]:
     return out.get("permissionDecisionReason", ""), out.get("additionalContext", "")
 
 
+def cmd_drop(root: Path) -> int:
+    return _run(root, "drop", "--intent", "INT-001")
+
+
 def edit(root: Path, rel: str) -> tuple[str, str]:
     return call(root, "Edit", file_path=str(root / rel))
 
@@ -63,7 +68,10 @@ def test_a_name_beats_its_family_which_beats_the_preset(repo: Path) -> None:
     assert levels.level("guard.stage", repo) == "warn"
 
 
-def test_a_loop_beats_the_machine_but_not_on_what_is_the_owners(repo: Path) -> None:
+def test_a_loop_beats_the_machine_but_not_on_what_is_the_owners(
+        loop: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    repo = loop
+    monkeypatch.setattr(levels, "SESSION", "s1")
     machine("guard.stage: block", "guard.main: warn")
     levels.set_loop(repo, ["trial", "guard.main=off"], models="claude-opus-5-6")
     assert levels.level("guard.stage", repo) == "warn" and levels.off("guard.main", repo)
@@ -71,8 +79,39 @@ def test_a_loop_beats_the_machine_but_not_on_what_is_the_owners(repo: Path) -> N
     for name in ("guard.owner-words=off", "merge.*=warn"):
         with pytest.raises(ValueError):
             levels.set_loop(repo, [name])
-    levels.clear_loop(repo)
-    assert levels.level("guard.stage", repo) == "block"
+    path, held = levels._open_loop(repo)
+    path.write_text(json.dumps({**held, "levels": {"guard.stage": "blok"}}), encoding="utf-8")
+    machine("preset: trial")
+    assert levels.level("guard.stage", repo) == "block"     # unreadable: nothing is relaxed
+    monkeypatch.setattr(levels, "SESSION", "s2")
+    assert levels.level("guard.stage", repo) == "warn"      # another session: the machine's
+
+
+def test_a_loop_opened_in_main_leaves_mains_edit_guards_alone(
+        repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from iaso.understand import cmd_intent
+
+    assert cli.main(["levels", "set", "trial", "--root", str(repo)]) == 2   # no loop, no levels
+    cmd_intent.open_loop(repo, "s1", DIGEST)
+    monkeypatch.setattr(levels, "SESSION", "s1")
+    levels.set_loop(repo, ["off"])
+    assert levels.level("guard.main", repo) == "block" and levels.off("gate.critic", repo)
+    for other in ("s2", ""):
+        monkeypatch.setattr(levels, "SESSION", other)
+        assert levels.level("gate.critic", repo) == "block"
+
+
+def test_the_levels_go_with_a_loop_taken_into_a_work_copy(
+        repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from iaso.understand import cmd_intent
+
+    cmd_intent.open_loop(repo, "s1", DIGEST)
+    monkeypatch.setattr(levels, "SESSION", "s1")
+    levels.set_loop(repo, ["guard.stage=off"])
+    copy = tmp_path / "copy"
+    git(repo, "worktree", "add", "-q", "-b", "copy", str(copy))
+    assert _run(copy, "adopt") == 0
+    assert levels.off("guard.stage", copy) and levels.level("gate.critic", repo) == "block"
 
 
 @pytest.mark.parametrize("line", ["guard.stage: of", "gaurd.stage: off", "warn", "preset: all"])
@@ -122,18 +161,23 @@ def test_the_silent_level_counts_and_says_nothing(repo: Path) -> None:
 
 
 def test_every_work_copy_counts_in_one_journal_git_never_sees(repo: Path, tmp_path: Path) -> None:
+    from iaso.understand import cmd_intent
+
     copy = tmp_path / "copy"
     git(repo, "worktree", "add", "-q", "-b", "copy", str(copy))
     levels.stop("guard.main", "no", copy)
     assert levels.counts(repo) == levels.counts(copy) == {"guard.main": {"block": 1,
                                                                         "different": 1}}
     assert git(copy, "status", "--porcelain") == ""
+    cmd_intent.open_loop(copy, "s1", DIGEST)
     levels.set_loop(copy, ["guard.stage=off"])
+    assert levels.off("guard.stage", copy)
     assert levels.level("guard.stage", repo) == "block"     # one copy's loop, not the others'
 
 
 def test_the_command_gives_the_loop_its_levels(
-        repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        loop: Path, capsys: pytest.CaptureFixture[str]) -> None:  # noqa: F811
+    repo = loop
     stages.set_stage(repo, "INT-001", "clarify")
     stages.advance(repo, "INT-001")
     assert cli.main(["levels", "set", "guard.stage=warn", "--models", "claude-opus-5-6",
@@ -153,8 +197,11 @@ def test_the_machines_file_is_refused_to_the_agent_at_every_level(repo: Path) ->
     machine("preset: off")
     path = str(levels.machine_file())
     assert call(repo, "Write", file_path=path)[0]
-    for command in (f"echo 'preset: off' > {path}", "cd ~/.config/iaso && rm levels"):
-        assert call(repo, "Bash", command=command)[0]
+    for command in (f"echo 'preset: off' > {path}", "cd ~/.config/iaso && rm levels",
+                    "cd ~/.config && echo 'preset: off' > iaso/levels",
+                    "cp /tmp/levels ~/.config/iaso/", "mv x ~/.config/iaso && ls"):
+        assert call(repo, "Bash", command=command)[0], command
+    assert not call(repo, "Bash", command="cat src/iaso/levels.py ~/.config/x")[0]
 
 
 def test_each_refusal_becomes_a_hint_and_the_next_check_still_looks(repo: Path) -> None:
@@ -189,6 +236,10 @@ def test_the_owners_message_is_read_at_every_level(
 
     monkeypatch.setattr(loops, "take_inbox", lambda root, session: [{"text": "use blue"}])
     assert "use blue" in call(repo, "Read", file_path="a")[0]
+    machine("preset: trial")
+    refused, told = call(repo, "Read", file_path="a")
+    assert not refused and "use blue" in told
+    assert levels.counts(repo)["guard.message"] == {"block": 1, "warn": 1, "different": 1}
     machine("preset: off")
     refused, told = call(repo, "Read", file_path="a")
     assert not refused and "use blue" in told
@@ -250,8 +301,17 @@ def test_a_loop_waits_for_no_judge_where_its_checks_are_off(
                     "--findings", _low(tmp_path)) == 0
 
 
-def test_a_loops_levels_end_with_it(loop: Path) -> None:  # noqa: F811
-    levels.set_loop(loop, ["gate.*=warn"])
+@pytest.mark.parametrize("end", ["done", "landed", "dropped"])
+def test_a_loops_levels_end_with_it(loop: Path, tmp_path: Path, end: str) -> None:  # noqa: F811
+    levels.set_loop(loop, ["trial"])
+    for stage in ("clarify", "plan"):
+        assert _run(loop, "gate", stage, "--intent", "INT-001",
+                    "--findings", _low(tmp_path)) == 0
     assert levels.level("gate.proof", loop) == "warn"
-    stages.close(loop)
-    assert levels.level("gate.proof", loop) == "block"
+    if end == "done":
+        assert _run(loop, "done", "--intent", "INT-001") == 0
+    elif end == "landed":
+        stages.close(loop)
+    else:
+        assert cmd_drop(loop) == 0
+    assert {levels.level(n, loop) for n in levels.CHECKS} == {"block"}

@@ -75,11 +75,15 @@ PRESETS: dict[str, dict[str, str]] = {
 # what one loop's levels never change: a merge concerns every session, and the owner's word is
 # the owner's; the machine's own file can
 MACHINE_ONLY = ("merge.*", "guard.owner-words")
+# in main's checkout, which every session uses, a loop's levels never reach the edit guards either
+MAIN_TOO = (*MACHINE_ONLY, "guard.*")
 # a question nobody asks holds nothing: the check on the left is never harder than the one right
 FOLLOWS = {"gate.questions": "ask.judge", "merge.questions": "ask.judge"}
 
 HOST = ""       # who runs iaso now, for the journal; the hook runner sets both
 SESSION = ""
+LOOP_SESSION = ""   # the session a loop command names with --session: that loop's levels count
+OPENING: dict[str, str] = {}    # the levels of the loop this very command opens
 HINT_WIDTH = 300
 HINTS_A_CALL = 3
 _HINTS: list[tuple[str, str]] = []      # (what it is about, the hint)
@@ -109,9 +113,49 @@ def _git_dir(root: Path | str, common: bool = False) -> Path | None:
     return git if git.is_dir() else None
 
 
-def loop_file(root: Path | str) -> Path | None:
-    git = _git_dir(root)
-    return git / "iaso-levels" if git else None
+def _open_loop(root: Path | str) -> tuple[Path, dict] | None:
+    """This session's newest open loop in this checkout, as its state file and what it holds:
+    the levels live in it, so they go when it is done, dropped or handed over, and no other
+    session reads them. A caller that knows no session (git's hooks, iaso's worker) gets the
+    loop of the work copy it runs in; in main's checkout, none."""
+    from iaso.paths import state_dir
+
+    session = LOOP_SESSION or SESSION or next(
+        filter(None, (os.environ.get(n, "").strip() for n in _SESSION_ENV)), "")
+    session = re.sub(r"[^A-Za-z0-9_-]+", "-", session).strip("-")[:80]
+    if not session and not _work_copy(root):
+        return None
+    found = []
+    for path in (state_dir(Path(root)) / "session").glob(f"{session or '*'}/intent/*.json"):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if not data.get("handed_to") and data["stages"].get("build", {}).get(
+                    "state") != "passed":
+                found.append((str(data.get("opened_at") or ""), path, data))
+        except (OSError, ValueError, KeyError, AttributeError, TypeError):
+            continue        # no loop state: nothing is relaxed by it
+    return max(found, key=lambda f: f[:2])[1:] if found else None
+
+
+_SESSION_ENV = ("IASO_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID",
+                "CODEX_THREAD_ID")      # ``stale.SESSION_ENV``, without its imports
+
+
+def _work_copy(root: Path | str) -> bool:
+    return (Path(root) / ".git").is_file()
+
+
+def _loop(root: Path | str) -> dict[str, str]:
+    """What this checkout's loop sets. A setting iaso cannot read relaxes nothing: all blocks."""
+    held = OPENING or ((got := _open_loop(root)) and got[1].get("levels")) or {}
+    try:
+        return parse(_text(held))
+    except (ValueError, AttributeError):
+        return {"preset": "full"}
+
+
+def _text(held: dict[str, str]) -> str:
+    return "".join(f"{k}: {v}\n" for k, v in held.items())
 
 
 def journal(root: Path | str) -> Path | None:
@@ -174,14 +218,23 @@ def level(name: str, root: Path | str) -> str:
     """How hard ``name`` bites here: the loop's levels, else the machine's, else ``block``."""
     if name not in CHECKS:
         raise KeyError(name)
-    machines = any(_covers(p, name) for p in MACHINE_ONLY)
-    loop, machine = {} if machines else _safe(loop_file(root)), _safe(machine_file())
+    machines = any(_covers(p, name) for p in (MACHINE_ONLY if _work_copy(root) else MAIN_TOO))
+    loop, machine = {} if machines else _loop(root), _safe(machine_file())
     names = [n for n in (name, FOLLOWS.get(name)) if n]
     return max((_of(loop, n) or _of(machine, n) or BLOCK for n in names), key=LEVELS.index)
 
 
 def off(name: str, root: Path | str) -> bool:
     return level(name, root) == OFF
+
+
+def held(name: str, reason: str, root: Path | str, about: str = "") -> bool:
+    """Whether ``name`` stops the step here, counted either way: for a caller that words the
+    refusal, or what it says instead, itself."""
+    at = level(name, root)
+    if at != OFF:
+        _note(name, at, reason, root, about)
+    return at == BLOCK
 
 
 def stop(name: str, reason: str | None, root: Path | str, about: str = "",
@@ -224,7 +277,9 @@ def hints(root: Path | str) -> list[str]:
 
 def forget() -> None:
     """A new call starts: hints an earlier one in this process left unsaid are not its own."""
+    global LOOP_SESSION, OPENING
     _HINTS.clear()
+    LOOP_SESSION, OPENING = "", {}
 
 
 def _short(text: str) -> str:
@@ -244,7 +299,7 @@ def _note(name: str, at: str, reason: str, root: Path | str, about: str = "") ->
     """One line in the journal all work copies share, never in git: what each check is worth is
     counted from it. A note that cannot be written stops nothing.
     shortcut: the file only grows, one short line a stop; cut it when a machine's passes 50 MB."""
-    row = {"check": name, "level": at, "models": _safe(loop_file(root)).get("models", ""),
+    row = {"check": name, "level": at, "models": _loop(root).get("models", ""),
            "copy": Path(root).name, "about": about, "why": reason[:2000], "same": _same(reason)}
     if _safe(machine_file()).get("snapshot") == "on":
         row["files"] = _files(root)
@@ -260,20 +315,25 @@ def _told(root: Path | str, said: list[str]) -> None:
 def _files(root: Path | str) -> str:
     """``<commit> <tree>``: the checkout's files as they are now, untracked ones too, as git
     objects: ``git archive <tree>`` unpacks them. Short-lived: git clears a tree no commit holds
-    after about two weeks, so copy the ``.git`` folder to keep them longer."""
+    after about two weeks, so copy the ``.git`` folder to keep them longer. "" when git takes
+    over 4 s in all: a tool-call hook cut at its own limit would refuse nothing."""
+    import shutil
     import subprocess
     import tempfile
 
+    end = time.monotonic() + 4
     with tempfile.TemporaryDirectory() as folder:
-        env = {**os.environ, "GIT_INDEX_FILE": str(Path(folder) / "index")}
+        index = Path(folder) / "index"
+        env = {**os.environ, "GIT_INDEX_FILE": str(index)}
         out = []
-        for args in (("rev-parse", "HEAD"), ("read-tree", "HEAD"), ("add", "-A"),
-                     ("write-tree",)):
-            try:
-                out.append(subprocess.run(["git", *args], cwd=root, env=env, check=True, text=True,
-                                          capture_output=True, timeout=30).stdout.strip())
-            except (OSError, subprocess.SubprocessError):
-                return ""
+        try:
+            shutil.copyfile(_git_dir(root) / "index", index)    # git then reads only what changed
+            for args in (("rev-parse", "HEAD"), ("add", "-A"), ("write-tree",)):
+                out.append(subprocess.run(
+                    ["git", *args], cwd=root, env=env, check=True, text=True, capture_output=True,
+                    timeout=max(0.1, end - time.monotonic())).stdout.strip())
+        except (OSError, TypeError, subprocess.SubprocessError):
+            return ""
     return f"{out[0]} {out[-1]}"
 
 
@@ -298,12 +358,9 @@ def notice(root: Path | str) -> str:
             "your reply")
 
 
-def set_loop(root: Path | str, lines: Iterable[str], models: str = "") -> dict[str, str]:
-    """The levels of this checkout's loop, ``name=level`` or a preset's name each; no line
-    clears them. The new ones replace the old."""
-    path = loop_file(root)
-    if path is None:
-        raise ValueError("no git checkout here: a loop's levels have no place")
+def asked(lines: Iterable[str], models: str = "") -> dict[str, str]:
+    """What a loop is to be given: ``name=level`` or a preset's name each. ``ValueError`` when
+    a line makes no sense or names a check no loop may set."""
     rows = [f"preset: {line}" if line in PRESETS else line.replace("=", ": ", 1)
             for line in lines]
     held = parse("\n".join([*rows, *([f"models: {models}"] if models else [])]))
@@ -312,26 +369,31 @@ def set_loop(root: Path | str, lines: Iterable[str], models: str = "") -> dict[s
     if fixed:
         raise ValueError(f"a loop can't set {', '.join(fixed)}: only this machine's file "
                          f"({machine_file()}) does")
-    if not held:
-        path.unlink(missing_ok=True)
-        return {}
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text("".join(f"{k}: {v}\n" for k, v in held.items()), encoding="utf-8")
-    os.replace(tmp, path)
     return held
 
 
-def carry_loop(source: Path | str, root: Path | str) -> None:
-    """A loop that goes on in another checkout keeps its levels."""
-    old, new = loop_file(source), loop_file(root)
-    if old and new and old != new and old.is_file():
-        new.write_text(old.read_text(encoding="utf-8"), encoding="utf-8")
+def set_loop(root: Path | str, lines: Iterable[str], models: str = "") -> dict[str, str]:
+    """Give this session's open loop its levels, replacing the old; no line clears them."""
+    from iaso.understand.files import write_json_atomic
+
+    held = asked(lines, models)
+    got = _open_loop(root)
+    if got is None:
+        raise ValueError("no intent loop of this session is open here, and only a loop has "
+                         "levels of its own")
+    path, data = got
+    write_json_atomic(path, {**data, "levels": held})
+    if level("guard.stage", root) != BLOCK:
+        from iaso import stages
+
+        stages.let_through(root)
+    return held
 
 
 def clear_loop(root: Path | str) -> None:
-    path = loop_file(root)
-    if path:
-        path.unlink(missing_ok=True)
+    """The branch of this work copy landed: a loop nobody closed keeps no levels."""
+    if _work_copy(root) and (got := _open_loop(root)) and got[1].get("levels"):
+        set_loop(root, ())
 
 
 def counts(root: Path | str) -> dict[str, dict[str, int]]:
@@ -383,12 +445,7 @@ def run(command: str, argv: list[str]) -> int:
     try:
         if args.verb == "set":
             set_loop(root, args.levels, args.models)
-            if level("guard.stage", root) != BLOCK:
-                from iaso import stages
-
-                stages.let_through(root)
-        for path in (loop_file(root), machine_file()):
-            settings(path)
+        settings(machine_file())
     except ValueError as exc:
         print(f"iaso: {exc}", file=sys.stderr)
         return 2

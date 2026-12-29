@@ -250,6 +250,9 @@ def _session(args: argparse.Namespace, root: Path) -> str | None:
     from iaso.stale import SESSION_ENV, current_session
 
     if args.session:
+        from iaso import levels
+
+        levels.LOOP_SESSION = str(args.session)     # that loop's levels count
         return str(args.session)
     return current_session(root) if any(os.environ.get(n) for n in SESSION_ENV) else None
 
@@ -382,8 +385,8 @@ def cmd_open(core: Any, args: argparse.Namespace) -> int:
         return EXIT_FINDINGS
     from iaso import levels
 
-    if args.levels or args.models:      # before the check of the request, which has a level too
-        levels.set_loop(root, args.levels, args.models)
+    # before the loop exists: the check of the request has a level too
+    levels.OPENING = levels.asked(args.levels, args.models)
     outcome = cmd_clarify.wait(core, session, timeout=args.timeout, stream=sys.stderr)
     logged = cmd_clarify.latest_prompt(core, session)
     opened = None
@@ -395,10 +398,12 @@ def cmd_open(core: Any, args: argparse.Namespace) -> int:
     if opened:
         outcome = ready_in_loop(root, str(logged.get("session") or session or "default"), outcome)
     if opened:
+        if levels.OPENING:
+            levels.set_loop(root, args.levels, args.models)
+            levels.OPENING = {}
         lines = [*outcome.lines, "iaso: intent loop open: " + opened.as_posix()]
         lines += [*filter(None, [levels.notice(root)]), *levels.hints(root)]
     else:   # report-b04c212a: with no loop, never "start building"
-        levels.clear_loop(root)
         lines = [NO_LOOP if line == cmd_clarify.READY else line for line in outcome.lines]
     emit({**outcome.as_json(), "loop": opened.as_posix() if opened else None, "lines": lines}
          if args.as_json else lines, args.as_json)
@@ -1324,11 +1329,6 @@ def _carry_stage(root: Path, intent: str, data: Mapping[str, Any]) -> None:
     stage = "build" if _passed(data, "plan") else "plan" if _passed(data, "clarify") \
         else "clarify"
     if stages.is_work_copy(root):
-        from iaso import levels
-
-        source = data.get("adopted_from")
-        if isinstance(source, Mapping) and source.get("root"):
-            levels.carry_loop(source["root"], root)
         try:
             stages.set_stage(root, intent, stage)
         except (RuntimeError, ValueError, OSError):

@@ -321,7 +321,7 @@ def intent_lines(ctx: HookContext, core: Any, index: Mapping[str, Any],
                            "confidence": judgment.confidence,
                            "backend": judgment.backend, "tier": judgment.tier})
     compare = [r.id for r in confirmed if injected is None or r.id in injected]
-    if compare and levels.level("ask.change", core.root) == levels.BLOCK:
+    if compare and levels.held("ask.change", "compare with " + ", ".join(compare), core.root):
         out.append(Line("iaso: compare this request with the confirmed examples of "
                         + ", ".join(compare)
                         + "; if it contradicts or extends them, ask the owner about it now; "

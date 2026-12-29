@@ -136,10 +136,9 @@ def conflicts_line(core: Any) -> str | None:
         return None
     from iaso import levels
 
-    if levels.level("ask.version", core.root) != levels.BLOCK:
-        return None     # /iaso conflicts still lists them
-    count = open_conflict_count(core)
-    return CONFLICTS_BRIEF.format(n=count) if count else None
+    count = 0 if levels.off("ask.version", core.root) else open_conflict_count(core)
+    return CONFLICTS_BRIEF.format(n=count) if count and levels.held(
+        "ask.version", f"{count} open conflicts", core.root) else None  # /iaso conflicts lists
 
 
 def handle(ctx: HookContext, *, verify: Any = LAZY) -> HookOutput:

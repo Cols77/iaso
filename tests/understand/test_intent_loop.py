@@ -179,6 +179,24 @@ def test_an_ordinary_message_beside_an_open_loop_keeps_the_plain_ready_line(
     assert "start building" in out and "Build nothing yet" not in out
 
 
+def test_a_loop_opens_with_its_levels_and_another_message_leaves_them(
+        repo: Path, engine_standins: Any) -> None:
+    from iaso import levels
+
+    engine_standins.dispatcher.script = {"clarify": NO_GAP}
+    digest = _say(repo, "/iaso intent " + WORDS)
+    worker.run_once(open_core(repo), SESSION)
+    assert _run(repo, "open", "--wait", "--timeout", "5", "--levels", "trial",
+                "--models", "claude-opus-5-6") == 0
+    path = cmd_intent.loop_path(repo, SESSION, digest)
+    assert files.read_json(path)["levels"] == {"preset": "trial", "models": "claude-opus-5-6"}
+    assert levels.OPENING == {}
+    _say(repo, "also fix the typo in the README")
+    assert _run(repo, "open", "--wait", "--timeout", "5", "--levels", "off") == 0
+    assert files.read_json(path)["levels"]["preset"] == "trial"
+    levels.forget()
+
+
 def test_the_same_words_retyped_get_a_new_check_and_a_fresh_loop(
         repo: Path, engine_standins: Any) -> None:
     """A retyped /iaso intent is a new request: its check runs under its own job id, so the
