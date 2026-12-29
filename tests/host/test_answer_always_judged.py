@@ -508,3 +508,25 @@ def test_the_owners_words_stay_out_of_every_file_git_could_take(
     for root in (world, tree):
         assert holding(root, "-co") == []
     assert holding(tree, "-oi")                             # they are there, in ignored files
+
+
+def test_an_answer_linked_again_after_its_approval_opens_no_shortcut(world: Path) -> None:
+    """The owner answered a question about the approved wording; only the agent's link carries
+    that answer to a new one, so the judge model still reads it (SR-248 EX-9)."""
+    from understand.test_answer_lineage import approve
+
+    core = open_core(world)
+    source = core.log_append("events", "question-answer", {
+        "session": SESSION, "via": "question-tool", "question": "Two seconds?", "answer": "Yes",
+        "options": ["Yes", "No"], "asked": {"key": "q", "records": [
+            {"id": "SR-001", "hash": core.index()["SR-001"].hash}]}}).digest
+    assert approve(world, source, "SR-001") == [None]
+    capture(open_core(world), {
+        "intent": "INT-001",
+        "updates": [{"id": "SR-001", "statement": "Public pages load within nine seconds"}],
+        "answer_links": [{"source": source, "target": "SR-001", "point": "pages"}],
+    }, prompt_digest=log_prompt(world, MESSAGE))
+    core, model = open_core(world), _says()
+    assert [e.digest for e in premise.answer_entries(core, core.index()["SR-001"])] == [source]
+    _, _, applied = judged(core, ["SR-001"], StubJev(0.96), model)
+    assert approvals(applied) == [] and len(model.jobs) == 1

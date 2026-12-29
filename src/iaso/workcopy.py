@@ -10,6 +10,8 @@ import os
 import shutil
 import subprocess
 import sys
+import tarfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -150,9 +152,61 @@ def _in_progress(tree: Path) -> str:
     return ""
 
 
+def _dirty(tree: Path) -> list[str]:
+    """The files with unsaved work; iaso's own log files are carried, not work."""
+    from iaso import log
+
+    return [x[3:].strip('"') for x in _git(
+        tree, "status", "--porcelain", "--untracked-files=all").splitlines()
+        if not log.untracked_own(tree, x)]
+
+
+def _landed_a_day(main: Path, tree: Path) -> bool:
+    """SR-535 EX-7: the copy's own commits have all been in main for a day, and in that day it
+    was not made nor moved to another commit; nothing in it is unsaved. A tip on main's own
+    line is no landed work: a copy just made, or one with no commit yet."""
+    from iaso.boundary.premerge import default_branch_of
+
+    day_ago = int(time.time()) - 86400
+    moved = Path(_git(tree, "rev-parse", "--path-format=absolute", "--git-path", "logs/HEAD"
+                      ).strip()).read_text("utf-8").splitlines()[-1:]
+    if not moved or int(moved[0].partition("\t")[0].split()[-2]) > day_ago:    # git may empty it
+        return False
+    tip = _git(tree, "rev-parse", "HEAD").strip()
+    line = [x.split() for x in _git(
+        main, "rev-list", "--first-parent", "--timestamp",
+        f"refs/heads/{default_branch_of(main)}", check=False).splitlines()]
+    then = next((sha for at, sha in line if int(at) <= day_ago), "")
+    return bool(then) and tip not in {sha for _, sha in line} \
+        and subprocess.run(["git", "merge-base", "--is-ancestor", tip, then], cwd=main,
+                           capture_output=True).returncode == 0 \
+        and not _dirty(tree)
+
+
+def _archive(main: Path, tree: Path) -> None:
+    """SR-535 EX-10: iaso's own log entries and session files that git does not track in the
+    copy, put in ``<git common dir>/iaso-removed`` before it goes; an error keeps the copy.
+    shortcut: nothing deletes these archives (about 1 MB each); give them an age limit when
+    they take real room."""
+    own = state_dir(tree).name
+    names = [n for n in _git(tree, "ls-files", "-o", "-z", "--", f"{own}/log",
+                             f"{own}/session").split("\0") if n]
+    if not names:
+        return
+    folder = _ledger_file(main).with_name("iaso-removed")
+    folder.mkdir(exist_ok=True)
+    target = folder / f"{tree.name}-{time.strftime('%Y%m%dT%H%M%S', time.gmtime())}.tar.gz"
+    partial = target.with_suffix(".part")
+    with tarfile.open(partial, "w:gz") as out:
+        for name in names:
+            out.add(tree / name, name)
+    partial.replace(target)
+
+
 def _busy(tree: Path, serves: dict[str, Any]) -> str:
-    """Why a copy is in use: a live session (its folder has no ``ended.json``) or process, a
-    job not marked finished, an open debug case or loop, or any process working inside it."""
+    """Why a copy is in use: a live session (its folder has no ``ended.json``), until the copy's
+    work has been in main for a day, or process, a job not marked finished, an open debug case or
+    loop, or any process working inside it."""
     from iaso import debug, progress, selfdebug
     from iaso.boundary.landing import _loop_reason
 
@@ -162,7 +216,8 @@ def _busy(tree: Path, serves: dict[str, Any]) -> str:
     if serves.get("job") and not serves.get("done"):
         return "its job has not finished"
     if (sid := serves.get("session")) and (state_dir(main) / "session" / str(sid)).is_dir() \
-            and not (state_dir(main) / "session" / str(sid) / "ended.json").exists():
+            and not (state_dir(main) / "session" / str(sid) / "ended.json").exists() \
+            and not _landed_a_day(main, tree):
         return "its session has not ended"
     if why := _in_progress(tree):
         return f"a {why} is in progress"
@@ -186,8 +241,8 @@ def sweep(root: Path, *, migrate: bool = False, apply: bool = True) -> dict[str,
     clean-up) takes those instead; without ``apply`` that changes nothing. A branch is never
     deleted; a copy holding ignored work-like files, or one that a nested or case-holding copy
     keeps, is kept and listed. ``{"removed": [names], "kept": [lines]}``."""
-    from iaso import log
     from iaso.boundary import landing
+    from iaso.boundary.premerge import default_branch_of
     from iaso.understand.recover import forget_sessions_under
 
     main = main_root(root)
@@ -211,9 +266,10 @@ def sweep(root: Path, *, migrate: bool = False, apply: bool = True) -> dict[str,
                             f"({', '.join(work[:3])})")
                 continue
             branch = _git(tree, "branch", "--show-current").strip()
-            dirty = [x[3:].strip('"') for x in _git(
-                tree, "status", "--porcelain", "--untracked-files=all").splitlines()
-                if not log.untracked_own(tree, x)]    # iaso's own log files are carried, not work
+            dirty = _dirty(tree)
+            if dirty and branch == default_branch_of(main):    # its commit would skip the checks
+                kept.append(f"work copy {tree.name} kept: unsaved work on main itself")
+                continue
             if apply:
                 saved = _git(tree, "for-each-ref", "--contains", "HEAD", "refs/heads").strip()
                 if not branch and (dirty or not saved):
@@ -229,6 +285,7 @@ def sweep(root: Path, *, migrate: bool = False, apply: bool = True) -> dict[str,
                          f"iaso sweep: work left in {tree.name}")
                 ahead = int(_git(main, "rev-list", "--count", f"HEAD..refs/heads/{branch}").strip())
                 landing.carry_local_entries(main, tree)   # DEC-116: the owner's words stay here
+                _archive(main, tree)
                 _git(main, "worktree", "remove", "--force", str(tree))
                 forget_sessions_under(tree)
                 if ahead:    # SR-517: nothing is merged; the coordinator lands the saved work
