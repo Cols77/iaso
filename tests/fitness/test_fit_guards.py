@@ -7,8 +7,10 @@ called by ``pretool.decide`` for a shell call running code a pattern cannot read
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -84,20 +86,48 @@ def test_ex4_a_moved_copy_is_noted_at_its_new_place_only(agent: Path) -> None:
 
 
 @pytest.mark.sr("SR-533")
-@pytest.mark.parametrize("why", ["D=$(mktemp -d)", 'D="$(mktemp -d)"', "D=`mktemp -d`",
-                                 "D=/a/$(date +%s)", "D=/a; D=$(cat f)", "read D < f",
-                                 "D=/a; for D in b c; do :; done", "true",
-                                 "a folder already there", "a session unknown here",
+@pytest.mark.parametrize("sets", [
+    "D=$(mktemp -d)", 'D="$(mktemp -d)"', "D=`mktemp -d`", "D=/a/$(date +%s)", "D=/a; D=$(cat f)",
+    "read D < f", "D=/a; for D in b c; do :; done", "true"])
+def test_ex11_a_copy_named_as_the_command_runs_is_found_right_after(
+        agent: Path, sets: str) -> None:
+    git(agent, "worktree", "add", "-q", "-b", "old", str(agent.parent / "old"))
+    long_ago = time.time() - 600
+    os.utime(agent / ".git" / "worktrees" / "old" / "commondir", (long_ago, long_ago))
+    assert denied(decide(agent, f'{sets}; git worktree add "$D/x"')) == "" and _noted(agent) == {}
+    git(agent, "worktree", "add", "-q", "-b", "x", str(agent.parent / "x"))
+    assert _noted(agent) == {str(agent.parent / "x"): "s1"}
+    later = time.time() + 600       # made by hand long after the agent's command
+    git(agent, "worktree", "add", "-q", "-b", "theirs", str(agent.parent / "theirs"))
+    os.utime(agent / ".git" / "worktrees" / "theirs" / "commondir", (later, later))
+    assert _noted(agent) == {str(agent.parent / "x"): "s1"}
+
+
+@pytest.mark.sr("SR-533")
+def test_ex12_a_session_started_in_another_copy_counts_as_well(agent: Path) -> None:
+    (agent / ".git" / "info" / "exclude").write_text(".iaso/\n", encoding="utf-8")
+    home, copy = agent.parent / "home", agent.parent / "x"
+    git(agent, "worktree", "add", "-q", "-b", "home", str(home))
+    (home / ".iaso" / "session" / "s2").mkdir(parents=True)
+    pretool.decide(home, "s2", "Bash", {"command": "git worktree add -b x ../x"},
+                   {"cwd": str(home)})
+    git(agent, "worktree", "add", "-q", "-b", "x", str(copy))
+    assert _noted(agent) == {str(copy): "s2"} and workcopy.sweep(agent)["removed"] == []
+    (home / ".iaso" / "session" / "s2" / "ended.json").write_text("{}", encoding="utf-8")
+    assert workcopy.sweep(agent)["removed"] == ["x"]
+
+
+@pytest.mark.sr("SR-533")
+@pytest.mark.parametrize("why", ["a folder already there", "a session unknown here",
                                  "another project"])
-def test_ex5_a_copy_iaso_cannot_be_sure_of_is_only_listed(agent: Path, why: str) -> None:
-    command = "git worktree add " + ("../x" if why[0] == "a" else '"$D/x"')
-    if why[0] != "a":       # the path is only known once the command runs
-        command = f"{why}; {command}"
+def test_ex5_a_command_that_makes_no_copy_here_is_not_noted(agent: Path, why: str) -> None:
+    command = "git worktree add ../x"
     if why == "a folder already there":     # maybe the owner's: git refuses the command
         (agent.parent / "x").mkdir()
+        (agent.parent / "x" / "theirs.txt").write_text("theirs\n", encoding="utf-8")
     elif why == "a session unknown here":
         (agent / ".iaso" / "session" / "s1").rmdir()
-    elif why == "another project":
+    else:
         other = agent.parent / "other"
         other.mkdir()
         git(other, "init", "-q")

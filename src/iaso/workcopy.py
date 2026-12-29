@@ -5,6 +5,7 @@ entry in a ledger in git's shared folder naming who it serves."""
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -46,12 +47,43 @@ def _ledger_file(root: Path) -> Path:
                      "--git-common-dir").strip()) / "iaso-copies"
 
 
+def _copies(common: Path) -> list[tuple[Path, float]]:
+    """Every work copy git knows, and when it was made (git writes ``commondir`` only then)."""
+    found = []
+    for file in (common / "worktrees").glob("*/gitdir"):
+        with contextlib.suppress(OSError):      # another session may remove one meanwhile
+            made = (file.parent / "commondir").stat().st_mtime
+            found.append(((file.parent / file.read_text("utf-8").strip()).resolve().parent, made))
+    return found
+
+
+def _session_open(main: Path, sid: str) -> bool | None:
+    """Whether the session goes on, or None when no copy has its folder. Main's word counts; a
+    session started in another copy has its folder there."""
+    common = _ledger_file(main).parent
+    for trees in ([main], [path for path, _ in _copies(common)]):
+        if found := [d for t in trees if (d := state_dir(t) / "session" / sid).is_dir()]:
+            return any(not (d / "ended.json").exists() for d in found)
+    return None
+
+
+NAMED_LATE_S = 120      # how long after its command a copy with a computed path may appear
+
+
 def ledger(root: Path) -> list[dict[str, Any]]:
-    """Every copy made, newest entry per path: ``{"path", "serves"}``."""
+    """Every copy made, newest entry per path: ``{"path", "serves"}``. An entry with a time in
+    place of a path (``note_agents``) stands for the copies made right after it.
+    shortcut: one the owner makes by hand in those two minutes counts as the agent's; the sweep
+    still saves its work. A hook after the command would tell them apart, at a cost per call."""
     file = _ledger_file(root)
     rows = [json.loads(x) for x in file.read_text("utf-8").splitlines() if x] \
         if file.exists() else []
-    return [r for r in {r["path"]: r for r in rows}.values() if r["serves"] is not None]
+    named = {r["path"]: r for r in rows if r["path"]}
+    for row in (r for r in rows if not r["path"]):
+        for path, made in _copies(file.parent):
+            if -1 <= made - row["at"] <= NAMED_LATE_S:
+                named.setdefault(str(path), {"path": str(path), "serves": row["serves"]})
+    return [r for r in named.values() if r["serves"] is not None]
 
 
 def _worktree_call(words: list[str]) -> tuple[str, str, list[str]] | None:
@@ -99,9 +131,9 @@ def _plain_variables(command: str) -> dict[str, str]:
 def note_agents(command: str, cwd: Path, session: str) -> None:
     """SR-533: the copies an agent's ``command`` makes or moves with git itself, put in the
     ledger for its session, so the sweep treats them as the one command's. The hook calls it
-    before the command runs. A variable the command itself sets is read; what it cannot be sure
-    of is left out, and so only listed: a path known only once the command runs, a folder already
-    there (maybe the owner's), a session main does not know."""
+    before the command runs. A variable the command itself sets is read; for a path known only
+    once the command runs, the time is noted (``ledger``). Left out: a folder already there (git
+    refuses it), a session no copy knows."""
     from iaso.guard import commands
     from iaso.stale import _safe_session
 
@@ -113,8 +145,13 @@ def note_agents(command: str, cwd: Path, session: str) -> None:
             here = (here / Path(words[1]).expanduser()).resolve()
             continue
         verb, at, names = _worktree_call(words) or ("", "", [])
-        if len(names) < (2 if verb == "move" else 1) or any(
-                c in name for name in (str(here), at, *names[:2]) for c in "$`*?"):
+        need = 2 if verb == "move" else 1
+        if not verb or any(c in x for x in (str(here), at, *names[:need]) for c in "$`*?"):
+            main = main_root(Path(cwd))
+            if verb == "add" and sid and _session_open(main, sid) is not None:
+                _write(main, [{"path": "", "at": time.time(), "serves": {"session": sid}}])
+            continue
+        if len(names) < need:
             continue
         base = here / Path(at).expanduser()
         main = main_root(base)
@@ -126,11 +163,14 @@ def note_agents(command: str, cwd: Path, session: str) -> None:
             if serves is not None:
                 rows = [{"path": str(first), "serves": None},      # no copy there any more
                         {"path": str(to / first.name if to.is_dir() else to), "serves": serves}]
-        elif sid and not first.exists() and (state_dir(main) / "session" / sid).is_dir():
+        elif sid and not first.exists() and _session_open(main, sid) is not None:
             rows = [{"path": str(first), "serves": {"session": sid}}]
-        if rows:
-            with _ledger_file(main).open("a", encoding="utf-8") as out:
-                out.writelines(json.dumps(row) + "\n" for row in rows)
+        _write(main, rows)
+
+
+def _write(main: Path, rows: list[dict[str, Any]]) -> None:
+    with _ledger_file(main).open("a", encoding="utf-8") as out:
+        out.writelines(json.dumps(row) + "\n" for row in rows)
 
 
 def make(root: Path, kind: str, slug: str, serves: dict[str, Any], *,
@@ -306,8 +346,7 @@ def _busy(tree: Path, serves: dict[str, Any], cases: set[str]) -> str:
         return "its session is running"
     if serves.get("job") and not serves.get("done"):
         return "its job has not finished"
-    if (sid := serves.get("session")) and (state_dir(main) / "session" / str(sid)).is_dir() \
-            and not (state_dir(main) / "session" / str(sid) / "ended.json").exists() \
+    if (sid := serves.get("session")) and _session_open(main, str(sid)) \
             and not _landed_a_day(main, tree):
         return "its session has not ended"
     if why := _in_progress(tree):
