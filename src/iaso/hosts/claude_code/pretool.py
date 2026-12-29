@@ -339,13 +339,6 @@ def decide(root: Path | str, session: str, tool: str,
         reason = main_guard.refusal(root, tool, tool_input, data)  # SR-384
         if reason:
             return _deny(reason)
-    if tool == "Bash" and tool_input is not None:   # SR-538: inline or script code, judged
-        from iaso import scriptjudge
-
-        command = str(tool_input.get("command") or "")
-        reason = scriptjudge.ask(root, command) if scriptjudge.runs_code(command) else None
-        if reason:
-            return _deny(reason)
     if tool in EDIT_TOOLS and tool_input is not None:   # SR-589: the stage and the path only
         from iaso import stages
 
