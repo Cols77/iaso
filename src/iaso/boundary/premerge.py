@@ -960,9 +960,12 @@ def _main_as_landed(core: Any, main: Any) -> tuple[Any, Any]:
         **{i: r for i, r in ours.items() if r.path in changed and (
             i not in theirs or theirs[i].hash == r.hash or reworded(r))}}
     read = judge.QuestionRead(main)
-    # a work copy lacks most of the log: only what it reads as approved counts
-    read.statuses = {**main.status(), **{i: s for i, s in core.status().items()
-                                         if s.confirmation == "confirmed"}}
+    # a work copy lacks most of the log: only what it reads as approved counts, and only for the
+    # wording that lands (main may have reworded the record since)
+    lands = main.index()
+    read.statuses = {**main.status(), **{
+        i: s for i, s in core.status().items()
+        if s.confirmation == "confirmed" and i in lands and lands[i].hash == ours[i].hash}}
     return main, read
 
 

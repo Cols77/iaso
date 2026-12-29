@@ -285,6 +285,24 @@ def test_a_question_filed_in_main_on_the_branchs_wording_is_foretold(repo: Path)
     assert _landing_questions(repo) == foretold
 
 
+def test_a_question_on_mains_later_wording_is_foretold_though_the_branch_reads_it_approved(
+        repo: Path) -> None:
+    project(repo)
+    approvals.approve(open_core(repo), ["SR-001"])
+    commit(repo, "project, SR-001 approved")
+    copy = repo.parent / "copy"
+    git(repo, "worktree", "add", "-q", "-b", "feat", str(copy))
+    write(copy, "src/pkg/mod.py", "def add(a, b):\n    return b + a\n")
+    repin_all(copy)
+    commit(copy, "reorder add")
+    assert open_core(copy).status(["SR-001"])["SR-001"].confirmation == "confirmed"
+    reword(repo, "SR-001")
+    commit(repo, "main rewords SR-001")
+    _ask(repo, "Main moved?", repo, "SR-001")
+    assert [q["question"] for q in _texts(copy)[0].questions] == ["Main moved?"]
+    assert _landing_questions(repo) == ["Main moved?"]
+
+
 def test_a_question_the_branchs_approval_settles_is_not_foretold(repo: Path) -> None:
     copy = _work_copy(repo)
     _ask(repo, "Branch wording?", copy)
