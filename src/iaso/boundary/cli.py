@@ -188,7 +188,9 @@ def _check_push(core: Any, run_full: bool, url: str = "") -> int:
     seen: set[str] = set()
     # One merge-check invocation starts at most ONE full-suite run, whatever its result
     # (sp3 4): once a report has run the suite, the remaining bases only report.
-    may_run = run_full and bool(settings["prepush_run_full"])
+    # Where missing tests hold no push, none waits for them: what is missing is still listed.
+    may_run = run_full and bool(settings["prepush_run_full"]) \
+        and levels.level("merge.tests", core.root) == levels.BLOCK
     default_ref = f"refs/heads/{default_branch_of(core.root)}"
     for ref, base in bases:
         print(f"iaso pre-push: {ref}")

@@ -3,6 +3,7 @@ from the loop's own; and the tool-call guard that reads them."""
 
 from __future__ import annotations
 
+import io
 import json
 import subprocess
 import sys
@@ -315,3 +316,27 @@ def test_a_loops_levels_end_with_it(loop: Path, tmp_path: Path, end: str) -> Non
     else:
         assert cmd_drop(loop) == 0
     assert {levels.level(n, loop) for n in levels.CHECKS} == {"block"}
+
+
+@pytest.mark.parametrize(("line", "runs"), [
+    ("# none", True), ("merge.tests: warn", False), ("merge.tests: off", False),
+    ("preset: trial", False)])
+def test_a_push_runs_the_whole_suite_only_where_missing_tests_hold_it(
+        repo: Path, monkeypatch: pytest.MonkeyPatch, line: str, runs: bool) -> None:
+    from types import SimpleNamespace
+
+    from iaso.boundary import cli as boundary
+    from iaso.boundary import prepush
+
+    ran: list[bool] = []
+
+    def report(*_a: object, run_full: bool, **_k: object) -> SimpleNamespace:
+        ran.append(run_full)
+        return SimpleNamespace(backlog={}, full_run={}, exit=0)
+
+    machine(line)
+    monkeypatch.setattr(boundary, "_print_report", report)
+    monkeypatch.setattr(prepush, "hook_bases", lambda *_a: [("HEAD", "main")])
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    assert boundary._check_push(open_core(repo), True) == 0
+    assert ran == [runs]
