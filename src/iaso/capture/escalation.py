@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from iaso.api import Core
 
 TRIGGERS = ("size", "contradiction", "shared", "irreversible", "decisions", "diff")
-_ID = re.compile(r"(?<![A-Za-z0-9-])((?:INT|SR|DEC|FEAT)-\d{3,}|NC-\d{4,})(?![0-9])")
+RECORD_IDS = re.compile(r"(?<![A-Za-z0-9-])((?:INT|SR|DEC|FEAT)-\d{3,}|NC-\d{4,})(?![0-9])")
 STRONG = 1.0
 
 
@@ -41,7 +41,7 @@ def matched_ids(core: Core, prompt: str | None, matched: Sequence[str]) -> list[
         return [i for i in matched if i in index]
     if not prompt:
         return []
-    named = [i for i in _ID.findall(prompt) if i in index]
+    named = [i for i in RECORD_IDS.findall(prompt) if i in index]
     strong = [i for i, score in core.relevant(prompt, 8) if score >= STRONG and i not in named]
     return named + strong
 

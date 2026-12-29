@@ -119,14 +119,19 @@ def _clip(text: str, width: int = TEXT_WIDTH) -> str:
 
 def _related(core: Any, record: Any, index: Mapping[str, Any],
              statuses: Mapping[str, Any]) -> list[dict[str, str]]:
-    """The owner's confirmed records ``record`` relates to: those it links to,
-    those linking to it, and the requirements of its feature."""
+    """The owner's confirmed records ``record`` relates to: those its text names (its claims
+    rest on them, so they come before the limit), those it links to, those linking to it, and
+    the requirements of its feature."""
+    from iaso.capture.escalation import RECORD_IDS
+
     near: list[str] = []
 
     def add(record_id: str) -> None:
         if record_id != record.id and record_id in index and record_id not in near:
             near.append(record_id)
 
+    for named in RECORD_IDS.findall(record_text(record)):
+        add(named)
     for link in record.links:
         if link.target.record:
             add(link.target.record)
@@ -1617,12 +1622,18 @@ def _say_waiting(core: Any, session: str, waits: Mapping[str, str]) -> str:
     return f"waiting: {why}"
 
 
-def _guard_findings(raw: Mapping[str, Any], beyond: list[str], verdict: str
-                    ) -> tuple[list[str], str, list[str]]:
+def _guard_findings(raw: Mapping[str, Any], beyond: list[str], verdict: str,
+                    record: Any = None) -> tuple[list[str], str, list[str]]:
     """SR-496: a guard a new path leaves unsaid, replaces badly, says kept but gets past, or
     drops is a finding that holds the gate: never ``supported``. Returns the ``beyond`` lines,
-    the verdict and the dropped guards (one owner question each, never accepted)."""
-    found = raw.get("guards") if isinstance(raw.get("guards"), Mapping) else {}
+    the verdict and the dropped guards (one owner question each, never accepted).
+
+    The judge says whether there is such a path; which guards are unsaid is read from the
+    record's own table, so every reading names the same ones and a full table settles it
+    (report-34b64388)."""
+    found = dict(raw["guards"]) if isinstance(raw.get("guards"), Mapping) else {}
+    if _strings(found.get("unsaid")):
+        found["unsaid"] = guards.missing(record)
     said = {"unsaid": "leaves unsaid", "weak": "replaces with something that does not do its job",
             "bypassed": "says kept, yet an example gets past it", "dropped": "drops"}
     lines = [f"a path outside a normal session {how} the guard: {g}"
@@ -1637,6 +1648,19 @@ def _guard_findings(raw: Mapping[str, Any], beyond: list[str], verdict: str
     if lines and verdict == "supported":
         verdict = "beyond"
     return [*beyond, *lines], verdict, drops
+
+
+def _guard_back(core: Any, session: str, held: Mapping[str, str]) -> str:
+    """SR-496: no question covers these findings (a drop aside), so the agent is told which
+    guards hold the record and how to state them."""
+    from iaso.understand import worker
+
+    line = ("iaso: the guard check holds " + "; ".join(f"{i} ({w})" for i, w in held.items())
+            + ": state each guard as it really is in an iaso capture update of the record "
+              "(\"guards\": {\"merge-hold\": \"kept\", ...}; kept, replaced by what, or dropped "
+              "and why), or add the missing attempt example")
+    worker.say(core.root, session, line)
+    return line
 
 
 def _narrowing(raw: Mapping[str, Any]) -> list[str]:
@@ -1755,6 +1779,7 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
              for i in q.get("records") or ()}     # the judge already asks about these
     asks: list[dict[str, Any]] = []         # SR-497: questions the judge's own reading adds
     dropped: dict[str, list[str]] = {}      # SR-496: record id -> guards a new path drops
+    guarded: dict[str, str] = {}            # SR-496: record id -> the guard findings on it
     for raw in answer.get("verdicts") or ():
         if not isinstance(raw, Mapping) or str(raw.get("id")) not in asked:
             continue
@@ -1764,7 +1789,9 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
             notes.append(f"no usable verdict for {raw['id']}")
             continue
         beyond, contradicts = _strings(raw.get("beyond")), _strings(raw.get("contradicts"))
-        beyond, verdict, drops = _guard_findings(raw, beyond, verdict)
+        own = len(beyond)
+        beyond, verdict, drops = _guard_findings(raw, beyond, verdict, index.get(item["id"]))
+        gaps = beyond[own:]
         if drops:
             dropped.setdefault(str(raw["id"]), drops)
         narrowing = _narrowing(raw)
@@ -1823,6 +1850,8 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
                          "again")
             continue
         judged[record.id] = record.hash
+        if gaps:
+            guarded[record.id] = "; ".join(gaps)
         if not cited and verdict == "supported" and record.id in in_sets:
             # owner, 2026-12-12: no answer on file, the request text approves its set at the bar
             if request_clear(payload, bar):
@@ -1900,10 +1929,14 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
     waits.update({i: f"waits for the agent to reword it: {why}" for i, why in low.items()})
     waits.update({i: "it contradicts nothing the owner said; no question is asked"
                   for i in quiet if i not in approved | covered | set(waits)})
+    guarded = {i: w for i, w in guarded.items() if i not in approved | covered | set(waits)}
+    waits.update(guarded)
     why = "; ".join(w for _, w in refused) or "the judge asked no question about it"
     waits.update({i: why for i in judged if i not in approved | covered | set(waits)})
     if waits:
         notes.append(_say_waiting(core, job.session, waits))
+    if guarded:
+        notes.append(_guard_back(core, job.session, guarded))
     if sent:
         notes.append(_sent_back(core, job.session, sent))
     if low:
@@ -1948,10 +1981,9 @@ def queue_for_capture(core: Any, result: Any, *, prompt_digest: str | None = Non
 
 
 def system_prompt() -> str:
-    try:
-        return (HERE / "agents" / "judge.md").read_text(encoding="utf-8").strip()
-    except OSError:
-        return ""
+    from iaso.understand import agents
+
+    return agents.load("judge")   # the evaluation runs what the worker runs
 
 
 def matches(answer: Mapping[str, Any], expect: Mapping[str, Any]) -> bool:
