@@ -21,6 +21,7 @@ kind = "question"
 SCHEMA_ID = "question.v1"
 HERE = Path(__file__).resolve().parent
 EFFECTS = ("accepted", "rejected", "change")
+LAST_ANSWERS = 10   # the project's newest answers the reader is shown beside the records' own
 
 
 def _load_schema() -> Mapping[str, Any]:
@@ -71,6 +72,28 @@ def asked_question(core: Any, asked: Mapping[str, Any], job: Job) -> dict[str, A
                      "description": str(o.get("consequence") or "")} for o in options]}
 
 
+def _answers(core: Any, records: list[Any]) -> list[dict[str, str]]:
+    """What the owner already answered, oldest first: on these records, and the project's last
+    ``LAST_ANSWERS`` whatever they name (an answer to an agent's own question names none). A
+    reply that reports one of them asks nothing (it was filed as a new question, which that
+    older answer could not close)."""
+    from iaso.understand import premise
+    from iaso.words import events_of
+
+    found = {row["digest"]: row for record in records
+             for row in premise.answers_of(core, record, verified_only=True)}
+    last = [e for e in events_of(core, ("question-answer",)) if e.payload.get("via")
+            == premise.ANSWER_VIA and not e.payload.get("non_answer")
+            and not e.payload.get("study")][-LAST_ANSWERS:]
+    for e in last:
+        found.setdefault(e.digest, {"question": e.payload.get("question"),
+                                    "answer": premise.reply_text(core, e.payload),
+                                    **premise.said_on(core, e)})
+    rows = [{k: str(row[k]) for k in ("question", "answer", "date") if row.get(k)}
+            for row in found.values()]
+    return sorted(rows, key=lambda r: r.get("date", ""))
+
+
 def _inputs(core: Any, reply: str) -> dict[str, Any] | None:
     if not reply.strip():
         return None
@@ -79,7 +102,7 @@ def _inputs(core: Any, reply: str) -> dict[str, Any] | None:
     statuses = core.status(found) if found else {}
     return {"reply": reply, "records": [
         {"id": i, "status": statuses[i].confirmation, "text": read.record_text(index[i])}
-        for i in found]}
+        for i in found], "answers": _answers(core, [index[i] for i in found])}
 
 
 def build(core: Any, session: str, **context: Any) -> Job | None:
@@ -96,11 +119,11 @@ def describe(job: Job) -> str:
 
 
 def enqueue(core: Any, session: str, transcript: Any) -> None:
-    """Queue the job for the agent's reply of this turn; it never waits for the model."""
+    """Queue the job for the agent's last message of this turn; it never waits for the model.
+    What it noted between its steps, or in an earlier turn, is no question to the owner."""
     from iaso.understand import clarify, queue
 
-    talk = clarify.conversation(transcript, "")
-    job = build(core, session, reply=(talk or {}).get("last_reply", ""))
+    job = build(core, session, reply=clarify.last_message(transcript))
     if job is not None:
         queue.enqueue(core, job)
 

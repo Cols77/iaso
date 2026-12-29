@@ -140,3 +140,68 @@ def test_the_stage_goes_with_a_loop_adopted_from_main(repo: Path, tmp_path: Path
     assert _adopt(wt) == 0
     assert stages.current(wt, "INT-001") == "plan"
     assert stages.active(repo) is None, "main got a stage"
+
+
+def _in_a_sibling(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                  running: dict | None) -> tuple[Path, Path, Path]:
+    """A loop of session ``OLD`` in one work copy, another work copy to take it over from."""
+    wt, taker = tmp_path / "wt", tmp_path / "taker"
+    git(repo, "worktree", "add", "-q", "-b", "impl/x", str(wt))
+    git(repo, "worktree", "add", "-q", "-b", "impl/y", str(taker))
+    monkeypatch.setattr("iaso.understand.loops.claude_sessions", lambda: running)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    transcript = tmp_path / "claude" / "projects" / "p" / f"{OLD}.jsonl"
+    transcript.parent.mkdir(parents=True)
+    transcript.write_text("", encoding="utf-8")
+    return _opened(wt), wt, taker
+
+
+def test_a_loop_of_a_killed_session_in_another_work_copy_is_taken_over(
+        repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    old, wt, taker = _in_a_sibling(repo, tmp_path, monkeypatch, {})
+    assert _adopt(taker) == 0
+    assert files.read_json(cmd_intent.loop_path(taker, NEW, DIGEST))["intent"] == "INT-001"
+    assert files.read_json(old)["handed_to"]["session"] == NEW
+    assert not gate.is_closed(wt, OLD)
+
+
+def test_a_loop_of_an_ended_session_in_another_work_copy_is_taken_over(
+        repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The SessionEnd marker tells it ended, whatever the host can say."""
+    old, _wt, _taker = _in_a_sibling(repo, tmp_path, monkeypatch, None)
+    (old.parent.parent / "ended.json").write_text("{}", encoding="utf-8")
+    assert _adopt(repo) == 0
+    assert files.read_json(old)["handed_to"]["session"] == NEW
+
+
+@pytest.mark.parametrize(("running", "said"), [
+    ({OLD: {"status": "idle", "cwd": ""}}, f"running session {OLD} holds it"),
+    (None, f"can't tell whether session {OLD}")])
+def test_a_loop_in_another_work_copy_stays_with_a_session_not_known_to_be_gone(
+        repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture, running: dict | None, said: str) -> None:
+    old, wt, taker = _in_a_sibling(repo, tmp_path, monkeypatch, running)
+    before = old.read_text(encoding="utf-8")
+    assert _adopt(taker) == 1
+    err = capsys.readouterr().err
+    assert said in err and str(wt) in err and "nothing taken over" in err
+    assert old.read_text(encoding="utf-8") == before
+    assert gate.is_closed(wt, OLD)
+    assert not cmd_intent.loop_path(taker, NEW, DIGEST).exists()
+
+
+def test_ex6_a_takeover_before_the_clarify_gate_passed_leaves_code_locked(
+        repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """SR-302 EX-6: taking a loop over is no way around its gates: the hold on the old session
+    is lifted, and the new one's work copy is locked as the loop's own stage locks it."""
+    from iaso import stages
+
+    old, _wt, taker = _in_a_sibling(repo, tmp_path, monkeypatch, {})
+    data = files.read_json(old)
+    data["stages"]["clarify"] = {"state": "open"}
+    files.write_json_atomic(old, data)
+    assert not stages.frozen(taker, "src/pkg/mod.py")
+    assert _adopt(taker) == 0
+    mine = files.read_json(cmd_intent.loop_path(taker, NEW, DIGEST))
+    assert mine["stages"]["clarify"] == {"state": "open"}
+    assert stages.frozen(taker, "src/pkg/mod.py") and stages.frozen(taker, "tests/test_mod.py")

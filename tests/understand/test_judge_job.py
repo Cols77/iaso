@@ -229,6 +229,36 @@ def test_related_are_confirmed_records_only(world: Path, write_record) -> None:
     assert "within 2 seconds" in related[0]["text"]
 
 
+def test_a_confirmed_record_the_text_names_is_shown_with_its_words(world: Path,
+                                                                   write_record) -> None:
+    """report-63c1c075: a sentence resting on a requirement it names was called a contradiction,
+    since the judge was never shown that requirement."""
+    write_record(world, requirement_text(
+        2, "Slow pages are logged", "A page slower than SR-001 allows is logged", intent=1,
+        examples=(("a slow page", "it is requested", "it is logged"),)))
+    core = open_core(world)
+    assert entry_of(build_job(core, ["SR-002"]), "SR-002")["related"] == []   # not confirmed
+    approve(core, "SR-001")
+    related = entry_of(build_job(open_core(world), ["SR-002"]), "SR-002")["related"]
+    assert [r["id"] for r in related] == ["SR-001"] and "within 2 seconds" in related[0]["text"]
+
+
+def test_a_text_naming_many_records_stays_under_the_limit(world: Path, write_record) -> None:
+    from iaso.understand import judge
+
+    many = range(10, 10 + judge.RELATED_MAX + 3)
+    for n in many:
+        write_record(world, requirement_text(
+            n, f"Rule {n}", "word " * 400, intent=1, examples=(("a", "b", "c"),)))
+    write_record(world, requirement_text(
+        2, "All rules", " ".join(f"SR-{n:03d}" for n in many), intent=1,
+        examples=(("a", "b", "c"),)))
+    for n in many:
+        approve(open_core(world), f"SR-{n:03d}")
+    related = entry_of(build_job(open_core(world), ["SR-002"]), "SR-002")["related"]
+    assert len(related) == judge.RELATED_MAX and all(len(r["text"]) <= 600 for r in related)
+
+
 def test_build_is_none_without_records(world: Path) -> None:
     from iaso.understand import judge
 

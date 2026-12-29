@@ -311,6 +311,7 @@ def sweep(root: Path, *, migrate: bool = False, apply: bool = True) -> dict[str,
     deleted; a copy holding ignored work-like files, or one that a nested or case-holding copy
     keeps, is kept and listed. ``{"removed": [names], "kept": [lines]}``."""
     from iaso.boundary import landing
+    from iaso.boundary.premerge import default_branch_of
     from iaso.understand.recover import forget_sessions_under
 
     main = main_root(root)
@@ -336,6 +337,9 @@ def sweep(root: Path, *, migrate: bool = False, apply: bool = True) -> dict[str,
                 continue
             branch = _git(tree, "branch", "--show-current").strip()
             dirty = _dirty(tree)
+            if dirty and branch == default_branch_of(main):    # its commit would skip the checks
+                kept.append(f"work copy {tree.name} kept: unsaved work on main itself")
+                continue
             if apply:
                 saved = _git(tree, "for-each-ref", "--contains", "HEAD", "refs/heads").strip()
                 if not branch and (dirty or not saved):

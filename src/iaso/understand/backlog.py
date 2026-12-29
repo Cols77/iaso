@@ -15,9 +15,11 @@ While it runs the pass reports "judging the backlog" with the records judged and
 
 from __future__ import annotations
 
+import os
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from iaso.present import owner_text
@@ -99,20 +101,31 @@ def queued_ids(core: Any, session: str) -> set[str]:
 def other_loops(core: Any, session: str) -> set[str]:
     """The intents of the loops other sessions of this checkout still run (SR-301): their own
     gates judge their records; the backlog leaves them alone. A session that ended (its folder
-    holds the SessionEnd marker) runs no gate any more, so its loops hold nothing back."""
+    holds the SessionEnd marker) or was killed runs no gate any more, so its loops hold
+    nothing back."""
+    from iaso.understand import loops as host
     from iaso.understand.cmd_intent import _passed, loops
 
-    return {str(d["intent"]) for p, d in loops(core.root) if d.get("intent")
-            and p.parent.parent.name != session and not d.get("handed_to")
+    held = {(p.parent.parent.name, str(d["intent"])) for p, d in loops(core.root)
+            if d.get("intent") and p.parent.parent.name != session and not d.get("handed_to")
             and not _passed(d, "build") and not (p.parent.parent / ENDED).is_file()}
+    running = host.claude_sessions() if held else None
+    return {intent for other, intent in held if running is None or not _killed(other, running)}
 
 
-def waiting(core: Any, session: str) -> list[str]:
+def _killed(session: str, running: Mapping[str, Any]) -> bool:
+    """A Claude Code session (it has a transcript) that Claude no longer lists as running. A
+    session of another host is never listed, so its absence says nothing."""
+    home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    return session not in running and any(home.glob(f"projects/*/{session}.jsonl"))
+
+
+def waiting(core: Any, session: str, *, loops_hold: bool = True) -> list[str]:
     """The records with no judgment of their current version and no job queued for it, not
-    of another session's open loop."""
+    of another session's open loop (``loops_hold``)."""
     records = proposed(core)
     index = core.index()
-    busy = other_loops(core, session)
+    busy = other_loops(core, session) if loops_hold else set()
     skip = judged_ids(core, records) | queued_ids(core, session)
     return [r.id for r in records if r.id not in skip and group_of(index, r) not in busy]
 
@@ -122,12 +135,11 @@ def spawn(core: Any, session: str) -> bool:
     asks and returns (SR-298 EX-1). The session's worker starts that process (``spawn_argv``)
     and waits for its end: one the hook started would have nothing left to collect it
     (report-1619d3a3). Never raises; nothing asked for no records."""
-    import os
-
     if os.environ.get("PYTEST_CURRENT_TEST") and not os.environ.get("IASO_FAKE_DISPATCH"):
         return False
     try:
-        if not waiting(core, session):
+        # the hook never waits for Claude's session list: the queueing process asks it
+        if not waiting(core, session, loops_hold=False):
             return False
         from iaso import background
 

@@ -33,7 +33,8 @@ if TYPE_CHECKING:
     from iaso.api import Core
 
 UPDATABLE = {"intent": ("readback", "will", "wont", "assumptions", "title"),
-             "requirement": ("statement", "title", "examples", "add_examples", "proof"),
+             "requirement": ("statement", "title", "examples", "add_examples", "proof",
+                             "guards"),
              "decision": ("chosen", "alternatives", "rationale", "title")}
 
 
@@ -70,6 +71,16 @@ def _examples(raw: Any, name: str, start: int = 1) -> list[dict[str, Any]]:
                                  str(item.get("when") or ""), str(item.get("then") or ""),
                                  item.get("quote")))
     return out
+
+
+def _guards(raw: Any, name: str) -> dict[str, str]:
+    """SR-496: the guard table of a path outside a normal session (``iaso.guards.entry``)."""
+    from iaso import guards
+
+    try:
+        return guards.entry(raw, name)
+    except ValueError as exc:
+        raise CaptureError(str(exc)) from exc
 
 
 def _inflight_check(core: Core, written: Sequence[str], updated: Sequence[str],
@@ -173,6 +184,8 @@ class _Plan:
                 from iaso.capture.proof import proof_entry
 
                 fields["proof"] = proof_entry(item["proof"], f"requirements[{n}].proof")
+            if item.get("guards") is not None:  # SR-496: a new path says what becomes of each
+                fields["guards"] = _guards(item["guards"], f"requirements[{n}].guards")
             olds = [str(o) for o in _as_list(item.get("supersedes"), "supersedes")]
             for old in olds:
                 if old not in index or index[old].kind != "requirement":
@@ -307,6 +320,8 @@ class _Plan:
                 from iaso.capture.proof import proof_entry
 
                 out[key] = proof_entry(value, f"{record.id}.proof")
+            elif key == "guards":
+                out[key] = _guards(value, f"{record.id}.guards")
             else:
                 out[key] = " ".join(str(value).split())
         return out
