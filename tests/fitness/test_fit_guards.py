@@ -7,6 +7,8 @@ called by ``pretool.decide`` for a shell call running code a pattern cannot read
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -95,6 +97,40 @@ def test_ex5_a_copy_iaso_cannot_be_sure_of_is_only_listed(agent: Path, why: str)
         git(other, "init", "-q")
         command = f"cd {other} && {command}"
     assert denied(decide(agent, command)) == "" and _noted(agent) == {}
+
+
+@pytest.mark.sr("SR-533")
+def test_ex6_attempt_an_agents_own_copy_is_no_way_round_a_stage_or_the_merge_hold(
+        tmp_path: Path) -> None:
+    """A copy made with git is as free, and its merge as held, as one the one command makes."""
+    from mergedriver.mdhelpers import commit_all, make_repo
+
+    from iaso import stages
+    from iaso.boundary.premerge import install_hook
+
+    root = make_repo(tmp_path / "main")
+    install_hook(root, sys.executable)
+    loop = workcopy.make(root, "intent", "q", {"session": "s1"})
+    stages.set_stage(loop, "INT-001", "clarify")
+    by_command, by_git = workcopy.make(root, "fix", "b", {"session": "s1"}), tmp_path / "x"
+    assert denied(decide(loop, f"git worktree add -b x {by_git}")) == ""
+    git(loop, "worktree", "add", "-q", "-b", "x", str(by_git))
+
+    def edit(copy: Path) -> str:
+        return denied(pretool.decide(loop, "s1", "Edit", {"file_path": str(copy / "src/mul.py")}))
+
+    assert "is frozen" in edit(loop) and edit(by_git) == edit(by_command)
+    (by_git / "src").mkdir(exist_ok=True)
+    (by_git / "src" / "mul.py").write_text("def mul(a, b):\n    return a * b\n", "utf-8")
+    commit_all(by_git, "code no requirement owns")
+    (root / "notes.txt").write_text("main\n", encoding="utf-8")
+    commit_all(root, "main side")
+    head = git(root, "rev-parse", "HEAD")
+    merged = subprocess.run(["git", "merge", "--no-edit", "x"], cwd=root, text=True,
+                            capture_output=True, encoding="utf-8")
+    assert merged.returncode != 0 and git(root, "rev-parse", "HEAD") == head
+    assert "untraced source" in merged.stdout + merged.stderr
+    assert "src/mul.py" in merged.stdout + merged.stderr
 
 
 @pytest.mark.sr("SR-533")
