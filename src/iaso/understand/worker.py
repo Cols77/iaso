@@ -577,23 +577,30 @@ class _Pass:
                       "it confirms nothing and the job is run again")
 
     def _count(self, job: Job, result: JobResult) -> None:
-        """``failures.json``: up by one on an error result, back to 0 on an ok one."""
+        """``failures.json``: up by one on an error result, back to 0 on an ok one; ``jobs``
+        counts each failing job's own, which another job's success leaves alone."""
+        from iaso.understand import queue
+
         path = files.failures_path(self.root, self.session)
         data = files.read_json(path)
         data = data if isinstance(data, Mapping) else {}
+        own = queue.job_failures(self.root, self.session)
         if result.status == "ok":
+            own.pop(job.id, None)
             new = {"v": 1, "consecutive": 0, "last": data.get("last")}
         elif result.error and is_infra(f"{result.error.step}: {result.error.message}"):
             return      # the environment failed (limit, no claude, API down): not the job's failure
         else:
+            own[job.id] = own.get(job.id, 0) + 1
             new = {"v": 1, "consecutive": int(data.get("consecutive") or 0) + 1,
                    "last": {"job": job.id, "kind": job.kind,
                             "step": result.error.step if result.error else "",
                             # what went wrong: without it the case names a step and no cause
                             "message": result.error.message if result.error else "",
                             "at": jobs.now()}}
-        files.write_json_atomic(path, new)
-        if new["consecutive"] == 3:  # SR-325 EX-5: the third failure in a row is one case
+        files.write_json_atomic(path, {**new, "jobs": own})
+        # SR-325 EX-5: the third failure in a row is one case
+        if new["consecutive"] == 3 or own.get(job.id) == queue.GIVE_UP:
             from iaso import debug
 
             debug.open_case(self.root, id=f"job-{job.id}", kind="job-failed", target=job.id,

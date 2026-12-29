@@ -538,3 +538,20 @@ def test_ex14_a_copy_that_has_main_itself_checked_out_gets_no_commit(main: Path)
     result = workcopy.sweep(main)
     assert git(main, "rev-parse", "main") == head and (path / "work.txt").exists()
     assert "work copy holds-main kept: unsaved work on main itself" in result["kept"]
+
+
+@pytest.mark.sr("SR-535")
+def test_a_case_filed_in_another_copy_keeps_its_fixers_copy(main: Path) -> None:
+    """A fixer started from another session's copy files its case there. What main says of a
+    case counts first: an old copy may still call it open."""
+    from iaso import debug, workcopy
+
+    other = workcopy.make(main, "fix", "asker", {"pid": os.getpid()})
+    path = workcopy.make(main, "debug", "report-1", {"case": "report-1", "pid": _dead_pid()})
+    case = {"id": "report-1", "kind": "report", "target": "x", "detail": "y", "state": "open"}
+    debug._write_case(other, case)
+    result = workcopy.sweep(main)
+    assert path.exists() and f"work copy {path.name} kept: an open debug case needs it" \
+        in result["kept"]
+    debug._write_case(main, {**case, "state": "resolved", "proven": "2026-12-29"})
+    assert workcopy.sweep(main)["removed"] == [path.name]
