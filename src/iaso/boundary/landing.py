@@ -227,16 +227,19 @@ def _command_lines() -> str | None:
         return None
 
 
-def _in_use(path: Path) -> bool:
-    """A running process works inside ``path`` (an evaluator's agent or its checks), or names
-    it in its command line or environment (a pytest run's ``--basetemp``, a coverage run's
-    ``IASO_COV_DATA``; report-52fb1885; report-46f59b26). Linux reads /proc; macOS asks lsof
-    for each working folder and ``ps`` for command lines and environments; Windows asks for
-    command lines (shortcut: it cannot read another process's environment, and it refuses to
-    remove a held working folder anyway)."""
-    needle = str(path).encode()
-    darwin = sys.platform == "darwin"
-    if darwin:                                      # no /proc: lsof lists each cwd
+def works_in(path: Path) -> bool:
+    """A running process has ``path``, or a folder in it, as its working folder; also when the
+    system cannot tell. Linux reads /proc, macOS asks lsof; Windows refuses to rename a folder
+    a process works in, even to its own name (shortcut: a folder inside it is not seen there)."""
+    if sys.platform == "win32":
+        try:
+            os.rename(path, path)
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return True
+        return False
+    if sys.platform == "darwin":
         try:
             listed = subprocess.run(["lsof", "-d", "cwd", "-Fn"], capture_output=True,
                                     text=True, errors="replace", timeout=60).stdout
@@ -245,25 +248,35 @@ def _in_use(path: Path) -> bool:
         cwds = [Path(line[1:]) for line in listed.splitlines() if line.startswith("n")]
         if not cwds:
             return True
-    elif sys.platform == "win32":
-        cwds = []
     else:
         cwds = Path("/proc").glob("[0-9]*/cwd")
-    for proc in cwds:
+    for cwd in cwds:
         try:
-            here = proc.resolve()
+            if cwd.resolve().is_relative_to(path):
+                return True
         except OSError:
             continue
-        if here == path or path in here.parents:
-            return True
-        for name in () if darwin else ("cmdline", "environ"):
+    return False
+
+
+def _in_use(path: Path) -> bool:
+    """A running process works inside ``path`` (an evaluator's agent or its checks), or names
+    it in its command line or environment (a pytest run's ``--basetemp``, a coverage run's
+    ``IASO_COV_DATA``; report-52fb1885; report-46f59b26). Linux reads /proc; macOS asks ``ps``
+    for command lines and environments; Windows asks for command lines (shortcut: it cannot
+    read another process's environment)."""
+    if works_in(path):
+        return True
+    needle = str(path).encode()
+    for name in ("cmdline", "environ"):
+        for said in Path("/proc").glob(f"[0-9]*/{name}"):
             try:
-                if needle in (proc.parent / name).read_bytes():
+                if needle in said.read_bytes():
                     return True
             except OSError:
                 continue
     text = _command_lines()
-    if darwin:                                      # cannot tell: the folder stays
+    if sys.platform == "darwin":                    # cannot tell: the folder stays
         return text is None or not text.strip() or str(path) in text
     return text is not None and str(path) in text
 

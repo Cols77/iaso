@@ -241,3 +241,13 @@ def test_with_the_read_step_skipped_for_time_no_reply_counts_as_an_answer(
     assert not fake.ran()
     (entry,) = _answers(repo)
     assert entry.payload.get("non_answer") and "could not be read yet" in out
+
+
+def test_the_reader_is_told_that_an_added_request_leaves_the_pick_standing() -> None:
+    """report-757b401a: "the first one, and also ..." was read as a change to the option."""
+    from iaso.understand import agents
+
+    said = " ".join(agents.load("read").split())
+    assert "picks a choice as it stands and also asks for something more" in said
+    option = read.schema["properties"]["entries"]["items"]["properties"]["option"]
+    assert "A request added beside the pick is no change to it" in option["description"]

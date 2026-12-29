@@ -327,11 +327,12 @@ def test_a_file_name_git_writes_otherwise_is_no_entry(world: tuple[Path, Path]) 
     repo, _bare = world
     _on, off = _on_then_off(repo)
     real = repo / ENTRIES / off
-    shutil.copy(real, real.with_name(real.name + "\n"))
     real.with_name("20200101T000000.000001Z-00000000.json").symlink_to(real)
-    folder = repo / ENTRIES / "aaa\n"
-    folder.mkdir()
-    shutil.copy(real, folder / real.name)
+    if sys.platform != "win32":     # it refuses such a name
+        shutil.copy(real, real.with_name(real.name + "\n"))
+        folder = repo / ENTRIES / "aaa\n"
+        folder.mkdir()
+        shutil.copy(real, folder / real.name)
     (repo / ENTRIES / "aab").symlink_to(real.parent)
     names = [e.name for e in open_core(repo).log_read("events", ["config"])]
     assert off in names and len(names) == 2
@@ -650,8 +651,8 @@ def test_no_setting_here_names_another_program_to_answer_for_the_remote(
         world: tuple[Path, Path], tmp_path: Path) -> None:  # noqa: F811
     repo, bare = world
     _forged(repo)
-    url, mine = f"file://{bare}", tmp_path / "mine.git"
-    git(repo, "clone", "-q", "--bare", str(repo), str(mine))
+    url, mine = bare.as_uri(), (tmp_path / "mine.git").as_posix()
+    git(repo, "clone", "-q", "--bare", str(repo), mine)
     git(repo, "remote", "set-url", "origin", url)
     git(repo, "config", f"remote.{url}.url", url)
     git(repo, "config", f"remote.{url}.uploadpack", f"git-upload-pack '{mine}' #")

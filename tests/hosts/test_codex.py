@@ -12,6 +12,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from fakecommand import write_command
 from hosts_helpers import (
     approvals_written,
     approve_in_agent_shell,
@@ -95,9 +96,7 @@ def test_session_start_refreshes_an_old_hook_file(project: Path, monkeypatch) ->
 def test_refresh_through_the_hook_is_stable_when_the_hooks_path_differs(
         project: Path, tmp_path: Path, monkeypatch, capsys) -> None:
     bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    (bin_dir / "iaso").write_text("#!/bin/sh\n", "utf-8")
-    (bin_dir / "iaso").chmod(0o755)
+    write_command(bin_dir, "iaso", "")
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     codex.install(project)                       # the owner's shell finds iaso on its PATH
     path = project / ".codex" / "hooks.json"
@@ -110,7 +109,8 @@ def test_refresh_through_the_hook_is_stable_when_the_hooks_path_differs(
         assert main(["hook", "session-start", "--host", "codex", "--root", str(project)]) == 0
         capsys.readouterr()
         after = path.read_text("utf-8")
-    assert "PreToolUse" in after and str(bin_dir / "iaso") in after   # launcher kept
+    assert "PreToolUse" in after
+    assert json.dumps(str(bin_dir / "iaso"))[1:-1] in after      # launcher kept
     assert main(["hook", "session-start", "--host", "codex", "--root", str(project)]) == 0
     assert path.read_text("utf-8") == after and "refreshed" not in capsys.readouterr().err
 

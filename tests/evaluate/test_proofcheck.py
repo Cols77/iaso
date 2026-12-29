@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
-from fakecommand import system_path
+from fakecommand import system_path, write_command
 
 from iaso import cli
 from iaso.api import open_core
@@ -106,10 +106,8 @@ def test_codex_usage_limit_does_not_file_a_sandbox_defect(core, tmp_path, monkey
     from iaso.understand.dispatch import providers
 
     quota = "ERROR: You’ve hit your usage limit. Try again at 3:03 PM."
-    codex = tmp_path / "bin" / "codex"
-    codex.parent.mkdir()
-    codex.write_text(f"#!/bin/sh\nprintf '%s\\n' '{quota}' >&2\nexit 1\n", encoding="utf-8")
-    codex.chmod(0o755)
+    codex = write_command(tmp_path / "bin", "codex", "import sys\n"
+                          f"sys.stderr.buffer.write({quota!r}.encode())\nsys.exit(1)\n")
     monkeypatch.setattr(proofcheck.runmod, "codex_binary", lambda: str(codex))
     monkeypatch.setattr(providers, "provider_of", lambda *args, **kwargs: ["codex"])
     flagged = []

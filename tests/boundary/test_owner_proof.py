@@ -267,8 +267,10 @@ def test_a_file_named_like_an_agent_counts_only_as_the_script_that_runs(
     named.write_text('"$@"\nexit $?\n', "utf-8")
     ask = ("from iaso import approvals; approvals.AGENTS = {'no-such-host'}; "
            "print(approvals._under_an_agent())")
-    out = subprocess.run([above, str(named), sys.executable, "-c", ask], executable="/bin/bash",
-                         text=True, capture_output=True, check=True,
+    argv, shell = [above, str(named), sys.executable, "-c", ask], "/bin/bash"
+    if sys.platform == "win32":     # it does not say what runs above: always taken as an agent's
+        argv, shell, found = argv[2:], None, "True"
+    out = subprocess.run(argv, executable=shell, text=True, capture_output=True, check=True,
                          env={**os.environ, "PYTHONPATH": str(Path(approvals.__file__).parents[1])})
     assert out.stdout.strip() == found
 
