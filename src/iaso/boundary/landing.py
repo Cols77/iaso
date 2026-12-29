@@ -824,7 +824,7 @@ def land(root: Path, head: str, before: str, session: str | None = None,
              f"compacted {moved} log entries" if moved else "",
              f"the configured build changed {len(built)} file(s), in the tidy commit" if built
              else "",
-             f"removed unused work copies {', '.join(gone)}" if gone else "",
+             f"removed unused work copies {', '.join(gone)} ({len(gone)} in all)" if gone else "",
              *kept,
              f"removed {len(ended)} ended session folders" if ended else "",
              f"removed {len(swept)} old evaluator scratch folders" if swept else "",
