@@ -437,20 +437,38 @@ def remove_leftovers(absent: list[Path]) -> None:
 
 
 # the words that make a variable's name a secret's (AWS_SECRET_ACCESS_KEY, GITHUB_PAT)
-_SECRET = re.compile(r"(?:^|_)(?:API)?(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PAT)(?:_|$)", re.I)
+_SECRET = re.compile(r"(?:^|_)(?:(?:API)?KEYS?|(?:AUTH)?TOKENS?|SECRETS?|PATS?)(?:_|$)"
+                     r"|PASS(?:WORDS?|WD|PHRASES?)(?:_|$)|_(?:PASS|PWD)$", re.I)
+# a file's place, or a limit counted in tokens (CLAUDE_CODE_MAX_OUTPUT_TOKENS)
+_NO_SECRET = re.compile(r"_PATH$|(?:^|_)(?:MAX|MIN)_(?:.*_)?TOKENS$", re.I)
 
 
-def _without_secrets(env: Any, *own: str) -> dict[str, str]:
+def _without_secrets(env: Any, prefixes: Sequence[str] = (),
+                     names: Sequence[str] = ()) -> dict[str, str]:
     """report-95c8be62: the evaluator may run python, so it gets no secret but those of its own
-    model login (``own`` name prefixes) and the judge's (``EVAL_JUDGE_ENV``, OpenRouter's). Not an
-    allow list: proxies, certificates and build tools are set by variables nobody can list."""
-    keep = (*own, "OPENROUTER_API_KEY", *filter(None, [env.get(EVAL_JUDGE_ENV)]))
-    return {k: v for k, v in env.items() if not _SECRET.search(k) or k.startswith(keep)}
+    model login (``prefixes``, ``names``) and the judge's (``EVAL_JUDGE_ENV``, OpenRouter's). Not
+    an allow list: proxies, certificates and build tools are set by variables nobody can list."""
+    keep = {*names, "OPENROUTER_API_KEY", env.get(EVAL_JUDGE_ENV)}
+    return {k: v for k, v in env.items() if not _SECRET.search(k) or _NO_SECRET.search(k)
+            or k in keep or k.startswith(tuple(prefixes))}
 
 
-def _codex_login(env: Mapping[str, str]) -> list[str]:
-    """The prefixes of the variables Codex logs in with: OpenAI's, and those of the model
-    provider its own config chooses."""
+def _claude_login(env: Mapping[str, str]) -> tuple[list[str], list[str]]:
+    """The prefixes and the names of the variables Claude Code logs in with
+    (code.claude.com/docs/en/env-vars): a cloud's own only when its switch is on."""
+    def on(*switches: str) -> bool:
+        return any(env.get(f"CLAUDE_CODE_USE_{s}", "").lower() not in
+                   ("", "0", "false", "no", "off") for s in switches)
+
+    return (["ANTHROPIC_", "CLAUDE_CODE_OAUTH_TOKEN",
+             *(["AWS_"] if on("BEDROCK", "MANTLE", "ANTHROPIC_AWS") else []),
+             *(["AZURE_"] if on("FOUNDRY") else [])],
+            ["CLAUDE_CODE_CLIENT_KEY", "CLAUDE_CODE_CLIENT_KEY_PASSPHRASE"])
+
+
+def _codex_login(env: Mapping[str, str]) -> tuple[list[str], list[str]]:
+    """The prefixes and the names of the variables Codex logs in with: OpenAI's, and those of
+    the model provider its own config chooses."""
     home = env.get("CODEX_HOME") or str(Path.home() / ".codex")
     try:
         config = tomllib.loads((Path(home) / "config.toml").read_text(encoding="utf-8"))
@@ -458,8 +476,8 @@ def _codex_login(env: Mapping[str, str]) -> list[str]:
         config = {}
     chosen = config.get("model_provider")
     key = config.get("model_providers", {}).get(chosen, {}).get("env_key")
-    return ["OPENAI_", "CODEX_", "AZURE_OPENAI_", *([key] if key else []),
-            *(["AWS_"] if chosen == "amazon-bedrock" else [])]
+    return (["OPENAI_", "CODEX_", "AZURE_OPENAI_",
+             *(["AWS_"] if chosen == "amazon-bedrock" else [])], [key] if key else [])
 
 
 def _codex_call(binary: str, cwd: Path, message: str, *, model: str, resume: bool, system: str,
@@ -526,8 +544,7 @@ def _claude_call(binary: str, scratch: Path, message: str, *, model: str, sessio
     env = {k: v for k, v in (os.environ if env is None else env).items()
            if k not in ("IASO_JOB", "IASO_WORKER", "CLAUDE_CODE_SESSION_ATTENDED")
            and k not in GIT_HOOK_VARS}
-    env = _without_secrets(env, "ANTHROPIC_", "CLAUDE_CODE_OAUTH_TOKEN",
-                           *(["AWS_"] if env.get("CLAUDE_CODE_USE_BEDROCK") else []))
+    env = _without_secrets(env, *_claude_login(env))
     # the agent's shell finds the iaso command of the interpreter running the benchmark
     env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
     if tools:   # iaso's hooks: a question tool is present although nobody attends (DEC-407)
