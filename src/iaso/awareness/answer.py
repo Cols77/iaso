@@ -17,7 +17,8 @@ names the chosen option in place of an affirmation term). The answer then reache
 other branch at once (``inflight.sync_decisions``).
 
 ``settling`` and ``apply_settled`` are the merge side: a merge-time intent conflict whose two
-versions are the ones a confirmed early decision chose between is settled by that answer,
+versions are the ones a confirmed early decision chose between is settled by that answer, and so
+is one between the text a capture linked to a "both, combined" answer and a version it combines:
 never asked again (``premerge.check``, ``iaso conflicts``, the conflict card).
 
 ``superseded`` is the losing lane's side (R17: "both lanes build on it"): a record of this
@@ -508,6 +509,11 @@ EARLY_NOT_APPLIED = ('iaso: {dec}: the owner\'s answer "{answer}" is not one of 
 EARLY_UNBACKED = ("iaso: refused: {dec} asks the owner which version of {id} holds; only their "
                   "answer settles it: ask it as `iaso conflict ask {dec}` prints it, through the "
                   "question tool; choose nothing yourself")
+EARLY_COMBINE = ("iaso: write the combined text of {id} with `iaso capture` and name this answer "
+                 'in its `answer_links` ("source": "{answer}"); without that link the merge '
+                 "asks again")
+
+
 def ask_now(conflict: Any) -> str:
     """SR-259, DEC-742: what the agent is told the moment a write raises a conflict: ask the
     owner now, in this turn, with iaso's own question (``ask``)."""
@@ -670,6 +676,8 @@ def apply_asked(core: Any, filed_at: Sequence[tuple[Any, Any]],
                               note="the owner's answer through the question tool",
                               answer={"digest": digests[n] if n < len(digests) else ""})
             lines.append(answer_line(where, early, str(take)))
+            if take == BOTH and n < len(digests):
+                lines.append(EARLY_COMBINE.format(id=early.record, answer=digests[n]))
             _mark_answered(path, filed, done)      # at once: a cut keeps what was applied
         if done:
             _mark_answered(path, filed, done)
@@ -911,11 +919,37 @@ class Settled:
     chosen: str          # the decision's words
 
 
+def _combined(core: Any, early: Early) -> set[str]:
+    """The versions of the record a capture linked (``answer_links``) to the owner's
+    "both, combined" answer of ``early``: any other edit made since carries no such link.
+    A version the answer was about is never its combined text, linked or not."""
+    from iaso.confirm import checked
+    from iaso.understand.premise import _answer_data
+
+    pin = (early.dec, core.index()[early.dec].hash)
+    answers = {str(entry.payload["answer"].get("digest")) for entry, problem in checked(core)
+               if entry.kind == "approval" and problem is None and entry.payload.get("answer")
+               and pin in {(r.get("id"), r.get("hash")) for r in entry.payload["records"]}}
+    events = core.events()
+    withdrawn = _answer_data(events)[3].inactive
+    found: set[str] = set()
+    for entry in events:
+        if entry.kind != "answer-bound" or entry.payload.get("answer") not in answers \
+                or (entry.payload["answer"], early.record) in withdrawn:
+            continue
+        asked = entry.payload.get("asked") or {}
+        if not asked.get("key"):    # a key: tied to a question, not by a capture
+            found |= {str(r.get("hash")) for r in asked.get("records") or ()
+                      if r.get("id") == early.record}
+    return found - set(early.hashes.values())
+
+
 def settling(core: Any, conflict: Any, *, statuses: Mapping[str, Any] | None = None
              ) -> Settled | None:
     """The confirmed early decision that already chose between exactly these two versions
-    (by hash) of the conflicting record, as the merge-time side it picks; None when no
-    decision, or decisions that disagree."""
+    (by hash) of the conflicting record, or whose "both, combined" text (``_combined``) meets
+    a version it combines, as the merge-time side it picks; None when no decision, or
+    decisions that disagree."""
     index = core.index()
     candidates = early_decisions(index, conflict.record)
     if not candidates:
@@ -928,14 +962,13 @@ def settling(core: Any, conflict: Any, *, statuses: Mapping[str, Any] | None = N
         if status is None or status.confirmation != "confirmed":
             continue
         key = early.chosen_key
-        if key in (None, BOTH):
+        if key is None:
             continue
         loser = early.other if key == early.raised_on else early.raised_on
-        win, lose = early.hashes.get(key), early.hashes.get(loser)
-        if not win or not lose:
-            continue
+        wins, loses = (_combined(core, early), set(early.hashes.values())) if key == BOTH \
+            else ({early.hashes.get(key)}, {early.hashes.get(loser)})
         for side, other in (("ours", "theirs"), ("theirs", "ours")):
-            if sides[side] == win and sides[other] == lose:
+            if sides[side] and sides[other] and sides[side] in wins and sides[other] in loses:
                 found.append(Settled(dec=early.dec, take=side, chosen=early.chosen))
     takes = {s.take for s in found}
     return found[0] if len(takes) == 1 else None
