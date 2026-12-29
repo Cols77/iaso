@@ -399,6 +399,7 @@ def cmd_open(core: Any, args: argparse.Namespace) -> int:
         outcome = ready_in_loop(root, str(logged.get("session") or session or "default"), outcome)
     if opened:
         if levels.OPENING:
+            levels.LOOP_SESSION = opened.parent.parent.name     # the loop just opened, no other
             levels.set_loop(root, args.levels, args.models)
             levels.OPENING = {}
         lines = [*outcome.lines, "iaso: intent loop open: " + opened.as_posix()]
