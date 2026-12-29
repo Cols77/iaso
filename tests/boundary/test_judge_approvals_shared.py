@@ -4,6 +4,8 @@ fetched; the merge and the push check that the judge gave it."""
 
 from __future__ import annotations
 
+import io
+import sys
 from pathlib import Path
 
 import pytest
@@ -13,7 +15,7 @@ from understand.test_cascade_fast_track import judged, write
 from understand.test_judge_cascade import StubJev, configure
 from understand.test_round_approval import model_says, owner_answers, state
 
-from iaso import log, ownerstore
+from iaso import cli, log, ownerstore
 from iaso.api import open_core
 from iaso.approvals import approval_items
 from iaso.boundary import premerge
@@ -97,6 +99,15 @@ def test_an_undo_holds_elsewhere_too_whenever_it_arrives(
     assert state(other, "SR-001")[0] == state(owners, "SR-001")[0] == "proposed"
 
 
+def push(root: Path, monkeypatch: pytest.MonkeyPatch, branch: str, was: str) -> int:
+    """The push check for HEAD onto the shared ``branch``, which the remote has at ``was``."""
+    tip = git(root, "rev-parse", "HEAD").strip()
+    monkeypatch.setattr(sys, "stdin", io.StringIO(
+        f"refs/heads/work {tip} refs/heads/{branch} {was}\n"))
+    return cli.main(["merge-check", "--hook", "pre-push", "--no-run", "--root", str(root),
+                     "--push-url", str(root.parent / "shared.git")])
+
+
 def forge(root: Path, monkeypatch: pytest.MonkeyPatch) -> str:
     """An approval in the judge's name that a script wrote, saved on the branch; its name."""
     monkeypatch.setattr(log, "_validate_append", lambda *_: None)
@@ -130,24 +141,27 @@ def test_a_judge_approval_nothing_here_shows_is_held_before_shared_main(
 def test_a_push_asks_the_remote_not_this_copys_own_picture_of_it(
         owners: Path, monkeypatch: pytest.MonkeyPatch, capsys, moved: bool) -> None:
     """One git command moves ``refs/remotes/origin/main``: it vouches for nothing at a push."""
-    import io
-    import sys
-
-    from iaso import cli
-
     was = git(owners, "rev-parse", "origin/main").strip()
 
-    def push() -> int:
-        tip = git(owners, "rev-parse", "HEAD").strip()
-        monkeypatch.setattr(sys, "stdin", io.StringIO(
-            f"refs/heads/work {tip} refs/heads/main {was}\n"))
-        return cli.main(["merge-check", "--hook", "pre-push", "--no-run", "--root", str(owners),
-                         "--push-url", str(owners.parent / "shared.git")])
-
-    push()
+    push(owners, monkeypatch, "main", was)
     assert "says iaso's judge gave it" not in capsys.readouterr().out
     forged = forge(owners, monkeypatch)
     if moved:
         git(owners, "update-ref", "refs/remotes/origin/main", "HEAD")
-    assert push() == 1
+    assert push(owners, monkeypatch, "main", was) == 1
     assert forged in capsys.readouterr().out
+
+
+@pytest.mark.sr("SR-710")
+def test_a_real_one_on_shared_main_holds_no_push_from_a_copy_without_the_answer(
+        owners: Path, other: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    """The remote itself vouches for it, even where this copy's picture of it is gone."""
+    before = git(owners, "rev-parse", "origin/main").strip()
+    git(owners, "push", "-q", "--no-verify", "origin", f"{before}:refs/heads/old")
+    [entry] = (owners / ".iaso/log/approval").glob("*.json")
+    push(other, monkeypatch, "old", before)
+    assert entry.name in capsys.readouterr().out            # not on shared main yet
+    land(owners)
+    git(other, "update-ref", "-d", "refs/remotes/origin/main")
+    push(other, monkeypatch, "old", before)
+    assert entry.name not in capsys.readouterr().out
