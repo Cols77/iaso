@@ -144,7 +144,7 @@ def context_of(core: Any, item: Mapping[str, Any], head: str | None) -> str:
             parts.append(f"  {example.id}{mark}: {text}")
     base = head or "HEAD"
     root = Path(core.root)
-    diff = _git_text(root, "diff", base, "--", test_file)
+    diff = _git_text(root, "diff", "--no-ext-diff", "--no-textconv", base, "--", test_file)
     if not diff.strip():
         old = _git_text(root, "show", f"{base}:{test_file}")
         diff = f"(no diff from {base}; the earlier body)\n{old}" if old else \
