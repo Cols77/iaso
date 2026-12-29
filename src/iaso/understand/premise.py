@@ -355,8 +355,10 @@ class EvidenceHistory:
                 and origin[1] not in self.reopened.get((source, rid), ()):
             return False
         if alias == origin:
-            return ((source, origin[0]) not in self.inactive
-                    and self.cutoffs.get((source, origin[0]), origin[1]) == origin[1])
+            before = source, origin[0]
+            return before not in self.inactive and (
+                self.cutoffs.get(before, origin[1]) == origin[1]
+                or origin[1] in self.reopened.get(before, ()))
         if origin[0] != rid or origin in self.renumbers and origin[1] != version:
             return False
         if origin[1] != version and item.get("branch") and item["branch"] != branch:
@@ -375,7 +377,8 @@ def only_attached(core: Any, record: Any) -> bool:
     attached: set[str] = set()      # by a capture: a wording registered later names a key
     asked: set[str] = set()
     events = core.events()
-    ids = {record.id, *(old for (new, _), (old, _) in _answer_data(events)[3].aliases.items()
+    history = _answer_data(events)[3]
+    ids = {record.id, *(old for (new, _), (old, _) in history.aliases.items()
                         if new == record.id)}      # a merge may have renumbered the record
     for e in events:
         if e.kind not in ("answer-bound", *ANSWER_VIA) \
@@ -386,7 +389,10 @@ def only_attached(core: Any, record: Any) -> bool:
         if about and e.kind == "answer-bound" and not e.payload["asked"].get("key"):
             attached.add(str(e.payload.get("answer")))
         elif about:
-            asked.add(str(e.payload.get("answer")) if e.kind == "answer-bound" else e.digest)
+            digest = str(e.payload.get("answer")) if e.kind == "answer-bound" else e.digest
+            # used by an approval of another wording: only a capture's later link carries it here
+            if all(history.cutoffs.get((digest, i), record.hash) == record.hash for i in ids):
+                asked.add(digest)
     cited = {e.digest for e in answer_entries(core, record, verified_only=True)}
     return bool(cited) and cited <= attached - asked
 
