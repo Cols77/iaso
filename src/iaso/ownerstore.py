@@ -169,12 +169,12 @@ def claims_owner(entry: Any) -> bool:
 
 
 def judges(entry: Any) -> bool:
-    """An approval iaso's judge gave on the owner's answers: ``cited_answers_problem`` takes it
-    without them once the remote's default branch holds it, so the push checks it (SR-539)."""
+    """An approval iaso's judge gave, on the owner's answers or on the request alone: other copies
+    count it once the remote's default branch holds it, so the merge and push check it (SR-710)."""
     kind, payload = (entry.get("kind"), entry.get("payload")) if isinstance(entry, Mapping) \
         else (entry.kind, entry.payload)
     return kind == "approval" and isinstance(payload, Mapping) \
-        and payload.get("by") in ("auto-judge", "auto-model") and bool(payload.get("answers"))
+        and payload.get("by") in ("auto-judge", "auto-model")
 
 
 def _names_its_own(entry: Any) -> bool:

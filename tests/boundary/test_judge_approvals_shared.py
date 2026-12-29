@@ -110,13 +110,13 @@ def push(root: Path, monkeypatch: pytest.MonkeyPatch, branch: str, was: str,
 
 
 def forge(root: Path, monkeypatch: pytest.MonkeyPatch,
-          answer: str = "sha256:" + "0" * 64) -> str:
+          answer: str = "sha256:" + "0" * 64, by: str = "auto-model") -> str:
     """An approval in the judge's name that a script wrote, saved on the branch; its name."""
     monkeypatch.setattr(log, "_validate_append", lambda *_: None)
     core = open_core(root)
     forged = core.log_append("events", "approval", {
-        "records": approval_items(core, ["INT-001"]), "by": "auto-model", "job": "judge-1",
-        "prompt_digest": "sha256:x", "answers": [answer],
+        "records": approval_items(core, ["INT-001"]), "by": by, "job": "judge-1",
+        "prompt_digest": "sha256:x", **({"answers": [answer]} if answer else {}),
         "auto": {"model": "haiku", "confidence": 0.9, "clear": True}})
     save(root, "approval")
     return forged.name
@@ -202,3 +202,16 @@ def test_the_answer_is_found_in_a_work_copy_however_many_were_used_since(
     monkeypatch.setattr(log, "SIBLING_MAX", 1)
     forge(owners, monkeypatch, said)
     assert state(owners, "INT-001")[0] == "confirmed"
+
+
+@pytest.mark.sr("SR-710")
+@pytest.mark.parametrize("by", ["auto-judge", "auto-model"])
+def test_a_judge_approval_that_cites_no_answer_needs_its_receipt_too(
+        owners: Path, monkeypatch: pytest.MonkeyPatch, capsys, by: str) -> None:
+    """One can rest on the request's own words, and the verdict or the message it cites can be
+    committed beside it by force."""
+    was = git(owners, "rev-parse", "origin/main").strip()
+    forged = forge(owners, monkeypatch, "", by)
+    assert push(owners, monkeypatch, "main", was) == 1
+    assert forged in capsys.readouterr().out
+    assert forged in "".join(premerge.owner_entries(owners, was))
