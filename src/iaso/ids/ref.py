@@ -24,6 +24,12 @@ class NoGit(RuntimeError):
     """The root is not inside a git work tree, or git cannot run."""
 
 
+class CannotWrite(RuntimeError):
+    """git reads the repository but cannot write to it: a sandbox keeps ``.git`` read-only."""
+
+    exit_code = 2
+
+
 class Moved(RuntimeError):
     """``update-ref`` refused: the ref no longer holds the value it was read with."""
 
@@ -76,10 +82,11 @@ def read(root: Path) -> tuple[str | None, dict[str, Any]]:
 
 def update(root: Path, data: Mapping[str, Any], old: str | None, message: str) -> str:
     """Write ``data`` as a blob and move the ref from ``old`` to it (create only when
-    ``old`` is None). Returns the new oid; raises ``Moved`` when the swap failed."""
+    ``old`` is None). Returns the new oid; raises ``Moved`` when the swap failed and
+    ``CannotWrite`` when git may not write here at all."""
     blob = git(root, "hash-object", "-w", "--stdin", data=canonical(data))
     if blob.returncode != 0:
-        raise NoGit(blob.stderr.decode("utf-8", "replace").strip())
+        raise CannotWrite(blob.stderr.decode("utf-8", "replace").strip())
     new = blob.stdout.decode().strip()
     expected = old if old is not None else "0" * len(new)
     moved = git(root, "update-ref", "-m", message, REF, new, expected)

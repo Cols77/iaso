@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+from pathlib import Path
 from typing import Any
 
 from iaso.hosts import neutral
@@ -37,6 +39,18 @@ def _answers(data: dict[str, Any]) -> dict[str, str]:
     return selected
 
 
+def _reserve_ids(root: str | None) -> None:
+    """SR-257: the IDs a sandboxed iaso command asked for. The hook's own folder is the
+    session's, whose ``.git`` Codex protects; the input's ``cwd`` is one the agent chose."""
+    from iaso import ids
+    from iaso.paths import find_root, holds_records
+
+    with contextlib.suppress(Exception):   # the command says what is missing if it still is
+        found = find_root(Path(root or "."))
+        if holds_records(found):
+            ids.serve(found)
+
+
 def run(event: str, data: dict[str, Any], *, root: str | None, start: float) -> int:
     tool = data.get("tool_name")
     if event == "pre-tool":
@@ -55,7 +69,10 @@ def run(event: str, data: dict[str, Any], *, root: str | None, start: float) -> 
                         path = text.removeprefix(header)
                         calls.append(("Edit", {"file_path": path}))
                         break
-        return neutral.run_tool_guard(data, calls, root=root, start=start) if calls else 0
+        code = neutral.run_tool_guard(data, calls, root=root, start=start) if calls else 0
+        if tool == "Bash" and "iaso" in command:
+            _reserve_ids(root)
+        return code
     if data.get("hook_event_name") != "PostToolUse" or tool != "request_user_input":
         return 0
     selected = _answers(data)

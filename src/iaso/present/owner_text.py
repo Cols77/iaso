@@ -36,6 +36,11 @@ ID_UNRESERVED = ("iaso: {ids} is not reserved (no git repository); /iaso merge-f
                  "a collision later")
 ID_BUSY = ("iaso: could not reserve an ID (another session is creating records); try again "
            "in a moment")
+ID_READ_ONLY = ("iaso: nothing was written yet: git is read-only in this shell, as in Codex's "
+                "sandbox ({why}). iaso's Codex hook reserves the IDs before your next command: "
+                "run the same command again. If this line comes back, that hook is not running: "
+                "ask the owner to trust iaso's hooks in Codex (/hooks), or to approve this one "
+                "command outside the sandbox.")
 RENUMBERED = ("iaso: {old} \"{title}\" from the merged branch is now {new} ({references} "
               "references in {files} files; {approval}; {commits} commits' trailers mapped)")
 APPROVAL_CARRIED = "the owner's approval carried"

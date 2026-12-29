@@ -1,17 +1,21 @@
 """``reserve``, ``peek``, ``observe``, ``state`` and ``sync`` (sp6 4.2 to 4.4; SR-070).
 
 ``reserve`` is the one allocation function: every writer of a new record calls it through
-``Store.next_id``. A number is handed out only after the compare-and-swap of
+``Store.next_id`` or ``Store.prereserve``. A number is handed out only after the compare-and-swap of
 ``refs/iaso/ids`` succeeded, so two worktrees never receive one ID. Outside git it falls
-back to the highest local number plus one and says the ID is not reserved.
+back to the highest local number plus one and says the ID is not reserved. Where the shell
+cannot write to git (Codex's sandbox), ``serve`` does the same swap from Codex's hook.
 """
 
 from __future__ import annotations
 
+import json
+import os
 import random
 import re
 import sys
 import time
+import uuid
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
@@ -27,6 +31,7 @@ DIRS = {"INT": "intents", "SR": "requirements", "DEC": "decisions", "FEAT": "fea
 RETRIES = 50
 RETRY_S = 3.0
 PAUSE_S = (0.005, 0.05)
+WANTED = "ids-wanted.json"
 _NUMBERED = re.compile(r"^(INT|SR|DEC|FEAT|NC|IC)-(\d+)$")
 _FILE = re.compile(r"(?:^|/)(INT|SR|DEC|FEAT|NC|IC)-(\d+)\.md$")
 _BRANCH: dict[str, str] = {}
@@ -168,30 +173,116 @@ def reserve(paths: IasoPaths, kind: str, count: int = 1, *,
             local: Iterable[str] | None = None) -> list[str]:
     """Reserve ``count`` new IDs of ``kind`` (a record kind, or "conflict" for ``IC``) in
     one compare-and-swap; ``local`` are IDs the caller already knows in this worktree."""
-    prefix = prefix_of(kind)
-    count = max(1, int(count))
-    local_high = _local_high(paths, local).get(prefix, 0)
+    return reserve_all(paths, {kind: max(1, int(count))}, local=local)[kind]
+
+
+def reserve_all(paths: IasoPaths, counts: Mapping[str, int], *,
+                local: Iterable[str] | None = None) -> dict[str, list[str]]:
+    """``reserve`` for several kinds in the same compare-and-swap: all of them or none."""
+    local_high = _local_high(paths, local)
     try:
         _ref.read(paths.root)
     except _ref.NoGit:
-        ids = [fmt(prefix, local_high + i + 1) for i in range(count)]
+        ids = {kind: _next(kind, local_high, n) for kind, n in counts.items()}
         from iaso.present.owner_text import ID_UNRESERVED
 
-        print(ID_UNRESERVED.format(ids=", ".join(ids)), file=sys.stderr)
+        print(ID_UNRESERVED.format(ids=", ".join(i for got in ids.values() for i in got)),
+              file=sys.stderr)
         return ids
-    root = paths.root
-    branch = _branch(root)
+    try:
+        return _allocate(paths, counts, local_high,
+                         {"branch": _branch(paths.root), "worktree": paths.root.as_posix()})
+    except _ref.CannotWrite as exc:
+        return _from_hook(paths, counts, exc)
 
-    def change(_oid: str | None, data: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
-        start = max(int(data["high"].get(prefix, 0)), local_high)
-        ids = [fmt(prefix, start + i + 1) for i in range(count)]
-        new = {"v": _ref.SCHEMA, "high": {**data["high"], prefix: start + count},
-               "recent": (list(data["recent"]) + [
-                   {"id": i, "branch": branch, "worktree": root.as_posix(), "at": _now()}
-                   for i in ids])[-_ref.RECENT_MAX:]}
-        return new, ids
 
-    return _swap(paths, change, lambda ids: f"iaso: reserve {', '.join(ids)}")
+def _next(kind: str, high: Mapping[str, int], count: int) -> list[str]:
+    prefix = prefix_of(kind)
+    return [fmt(prefix, high.get(prefix, 0) + i + 1) for i in range(count)]
+
+
+def _allocate(paths: IasoPaths, counts: Mapping[str, int], local_high: Mapping[str, int],
+              entry: Mapping[str, str]) -> dict[str, list[str]]:
+    """Move the ref past ``counts`` new IDs, each kept in ``recent`` with ``entry``'s fields.
+    A request (``entry["request"]``) already there is not reserved twice."""
+
+    def change(_oid: str | None, data: dict[str, Any]
+               ) -> tuple[dict[str, Any] | None, dict[str, list[str]]]:
+        if "request" in entry and _answered(data, entry["request"]):
+            return None, {}
+        high = _merge_high(data["high"], local_high)
+        ids = {kind: _next(kind, high, n) for kind, n in counts.items()}
+        new = [i for got in ids.values() for i in got]
+        return {"v": _ref.SCHEMA, "high": _merge_high(data["high"], highest(new)),
+                "recent": (list(data["recent"]) + [{"id": i, **entry, "at": _now()}
+                                                   for i in new])[-_ref.RECENT_MAX:]}, ids
+
+    return _swap(paths, change, lambda ids: "iaso: reserve " + ", ".join(
+        i for got in ids.values() for i in got))
+
+
+def _answered(data: Mapping[str, Any], request: str) -> list[str]:
+    return [str(r["id"]) for r in data["recent"] if r.get("request") == request]
+
+
+# ------------------------------------------------------- a shell that cannot write to git
+
+
+def _request(file: Path) -> tuple[str, dict[str, int]] | None:
+    """The request in ``file``, None unless it is exactly one: an agent's shell can write it."""
+    try:
+        raw = json.loads(file.read_text(encoding="utf-8")) if file.is_file() else {}
+        name, counts = raw["request"], raw["counts"]
+        ok = (re.fullmatch(r"[0-9a-f]{32}", name) and counts and set(counts) <= set(PREFIX)
+              and all(type(n) is int and n > 0 for n in counts.values())
+              and sum(counts.values()) <= _ref.RECENT_MAX)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    return (name, counts) if ok else None
+
+
+def _from_hook(paths: IasoPaths, counts: Mapping[str, int], why: Exception
+               ) -> dict[str, list[str]]:
+    """The IDs ``serve`` reserved for this checkout's request; without them, leave a request
+    and raise ``CannotWrite``, which tells the agent to run its command again."""
+    file = paths.cache / WANTED
+    name = uuid.uuid4().hex   # not the process id: each sandboxed command counts its own from 1
+    mine = file.with_name(f"{WANTED}.{name}")
+    try:
+        os.replace(file, mine)   # of two processes, one takes the request and so its IDs
+        request = _request(mine)
+        mine.unlink()
+    except OSError:
+        request = None
+    if request:
+        held = _answered(_ref.read(paths.root)[1], request[0])
+        ids = {kind: [i for i in held if i.startswith(prefix_of(kind) + "-")][:n]
+               for kind, n in counts.items()}
+        if all(len(ids[kind]) == n for kind, n in counts.items()):
+            return ids
+    file.parent.mkdir(parents=True, exist_ok=True)
+    mine.write_text(json.dumps({"request": name, "counts": dict(counts)}),
+                    encoding="utf-8")
+    os.replace(mine, file)
+    from iaso.present.owner_text import ID_READ_ONLY
+
+    raise _ref.CannotWrite(ID_READ_ONLY.format(why=" ".join(str(why).split()))) from why
+
+
+def serve(root: Path) -> None:
+    """Reserve what the checkouts of ``root``'s repository asked for (``_from_hook``). Codex's
+    pre-tool hook calls it: Codex keeps ``.git`` read-only for the agent's commands, not for
+    the hooks the owner trusted. git runs in ``root`` alone, never in the checkout that asks,
+    whose ``.git`` file the agent can point at a configuration of its own."""
+    from iaso.awareness.gitfiles import worktrees
+
+    for tree in worktrees(root):
+        there = IasoPaths(tree.path)
+        request = _request(there.cache / WANTED)
+        if request:
+            _allocate(IasoPaths(root), request[1], highest(_local_ids(there)),
+                      {"branch": tree.branch or "HEAD", "worktree": tree.path.as_posix(),
+                       "request": request[0]})
 
 
 def peek(paths: IasoPaths, kind: str, *, local: Iterable[str] | None = None) -> str:
