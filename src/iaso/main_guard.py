@@ -24,7 +24,6 @@ REASON = ("iaso: edits in main's checkout are refused; do this work on a branch 
           "offer to merge it into main. A loop opened here is taken over in the worktree with "
           "iaso intent adopt.")
 IASO_WRITES = frozenset({"capture", "decide", "link", "unlink", "relink", "repin", "proof"})
-GIT_WRITES = frozenset({"add", "apply", "rm", "mv", "stash", "cherry-pick", "revert", "rebase"})
 PATH_COMMANDS = frozenset({"rm", "mv", "cp", "touch", "mkdir", "chmod", "ln"})
 _BRANCH_MOVES = frozenset({"-b", "-B", "-c", "-C", "--create", "--force-create", "--orphan",
                            "--detach", "-d", "-t", "--track"})

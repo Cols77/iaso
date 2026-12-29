@@ -8,7 +8,7 @@ none blocks a commit, and the claims result is the same with and without judgmen
 from __future__ import annotations
 
 import ast
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
@@ -207,5 +207,3 @@ def node_proposals(core: Core, ids: Sequence[str]) -> list[Proposal]:
     return out
 
 
-def proposals_map(items: Sequence[Proposal]) -> Mapping[str, Proposal]:
-    return {p.path: p for p in items}

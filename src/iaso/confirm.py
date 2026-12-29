@@ -197,8 +197,6 @@ def owner_answer_problem(payload: Mapping[str, Any], answers: Mapping[str, Mappi
     return problem
 
 
-
-
 def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
                     escalated: Collection[str] = (), core: Any = None
                     ) -> list[tuple[LogEntry, str | None]]:
@@ -410,14 +408,6 @@ def pinned_through_renumbers(core: Core, pairs: Iterable[tuple[LogEntry, str | N
                     items.append({**item, "id": hit[0], "hash": hit[1]})
         out.append((entry, problem, items))
     return out
-
-
-def remaining_approvals(entries: Iterable[LogEntry], affirmations: Sequence[str],
-                        escalated: Collection[str] = ()) -> dict[str, list[tuple[str, str]]]:
-    """Per record, the valid approvals ``(hash, by)`` left after revocations, in order."""
-    return {record_id: [(h, by) for h, by, _ in approvals]
-            for record_id, approvals in remaining_entries(entries, affirmations,
-                                                          escalated).items()}
 
 
 def self_recorded_approvals(entries: Iterable[LogEntry], affirmations: Sequence[str],

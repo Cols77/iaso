@@ -250,12 +250,6 @@ class FuncMap:
             if row is not None:
                 db.execute("INSERT OR IGNORE INTO hits VALUES (?, ?)", (row[0], tid))
 
-    def forget_tests(self, nodes: Iterable[str]) -> None:
-        for node in nodes:
-            row = self.db.execute("SELECT id FROM tests WHERE node = ?", (node,)).fetchone()
-            if row is not None:
-                self.db.execute("DELETE FROM hits WHERE test = ?", (row[0],))
-                self.db.execute("DELETE FROM tests WHERE id = ?", (row[0],))
 
     # -- reading
     def tests_executing(self, path: str, qualname: str, env_key: str | None = None) -> list[str]:

@@ -642,5 +642,3 @@ def result_lines(result: CaptureResult) -> list[str]:
     return list(result.lines)
 
 
-def capture_ids(result: CaptureResult) -> Sequence[str]:
-    return list(result.written) + list(result.updated)

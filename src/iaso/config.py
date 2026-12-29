@@ -90,8 +90,6 @@ JUDGE_PRESET: Mapping[str, str] = {
     "validated_against": "heygen/heygen-decision-1-turbo",
     "credential_env": "OPENROUTER_API_KEY"}
 # the provider-specific ``judgment.judge`` keys a new setup replaces
-PROVIDER_KEYS = frozenset({"base_url", "path", "model", "fallback_model", "validated_against",
-                           "credential_env"})
 
 
 def judge_settings(raw: Mapping[str, Any] | None) -> dict[str, Any]:

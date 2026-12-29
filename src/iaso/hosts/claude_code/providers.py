@@ -7,7 +7,6 @@ instead of the ``LAZY`` default.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
 from typing import Any
 
 LAZY: Any = object()
@@ -48,12 +47,3 @@ def judgment_backend(core: Any, given: Any = LAZY) -> Any:
         return None
 
 
-def unjudged_fn(given: Any = LAZY) -> Callable[[Any, Iterable[str] | None], tuple[str, ...]] | None:
-    """``iaso.judgment.fidelity.unjudged``, or None when unavailable."""
-    if given is not LAZY:
-        return given
-    try:
-        from iaso.judgment.fidelity import unjudged
-    except ImportError:
-        return None
-    return unjudged

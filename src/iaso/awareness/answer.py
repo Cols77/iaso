@@ -192,24 +192,6 @@ def relative_words(quote: str) -> bool:
     return bool(_pattern(_RELATIVE).search(quote) or _pattern(_OTHER).search(quote))
 
 
-def named_keys(early: Early, quote: str, current: str | None = None) -> set[str]:
-    """The options the owner's words name: a branch (its name; on one of the two branches
-    also "keep this one" for that branch and "theirs" for the other one) or ``both``."""
-    here = _here(early, current)
-    there = _there(early, here)
-    found: set[str] = set()
-    for branch in early.branches:
-        if branch and _pattern([branch]).search(quote):
-            found.add(branch)
-    if here is not None and _pattern(_RELATIVE).search(quote):
-        found.add(here)
-    if there is not None and _pattern(_OTHER).search(quote):
-        found.add(there)
-    if _pattern(_BOTH).search(quote):
-        found.add(BOTH)
-    return found
-
-
 def chosen_key(named: set[str]) -> str | None:
     """The one choice the words make: ``both`` when they say both (the branches they name
     then describe the combination), else exactly one branch."""
@@ -253,15 +235,6 @@ def normalize_take(early: Early, take: str, current: str | None = None) -> str:
     if other:
         return str(_there(early, here))
     raise AnswerError(f"iaso: --take is {early.raised_on}, {early.other} or both")
-
-
-def say_line(early: Early, current: str | None = None) -> str:
-    """The card's answer line from the session's point of view: on one of the two branches
-    "keep this one" names it; on any other branch both are named by branch."""
-    here = _here(early, current)
-    if here is None:
-        return text.EARLY_CARD_SAY_NAMED.format(a=early.raised_on, b=early.other).strip()
-    return text.EARLY_CARD_SAY.format(branch=_there(early, here)).strip()
 
 
 # --------------------------------------------------------------------------- finding it

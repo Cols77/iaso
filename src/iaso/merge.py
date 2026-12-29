@@ -42,7 +42,6 @@ if TYPE_CHECKING:
     from iaso.api import Core
 
 EXIT_MERGE_WAITS = 4
-EXIT_REGRESSION = 5  # verification holds the merge: a failing or unverified acceptance test
 CHANGED_TEST = "acceptance test changed"
 DIFF_LINES = 12
 
@@ -255,7 +254,6 @@ def _base_lines(core: Core, commit: str, stream: str) -> list[str]:
             if line.strip()]
 
 
-_LOG_PREFIX = ".iaso/log/"
 def _digest_in(text: str | bytes) -> str | None:
     """The ``digest`` of one JSON entry, or None when it is not one."""
     try:

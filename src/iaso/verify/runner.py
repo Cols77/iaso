@@ -37,7 +37,6 @@ from iaso.verify.envid import (
 PLUGIN = "iaso.verify.pytest_plugin"
 COV_PLUGIN = "iaso.verify.cov_plugin"  # SR-110: coverage contexts, one per test node
 STREAM_SUFFIX = ".stream"  # the plugin's phase stream, next to its report
-_FAIL_RANK = {"setup": 0, "call": 1, "teardown": 2}
 # SR-108: what a run says it is doing, and how it says it ended
 STEP_FULL = "running the full suite"
 STEP_COVERING = "running the covering tests"
