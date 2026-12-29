@@ -368,8 +368,6 @@ class EscalationSuggestion:
 # --------------------------------------------------------------------------- sp5 PRESENT
 # The output contract every host renders (sp5 9): cards and plain-language resolution.
 
-CardMode = Literal["full", "compact", "off"]
-
 
 @dataclass(frozen=True)
 class Resolved:
@@ -551,7 +549,6 @@ class IntentConflict:
 # The model-backed understanding layer (docs/plans/sp8-plan.md 3.2): jobs a worker runs, the
 # questions the owner answers, the gate and the progress. Every field has a default.
 
-JobKindName = Literal["read", "judge", "clarify", "tidy", "question"]
 JOB_KINDS: tuple[str, ...] = ("read", "judge", "clarify")
 JOB_VERSION = 1
 GateStateName = Literal["closed", "open"]

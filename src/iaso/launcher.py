@@ -44,10 +44,10 @@ _before: dict[str, str | None] | None = None   # git's environment before ``repo
 
 @contextlib.contextmanager
 def repo_hooks_off() -> Iterator[None]:
-    """No git command of this process runs a hook script of the repository: an agent can write
-    a hooks folder that lies in the work tree, ``git status`` runs what it finds there, and a
-    host's hook runs outside the agent's sandbox (report-e3111f7f). Set in the environment, so
-    no call can miss it; ``repo_hooks_env`` is the way out."""
+    """No git command of this process runs a hook script or the file watcher (core.fsmonitor)
+    of the repository: an agent can write either in the work tree, ``git status`` runs what it
+    finds there, and a host's hook runs outside the agent's sandbox (report-e3111f7f). Set in
+    the environment, so no call can miss it; ``repo_hooks_env`` is the way out."""
     global _before
     if _before is not None:
         yield
@@ -55,7 +55,8 @@ def repo_hooks_off() -> Iterator[None]:
     count = os.environ.get("GIT_CONFIG_COUNT", "")
     n = int(count) if count.isdigit() else 0
     added = {f"GIT_CONFIG_KEY_{n}": "core.hooksPath", f"GIT_CONFIG_VALUE_{n}": os.devnull,
-             "GIT_CONFIG_COUNT": str(n + 1)}
+             f"GIT_CONFIG_KEY_{n + 1}": "core.fsmonitor", f"GIT_CONFIG_VALUE_{n + 1}": "false",
+             "GIT_CONFIG_COUNT": str(n + 2)}
     _before = {name: os.environ.get(name) for name in added}
     os.environ.update(added)
     try:

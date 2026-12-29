@@ -144,6 +144,7 @@ class _Ordered:
     def __init__(self) -> None:
         self.items: list[str] = []
         self.reasons: dict[str, SelectionReason] = {}
+        self._split: set[str] = set()       # the files entered node by node so far
 
     def add(self, entry: str, reason: SelectionReason) -> None:
         if entry in self.reasons:
@@ -151,7 +152,9 @@ class _Ordered:
         file = entry.split("::", 1)[0]
         if file in self.reasons:
             return  # the whole file is already selected
-        if "::" not in entry:
+        if "::" in entry:
+            self._split.add(file)
+        elif entry in self._split:
             nodes = [i for i in self.items if i.startswith(entry + "::")]
             if nodes:
                 at = self.items.index(nodes[0])
@@ -166,29 +169,35 @@ class _Ordered:
         self.reasons[entry] = reason
 
 
+def with_families(durations: Mapping[str, float]) -> dict[str, float]:
+    """``durations`` with, for each parametrized test, the sum of its ids under its node."""
+    out = dict(durations)
+    family: dict[str, float] = {}
+    for key, value in durations.items():
+        cut = key.find("[", key.find("::"))
+        if "::" in key and cut > 0:
+            family[key[:cut]] = family.get(key[:cut], 0.0) + float(value)
+    for base, total in family.items():
+        out.setdefault(base, total)
+    return out
+
+
 def expected_duration(entry: str, nodes_of: Callable[[str], list[str]],
                       durations: Mapping[str, float], default_s: float) -> float:
-    """Expected seconds: known node durations (parametrized ids summed under their node),
-    ``default_s`` once for any unknown remainder."""
-
-    def known(node: str) -> float | None:
-        if node in durations:
-            return float(durations[node])
-        family = [float(v) for k, v in durations.items() if k.startswith(node + "[")]
-        return sum(family) if family else None
-
+    """Expected seconds: known node durations (``with_families``), ``default_s`` once for any
+    unknown remainder."""
     if "::" in entry:
-        value = known(entry)
-        return round(value, 6) if value is not None else default_s
+        value = durations.get(entry)
+        return round(float(value), 6) if value is not None else default_s
     total = 0.0
     unknown = False
     nodes = nodes_of(entry)
     for node in nodes:
-        value = known(node)
+        value = durations.get(node)
         if value is None:
             unknown = True
         else:
-            total += value
+            total += float(value)
     if unknown or not nodes:
         total += default_s
     return round(total, 6)
@@ -228,14 +237,7 @@ def select_tests(core: Any, tmap: Any, changed: Iterable[str], *,
     budget = float(vcfg.turn_budget_s if budget_s is None else budget_s)
     fill = budget * min(max(float(getattr(vcfg, "fill_fraction", 1.0)), 0.05), 1.0)
     scale = max(float(scale or 1.0), 1.0)
-    durations = dict(durations or {})
-    family: dict[str, float] = {}
-    for key, value in durations.items():  # parametrized ids also count for their node
-        cut = key.find("[", key.find("::"))
-        if "::" in key and cut > 0:
-            family[key[:cut]] = family.get(key[:cut], 0.0) + float(value)
-    for base, total in family.items():
-        durations.setdefault(base, total)
+    durations = with_families(durations or {})
     root = core.root
     norm = []
     for raw in changed:

@@ -375,11 +375,6 @@ def _inside(path: str, folder: str) -> bool:
     spelled (``./``, ``../``, ``\\``, other case: two of the platforms ignore it)."""
     norm = posixpath.normpath("/" + path.replace("\\", "/")).lower() + "/"
     return f"/{folder}/" in norm
-def _under_log(path: str) -> bool:
-    from iaso import access  # SR-593: the log is a row of the access table
-
-    row = access.row_for(path)
-    return row is not None and row.name == "log"
 
 
 def is_record_file(path: str) -> bool:

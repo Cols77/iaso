@@ -129,10 +129,6 @@ def commit_hook_path(root: Path) -> Path:
     return hook_path(root, COMMIT_HOOK)
 
 
-def _exe(interpreter: str) -> str:
-    return interpreter.replace("\\", "/")
-
-
 def hook_line(interpreter: str, hook: str = HOOK) -> str:
     """The line an owner's own hook runs to call iaso (``--json``'s ``hook_line``)."""
     return f'{launcher.prefix(interpreter)} merge-check --hook {hook} || exit $?'

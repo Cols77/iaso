@@ -12,10 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from iaso.contracts import (
-    CHOICE_ANSWERS,
     Choice,
-    ClarifyAnswer,
-    ClarifyQuestion,
     GateState,
     Job,
     JobError,
@@ -172,19 +169,3 @@ def choice_to_json(c: Choice) -> dict[str, Any]:
             "consequence": c.consequence}
 
 
-def choice_from_json(data: Mapping[str, Any]) -> Choice:
-    answer = data.get("answer")
-    change = data.get("change")
-    return Choice(label=str(data.get("label", "")),
-                  answer=answer if answer in CHOICE_ANSWERS else "open",
-                  change=None if change is None else str(change),
-                  consequence=str(data.get("consequence") or ""))
-
-
-def question_to_json(q: ClarifyQuestion) -> dict[str, Any]:
-    return {"id": q.id, "text": q.text, "resolutions": list(q.resolutions), "record": q.record,
-            "hash": q.hash, "choices": [choice_to_json(c) for c in q.choices]}
-
-
-def answer_to_json(a: ClarifyAnswer) -> dict[str, Any]:
-    return {"question": a.question, "answer": a.answer, "message_digest": a.message_digest}

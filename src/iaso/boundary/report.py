@@ -218,14 +218,14 @@ def _unapproved_sets(core: Any, base: str, paths: Sequence[str]) -> list[dict[st
 def _set_confirmed(core: Any, members: Sequence[str]) -> bool:
     """Whether a valid approval, not revoked since, pins every member's current hash (an
     approval a renumber carried pins the renumbered member: R17)."""
-    from iaso.confirm import checked_entries, pinned_through_renumbers
+    from iaso.confirm import checked, pinned_through_renumbers
 
     index = core.index()
     want = {m: index[m].hash for m in members if m in index}
     if len(want) != len(set(members)):
         return False
     confirmed = False
-    pairs = checked_entries(core.events(), core.config.approve.affirmations, core=core)
+    pairs = checked(core, ())
     for entry, problem, items in pinned_through_renumbers(core, pairs):
         if problem is not None:
             continue

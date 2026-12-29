@@ -73,11 +73,9 @@ def test_ex1_judgments_of_superseded_records_go_to_the_segment(repo: Path, write
     for n in range(5):
         put(repo, "judgment", {"subject": "SR-002", "n": n})
     compact(repo)
-    # SR-376, INT-114 (newer than SR-287's old words, DEC-400): judgment is telemetry, so every
-    # entry older than the landing moves, current records or not; EX-11 holds for the other kinds
-    # SR-376: judgment is telemetry, every entry older than the landing moves
-    assert len(segment(repo, "judgment")) == 35
-    assert len(live(repo, "judgment")) == 0
+    # the owner, 2026-12-12 and 2026-12-28: judge entries follow the rule of every other kind
+    assert len(segment(repo, "judgment")) == 30
+    assert len(live(repo, "judgment")) == 5
     assert errors(repo) == []
 
 
@@ -85,7 +83,7 @@ def test_ex2_a_prev_resolves_in_the_segment(repo: Path, write_record) -> None:
     superseding(repo, write_record)
     first = put(repo, "judgment", {"subject": "SR-001"})
     put(repo, "judgment", {"subject": "SR-002"}, prev=first["digest"],
-        at="2026-10-25T10:00:00Z")      # newer than the landing: stays live (SR-376)
+        at="2026-10-25T10:00:00Z")      # its record is in use: stays live
     compact(repo)
     assert len(segment(repo, "judgment")) == 1
     assert log.verify_chain(open_core(repo).paths, "events") == []

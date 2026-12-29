@@ -27,7 +27,6 @@ HINT = ("this writes in main's checkout. In your reply, tell the user that the c
         "main yet and where it is. Work belongs on a branch in a worktree (iaso workcopy makes "
         "it), landed by merge.")
 IASO_WRITES = frozenset({"capture", "decide", "link", "unlink", "relink", "repin", "proof"})
-GIT_WRITES = frozenset({"add", "apply", "rm", "mv", "stash", "cherry-pick", "revert", "rebase"})
 PATH_COMMANDS = frozenset({"rm", "mv", "cp", "touch", "mkdir", "chmod", "ln"})
 _BRANCH_MOVES = frozenset({"-b", "-B", "-c", "-C", "--create", "--force-create", "--orphan",
                            "--detach", "-d", "-t", "--track"})
