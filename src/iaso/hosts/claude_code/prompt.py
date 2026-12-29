@@ -504,6 +504,9 @@ def _handle(ctx: HookContext, *, verify: Any = LAZY, backend: Any = LAZY) -> Hoo
     except OSError:
         pass
     core = open_core(ctx.root)
+    from iaso.hosts.claude_code.question_answer import finish_picks
+
+    ctx.kept.retained += finish_picks(ctx, core)
     write_build(ctx)
     hooks = core.config.hooks
     understood = understand_lines(ctx, core, digest, text)

@@ -185,3 +185,13 @@ def test_hermes_refuses_a_model_that_is_not_an_openrouter_id(
     assert code == 2
     assert "haiku" in capsys.readouterr().out
     assert fake.calls() == []
+
+
+@pytest.mark.sr("SR-344")
+def test_hermes_gets_no_key_but_the_openrouter_one():
+    """report-95c8be62: Hermes may run python, so other keys and tokens stay out."""
+    from iaso.evaluate import hermes_host
+
+    env = {"HOME": "/h", "GH_TOKEN": "x", "STRIPE_API_KEY": "x", "OPENAI_API_KEY": "x",
+           "ANTHROPIC_API_KEY": "x", "CLAUDE_CODE_OAUTH_TOKEN": "x", "OPENROUTER_API_KEY": "r"}
+    assert hermes_host.clean_env(env) == {"HOME": "/h", "OPENROUTER_API_KEY": "r"}

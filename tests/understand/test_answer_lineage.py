@@ -104,6 +104,32 @@ def test_confirmation_seals_the_version_that_used_the_answer(world, by):  # noqa
     assert latest_problem is not None
 
 
+def test_an_answer_linked_again_after_an_approval_counts_until_the_next_one(world):  # noqa: F811
+    record_id = "SR-001"
+    source = _plain_answer(world, "other")
+    path = world / ".iaso/requirements/SR-001.md"
+    original = path.read_text(encoding="utf-8")
+
+    def counts(words):
+        path.write_text(original.replace("within two seconds", words), encoding="utf-8")
+        core = open_core(world)
+        return [e.digest for e in premise.answer_entries(core, core.index()[record_id])] == [source]
+
+    bind(world, source, record_id)
+    counts("within three seconds")
+    assert approve(world, source, record_id) == [None]
+    bind(world, source, record_id)      # the approved wording itself: opens nothing
+    assert not counts("within four seconds")
+    bind(world, source, record_id)
+    assert counts("within four seconds")
+    assert counts("within five seconds")        # still a draft (SR-209 EX-4)
+    assert approve(world, source, record_id) == [None, None]
+    assert counts("within five seconds")
+    assert not counts("within six seconds")     # approved since: asked about again (SR-248 EX-9)
+    *earlier, latest = approve(world, source, record_id)
+    assert earlier == [None, None] and latest is not None
+
+
 def test_unresolved_reply_can_be_bound_from_capture_without_copying_words(world):  # noqa: F811
     from iaso.capture.capture import capture
     from iaso.understand.lineage import evidence_for, request_evidence
@@ -207,15 +233,21 @@ def test_parallel_worktrees_keep_the_same_id_from_sharing_different_records(tmp_
     assert [e.digest for e in premise.answer_entries(core, core.index()[rid])] == [answer]
 
 
-def test_replay_before_and_after_a_renumber_uses_the_same_binding(world):  # noqa: F811
+@pytest.mark.parametrize("linked_again", [False, True])
+def test_replay_before_and_after_a_renumber_uses_the_same_binding(world, linked_again):  # noqa: F811
     from iaso.understand.lineage import evidence_for
 
     old_id, new_id = "SR-001", "SR-073"
     source = _plain_answer(world, "other")
     bind(world, source, old_id)
     core = open_core(world)
-    original = core.index()[old_id]
-    old_path = world / original.path
+    old_path = world / core.index()[old_id].path
+    earlier = approve(world, source, old_id) if linked_again else []
+    if linked_again:    # approved, reworded and linked again before the merge renumbers it
+        old_path.write_text(old_path.read_text(encoding="utf-8").replace(
+            "within two seconds", "within four seconds"), encoding="utf-8")
+        bind(world, source, old_id)
+    original = open_core(world).index()[old_id]
     path = old_path.with_name(f"{new_id}.md")
     path.write_text(old_path.read_text(encoding="utf-8").replace(old_id, new_id), encoding="utf-8")
     old_path.unlink()
@@ -234,16 +266,16 @@ def test_replay_before_and_after_a_renumber_uses_the_same_binding(world):  # noq
     assert [(row["source"], row["reason"]) for row in evidence_for(core, renamed)] == [
         (source, "same record before renumbering"),
     ]
-    assert approve(world, source, new_id) == [None]
+    assert approve(world, source, new_id) == [*earlier, None]
 
+    words = "within four seconds" if linked_again else "within two seconds"
     path.write_text(
-        path.read_text(encoding="utf-8").replace("within two seconds", "within three seconds"),
-        encoding="utf-8",
+        path.read_text(encoding="utf-8").replace(words, "within three seconds"), encoding="utf-8",
     )
     core = open_core(world)
     assert premise.answer_entries(core, core.index()[new_id]) == []
-    first_problem, second_problem = approve(world, source, new_id)
-    assert first_problem is None and second_problem is not None
+    *accepted, refused = approve(world, source, new_id)
+    assert accepted == [*earlier, None] and refused is not None
 
 
 def test_delayed_answer_stays_on_the_original_when_a_record_splits(world):  # noqa: F811
