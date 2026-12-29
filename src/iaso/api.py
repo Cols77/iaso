@@ -35,6 +35,7 @@ class Core:
         self._config: Config | None = None
         self._events: list[LogEntry] | None = None
         self._order: list[tuple[str, str, int]] | None = None   # log.chain_order, this pass
+        self._checked: Any = None       # what confirm.checked found of these events
         self._log_generation = 0   # moves on each append through this core (the status memo)
         # inside one hook process (hashing.stat_cached) statuses and link states are computed
         # once: kept while the record index, the events and the link-end hashes are the same
@@ -84,14 +85,17 @@ class Core:
         this instance: those two are nearly the whole log, and ``events_of`` reads them."""
         if self._events is None:
             self._order = self._order or _log.chain_order(self.paths, "events")
-            self._events = self.events_of(
-                ({kind for _, kind, _ in self._order} | _log.OWNER_WORDS_KINDS)
-                - _log.BULK_KINDS)
+            wanted = {kind for _, kind, _ in self._order} - _log.BULK_KINDS
+            own = _log.read_kinds(self.paths, "events", wanted, order=self._order)
+            held = {e.digest for e in own}      # DEC-116: the owner's words other checkouts hold
+            more = [e for e in _log.other_checkouts(self.paths) if e.digest not in held]
+            self._events = sorted(more + own, key=lambda e: e.at) if more else own
         return self._events
 
     def forget_log(self) -> None:
         """Drop what this core holds of the log (a long-lived reader, between passes)."""
         self._events = None
+        self._checked = None
         self._order = None
         self._log_generation += 1
 
@@ -101,12 +105,13 @@ class Core:
         order alone (names and kinds) until ``forget_log``, so a long-lived reader (the
         worker's upkeep) stays small as the log grows."""
         wanted = set(kinds)
-        if self._events is not None and wanted.isdisjoint(_log.BULK_KINDS):   # already paid for
-            return [e for e in self._events if e.kind in wanted]
+        words = wanted & _log.OWNER_WORDS_KINDS     # in many checkouts: read once, for all
+        if wanted.isdisjoint(_log.BULK_KINDS) and (self._events is not None or words):
+            return [e for e in self.events() if e.kind in wanted]
         if self._order is None:   # the log's order, without payloads, until forget_log
             self._order = _log.chain_order(self.paths, "events")
         own = _log.read_kinds(self.paths, "events", wanted, order=self._order)
-        if not wanted & _log.OWNER_WORDS_KINDS:
+        if not words:
             return own
         held = {e.digest for e in own}
         more = [e for e in _log.other_checkouts(self.paths, wanted)

@@ -107,3 +107,20 @@ def test_the_questions_of_all_checkouts_are_found_in_one_look_at_each(
     log.other_checkouts(core.paths, ("question-answer",))
     log.other_checkouts(core.paths, ("question-answer",))
     assert len(listed) == 8, "outside, each look is a fresh one"
+
+
+def test_a_file_the_other_checkout_packed_is_not_opened(
+        repo: Path, words: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    other = open_core(words.parents[3])
+    log.read_kinds(other.paths, "events", ("question-answer",))
+    pack = other.paths.log_kind_pack("question-answer")
+    reads: list[str] = []
+    real = log._read_file
+    monkeypatch.setattr(log, "_read_file", lambda p: reads.append(Path(p).name) or real(p))
+    assert _said(repo) == ["later"] and words.name not in reads
+    # a pack that says other words than the entry's digest is not believed
+    pack.write_text(pack.read_text(encoding="utf-8").replace('"later"', '"now"'), encoding="utf-8")
+    assert _said(repo) == []
+    # an entry that changed since is read from its file
+    words.write_text(words.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    assert _said(repo) == ["later"] and words.name in reads

@@ -794,33 +794,47 @@ def shared_reads() -> Iterator[None]:
         _shared.reset(token)
 
 
-def _words_entry(folder: Path, name: str) -> LogEntry | None:
-    """One entry file of another checkout; None when unreadable or not matching its digest."""
-    path = str(folder / name)
+def _words_entry(path: str, name: str, packed: Any = None) -> LogEntry | None:
+    """One entry file of another checkout (``name``: kind/file; ``packed``: what its own pack
+    cache holds of it); None when unreadable or not matching its digest."""
     held = _shared.get()
     if held is not None and path in held:
         return held[path]
     try:
-        raw = _parse_entry(_read_file(path))
+        raw = packed if isinstance(packed, dict) else _parse_entry(_read_file(path))
     except OSError:
         return None
-    entry = _to_entry("events", raw, -1, f"{folder.name}/{name}") \
+    entry = _to_entry("events", raw, -1, name) \
         if raw is not None and raw.get("digest") == entry_digest(raw) else None
     if held is not None and entry is not None:   # one caught half-written is read again
         held[path] = entry
     return entry
 
 
-def _folder_words(folder: Path) -> list[LogEntry]:
-    """The readable entries of one kind folder of another checkout, by name."""
+def _folder_words(other: Path, kind: str) -> list[LogEntry]:
+    """The readable entries of one kind folder of another checkout, by name: a file unchanged
+    since that checkout packed it is not opened (thousands of them, on every read)."""
+    folder = state_dir(other) / "log" / kind
     still = _still.get()
     if still is not None and folder in still:
         return still[folder]
-    try:
-        names = sorted(n for n in os.listdir(folder) if n.endswith(".json"))
-    except OSError:
-        names = []
-    entries = [e for n in names if (e := _words_entry(folder, n)) is not None]
+    names = {}
+    for item in _entry_files(str(folder)):
+        if not item.name.endswith(".json"):
+            continue
+        with contextlib.suppress(OSError):
+            stat = item.stat()
+            names[f"{kind}/{item.name}"] = [stat.st_size, stat.st_mtime_ns], item.path
+    held = _shared.get() or {}
+    pack = _read_json(IasoPaths(other).log_kind_pack(kind)) \
+        if any(path not in held for _, path in names.values()) else None
+    files = pack.get("files") if isinstance(pack, dict) and pack.get("v") == PACK_VERSION else None
+    entries = []
+    for name, (stat, path) in sorted(names.items()):
+        hit = files.get(name) if isinstance(files, dict) else None
+        same = type(hit) is list and len(hit) == 3 and hit[:2] == stat
+        if (entry := _words_entry(path, name, hit[2] if same else None)) is not None:
+            entries.append(entry)
     if still is not None and len(entries) == len(names):   # one half-written is read again
         still[folder] = entries
     return entries
@@ -834,11 +848,10 @@ def other_checkouts(paths: IasoPaths, kinds: Collection[str] | None = None) -> l
     out: list[LogEntry] = []
     seen: set[str] = set()
     for other in _worktree_roots(paths):
-        folder = state_dir(other) / "log"
         for kind in sorted(OWNER_WORDS_KINDS):
             if kinds is not None and kind not in kinds:
                 continue
-            for entry in _folder_words(folder / kind):
+            for entry in _folder_words(other, kind):
                 if entry.digest in seen:
                     continue
                 seen.add(entry.digest)
