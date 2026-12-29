@@ -394,8 +394,8 @@ def changed_test_lines(core: Core, fork: str, record_id: str,
                                              f"then {example.then}")
                 lines.append(f"      {example_id} you confirmed: {text}")
         path = end.split("::", 1)[0]
-        diff = _git(core, "diff", fork, "--no-color", "--no-ext-diff", "--", path,
-                    check=False).splitlines()
+        diff = _git(core, "diff", fork, "--no-color", "--no-ext-diff", "--no-textconv",
+                    "--", path, check=False).splitlines()
         body = [d for d in diff if d[:1] in "+-" and not d.startswith(("+++", "---"))]
         for row in body[:DIFF_LINES]:
             lines.append(f"      {row}")

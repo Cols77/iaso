@@ -56,8 +56,9 @@ def current_diff_digest(root: Any) -> str:
 
     from iaso.normalize import sha256_bytes
 
-    out = subprocess.run(["git", "diff", "HEAD", "--no-color", "--no-ext-diff"], cwd=root,
-                         capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
+    out = subprocess.run(["git", "diff", "HEAD", "--no-color", "--no-ext-diff",
+                          "--no-textconv"], cwd=root, capture_output=True, timeout=30,
+                         stdin=subprocess.DEVNULL)
     return sha256_bytes(out.stdout.replace(b"\r\n", b"\n"))
 
 
@@ -70,9 +71,9 @@ def range_digest(root: Any, fork: str) -> str:
 
     from iaso.normalize import file_digest, sha256_bytes
 
-    out = subprocess.run(["git", "diff", fork, "--no-color", "--no-ext-diff", "--", ".",
-                          ":(exclude).iaso"], cwd=root, capture_output=True,
-                         timeout=30,
+    out = subprocess.run(["git", "diff", fork, "--no-color", "--no-ext-diff",
+                          "--no-textconv", "--", ".", ":(exclude).iaso"], cwd=root,
+                         capture_output=True, timeout=30,
                          stdin=subprocess.DEVNULL)
     others = subprocess.run(["git", "ls-files", "--others", "--exclude-standard", "-z", "--",
                              ".", ":(exclude).iaso"], cwd=root,

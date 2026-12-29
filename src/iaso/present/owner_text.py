@@ -260,6 +260,13 @@ INIT_DONE = ("iaso now follows this repository. It will show what you asked for,
              "tied to it and check merges and pushes.")
 INIT_NO_GIT = ("iaso: this folder is not a git repository, so iaso cannot check merges, pushes "
                "or commits here; run git init, then /iaso:iaso init again")
+INIT_GIT_REFUSED = ("iaso: git will not work in this folder, so nothing was set up. Git says:\n"
+                    "{said}\nPut that right, then run init again")
+INIT_GIT = ("iaso: it changed this repository's own git settings: its checks run at each commit, "
+            "merge and push ({hooks} in the hooks folder), and its records merge by a rule of "
+            "their own{no_ff}. A clone does not have them until iaso is set up there too")
+INIT_GIT_NO_FF = ("; a merge into {branch} now always records a merge commit, it never "
+                  "fast-forwards")
 INIT_RESTART = ("iaso: restart the session once so the new hooks take effect; /iaso:iaso intent "
                 "works after that")
 INIT_GUARD = ("iaso: the agent does not edit the main branch's folder directly; each request is "

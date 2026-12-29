@@ -61,6 +61,33 @@ def test_init_ends_with_one_summary_of_open_pieces(tmp_path: Path, plugin_home: 
     assert owner_text.INIT_JUDGE_UNSET in again
 
 
+def test_init_says_what_it_changed_in_git(tmp_path: Path, plugin_home: Path,
+                                          capsys: pytest.CaptureFixture[str]) -> None:
+    """report-ebbc0d63: seven hooks and --no-ff on main were set without a word."""
+    root = git_repo(tmp_path / "repo")
+    out = _init(root, capsys)
+    [line] = [x for x in out.splitlines() if "git settings" in x]
+    assert all(name in line for name in (*HOOKS, "pre-commit", "post-commit"))
+    assert "a merge into main now always records a merge commit" in line
+    assert "git settings" not in _init(root, capsys)      # nothing changed this time
+
+
+def test_init_sets_nothing_up_where_git_refuses_the_folder(
+        tmp_path: Path, plugin_home: Path, capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """field-init-not-guided: in a folder another user owns every check failed to install, and
+    init still said that iaso follows the repository."""
+    from iaso.cli import main
+
+    root = git_repo(tmp_path / "repo")
+    monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")    # git's own switch for this
+    assert main(["init", "--root", str(root)]) == 1
+    said = capsys.readouterr()
+    assert owner_text.INIT_DONE not in said.out
+    assert "git config --global --add safe.directory" in said.err
+    assert not (root / ".iaso").exists()
+
+
 def test_init_explains_the_main_guard_and_the_worktree_flow(
         tmp_path: Path, plugin_home: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """report-bc8932e2: init says up front that the agent works on a branch in a worktree, not

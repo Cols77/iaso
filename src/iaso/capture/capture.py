@@ -502,7 +502,7 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
             for ex, test in live_examples(core, old, record.id):  # SR-164
                 superseded_lines.append(
                     f"iaso: {old}/{ex} is still verified by {test}: retire the test too "
-                    f"(iaso unlink; drop it when it covers nothing else), DEC-065")
+                    f"(iaso unlink; drop it when it covers nothing else)")
     decision_ids = []
     for item in plan.decisions:
         record = new_record(core, "decision", item["fields"])
