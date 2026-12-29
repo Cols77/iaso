@@ -90,8 +90,10 @@ def problems(core: Any) -> list[str]:
         return out
     opened: set[str] | None = None
     for path in sorted(folder.glob("*/gate")):
-        found = files.gate_from_json(files.read_json(path))
-        if found.state != "open" or not found.message_digest:
+        raw = files.read_json(path)
+        found = files.gate_from_json(raw)
+        # an older iaso's "intent change:" closure reads as open too, and nobody opened it
+        if found.state != "open" or not found.message_digest or raw.get("state") == "closed":
             continue
         if opened is None:
             opened = _opened(core)
