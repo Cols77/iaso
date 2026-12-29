@@ -197,8 +197,6 @@ def owner_answer_problem(payload: Mapping[str, Any], answers: Mapping[str, Mappi
     return problem
 
 
-
-
 def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
                     escalated: Collection[str] = (), core: Any = None
                     ) -> list[tuple[LogEntry, str | None]]:
@@ -226,7 +224,17 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
     approved: set[str] = set()  # records with an owner, relayed or imported approval
     confirmed: set[tuple[str, str]] = set()   # (id, hash) of every approval accepted so far
     out: list[tuple[LogEntry, str | None]] = []
-    from functools import cache
+    from functools import cache, partial
+
+    from iaso import ownerstore
+
+    @cache
+    def shared_tip() -> str:
+        return ownerstore.remote_tip(core.root) if core is not None else ""
+
+    def landed(entry: LogEntry) -> bool:
+        return bool(shared_tip()) and ownerstore.on_remote(core.root, entry.name, entry,
+                                                           shared_tip())
 
     @cache
     def lookup():
@@ -280,13 +288,14 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
                 # an answer with no 'asked' of its own counts as the judge's premise counts it
                 cited = resolved_answers(entry.payload, answers, bound, core,
                                          message_sessions=message_sessions)
+            shared = partial(landed, entry)
             if problem is None and by == "auto-judge":
                 problem = recheck(entry, config, calibrations, prompts, approved, escalated,
-                                  cited, confirmed=confirmed, history=history)
+                                  cited, confirmed=confirmed, history=history, landed=shared)
             if problem is None and by == "auto-model" and entry.kind == "approval" \
                     and not from_request(entry, core):
                 problem = cited_answers_problem(entry.payload, cited, "auto-model",
-                                                confirmed, history=history)
+                                                confirmed, history=history, landed=shared)
             if problem is None and entry.kind == "approval":
                 history.confirm(entry.payload)
                 confirmed.update((str(r.get("id")), str(r.get("hash")))

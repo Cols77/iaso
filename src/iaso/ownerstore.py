@@ -168,6 +168,15 @@ def claims_owner(entry: Any) -> bool:
                              and kind == "approval")
 
 
+def judges(entry: Any) -> bool:
+    """An approval iaso's judge gave on the owner's answers: ``cited_answers_problem`` takes it
+    without them once the remote's default branch holds it, so the push checks it (SR-539)."""
+    kind, payload = (entry.get("kind"), entry.get("payload")) if isinstance(entry, Mapping) \
+        else (entry.kind, entry.payload)
+    return kind == "approval" and isinstance(payload, Mapping) \
+        and payload.get("by") in ("auto-judge", "auto-model") and bool(payload.get("answers"))
+
+
 def _names_its_own(entry: Any) -> bool:
     """False for an entry naming another one's digest: that one's proof is not its own. A bare
     ``{"digest": ...}`` says nothing to compare."""
@@ -299,14 +308,20 @@ def holds(root: Path | str, entry: Any) -> bool:
     return on_remote(root, getattr(entry, "name", ""), entry)
 
 
-def on_remote(root: Path | str, name: str, entry: Any) -> bool:
-    """The remote's default branch holds the log entry file ``name`` with ``entry``'s words."""
-    if not name or ":" in name:
-        return False
+def remote_tip(root: Path | str) -> str:
+    """The commit of the remote's default branch as last fetched; "" with no remote."""
     from iaso.boundary.premerge import default_branch_of
 
     ref = f"refs/remotes/origin/{default_branch_of(Path(root))}"
-    tip = subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "-q", ref],
-                         capture_output=True, text=True, check=False).stdout.strip()
+    return subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "-q", ref],
+                          capture_output=True, text=True, check=False).stdout.strip()
+
+
+def on_remote(root: Path | str, name: str, entry: Any, tip: str | None = None) -> bool:
+    """The remote's default branch holds the log entry file ``name`` with ``entry``'s words.
+    ``tip``: its commit, where the caller asks about many entries at once."""
+    if not name or ":" in name:
+        return False
+    tip = remote_tip(root) if tip is None else tip
     blob = _landed(str(root), tip).get(name) if tip else None
     return blob is not None and _same_words(str(root), blob, entry)

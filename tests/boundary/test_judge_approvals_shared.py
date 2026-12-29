@@ -1,0 +1,119 @@
+"""SR-537, SR-539: an approval of the judge's rests on an answer that never leaves the owner's
+machine. Another copy counts it once the shared main branch holds it, as far as that copy has
+fetched; the merge and the push check that the judge gave it."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from conftest import git
+from understand import test_judge_cascade
+from understand.test_cascade_fast_track import judged, write
+from understand.test_judge_cascade import StubJev, configure
+from understand.test_round_approval import model_says, owner_answers, state
+
+from iaso import log, ownerstore
+from iaso.api import open_core
+from iaso.approvals import approval_items
+from iaso.boundary import premerge
+from iaso.understand import tidy
+
+world = test_judge_cascade.world
+
+
+@pytest.fixture(autouse=True)
+def no_owner_hook(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only the judge's worker leaves a receipt here."""
+    monkeypatch.setattr(log, "OWNER_HOOK", False)
+
+
+def save(root: Path, *kinds: str) -> None:
+    """Commit the entries that travel; the owner's answers stay here."""
+    git(root, "add", "-f", *(f".iaso/log/{kind}" for kind in kinds))
+    git(root, "commit", "-qm", "entries")
+
+
+@pytest.fixture(params=["auto-judge", "auto-model"])
+def owners(world: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+           request: pytest.FixtureRequest) -> Path:
+    """The owner's machine: SR-001 approved on their answer, saved on the branch ``work`` and
+    pushed there; the shared main branch has the record only."""
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    configure(world)
+    git(world, "add", "-A", ".iaso/intents", ".iaso/requirements", ".iaso/config.yaml")
+    git(world, "commit", "-qm", "records")
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", "shared.git")
+    git(world, "remote", "add", "origin", str(tmp_path / "shared.git"))
+    git(world, "push", "-q", "--no-verify", "origin", "main")
+    git(world, "checkout", "-qb", "work")
+    owner_answers(world, ["SR-001"])
+    score = 0.92 if request.param == "auto-judge" else 0.85
+    _, _, applied = judged(open_core(world), ["SR-001"], StubJev(score),
+                           model_says(("SR-001", 0.8, True)))
+    write(world, applied)
+    assert state(world, "SR-001") == ("confirmed", request.param)
+    save(world, "approval")
+    git(world, "push", "-q", "--no-verify", "origin", "work")
+    return world
+
+
+@pytest.fixture
+def other(owners: Path, tmp_path: Path) -> Path:
+    git(tmp_path, "clone", "-q", "-b", "work", str(tmp_path / "shared.git"), "other")
+    return tmp_path / "other"
+
+
+def land(root: Path) -> None:
+    git(root, "push", "-q", "--no-verify", "origin", "HEAD:main", "HEAD:work")
+
+
+@pytest.mark.sr("SR-537")
+def test_it_counts_elsewhere_once_that_copy_has_seen_it_on_shared_main(
+        owners: Path, other: Path) -> None:
+    assert state(other, "SR-001")[0] == "proposed"          # on a branch only
+    git(other, "branch", "-f", "main", "work")
+    assert state(other, "SR-001")[0] == "proposed"          # nor on that copy's own main
+    land(owners)
+    assert state(other, "SR-001")[0] == "proposed"          # landed, not fetched yet
+    git(other, "fetch", "-q")
+    assert state(other, "SR-001") == state(owners, "SR-001")
+    git(other, "remote", "remove", "origin")
+    assert state(other, "SR-001")[0] == "proposed"          # no remote, no shared main
+
+
+@pytest.mark.sr("SR-537")
+@pytest.mark.parametrize("later", [False, True])
+def test_an_undo_holds_elsewhere_too_whenever_it_arrives(
+        owners: Path, other: Path, later: bool) -> None:
+    if later:
+        land(owners)
+        git(other, "pull", "-q")
+        assert state(other, "SR-001")[0] == "confirmed"
+    assert tidy.run("undo", ["SR-001", "--root", str(owners)]) == 0
+    save(owners, "revocation")
+    land(owners)
+    git(other, "pull", "-q")
+    assert state(other, "SR-001")[0] == state(owners, "SR-001")[0] == "proposed"
+
+
+@pytest.mark.sr("SR-539")
+def test_a_judge_approval_nothing_here_shows_is_held_before_shared_main(
+        owners: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    base = git(owners, "rev-parse", "origin/main").strip()
+    assert premerge.owner_holds(owners, base) == []         # the judge gave this one
+    with monkeypatch.context() as before:       # one from before the judge's left a receipt
+        before.setattr(ownerstore, "recorded", lambda *_: False)
+        assert premerge.owner_holds(owners, base) == []
+    monkeypatch.setattr(log, "_validate_append", lambda *_: None)      # as a script would
+    core = open_core(owners)
+    forged = core.log_append("events", "approval", {
+        "records": approval_items(core, ["INT-001"]), "by": "auto-model", "job": "judge-1",
+        "prompt_digest": "sha256:x", "answers": ["sha256:" + "0" * 64],
+        "auto": {"model": "haiku", "confidence": 0.9, "clear": True}})
+    save(owners, "approval")
+    assert state(owners, "INT-001")[0] == "proposed"
+    [line] = premerge.owner_holds(owners, base)
+    assert forged.name in line and "take it out" in line
+    git(owners, "push", "-q", "--no-verify", "origin", "HEAD:main")
+    assert premerge.owner_holds(owners, base) == []         # a colleague's, landed: no hold
