@@ -7,9 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from awareness.gitrepo import add_worktree, commit_all, run_git
+from awareness.gitrepo import add_worktree, commit_all, make_repo, run_git, write_record
 from awareness.scenario import change, setup
 from iaso.api import open_core
+from iaso.awareness import inflight
 from iaso.awareness import publish as pub
 from iaso.awareness.turn import claim_changes
 
@@ -68,3 +69,55 @@ def test_the_same_text_on_a_branch_never_merged_still_conflicts(tmp_path: Path) 
                     dry_run=True)
 
     assert any(": ask the owner now, in this turn" in line for line in result.lines), result.lines
+
+
+def _asked(root: Path) -> bool:
+    result = change(root, "A relay pins only the records the owner's words affirm.", dry_run=True)
+    return any(": ask the owner now, in this turn" in line for line in result.lines)
+
+
+def test_branches_merged_both_ways_that_kept_their_own_words_still_conflict(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    main, other = setup(tmp_path)
+    mine = add_worktree(main, tmp_path / "wt-y", "feat-y")
+    write_record(mine, "SR-005", "relay checks", feature="FEAT-002",
+                 statement="A relay pins nothing without a title.")
+    y = commit_all(mine, "feat-y's words")
+    change(other, "A relay pins the stated group, named by its title.")
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2099-01-01T00:00:00Z")    # git names this base first
+    x = commit_all(other, "feat-x's words")
+    for tree, theirs in ((mine, x), (other, y)):
+        run_git(tree, "merge", "-q", "-s", "ours", "-m", "keep our words", theirs.strip())
+    claim_changes(open_core(other), pub.publish(open_core(other), []))
+
+    assert len(run_git(mine, "merge-base", "--all", "feat-x", "feat-y").split()) == 2
+    assert _asked(mine)
+
+
+def test_a_git_failure_is_not_remembered(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    main, other = setup(tmp_path)
+    change(other, "A relay pins the stated group, named by its title.")
+    commit_all(other, "feat-x work")
+    claim_changes(open_core(other), pub.publish(open_core(other), []))
+    mine = add_worktree(main, tmp_path / "wt-y", "feat-y")
+    run_git(mine, "merge", "-q", "--no-ff", "-m", "merge feat-x", "feat-x")
+    real = inflight._git
+    with monkeypatch.context() as broken:
+        broken.setattr(inflight, "_git", lambda root, *args, **kw: (
+            (1, b"") if args[0] == "merge-base" else real(root, *args, **kw)))
+        assert _asked(mine)
+    assert not _asked(mine)
+
+
+def test_the_oldest_learned_answers_are_forgotten_first(tmp_path: Path,
+                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    root = make_repo(tmp_path / "main")
+    heads = []
+    for n in range(8):
+        (root / "n.txt").write_text(str(n), encoding="utf-8")
+        commit_all(root, f"commit {n}")
+        heads.append(run_git(root, "rev-parse", "HEAD").strip())
+    monkeypatch.setattr(pub, "LANDED_MAX", 4)
+    for head in heads[:7]:
+        assert pub.contains(root, head, heads[-1], allow_git=True)
+    assert [pub.contains(root, head, heads[-1]) for head in heads[:7]] == [False] * 3 + [True] * 4

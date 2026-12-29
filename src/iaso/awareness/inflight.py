@@ -59,7 +59,7 @@ VERSION = 1
 CACHE = "inflight.json"
 MERGED_CACHE = "inflight-merged.json"
 LANDED_CACHE = "inflight-landed.json"
-LANDED_MAX = 512
+LANDED_MAX = 2048
 MEET_CACHE = "inflight-meet.json"
 RETRIES = 50
 RETRY_S = 3.0
@@ -124,10 +124,11 @@ def _read_json(path: Path) -> Any:
 
 
 def _write_json(path: Path, data: Any) -> None:
+    """In the order given: a cache cut to its last entries drops the oldest learned."""
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(f".{path.name}.{os.getpid()}.{time.monotonic_ns()}.tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False, sort_keys=True) + "\n",
+        tmp.write_text(json.dumps(data, ensure_ascii=False) + "\n",
                        encoding="utf-8", newline="\n")
         os.replace(tmp, path)
     except OSError:
@@ -416,9 +417,11 @@ def _without_merged(root: Path, claims: list[dict[str, Any]], head: str | None, 
         tip = tips.get(str(claim.get("branch") or ""))
         key = f"{head}:{tip}"
         if tip and key not in known and allow_git and not _expired(deadline):
-            code, said = _git(root, "merge-base", head, tip)
-            if code in (0, 1):      # 1: no commit in common
-                known[key] = said.decode().strip()
+            code, said = _git(root, "merge-base", "--all", head, tip)
+            if code == 0:       # 1 may be a timeout: never remembered
+                bases = said.decode().split()
+                # several: git merges them first, so what one says proves nothing
+                known[key] = bases[0] if len(bases) == 1 else ""
                 learned = True
         out += _unlanded(root, [claim], default=default, default_tip=known.get(key) or None,
                          allow_git=allow_git, deadline=deadline, paths=paths)
