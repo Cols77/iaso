@@ -17,6 +17,8 @@ from iaso.hosts.claude_code import question_answer
 from iaso.understand import cmd_intent, files, profile, worker
 from understand.test_intent_loop import NO_GAP, SESSION, WORDS, _run, _say
 
+pytestmark = pytest.mark.sr("SR-709")
+
 
 @pytest.fixture
 def opened(repo: Path, engine_standins: Any, monkeypatch: pytest.MonkeyPatch,
