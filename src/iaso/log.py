@@ -859,6 +859,30 @@ def other_checkouts(paths: IasoPaths, kinds: Collection[str] | None = None) -> l
     return out
 
 
+def watched(paths: IasoPaths) -> list[str]:
+    """Every folder whose time moves when a read of the events would find something new: this
+    checkout's kinds, the owner's words of every other checkout, and the lists of both."""
+    from iaso.levels import _git_dir
+
+    git = _git_dir(paths.root, common=True)
+    return [str(paths.log_dir), *([str(git / "worktrees")] if git else []),
+            *(path for _, path in _kind_dirs(paths, "events")),
+            *(os.path.join(state_dir(other), "log", kind) for other in sibling_roots(paths)
+              for kind in OWNER_WORDS_KINDS)]
+
+
+def signs(folders: Iterable[str]) -> list[int]:
+    """When each folder last got a file (0: not there). An entry's file is never changed, so
+    its folder is enough to see another process's new one."""
+    def moved(folder: str) -> int:
+        try:
+            return os.stat(folder).st_mtime_ns
+        except OSError:
+            return 0
+
+    return [moved(folder) for folder in folders]
+
+
 def waivers_of_other_checkouts(paths: IasoPaths) -> list[LogEntry]:
     """The ``waiver`` entries the repository's other checkouts logged, read-only
     (report-bfc940e8): the owner waives a branch's full run in its worktree, and the merge is
