@@ -305,7 +305,7 @@ MIGRATE_KEPT_SETTINGS = "  kept, because they are yours: your own Claude Code se
 MIGRATE_NOTHING = "iaso was not set up here the old way; nothing to move."
 HOOKS_FROM_PLUGIN = ("iaso: the plugin already runs iaso's hooks here, so only git's checks were "
                      "looked at; nothing was written for Claude Code. If an older setup is still "
-                     "in this project, iaso plugin migrate removes it.")
+                     "in this project, ask the agent to move it to the plugin.")
 
 
 def conflicts_card(n: int) -> str:
