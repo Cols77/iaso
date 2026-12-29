@@ -436,10 +436,12 @@ def missing_git_hooks(root: Path) -> list[str] | None:
 
     from iaso.boundary import premerge as pm
     from iaso.boundary import prepush
+    from iaso.launcher import repo_hooks_env
 
     try:
         path = subprocess.run(["git", "rev-parse", "--git-path", "hooks"], cwd=root, text=True,
-                              capture_output=True, check=True).stdout.strip()
+                              capture_output=True, check=True,
+                              env=repo_hooks_env()).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         return None
     hooks = Path(path) if Path(path).is_absolute() else Path(root) / path

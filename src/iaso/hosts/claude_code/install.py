@@ -638,8 +638,11 @@ def _commit_msg_path(root: Path) -> Path | None:
         try:
             import subprocess
 
+            from iaso.launcher import repo_hooks_env
+
             out = subprocess.run(["git", "rev-parse", "--git-path", "hooks"], cwd=root,
-                                 capture_output=True, text=True, check=True, timeout=10)
+                                 env=repo_hooks_env(), capture_output=True, text=True,
+                                 check=True, timeout=10)
         except (OSError, subprocess.SubprocessError):
             return None
         hooks_dir = Path(out.stdout.strip())
