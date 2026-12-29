@@ -64,7 +64,6 @@ iaso.mergeHold=false commit`` (or ``... rebase --continue``) bypasses that one.
 
 from __future__ import annotations
 
-import functools
 import os
 import subprocess
 import sys
@@ -879,7 +878,7 @@ def owner_entries(root: Path, base: str, tip: str = "HEAD", starts: Sequence[str
     remote's default branch vouches too; not at a push, which asks the remote. An old one with
     no proof is no exception here: ``ownerstore.archive_old`` takes it out of the default branch
     at the landing, or at the first push, so it holds none (EX-4). An approval of the judge's
-    needs its receipt too, or to pass its re-check on this machine's log."""
+    needs its receipt too (SR-710): a script can log the answer it cites as well."""
     from iaso import ownerstore
 
     root = Path(root)
@@ -888,14 +887,6 @@ def owner_entries(root: Path, base: str, tip: str = "HEAD", starts: Sequence[str
     def proven(entry: dict[str, Any], path: str) -> bool:
         return ownerstore.recorded(root, entry) or copy and ownerstore.on_remote(
             root, path.removeprefix(".iaso/log/"), entry)
-
-    @functools.cache
-    def stands() -> set[str]:
-        from iaso.api import open_core
-        from iaso.confirm import checked
-
-        return {e.digest for e, problem in checked(open_core(root), seen_on_main=False)
-                if problem is None}
 
     for path, status, _, entry in _changed_entries(root, base, tip, "AMT"):
         if not path:
@@ -912,9 +903,7 @@ def owner_entries(root: Path, base: str, tip: str = "HEAD", starts: Sequence[str
             out[path] = (f"  {kind} entry {path} says it is the owner's; the owner store does "
                          f"not hold it{after}; {following}")
         elif entry and ownerstore.judges(entry) and not proven(entry, path) \
-                and entry not in _entries_at(root, [(s, path) for s in landed]).values() \
-                and not (ownerstore.own_digest(entry) == entry.get("digest")
-                         and entry["digest"] in stands()):
+                and entry not in _entries_at(root, [(s, path) for s in landed]).values():
             out[path] = JUDGE_NEXT.format(base=base[:12], path=path)
     for start in (base,) if starts is None else starts:
         for path, _, before, entry in _changed_entries(root, start, tip, "MTD"):

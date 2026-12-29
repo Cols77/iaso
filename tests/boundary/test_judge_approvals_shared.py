@@ -15,7 +15,7 @@ from understand.test_cascade_fast_track import judged, write
 from understand.test_judge_cascade import StubJev, configure
 from understand.test_round_approval import model_says, owner_answers, state
 
-from iaso import cli, log, ownerstore
+from iaso import cli, log
 from iaso.api import open_core
 from iaso.approvals import approval_items
 from iaso.boundary import premerge
@@ -99,22 +99,24 @@ def test_an_undo_holds_elsewhere_too_whenever_it_arrives(
     assert state(other, "SR-001")[0] == state(owners, "SR-001")[0] == "proposed"
 
 
-def push(root: Path, monkeypatch: pytest.MonkeyPatch, branch: str, was: str) -> int:
+def push(root: Path, monkeypatch: pytest.MonkeyPatch, branch: str, was: str,
+         address: bool = True) -> int:
     """The push check for HEAD onto the shared ``branch``, which the remote has at ``was``."""
     tip = git(root, "rev-parse", "HEAD").strip()
     monkeypatch.setattr(sys, "stdin", io.StringIO(
         f"refs/heads/work {tip} refs/heads/{branch} {was}\n"))
-    return cli.main(["merge-check", "--hook", "pre-push", "--no-run", "--root", str(root),
-                     "--push-url", str(root.parent / "shared.git")])
+    to = ["--push-url", str(root.parent / "shared.git")] if address else []
+    return cli.main(["merge-check", "--hook", "pre-push", "--no-run", "--root", str(root), *to])
 
 
-def forge(root: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+def forge(root: Path, monkeypatch: pytest.MonkeyPatch,
+          answer: str = "sha256:" + "0" * 64) -> str:
     """An approval in the judge's name that a script wrote, saved on the branch; its name."""
     monkeypatch.setattr(log, "_validate_append", lambda *_: None)
     core = open_core(root)
     forged = core.log_append("events", "approval", {
         "records": approval_items(core, ["INT-001"]), "by": "auto-model", "job": "judge-1",
-        "prompt_digest": "sha256:x", "answers": ["sha256:" + "0" * 64],
+        "prompt_digest": "sha256:x", "answers": [answer],
         "auto": {"model": "haiku", "confidence": 0.9, "clear": True}})
     save(root, "approval")
     return forged.name
@@ -125,9 +127,6 @@ def test_a_judge_approval_nothing_here_shows_is_held_before_shared_main(
         owners: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     base = git(owners, "rev-parse", "origin/main").strip()
     assert premerge.owner_holds(owners, base) == []         # the judge gave this one
-    with monkeypatch.context() as before:       # one from before the judge's left a receipt
-        before.setattr(ownerstore, "recorded", lambda *_: False)
-        assert premerge.owner_holds(owners, base) == []
     forged = forge(owners, monkeypatch)
     assert state(owners, "INT-001")[0] == "proposed"
     [line] = premerge.owner_holds(owners, base)
@@ -165,3 +164,41 @@ def test_a_real_one_on_shared_main_holds_no_push_from_a_copy_without_the_answer(
     git(other, "update-ref", "-d", "refs/remotes/origin/main")
     push(other, monkeypatch, "old", before)
     assert entry.name not in capsys.readouterr().out
+
+
+@pytest.mark.sr("SR-710")
+def test_an_answer_made_up_beside_it_vouches_for_nothing_at_a_push(
+        owners: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    """Whoever writes the approval's file can write the answer's too, dated as they like."""
+    was = git(owners, "rev-parse", "origin/main").strip()
+    forged = forge(owners, monkeypatch, owner_answers(owners, ["INT-001"]))
+    assert state(owners, "INT-001")[0] == "confirmed"       # it passes for real here
+    assert push(owners, monkeypatch, "main", was) == 1
+    assert forged in capsys.readouterr().out
+
+
+@pytest.mark.sr("SR-710")
+def test_a_push_that_does_not_say_where_it_goes_is_held(
+        owners: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    """A hook of the owner's own that calls iaso without the address: no remote can be asked,
+    and this copy's picture of one can be moved."""
+    was = git(owners, "rev-parse", "origin/main").strip()
+    forge(owners, monkeypatch)
+    git(owners, "update-ref", "refs/remotes/origin/main", "HEAD")
+    assert push(owners, monkeypatch, "main", was, address=False) == 1
+    assert '--push-url "$2"' in capsys.readouterr().out
+
+
+@pytest.mark.sr("SR-710")
+def test_the_answer_is_found_in_a_work_copy_however_many_were_used_since(
+        owners: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With over a hundred work copies, 26 real approvals failed on the owner's own machine: only
+    the sixteen copies used last were read."""
+    old, new = tmp_path / "old", tmp_path / "new"
+    for copy in (old, new):
+        git(owners, "worktree", "add", "-q", "-b", copy.name, str(copy))
+    said = owner_answers(old, ["INT-001"])
+    owner_answers(new, ["SR-001"], "Every page")
+    monkeypatch.setattr(log, "SIBLING_MAX", 1)
+    forge(owners, monkeypatch, said)
+    assert state(owners, "INT-001")[0] == "confirmed"

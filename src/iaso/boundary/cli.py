@@ -143,16 +143,17 @@ def _hook_pre_push(core: Any, run_full: bool, url: str = "") -> int:
 def _owner_held(root: Path, lines: list[str], default_base: str, url: str
                 ) -> list[tuple[str, list[str]]]:
     """SR-539: what holds each pushed ref. ``url``: the remote git pushes to, asked once what its
-    default branch holds; an older hook does not name it, and this clone's copy speaks for it."""
+    default branch holds. This clone's own picture of one, which any program here can move, speaks
+    for none, so a push whose hook does not name it is held."""
     from iaso.boundary.premerge import owner_holds
     from iaso.boundary.prepush import ZERO, owner_bases, remote_main
 
     pushes = any(line.rsplit(" ", 3)[1:2] not in ([], [ZERO]) for line in lines)
-    tip, unknown = remote_main(root, url, default_base) if url and pushes else (None, "")
+    tip, unknown = remote_main(root, url, default_base) if pushes else ("", "")
     held = []
     for ref, base, sha, starts, landed in owner_bases(root, lines, default_base, tip):
         why = [f"  {unknown}"] if unknown else owner_holds(
-            root, base, sha, starts, landed, copy=not url)
+            root, base, sha, starts, landed, copy=False)
         if why:                 # one ref may be pushed to two places
             held.append((ref, why))
     return held

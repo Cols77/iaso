@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from conftest import git
+from conftest import git, shared_remote
 
 from iaso import approvals, log, ownerstore
 from iaso.api import open_core
@@ -76,8 +76,7 @@ def test_the_first_push_of_a_ref_is_checked_from_what_the_remote_has(
 
     from iaso import cli
 
-    if remote:
-        git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    url = shared_remote(repo, "HEAD" if remote else "")
     path = _forge(repo)
     if ref == "side":
         git(repo, "branch", "side")
@@ -85,8 +84,8 @@ def test_the_first_push_of_a_ref_is_checked_from_what_the_remote_has(
     for zero in ("0" * 40, "0" * 64):
         monkeypatch.setattr(sys, "stdin", io.StringIO(f"refs/heads/{ref} {tip} refs/heads/{ref} "
                                                       f"{zero}\n"))
-        assert cli.main(["merge-check", "--hook", "pre-push", "--no-run", "--root",
-                         str(repo)]) == 1
+        assert cli.main(["merge-check", "--hook", "pre-push", "--no-run", "--root", str(repo),
+                         "--push-url", url]) == 1
         assert path.name in capsys.readouterr().out
 
 
@@ -96,7 +95,8 @@ def _push(repo: Path, monkeypatch: pytest.MonkeyPatch, *lines: str) -> int:
     from iaso import cli
 
     monkeypatch.setattr(sys, "stdin", io.StringIO("\n".join(lines)))
-    return cli.main(["merge-check", "--hook", "pre-push", "--no-run", "--root", str(repo)])
+    return cli.main(["merge-check", "--hook", "pre-push", "--no-run", "--root", str(repo),
+                     "--push-url", shared_remote(repo)])
 
 
 @pytest.mark.sr("SR-539")

@@ -198,11 +198,9 @@ def owner_answer_problem(payload: Mapping[str, Any], answers: Mapping[str, Mappi
 
 
 def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
-                    escalated: Collection[str] = (), core: Any = None, *,
-                    seen_on_main: bool = True) -> list[tuple[LogEntry, str | None]]:
+                    escalated: Collection[str] = (), core: Any = None
+                    ) -> list[tuple[LogEntry, str | None]]:
     """Approval and revocation entries in log order, each with its re-check problem.
-    ``seen_on_main``: this copy's own picture of shared main vouches for a judge approval whose
-    answer is not here (SR-710); never at a push, since one git command moves that picture.
     ``escalated``: the records of escalated spec sets (``escalated_of``: record id -> its
     set), which no fast-track auto-judge approval confirms; callers holding a Core use
     ``checked``/``remaining``."""
@@ -235,8 +233,8 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
         return ownerstore.remote_tip(core.root) if core is not None else ""
 
     def landed(entry: LogEntry) -> bool:
-        return seen_on_main and bool(shared_tip()) and ownerstore.on_remote(
-            core.root, entry.name, entry, shared_tip())
+        return bool(shared_tip()) and ownerstore.on_remote(core.root, entry.name, entry,
+                                                           shared_tip())
 
     @cache
     def lookup():
@@ -375,11 +373,11 @@ def confirm_events(core: Any) -> Sequence[LogEntry]:
     return words.events_of(core, CONFIRM_KINDS)
 
 
-def checked(core: Core, *, seen_on_main: bool = True) -> list[tuple[LogEntry, str | None]]:
+def checked(core: Core) -> list[tuple[LogEntry, str | None]]:
     """``checked_entries`` of ``core``'s event log with every re-check input (the one entry
     point for callers holding a Core)."""
     return checked_entries(confirm_events(core), core.config.approve.affirmations,
-                           escalated_of(core), core, seen_on_main=seen_on_main)
+                           escalated_of(core), core)
 
 
 def remaining(core: Core) -> dict[str, list[tuple[str, str, LogEntry]]]:

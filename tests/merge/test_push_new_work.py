@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from conftest import shared_remote
 from hosts.hosts_helpers import REAL_TERMINAL_CHECK
 from merge_helpers import commit, git, write
 from test_prepush import _question_on
@@ -45,7 +46,8 @@ def _push(repo: Path, base: str, monkeypatch, capsys) -> tuple[int, str]:
 
     monkeypatch.setattr(sys, "stdin", io.StringIO(
         f"refs/heads/main {_head(repo)} refs/heads/main {base}\n"))
-    code = cli.main(["merge-check", "--hook", "pre-push", "--no-run", "--root", str(repo)])
+    code = cli.main(["merge-check", "--hook", "pre-push", "--no-run", "--root", str(repo),
+                     "--push-url", shared_remote(repo)])
     said = capsys.readouterr()
     return code, said.out + said.err
 

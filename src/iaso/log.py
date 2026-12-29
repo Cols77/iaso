@@ -739,9 +739,8 @@ def sibling_roots(paths: IasoPaths) -> list[Path]:
 
 
 def _worktree_roots(paths: IasoPaths) -> list[Path]:
-    """``sibling_roots`` up to ``SIBLING_MAX``: what a read of the log may consult. Those that
-    logged the owner's words last come first (report-307d2564: an answer given in a worktree's
-    session reaches the main checkout however many worktrees there are)."""
+    """``sibling_roots`` up to ``SIBLING_MAX``, those that logged the owner's words last first:
+    whose caches and decisions a read may consult."""
     still = _still.get()
 
     def last_words(root: Path) -> int:
@@ -830,10 +829,11 @@ def other_checkouts(paths: IasoPaths, kinds: Collection[str] | None = None) -> l
     """The owner's-words entries (``OWNER_WORDS_KINDS``) the repository's other checkouts
     logged: read-only, from their entry files, found through git's own files (DEC-116). They
     are local, so a worktree does not have the main checkout's; an entry a checkout has itself
-    is not repeated (by digest)."""
+    is not repeated (by digest). Every checkout is read, not ``SIBLING_MAX`` of them: an approval
+    whose answer lies in one left out counts for nothing (SR-710)."""
     out: list[LogEntry] = []
     seen: set[str] = set()
-    for other in _worktree_roots(paths):
+    for other in sibling_roots(paths):
         folder = state_dir(other) / "log"
         for kind in sorted(OWNER_WORDS_KINDS):
             if kinds is not None and kind not in kinds:
