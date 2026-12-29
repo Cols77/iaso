@@ -16,7 +16,7 @@ from iaso.boundary.premerge import open_questions_on
 from iaso.capture import proof
 from iaso.hosts.claude_code import question_answer
 from iaso.present import owner_text
-from iaso.understand import evidence, gate, judge
+from iaso.understand import evidence, judge
 
 __all__ = ["core"]
 pytestmark = pytest.mark.sr("SR-468")
@@ -128,20 +128,6 @@ def test_a_late_yes_never_replaces_a_later_answer(repo, hook_input, core, monkey
     if route == "unsure again":
         reply(repo, hook_input, owner_text.CONFIRM_YES, newer)
         assert [g["note"] for g in for_the_judge(repo)] == ["no, main's after all"]
-
-
-def test_an_unconfirmed_reading_never_opens_the_edit_gate(repo, hook_input, core, monkeypatch):
-    gate.close(repo, "test-session", "sha256:" + "a" * 64, f"{gate.INTENT_CHANGE} SR-001 EX-1")
-    reader(monkeypatch, option="Change it")
-    line = reply(repo, hook_input, "hm, I'd say change it", {
-        "question": "Should SR-001 change?", "header": "Change", "options": [
-            {"label": "Change it", "description": "a"}, {"label": "Keep", "description": "b"}]})
-    assert gate.is_closed(repo, "test-session")
-    q = shown(line)
-    reply(repo, hook_input, owner_text.CONFIRM_NO, q)
-    assert gate.is_closed(repo, "test-session")
-    reply(repo, hook_input, owner_text.CONFIRM_YES, q)
-    assert not gate.is_closed(repo, "test-session")
 
 
 def test_a_question_back_is_not_shown_as_a_reading(repo, hook_input, core, monkeypatch):

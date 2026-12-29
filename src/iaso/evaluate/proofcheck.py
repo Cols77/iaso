@@ -354,12 +354,20 @@ def _make_copy(root: Path, workspace: Path) -> str:
     return ""
 
 
+def _uncopied(root: Path) -> str:
+    """The new files git does not hold yet, which the evaluator's copy lacks ("" for none)."""
+    out = subprocess.run(["git", "-C", str(root), "ls-files", "--others", "--exclude-standard",
+                          "--", ".", ":!.iaso"], capture_output=True, text=True, check=False)
+    new = out.stdout.splitlines() if out.returncode == 0 else []
+    return ", ".join(new[:5]) + (f" and {len(new) - 5} more" if len(new) > 5 else "")
+
+
 def _evaluate(root: Path, name: str, subject: str, model: str, minutes: int, claude: Any,
               binary: str, host: str, extra_env: dict[str, str],
               codex: bool = False) -> Verdict:
     workspace = Path(tempfile.mkdtemp(prefix="iaso-proof-"))
     try:
-        before = _fingerprint(root)
+        before, uncopied = _fingerprint(root), ""
         from iaso.background import child_env
 
         env = child_env()   # no hook GIT_DIR: the evaluator's git stays in its workspace
@@ -389,11 +397,15 @@ def _evaluate(root: Path, name: str, subject: str, model: str, minutes: int, cla
             message = (f"{subject}\nYour workspace is {workspace}; work only there. The built "
                        f"tree is at {root}: never write in it; work on your copy at "
                        f"{workspace}/tree.")
+            if uncopied := _uncopied(root):
+                message += f" Not in your copy, because they are not committed: {uncopied}."
         else:
             system = BRIEF + live(root, binary, env, "codex" if codex else "claude")
             message = f"{subject}\nThe built tree is at {root}."
         from iaso.config import load_config, model_of
+        from iaso.judgment.decider import credential_env
 
+        env[runmod.EVAL_JUDGE_ENV] = credential_env(load_config(root))
         began = time.monotonic()
         if codex:
             chosen = model_of(load_config(root), model, "codex")
@@ -426,6 +438,8 @@ def _evaluate(root: Path, name: str, subject: str, model: str, minutes: int, cla
                 else f"the evaluator's session failed: {error}")
         elif _fingerprint(root) != before:
             verdict, summary, limit = "could not check", TREE_NOT_HELD, False
+        elif uncopied and verdict != "verified":    # it may have failed for lack of them alone
+            summary += f" (not in the evaluated copy, because not committed: {uncopied})"
         check, expect, failure = _read_check(workspace) if verdict == "could not check" \
             else ("", "", "")
         return Verdict(name, verdict, summary, Path(), checked, limit, check, expect, failure)

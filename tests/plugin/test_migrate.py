@@ -114,6 +114,29 @@ def test_hooks_repointed(tmp_path: Path, plugin_env: Path,
     assert driver.startswith(f'"{launcher.user_launcher()}"')
 
 
+def test_hooks_install_in_a_plugin_project_renews_only_gits_hooks(
+        tmp_path: Path, plugin_env: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """report-e9ef9e44: it put the old setup back beside the plugin, so every hook ran twice."""
+    from iaso.cli import main
+
+    root = adopted_repo(tmp_path / "repo")
+    settings = root / ".claude" / "settings.json"
+    settings.parent.mkdir()
+    settings.write_text('{"enabledPlugins": {"iaso@iaso": true}}', encoding="utf-8")
+    assert main(["hooks", "install", "--root", str(root)]) == 0
+    assert "the plugin already runs iaso's hooks here" in capsys.readouterr().out
+    assert [p.name for p in settings.parent.iterdir()] == ["settings.json"]
+    assert "hooks" not in json.loads(settings.read_text(encoding="utf-8"))
+    assert not (root / "CLAUDE.md").exists()
+    hooks = Path(git(root, "rev-parse", "--absolute-git-dir").stdout.strip()) / "hooks"
+    assert all((hooks / n).exists() for n in ("commit-msg", "pre-merge-commit", "pre-push"))
+    # the owner turned the plugin off here: the project's own setup is written as before
+    (settings.parent / "settings.local.json").write_text(
+        '{"enabledPlugins": {"iaso@iaso": false}}', encoding="utf-8")
+    assert main(["hooks", "install", "--root", str(root)]) == 0
+    assert "Stop" in json.loads(settings.read_text(encoding="utf-8"))["hooks"]
+
+
 @needs_sh
 def test_legacy_repo_hooks_run_once(tmp_path: Path) -> None:
     """With the plugin active in a repository set up the old way, the plugin's hooks exit at

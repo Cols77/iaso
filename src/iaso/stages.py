@@ -63,14 +63,19 @@ def is_work_copy(root: Path | str) -> bool:
     return (Path(root) / ".git").is_file()
 
 
-def close(root: Path | str) -> None:
-    """SR-589 EX-5: the branch landed: the loop closes and every lock in its copy lifts."""
+def close(root: Path | str, *, landed: bool = True) -> None:
+    """SR-589 EX-5: the branch landed: the loop closes and every lock in its copy lifts. A
+    dropped loop (``landed`` false) lifts them too, and leaves the other loops their levels."""
     try:
         path = _file(root)
     except RuntimeError:
         return
     _chmod(root, _state(root, "").get("fingerprint") or {}, True)
     path.unlink(missing_ok=True)
+    if landed:
+        from iaso import levels
+
+        levels.clear_loop(root)
 
 
 def own_write(root: Path | str, path: Path, data: bytes) -> None:
@@ -116,7 +121,7 @@ def advance(root: Path | str, intent: str) -> str:
     if now is None or now == "proven":
         raise ValueError(f"{intent} has no stage after {now}")
     changed = check_fingerprint(root, intent)
-    # changes made while the trial let them through never hold the gate, even after its end date
+    # changes made while the lock let them through never hold the gate, even once it blocks again
     held = _state(root, intent)
     if changed and not (relaxed(root) or held.get("relaxed") or held.get("warned")):
         if now == "clarify":
@@ -268,35 +273,23 @@ def _chmod(root: Path | str, rels: Iterable[str], writable: bool) -> None:
 
 
 def relaxed(root: Path | str) -> bool:
-    """SR-703: the trial runs on this machine, so a stage's lock warns instead of refusing: at
-    every stage, clarify included, and whatever model is at work (EX-17, EX-18)."""
-    from iaso import trial
+    """A stage's lock refuses nothing here (``levels``, guard.stage)."""
+    from iaso import levels
 
-    return trial.on("stages")
+    return levels.level("guard.stage", root) != levels.BLOCK
 
 
-def warns(root: Path | str) -> bool | None:
-    """SR-703: whether a change this stage locks is its first, the one to warn about (kept in
-    the stage file); None while locks refuse."""
-    if not relaxed(root):
-        return None
+def let_through(root: Path | str) -> None:
+    """The lock refuses nothing any more: the files it made read-only become writable, and what
+    changes from now on never holds this stage's gate."""
     state = _state(root, "")
-    if not state.get("stage") or state.get("warned"):
-        return False
+    if not state.get("stage") or state.get("relaxed") or state.get("warned"):
+        return
+    _chmod(root, state.get("fingerprint") or {}, True)
     path = _file(root)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps({**state, "warned": True}), encoding="utf-8")
     tmp.replace(path)
-    return True
-
-
-def let_through(root: Path | str, rel: str) -> bool:
-    """SR-703: whether the trial lets a write of the locked ``rel`` go on. A file made read-only
-    before the trial becomes writable again."""
-    if not relaxed(root):
-        return False
-    _chmod(root, [rel], True)
-    return True
 
 
 def frozen(root: Path | str, rel: str) -> str:

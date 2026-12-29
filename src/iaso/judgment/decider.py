@@ -590,7 +590,8 @@ class DeciderBackend:
         """From now on ``contradiction`` gives the logged verdict of a pair judged before: the
         same texts and question, by the model configured now or its fallback. For the clarify
         gate, whose rerun after a rate limit asks only the pairs not judged yet."""
-        self._kept = [e.payload for e in self.core.log_read("events", ["judgment"])
+        self._kept = [e.payload for e in self.core.log_read("events", ["judgment"],
+                                                              having=['"contradiction"'])
                       if e.payload.get("action") == "contradiction"
                       and any(same_version(e.payload.get("model_version"), model)
                               for model in (self.model, self.fallback_model))]

@@ -36,7 +36,7 @@ from functools import cache, cached_property, partial
 from pathlib import Path
 from typing import Any
 
-from iaso import guards, trial
+from iaso import guards, levels
 from iaso.approvals import approval_items
 from iaso.contracts import Applied, Job
 from iaso.guards import NORMAL_GUARDS
@@ -912,9 +912,12 @@ def to_ask(core: Any, session: str) -> list[Mapping[str, Any]]:
     back wait (SR-336 EX-2), and only those on records this checkout's branch changes (SR-361:
     the rest wait in /iaso status). One list for clarify and the stop hook. The end-of-turn
     reminder brings up an unchanged set of open questions once (``stop._questions_line``); a
-    dismissal is recorded nowhere."""
+    dismissal is recorded nowhere. Where the owner is not asked (``levels``) the list is empty
+    and the agent settles each itself; the question stays open and listed."""
     from iaso import questions, study
 
+    if levels.off("ask.judge", core.root):
+        return []
     later = study.first_keys(Path(core.root), session) | _typed_unread(core)
     ours = work_ids(core)
     read = QuestionRead(core)   # SR-592: every record's status and the log read once
@@ -932,7 +935,26 @@ def to_ask(core: Any, session: str) -> list[Mapping[str, Any]]:
     if ours and session != files.CLI_SESSION:
         have = {q.get("key") for q in asked} | set(owner)   # owned ones are their session's
         asked += [q for q in _cli_questions(core, ours, read) if q.get("key") not in have]
-    return [q for q in asked if q.get("key") not in later and askable(q, ours)]
+    return put_to_owner("ask.judge", core.root, [
+        q for q in asked if q.get("key") not in later and askable(q, ours)])
+
+
+def put_to_owner(name: str, root: Any,
+                 asked: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """Those of ``asked`` the owner gets; where the check ``name`` does not block, none, and the
+    agent is told to settle each, with what iaso recommends."""
+    out = []
+    for q in asked:
+        labels = [str(o.get("label") or "") for o in q.get("options") or ()
+                  if isinstance(o, Mapping)]
+        best = next((x for x in labels if "(recommended)" in x.lower()), "")
+        text = " ".join(str(q.get("question") or "").split())
+        hint = (f"iaso's judge is unsure: {text}" + (f" iaso suggests: {best}." if best else "")
+                + " Settle it yourself from the owner's words, and note your choice in one line "
+                  "of your reply")
+        if levels.stop(name, text or "a question", root, about=str(q.get("key")), hint=hint):
+            out.append(q)
+    return out
 
 
 def askable(q: Mapping[str, Any], ours: set[str]) -> bool:
@@ -1792,7 +1814,8 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
     dropped: dict[str, list[str]] = {}      # SR-496: record id -> guards a new path drops
     limits: dict[str, list[str]] = {}       # SR-703: record id -> limits the owner never said
     only_limits: set[str] = set()           # ... and nothing else found on them
-    as_they_stand = trial.on("readings")
+    # nobody asks the owner about a limit they never said: the agent drops it
+    as_they_stand = levels.level("ask.judge", core.root) != levels.BLOCK
     guarded: dict[str, str] = {}            # SR-496: record id -> the guard findings on it
     for raw in answer.get("verdicts") or ():
         if not isinstance(raw, Mapping) or str(raw.get("id")) not in asked:
@@ -1826,7 +1849,7 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
                    "score": confidence if verdict == "supported" else 0,
                    "model": str(raw.get("model") or model), "premise_digest": digest}
         payload.update({k: bool(raw[k]) for k in ("clear", "answer_corrects") if k in raw})
-        if item["id"] in limits:    # what the landing lists (``trial_list.other_lines``)
+        if item["id"] in limits:    # what the landing lists (``let_through.other_lines``)
             payload["limits"] = narrowing
         if item["id"] in in_sets:   # the set it was judged in: a send-back counts in that set
             payload["set"] = set_of.get(item["id"], item["id"])

@@ -59,6 +59,7 @@ fi
 state=
 while IFS= read -r line || [ -n "$line" ]; do state="$state$line"; done < "$file"
 case "$state" in
+  *'"holds": "no"'*) exit 0 ;;   # this check only warns here: iaso's edit hook says it
   *'"state": "closed"'*|*'"state":"closed"'*) ;;
   *) exit 0 ;;
 esac
@@ -66,6 +67,7 @@ reason=${state#*\"reason\"}
 reason=${reason#*\"}
 reason=${reason%%\"*}
 case "$reason" in
+  "intent change:"*) exit 0 ;;   # closed by an older iaso: that stop is gone (SR-225)
   ""|*\*) reason="your request is still being checked" ;;
 esac
 printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"iaso: edits are on hold until the owner has answered: '"$reason"'. Run iaso clarify --wait, show the owner what it returns, and do not build until they have answered."}}'

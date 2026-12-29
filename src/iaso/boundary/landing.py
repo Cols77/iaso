@@ -23,7 +23,7 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import UTC
 from pathlib import Path
 from typing import Any
@@ -32,7 +32,8 @@ from iaso.paths import state_dir
 
 _ID = re.compile(r"^(?:INT|SR|DEC|FEAT|NC)-\d+$")
 # kinds that state a setting or a gate: never compacted, whatever their age
-# a revocation in the archive would no longer take its approval back in another clone (SR-539)
+# a revocation in the archive would no longer take its approval back in another clone (SR-539),
+# so it goes there only together with it (``_undone``)
 NEVER = frozenset({"config", "judge-setup", "calibration", "gate", "intent-gate", "revocation"})
 # shortcut: only these record-less kinds are compacted by age (no hook reads them by age);
 # widen once every hook reader of another kind is known not to need its old entries
@@ -48,6 +49,11 @@ def _git(root: Path, *args: str) -> str:
 
 def marker(root: Path, head: str) -> Path:
     return state_dir(Path(root)) / "cache" / "landed" / f"{head}.json"
+
+
+def checked_note(root: Path, head: str) -> Path:
+    """What says ``head`` passed its merge check until the job's own marker is there."""
+    return marker(root, head).with_suffix(".checked")
 
 
 def tidy_subject(head: str) -> str:
@@ -140,8 +146,13 @@ def spawn(root: Path, head: str, before: str, checked: bool = False) -> bool:
         return False
     try:
         from iaso.background import launch
+        from iaso.understand import files
         from iaso.understand.cmd_intent import own_session
 
+        if checked:     # report-b83aebee: a job that is killed leaves no marker of its own
+            files.write_json_atomic(checked_note(root, head), {
+                "line": f"iaso: landing {head[:12]}: its merge check let it through",
+                "head": head, "before": before, "checked": True})
         merged_by = own_session()
         launch([sys.executable, "-m", "iaso.boundary.landing", "--head", head,
                 "--before", before, *(["--checked"] if checked else []),
@@ -216,16 +227,19 @@ def _command_lines() -> str | None:
         return None
 
 
-def _in_use(path: Path) -> bool:
-    """A running process works inside ``path`` (an evaluator's agent or its checks), or names
-    it in its command line or environment (a pytest run's ``--basetemp``, a coverage run's
-    ``IASO_COV_DATA``; report-52fb1885; report-46f59b26). Linux reads /proc; macOS asks lsof
-    for each working folder and ``ps`` for command lines and environments; Windows asks for
-    command lines (shortcut: it cannot read another process's environment, and it refuses to
-    remove a held working folder anyway)."""
-    needle = str(path).encode()
-    darwin = sys.platform == "darwin"
-    if darwin:                                      # no /proc: lsof lists each cwd
+def works_in(path: Path) -> bool:
+    """A running process has ``path``, or a folder in it, as its working folder; also when the
+    system cannot tell. Linux reads /proc, macOS asks lsof; Windows refuses to rename a folder
+    a process works in, even to its own name (shortcut: a folder inside it is not seen there)."""
+    if sys.platform == "win32":
+        try:
+            os.rename(path, path)
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return True
+        return False
+    if sys.platform == "darwin":
         try:
             listed = subprocess.run(["lsof", "-d", "cwd", "-Fn"], capture_output=True,
                                     text=True, errors="replace", timeout=60).stdout
@@ -234,30 +248,45 @@ def _in_use(path: Path) -> bool:
         cwds = [Path(line[1:]) for line in listed.splitlines() if line.startswith("n")]
         if not cwds:
             return True
-    elif sys.platform == "win32":
-        cwds = []
     else:
         cwds = Path("/proc").glob("[0-9]*/cwd")
-    for proc in cwds:
+    for cwd in cwds:
         try:
-            here = proc.resolve()
+            if cwd.resolve().is_relative_to(path):
+                return True
         except OSError:
             continue
-        if here == path or path in here.parents:
-            return True
-        for name in () if darwin else ("cmdline", "environ"):
+    return False
+
+
+def _in_use(path: Path) -> bool:
+    """A running process works inside ``path`` (an evaluator's agent or its checks), or names
+    it in its command line or environment (a pytest run's ``--basetemp``, a coverage run's
+    ``IASO_COV_DATA``; report-52fb1885; report-46f59b26). Linux reads /proc; macOS asks ``ps``
+    for command lines and environments; Windows asks for command lines (shortcut: it cannot
+    read another process's environment)."""
+    if works_in(path):
+        return True
+    needle = str(path).encode()
+    for name in ("cmdline", "environ"):
+        for said in Path("/proc").glob(f"[0-9]*/{name}"):
             try:
-                if needle in (proc.parent / name).read_bytes():
+                if needle in said.read_bytes():
                     return True
             except OSError:
                 continue
     text = _command_lines()
-    if darwin:                                      # cannot tell: the folder stays
+    if sys.platform == "darwin":                    # cannot tell: the folder stays
         return text is None or not text.strip() or str(path) in text
     return text is not None and str(path) in text
 
 
-def sweep_eval_scratch(root: Path, older_than_s: float = 86400, *,
+SCRATCH = ("iaso-eval-*", "iaso-proof-*", "iaso-cov-*", "iaso-pytest-*",
+           "pytest-of-*/pytest-[0-9]*")
+
+
+def sweep_eval_scratch(root: Path, older_than_s: float = 86400,
+                       names: Sequence[str] = SCRATCH, *,
                        now: float | None = None) -> list[str]:
     """Report report-0ab44aff, SR-301: the evaluator's leftover ``iaso-eval-*`` folders in the
     temp folder, untouched for a day, are removed unless one holds a worktree of this repository
@@ -271,9 +300,7 @@ def sweep_eval_scratch(root: Path, older_than_s: float = 86400, *,
     held = worktrees(root)
     gone: list[str] = []
     tmp = Path(tempfile.gettempdir())
-    found = [*tmp.glob("iaso-eval-*"), *tmp.glob("iaso-proof-*"), *tmp.glob("iaso-cov-*"),
-             *tmp.glob("iaso-pytest-*"), *tmp.glob("pytest-of-*/pytest-[0-9]*")]
-    for path in sorted(found):
+    for path in sorted(p for name in names for p in tmp.glob(name)):
         try:
             if not path.is_dir() or path.is_symlink() or path.stat().st_mtime >= cutoff:
                 continue
@@ -448,11 +475,36 @@ def _evidence_kept(entries: list[Any], alive: Callable[[str], bool] = lambda n: 
         or any(str(n.get("id")) in regressed for n in e.payload.get("nodes") or ()))}
 
 
+def _undone(core: Any) -> dict[str, set[str]]:
+    """DEC-1196: each undo that counts, and each approval wholly taken back -> the entries it
+    may only be archived with: the undo's approvals, the approval's undos."""
+    from iaso.confirm import checked
+    from iaso.ownerstore import versions
+
+    given: dict[tuple[str, str], list[Any]] = {}
+    left: dict[str, set[tuple[str, str]]] = {}      # approval -> the versions nothing took back
+    out: dict[str, set[str]] = {}
+    for entry, problem in checked(core):
+        named = versions(entry)
+        if entry.kind == "approval":
+            left[entry.name] = named
+            for version in named:
+                given.setdefault(version, []).append(entry.name)
+        elif problem is None and named and all(v in given for v in named):
+            for version in named:
+                for name in given[version]:
+                    left[name] = left[name] - {version}
+                    out.setdefault(entry.name, set()).add(name)
+                    out.setdefault(name, set()).add(entry.name)
+    return {name: others for name, others in out.items() if not left.get(name)}
+
+
 def compaction(core: Any, since_at: str, tracked: set[str],
                pending: Collection[str] = ()) -> list[str]:
     """The committed entry files (``kind/file``) older than the records they served: every
     record they name superseded or retired; test-run evidence a newer run replaced; an entry
-    of a ``BY_AGE`` kind naming no record, older than ``since_at``. An entry a staying entry
+    of a ``BY_AGE`` kind naming no record, older than ``since_at``; an undo together with every
+    approval it took back (``_undone``), their records in force or not. An entry a staying entry
     cites (its digest, or its payload's ``digest``) stays, and so on down the chain. A record
     of ``pending`` (an in-flight branch's, SR-301) is not retired for being absent here."""
     from iaso import log
@@ -468,11 +520,17 @@ def compaction(core: Any, since_at: str, tracked: set[str],
     evidence = [e for e in core.log_read("evidence") if "/" in e.name]
     runs = [e for e in evidence if e.kind == "test-run"]
     kept_runs = _evidence_kept(runs, lambda n: (Path(core.root) / n.split("::")[0]).exists())
-    live = [e for e in [*core.events(), *evidence] if ":" not in e.name]
+    live = [e for e in [*core.events(), *core.events_of(log.BULK_KINDS), *evidence]
+            if ":" not in e.name]
+    here = {e.name for e in live}
     moving: dict[str, Any] = {}
+    undone = _undone(core)
+    paired: dict[str, set[str]] = {}    # moves for no other reason -> what must move with it
     for entry in live:
         telemetry = entry.kind in log.TELEMETRY_KINDS   # local files: tracked or not
-        if (entry.name not in tracked and not telemetry) or entry.kind in NEVER:
+        if entry.name not in tracked and not telemetry:
+            continue
+        if entry.kind in NEVER and entry.name not in undone:
             continue
         named = named_records(entry.payload)
         if telemetry:
@@ -485,12 +543,15 @@ def compaction(core: Any, since_at: str, tracked: set[str],
             move = all(gone(i) for i in named)
         else:
             move = entry.kind in BY_AGE and entry.at < since_at
+        if entry.name in undone and (not move or entry.kind in NEVER):
+            move, paired[entry.name] = True, undone[entry.name] & here
         if move:
             moving[entry.name] = entry
     cited = {r for e in live if e.name not in moving for r in _refs(e.payload)}
     while True:
         back = [n for n, e in moving.items()
-                if e.digest in cited or e.payload.get("digest") in cited]
+                if e.digest in cited or e.payload.get("digest") in cited
+                or paired.get(n, set()) - moving.keys()]
         if not back:
             break
         for name in back:
@@ -920,6 +981,7 @@ def lines(root: Path, workflow: str = "", session: str = "") -> list[tuple[str, 
     """``(key, text)`` for the next turn: the latest landing's line, the notes for the session
     that landed, then the open debug cases (SR-300) with how many were resolved; ``workflow``
     names the shipped workflow (SR-385)."""
+    from iaso import levels
     from iaso.understand import summary
 
     folder = state_dir(Path(root)) / "cache" / "landed"
@@ -940,11 +1002,14 @@ def lines(root: Path, workflow: str = "", session: str = "") -> list[tuple[str, 
     for case in _unpicked(root):     # SR-514: a model chooser waits for the owner
         ask = case["question"]
         labels = "; ".join(f"{o['label']} ({o['description']})" for o in ask["options"])
-        out.append((f"model-pick:{case['id']}:{len(labels)}",
-                    f"iaso: {case['id']} waits for the owner's model pick. Ask it once with "
-                    f"the question tool, the question text exactly as: {ask['question']} "
-                    f"Options (label exactly, with its description): {labels}. Nothing else "
-                    "to do: iaso runs the case again on the answer."))
+        said = (f"iaso: {case['id']} waits for the owner's model pick. Ask it once with "
+                f"the question tool, the question text exactly as: {ask['question']} "
+                f"Options (label exactly, with its description): {labels}. Nothing else "
+                "to do: iaso runs the case again on the answer.")
+        if levels.stop("ask.model", said, root, about=str(case["id"]), hint=(
+                f"iaso's fixer gave up on {case['id']}. If your work needs it, fix it yourself "
+                f"from iaso debug show {case['id']}")):
+            out.append((f"model-pick:{case['id']}:{len(labels)}", said))
     open_rows, resolved = summary.open_cases(root)
     if open_rows:
         out.append((f"cases:{len(open_rows)}:{resolved}",

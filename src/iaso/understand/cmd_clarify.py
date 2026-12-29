@@ -57,14 +57,11 @@ UNMATCHED = "Ask these questions as given; the last answer matched none of them.
 JUDGING = ("iaso's judge is still reading the records in the background; go on with the "
            "work: its questions reach you as text.")
 APPROVED = "approved on your behalf: {title} (judge-approved, {by}, {score})"
-HELD = ("iaso: edits are held ({reason}) because your message \"{fragment}\" may change a "
-        "confirmed record and no intent loop ran for it. Reading, searching, tests and cloud "
-        "runs still work. /iaso intent opens the loop; the owner's /iaso go releases.")
 
 
 @dataclasses.dataclass
 class Outcome:
-    state: str           # ready | ask | couldnt_check | waiting | held
+    state: str           # ready | ask | couldnt_check | waiting
     digest: str = ""
     lines: list[str] = dataclasses.field(default_factory=list)
     questions: list[dict[str, Any]] = dataclasses.field(default_factory=list)
@@ -76,23 +73,6 @@ class Outcome:
 
 
 _BARE_COMMAND = re.compile(r"/\S+")
-
-
-def prompt_fragment(root: Any, session: str, digest: str, width: int = 60) -> str:
-    """The start of the owner message a hold was made for, to name it in the hold's text."""
-    import json
-
-    from iaso.api import open_core
-
-    try:
-        for line in open_core(Path(root)).paths.prompt_lines():
-            entry = json.loads(line)
-            if entry.get("digest") == digest and entry.get("session") == session:
-                text = " ".join(str(entry.get("text") or "").split())
-                return text if len(text) <= width else text[:width].rstrip() + "..."
-    except Exception:  # noqa: BLE001 - the text only names the message
-        pass
-    return "your last message"
 
 
 def latest_prompt(core: Any, session: str | None) -> Mapping[str, Any] | None:
@@ -195,7 +175,7 @@ def _open_questions(core: Any, session: str) -> list[Mapping[str, Any]]:
     (one per principle, SR-361): all asked at once with the question tool, never as prose."""
     from iaso.understand import judge
 
-    gaps = clarify.gap_questions(core, session)
+    gaps = judge.put_to_owner("ask.request", core.root, clarify.gap_questions(core, session))
     keys = {g["key"] for g in gaps}
     return [*gaps, *(q for q in _by_principle(judge.to_ask(core, session))
                      if q.get("key") not in keys)]
@@ -293,10 +273,6 @@ def _outcome_from_state(core: Any, session: str, digest: str) -> Outcome:
         if held.message_digest == digest and held.reason == clarify.GATE_REASON_COULDNT:
             return Outcome("couldnt_check", digest, _couldnt_lines(core, WHY_DEFAULT))
         return Outcome("ready", digest, [READY])
-    reason = held.reason
-    if reason.startswith(gate.INTENT_CHANGE):   # SR-225: the check found a request that changes
-        return Outcome("held", digest, [HELD.format(
-            reason=reason, fragment=prompt_fragment(core.root, session, digest))])
     return Outcome("waiting", digest, [WAITING])
 
 
@@ -338,12 +314,18 @@ def wait(core: Any, session: str | None = None, *, timeout: float | None = None,
         return _with_asks(core, session or "default", Outcome("ready", "", [READY]))
     session = str(logged.get("session") or session or "default")
     digest = str(logged["digest"])
+    from iaso import levels
     from iaso.awareness import edit_conflict
+    from iaso.understand import judge
 
-    pending_edits = edit_conflict.questions(root, session)
+    pending_edits = judge.put_to_owner("ask.version", root,
+                                       edit_conflict.questions(root, session))
     if pending_edits:
         return _ask(core, session, digest, [*pending_edits, *_open_questions(core, session)], [])
     limit = float(timeout if timeout is not None else core.config.understand.clarify_wait_s)
+    if levels.off("ask.request", root) and not gate.is_closed(root, session):
+        return _judged(core, session, digest, _since(core, session, logged),
+                       str(logged.get("at") or ""))
     if clarify.commanded_words(str(logged.get("text") or "")) is None:
         # SR-171: no commanded check of this message; one still holding the gate keeps its digest
         held = gate.state(root, session)
@@ -351,8 +333,6 @@ def wait(core: Any, session: str | None = None, *, timeout: float | None = None,
             return _judged(core, session, digest, _since(core, session, logged),
                            str(logged.get("at") or ""))
         digest = held.message_digest
-        if held.reason.startswith(gate.INTENT_CHANGE):   # SR-378 EX-3: the prompt hook held it;
-            return _outcome_from_state(core, session, digest)   # no check runs for it
     if gate.state(root, session).message_digest != digest and not gate.is_closed(root, session):
         gate.close(root, session, digest, clarify.GATE_REASON_CHECKING)   # no hook closed it
     if not gate.is_closed(root, session):
@@ -424,6 +404,9 @@ def run(command: str, argv: list[str]) -> int:
 
     core = open_core(resolve_root(args.root))
     stream = sys.stderr
+    from iaso import levels
+
+    levels.SESSION = args.session or levels.SESSION
     outcome = wait(core, args.session, timeout=args.timeout, stream=stream)
     from iaso.stale import SESSION_ENV, current_session
     from iaso.understand import cmd_intent
@@ -433,5 +416,6 @@ def run(command: str, argv: list[str]) -> int:
     logged = latest_prompt(core, session) or {}
     outcome = cmd_intent.ready_in_loop(
         Path(core.root), str(logged.get("session") or session or "default"), outcome)
+    outcome.lines = [*outcome.lines, *levels.hints(core.root)]
     emit(outcome.as_json() if args.as_json else outcome.lines, args.as_json)
     return 0

@@ -26,8 +26,11 @@ class ForeignHookError(RuntimeError):
 
 
 def hook_path(root: Path) -> Path:
+    from iaso.launcher import repo_hooks_env
+
     out = subprocess.run(["git", "rev-parse", "--git-path", "hooks/pre-push"], cwd=root,
-                         capture_output=True, text=True, check=True, encoding="utf-8")
+                         env=repo_hooks_env(), capture_output=True, text=True, check=True,
+                         encoding="utf-8")
     path = Path(out.stdout.strip())
     return path if path.is_absolute() else Path(root) / path
 

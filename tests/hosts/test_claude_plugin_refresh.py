@@ -3,16 +3,21 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 import pytest
+from fakecommand import system_path, write_command
 
 from iaso.hosts.claude_code import plugin_refresh as pr
 
 pytestmark = pytest.mark.sr("SR-619")
+
+SAYS = ("import sys\nwith open({calls!r}, 'a') as out:\n"
+        "    out.write(' '.join(sys.argv[1:]) + '\\n')\n")
 
 
 @pytest.fixture
@@ -26,13 +31,10 @@ def env(tmp_path: Path, monkeypatch):
     (config / "plugins" / "installed_plugins.json").write_text(json.dumps(entries), "utf-8")
     calls = tmp_path / "calls.txt"
     bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    fake = bin_dir / "claude"
-    fake.write_text(f'#!/bin/sh\necho "$@" >> {calls}\n', "utf-8")
-    fake.chmod(0o755)
+    write_command(bin_dir, "claude", SAYS.format(calls=str(calls)))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config))
     monkeypatch.setenv("CLAUDE_PLUGIN_ROOT", str(plugin))
-    monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin")
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{system_path()}")
     root = tmp_path / "repo"
     root.mkdir()
     return root, config, calls
@@ -68,10 +70,10 @@ def test_every_session_start_checks_in_the_background(env) -> None:
 def test_sessions_starting_together_share_one_check(env, tmp_path: Path) -> None:
     root, _, calls = env
     release = tmp_path / "release"
-    fake = tmp_path / "bin" / "claude"      # an update that runs until released (30 s at most)
-    fake.write_text(f'#!/bin/sh\necho "$@" >> {calls}\n'
-                    f'for i in $(seq 300); do [ -e {release} ] && exit; sleep 0.1; done\n',
-                    "utf-8")
+    # an update that runs until released (30 s at most)
+    write_command(tmp_path / "bin", "claude", SAYS.format(calls=str(calls)) + (
+        "import os, time\nfor _ in range(300):\n"
+        f"    if os.path.exists({str(release)!r}):\n        break\n    time.sleep(0.1)\n"))
     roots = [tmp_path / f"copy{i}" for i in range(10)]
     for each in roots:
         each.mkdir()
@@ -82,6 +84,42 @@ def test_sessions_starting_together_share_one_check(env, tmp_path: Path) -> None
     time.sleep(1)
     assert _start(root).wait(timeout=30) == 0
     assert len(_calls(calls, 2)) == 2       # the next session start checks again
+
+
+def test_only_this_projects_own_install_is_updated(env, tmp_path: Path, monkeypatch) -> None:
+    """report-73b22d98: installs of one version share a folder, and the first one listed, of
+    another project, was updated in place of this one's."""
+    root, config, calls = env
+    listed = config / "plugins" / "installed_plugins.json"
+    entry = json.loads(listed.read_text("utf-8"))["plugins"]["iaso@iaso"][0]
+    other = tmp_path / "other"
+    other.mkdir()
+
+    def installs(*entries: dict) -> None:
+        listed.write_text(json.dumps({"plugins": {"iaso@iaso": [{**entry, **e}
+                                                                for e in entries]}}), "utf-8")
+
+    (tmp_path / "bin" / "claude").write_text(f'#!/bin/sh\necho "$PWD $@" >> {calls}\n', "utf-8")
+    installs({"scope": "local", "projectPath": str(other)},
+             {"scope": "project", "projectPath": str(root)})
+    assert _start(root).wait(timeout=30) == 0
+    mine = f"{root} plugin update iaso@iaso -s project"
+    assert _calls(calls, 1) == [mine]
+    # a git worktree of the project runs the project's install
+    copy = tmp_path / "copy"
+    for args in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q",
+                                  "--allow-empty", "-m", "x"],
+                 ["worktree", "add", "-q", str(copy)]):
+        subprocess.run(["git", *args], cwd=root, check=True)
+    time.sleep(0.5)     # the fake update ends
+    assert _start(copy).wait(timeout=30) == 0
+    assert _calls(calls, 2) == [mine] * 2
+    # with no install of its own, nobody else's is touched
+    installs({"scope": "local", "projectPath": str(other)})
+    time.sleep(0.5)
+    assert _start(root).wait(timeout=30) == 0
+    time.sleep(1)
+    assert _calls(calls, 2) == [mine] * 2
 
 
 def test_an_update_on_disk_is_told_once_a_restart_is_needed(env) -> None:

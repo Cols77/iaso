@@ -32,20 +32,14 @@ def is_closed(root: Path, session: str) -> bool:
 
 def close(root: Path, session: str, digest: str, reason: str = "") -> GateState:
     """Close the gate for the owner message ``digest`` (the prompt hook's act)."""
+    from iaso import levels
+
     closed = GateState(state="closed", message_digest=digest, reason=reason, since=_now())
-    files.write_json_atomic(files.gate_path(Path(root), session), files.gate_to_json(closed))
+    # gate.sh, the shell half of the check, reads no levels: this file tells it to let edits go on
+    goes_on = levels.level("guard.request-check", root) != levels.BLOCK
+    files.write_json_atomic(files.gate_path(Path(root), session), {
+        **files.gate_to_json(closed), **({"holds": "no"} if goes_on else {})})
     return closed
-
-
-def refresh(root: Path, session: str, digest: str, reason: str) -> bool:
-    """Change the reason of a gate that is closed for exactly this message (a late result for
-    an older message leaves the newer message's gate alone)."""
-    current = state(root, session)
-    if current.state != "closed" or current.message_digest != digest:
-        return False
-    files.write_json_atomic(files.gate_path(Path(root), session), files.gate_to_json(
-        GateState(state="closed", message_digest=digest, reason=reason, since=current.since)))
-    return True
 
 
 def open(core: Any, session: str, digest: str, by: str, reason: str = "",  # noqa: A001
@@ -105,31 +99,3 @@ def problems(core: Any) -> list[str]:
             out.append(f"the check before building is open in session {path.parent.name} "
                        "but the log has no record that iaso opened it")
     return out
-
-
-# SR-225: the reason prefix of a gate the clarify job keeps closed on a request that changes
-# a confirmed record while no intent loop ran for it; the owner's /iaso go releases it too
-INTENT_CHANGE = "intent change:"
-
-RELEASE_WORDS = {"typed": "the owner typed the release"}
-
-
-def failed_check_open(root: Path, session: str) -> bool:
-    """The gate is closed on an intent change (SR-196): the closure the owner may release
-    (a failed check holds nothing, SR-225 EX-9)."""
-    current = state(Path(root), session)
-    if current.state != "closed":
-        return False
-    return current.reason.startswith(INTENT_CHANGE)
-
-
-def release(core: Any, session: str, via: str, *, digest: str = "") -> bool:
-    """Open the gate held on an intent change because the owner typed ``/iaso go`` (``via``
-    is ``typed``; the caller checked the logged prompt). No other route exists, and a gate
-    closed by a card's questions is not released this way."""
-    if via not in RELEASE_WORDS or not failed_check_open(Path(core.root), session):
-        return False
-    held = state(Path(core.root), session).message_digest
-    note = RELEASE_WORDS[via] + (f" ({digest.removeprefix('sha256:')[:12]})" if digest else "")
-    return open(core, session, held, f"release:{via}", note,
-                {"prompt_digest": digest} if digest else None)

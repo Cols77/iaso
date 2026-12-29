@@ -117,8 +117,7 @@ def test_no_module_computes_record_numbers_outside_store_and_ids() -> None:
     assert offenders == []
 
 
-def test_iaso_capture_reserves_once_per_prefix(root: Path, tmp_path: Path,
-                                                monkeypatch) -> None:
+def test_iaso_capture_reserves_once(root: Path, tmp_path: Path, monkeypatch) -> None:
     from iaso.ids import ref as ref_mod
 
     messages: list[str] = []
@@ -132,4 +131,4 @@ def test_iaso_capture_reserves_once_per_prefix(root: Path, tmp_path: Path,
     doc = tmp_path / "doc.json"
     doc.write_text(json.dumps(DOC), encoding="utf-8")
     assert cli(root, "capture", "--file", str(doc)) == 0
-    assert messages == ["iaso: reserve SR-005, SR-006", "iaso: reserve DEC-003"]
+    assert messages == ["iaso: reserve SR-005, SR-006, DEC-003"]

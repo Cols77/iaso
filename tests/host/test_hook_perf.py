@@ -32,10 +32,10 @@ def own_copy(tmp_path_factory: pytest.TempPathFactory) -> Path:
     root = tmp_path_factory.mktemp("own") / "iaso"
     try:
         _git(REPO, "rev-parse", "--git-dir")
-        _git(root.parent, "clone", "-q", "--local", "-c", "core.autocrlf=false", str(REPO),
-             str(root))
     except (OSError, subprocess.CalledProcessError):
         pytest.skip("not a git checkout")
+    # no --local: with it git fails, instead of copying, when the temp folder is on another disk
+    _git(root.parent, "clone", "-q", "-c", "core.autocrlf=false", str(REPO), str(root))
     if not (root / ".iaso" / "requirements").is_dir():
         pytest.skip("no iaso records in this checkout")
     from iaso.verify.testmap import build_map

@@ -147,8 +147,8 @@ def test_intent_change_flag_on_confirmed_record_with_change_words(records: Path,
     backend = FakeBackend()
     out = _run(records, hook_input, "approvals should now stay after an edit, SR-004",
                backend=backend)
-    assert ("iaso: this may change SR-004 (confirmed). If it does, read back the change and "
-            "ask before editing; if not, proceed.") in out
+    assert ("iaso: this may change SR-004 (confirmed). If it does, ask the owner about it "
+            "now, naming the record and the change; edits go on meanwhile. If not, proceed.") in out
     assert backend.calls and backend.calls[0][1] == ("SR-004",)
     flags = (records / ".iaso" / "session" / "intent_flags.jsonl").read_text("utf-8")
     assert json.loads(flags.splitlines()[0])["subject"] == "SR-004"
@@ -166,7 +166,8 @@ def test_compare_line_when_confirmed_records_injected(records: Path, hook_input)
     _confirm(records, "SR-003")
     out = _run(records, hook_input, "SR-003 links are fine as they are")
     assert ("iaso: compare this request with the confirmed examples of SR-003; if it "
-            "contradicts or extends them, read back the change and ask before editing.") in out
+            "contradicts or extends them, ask the owner about it now; edits go on "
+            "meanwhile.") in out
     assert "this may change" not in out
 
 

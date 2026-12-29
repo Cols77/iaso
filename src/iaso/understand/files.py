@@ -142,7 +142,10 @@ def gate_to_json(gate: GateState) -> dict[str, Any]:
 def gate_from_json(data: Any) -> GateState:
     if not isinstance(data, Mapping):
         return GateState()
-    return GateState(state="closed" if data.get("state") == "closed" else "open",
+    # an "intent change:" closure is an older iaso's: that stop is gone (SR-225)
+    closed = data.get("state") == "closed" \
+        and not str(data.get("reason", "")).startswith("intent change:")
+    return GateState(state="closed" if closed else "open",
                      message_digest=str(data.get("message_digest", "")),
                      reason=str(data.get("reason", "")), since=str(data.get("since", "")))
 

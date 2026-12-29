@@ -76,6 +76,7 @@ ROUTES: dict[str, str] = {
     "study": "iaso.study.cli",
     "evaluate": "iaso.evaluate.cli",   # INT-105: the benchmark
     "heavy": "iaso.heavy", "landing": "iaso.landing",   # SR-386: sessions
+    "levels": "iaso.levels",   # how hard each check bites: block, warn or off
     "ideas": "iaso.ideas", "overview": "iaso.overview",   # INT-182: draft ideas; the state
     "workcopy": "iaso.workcopy",   # SR-532: the one command that makes a work copy
 }
@@ -101,6 +102,7 @@ records and integrity:
   validate     check records, links and logs (--merge BASE: the merge boundary); alias check
   heavy        run a command under the one-heavy-job lock: iaso heavy -- <command...>
   landing      the landing queue and board: add|wait|ready|next|done <branch>
+  levels       how hard each check and question bites here, and what it caught; levels set
   ideas        the draft ideas by priority: ideas [--closed] | add <words> --why WHY
   overview     where the project stands: intents, landings, questions, faults and ideas
   status       counts, drift, what awaits you, judge approvals (--card: the card)
@@ -264,6 +266,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args[0] == "--version":
         print(f"iaso {__version__}")
         return 0
+    # what a host's hook runs, and the processes it leaves work to
+    if args[0] in ("hook", "turn", "map") or args[:2] in (
+            ["understand", "backlog"], ["understand", "worker"]):
+        from iaso.launcher import repo_hooks_off
+
+        with repo_hooks_off():
+            return _command(args)
+    return _command(args)
+
+
+def _command(args: list[str]) -> int:
     command = args[0]
     module_name = ROUTES.get(command)
     if module_name is None:

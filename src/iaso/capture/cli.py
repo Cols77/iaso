@@ -298,7 +298,7 @@ def cmd_spec(command: str, argv: list[str]) -> int:
 
     parser = _parser(command, "An escalated spec (an INT with mode escalated and members): "
                      "show prints every member in full with the set hash; state says whether "
-                     "the judge approved each record; ask prints, during the trial, the one "
+                     "the judge approved each record; ask prints the one "
                      "question about the requirements that hold a landing.")
     parser.add_argument("action", choices=["show", "state", "ask"])
     parser.add_argument("anchor", metavar="INT", nargs="?")

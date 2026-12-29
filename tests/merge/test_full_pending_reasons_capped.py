@@ -53,7 +53,7 @@ def test_report_verification_line_caps_its_reasons(waived):
                     "full_pending_reasons": REASONS}
     merge_report = SimpleNamespace(
         verification=verification, full_run={"needed": True, "reasons": REASONS},
-        base="main", failing={}, unverified={}, regressions=[])
+        base="main", failing={}, unverified={}, regressions=[], soft=())
     lines = report._verification_lines(merge_report, lambda record_id, item: "")
     pending = [line for line in lines if "full verification pending" in line]
     assert len(pending) == 1

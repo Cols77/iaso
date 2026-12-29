@@ -522,9 +522,32 @@ def ask_now(conflict: Any) -> str:
     return f"{EARLY_ASK.format(id=conflict.record)} {question(conflict)}"
 
 
+def early_hint(conflict: Any) -> str:
+    """What the agent is told of ``conflict`` where the owner is not asked."""
+    return (f"{conflict.record} says something else on {conflict.branch}: \"{conflict.theirs}\". "
+            "Go on with the wording you judge best, one that keeps both where it can, and say in "
+            "your reply which you took; the merge settles the two")
+
+
+MERGE_HINT = ("a merge left two versions of {titles}. Write one version that keeps what both ask "
+              "for (iaso conflict propose), and say in your reply what you chose")
+
+
+def version_asks(root: Any, asks: Sequence[str], hint: str) -> list[str]:
+    """``asks``, the lines that have the agent ask the owner which version to keep, where they
+    are asked at all (``levels``); else none, and the agent gets ``hint``."""
+    from iaso import levels
+
+    return [a for a in asks if levels.stop("ask.version", a, root, hint=hint)]
+
+
 EARLY_ASK = ("iaso: only the owner can settle this; run `iaso conflict ask {id}` and pass the "
              "question it prints to the question tool word for word (their pick is bound to "
              "that question); choose nothing yourself:")
+EARLY_UNRAISED = ("iaso: the records are written: do not run this capture again. git cannot write "
+                  "in this shell, so the decision that asks the owner which version holds is not "
+                  "written yet: run {asks}, which writes it and prints its question; what is "
+                  "left at the end of the turn iaso writes then")
 ASKED_FILE = "early_questions.json"   # per session: the early questions handed to the agent
 
 
@@ -539,6 +562,16 @@ def _shown(options: Any) -> list[list[str]]:
     return [[" ".join(str(o.get("label") or "").split()),
              " ".join(str(o.get("description") or "").split())]
             for o in options or [] if isinstance(o, Mapping)]
+
+
+def _shown_as(options: Any, filed: Any) -> bool:
+    """``options``, as a host's question tool showed them, are the ``filed`` ones. Hermes's
+    ``clarify`` shows labels alone: they must match in order, and the versions the owner chose
+    between are then in the question's own words, which its key binds."""
+    shown = _shown(options)
+    if any(description for _label, description in shown):
+        return shown == filed
+    return [label for label, _ in shown] == [label for label, _ in filed or ()]
 
 
 def filed_options(early: Early) -> list[dict[str, str]]:
@@ -575,7 +608,7 @@ def answer_problem(core: Any, payload: Mapping[str, Any],
         return "owner-answer approval is of no early decision"
     question = " ".join(str(record.fields.get("question") or "").split())
     if question_key(str(logged.get("question") or "")) != question_key(question) \
-            or _shown(logged.get("options")) != _shown(filed_options(early)):
+            or not _shown_as(logged.get("options"), _shown(filed_options(early))):
         return "owner-answer approval cites an answer to another question"
     take = (payload.get("choice") or {}).get("take")
     if take not in (early.raised_on, early.other, BOTH) or logged.get("answer") != option(take):
@@ -667,7 +700,7 @@ def apply_asked(core: Any, filed_at: Sequence[tuple[Any, Any]],
             if early is None \
                     or (record.hash != hit.get("hash")
                         and not _rewritten(record, early, str(take))) \
-                    or _shown(entry.get("options")) != hit.get("shown") \
+                    or not _shown_as(entry.get("options"), hit.get("shown")) \
                     or _hashes(where, early, _current(where)) != hit.get("versions"):
                 lines.append(EARLY_NOT_APPLIED.format(dec=dec, answer=_short(answer, 60)))
                 continue
@@ -721,7 +754,7 @@ def _picks(core: Any, waiting: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         key = question_key(str(said.get("question") or ""))
         if not said.get("non_answer") and not said.get("unassigned") and any(
                 q.get("key") == key and said.get("answer") in (q.get("takes") or {})
-                and q.get("shown") == _shown(said.get("options"))
+                and _shown_as(said.get("options"), q.get("shown"))
                 and e.at >= str(q.get("at") or "") for q in waiting):
             picks[key] = e
     return picks

@@ -159,6 +159,7 @@ def _owner_held(root: Path, lines: list[str], default_base: str, url: str
 
 
 def _check_push(core: Any, run_full: bool, url: str = "") -> int:
+    from iaso import levels
     from iaso.boundary import backlog
     from iaso.boundary.landed import landed
     from iaso.boundary.premerge import default_branch_of, disabled_line
@@ -170,7 +171,10 @@ def _check_push(core: Any, run_full: bool, url: str = "") -> int:
     settings = merge_settings(core)
     lines = sys.stdin.read().splitlines()
     # SR-539: every pushed ref is checked for owner words the owner store lacks
-    held = _owner_held(Path(core.root), lines, str(settings["default_base"]), url)
+    held = [] if levels.off("merge.owner-words", core.root) else [
+        (ref, why) for ref, why in
+        _owner_held(Path(core.root), lines, str(settings["default_base"]), url)
+        if levels.stop("merge.owner-words", "\n".join(why), core.root, about=ref)]
     bases = hook_bases(Path(core.root), lines, str(settings["default_base"]))
     for ref, why in held:
         print(f"iaso pre-push: {ref}", *why, sep="\n")
@@ -184,34 +188,40 @@ def _check_push(core: Any, run_full: bool, url: str = "") -> int:
     seen: set[str] = set()
     # One merge-check invocation starts at most ONE full-suite run, whatever its result
     # (sp3 4): once a report has run the suite, the remaining bases only report.
+    # Where missing tests hold no push, none waits for them: what is missing is still listed.
     may_run = run_full and bool(settings["prepush_run_full"])
     default_ref = f"refs/heads/{default_branch_of(core.root)}"
     for ref, base in bases:
-        print(f"iaso pre-push: {ref}")
-        if not base:
-            print("  the remote holds a commit this repository does not have, so nothing could be "
-                  "checked: run git fetch, take its commits in, then push again")
-            worst = max(worst, 1)
-            continue
-        # the full report reads the working tree: only the ref that is HEAD gets it
-        tip = subprocess.run(["git", "rev-parse", ref], cwd=core.root, capture_output=True,
-                             text=True, encoding="utf-8").stdout.strip()
-        if tip != head or base in seen:
-            continue
-        seen.add(base)
-        coverage = landed(Path(core.root), base) if ref == default_ref else None
-        if coverage and coverage.covered:
-            print(f"iaso pre-push: {len(coverage.covered)} commit(s) already checked at their "
-                  f"landing; {len(coverage.unchecked)} judged now")
-        else:
-            coverage = None
-        report = _print_report(core, base, run_full=may_run, as_json=False, hook=True,
-                               coverage=coverage)
-        for line in backlog.lines(core, report.backlog):
-            print(line)
-        if (report.full_run or {}).get("ran"):
-            may_run = False
-        worst = max(worst, report.exit)
+        # each ref follows the owner's pick for its own loops, whatever is checked out here
+        with levels.merging("" if ref == "HEAD" else ref):
+            print(f"iaso pre-push: {ref}")
+            if not base:
+                print(said := "  the remote holds a commit this repository does not have, so "
+                      "nothing could be checked: run git fetch, take its commits in, then push "
+                      "again")
+                if levels.stop("merge.base", said, core.root, about=ref):
+                    worst = max(worst, 1)
+                continue
+            # the full report reads the working tree: only the ref that is HEAD gets it
+            tip = subprocess.run(["git", "rev-parse", ref], cwd=core.root, capture_output=True,
+                                 text=True, encoding="utf-8").stdout.strip()
+            if tip != head or base in seen:
+                continue
+            seen.add(base)
+            coverage = landed(Path(core.root), base) if ref == default_ref else None
+            if coverage and coverage.covered:
+                print(f"iaso pre-push: {len(coverage.covered)} commit(s) already checked at their "
+                      f"landing; {len(coverage.unchecked)} judged now")
+            else:
+                coverage = None
+            report = _print_report(core, base, run_full=may_run and levels.level(
+                "merge.tests", core.root) == levels.BLOCK, as_json=False, hook=True,
+                                   coverage=coverage)
+            for line in backlog.lines(core, report.backlog):
+                print(line)
+            if (report.full_run or {}).get("ran"):
+                may_run = False
+            worst = max(worst, report.exit)
     if worst:
         print(f"iaso pre-push: the push is refused (merge-check exit {worst}); fix the report "
               "above, or push with --no-verify to bypass the hook", file=sys.stderr)

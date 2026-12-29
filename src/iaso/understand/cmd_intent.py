@@ -43,7 +43,6 @@ LOOP_VERBS = ("open", "gate", "done", "status", "progress", "adopt", "drop",
 STAGES = ("clarify", "plan", "build")
 LEVELS = ("high", "medium", "low")
 BLOCKING = ("high", "medium")
-GATE_OPEN_REASON = "the intent loop reached a clear intent"
 # what a ready check says once the loop is open: its gates are still open, so the next action is
 # capture and the judge, never building (report-26082d0f)
 NOTHING_TO_ASK = "Nothing in your request needs asking. "
@@ -116,6 +115,28 @@ def _stop(path: Path, data: dict[str, Any], what: str) -> None:
     save(path, data)
 
 
+def _holds(core: Any, path: Path, data: dict[str, Any], check: str, stopped: str,
+           lines: Sequence[str], hint: str) -> bool:
+    """Whether ``check`` holds the loop: then ``stopped`` and ``lines`` say why. Where it only
+    warns (``levels``) the loop goes on, the agent gets ``hint``, and the stage keeps the check's
+    name, so nothing reads as passed that was let through."""
+    from iaso import levels
+
+    if levels.stop(check, "\n".join(lines), core.root, hint=hint):
+        _stop(path, data, stopped)
+        print("\n".join(lines), file=sys.stderr)
+        return True
+    data["let_through"] = sorted({*data.get("let_through", ()), check})
+    return False
+
+
+def _say_hints(core: Any) -> None:
+    from iaso import levels
+
+    for line in levels.hints(core.root):
+        print(line, file=sys.stderr)
+
+
 def reset_head(root: Path, session: str) -> None:
     """SR-291: a loop that opens or is done leaves the band's head clean: the session's
     remembered intent, its summary in status.json and the last job's progress go (the next
@@ -144,6 +165,9 @@ def open_loop(root: Path, session: str, digest: str, at: str = "") -> Path:
             "stages": {stage: {"state": "open"} for stage in STAGES}, "tasks": None,
             "stopped": None})
         _set_stage(root, "", "clarify")
+        from iaso.understand import profile
+
+        profile.bind(root, files.read_json(path))
     return path
 
 
@@ -229,6 +253,9 @@ def _session(args: argparse.Namespace, root: Path) -> str | None:
     from iaso.stale import SESSION_ENV, current_session
 
     if args.session:
+        from iaso import levels
+
+        levels.LOOP_SESSION = str(args.session)     # that loop's levels count
         return str(args.session)
     return current_session(root) if any(os.environ.get(n) for n in SESSION_ENV) else None
 
@@ -359,6 +386,18 @@ def cmd_open(core: Any, args: argparse.Namespace) -> int:
         else:
             print(line, file=sys.stderr)
         return EXIT_FINDINGS
+    from iaso import levels
+
+    if question := _profile_question(core, session, args):
+        lines = [json.dumps(question, ensure_ascii=False), ASK_PROFILE]
+        emit({"loop": None, "question": question, "lines": lines} if args.as_json else lines,
+             args.as_json)
+        return 0
+    # before the loop exists: the check of the request has a level too
+    wanted = levels.asked(args.levels, args.models)
+    before = levels._open_loop(root)
+    if not (before and (before[1].get("profile") or {}).get("picked")):
+        levels.OPENING = wanted
     outcome = cmd_clarify.wait(core, session, timeout=args.timeout, stream=sys.stderr)
     logged = cmd_clarify.latest_prompt(core, session)
     opened = None
@@ -371,11 +410,44 @@ def cmd_open(core: Any, args: argparse.Namespace) -> int:
         outcome = ready_in_loop(root, str(logged.get("session") or session or "default"), outcome)
     if opened:
         lines = [*outcome.lines, "iaso: intent loop open: " + opened.as_posix()]
+        levels.OPENING = {}
+        if wanted:
+            levels.LOOP_SESSION = opened.parent.parent.name     # the loop just opened, no other
+            try:
+                levels.set_loop(root, args.levels, args.models)
+            except ValueError as exc:       # the owner's pick stands, and the loop is open
+                lines.append(f"iaso: {exc}")
+        lines += [*filter(None, [levels.notice(root)]), *levels.hints(root)]
     else:   # report-b04c212a: with no loop, never "start building"
         lines = [NO_LOOP if line == cmd_clarify.READY else line for line in outcome.lines]
     emit({**outcome.as_json(), "loop": opened.as_posix() if opened else None, "lines": lines}
          if args.as_json else lines, args.as_json)
     return 0
+
+
+ASK_PROFILE = ("iaso: ask the owner exactly this with the question tool, the text and options "
+               "unchanged and nothing beside it: it sets how hard every check bites in this loop. "
+               "Then run iaso intent open --wait again, answered or not: with no answer, this "
+               "machine's settings hold.")
+
+
+def _profile_question(core: Any, session: str | None, args: argparse.Namespace) -> Any:
+    """The question a loop opens with, asked before iaso checks anything: that check follows the
+    answer. None when it was asked, when nobody is there, or when no loop was commanded."""
+    from iaso import levels
+    from iaso.understand import clarify, cmd_clarify, profile
+
+    logged = cmd_clarify.latest_prompt(core, session)
+    words = clarify.commanded_words(str((logged or {}).get("text") or ""))
+    if words is None or not logged.get("digest") or not profile.attended():
+        return None
+    path = open_loop(Path(core.root), str(logged.get("session") or session or "default"),
+                     str(logged["digest"]), str(logged.get("at") or ""))
+    question = profile.ask(path, words, args.profile, args.why, again=args.ask_again)
+    if question and args.models:
+        levels.LOOP_SESSION = path.parent.parent.name
+        levels.set_loop(core.root, (), args.models)
+    return question
 
 
 def cmd_review_plan(core: Any, args: argparse.Namespace) -> int:
@@ -456,28 +528,33 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
     candidate = design.candidate(core, path, data, args) if args.plan_file else None
     findings = findings_from(args.findings, candidate["revision"] if candidate else "")
     data["files"] = sorted({*data.get("files", ()), str(Path(args.findings).resolve())})
+    data.pop("let_through", None)       # an earlier try's
     if args.stage == "plan" and not _passed(data, "clarify"):
         _stop(path, data, "the clarify gate")
         print("iaso: the clarify gate has not passed; iaso intent gate clarify comes first",
               file=sys.stderr)
         return EXIT_FINDINGS
     blocking = [f for f in findings if f["level"] in BLOCKING]
-    if blocking:
+    if blocking and _holds(
+            core, path, data, "gate.findings",
+            f"the {args.stage} gate: {len(blocking)} finding(s) to fix",
+            [f"iaso: the {args.stage} gate does not pass: {len(blocking)} finding(s) above low "
+             "remain; fix them and judge again",
+             *(f"  {f['level']}: {f['what']}" for f in blocking)],
+            f"{len(blocking)} of your own findings are above low; fix them as you go: "
+            + "; ".join(f["what"] for f in blocking)):
         if candidate and candidate["revision"] != (data.get("presentation") or {}).get("revision"):
             data["stages"]["plan"] = {"state": "open"}
-        _stop(path, data, f"the {args.stage} gate: {len(blocking)} finding(s) to fix")
-        print(f"iaso: the {args.stage} gate does not pass: {len(blocking)} finding(s) above low "
-              "remain; fix them and judge again", file=sys.stderr)
-        for finding in blocking:
-            print(f"  {finding['level']}: {finding['what']}", file=sys.stderr)
+            save(path, data)
         return EXIT_FINDINGS
     held = _questions_open(core, args.intent, path.parent.parent.name)
-    if held:   # SR-594: a judge question holds the next stage change, never an edit
-        _stop(path, data, f"the {args.stage} gate: {len(held)} question(s) to answer")
-        print(f"iaso: the {args.stage} gate does not pass: {len(held)} question(s) on "
-              f"{args.intent}'s records wait for the owner's answer:", file=sys.stderr)
-        for key in held:
-            print(f"  {key}", file=sys.stderr)
+    if held and _holds(     # SR-594: a judge question holds the next stage change, never an edit
+            core, path, data, "gate.questions",
+            f"the {args.stage} gate: {len(held)} question(s) to answer",
+            [f"iaso: the {args.stage} gate does not pass: {len(held)} question(s) on "
+             f"{args.intent}'s records wait for the owner's answer:", *(f"  {k}" for k in held)],
+            f"{len(held)} question(s) on the records stay open. Settle each yourself and note "
+            "your choice in one line: " + "; ".join(held)):
         return EXIT_FINDINGS
     if _held_earlier(core, path, data, args.intent, STAGES[:STAGES.index(args.stage)]) \
             or _disagreeing(core, path, data, args.intent, args.stage):
@@ -520,6 +597,7 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
         _open_preview(root, preview)
         print(f"iaso: design preview: {preview}")
         return 0
+    let_through = data.pop("let_through", [])
     refused = _set_stage(root, args.intent, {"clarify": "plan", "plan": "build"}[args.stage])
     if refused:   # SR-591: a frozen file changed by other means holds the stage change
         _stop(path, data, f"the {args.stage} gate: frozen files changed")
@@ -530,19 +608,19 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
                                   "left": [f["what"] for f in findings],
                                   **{k: v for k, v in data["stages"][args.stage].items()
                                      if k == "assumptions"},
+                                  **({"let_through": let_through} if let_through else {}),
                                   "check": _check_record(core, args.intent, data, findings,
                                                          verdicts)}
     data.update(tasks=None, stopped=None)   # the next step starts with no task drawn
     save(path, data)
     core.log_append("events", "intent-gate", {"intent": args.intent, "digest": data["digest"],
-                                              "stage": args.stage, "findings": len(findings)})
-    # SR-196: the loop opens only the hold of an intent change; a waiting card or a failed
-    # check keeps the gate closed until the owner answers or releases it (SR-169 EX-3)
-    if args.stage == "clarify" and gate.closed_reason(root, path.parent.parent.name).startswith(
-            gate.INTENT_CHANGE):
-        gate.open(core, path.parent.parent.name, data["digest"], "intent", GATE_OPEN_REASON)
+                                              "stage": args.stage, "findings": len(findings),
+                                              **({"let_through": let_through}
+                                                 if let_through else {})})
     print(f"iaso: {args.intent}: the {args.stage} gate passed "
-          f"({len(findings)} low finding(s) left)")
+          f"({len(findings) - len(blocking)} low finding(s) left)"
+          + (f", with only a hint from: {', '.join(let_through)}" if let_through else ""))
+    _say_hints(core)
     if preview and (not previous or previous.get("slug") != preview):
         _open_preview(root, preview)
         print(f"iaso: design preview: {preview}")
@@ -606,6 +684,10 @@ def _coverage(core: Any, args: argparse.Namespace, path: Path, data: dict[str, A
     are printed as questions, all at once; the owner's go lets the gate pass and the findings
     left become labelled assumptions in the stage's summary."""
 
+    from iaso import levels
+
+    if levels.off("gate.coverage", core.root):
+        return False
     held = data["stages"]["clarify"].get("coverage")
     go = getattr(args, "go", False)
     if go and held is not None:
@@ -614,22 +696,29 @@ def _coverage(core: Any, args: argparse.Namespace, path: Path, data: dict[str, A
         found = _stage_judge(core, args, path, data)
         if found is None:
             return False
-    if go:
-        data["stages"]["clarify"] = {**data["stages"]["clarify"], "coverage": None,
-                                     "assumptions": [f"assumption: {f.get('what')}" for f in found]}
-        return False
-    data["stages"]["clarify"] = {**data["stages"]["clarify"], "coverage": found}
-    if not found:
-        return False
-    _stop(path, data, f"the clarify gate: {len(found)} question(s) for the owner")
-    print(f"iaso: the clarify gate does not pass: the records leave {len(found)} part(s) "
-          "uncovered, under-specified or beyond the owner's words. Ask the owner these in ONE "
-          "question-tool call (recommendation first), update the records and judge again; "
-          "when the owner says go, run the gate with --go:", file=sys.stderr)
-    for f in found:
-        print(f"  [{f.get('kind')}] {f.get('what')}: {f.get('question')} "
-              f"options: {' | '.join(map(str, f.get('options') or []))}", file=sys.stderr)
-    return True
+    if found and not go:
+        data["stages"]["clarify"] = {**data["stages"]["clarify"], "coverage": found}
+        if _holds(core, path, data, "gate.coverage",
+                  f"the clarify gate: {len(found)} question(s) for the owner", [
+                f"iaso: the clarify gate does not pass: the records leave {len(found)} part(s) "
+                "uncovered, under-specified or beyond the owner's words. Ask the owner these in "
+                "ONE question-tool call (recommendation first), update the records and judge "
+                "again; when the owner says go, run the gate with --go:",
+                *map(_as_question, found)],
+                f"the records may leave out or add {len(found)} part(s) of the owner's words; "
+                "decide each and note it: " + "; ".join(str(f.get("what")) for f in found)):
+            return True
+        go = True       # nobody is asked: what is left is an assumption, and says so
+    data["stages"]["clarify"] = {
+        **data["stages"]["clarify"], "coverage": None if go else found,
+        **({"assumptions": [f"assumption: {f.get('what')}" for f in found]} if go else {})}
+    return False
+
+
+def _as_question(f: Mapping[str, Any]) -> str:
+    kind = f"[{f['kind']}] " if f.get("kind") else ""
+    return (f"  {kind}{f.get('what')}: {f.get('question')} "
+            f"options: {' | '.join(map(str, f.get('options') or []))}")
 
 
 def _plan_checks(core: Any, args: argparse.Namespace, path: Path, data: dict[str, Any]) -> bool:
@@ -646,29 +735,36 @@ def _plan_checks(core: Any, args: argparse.Namespace, path: Path, data: dict[str
     index = core.index()
     bare = [f"{rid}/{e.id}" for rid in requirements_of(core, args.intent)
             for e in index[rid].examples if f"{rid}/{e.id}" not in plan]
-    if bare:
-        _stop(path, data, f"the plan gate: {len(bare)} example(s) without an acceptance test")
-        print("iaso: the plan gate does not pass: these examples have no acceptance test in the "
-              "plan: " + ", ".join(bare), file=sys.stderr)
+    if bare and _holds(core, path, data, "gate.examples",
+                       f"the plan gate: {len(bare)} example(s) without an acceptance test",
+                       ["iaso: the plan gate does not pass: these examples have no acceptance "
+                        "test in the plan: " + ", ".join(bare)],
+                       "these examples have no test in the plan: " + ", ".join(bare)):
         return True
-    found = _stage_judge(core, args, path, data, kind="planscope", extra={"plan": plan})
-    if not found:
+    from iaso import levels
+
+    if levels.off("gate.scope", core.root):
         return False
-    _stop(path, data, f"the plan gate: {len(found)} plan item(s) beyond the records")
-    print("iaso: the plan gate does not pass: the plan holds items beyond the records or the "
-          "owner's words. Ask the owner these in ONE question-tool call (recommendation first), "
-          "then fix the plan or the records and judge again:", file=sys.stderr)
-    for f in found:
-        print(f"  {f.get('what')}: {f.get('question')} "
-              f"options: {' | '.join(map(str, f.get('options') or []))}", file=sys.stderr)
-    return True
+    found = _stage_judge(core, args, path, data, kind="planscope", extra={"plan": plan})
+    return bool(found) and _holds(
+        core, path, data, "gate.scope",
+        f"the plan gate: {len(found)} plan item(s) beyond the records",
+        ["iaso: the plan gate does not pass: the plan holds items beyond the records or the "
+         "owner's words. Ask the owner these in ONE question-tool call (recommendation first), "
+         "then fix the plan or the records and judge again:",
+         *(_as_question({**f, "kind": ""}) for f in found)],
+        "the plan does more than the records say; drop each or add it to them: "
+        + "; ".join(str(f.get("what")) for f in found))
 
 
 def _critic(core: Any, args: argparse.Namespace, path: Path, data: dict[str, Any]) -> None:
     """SR-570: the critic's suggestions are printed as questions; they never hold the gate and a
     point already raised in this loop is not raised again."""
+    from iaso import levels
     from iaso.understand import critic
 
+    if levels.off("gate.critic", core.root):
+        return
     plan = None
     if args.stage == "plan":
         try:
@@ -682,8 +778,11 @@ def _critic(core: Any, args: argparse.Namespace, path: Path, data: dict[str, Any
     for s in fresh:
         raised.append(s.get("point"))
         options = [*map(str, s.get("options") or []), critic.KEEP]
-        print(f"iaso: suggestion (does not hold the gate; ask the owner, keep-my-choice is an "
-              f"option): {s.get('question')} options: {' | '.join(options)}")
+        said = (f"iaso: suggestion (does not hold the gate; ask the owner, keep-my-choice is an "
+                f"option): {s.get('question')} options: {' | '.join(options)}")
+        if levels.stop("gate.critic", said, core.root, hint=(
+                f"a second model would weigh this; take it or leave it: {s.get('question')}")):
+            print(said)
 
 
 # --------------------------------------------------------------------------- SR-608 check record
@@ -706,7 +805,7 @@ def _checked(core: Any, intent: str, data: Mapping[str, Any]) -> tuple[list[dict
 def _logged_verdicts(core: Any, ids: Sequence[str]) -> dict[tuple[str, str, str], list[dict]]:
     """Every judge verdict the log holds on ``ids``, by (record, action, pair), oldest first."""
     wanted, out = set(ids), {}
-    for entry in core.log_read("events", ["judgment"]):
+    for entry in core.log_read("events", ["judgment"], having=[f'"{i}"' for i in ids]):
         p = entry.payload
         if p.get("subject") in wanted:
             # a contradiction verdict is on a pair: each pair is its own question
@@ -786,16 +885,18 @@ def _disagreeing(core: Any, path: Path, data: dict[str, Any], intent: str, stage
     found = [f for f in found if judge.question_key(text(*f[:2], *f[2])) not in answered]
     if not found:
         return False
+    records = ", ".join(r for r, _, _ in found)
+    if not _holds(core, path, data, "gate.disagreement", f"the {stage} gate: two models disagree",
+                  [f"iaso: the {stage} gate does not pass: two models disagree on {records}; the "
+                   "owner is asked which verdict stands (edits go on meanwhile)"],
+                  f"two models judge {records} differently; the newer verdict stands"):
+        return False
     session = path.parent.parent.name
     for record, action, (a, b) in found:
         stages.file_question(core.root, session, text(record, action, a, b), record,
                              "Disagreement", [
                                  (f"{a['version']}: {a['verdict']}", "That verdict stands."),
                                  (f"{b['version']}: {b['verdict']}", "That verdict stands.")])
-    _stop(path, data, f"the {stage} gate: two models disagree")
-    print(f"iaso: the {stage} gate does not pass: two models disagree on "
-          f"{', '.join(r for r, _, _ in found)}; the owner is asked which verdict stands "
-          "(edits go on meanwhile)", file=sys.stderr)
     return True
 
 
@@ -810,10 +911,12 @@ def _held_earlier(core: Any, path: Path, data: dict[str, Any], intent: str,
         print(f"iaso: the {stage} gate is stale (what it checked changed since it passed); "
               "re-running it first", file=sys.stderr)
         held = _questions_open(core, intent)
-        if held:
-            _stop(path, data, f"the {stage} gate: {len(held)} question(s) to answer")
-            print(f"iaso: the re-run {stage} gate does not pass: {len(held)} question(s) on "
-                  f"{intent}'s records wait for the owner's answer", file=sys.stderr)
+        if held and _holds(
+                core, path, data, "gate.questions",
+                f"the {stage} gate: {len(held)} question(s) to answer",
+                [f"iaso: the re-run {stage} gate does not pass: {len(held)} question(s) on "
+                 f"{intent}'s records wait for the owner's answer"],
+                f"{len(held)} question(s) on the records stay open: {'; '.join(held)}"):
             return True
         verdicts: list[dict[str, Any]] = []
         if _disagreeing(core, path, data, intent, stage) or (
@@ -896,8 +999,12 @@ def _contradictions(core: Any, intent: str, path: Path, data: dict[str, Any],
     this: the records are judged here. SR-594: a judge that cannot be reached raises
     ``_JudgeAway``, naming the next step (retry, or the owner's /iaso go); nothing stands in for
     it (INT-029) and no edit waits."""
+    from iaso import levels
     from iaso.awareness import early
 
+    if levels.off("gate.contradiction", core.root):
+        return False
+    waits = levels.level("gate.contradiction", core.root) == levels.BLOCK
     try:
         judge = early._backend(core, None)
         found, notes = early.intent_conflicts(core, intent, backend=judge, verdicts=verdicts)
@@ -906,7 +1013,7 @@ def _contradictions(core: Any, intent: str, path: Path, data: dict[str, Any],
               file=sys.stderr)
         return False
     down = [n for n in notes if early.could_not_judge(n.removeprefix("iaso: "))]
-    if down and not _released(core, path, data):
+    if down and waits and not _released(core, path, data):
         judged = sum(not early.could_not_judge(str(v.get("why") or "")) for v in verdicts or ())
         kept = f" The {judged} pair(s) judged so far are kept." if judged else ""
         _await_judge(path, data, "clarify", f"{intent} against all the live records.{kept}",
@@ -915,22 +1022,24 @@ def _contradictions(core: Any, intent: str, path: Path, data: dict[str, Any],
         print(note, file=sys.stderr)
     if not found:
         return False
-    _stop(path, data, "the clarify gate: a contradicted record to settle")
     index = core.index()
-    print(f"iaso: the clarify gate does not pass: {intent} overlaps or contradicts "
-          f"{len(found)} live record(s) and nothing settles it. Ask the owner each one with "
-          "the question tool, naming the earlier record and its example, with the options "
-          "replace, keep both and merge; then record the answer and judge again:",
-          file=sys.stderr)
+    lines = [f"iaso: the clarify gate does not pass: {intent} overlaps or contradicts "
+             f"{len(found)} live record(s) and nothing settles it. Ask the owner each one with "
+             "the question tool, naming the earlier record and its example, with the options "
+             "replace, keep both and merge; then record the answer and judge again:"]
     for item in found:
         old = index[item["old"]]
         what = "overlaps" if item.get("kind") == "overlaps" else "contradicts"
-        print(f"  {item['new']} {what} {old.id} ({old.title}; {item['why']}); its example: "
-              f"{_example_of(index, old)}. replace: capture \"supersedes\": [\"{old.id}\"] "
-              f"on the new {old.kind} (or iaso link <new {old.kind}> supersedes {old.id}); "
-              f'keep both: a decision of {intent} with "decides": ["{old.id}"]; merge: reword '
-              f"the new one to extend {old.id} and keep both", file=sys.stderr)
-    return True
+        lines.append(
+            f"  {item['new']} {what} {old.id} ({old.title}; {item['why']}); its example: "
+            f"{_example_of(index, old)}. replace: capture \"supersedes\": [\"{old.id}\"] "
+            f"on the new {old.kind} (or iaso link <new {old.kind}> supersedes {old.id}); "
+            f'keep both: a decision of {intent} with "decides": ["{old.id}"]; merge: reword '
+            f"the new one to extend {old.id} and keep both")
+    return _holds(core, path, data, "gate.contradiction",
+                  "the clarify gate: a contradicted record to settle", lines,
+                  "these pull against live records; settle each from the owner's newest words: "
+                  + "; ".join(f"{i['new']} and {i['old']}" for i in found))
 
 
 def _example_of(index: Mapping[str, Any], record: Any) -> str:
@@ -946,10 +1055,11 @@ def _example_of(index: Mapping[str, Any], record: Any) -> str:
 def _study_hint(root: Path, path: Path, data: Mapping[str, Any]) -> None:
     """SR-293 EX-6: the step that starts picks its study on the agent's own initiative; nothing
     once the step has its idea."""
-    from iaso import study
+    from iaso import levels, study
 
-    if any(s.get("loop") == path.stem and s.get("step") == data["step"]
-           for s in study.studies(root)):
+    if levels.level("ask.study", root) != levels.BLOCK or any(
+            s.get("loop") == path.stem and s.get("step") == data["step"]
+            for s in study.studies(root)):
         return
     print(f"iaso: pick the {data['step']} step's study: run iaso study candidates, then "
           "iaso study propose --title --why --depth for one idea, or nothing when nothing "
@@ -1000,20 +1110,30 @@ def cmd_done(core: Any, args: argparse.Namespace) -> int:
     path, data = _find(root, _session(args, root), args.intent)
     if _held_earlier(core, path, data, args.intent, ("clarify", "plan")):
         return EXIT_FINDINGS    # SR-608: a stale gate re-ran first and did not pass
+    data.pop("let_through", None)
+    from iaso import levels
+
     missing = [] if _passed(data, "plan") else ["the plan gate has not passed"]
     required = requirements_of(core, args.intent)
-    if not required:     # SR-197 EX-2: nothing captured is no proof shown
-        missing.append(f"no requirement derives from {args.intent}: no proof to show")
-    untraced = _untraced_source(core, root)
-    missing += [f"{rel}: untraced source, no requirement owns it "
-                f"(link a requirement)" for rel in untraced]
-    missing += [f"{row['id']} ({row['title']}): proof {row['why']}"
-                for row in _owed(core, required)]
-    missing += [f"{row['id']} ({row['title']}): proof {row['why']} "
-                f"(iaso evaluate proof {args.intent}: one evaluator for the intent)"
-                for row in proof.unverified(core, required)]
-    missing += [f"question open on {args.intent}'s records: {key}"     # SR-594
-                for key in _questions_open(core, args.intent)]
+    owed = {
+        # SR-197 EX-2: nothing captured is no proof shown
+        "gate.proof": [
+            *([] if required else [f"no requirement derives from {args.intent}: no proof to show"]),
+            *(f"{row['id']} ({row['title']}): proof {row['why']}"
+              for row in _owed(core, required)),
+            *(f"{row['id']} ({row['title']}): proof {row['why']} "
+              f"(iaso evaluate proof {args.intent}: one evaluator for the intent)"
+              for row in proof.unverified(core, required))],
+        "gate.untraced": [f"{rel}: untraced source, no requirement owns it (link a requirement)"
+                          for rel in _untraced_source(core, root)],
+        "gate.questions": [f"question open on {args.intent}'s records: {key}"     # SR-594
+                           for key in _questions_open(core, args.intent)]}
+    let_through = []
+    for check, rows in owed.items():
+        if rows and levels.stop(check, "\n".join(rows), root, hint="; ".join(rows)):
+            missing += rows
+        elif rows:
+            let_through.append(check)
     if missing:
         _draw_proofs(core, data)    # the task the band keeps is the real state, not stale words
         _stop(path, data, "proof shown" if _passed(data, "plan") else "the plan gate")
@@ -1026,10 +1146,16 @@ def cmd_done(core: Any, args: argparse.Namespace) -> int:
     data.update(tasks=None, stopped=None)   # step proven: the loop is closed, the band one line
     save(path, data)
     reset_head(root, path.parent.parent.name)
-    core.log_append("events", "intent-done", {"intent": args.intent, "digest": data["digest"]})
-    _record_closed(core, root, args.intent)
+    core.log_append("events", "intent-done", {
+        "intent": args.intent, "digest": data["digest"],
+        **({"let_through": let_through} if let_through else {})})
+    if not let_through:     # the merge check takes a closed loop for a proven one
+        _record_closed(core, root, args.intent)
     _clean_up(root, path, data)
-    print(f"iaso: {args.intent} done: every proof shown (the records stay as they are)")
+    print(f"iaso: {args.intent} done: " + (
+        f"with only a hint from: {', '.join(let_through)}" if let_through else
+        "every proof shown") + " (the records stay as they are)")
+    _say_hints(core)
     return 0
 
 
@@ -1216,6 +1342,13 @@ def cmd_adopt(core: Any, args: argparse.Namespace) -> int:
         gate.open(open_core(old_root), old_session, held.message_digest, "handover",
                   f"the loop was taken over by session {session}")
     print(f"iaso: {data.get('intent') or 'the loop'} taken over from session {old_session}")
+    from iaso.understand import profile
+
+    profile.bind(root, data)
+    # opened on an idea: nobody was asked yet
+    if not data.get("profile") and data.get("idea") and profile.attended():
+        print(json.dumps(profile.ask(mine, str(data["idea"].get("text") or "")),
+                         ensure_ascii=False), ASK_PROFILE.split(" Then run")[0], sep="\n")
     return 0
 
 
@@ -1278,7 +1411,7 @@ def cmd_drop(core: Any, args: argparse.Namespace) -> int:
     from iaso import stages
 
     for r in {_r, *(r for r, _ in holders)}:
-        stages.close(r)   # SR-589: a dropped loop, like a landed one, leaves nothing locked
+        stages.close(r, landed=False)   # SR-589: a dropped loop leaves nothing locked either
     for r, held_by in holders:
         reset_head(r, held_by)
         held = gate.state(r, held_by)
@@ -1322,6 +1455,15 @@ def run(command: str, argv: list[str]) -> int:
     opener = verbs.add_parser("open")
     opener.add_argument("--wait", action="store_true", help="(always waits)")
     opener.add_argument("--timeout", type=float, default=None)
+    opener.add_argument("--levels", action="append", default=[], metavar="NAME=LEVEL|PRESET",
+                        help="how hard iaso's checks bite in this loop (repeat; iaso levels "
+                             "lists them)")
+    opener.add_argument("--models", default="", help="the models the loop will run on")
+    opener.add_argument("--profile", default="", choices=("", "trial", "landing", "full"),
+                        help="the profile you recommend in the question the loop opens with")
+    opener.add_argument("--ask-again", action="store_true",
+                        help="put that question again: the owner wants another profile")
+    opener.add_argument("--why", default="", help="why you recommend it, in one short sentence")
     gater = verbs.add_parser("gate")
     gater.add_argument("stage", choices=("clarify", "plan"))
     gater.add_argument("--intent", required=True, metavar="INT-###")

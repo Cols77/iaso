@@ -473,7 +473,7 @@ def test_a_judge_job_whose_worker_always_dies_is_given_up_and_said_once(
     for _ in range(3):
         queue.retry_elsewhere(open_core(world), SESSION)
     assert len(started) == queue.RESTARTS_MAX
-    assert _notes(world).count("SR-001") == 1 and str(tree) in _notes(world)
+    assert _notes(world).count("SR-001") == 1 and json.dumps(str(tree))[1:-1] in _notes(world)
     # another job there is not held back by the one given up
     other = files.make_job("judge", SESSION, "judge.v1", {"n": 2}, created=job.created)
     files.write_json_atomic(jobs.job_path(tree, SESSION, other.id), files.job_to_json(other))

@@ -284,7 +284,8 @@ class CoreAPI(Protocol):
                         at: float | None = None) -> list[LogEntry]: ...
     def log_read(self, stream: LogStream, kinds: Iterable[str] | None = None,
                  since_offset: int = 0, *,
-                 since: Collection[str] | None = None) -> Iterator[LogEntry]: ...
+                 since: Collection[str] | None = None,
+                 having: Collection[str] = ()) -> Iterator[LogEntry]: ...
 
 
 @runtime_checkable
@@ -720,6 +721,7 @@ def host_unavailable(text: object) -> bool:
 # no work copy.
 INFRA = re.compile(f"{OUT_OF_QUOTA.pattern}|{NOT_INSTALLED.pattern}|No response from API|"
                    r"No space left on device|Errno 28|"
+                   r"not logged in|please run /login|command is being updated|"
                    r"Can't reach the API server", re.I)
 
 

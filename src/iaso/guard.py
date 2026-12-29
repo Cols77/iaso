@@ -320,10 +320,23 @@ IDEAS_REASON = ("iaso: refused: the idea ledger is written by iaso alone, so nob
                 "off as the owner's; read and change it with iaso ideas.")
 
 
+# never a level of its own (``levels``): who writes this file switches off every other check
+LEVELS_REASON = ("iaso: refused: ~/.config/iaso/levels says how hard iaso's checks bite on this "
+                 "machine, and only the owner writes it; iaso levels shows it, and iaso levels "
+                 "set gives the loop of this work copy its own.")
+# shortcut: the file named, or a copy or move into its folder; a path a script builds, or
+# another HOME, is not seen: this stops a slip, not an agent set on it
+_LEVELS_FILE = re.compile(r"\.config/+iaso\b.*\blevels\b|\.config\b.*\biaso/+levels(?![\w.-])|"
+                          r"\b(?:cp|mv|ln|install|rsync)\b[^;&|\n]*\.config/+iaso/?[\"']?\s*"
+                          r"(?:$|[;&|\n])", re.S)
+
+
 def denied_command(text: str) -> str | None:
     """The plain reason the shell command ``text`` is refused, or ``None``."""
     if MARKER_NAME in (text or ""):
         return MARKER_REASON
+    if _LEVELS_FILE.search(_without_heredocs(text or "").replace("\\", "/")):
+        return LEVELS_REASON
     if _OWNER_PATHS.search(_without_heredocs(text or "").replace("\\", "/")):   # SR-538
         return STORE_REASON
     if "iaso-ideas.json" in _without_heredocs(text or ""):   # SR-646
@@ -379,6 +392,8 @@ def denied(tool: str, tool_input: Mapping[str, Any] | None) -> str | None:
     if tool == "Bash" or tool == "PowerShell":
         return denied_command(str(tool_input.get("command") or ""))
     if tool in EDIT_TOOLS:
+        if any(_LEVELS_FILE.search(p.replace("\\", "/")) for p in _paths(tool_input)):
+            return LEVELS_REASON
         if any(_inside(p, ".iaso/log") for p in _paths(tool_input)):
             return LOG_REASON
         if any(_inside(p, "iaso-owner") for p in _paths(tool_input)):   # SR-537

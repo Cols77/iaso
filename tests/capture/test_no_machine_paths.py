@@ -29,6 +29,9 @@ def test_scrub_paths_forms() -> None:
     assert scrub_paths("/tmp/claude-1000/s/a.txt", None) == "<tmp>/claude-1000/s/a.txt"
     assert scrub_paths({"a": ["/home/c/b"], "n": 3}, None) == {"a": ["~/b"], "n": 3}
     assert scrub_paths("src/home/colin.py", None) == "src/home/colin.py"
+    ours = "C:\\Users\\jo\\AppData\\Local\\Temp\\repo"       # as Windows writes a path
+    assert scrub_paths(f"{ours}\\run\\a.txt and {ours}/b.txt", ours) == "run\\a.txt and b.txt"
+    assert scrub_paths(f"{ours}\\a.txt", None) == "<tmp>\\repo\\a.txt"
 
 
 def test_the_log_writer_keeps_no_machine_path(tmp_path: Path) -> None:

@@ -794,7 +794,7 @@ def repin_after_tests(core: Core, selector: str, *,
         for s in candidates:
             out_of_time(s.link.id)
         return result
-    from iaso.trial_list import note_refused
+    from iaso.let_through import note_refused
     from iaso.understand import repin as meaning_check
 
     if judge is None:

@@ -1,4 +1,4 @@
-"""SR-703 (EX-19 to EX-26, DEC-1235): during the trial, one question to the owner approves the
+"""SR-703 (EX-19 to EX-26, DEC-1235): one question to the owner approves the
 requirements of large requests that hold a landing (SR-516). The judge reads each one first, and
 the question lists those it found to match the owner's words, with any gap it noted. The answer
 hook makes the question again from the records, so only iaso's own words, about the texts as they
@@ -12,7 +12,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from iaso import trial
+from iaso import levels
 
 HEAD = ("These requirements hold the landing. The judge read each one and found that it matches "
         "your words, but could not approve it by itself; any gap it noted is beside it. Approve "
@@ -102,9 +102,9 @@ def ask(core: Any, base: str | None, session: str) -> tuple[dict[str, Any] | Non
     from iaso.merge import _git
     from iaso.understand import files
 
-    if not trial.on("readings"):
-        return None, ["iaso: the trial does not run on this machine: each requirement waits for "
-                      "the judge, as before"]
+    if levels.level("ask.judge", core.root) == levels.BLOCK:
+        return None, ["iaso: here the judge asks the owner about each requirement: none is "
+                      "approved with one question"]
     fork = _git(core, "merge-base", base or default_branch_of(Path(core.root)), "HEAD").strip()
     paths = _git(core, "diff", "--name-only", "-z", fork).split("\0")
     sets = _unapproved_sets(core, fork, paths)
@@ -156,7 +156,8 @@ def approve(core: Any, made_in: Sequence[tuple[Path, Path]],
     for entry, digest in zip(entries, digests, strict=True):
         if not asked(entry) or entry.get("answer") != YES:
             continue    # another question, or a no: the landing stays held
-        codes = _codes(entry) if digest and trial.on("readings") else None
+        codes = _codes(entry) if digest and levels.level(
+            "ask.judge", core.root) != levels.BLOCK else None
         for root, path in made_in if codes else ():
             where = core if root == Path(core.root) else open_core(root)
             by_code = {_code(i, r.hash): i for i, r in where.index().items()}

@@ -113,6 +113,21 @@ def test_bootstrap_lock(tmp_path: Path) -> None:
     assert len(installs) == 1 and manifest()["wheel"] in installs[0]
 
 
+def test_one_setup_builds_where_two_mkdir_can_both_succeed(tmp_path: Path) -> None:
+    """report-913cadaf: Ubuntu's mkdir (uutils) lets two processes make the same folder at once,
+    so both built and one failed on the other's folder; here every mkdir of the lock succeeds."""
+    log, home = tmp_path / "uv.log", tmp_path / "home"
+    tools = _fake_uv(tmp_path / "fakebin", log)
+    write_script(tools / "mkdir", 'PATH=/usr/bin:/bin; exec mkdir -p "$@"')
+    env = env_with([tools], IASO_HOME=str(home))
+    both = _bootstrap(env), _bootstrap(env)
+    for process in both:
+        _, err = process.communicate(timeout=120)
+        assert process.returncode == 0, err
+    assert log.read_text(encoding="utf-8").count("uv venv") == 1
+    assert not (home / "lock").exists()
+
+
 def test_stale_lock_taken_over(tmp_path: Path) -> None:
     log = tmp_path / "uv.log"
     home = tmp_path / "home"
