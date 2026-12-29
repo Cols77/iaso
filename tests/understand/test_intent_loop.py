@@ -15,6 +15,7 @@ from iaso.api import open_core
 from iaso.capture import proof
 from iaso.contracts import Target
 from iaso.understand import clarify, cmd_intent, files, gate, hooks, typed, worker
+from understand.fakes import agree_plan
 from understand.test_read_job import int_text, record_text
 
 pytestmark = pytest.mark.sr("SR-222")
@@ -213,6 +214,7 @@ def test_sr194_ex2_a_passed_clarify_gate_lets_the_plan_stage_run_and_records_it(
     assert loop["intent"] == "INT-001" and loop["stages"]["clarify"]["state"] == "passed"
     assert loop["stages"]["clarify"]["findings"] == 1
     assert not gate.is_closed(intent, SESSION)              # SR-196 EX-2: edits proceed
+    agree_plan(intent, SESSION)
     assert _run(intent, "gate", "plan", "--intent", "INT-001", "--findings", low) == 0
     assert _loop(intent)["stages"]["plan"]["state"] == "passed"
     events = [e.payload for e in open_core(intent).events() if e.kind == "intent-gate"]
@@ -251,6 +253,7 @@ def test_sr197_ex2_an_intent_no_requirement_derives_from_is_not_done(
     cmd_intent.open_loop(repo, SESSION, DIGEST)
     low = _findings(tmp_path, "low")
     _run(repo, "gate", "clarify", "--intent", "INT-001", "--findings", low)
+    agree_plan(repo, SESSION)
     _run(repo, "gate", "plan", "--intent", "INT-001", "--findings", low)
     assert _run(repo, "done", "--intent", "INT-001") == 1
     assert "no requirement derives from INT-001" in capsys.readouterr().err
@@ -264,6 +267,7 @@ def test_sr194_ex3_done_refuses_while_the_proof_is_not_shown(
     assert "the plan gate has not passed" in capsys.readouterr().err
     low = _findings(tmp_path, "low")
     _run(intent, "gate", "clarify", "--intent", "INT-001", "--findings", low)
+    agree_plan(intent, SESSION)
     _run(intent, "gate", "plan", "--intent", "INT-001", "--findings", low)
     assert _run(intent, "done", "--intent", "INT-001") == 1
     err = capsys.readouterr().err
@@ -277,11 +281,13 @@ def test_sr341_a_post_merge_proof_does_not_keep_the_intent_open(
     """It can only be shown once the branch has landed, and the loop closes before the landing."""
     low = _findings(tmp_path, "low")
     _run(intent, "gate", "clarify", "--intent", "INT-001", "--findings", low)
+    agree_plan(intent, SESSION)
     _run(intent, "gate", "plan", "--intent", "INT-001", "--findings", low)
     proof.set_plan(open_core(intent), "SR-040", "see it once main has it", "command")
     assert _run(intent, "done", "--intent", "INT-001") == 1     # SR-341 EX-3: not agreed
     assert "SR-040" in capsys.readouterr().err
-    proof.set_plan(open_core(intent), "SR-040", "see it once main has it", "command", True)
+    proof.set_plan(open_core(intent), "SR-040", "see it once main has it", "command", True,
+                   post_reason="only main's plugin can show it")
     assert _run(intent, "done", "--intent", "INT-001") == 0
 
 
@@ -290,6 +296,7 @@ def test_sr197_ex2_a_stated_proof_not_shown_keeps_the_intent_open(
         intent: Path, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
     low = _findings(tmp_path, "low")
     _run(intent, "gate", "clarify", "--intent", "INT-001", "--findings", low)
+    agree_plan(intent, SESSION)
     _run(intent, "gate", "plan", "--intent", "INT-001", "--findings", low)
     proof.set_plan(open_core(intent), "SR-040", "run the command and see it", "command")
     assert _run(intent, "done", "--intent", "INT-001") == 1
@@ -328,9 +335,11 @@ def test_a_superseded_requirement_no_longer_counts_and_its_heir_does(
     assert cmd_intent.requirements_of(open_core(intent), "INT-001") == ["SR-041"]
     low = _findings(tmp_path, "low")
     _run(intent, "gate", "clarify", "--intent", "INT-001", "--findings", low)
+    agree_plan(intent, SESSION)
     _run(intent, "gate", "plan", "--intent", "INT-001", "--findings", low)
+    capsys.readouterr()
     assert _run(intent, "done", "--intent", "INT-001") == 1
-    err = capsys.readouterr().err
+    err = capsys.readouterr().err.split("is not done", 1)[1]
     assert "SR-041" in err and "SR-040" not in err
 
 

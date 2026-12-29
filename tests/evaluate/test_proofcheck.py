@@ -159,6 +159,7 @@ def test_sr397_ex7_fresh_session_with_only_the_subject_outside_the_repo(core) ->
 
 def test_sr397_ex8_case_folder_loads_and_iaso_evaluate_case_runs_it(tmp_path, monkeypatch) -> None:
     assert "iaso evaluate case" in proofcheck.BRIEF
+    assert "through every example of every requirement" in proofcheck.BRIEF
     folder = tmp_path / "mycase"
     folder.mkdir()
     (folder / "requests.json").write_text('["hello"]', encoding="utf-8")
@@ -980,3 +981,10 @@ def test_52789cd0_the_evaluator_may_build_and_test_a_non_python_project(tmp_path
         assert "make, cc, gcc" in text
         assert "run only on your copy of the tree in your workspace" in text
         assert "is read-only to you" in text
+
+
+@pytest.mark.sr("SR-397")
+def test_sr397_the_brief_has_a_caught_problem_planted_and_kept_from_the_agent() -> None:
+    assert "plant one in the case" in proofcheck.BRIEF
+    assert "owner.md has the scripted owner" in proofcheck.BRIEF
+    assert "Nothing the agent or the scripted owner reads may name it" in proofcheck.BRIEF

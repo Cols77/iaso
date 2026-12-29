@@ -20,7 +20,7 @@ from capture.capture_helpers import log_prompt
 from iaso.api import open_core
 from iaso.contracts import Judgment, Target
 from iaso.understand import cmd_intent, files
-from understand.fakes import FakeDispatcher
+from understand.fakes import FakeDispatcher, owner_answers_plan
 from understand.test_read_job import int_text, record_text
 
 SESSION = "s1"
@@ -378,6 +378,9 @@ def _plan(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, plan_text
     candidate = json.loads(capsys.readouterr().out)
     out = tmp_path / "plan-findings.json"
     out.write_text(json.dumps({"revision": candidate["revision"], "findings": []}))
+    assert _run(repo, "verify", "--intent", "INT-001", "--show") == 0   # SR-620: shown first
+    owner_answers_plan(repo, SESSION)      # ... through the question tool
+    capsys.readouterr()
     return ["gate", "plan", *flags, "--findings", str(out)]
 
 

@@ -34,13 +34,27 @@ Write an evaluation case and run it. When the proof needs a session of the agent
 write a case folder (requests.json, owner.md, agent.md, checks/test_*.py) and run \
 `iaso evaluate case <folder> --runs-dir runs`: it makes a scratch repository with this tree's \
 iaso set up, sends each request as a headless turn, lets the scripted owner answer the \
-questions, runs the checks and leaves transcript.jsonl, score.json and the scratch \
+questions, runs the checks and leaves transcript.jsonl (every question put through the \
+question tool and its answer included), score.json and the scratch \
 repository's .iaso/ in the run folder. Otherwise run the proof's command yourself.
 
 Your case must reach what each example's "given" states before it can judge the "then": read \
 the tree's own documentation to learn how that state is reached (the commands its owner types, \
 the skills its agent follows) and set it up in the case. A case that never reached the "given" \
 shows nothing either way: that is "could not check", never "not verified".
+
+When the proof says the owner asks for or changes something, owner.md has the scripted owner \
+do it when the agent puts the question that allows it.
+
+When the proof says a problem is caught, found or refused, plant one in the case that is \
+certain to occur there and that your shell and the case agent's can meet; check first that it \
+occurs. Nothing the agent or the scripted owner reads may name it: a case with no problem in \
+it cannot show one caught, and a case that tells of it shows nothing. What the live case does \
+not reach and a plain command can show, run yourself on your copy before the verdict: go \
+through every example of every requirement, and call none "not shown" while you could still \
+run it (a gate or `iaso intent done` that must refuse is a plain command in a scratch \
+repository). When a tool is refused to the case agent and that alone stopped the case, tell it \
+in agent.md what it may run and run the case again.
 
 Your shell runs only plain commands that start with python, python3, iaso, git, pytest, ls, \
 cat, echo, make, cc, gcc, g++, cmake, cargo, go, node or npm (sh -c and bash -c too): these \
@@ -153,6 +167,14 @@ def subject(record: Any) -> str:
     shown = [f"{record.id}: {record.title}", str(record.fields.get("statement") or "")]
     shown += [f"{e.id}: given {e.given}; when {e.when}; then {e.then}" for e in record.examples]
     shown.append(f"Proof ({plan.get('kind', 'other')}): {plan.get('plan', '')}")
+    evidence = proof.evidence_of(record) or {}
+    if isinstance(evidence.get("guided"), dict):   # SR-472: the evaluator runs the builder's script
+        shown.append(f"Run the guided-check script {evidence.get('where')} yourself; "
+                     f"working: {evidence['guided'].get('expect')}; "
+                     f"failure: {evidence['guided'].get('failure')}")
+    if proof.owner_judges(record):   # SR-472: the owner judges what the evaluator captures
+        shown.append("Capture what the owner must judge (screenshot or terminal recording) "
+                     "and keep it in your report; the owner judges the capture.")
     return "\n".join(shown) + "\n"
 
 
@@ -518,6 +540,25 @@ def _log_run(core: Any, name: str, got: Verdict, level: str | None) -> None:
                      "waiting" if waiting else "ran", got.summary if waiting else "")
 
 
+def _listed_assumptions(core: Any, intent: str) -> str:
+    """SR-621: the assumptions the intent lists itself, with the check and the result its loop
+    holds; the decisions that carry a check are told apart from these."""
+    from iaso.readback import _items
+    from iaso.understand import cmd_intent
+
+    held: dict[str, Any] = {}
+    for _path, data in cmd_intent.loops(Path(core.root)):
+        if data.get("intent") == intent:
+            held = (data.get("verification") or {}).get("lines") or {}
+    out = ""
+    for n, (item, text) in enumerate(_items(core.index()[intent].fields.get("assumptions")), 1):
+        rid = f"{intent}/{item or f'A-{n}'}"
+        row = held.get(rid, {})
+        out += (f"Assumption {rid}: {text}; check: {row.get('check') or 'none set'}; "
+                f"result: {row.get('summary') or 'not run yet'}\n")
+    return out
+
+
 def evaluate_proofs(core: Any, ids: list[str], *, run: Any = evaluate,
                     **kw: Any) -> list[dict[str, Any]]:
     """One evaluator per intent (owner 2026-11-24, DEC-619; before that one per proof,
@@ -556,6 +597,16 @@ def evaluate_proofs(core: Any, ids: list[str], *, run: Any = evaluate,
             f"{intent.id}: {intent.title}\n{said}\n"
             "Exercise this intent end to end through the proofs of its requirements below; "
             "give one verdict for the whole.\n\n")
+        if told:   # SR-621: the assumptions with their checks and results, beside the requirements
+            from iaso.capture.records import assumptions_of
+
+            told += _listed_assumptions(core, name)
+            told += "".join(
+                f"Assumption {a.id}: {a.fields.get('question')} "
+                f"(assumed: {a.fields.get('chosen')}); check: {a.fields['check']}; "
+                f"result: {a.fields.get('result') or 'not run yet'}\n"
+                for a in assumptions_of(core, name))
+            told += "\n"
         try:
             # DEC-468: 30 minutes per proof unless another limit is named
             got = run(Path(core.root), name, told + "\n".join(subject(r) for r in members),
@@ -594,7 +645,8 @@ def evaluate_proofs(core: Any, ids: list[str], *, run: Any = evaluate,
                 verdict, summary = "could not check", \
                     "the requirement was reworded while the evaluator ran"
             limit = verdict == "could not check" and bool(getattr(v, "limit", False)) and same
-            got = proof.record_verdict(core, record.id, verdict, summary, str(v.report))
+            got = proof.record_verdict(core, record.id, verdict, summary, str(v.report),
+                                       limit)
             if limit:
                 limited.append(record.id)
             rows.append({"id": record.id, "verdict": verdict, "summary": summary,

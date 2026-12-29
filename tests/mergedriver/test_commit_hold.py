@@ -70,7 +70,8 @@ def _diverged(tmp_path: Path, *, text_conflict: bool = False) -> Path:
     from iaso.capture import proof
 
     # the reworded requirement owes a proof; agreed as post-merge, it does not hold the merge
-    proof.set_plan(open_core(other), "SR-005", "see it", "live-session", True)
+    proof.set_plan(open_core(other), "SR-005", "see it", "live-session", True,
+                    post_reason="only main loads it")
     approve(open_core(other), ["SR-005"])
     commit_all(other, "theirs")
     return root

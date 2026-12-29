@@ -816,7 +816,10 @@ def _share_proofs(core, entries: list[dict], elsewhere: list[tuple[Any, dict]]) 
 
     def share(where, entry: dict) -> None:
         tag = entry.get("proof")
-        if isinstance(tag, dict) and entry.get("answer") == proof.YES:
+        if isinstance(tag, dict) and tag.get("kind") in proof.AGREE:   # SR-341
+            if entry.get("answer") == proof.AGREE[tag["kind"]]:
+                proof.apply_agreed(where, tag)
+        elif isinstance(tag, dict) and entry.get("answer") == proof.YES:
             where.log_append("events", "proof-confirmed", {
                 "record": tag.get("record"), "hash": tag.get("hash"),
                 "evidence_at": tag.get("evidence_at"), "answer": proof.YES})
@@ -1150,7 +1153,7 @@ def _tag_proofs(core, session: str, entries: list[dict], key_of,
             if "proof" in entry or found not in asked:
                 continue
             tag = proof.confirmation(where, found.get("record"), shown,
-                                     [o["label"] for o in entry["options"]])
+                                     [o["label"] for o in entry["options"]], found)
             if tag is None and str(found.get("record")) in where.index():
                 # report-0ac085dc: an answer that confirms nothing leaves the question pending
                 # and says why, so it is asked once more as iaso words it, not filed again
@@ -1160,7 +1163,9 @@ def _tag_proofs(core, session: str, entries: list[dict], key_of,
                 if explained is not None:
                     explained.append(entry)
                 continue
-            asked.remove(found)
+            if not (tag is not None and tag.get("kind") in proof.AGREE
+                    and entry["answer"] != proof.AGREE[tag["kind"]]):   # a no stays askable
+                asked.remove(found)
             if tag is not None:
                 entry["proof"] = tag
                 if where is not core:

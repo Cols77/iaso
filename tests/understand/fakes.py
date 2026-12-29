@@ -366,3 +366,37 @@ def install_engine_standins(monkeypatch: pytest.MonkeyPatch,
 @pytest.fixture
 def engine_standins(monkeypatch: pytest.MonkeyPatch) -> EngineStandins:
     return install_engine_standins(monkeypatch)
+
+
+def owner_answers_plan(root: Any, session: str, intent: str = "INT-001",
+                       answer: str = "Yes, check it this way") -> None:
+    """The owner's answer, through the question tool, to the question ``verify --show`` made."""
+    import io
+    import json
+
+    from iaso.hosts.claude_code import question_answer
+    from iaso.understand import cmd_intent
+
+    held = next(d["verification"]["question"] for _p, d in cmd_intent.loops(root, session)
+                if d.get("intent") == intent)
+    asked = {"questions": [{"question": held, "header": "Checks", "multiSelect": False,
+                            "options": [{"label": "Yes, check it this way", "description": ""},
+                                        {"label": "Change a check", "description": ""}]}]}
+    payload = {"session_id": session, "cwd": str(root), "hook_event_name": "PostToolUse",
+               "tool_name": "AskUserQuestion", "tool_input": asked,
+               "tool_response": {**asked, "answers": {held: answer}}}
+    question_answer.main(stdin=io.StringIO(json.dumps(payload)), stdout=io.StringIO(),
+                         root=root)
+
+
+def agree_plan(root: Any, session: str, intent: str = "INT-001") -> None:
+    """SR-620: the verification plan shown and answered by the owner, which the plan gate needs."""
+    import contextlib
+    import io
+
+    from iaso.understand import cmd_intent
+
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert cmd_intent.run("intent", ["verify", "--intent", intent, "--show", "--root",
+                                         str(root), "--session", session]) == 0
+    owner_answers_plan(root, session, intent)

@@ -10,7 +10,7 @@
         "type": "object",
         "required": ["kind", "what", "question", "options"],
         "properties": {
-          "kind": {"type": "string", "enum": ["uncovered", "under-specified", "beyond"]},
+          "kind": {"type": "string", "enum": ["uncovered", "under-specified", "beyond", "assumption"]},
           "what": {"type": "string"},
           "question": {"type": "string"},
           "options": {"type": "array", "items": {"type": "string"}}

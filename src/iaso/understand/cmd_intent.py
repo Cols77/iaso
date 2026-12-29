@@ -39,7 +39,7 @@ from iaso.study import preview as design
 from iaso.understand import files, gate
 
 LOOP_VERBS = ("open", "gate", "done", "status", "progress", "adopt", "drop",
-              "review-plan", "delivery", "reopen")
+              "review-plan", "delivery", "reopen", "verify")
 STAGES = ("clarify", "plan", "build")
 LEVELS = ("high", "medium", "low")
 BLOCKING = ("high", "medium")
@@ -390,6 +390,29 @@ def cmd_delivery(core: Any, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_verify(core: Any, args: argparse.Namespace) -> int:
+    """SR-620: show the verification plan, or change one line of it (the owner's change)."""
+    from iaso.understand import verification
+
+    root = Path(core.root)
+    _intent(core, args.intent)
+    path, data = _find(root, _session(args, root), args.intent)
+    if args.line:
+        verification.change(core, args.intent, data, args.line, check=args.check, by=args.by,
+                            when=args.when, summary=args.probe_summary, runs_on=args.runs_on,
+                            env=args.env,
+                            output=str(Path(args.probe_output).resolve())
+                            if args.probe_output else None)
+    if args.ask_skip:
+        question = verification.ask_skip(core, args.intent, data, args.line, args.reason or "",
+                                         args.cost or "", args.unchecked or "")
+        print(json.dumps(question))
+    if args.show:
+        print("\n".join(verification.show(core, args.intent, data)))
+    save(path, data)
+    return 0
+
+
 class _JudgeAway(Exception):
     """No judge answered; ``retry_s`` is when asking again can help, None when it cannot."""
 
@@ -624,7 +647,12 @@ def _plan_checks(core: Any, args: argparse.Namespace, path: Path, data: dict[str
     """SR-571: whether the plan gate holds. A plain check names each example of the intent's
     requirements the plan gives no acceptance test; then one judge run names plan items beyond
     the records or the owner's words, each an owner question."""
+    from iaso.understand import verification
 
+    if held := verification.holds(core, args.intent, data, path.parent.parent.name):
+        _stop(path, data, "the plan gate: the verification plan is not agreed")
+        print("iaso: the plan gate does not pass: " + "; ".join(held), file=sys.stderr)
+        return True
     if not args.plan_file:
         return False
     try:
@@ -975,9 +1003,15 @@ def _record_closed(core: Any, root: Path, intent: str) -> None:
     try:
         branch = _git(core, "rev-parse", "--abbrev-ref", "HEAD").strip()
         head = _git(core, "rev-parse", "HEAD").strip()
+        dirty = _git(core, "status", "--porcelain", "--", ".", ":(exclude).iaso").strip()
     except (GitError, OSError):
         return
-    core.log_append("events", "intent-closed", {"intent": intent, "branch": branch, "head": head})
+    payload: dict[str, Any] = {"intent": intent, "branch": branch, "head": head}
+    if intent in (index := core.index()):   # the loop list names it before main holds the record
+        payload["title"] = index[intent].title
+    if dirty:       # SR-222 EX-8: ``head`` is not the work, so it cannot say the work landed
+        payload["uncommitted"] = True
+    core.log_append("events", "intent-closed", payload)
 
 
 def cmd_done(core: Any, args: argparse.Namespace) -> int:
@@ -1000,6 +1034,11 @@ def cmd_done(core: Any, args: argparse.Namespace) -> int:
     missing += [f"{row['id']} ({row['title']}): proof {row['why']} "
                 f"(iaso evaluate proof {args.intent}: one evaluator for the intent)"
                 for row in proof.unverified(core, required)]
+    from iaso.understand import verification
+
+    missing += [f"{rid}: assumption unchecked (its check: {check}; record the result with "
+                f"iaso intent verify --intent {args.intent} --line {rid} --saw TEXT)"
+                for rid, check in verification.unchecked(core, args.intent, data)]
     missing += [f"question open on {args.intent}'s records: {key}"     # SR-594
                 for key in _questions_open(core, args.intent)]
     if missing:
@@ -1301,6 +1340,26 @@ def run(command: str, argv: list[str]) -> int:
     delivery.add_argument("--revision", required=True)
     delivery.add_argument("--file", type=Path, required=True)
     delivery.add_argument("--source", action="append", required=True, metavar="PATH")
+    verify = verbs.add_parser("verify", help="show or change the verification plan (SR-620)")
+    verify.add_argument("--intent", required=True, metavar="INT-###")
+    verify.add_argument("--show", action="store_true")
+    verify.add_argument("--line", metavar="ID", help="the requirement or assumption to change")
+    verify.add_argument("--check")
+    verify.add_argument("--by")
+    verify.add_argument("--when")
+    verify.add_argument("--env", action=argparse.BooleanOptionalAction, default=None,
+                        help="whether the assumption depends on the real environment (a terminal "
+                        "UI, another host or OS), and so needs a probe")
+    verify.add_argument("--probe-summary", "--saw", metavar="TEXT",
+                        help="what the line's check or probe showed")
+    verify.add_argument("--probe-output", metavar="FILE")
+    verify.add_argument("--runs-on", help="where the probe runs: this-machine, cloud-vm, "
+                        "docker or unavailable (SR-622)")
+    verify.add_argument("--ask-skip", action="store_true",
+                        help="print the question asking the owner to skip this line's probe")
+    verify.add_argument("--reason")
+    verify.add_argument("--cost")
+    verify.add_argument("--unchecked")
     doner = verbs.add_parser("done")
     doner.add_argument("--intent", required=True, metavar="INT-###")
     reopener = verbs.add_parser("reopen", help="go back a stage, with a reason; undoes nothing")
@@ -1333,7 +1392,8 @@ def run(command: str, argv: list[str]) -> int:
     try:
         return {"open": cmd_open, "gate": cmd_gate, "done": cmd_done, "status": cmd_status,
                 "progress": cmd_progress, "adopt": cmd_adopt, "drop": cmd_drop,
-                "review-plan": cmd_review_plan, "reopen": cmd_reopen, "delivery": cmd_delivery}[
+                "review-plan": cmd_review_plan, "reopen": cmd_reopen, "delivery": cmd_delivery,
+                "verify": cmd_verify}[
             args.verb](core, args)
     except (LookupError, ValueError) as exc:
         print(f"iaso: {exc}", file=sys.stderr)

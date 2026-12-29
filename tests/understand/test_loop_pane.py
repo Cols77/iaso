@@ -10,7 +10,8 @@ from pathlib import Path
 import pytest
 
 from understand import test_intent_loop
-from understand.test_intent_loop import _findings, _run
+from understand.fakes import agree_plan
+from understand.test_intent_loop import SESSION, _findings, _run
 
 pytestmark = pytest.mark.sr("SR-305")
 
@@ -28,6 +29,8 @@ def test_sr305_ex1_gates_with_their_low_findings_and_the_task_left(
         intent: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """SR-305 EX-1: clarify and plan passed with 2 low findings each; build 3 of 4, one left."""
     for stage in ("clarify", "plan"):
+        if stage == "plan":
+            agree_plan(intent, SESSION)
         assert _run(intent, "gate", stage, "--intent", "INT-001",
                     "--findings", _findings(tmp_path, "low", "low")) == 0
     assert _run(intent, "progress", "--task", "building", "--done", "3", "--total", "4",
@@ -35,6 +38,8 @@ def test_sr305_ex1_gates_with_their_low_findings_and_the_task_left(
     loop = _status(intent, capsys)
     assert loop["step"] == "build"
     for stage in ("clarify", "plan"):
+        if stage == "plan":
+            agree_plan(intent, SESSION)
         assert loop["stages"][stage]["state"] == "passed"
         assert loop["stages"][stage]["left"] == ["a low finding", "a low finding"]
     assert (loop["tasks"]["done"], loop["tasks"]["total"], loop["tasks"]["left"]) == (

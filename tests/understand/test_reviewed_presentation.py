@@ -15,6 +15,7 @@ from iaso.study import cli as study_cli
 from iaso.understand import cmd_intent, loops
 from tests.conftest import git
 from tests.understand import test_design_preview
+from tests.understand.fakes import owner_answers_plan
 from tests.understand.test_intent_loop import SESSION, _run, intent  # noqa: F401
 
 pytest_plugins = [test_design_preview.__name__]
@@ -33,6 +34,10 @@ def _inputs(plan, text, capsys, *, root=None, session=SESSION):
                                      "--root", str(root)]) == 0
     candidate = json.loads(capsys.readouterr().out)
     findings.write_text(json.dumps({"revision": candidate["revision"], "findings": []}))
+    assert cmd_intent.run("intent", ["verify", "--intent", "INT-001", "--show", "--session",
+                                     session, "--root", str(root)]) == 0   # SR-620: shown first
+    owner_answers_plan(root, session)
+    capsys.readouterr()
     return candidate, ["gate", "plan", *flags, "--findings", str(findings)]
 
 
