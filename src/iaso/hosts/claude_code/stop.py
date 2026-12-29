@@ -376,7 +376,7 @@ def handle(ctx: HookContext, *, verify: Any = LAZY, unjudged: Any = LAZY) -> Hoo
 
         got = stages.active(ctx.root)
         changed_frozen = stages.check_fingerprint(ctx.root, got[0]) if got else []
-        if changed_frozen:
+        if changed_frozen and stages.warns(ctx.root) is not False:
             queue_notes(ctx, [f"iaso: frozen files changed by other means at {got[1]}: "
                               + ", ".join(changed_frozen[:8])])
     except Exception:  # noqa: BLE001 - never block the turn on a fingerprint
@@ -705,7 +705,7 @@ def stale_hold(ctx: HookContext, core: Any, index: Mapping[str, Any],
     else queued for the next prompt hook (``stale.take_before``). Without a baseline of this
     turn nothing is held. Never fails the stop."""
     try:
-        from iaso import main_guard, stale
+        from iaso import main_guard, stale, trial
         from iaso.mergedriver.driver import git_operation
 
         cwd = Path(ctx.root) / str(ctx.data.get("cwd") or ".")
@@ -720,6 +720,9 @@ def stale_hold(ctx: HookContext, core: Any, index: Mapping[str, Any],
         state = stale.turn_state(core, ctx.session_id, str(turn_id) if turn_id else None,
                                  check=lambda: deadline.check("stale links"))
         if not state.valid:
+            return [], []
+        if trial.on("links"):   # SR-703: moved links wait for the landing's refresh
+            stale.ask_lost_tests(core, ctx.session_id)
             return [], []
         before = []
         key = "before:" + ",".join(r.link for r in state.before)

@@ -667,3 +667,48 @@ def test_a_real_answer_rewritten_after_it_was_saved_counts_for_nothing(held: Hel
     assert _state(held.mine, held.dec)[1] == "proposed"
     [line] = held.lines()
     assert "changed after it was saved" in line
+
+
+def _host_answer(host: str, root: Path, q: dict[str, Any], label: str) -> str:
+    """The owner picks ``label`` in ``host``'s own question tool, through its adapter."""
+    from iaso.hosts.claude_code import question_answer
+    from iaso.hosts.codex import tools
+    from iaso.hosts.hermes.templates import plugin
+
+    if host == "hermes":        # its clarify tool offers bare choices, with no descriptions
+        shown, answers = plugin._answers(
+            {"questions": [{"question": q["question"],
+                            "choices": [o["label"] for o in q["options"]]}]},
+            {"responses": [{"question": q["question"], "status": "answered",
+                            "user_response": label}]})
+    else:
+        shown = [{**q, "id": "which"}]
+        answers = tools._answers({"tool_input": {"questions": shown}, "tool_response": {
+            "answers": {"which": {"answers": [label]}}}})
+    out = io.StringIO()
+    question_answer.main(stdin=io.StringIO(json.dumps({
+        "session_id": "s1", "cwd": str(root), "hook_event_name": "PostToolUse",
+        "tool_name": "AskUserQuestion", "tool_input": {"questions": shown},
+        "tool_response": {"questions": shown, "answers_by_id": answers}})),
+        stdout=out, root=root)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize("host", ["codex", "hermes"])
+def test_the_owners_pick_on_another_host_settles_it(raised: tuple[Path, Path, Any],
+                                                    host: str) -> None:
+    """report-7127f6e6: as on Claude Code, whatever that host's question tool shows."""
+    _other, mine, dec = raised
+    [q] = _asked(mine)["questions"]
+    said = _host_answer(host, mine, q, "feat-x's version")
+    assert "your answer is recorded" in said, said
+    assert _state(mine, dec.id) == ("feat-x's version", "confirmed")
+
+
+def test_choices_shown_bare_in_another_order_settle_nothing(
+        raised: tuple[Path, Path, Any]) -> None:
+    _other, mine, dec = raised
+    [q] = _asked(mine)["questions"]
+    a, b, both = q["options"]
+    _host_answer("hermes", mine, {**q, "options": [b, a, both]}, "feat-x's version")
+    assert _state(mine, dec.id) == (dec.fields["chosen"], "proposed")

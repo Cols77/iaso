@@ -36,6 +36,14 @@ ID_UNRESERVED = ("iaso: {ids} is not reserved (no git repository); /iaso merge-f
                  "a collision later")
 ID_BUSY = ("iaso: could not reserve an ID (another session is creating records); try again "
            "in a moment")
+ID_READ_ONLY = ("iaso: nothing was written yet: git cannot write here ({why}). In Codex, whose "
+                "sandbox keeps .git read-only, iaso's hook reserves the IDs before your next "
+                "command: run the same command again. If this line comes back there, that hook "
+                "is not running: ask the owner to trust iaso's hooks in Codex (/hooks), or to "
+                "approve this one command outside the sandbox. Anywhere else, fix the cause in "
+                "brackets first.")
+ID_TOO_MANY = ("iaso: nothing was written: git cannot write here ({why}), and iaso's Codex hook "
+               "reserves at most {most} IDs at once, not {n}: write fewer new records at a time")
 RENUMBERED = ("iaso: {old} \"{title}\" from the merged branch is now {new} ({references} "
               "references in {files} files; {approval}; {commits} commits' trailers mapped)")
 APPROVAL_CARRIED = "the owner's approval carried"
@@ -101,6 +109,16 @@ CARD_SAY = ("  Ask the owner with the question tool ({ours}'s, {theirs}'s, or co
 CARD_SAY_COMBINED = ("  Ask the owner with the question tool ({ours}'s, {theirs}'s, or the "
                      "combined one): file your plain wording of {ic} first (/iaso conflicts "
                      "says how) and ask exactly what is filed; never in prose")
+# SR-703: the hold on starting or stretching the trial
+TRIAL_HOLDS = ("held for the owner: this merge starts, extends or widens the trial of relaxed "
+               "checks:")
+TRIAL_RELEASE = "  only the owner decides this; an agent asks them and waits"
+# SR-703: the trial's wording rule
+COMBINE_FIRST = ("The agent first writes one version that keeps everything both ask for; iaso "
+                 "applies it when the judge agrees, and the owner is asked only when it would "
+                 "drop something")
+COMBINED_KEEPS_BOTH = ("iaso: {record} \"{title}\" now holds the combined version: the judge finds "
+                       "it keeps everything both ask for; it is listed at the landing")
 CONFLICTS_HEADER = "intent conflicts wait for your choice (/iaso conflicts):"
 NO_CONFLICTS = "iaso: no intent conflict waits for you"
 # report-6b5d0287: never an all-clear over a pair no judge looked at (early.open_unjudged)
@@ -157,9 +175,15 @@ PREMERGE_UNDECLARED_HEADER = ("files changed without a requirement that declares
 # SR-260 (DEC-252, DEC-256, DEC-257): what holds a merge besides conflicts and integrity
 PREMERGE_QUESTIONS_HEADER = "questions wait for you{held}:"
 PREMERGE_SETS_HEADER = ("records this merge changes in a set that needs the judge's approval "
-                        "(they hold the merge):")
+                        "({held}):")
 PREMERGE_SET = "  \"{title}\" waits for the judge to approve: {waiting}"
 PREMERGE_HELD = "they hold the merge"   # DEC-271: only a merge into the default branch
+# SR-260 EX-36: a branch checked against the default branch is told what its landing holds on
+PREMERGE_WILL_HOLD = "they will hold the landing, not this check"
+PREMERGE_UNTRACED_PREVIEW_HEADER = ("source no requirement owns (it will hold the landing, not "
+                                    "this check):")
+PREMERGE_TESTS_PREVIEW_HEADER = "test evidence (it will hold the landing, not this check):"
+PREMERGE_LANDING_HELD = "nothing holds this check; the landing will be held on what follows"
 PREMERGE_QUESTION = ("  a question waits for you on \"{title}\"; the agent asks it with the "
                      "question tool in exactly these words: \"{question}\" (options: {options})")
 PREMERGE_FAILING_HEADER = ("acceptance tests this merge can affect have no passing run on the "
@@ -367,8 +391,8 @@ CARD_SETTLED = ("  Already answered by you before work began: {chosen} ({side}'s
 EARLY_DEC_STATE = "awaits your choice — {say}"
 EARLY_DRY_RUN = "iaso: nothing recorded (a preview)"
 INFLIGHT_BUSY = ("iaso: could not record this work's intent for the other branches (another "
-                 "session is recording at the same moment); it is retried at the end of the "
-                 "turn")
+                 "session is recording at the same moment, or git cannot write in this shell); "
+                 "it is retried at the end of the turn")
 INFLIGHT_NONE = "intent in flight on other branches: none"
 INFLIGHT_HEADER = "intent in flight on other branches:"
 INFLIGHT_LINE = '  {branch}: "{summary}" ({records})'

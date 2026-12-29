@@ -298,15 +298,31 @@ def cmd_spec(command: str, argv: list[str]) -> int:
 
     parser = _parser(command, "An escalated spec (an INT with mode escalated and members): "
                      "show prints every member in full with the set hash; state says whether "
-                     "the judge approved each record.")
-    parser.add_argument("action", choices=["show", "state"])
-    parser.add_argument("anchor", metavar="INT")
+                     "the judge approved each record; ask prints, during the trial, the one "
+                     "question about the requirements that hold a landing.")
+    parser.add_argument("action", choices=["show", "state", "ask"])
+    parser.add_argument("anchor", metavar="INT", nargs="?")
+    parser.add_argument("--merge", metavar="BASE", default=None,
+                        help="ask: the branch the landing goes into (default: the default one)")
     args = parser.parse_args(argv)
     core = _core(args)
 
     def act() -> int:
         try:
-            if args.action == "show":
+            if args.action == "ask":
+                from iaso.boundary.one_question import ask
+                from iaso.stale import current_session
+                from iaso.understand.files import CLI_SESSION
+
+                found, said = ask(core, args.merge, current_session(core.root) or CLI_SESSION)
+                for line in said:
+                    print(line, file=sys.stderr)
+                if found is None:
+                    return EXIT_FINDINGS
+                emit(found, True)
+            elif args.anchor is None:
+                raise SpecError(f"spec {args.action} needs an INT")
+            elif args.action == "show":
                 lines = show_lines(core, args.anchor)
                 emit({"lines": lines} if args.as_json else lines, args.as_json)
             elif args.action == "state":
