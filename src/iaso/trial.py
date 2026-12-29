@@ -7,7 +7,7 @@ import re
 from datetime import date
 from pathlib import Path
 
-UNTIL = "2027-01-11"   # the last day, YYYY-MM-DD; a later one is held for the owner
+UNTIL = "2027-01-12"   # the last day, YYYY-MM-DD; a later one is held for the owner
 RULES = ("links", "stages", "wording", "readings")
 FILE = "src/iaso/trial.py"
 _UNTIL = re.compile(r'^UNTIL = "(\d{4}-\d{2}-\d{2}|)"(?: +#[^\n]*)?$', re.M)
