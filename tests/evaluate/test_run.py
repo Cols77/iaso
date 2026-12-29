@@ -371,7 +371,8 @@ def test_the_evaluator_gets_no_secret_under_another_usual_name(monkeypatch, tmp_
     needed = {"CODEX_HOME": str(tmp_path), "HTTPS_PROXY": "p", "SSL_CERT_FILE": "c",
               "GOPATH": "g", "SSH_KEY_PATH": "k", "PWD": "/w", "OLDPWD": "/o",
               "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "9", "MAX_THINKING_TOKENS": "9",
-              "CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS": "9"}
+              "CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS": "9", "GIT_CONFIG_COUNT": "1",
+              "GIT_CONFIG_KEY_0": "safe.directory", "GIT_CONFIG_VALUE_0": "*"}
     got = _env_given(monkeypatch, tmp_path, {**dict.fromkeys(secrets, "x"), **needed}, host)
     assert not set(secrets) & set(got)
     assert needed.items() <= got.items()

@@ -439,8 +439,9 @@ def remove_leftovers(absent: list[Path]) -> None:
 # the words that make a variable's name a secret's (AWS_SECRET_ACCESS_KEY, GITHUB_PAT)
 _SECRET = re.compile(r"(?:^|_)(?:(?:API)?KEYS?|(?:AUTH)?TOKENS?|SECRETS?|PATS?)(?:_|$)"
                      r"|PASS(?:WORDS?|WD|PHRASES?)(?:_|$)|_(?:PASS|PWD)$", re.I)
-# a file's place, or a limit counted in tokens (CLAUDE_CODE_MAX_OUTPUT_TOKENS)
-_NO_SECRET = re.compile(r"_PATH$|(?:^|_)(?:MAX|MIN)_(?:.*_)?TOKENS$", re.I)
+# a file's place, a limit counted in tokens (CLAUDE_CODE_MAX_OUTPUT_TOKENS), or a git setting's
+# name (git refuses every command when GIT_CONFIG_COUNT says there is one and it is missing)
+_NO_SECRET = re.compile(r"_PATH$|(?:^|_)(?:MAX|MIN)_(?:.*_)?TOKENS$|^GIT_CONFIG_KEY_\d+$", re.I)
 
 
 def _without_secrets(env: Any, prefixes: Sequence[str] = (),
