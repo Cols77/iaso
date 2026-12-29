@@ -54,3 +54,17 @@ def test_only_a_version_head_lacks_still_conflicts(tmp_path: Path, later: str) -
 
     asked = any(": ask the owner now, in this turn" in line for line in result.lines)
     assert asked == (later != "unrelated commit"), result.lines
+
+
+def test_the_same_text_on_a_branch_never_merged_still_conflicts(tmp_path: Path) -> None:
+    main, other = setup(tmp_path)
+    mine = add_worktree(main, tmp_path / "wt-y", "feat-y")
+    for tree in (other, mine):
+        change(tree, "A relay pins the stated group, named by its title.")
+        commit_all(tree, f"same words, on {tree.name}")     # else git makes one and the same commit
+        claim_changes(open_core(tree), pub.publish(open_core(tree), []))
+
+    result = change(mine, "A relay pins only the records the owner's words affirm.",
+                    dry_run=True)
+
+    assert any(": ask the owner now, in this turn" in line for line in result.lines), result.lines
