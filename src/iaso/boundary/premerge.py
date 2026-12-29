@@ -1371,10 +1371,12 @@ def hold_lines(report: Any, into: str) -> list[str]:
     with its options, so the agent asks exactly it and the answer is matched to it."""
     out: list[str] = []
     held = getattr(report, "into_default", True)   # DEC-271: a work branch only lists them
+    hold = owner_text.PREMERGE_HELD if held else (
+        owner_text.PREMERGE_WILL_HOLD if getattr(report, "preview", False) else "")
     questions = getattr(report, "questions", ())
     if questions:
         out.append(owner_text.PREMERGE_QUESTIONS_HEADER.format(
-            held=f" ({owner_text.PREMERGE_HELD})" if held else ""))
+            held=f" ({hold})" if hold else ""))
         out.extend(_capped([owner_text.PREMERGE_QUESTION.format(
             title='", "'.join(q.get("titles") or q["records"]),
             question=" ".join(str(q.get("question") or q.get("key") or "").split()),
@@ -1383,7 +1385,7 @@ def hold_lines(report: Any, into: str) -> list[str]:
             for q in questions]))
     sets = getattr(report, "unapproved_sets", ())
     if sets:    # SR-516: what the landing changes in an escalated set waits for the judge
-        out.append(owner_text.PREMERGE_SETS_HEADER)
+        out.append(owner_text.PREMERGE_SETS_HEADER.format(held=hold))
         out.extend(_capped([owner_text.PREMERGE_SET.format(
             title=r["title"], waiting=", ".join(r["waiting"])) for r in sets]))
     failing = getattr(report, "failing_tests", ())

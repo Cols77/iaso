@@ -162,3 +162,36 @@ def test_a_failing_test_the_landing_holds_on_is_foretold(repo: Path) -> None:
         assert "owner waives it" not in text      # nothing to ask the owner before the landing
     landing = _at_the_commit(repo)
     assert landing.exit == 5 and landing.failing_tests[0]["id"] == "SR-001"
+
+
+def test_a_question_and_an_unapproved_set_the_landing_holds_on_are_foretold(repo: Path) -> None:
+    """report-abc33d46: a waiting question and an unapproved record of an escalated set hold the
+    commit into main; the branch's check lists both as holding the landing."""
+    project(repo)
+    write(repo, ".iaso/intents/INT-002.md",
+          "---\nid: INT-002\ntitle: Escalated spec\nquote: q\nreadback: r\nmode: escalated\n"
+          "members: [SR-002]\n---\n")
+    approvals.approve(open_core(repo), ["SR-001", "SR-002", "INT-001", "INT-002"])
+    commit(repo, "project")
+    git(repo, "checkout", "-q", "-b", "feat")
+    reword(repo, "SR-002")
+    repin_all(repo)
+    commit(repo, "reword SR-002")
+    asked = {"key": "which way?", "question": "Which way?", "job": "judge-old",
+             "options": [{"label": "A", "description": "a"}],
+             "records": [{"id": "SR-002", "hash": open_core(repo).index()["SR-002"].hash}]}
+    old = repo / ".iaso" / "session" / "old"
+    old.mkdir(parents=True)
+    (old / "judge_questions.json").write_text(json.dumps([asked]), encoding="utf-8")
+    report, short, full = _texts(repo)
+    assert report.exit == 0 and not report.into_default
+    assert short.splitlines()[0].endswith(owner_text.PREMERGE_LANDING_HELD)
+    will = owner_text.PREMERGE_WILL_HOLD
+    for text in (short, full):
+        assert owner_text.PREMERGE_QUESTIONS_HEADER.format(held=f" ({will})") in text
+        assert owner_text.PREMERGE_SETS_HEADER.format(held=will) in text
+        assert '"Escalated spec" waits for the judge to approve: SR-002' in text
+        assert owner_text.PREMERGE_HELD not in text
+    landing = _at_the_commit(repo)
+    assert [q["key"] for q in landing.questions] == [q["key"] for q in report.questions]
+    assert landing.unapproved_sets == report.unapproved_sets

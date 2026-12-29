@@ -85,10 +85,10 @@ class MergeReport:
     # DEC-271: tests, questions and proofs hold only a merge into the default branch
     into_default: bool = True
     # SR-260 EX-36: a branch checked against the default branch; what only its landing holds on
-    # is foretold (tests, proofs) and never holds here
+    # is foretold (tests, questions, sets, proofs) and never holds here
     preview: bool = False
     # SR-516: an escalated set the range touches whose whole current membership the judge has
-    # not approved, on a merge into the default branch (exit 4)
+    # not approved, on a merge into the default branch (exit 4), or on its ``preview``
     unapproved_sets: tuple[Mapping[str, Any], ...] = ()   # {set, title, waiting}
     # report-ba903806 (the pre-push hook): the first-parent commits of the range a landing's
     # own merge check already covered; left out of every section above
@@ -445,7 +445,7 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
         held = touched_requirements(core, *held_work(Path(core.root)))
         asked_on += required_records(core, held)
     questions = open_questions_on(core, asked_on)
-    sets = _unapproved_sets(core, fork, paths) if into_default else []
+    sets = _unapproved_sets(core, fork, paths) if into_default or preview else []
     let_through: dict[str, Any] = {}
     if hook and into_default:
         from iaso.boundary.backlog import split
