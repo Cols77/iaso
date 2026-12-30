@@ -31,9 +31,11 @@ Name, as findings:
 - assumption: something the records rely on (for example that a terminal draws colours) that
   nobody wrote down; its question asks how it will be checked. One the intent's assumptions or a
   decision already names is written down: its check is agreed later, so never name it.
-- undefined-term: a word of this project whose meaning the owner settled in an answer, when
-  `vocabulary` has no entry for it, or one with another meaning. Its question asks to write that
-  answer down as the word's note. Ordinary words and names of files are not terms.
+- undefined-term: a word of this project whose meaning the owner settled, in an answer or a
+  message, when `vocabulary` has no entry for it, or one with another meaning. An everyday word
+  the owner gives a meaning of its own here is one: a "stamp" that is a reason in capitals. Its
+  question asks to write that meaning down as the word's note. A word in its usual meaning and
+  names of files are not terms.
 
 With a `design`, also:
 - problem-uncovered: a part of the problem the design does nothing about, or the design serves
