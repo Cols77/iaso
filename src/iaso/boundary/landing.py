@@ -1044,7 +1044,10 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--merged-by")
     args = parser.parse_args(argv)
     root = Path(_git(Path.cwd(), "rev-parse", "--show-toplevel").strip())
-    land(root, args.head, args.before, checked=args.checked, merged_by=args.merged_by)
+    from iaso.background import landing_job
+
+    with landing_job(root):
+        land(root, args.head, args.before, checked=args.checked, merged_by=args.merged_by)
     return 0
 
 

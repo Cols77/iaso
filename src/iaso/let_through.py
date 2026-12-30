@@ -32,27 +32,34 @@ def _said(row: Any) -> str:
     return " ".join(str(row).split())
 
 
-def soften(report: Any, root: Any, holding: Mapping[str, Sequence[Any]]) -> Any:
+def soften(report: Any, root: Any, holding: Mapping[str, Sequence[Any]],
+           merge: str = "") -> Any:
     """``report`` without what holds nothing here: each section of ``holding`` (what would hold,
     by the report's field) whose check does not block is emptied, noted, and listed in one line.
-    ``soft`` names those checks: such a report passes, but it is never a green one."""
+    ``soft`` names those checks: such a report passes, but it is never a green one. ``merge``:
+    the commits git is merging or pushing now, for which each check that holds or would is
+    counted; "" for a report that only looks."""
     by: dict[str, list[str]] = {}
     gone: dict[str, list[str]] = {}
     for field, rows in holding.items():
-        if rows and levels.level(HOLDS[field], root) != levels.BLOCK:
+        if rows:
             by.setdefault(HOLDS[field], []).extend(filter(None, map(_said, rows)))
-            gone.setdefault(HOLDS[field], []).append(field)
+            if levels.level(HOLDS[field], root) != levels.BLOCK:
+                gone.setdefault(HOLDS[field], []).append(field)
     lines = []
     for check, rows in by.items():
+        if merge:
+            levels.count_once(check, "\n".join(rows), root, merge)
+        if check not in gone:
+            continue
         more = f" and {len(rows) - 3} more" if len(rows) > 3 else ""
         line = f"{'; '.join(rows[:3])}{more}"
-        levels.stop(check, "\n".join(rows), root, about=check, hint=line)
         lines.append(f"  {check} ({levels.CHECKS[check]}): {line}")
-    if not by:
+    if not gone:
         return report
     empty = {f: type(getattr(report, f))() for fields in gone.values() for f in fields
              if hasattr(report, f)}
-    return replace(report, **empty, soft=tuple(by), let_through=(*lines, *report.let_through))
+    return replace(report, **empty, soft=tuple(gone), let_through=(*lines, *report.let_through))
 
 
 def _end(link: Any) -> str:

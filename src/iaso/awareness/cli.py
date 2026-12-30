@@ -76,8 +76,9 @@ def _check(argv: list[str]) -> int:
     parser = _parser("The early intent-conflict check of a request (writes nothing).")
     parser.add_argument("request", nargs="+")
     args = parser.parse_args(argv)
-    result = check_text(_core(args), " ".join(args.request))
-    lines = notes(result.conflicts) + result.lines
+    core = _core(args)
+    result = check_text(core, " ".join(args.request))
+    lines = notes(core, result.conflicts) + result.lines
     if args.as_json:
         emit({"conflicts": [conflict.__dict__ for conflict in result.conflicts],
               "lines": lines}, True)

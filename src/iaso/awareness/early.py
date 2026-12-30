@@ -44,6 +44,7 @@ class EarlyConflict:
     ours_label: str = ""             # "" (this work) or, off both branches, the 2nd branch
     # (theirs, ours) as the question shows them when their words read the same: what differs
     differ: tuple[str, str] | None = None
+    session: str = ""                # whose change raised it; "" when nobody is known
 
 
 @dataclass
@@ -674,11 +675,18 @@ def check_text(core: Any, request: str, *, backend: Any = None) -> EarlyCheck:
     return result
 
 
-def notes(conflicts: Sequence[EarlyConflict]) -> list[str]:
+def notes(core: Any, conflicts: Sequence[EarlyConflict]) -> list[str]:
     """What the agent is told of conflicts: ask the owner now, in this turn, with iaso's own
-    question (SR-151, DEC-384, SR-259)."""
+    question (SR-151, DEC-384, SR-259), or, where the owner is not asked, decide."""
+    from iaso import levels
+    from iaso.awareness.answer import ask_now, early_hint
     from iaso.capture.clarify import INFLIGHT_NOTE
 
+    at = levels.level("ask.version", core.root)
+    if at != levels.BLOCK:
+        for c in conflicts:
+            levels.count_once("ask.version", ask_now(c), core.root, f"{c.record} {c.branch}")
+        return [f"iaso: {early_hint(c)}" for c in conflicts if at == levels.WARN]
     return [INFLIGHT_NOTE.format(title=c.title or c.record, branch=c.branch)
             for c in conflicts]
 
@@ -701,24 +709,33 @@ def card(conflict: EarlyConflict) -> list[str]:
 REQUESTED_FILE = "early-requested.json"
 
 
-def request_cards(core: Any, conflicts: Sequence[EarlyConflict]) -> None:
+def request_cards(core: Any, conflicts: Sequence[EarlyConflict], *,
+                  session: str | None = None) -> None:
     """Hand these conflicts to the stop hook, which gives each to the agent to ask the owner
     through the question tool (``stop.early_asks``; nothing is shown to the owner as a card,
     DEC-384), and put them in the stated set (``turn_conflicts``), so the owner's answer
     ("keep feat-x's") is relayed against the question asked, even when nothing is written yet
-    (the clarify read-back)."""
+    (the clarify read-back). ``session``: whose change raised them, by default the one that
+    runs this command, when it names itself; "" from the stop hook's claim, which cannot tell."""
     if not conflicts:
         return
     import json
     import os
 
     from iaso.normalize import utc_now
+    from iaso.stale import SESSION_ENV, current_session
 
     path = core.paths.session / REQUESTED_FILE
     now = utc_now()
+    if session is None:
+        named = any(os.environ.get(n) for n in SESSION_ENV)
+        session = current_session(core.root) if named else ""
+    before = {(c.get("record"), c.get("branch")): str(c.get("session") or "")
+              for c in requested(core.paths.session)}
     cards = [{"record": c.record, "title": c.title, "branch": c.branch, "claim": c.claim,
               "theirs": c.theirs, "ours": c.ours, "judgment": c.judgment,
-              "theirs_hash": c.theirs_hash, "ours_label": c.ours_label, "at": now}
+              "theirs_hash": c.theirs_hash, "ours_label": c.ours_label, "at": now,
+              "session": session or before.get((c.record, c.branch), "")}
              for c in conflicts]
     # several steps of one turn may ask (the clarify read-back, capture, the stop hook's
     # claim): each card keeps its own time, and a newer one of the same pair replaces it
@@ -758,7 +775,8 @@ def turn_conflicts(session_dir: Any, turn_start: str = "") -> list[EarlyConflict
             theirs=str(item.get("theirs") or ""), ours=str(item.get("ours") or ""),
             judgment=str(item.get("judgment") or ""),
             theirs_hash=str(item.get("theirs_hash") or ""),
-            ours_label=str(item.get("ours_label") or "")))
+            ours_label=str(item.get("ours_label") or ""),
+            session=str(item.get("session") or "")))
     return out
 
 
@@ -882,7 +900,7 @@ class Claimed:
 
 def claim(core: Any, ids: Sequence[str], *, summary: str, intent: str | None,
           new: Iterable[str] = (), backend: Any = None,
-          check: EarlyCheck | None = None) -> Claimed:
+          check: EarlyCheck | None = None, session: str | None = None) -> Claimed:
     """The ONE place a branch's claim on records is written (R17): ``iaso capture``
     (``after_capture``) and the stop hook (``turn.claim_changes``: a direct edit, ``iaso
     new``, an edit after the clarify read-back; ``iaso inflight sync`` too) both come here.
@@ -897,7 +915,7 @@ def claim(core: Any, ids: Sequence[str], *, summary: str, intent: str | None,
     ids = [i for i in ids if i in index]
     mine = [index[i] for i in ids if index[i].kind != "decision"]
     result = check or check_records(core, mine, new=new, backend=backend, note=True)
-    request_cards(core, result.conflicts)
+    request_cards(core, result.conflicts, session=session)
     entries = [*raise_conflicts(core, result.conflicts, intent=intent), *result.held]
     claimed = {i: inflight.record_entry(index[i]) for i in ids
                if index[i].kind in CLAIMED_KINDS}
@@ -924,7 +942,7 @@ def after_capture(core: Any, *, written: Sequence[str], updated: Sequence[str],
         return []
     mine = [index[i] for i in ids if index[i].kind != "decision"]
     check = check_records(core, mine, new=written, backend=backend, note=not dry_run)
-    lines = notes(check.conflicts) + check.lines
+    lines = notes(core, check.conflicts) + check.lines
     if dry_run:
         return [*lines, text.EARLY_DRY_RUN] if lines else []
     if not summary and intent and intent in index:
@@ -972,7 +990,7 @@ def preview(core: Any, requirements: Sequence[Mapping[str, Any]],
             mine[-1] = _with_feature(mine[-1], str(fields["feature"]))
         new.append(record_id)
     result = check_records(core, mine, ours=ours, new=new, planned=planned, backend=backend)
-    lines = notes(result.conflicts) + result.lines
+    lines = notes(core, result.conflicts) + result.lines
     return [*lines, text.EARLY_DRY_RUN] if lines else []
 
 

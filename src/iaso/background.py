@@ -15,6 +15,8 @@ import re
 import subprocess
 import sys
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -103,6 +105,29 @@ def _alive(pid: int) -> bool:
     except OSError:
         return False
     return True
+
+
+@contextmanager
+def landing_job(root: Path) -> Iterator[None]:
+    """While the landing job runs, its files in this checkout are nobody's turn."""
+    from iaso.paths import state_dir
+
+    mark = state_dir(Path(root)) / "cache" / "landing.pid"
+    mark.parent.mkdir(parents=True, exist_ok=True)
+    mark.write_text(str(os.getpid()), encoding="utf-8")
+    try:
+        yield
+    finally:
+        mark.unlink(missing_ok=True)
+
+
+def landing_runs(root: Path) -> bool:
+    from iaso.paths import state_dir
+
+    try:    # a killed job's mark counts for nothing
+        return _alive(int((state_dir(Path(root)) / "cache" / "landing.pid").read_text("utf-8")))
+    except (OSError, ValueError):
+        return False
 
 
 def _held_by_other(path: Path, own: tuple[int, ...] = ()) -> bool:

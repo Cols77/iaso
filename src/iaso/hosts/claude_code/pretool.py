@@ -354,7 +354,7 @@ def decide(root: Path | str, session: str, tool: str,
         from iaso import main_guard
 
         reason = main_guard.refusal(root, tool, tool_input, data)  # SR-384
-        if stop("guard.main", reason, about="main"):
+        if stop("guard.main", reason, about="main", hint=main_guard.HINT):
             return _deny(reason)
     if tool in EDIT_TOOLS and tool_input is not None:   # SR-589: the stage and the path only
         from iaso import stages

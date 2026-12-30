@@ -155,7 +155,7 @@ def _early_asks(ctx: HookContext, root: Path, record: str | None, core: object) 
             return []
         with timebox.until(min(ctx.deadline.remaining_s(), 5.0)):   # its git reads too
             found = early.check_records(core, [mine]).conflicts
-        early.request_cards(core, found)
+        early.request_cards(core, found, session=ctx.session_id)
         told = {f"early:{c.record}:{c.branch}": c.theirs_hash or c.theirs for c in found}
         fresh = [c for c in found if not stale.was_told(
             root, ctx.session_id, f"early:{c.record}:{c.branch}", c.theirs_hash or c.theirs)]
