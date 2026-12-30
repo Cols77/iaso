@@ -9,7 +9,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90   # a hung run ends and keeps its log; Windows is the slow one
+    # a hung run ends and keeps its log; Windows is the slow one: 71 to 89 min on 2026-12-30.
+    # shortcut: when a run passes 105, split its tests over two jobs
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
