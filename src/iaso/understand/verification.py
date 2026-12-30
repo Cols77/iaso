@@ -133,8 +133,15 @@ def question(core: Any, intent: str, data: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def answer(core: Any, asked: str, *, session: str = "", since: str = "") -> str | None:
-    """The owner's last question-tool answer to exactly ``asked``, in any checkout (a loop opened
-    in main keeps its answers in main's log): of ``session`` when named, not before ``since``."""
+    found = answered(core, asked, session=session, since=since)
+    return found[1] if found else None
+
+
+def answered(core: Any, asked: str, *, session: str = "",
+             since: str = "") -> tuple[str, str] | None:
+    """When and what: the owner's last question-tool answer to exactly ``asked``, in any checkout
+    (a loop opened in main keeps its answers in main's log): of ``session`` when named, not
+    before ``since``."""
     from iaso.api import open_core
     from iaso.understand import cmd_intent
     from iaso.understand.judge import question_key
@@ -147,7 +154,7 @@ def answer(core: Any, asked: str, *, session: str = "", since: str = "") -> str 
              if e.payload.get("via") == "question-tool" and not e.payload.get("non_answer")
              and session in ("", e.payload.get("session")) and str(e.at) >= since
              and question_key(str(e.payload.get("question") or "")) == key]
-    return sorted(found, key=lambda row: row[0])[-1][1] if found else None   # a tie: the later
+    return sorted(found, key=lambda row: row[0])[-1] if found else None   # a tie: the later
 
 
 def show(core: Any, intent: str, data: dict[str, Any]) -> list[str]:
