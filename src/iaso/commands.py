@@ -4,6 +4,7 @@ revoke and relay are refused as gone (SR-210)."""
 from __future__ import annotations
 
 import argparse
+import contextlib
 import sys
 from collections.abc import Callable
 from datetime import UTC
@@ -591,13 +592,13 @@ def auto_approve_line(core, *, quiet: bool = False) -> str | None:
         return None
 
 
-def _awareness_section(args: argparse.Namespace) -> list[str]:
+def _awareness_section(core: Any, asked: Any = None) -> list[str]:
     """sp6 9.4 (SR-078): every record other worktrees and branches are changing, with the
     worktree paths, and other branches' intent in flight."""
     try:
         from iaso.awareness.lines import status_section
 
-        return status_section(_core(args))
+        return status_section(core, asked)
     except Exception:  # noqa: BLE001 - awareness is advisory
         return []
 
@@ -621,12 +622,18 @@ def cmd_status(command: str, argv: list[str]) -> int:
     parser = _parser(command, "Counts, drift, what awaits you and the judge's approvals.")
     args = parser.parse_args(argv)
     core = _core(args)
+    try:
+        from iaso.awareness.scan import ask_uncommitted
+
+        asked = None if args.as_json else ask_uncommitted(core)
+    except Exception:  # noqa: BLE001 - awareness is advisory
+        asked = None
     data = status_data(core)
     if args.as_json:
         try:
             from iaso.awareness.lines import status_data as elsewhere
 
-            rows = elsewhere(_core(args))
+            rows = elsewhere(core)
             data.update(elsewhere=rows["overlaps"], elsewhere_unlinked=rows["unlinked"],
                         elsewhere_unread=rows["unread"],
                         elsewhere_inflight=rows.get("inflight", []))
@@ -679,11 +686,11 @@ def cmd_status(command: str, argv: list[str]) -> int:
         lines.append("verification: no full verification pending")
     if data["auto_approve"]:
         lines.append(data["auto_approve"])
-    lines += _oldest_question_line(Path(_core(args).root))
-    lines += _awareness_section(args)
+    lines += _oldest_question_line(Path(core.root))
+    lines += _awareness_section(core, asked)
     from iaso.landing import board_lines
 
-    lines += board_lines(Path(_core(args).root))
+    lines += board_lines(Path(core.root))
     emit(lines + _ponytail_line(), False)
     return 0
 
@@ -892,7 +899,9 @@ def run(command: str, argv: list[str]) -> int:
     from iaso import log
 
     try:
-        with log.live_only(command in log.LIVE_COMMANDS):  # SR-376: no archive segment
+        # SR-376: no archive segment; status, which logs nothing, reads the other checkouts once
+        with log.live_only(command in log.LIVE_COMMANDS), \
+                log.still_reads() if command == "status" else contextlib.nullcontext():
             return handler(command, argv)
     except SystemExit as exc:  # argparse usage errors and --help
         code = exc.code

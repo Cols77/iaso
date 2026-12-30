@@ -859,17 +859,19 @@ def superseded(core: Any) -> dict[str, Superseded]:
         return {}
 
     out: dict[str, Superseded] = {}
-    earlies = early_decisions(index)
-    statuses = core.status([e.dec for e in earlies]) if earlies else {}
-    for early in earlies:
-        status = statuses.get(early.dec)
+    held = []       # first what the records say: the approvals take seconds to work out
+    for early in early_decisions(index):
         key = early.chosen_key
         record = index.get(early.record)
-        if (status is None or status.confirmation != "confirmed" or key in (None, BOTH)
-                or key == current or record is None):
+        if key in (None, BOTH) or key == current or record is None:
             continue
         loser = early.other if key == early.raised_on else early.raised_on
-        if not _holds(record, early.hashes.get(loser, ""), early.texts.get(loser, "")):
+        if _holds(record, early.hashes.get(loser, ""), early.texts.get(loser, "")):
+            held.append((early, key, record))
+    statuses = core.status([early.dec for early, _, _ in held]) if held else {}
+    for early, key, record in held:
+        status = statuses.get(early.dec)
+        if status is None or status.confirmation != "confirmed":
             continue
         entry = claimed(key, early.record)
         winner_text = str(entry.get("text") or early.texts.get(key) or "")
