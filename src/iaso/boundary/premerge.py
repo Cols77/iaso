@@ -466,6 +466,7 @@ class PremergeReport:
     judge_note: str = ""                 # set when the contradiction check could not judge
     into_default: bool = True    # DEC-271: tests, questions and proofs hold only into it
     operation: str = "merge"     # merge | fast-forward | rebase | cherry-pick | revert
+    moved: str = ""              # the branch merged, when it has commits this merge began before
     skipped: str | None = None
     exit: int = 0
     lines: tuple[str, ...] = field(default_factory=tuple)
@@ -509,6 +510,24 @@ def incoming_heads(root: Path) -> list[tuple[str, str]]:
         return []
     theirs = labels_of(Path(root), [])[1]
     return [(sha, theirs if i == 0 else sha[:12]) for i, sha in enumerate(shas)]
+
+
+def _moved_on(root: Path, heads: Sequence[tuple[str, str]]) -> str:
+    """The branch being merged, when it has newer commits than the open merge took in; "" when
+    it has none, or when git does not say for sure which branch that is."""
+    import re
+
+    path = root / (_git(root, "rev-parse", "--git-path", "MERGE_MSG") or "").strip()
+    text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+    said = re.match(r"Merge (?:remote-tracking )?branch '([^']+)'", text)
+    for sha, _ in heads:
+        rows = (_git(root, "for-each-ref", "--contains", sha,
+                     "--format=%(refname:short) %(objectname)", "refs/heads") or "").splitlines()
+        tips = dict(row.split(" ") for row in rows)
+        name = said[1] if said else next(iter(tips)) if len(tips) == 1 else ""
+        if tips.get(name, sha) != sha:
+            return name
+    return ""
 
 
 def held_work(root: Path) -> tuple[list[str], list[tuple[str, str]]]:
@@ -786,7 +805,8 @@ def _checked(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     code = 1 if held else 5 if main and (untested or report.proofs) else \
         4 if (report.intent_conflicts or report.contradictions
               or (main and (report.questions or report.unapproved_sets))) else 0
-    return _with_lines(replace(report, exit=code))
+    moved = _moved_on(root, heads) if code and operation == "merge" else ""
+    return _with_lines(replace(report, exit=code, moved=moved))
 
 
 OWNER_AGAIN = {"config": "makes the setting again in their own terminal",
@@ -1658,6 +1678,8 @@ def render(report: PremergeReport) -> list[str]:
         out = [f"iaso: quick check of this {report.operation} step (no test run): "
                f"{report.into}"]
         finish = f"continue the {report.operation}"
+    if report.moved:        # no other step can end it: this merge never sees the newer commits
+        out.append(owner_text.MERGE_OLD.format(branch=report.moved))
     out.extend(report.settled)
     if report.intent_conflicts:
         out.append(owner_text.CONFLICTS_HEADER)
@@ -1698,7 +1720,8 @@ def render(report: PremergeReport) -> list[str]:
     if report.exit and report.operation == "fast-forward":
         out.append(owner_text.FF_UNDONE.format(merging=report.merging, into=report.into))
     elif report.exit:
-        out.append(owner_text.MERGE_HELD if merge else
+        out.append(owner_text.MERGE_OLD_HELD.format(branch=report.moved) if report.moved else
+                   owner_text.MERGE_HELD if merge else
                    owner_text.STEP_HELD.format(operation=report.operation))
     else:
         out.append(owner_text.PREMERGE_OK if merge else
