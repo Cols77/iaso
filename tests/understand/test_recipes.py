@@ -242,10 +242,24 @@ def test_sr714_more_recipes_than_the_question_holds_are_named_in_it(
 @pytest.mark.sr("SR-714")
 def test_sr714_a_typed_name_picks_that_recipe(
         opened: tuple, hook_input: Any, capsys: pytest.CaptureFixture[str]) -> None:
-    repo, path, asked = opened          # saved after the question was put
+    repo, path, _ = opened
     _save("careful", 'levels = "preset: landing"\n')
-    _answer(repo, hook_input, asked, "Careful")
+    _answer(repo, hook_input, _ask_again(repo, capsys), "Careful")
     assert files.read_json(path)["levels"]["recipe"] == "careful"
+
+
+@pytest.mark.sr("SR-714")
+@pytest.mark.parametrize("known", [True, False])
+def test_sr714_a_recipe_changed_or_made_after_the_question_is_not_taken(
+        opened: tuple, hook_input: Any, capsys: pytest.CaptureFixture[str], known: bool) -> None:
+    repo, path, asked = opened
+    if known:
+        _save("careful", 'levels = "preset: landing"\n')
+        asked = _ask_again(repo, capsys)
+    _save("careful", 'levels = "*: off"\nskip = ["proof"]\n')
+    assert "changed since" in _answer(repo, hook_input, asked, "careful")
+    data = files.read_json(path)
+    assert "preset" not in data["levels"] and "recipe" not in data
 
 
 @pytest.mark.sr("SR-714")

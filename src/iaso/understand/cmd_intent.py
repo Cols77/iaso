@@ -298,7 +298,7 @@ def _passed(data: Mapping[str, Any], stage: str) -> bool:
 
 def _over(data: Mapping[str, Any], stage: str) -> bool:
     """The loop is past ``stage``: its gate passed, or the owner's recipe skips it (SR-713)."""
-    return data["stages"].get(stage, {}).get("state") in ("passed", "skipped")
+    return _passed(data, stage) or data["stages"].get(stage, {}).get("state") == "skipped"
 
 
 def _skips(data: Mapping[str, Any], step: str) -> bool:

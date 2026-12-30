@@ -72,7 +72,8 @@ def ask(path: Path, goal: str, recommend: str = "", why: str = "",
                         f"{does} Recommended: {why.rstrip('.')}."} if name == recommend
                        else {"label": label, "description": does})
     files.write_json_atomic(path, {**data, "profile": {
-        **held, "asked": text, "recommended": recommend}})
+        **held, "asked": text, "recommended": recommend,
+        "offered": {n: r.mark() for n, r in known.items()}}})
     return {"questions": [{"question": text, "header": "Checks", "multiSelect": False,
                            "options": options}]}
 
@@ -109,6 +110,10 @@ def answered(core: Any, session: str, entries: Sequence[dict[str, Any]],
         picked = str(entry.get("answer") or "").removesuffix(RECOMMENDED)
         try:
             recipe, why = recipes.find(picked), "no level of checks was picked"
+            if recipe and recipe.name not in PROFILES and recipe.mark() != (
+                    data["profile"].get("offered") or {}).get(recipe.name):
+                recipe, why = None, (f"the recipe {recipe.name} changed since the question showed "
+                                     "it: ask the question again")
         except recipes.Unreadable as exc:
             recipe, why = None, str(exc)
         if recipe is None:

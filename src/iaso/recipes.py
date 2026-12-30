@@ -17,6 +17,7 @@ that makes no sense refuses the whole recipe, so it relaxes nothing."""
 
 from __future__ import annotations
 
+import hashlib
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -47,6 +48,10 @@ class Recipe:
     skip: tuple[str, ...] = ()
     agent: str = ""
     loop: bool = True   # false: only an evaluation can run it
+
+    def mark(self) -> str:
+        """Its whole content in one word: a pick counts for what the owner was shown."""
+        return hashlib.sha256(repr(self).encode()).hexdigest()[:16]
 
 
 def folder() -> Path | None:
