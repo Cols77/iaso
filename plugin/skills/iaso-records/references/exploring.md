@@ -6,12 +6,12 @@ last answer (what the owner means, what they will do with it, how they will see 
 even when the automatic check says nothing needs asking. Every under-specified part whose answer
 changes what gets built is asked, without a limit, each with your recommended answer as the
 first option. A detail whose answer changes nothing in what gets built is yours to settle: take
-your recommended answer, keep it in the intent's `assumptions`, and list all of them in one line
-of your reply, so the owner can correct any. Nothing is assumed silently. Once the owner says go (they type "go" or "ok", or
-answer a question with "go"), ask no more exploring questions, that one included: the
-remaining unknowns become labelled assumptions (`iaso decide ... --recommend <it>`), which
-never block. Where iaso says the owner is not asked, ask none of these: settle each
-the same way.
+your recommended answer, keep it in the intent's `assumptions`, and list all of them in one
+line of your reply, so the owner can correct any. Nothing is assumed silently. Once the owner
+says go (they type "go" or "ok", or answer a question with "go"), ask no more exploring questions,
+that one included: the remaining unknowns become labelled assumptions
+(`iaso decide ... --recommend <it>`), which never block. Where iaso says the owner is not
+asked, ask none of these: settle each the same way.
 
 ## The problem comes first
 

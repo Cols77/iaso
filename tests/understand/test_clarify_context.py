@@ -364,7 +364,7 @@ def test_the_reader_recommends_and_asks_every_blocking_gap() -> None:
     """SR-223 EX-15: every gap that blocks is marked blocking and asked at once."""
     prompt = (Path(clarify.__file__).parent / "agents" / "clarify.md").read_text(
         encoding="utf-8")
-    for words in ("Recommend whenever you can", "all of them are asked at once",
+    for words in ("put the suggestion you would pick first", "All the gaps are asked at once",
                   "`diagram`", "`proposal`", "consequences"):
         assert words in prompt, words
     assert "At most one gap" not in prompt and "spec session instead" not in prompt
