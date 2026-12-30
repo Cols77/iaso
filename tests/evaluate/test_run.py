@@ -127,7 +127,7 @@ def test_claude_turn_lets_the_agent_run_python_and_iaso(tmp_path, monkeypatch):
         return subprocess.CompletedProcess(argv, 0, json.dumps(
             {"result": "ok", "session_id": "s9", "num_turns": 2}), "")
 
-    monkeypatch.setattr(run.subprocess, "run", fake_run)
+    monkeypatch.setattr(run.proctree, "run", fake_run)
     got = run.claude_turn("claude", tmp_path, "hi", model="haiku", session_id=None,
                           system="brief", timeout_s=5)
     assert got["session_id"] == "s9" and not got["capped"]
@@ -150,7 +150,7 @@ def test_claude_turn_is_never_an_attended_session(tmp_path, monkeypatch):
         return subprocess.CompletedProcess(argv, 0, json.dumps(
             {"result": "ok", "session_id": "s9", "num_turns": 1}), "")
 
-    monkeypatch.setattr(run.subprocess, "run", fake_run)
+    monkeypatch.setattr(run.proctree, "run", fake_run)
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ATTENDED", "1")
     run.claude_turn("claude", tmp_path, "hi", model="haiku", session_id=None, system="brief",
                     timeout_s=5)
@@ -206,7 +206,7 @@ def test_claude_turn_gives_the_agent_the_stand_in_question_tool(tmp_path, monkey
         seen["ask"] = json.loads(Path(server["env"]["IASO_ASK_CONFIG"]).read_text())
         return subprocess.CompletedProcess(argv, 0, json.dumps({"result": "ok"}), "")
 
-    monkeypatch.setattr(run.subprocess, "run", fake_run)
+    monkeypatch.setattr(run.proctree, "run", fake_run)
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ATTENDED", "1")
     ask = {"brief": "hidden", "request": "one", "owner_model": "haiku"}
     run.claude_turn("claude", tmp_path, "hi", model="haiku", session_id=None, system="brief",
@@ -235,7 +235,7 @@ def test_claude_turn_without_ask_adds_no_question_tool(tmp_path, monkeypatch):
         seen.update(argv=argv, env=kw["env"])
         return subprocess.CompletedProcess(argv, 0, json.dumps({"result": "ok"}), "")
 
-    monkeypatch.setattr(run.subprocess, "run", fake_run)
+    monkeypatch.setattr(run.proctree, "run", fake_run)
     monkeypatch.delenv(ask_gate.STAND_IN_ENV, raising=False)
     run.claude_turn("claude", tmp_path, "hi", model="haiku", session_id=None, system="brief",
                     timeout_s=5)
@@ -367,7 +367,7 @@ def test_the_evaluator_gets_no_key_but_its_login_and_the_judges(monkeypatch, tmp
         seen.append(kw["env"])
         return subprocess.CompletedProcess(argv, 0, json.dumps({"result": "ok"}), "")
 
-    monkeypatch.setattr(run.subprocess, "run", fake_run)
+    monkeypatch.setattr(run.proctree, "run", fake_run)
     env = {"PATH": "", "HOME": "/h", "GH_TOKEN": "x", "STRIPE_API_KEY": "x",
            "ANTHROPIC_API_KEY": "a", "CLAUDE_CODE_OAUTH_TOKEN": "c",
            "OPENAI_API_KEY": "o", "OPENROUTER_API_KEY": "r"}
@@ -386,7 +386,7 @@ def test_a_codex_call_is_counted_with_its_host(tmp_path: Path, monkeypatch) -> N
     from iaso import usage
 
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    monkeypatch.setattr(run.subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(
+    monkeypatch.setattr(run.proctree, "run", lambda argv, **kw: subprocess.CompletedProcess(
         argv, 1, "", "boom"))
     got = run._codex_call("codex", tmp_path, "hi", model="m", resume=False, system="",
                           timeout_s=5, env={}, extra=[], answer=tmp_path / "answer.txt")
@@ -405,7 +405,7 @@ def _env_given(monkeypatch, tmp_path: Path, env: dict, host: str = "claude") -> 
         seen.append(kw["env"])
         return subprocess.CompletedProcess(argv, 0, json.dumps({"result": "ok"}), "")
 
-    monkeypatch.setattr(run.subprocess, "run", fake_run)
+    monkeypatch.setattr(run.proctree, "run", fake_run)
     if host == "codex":
         run._codex_call("codex", tmp_path, "hi", model="", resume=False, system="", timeout_s=5,
                         env=env, extra=[], answer=tmp_path / "answer.txt")

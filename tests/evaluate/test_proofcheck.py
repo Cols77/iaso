@@ -124,15 +124,11 @@ def test_codex_usage_limit_does_not_file_a_sandbox_defect(core, tmp_path, monkey
 
 
 def test_evaluator_timeout_is_not_reported_as_a_sandbox_limit(core, monkeypatch) -> None:
-    run = subprocess.run
-
-    def expire_evaluator(argv, *args, **kwargs):
-        if argv[0] == "claude":
-            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
-        return run(argv, *args, **kwargs)
+    def expire_evaluator(argv, **kwargs):
+        raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
 
     flagged = []
-    monkeypatch.setattr(subprocess, "run", expire_evaluator)
+    monkeypatch.setattr(proofcheck.runmod.proctree, "run", expire_evaluator)
     monkeypatch.setattr("iaso.debug.flag", lambda root, detail: flagged.append(detail))
 
     rows = proofcheck.evaluate_proofs(core, ["SR-001"], binary="claude", minutes=1)

@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from iaso import usage
-from iaso.evaluate import ask_server
+from iaso.evaluate import ask_server, proctree
 from iaso.evaluate import issues as issues_mod
 from iaso.evaluate import score as score_mod
 from iaso.hosts.claude_code import ask_gate
@@ -526,8 +526,7 @@ def _codex_call(binary: str, cwd: Path, message: str, *, model: str, resume: boo
            "raw": None, "host": "codex"}
     text = message if resume or not system else f"{system}\n\n{message}"
     try:
-        done = subprocess.run(argv, input=text, capture_output=True, text=True,
-                              encoding="utf-8", cwd=cwd, env=env, timeout=timeout_s)
+        done = proctree.run(argv, input=text, cwd=cwd, env=env, timeout=timeout_s)
     except subprocess.TimeoutExpired:
         return {**out, "capped": True, "error": "the call ran out of time"}
     except OSError as exc:
@@ -577,8 +576,7 @@ def _claude_call(binary: str, scratch: Path, message: str, *, model: str, sessio
     argv[1:1] = login_args(env)   # report-31313dfd: started from an agent's shell
     out = {"text": "", "session_id": session_id, "capped": False, "error": ""}
     try:
-        done = subprocess.run(argv, input=message, capture_output=True, text=True,
-                              encoding="utf-8", cwd=scratch, env=env, timeout=timeout_s)
+        done = proctree.run(argv, input=message, cwd=scratch, env=env, timeout=timeout_s)
     except subprocess.TimeoutExpired:
         return {**out, "raw": "", "capped": True, "error": "the call ran out of time"}
     except OSError as exc:

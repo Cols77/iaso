@@ -84,7 +84,7 @@ def _ran(monkeypatch: pytest.MonkeyPatch, module: object, stdout: str) -> list[l
         seen.append(list(argv))
         return subprocess.CompletedProcess(argv, 0, stdout, "")
 
-    monkeypatch.setattr(module.subprocess, "run", run)
+    monkeypatch.setattr(module, "run", run)
     return seen
 
 
@@ -97,11 +97,12 @@ def test_the_evaluator_and_the_judge_launches_carry_the_helper(
     _env_file(tmp_path, monkeypatch, f"CLAUDE_CODE_OAUTH_TOKEN={TOKEN}\n")
     monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    seen = _ran(monkeypatch, runmod, json.dumps({"result": "ok"}))
+    seen = _ran(monkeypatch, runmod.proctree, json.dumps({"result": "ok"}))
     runmod._claude_call("claude", tmp_path, "hi", model="haiku", session_id=None, system="",
                         timeout_s=10, env=None, max_turns=None, extra=[], tools=[])
     assert "--settings" in seen[0] and "apiKeyHelper" in seen[0][seen[0].index("--settings") + 1]
-    seen = _ran(monkeypatch, claude_code, json.dumps({"structured_output": {}, "result": ""}))
+    seen = _ran(monkeypatch, claude_code.subprocess,
+                json.dumps({"structured_output": {}, "result": ""}))
     dispatcher = claude_code.ClaudeCodeDispatcher(env={"PATH": os.environ["PATH"]})
     monkeypatch.setattr(dispatcher, "_binary", lambda: "claude")
     try:
