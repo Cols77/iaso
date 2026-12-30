@@ -182,10 +182,28 @@ def test_a_landing_a_check_could_not_hold_is_judged_again_once_that_check_holds(
     premerge.run_post_commit(repo)
     assert landings == [False]
     assert landed(repo, base).covered == (_head(repo),)     # nothing holds more than it did
-    _levels("merge.questions: warn")
+    _levels("merge.questions: warn")    # merge.proof holds again
     assert landed(repo, base).unchecked == (_head(repo),)
     code, said = _push(repo, base, monkeypatch, capsys)
     assert code == 5 and '"First"' in said
+
+
+@pytest.mark.sr("SR-652")
+def test_checked_work_is_not_worked_out_again_where_every_check_only_warns(
+        repo: Path, landings, monkeypatch, capsys) -> None:
+    from iaso import boundary
+
+    asked: list[str] = []
+    real = boundary.merge_report
+    monkeypatch.setattr(boundary, "merge_report",
+                        lambda core, base, **kw: asked.append(base) or real(core, base, **kw))
+    base = _head(repo)
+    _branch(repo, 1, "First")
+    _merge(repo, 1, check=True)
+    assert _push(repo, base, monkeypatch, capsys)[0] == 0 and asked == [base]
+    _levels("preset: trial")
+    code, said = _push(repo, base, monkeypatch, capsys)
+    assert code == 0 and "nothing else to judge" in said and asked == [base]
 
 
 def test_the_check_must_have_passed_that_very_tree(repo: Path) -> None:

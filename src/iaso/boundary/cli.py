@@ -164,6 +164,7 @@ def _check_push(core: Any, run_full: bool, url: str = "") -> int:
     from iaso.boundary.landed import landed, only_records_since
     from iaso.boundary.premerge import default_branch_of, disabled_line
     from iaso.boundary.prepush import hook_bases
+    from iaso.let_through import HOLDS
 
     for line in disabled_line(Path(core.root)):
         print(line)
@@ -207,15 +208,18 @@ def _check_push(core: Any, run_full: bool, url: str = "") -> int:
                 if levels.stop("merge.base", said, core.root, about=ref):
                     worst = max(worst, 1)
                 continue
-            # the full report reads the working tree: only a commit whose files are here gets it
-            if tip != head and not (into_default and only_records_since(Path(core.root), tip)):
-                if not into_default:
-                    continue
-                coverage = landed(Path(core.root), base, tip)
-                if coverage.covered and not coverage.unchecked:
-                    print(f"  {len(coverage.covered)} commit(s) already checked at their landing; "
-                          "nothing else to judge")
-                    continue
+            here = tip == head or into_default and only_records_since(Path(core.root), tip)
+            if not here and not into_default:
+                continue
+            coverage = landed(Path(core.root), base, "HEAD" if here else tip) \
+                if into_default else None
+            # what looks at the whole project again only does where a check can still hold
+            if coverage and coverage.covered and not coverage.unchecked and not (here and any(
+                    levels.level(c, core.root) == levels.BLOCK for c in set(HOLDS.values()))):
+                print(f"  {len(coverage.covered)} commit(s) already checked at their landing; "
+                      "nothing else to judge")
+                continue
+            if not here:    # the full report reads the files checked out here
                 said = (f"  {tip[:12]} was not checked: it is not the commit checked out here. "
                         f"Push from the checkout of {default_ref.removeprefix('refs/heads/')}, "
                         "at that commit")
@@ -227,7 +231,6 @@ def _check_push(core: Any, run_full: bool, url: str = "") -> int:
             if base in seen:
                 continue
             seen.add(base)
-            coverage = landed(Path(core.root), base) if into_default else None
             if coverage and coverage.covered:
                 print(f"iaso pre-push: {len(coverage.covered)} commit(s) already checked at their "
                       f"landing; {len(coverage.unchecked)} judged now")

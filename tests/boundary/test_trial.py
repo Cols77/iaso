@@ -795,4 +795,6 @@ def test_a_merge_goes_on_with_hints_and_never_counts_as_checked(
     report = premerge.check(open_core(root))
     assert report.exit == 0 and "merge.proof" in report.soft and not report.proofs
     assert "merge.proof (" in "\n".join(report.lines)
-    assert premerge.run_hook(open_core(root)) == 0 and not premerge._passed_path(root).exists()
+    assert premerge.run_hook(open_core(root)) == 0
+    git(root, "commit", "-q", "--no-verify", "-m", "land it")
+    assert premerge._passed(root) == {"checked": False, "unheld": ("merge.proof",)}
