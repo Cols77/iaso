@@ -116,6 +116,17 @@ def test_iaso_fetches_the_answer_and_saves_it_itself(
 
 
 @pytest.mark.sr("SR-705")
+def test_a_version_already_pushed_is_not_sent_with_the_whole_history(
+        copy: Path, machine: Path) -> None:
+    """2026-12-30: main's own tip sent 344 MB, longer than the start may take."""
+    run_git(copy, "update-ref", "refs/remotes/origin/main", "HEAD")
+    folder = sent(copy, machine)
+    parent = run_git(copy, "rev-parse", "HEAD^").stdout.strip()
+    assert parent in run_git(copy, "bundle", "verify", str(folder / "code.bundle")).stdout
+    assert iaso(copy, "evaluate", "fetch") == 0
+
+
+@pytest.mark.sr("SR-705")
 def test_an_answer_still_being_worked_on_is_waited_for(copy: Path, machine: Path, capsys) -> None:
     folder = sent(copy, machine)
     (folder / "done").unlink()
