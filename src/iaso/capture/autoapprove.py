@@ -64,8 +64,7 @@ def _last_model_version(core: Core) -> str | None:
     def decider(entry: LogEntry) -> bool:
         return str(entry.payload.get("backend") or "").startswith("judge:")
 
-    last = log.last_of(core.paths, "events", ("judgment",), decider,
-                       order=getattr(core, "_order", None))
+    last = log.last_of(core.paths, "events", ("judgment",), decider)
     return (str(last.payload["backend"]).split(":", 1)[1] or None) if last else None
 
 
@@ -217,6 +216,10 @@ def after_round(core: Core, record: Any, decider: Mapping[str, Any]) -> dict[str
     return _decider_auto(record, decider, auto_approve_state(core))
 
 
+# the one refusal that rests on ``escalated`` (``confirm.checked`` looks for it)
+SET_ONLY = "belongs to an escalated spec set (only the owner's set approval confirms it)"
+
+
 def recheck(entry: LogEntry, config: Mapping[str, Any] | None,
             calibrations: Mapping[str, LogEntry], prompts: set[str],
             approved: set[str], escalated: Collection[str] = (),
@@ -288,6 +291,5 @@ def recheck(entry: LogEntry, config: Mapping[str, Any] | None,
         if record_id in approved:
             return f"auto-judge approval of {record_id}, which had an approval before"
         if record_id in escalated:
-            return (f"auto-judge approval of {record_id}, which belongs to an escalated spec "
-                    "set (only the owner's set approval confirms it)")
+            return f"auto-judge approval of {record_id}, which {SET_ONLY}"
     return None

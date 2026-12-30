@@ -379,12 +379,12 @@ def test_the_turns_upkeep_runs_under_the_lock_with_a_fresh_heartbeat(
     from iaso.understand import summary
 
     monkeypatch.setattr(worker, "HEARTBEAT_S", 0.05)
-    monkeypatch.setattr(worker, "STALE_S", 0.5)
+    monkeypatch.setattr(worker, "STALE_S", 2.0)     # a busy machine stalled a beat for 0.5 s
     path = files.lock_path(repo, "s1")
     seen: list[bool] = []
 
     def long_upkeep(core, session, turn, transcript):
-        time.sleep(1.0)                                    # longer than STALE_S
+        time.sleep(3.0)                                    # longer than STALE_S
         seen.append(worker._lock_is_held(repo, "s1", path))   # a turn end now starts none
         seen.append(worker.acquire(repo, "s1") is None)
         return ()

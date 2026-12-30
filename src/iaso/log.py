@@ -108,8 +108,7 @@ OWNER_TEXT_RECORD_FIELDS: dict[str, tuple[str, ...]] = {
     "rejection": ("premise",),
 }
 # SR-376: telemetry. The live entry files are ignored by git (the records folder's .gitignore);
-# the landing moves every one older than the landing into the kind's tracked segment, liveness
-# not consulted.
+# the landing moves those of replaced or retired records into the kind's tracked segment.
 TELEMETRY_KINDS = frozenset({"judgment"})
 # Nearly every entry of a log in use, and almost no reader wants them ("offer" has none left,
 # SR-403): ``Core.events`` leaves them out, a caller names them (``Core.events_of``).
@@ -797,33 +796,60 @@ def shared_reads() -> Iterator[None]:
         _shared.reset(token)
 
 
-def _words_entry(folder: Path, name: str) -> LogEntry | None:
-    """One entry file of another checkout; None when unreadable or not matching its digest."""
-    path = str(folder / name)
+def _words_entry(path: str, name: str, packed: Any = None,
+                 sound: bool = False) -> LogEntry | None:
+    """One entry file of another checkout (``name``: kind/file; ``packed``: what its own pack
+    cache holds of it, ``sound`` when that pack was checked before); None when unreadable or
+    not matching its digest."""
     held = _shared.get()
     if held is not None and path in held:
         return held[path]
     try:
-        raw = _parse_entry(_read_file(path))
+        raw = packed if isinstance(packed, dict) else _parse_entry(_read_file(path))
     except OSError:
         return None
-    entry = _to_entry("events", raw, -1, f"{folder.name}/{name}") \
-        if raw is not None and raw.get("digest") == entry_digest(raw) else None
+    entry = _to_entry("events", raw, -1, name) \
+        if raw is not None and (sound or raw.get("digest") == entry_digest(raw)) else None
     if held is not None and entry is not None:   # one caught half-written is read again
         held[path] = entry
     return entry
 
 
-def _folder_words(folder: Path) -> list[LogEntry]:
-    """The readable entries of one kind folder of another checkout, by name."""
+def _folder_words(other: Path, kind: str, sound: dict[str, str]) -> list[LogEntry]:
+    """The readable entries of one kind folder of another checkout, by name: a file unchanged
+    since that checkout packed it is not opened (thousands of them, on every read). ``sound``:
+    by folder, the hash of the pack whose entries all matched their digests; any change to the
+    pack has them checked again."""
+    folder = state_dir(other) / "log" / kind
     still = _still.get()
     if still is not None and folder in still:
         return still[folder]
-    try:
-        names = sorted(n for n in os.listdir(folder) if n.endswith(".json"))
-    except OSError:
-        names = []
-    entries = [e for n in names if (e := _words_entry(folder, n)) is not None]
+    names = {}
+    for item in _entry_files(str(folder)):
+        if not item.name.endswith(".json"):
+            continue
+        with contextlib.suppress(OSError):
+            stat = item.stat()
+            names[f"{kind}/{item.name}"] = [stat.st_size, stat.st_mtime_ns], item.path
+    held = _shared.get() or {}
+    pack, key = None, ""
+    if any(path not in held for _, path in names.values()):
+        with contextlib.suppress(OSError, ValueError):
+            data = IasoPaths(other).log_kind_pack(kind).read_bytes()
+            pack, key = json.loads(data), sha256_bytes(data)
+    known = bool(key) and sound.get(str(folder)) == key
+    files = pack.get("files") if isinstance(pack, dict) and pack.get("v") == PACK_VERSION else None
+    entries = []
+    for name, (stat, path) in sorted(names.items()):
+        hit = files.get(name) if isinstance(files, dict) else None
+        same = type(hit) is list and len(hit) == 3 and hit[:2] == stat
+        entry = _words_entry(path, name, hit[2] if same else None, known and same)
+        if entry is not None:
+            entries.append(entry)
+        elif same:
+            key = ""
+    if key:
+        sound[str(folder)] = key
     if still is not None and len(entries) == len(names):   # one half-written is read again
         still[folder] = entries
     return entries
@@ -836,17 +862,49 @@ def other_checkouts(paths: IasoPaths, kinds: Collection[str] | None = None) -> l
     is not repeated (by digest)."""
     out: list[LogEntry] = []
     seen: set[str] = set()
+    cache = paths.cache / "log-words-sound.json"
+    noted = _read_json(cache)
+    sound = dict(noted) if isinstance(noted, dict) else {}
     for other in _worktree_roots(paths):
-        folder = state_dir(other) / "log"
         for kind in sorted(OWNER_WORDS_KINDS):
             if kinds is not None and kind not in kinds:
                 continue
-            for entry in _folder_words(folder / kind):
+            for entry in _folder_words(other, kind, sound):
                 if entry.digest in seen:
                     continue
                 seen.add(entry.digest)
                 out.append(entry)
+    if sound != noted and sound:
+        _write_json_atomic(cache, {f: key for f, key in sound.items() if os.path.isdir(f)})
     return out
+
+
+def watched(paths: IasoPaths) -> list[str]:
+    """Every folder whose time moves when a read of the events would find something new: this
+    checkout's kinds, the owner's words of every other checkout, and the lists of both."""
+    from iaso.levels import _git_dir
+
+    git = _git_dir(paths.root, common=True)
+    out = [str(paths.log_dir), *([str(git / "worktrees")] if git else []),
+           *(path for _, path in _kind_dirs(paths, "events"))]
+    for other in sibling_roots(paths):
+        folder = os.path.join(state_dir(other), "log")
+        out.append(folder)      # moves when a first entry of a kind makes its folder
+        with contextlib.suppress(OSError):
+            out += [os.path.join(folder, k) for k in os.listdir(folder) if k in OWNER_WORDS_KINDS]
+    return out
+
+
+def signs(folders: Iterable[str]) -> list[int]:
+    """When each folder last got a file (0: not there). An entry's file is never changed, so
+    its folder is enough to see another process's new one."""
+    def moved(folder: str) -> int:
+        try:
+            return os.stat(folder).st_mtime_ns
+        except OSError:
+            return 0
+
+    return [moved(folder) for folder in folders]
 
 
 def waivers_of_other_checkouts(paths: IasoPaths) -> list[LogEntry]:
@@ -1209,15 +1267,19 @@ def _chain_row(raw: Mapping[str, Any] | None) -> list[str] | None:
             str(raw.get("digest", ""))[-16:], str(raw.get("prev") or "")[-16:]]
 
 
-def chain_order(paths: IasoPaths, stream: LogStream,
-                since_offset: int = 0) -> list[tuple[str, str, int]]:
+def chain_order(paths: IasoPaths, stream: LogStream, since_offset: int = 0, *,
+                bulk: bool = True) -> list[tuple[str, str, int]]:
     """``(name, kind, offset)`` of every entry of ``stream``, in the full read's order (by ``at``,
     the
     chain through every kind, the name; the same keys and dedup as ``_all_entries``), through
     a cache of those fields alone (``log_chain_pack``): a read of some kinds is ordered
     exactly as the full read without holding the other kinds' payloads (report-30e224a3).
-    An entry counts under its own ``kind`` field, whatever folder holds it."""
-    pack = _read_json(paths.log_chain_pack(stream))
+    An entry counts under its own ``kind`` field, whatever folder holds it. Not ``bulk``: without
+    the folders of ``BULK_KINDS``, through a cache of its own, so the time does not grow with them.
+    shortcut: two entries of one second chained through a bulk one are then ordered by name (its
+    microseconds); keep the bulk rows' chain if a clock is ever seen running back."""
+    pack_path = paths.log_chain_pack(stream if bulk else f"{stream}-lean")
+    pack = _read_json(pack_path)
     valid = isinstance(pack, dict) and pack.get("v") == PACK_VERSION
     cached = pack["files"] if valid and isinstance(pack.get("files"), dict) else {}
     cached_segments = (pack["segments"] if valid and isinstance(pack.get("segments"), dict)
@@ -1226,6 +1288,8 @@ def chain_order(paths: IasoPaths, stream: LogStream,
     segments: dict[str, Any] = {}
     misses: list[tuple[str, str, int]] = []
     for kind, directory in _kind_dirs(paths, stream):
+        if not bulk and kind in BULK_KINDS:
+            continue
         for item in _entry_files(directory):
             try:
                 st = item.stat()
@@ -1324,7 +1388,7 @@ def chain_order(paths: IasoPaths, stream: LogStream,
         data: dict[str, Any] = {"v": PACK_VERSION, "files": fresh, "segments": segments}
         if not legacy_present:  # the order rests on the entry files alone: keep it
             data.update(live=LIVE_ONLY, order=[[name, kind] for name, kind, _ in ordered])
-        _write_json_atomic(paths.log_chain_pack(stream), data)
+        _write_json_atomic(pack_path, data)
     return ordered
 
 
@@ -1341,7 +1405,7 @@ def read_kinds(paths: IasoPaths, stream: LogStream, kinds: Iterable[str],
     texts = [t.encode("utf-8") for t in having]
     wanted = set(kinds)
     if order is None:
-        order = chain_order(paths, stream, since_offset)
+        order = chain_order(paths, stream, since_offset, bulk=bool(wanted & BULK_KINDS))
     chosen = [item for item in order if item[1] in wanted]
     raws: dict[str, Any] = {}
     folders: set[str] = set()
@@ -1398,12 +1462,12 @@ def _raw_named(paths: IasoPaths, stream: LogStream, name: str,
 
 
 def last_of(paths: IasoPaths, stream: LogStream, kinds: Collection[str],
-            match: Callable[[LogEntry], bool], *,
-            order: Sequence[tuple[str, str, int]] | None = None) -> LogEntry | None:
+            match: Callable[[LogEntry], bool]) -> LogEntry | None:
     """The latest entry of ``kinds`` in the full read's order that ``match`` accepts, read one
     entry at a time from the newest: the latest of a large kind without loading the kind."""
     archives: dict[tuple[str, str], list[bytes]] = {}
-    for name, kind, offset in reversed(order or chain_order(paths, stream)):
+    order = chain_order(paths, stream, bulk=not BULK_KINDS.isdisjoint(kinds))
+    for name, kind, offset in reversed(order):
         if kind not in kinds:
             continue
         raw = _raw_named(paths, stream, name, archives)

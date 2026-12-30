@@ -92,18 +92,52 @@ def test_the_questions_of_all_checkouts_are_found_in_one_look_at_each(
     git(repo, "branch", "-M", "main")
     listed: list[str] = []
     git_calls: list[str] = []
-    real_list, real_git = log.os.listdir, judge._git
-    monkeypatch.setattr(log.os, "listdir", lambda p=".": listed.append(str(p)) or real_list(p))
+    real_list, real_git = log._entry_files, judge._git
+    monkeypatch.setattr(log, "_entry_files", lambda p: listed.append(str(p)) or real_list(p))
     monkeypatch.setattr(judge, "_git", lambda root, *a: (
         git_calls.append(a[0]) or real_git(root, *a)))
     core = open_core(repo)
     found = judge.unanswered_siblings(core, "s")
     assert sorted(q["key"] for _core, q, _mine in found) == [f"open {n}" for n in range(4)]
     assert git_calls == ["for-each-ref"]
-    # each checkout lists its own folder too, for its own log's order
+    # one look from the others, and two of its own: its log's order, then the entries
     words = [p for p in listed if p.endswith("question-answer")]
-    assert max(words.count(p) for p in set(words)) <= 2, words
+    assert max(words.count(p) for p in set(words)) <= 3, words
     listed.clear()
     log.other_checkouts(core.paths, ("question-answer",))
     log.other_checkouts(core.paths, ("question-answer",))
     assert len(listed) == 8, "outside, each look is a fresh one"
+
+
+def test_a_file_the_other_checkout_packed_is_not_opened(
+        repo: Path, words: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    other = open_core(words.parents[3])
+    log.read_kinds(other.paths, "events", ("question-answer",))
+    pack = other.paths.log_kind_pack("question-answer")
+    reads: list[str] = []
+    real = log._read_file
+    monkeypatch.setattr(log, "_read_file", lambda p: reads.append(Path(p).name) or real(p))
+    assert _said(repo) == ["later"] and words.name not in reads
+    # a pack that says other words than the entry's digest is not believed
+    pack.write_text(pack.read_text(encoding="utf-8").replace('"later"', '"now"'), encoding="utf-8")
+    assert _said(repo) == []
+    # an entry that changed since is read from its file
+    words.write_text(words.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    assert _said(repo) == ["later"] and words.name in reads
+
+
+def test_a_pack_found_sound_is_not_checked_again_until_it_changes(
+        repo: Path, words: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    other = open_core(words.parents[3])
+    log.read_kinds(other.paths, "events", ("question-answer",))
+    pack = other.paths.log_kind_pack("question-answer")
+    checks: list[int] = []
+    real = log.entry_digest
+    monkeypatch.setattr(log, "entry_digest", lambda e: checks.append(1) or real(e))
+    assert _said(repo) == ["later"] and checks
+    checks.clear()
+    assert _said(repo) == ["later"] and not checks      # as a next process reads it
+    # other words under the same digest: the pack changed, so it is checked, and not believed
+    pack.write_text(pack.read_text(encoding="utf-8").replace('"later"', '"now"'), encoding="utf-8")
+    assert _said(repo) == [] and checks
+    assert _said(repo) == [], "a pack found wrong is never noted as sound"

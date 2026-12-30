@@ -112,10 +112,6 @@ def escalated_ids(core: Core) -> frozenset[str]:
     return frozenset(_anchors(core)) | frozenset(set_of(core))
 
 
-def in_escalated_set(core: Core, record_id: str) -> bool:
-    return record_id in escalated_ids(core)
-
-
 def _set_approvals(core: Core, anchor: str) -> list[LogEntry]:
     from iaso.confirm import checked
 

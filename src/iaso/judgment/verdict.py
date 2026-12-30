@@ -23,10 +23,6 @@ class Verdict:
     judge: str              # who answered: ``judge:<version>`` or ``<dispatcher>:<model>``
     confidence: float
 
-    @property
-    def auto_approvable(self) -> bool:
-        return refusal(self.by, self.verdict) is None
-
 
 def refusal(by: object, verdict: object = "supported") -> str | None:
     """Why a verdict may not feed auto-approval, or None. Only a supported verdict that is

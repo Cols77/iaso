@@ -66,8 +66,6 @@ _TURN_USAGE = ("usage: iaso turn {start|end} [--session ID] [--prompt-file F] "
                "--prompt-file) logs the prompt digest and prints the relevant records; `turn "
                "end` prints the summary and, when the work must go on, one instruction. Both "
                "exit 0.\n")
-_HOSTS_USAGE = ("usage: iaso hosts {install|uninstall|status} [codex|hermes] "
-                "[--dry-run] [--launcher auto|path|venv|uv] [--root PATH]\n")
 
 
 # --------------------------------------------------------------------------- rendering
