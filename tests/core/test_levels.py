@@ -232,6 +232,14 @@ def test_a_hint_never_says_refused_and_keeps_what_the_user_must_be_told(
     assert "tell the user that the change is not in main yet" in told
 
 
+def test_the_hint_on_the_owners_files_says_why_without_the_refusals_notes(repo: Path) -> None:
+    assert "access row: log" in call(repo, "Bash", command="ls .iaso/log")[0]
+    machine("preset: trial")
+    refused, told = call(repo, "Bash", command="ls .iaso/log")
+    assert not refused and "the agent never runs one" in told
+    assert "access row" not in told and "Next:" not in told
+
+
 def test_each_refusal_becomes_a_hint_and_the_next_check_still_looks(repo: Path) -> None:
     stages.set_stage(repo, "INT-001", "clarify")
     stages.advance(repo, "INT-001")

@@ -538,13 +538,15 @@ def _read_replies(core: Any, ctx: HookContext, entries: list[dict], lines: list[
         if not timebox.left():      # no time for one more reader call: the rest are unread
             break
         labels = [str(o.get("label")) for o in entry["options"] if o.get("label")]
+        best = next((label for label in labels if "(recommended)" in label.lower()), "")
         is_short, reply = _short_question(entry["options"]), entry["answer"]
         if is_short:
             labels, reply = [*labels, owner_text.SHORT_OWN], _typed(entry)[1]
         item = {"id": "reply", "question": entry["question"], "kind": "judge",
                 "text": entry["question"], "resolutions": labels, "record": "", "hash": "",
                 "choices": [files.choice_to_json(Choice(label, "change", label))
-                            for label in labels]}
+                            for label in labels],
+                **({"recommended": best} if best and not is_short else {})}
         job = files.make_job("read", ctx.session_id, read.SCHEMA_ID, {
             "message": {"digest": "", "text": reply}, "shown": [],
             "questions": [item]}, created=read._utc_now())
@@ -583,6 +585,11 @@ def _read_replies(core: Any, ctx: HookContext, entries: list[dict], lines: list[
                 else:
                     entry["note"] = "\n".join(filter(None, (reply, entry.get("note"))))
                 _as_meant(entry, first)
+            elif first is None and best and not is_short and any(
+                    e.get("delegated") and e.get("option") == best
+                    and read._confidence(e.get("confidence")) >= threshold
+                    and read.evidence_in(str(e.get("evidence") or ""), reply) for e in mine):
+                entry.update(non_answer=True, left=best)    # "your call": no pick of the owner's
             elif first is not None or not answered:
                 unsure = None if first is not None else _unsure(entry, mine)
                 if unsure is None:
@@ -591,6 +598,32 @@ def _read_replies(core: Any, ctx: HookContext, entries: list[dict], lines: list[
                     entry.update(non_answer=True, reading=unsure)
                     _ask_meant(core, entry, reply, lines)
         done.add(id(entry))
+
+
+def _left_to_iaso(core: Any, ctx: HookContext, entries: list[dict]) -> list[str]:
+    """The owner left the judge's question to iaso ("your call"): it closes as withdrawn with
+    the recommended option as iaso's choice, as for a typed message (``read._left_to_iaso``).
+    A question of another kind (a proof, two versions, the agent's own) is not settled so.
+    Returns the keys closed."""
+    from iaso.understand import judge
+
+    closed: list[str] = []
+    waiting = judge.unanswered_siblings(core, ctx.session_id)
+    for entry in entries:
+        found = dict(entry)
+        if not _match(core, ctx, [found]):
+            continue
+        keys = found["asked"].get("keys") or [found["asked"]["key"]]
+        # a withdrawal is read in its own checkout alone: also where the question was raised
+        there = {str(o.root): o for o, q, _ in waiting if q.get("key") in keys}
+        for where in [core, *there.values()]:
+            where.log_append_many("events", [("question-withdrawn", {
+                "session": ctx.session_id, "key": key, "reason": judge.LEFT,
+                "source": entry["delivery"], "option": judge._MARKER.sub("", entry["left"]).strip(),
+                "kept": {**found["asked"], "question": entry["question"]}}) for key in keys])
+        entry["taken"] = True
+        closed += keys
+    return closed
 
 
 def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
@@ -622,6 +655,18 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     live = [e for e in assigned if not e.get("non_answer")]
     lines += [owner_text.NOTE_ADDED.format(**{k: e[k] for k in ("answer", "question", "note")})
               for e in live if e.get("note")]
+    left = [e for e in assigned if e.get("left")]
+    closed = _step(ctx, skipped, "left to iaso", lambda: _left_to_iaso(core, ctx, left), []) \
+        if left else []
+    taken = [e for e in left if e.pop("taken", False)]
+    if taken:
+        from iaso.understand.cmd_clarify import left_lines
+
+        lines += left_lines([(e["question"], judge._MARKER.sub("", e["left"]).strip())
+                             for e in taken])
+    for entry in left:
+        if not any(entry is e for e in taken):
+            _no_answer(entry, entry, lines)
     matched = _step(ctx, skipped, "match", lambda: _match(core, ctx, live, lines), [])
     _step(ctx, skipped, "conflicts",
           lambda: _apply_conflicts(core, ctx.session_id, live, key_of, lines,
@@ -676,7 +721,7 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     for where in others:
         _step(ctx, skipped, "stage-elsewhere", lambda where=where: stage_in(where))
     _step(ctx, skipped, "stage", lambda: stage_choice(core))
-    return matched
+    return [*matched, *closed]
 
 
 EARLIER_APPLIED = ("iaso: the owner's answer \"{answer}\" to an earlier version was applied to "

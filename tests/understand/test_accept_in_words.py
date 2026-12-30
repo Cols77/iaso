@@ -125,6 +125,7 @@ def test_your_call_takes_the_recommendations_as_iasos_choice_never_the_owners(re
     for question, (best, _) in QUESTIONS.items():
         assert any(question in line and best in line and "iaso's choice" in line
                    for line in outcome.lines)
+    assert outcome.lines.count(cmd_clarify.ONE_OF_THEM) == 1, "two may contradict each other"
     made = {"principle": next(iter(QUESTIONS))[:20], "records": [{"id": "SR-001", "hash": "new"}]}
     job = files.make_job("judge", SESSION, judge.SCHEMA_ID, {"records": ["SR-001"]})
     assert judge._answered_before(after, after.index(), made, job), "not asked again once reworded"
