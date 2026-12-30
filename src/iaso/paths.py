@@ -34,12 +34,14 @@ def holds_records(candidate: Path) -> bool:
     """Whether ``candidate``'s ``.iaso/`` is a repository's. iaso's own home (``~/.iaso``: the
     plugin's environments under ``env/`` and ``current.json``) never is, whatever else was
     left in it, so a folder under the user's home is never taken for an adopted repository.
-    Nor is one holding session files alone: a hook or a test left them (``/tmp/.iaso``)."""
+    Nor is one holding only what a session leaves where nothing was set up: its session files,
+    log and cache (``/tmp/.iaso``); setting up writes ``config.yaml``."""
     iaso = state_dir(candidate)
     if not iaso.is_dir():
         return False
     try:
-        if [p.name for p in iaso.iterdir()] == ["session"]:
+        held = {p.name for p in iaso.iterdir()}
+        if held and held <= {"session", "log", "cache"}:
             return False
     except OSError:
         pass            # it is there and cannot be listed: what it was taken for until now
