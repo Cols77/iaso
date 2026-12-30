@@ -3,12 +3,13 @@ takes what would hold out of a merge's report; the rest lists what work already 
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import date, timedelta
 from typing import Any
 
 from iaso import levels
+from iaso.present import owner_text
 
 KIND = "link-refresh"   # local (DEC-1214): it stays on the machine where the refresh ran
 BY = "iaso-trial"        # as logged since SR-703
@@ -32,6 +33,20 @@ def _said(row: Any) -> str:
     return " ".join(str(row).split())
 
 
+def proof_lists(rows: Sequence[Mapping[str, Any]],
+                unchecked_line: Callable[[Mapping[str, Any]], str]) -> list[str]:
+    """The unproven deliveries as two counted lists, never cut short: those the evaluator
+    checked and did not pass, each with its reason, and those not checked yet (one
+    ``unchecked_line(row)`` each)."""
+    failed = [r for r in rows if r.get("reason")]
+    unchecked = [r for r in rows if not r.get("reason")]
+    return [owner_text.PREMERGE_PROOFS_FAILED.format(n=len(failed)),
+            *(owner_text.PREMERGE_PROOF_FAILED.format(**r) for r in failed),
+            owner_text.PREMERGE_PROOFS_UNCHECKED.format(n=len(unchecked)),
+            *("  " + unchecked_line(r) for r in unchecked),
+            owner_text.PREMERGE_PROOFS_ASK.format(failed=len(failed), unchecked=len(unchecked))]
+
+
 def soften(report: Any, root: Any, holding: Mapping[str, Sequence[Any]],
            merge: str = "") -> Any:
     """``report`` without what holds nothing here: each section of ``holding`` (what would hold,
@@ -51,6 +66,11 @@ def soften(report: Any, root: Any, holding: Mapping[str, Sequence[Any]],
         if merge:
             levels.count_once(check, "\n".join(rows), root, merge)
         if check not in gone:
+            continue
+        if check == "merge.proof":  # one entry, and first: a long list of entries is cut
+            listed = proof_lists(holding["proofs"], lambda r: f'  "{r["title"]}"')
+            lines.insert(0, "\n".join([f"  {check} ({levels.CHECKS[check]}):",
+                                       *("  " + line for line in listed)]))
             continue
         more = f" and {len(rows) - 3} more" if len(rows) > 3 else ""
         line = f"{'; '.join(rows[:3])}{more}"

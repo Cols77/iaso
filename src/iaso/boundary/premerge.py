@@ -1655,10 +1655,12 @@ def hold_lines(report: Any, into: str) -> list[str]:
     if proofs:   # not held: a branch's preview of what its landing will hold (report-683650f8)
         out.append((owner_text.PREMERGE_PROOFS_HEADER if held else
                     owner_text.PREMERGE_PROOFS_PREVIEW_HEADER).format(into=into))
-        out.extend(_capped([(owner_text.PREMERGE_PROOF_NOT_SHOWN if r["why"] ==
-                             "not shown working" else owner_text.PREMERGE_PROOF_EVALUATOR
-                             if r.get("evaluate") else owner_text.PREMERGE_PROOF_NOT_CONFIRMED)
-                            .format(**r) for r in proofs]))
+        from iaso.let_through import proof_lists
+
+        out.extend(proof_lists(proofs, lambda r: (
+            owner_text.PREMERGE_PROOF_NOT_SHOWN if r["why"] == "not shown working"
+            else owner_text.PREMERGE_PROOF_EVALUATOR if r.get("evaluate")
+            else owner_text.PREMERGE_PROOF_NOT_CONFIRMED).format(**r)))
     loose = getattr(report, "landing_untraced", ())
     if loose:
         out.append(owner_text.PREMERGE_UNTRACED_PREVIEW_HEADER)

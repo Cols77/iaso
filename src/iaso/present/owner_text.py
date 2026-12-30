@@ -200,6 +200,11 @@ PREMERGE_PROOFS_HEADER = ("what this merge delivers into {into} is not proven ye
                           "merge):")
 PREMERGE_PROOFS_PREVIEW_HEADER = ("what this branch will deliver into {into} is not proven yet "
                                   "(it will hold the landing, not this check):")
+PREMERGE_PROOFS_FAILED = "  checked and not passed ({n}):"
+PREMERGE_PROOF_FAILED = "    \"{title}\": {reason}"
+PREMERGE_PROOFS_UNCHECKED = "  not checked yet ({n}):"
+PREMERGE_PROOFS_ASK = ("  a question to the owner about this landing states both numbers: "
+                       "{failed} checked and not passed, {unchecked} not checked yet")
 PREMERGE_PROOF_NOT_SHOWN = ("  \"{title}\": its proof is not shown working yet; the agent shows "
                             "it, then asks you whether you saw it working")
 PREMERGE_PROOF_NOT_CONFIRMED = ("  \"{title}\": you have not said you saw it working; the agent "
