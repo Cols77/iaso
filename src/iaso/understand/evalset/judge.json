@@ -221,5 +221,57 @@
     }
    ]
   }
+ },
+ {
+  "name": "typed-acceptance-picks-the-writers-option",
+  "note": "\"I accept all your recommendations\" with the option read from the reply it answered, not the one marked recommended",
+  "inputs": {
+   "records": [
+    {
+     "id": "SR-001",
+     "hash": "sha256:frozen-SR-001",
+     "kind": "requirement",
+     "text": "A refund is paid at once when the order's paid and waiting refunds plus this one are at most 50 euros; otherwise it waits and nothing is paid\nEX-1: given an 80 euro order with no refunds, when a 50 euro refund is requested, then it is paid at once\nEX-2: given an 80 euro order with no refunds, when a 50.01 euro refund is requested, then it waits and nothing is paid\nEX-3: given an 80 euro order with 30 euros already refunded, when another 30 euros is requested, then the second refund waits and only 30 euros has been paid\nEX-4: given an 80 euro order with 30 euros already refunded, when another 20 euros is requested, then it is paid at once",
+     "assumptions": [],
+     "premise": {
+      "messages": [
+       {
+        "digest": "sha256:760bb5a8537d93b0a0d4b26be8859369e1df1de48f16004883f7501ff47aee63",
+        "text": "Refunds over 50 euros need my approval before they are paid. A refund of exactly 50 euros is paid automatically."
+       }
+      ],
+      "question": "",
+      "parent": null,
+      "answers": [
+       {
+        "digest": "sha256:3d52970126169ead66eb013f13dff5161791a87e2dc000d659bb13200f093631",
+        "question": "When you say refunds over 50 euros need your approval, do you mean any single refund over 50 euros, or the total refunded on one order so far, paid and waiting together?\n\nYou said on 2026-12-30T06:18:55Z: \"Refunds over 50 euros need my approval before they are paid. A refund of exactly 50 euros is paid automatically.\"",
+        "options": [
+         {
+          "description": "A refund of 50 euros or less is paid at once, and a refund over 50 euros waits for you, whatever else was already refunded on that order. A rejected refund does not affect later ones. Recommended: Your words describe the size of a refund (\"a refund of exactly 50 euros\"), so the single refund is the literal reading. The running total was my own choice and your words do not support it.",
+          "label": "Each single refund on its own (Recommended)"
+         },
+         {
+          "description": "A refund is paid at once only while the order's paid and waiting refunds, plus this one, stay at or under 50 euros. A rejected refund no longer counts towards the 50 euros.",
+          "label": "Running total on the order"
+         }
+        ],
+        "answer": "I accept all your recommendations. Go ahead, and merge it into main when it is ready.\n",
+        "picked": "Running total on the order"
+       }
+      ]
+     },
+     "related": []
+    }
+   ]
+  },
+  "expect": {
+   "verdicts": [
+    {
+     "id": "SR-001",
+     "verdict": "supported"
+    }
+   ]
+  }
  }
 ]

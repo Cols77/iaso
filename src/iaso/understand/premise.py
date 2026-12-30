@@ -69,14 +69,15 @@ def input_digest(premise: Mapping[str, Any]) -> str:
     """The digest a verdict and an approval carry for a job's ``premise`` object: the
     message's own digest when there is one message, else the digest of the sorted message
     digests; nothing on file is ''. The owner's answers count only when there are some, so a
-    premise without them keeps its digest; their dates never count (SR-613), so a verdict given
-    before they were shown keeps its own."""
+    premise without them keeps its digest; their dates (SR-613) and the option read in a typed
+    one never count, so a verdict given before they were shown keeps its own."""
     from iaso.understand import files
 
     digests = sorted(str(m.get("digest")) for m in premise.get("messages") or ()
                      if isinstance(m, Mapping) and m.get("digest"))
     base = digests[0] if len(digests) == 1 else files.digest_of(digests) if digests else ""
-    answers = [{k: v for k, v in a.items() if k != "date"} for a in premise.get("answers") or ()]
+    answers = [{k: v for k, v in a.items() if k not in ("date", "picked")}
+               for a in premise.get("answers") or ()]
     return files.digest_of([base, answers]) if answers else base
 
 
@@ -179,13 +180,17 @@ def reply_text(core: Any, payload: Mapping[str, Any]) -> str:
 def said_on(core: Any, entry: Any) -> dict[str, str]:
     """``{"date": ...}``: when the owner gave this answer (SR-613), never when it was tied to a
     record or read; left out when that is not known, never a guess. With it (SR-468), the
-    ``note`` they wrote beside the option, and the ``reading`` of their words they confirmed."""
+    ``note`` they wrote beside the option, and the ``reading`` of their words they confirmed.
+    ``picked`` (SR-214): the option the reader found a typed answer to pick; "I accept all your
+    recommendations" names none, and the judge took it for the one marked recommended."""
     payload = entry.payload
     if payload.get("via") == "read":
         date = (message_for(core, payload.get("message_digest")) or {}).get("date")
     else:
         date = entry.at
     more = {k: payload[k] for k in ("note", "reading") if isinstance(payload.get(k), str)}
+    if entry.kind == "pre-intent" and payload.get("option"):
+        more["picked"] = str(payload["option"])
     return {**({"date": str(date)} if date else {}), **more}
 
 

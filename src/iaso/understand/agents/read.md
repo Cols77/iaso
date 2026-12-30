@@ -43,6 +43,10 @@ Rules:
   object to or change some of them: then those items get their own answer.
 - A record the person names that is not in `shown` still gets an entry, with an empty `hash`.
 - A short answer to an open question is read against that question.
+- Doubt about a shown record that comes with what they would want instead ("I am not sure about
+  the export one, some of it might have to stay private") is `change`, with that wish in `change`:
+  the polite form is no reason for a low `confidence`. Doubt with no wish ("hmm, let me think") is
+  `open`.
 - A vague answer to a choice ("not sure", "hard to say") is `open`: the question stays open until
   the person picks one.
 - A person who accepts the recommendations ("I accept all your recommendations", "go with what you
