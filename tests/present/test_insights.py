@@ -6,6 +6,7 @@ from __future__ import annotations
 import io
 import json
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -145,7 +146,8 @@ def test_ex3_an_edit_in_a_work_copy_names_the_nearest_five_each_once(
     assert len(said) == 5 and "SR-011 Rule 11: The refund is kept" in said[0]
     assert "SR-014" in said[1] and "+2 more" in said[4]
     again = _edit(linked, hook_input, copy / "src" / "x.py", "refund_deposit", "notice")
-    assert [line.split()[5] for line in again] == ["SR-015"]     # new: only it was not said yet
+    assert [line.split()[5] for line in again] == ["SR-015", "SR-013"]   # the two not said yet
+    assert _edit(linked, hook_input, copy / "src" / "x.py", "notice", "slip") == []
 
 
 def _shell(root: Path, hook_input, command: str) -> list[str]:
@@ -160,9 +162,11 @@ def _shell(root: Path, hook_input, command: str) -> list[str]:
 
 
 @pytest.fixture
-def copy(linked: Path, write_record, tmp_path: Path) -> Path:
+def copy(linked: Path, write_record, tmp_path: Path, monkeypatch) -> Path:
     """A work copy of ``linked``, which also has SR-020 on src/y.py."""
     from tests.merge.merge_helpers import commit, git
+
+    monkeypatch.setattr(edit_check, "WAIT_S", 60)     # a busy machine starts Python late
 
     write_record(linked, "---\nid: SR-020\ntitle: Slips\nstatement: Every slip lists allergens."
                          "\n---\n")
@@ -196,6 +200,31 @@ def test_ex3_a_test_names_its_requirement_only_when_it_is_itself_edited(
     path.write_text(path.read_text("utf-8").replace("def test_f()", "def test_f_()"), "utf-8")
     (said,) = _shell(linked, hook_input, f"cd {copy} && git status")
     assert "tests/test_x.py is bound by SR-005" in said
+
+
+def test_ex3_a_command_does_not_wait_for_a_new_copy_s_first_read(
+        linked: Path, copy: Path, hook_input, monkeypatch) -> None:
+    real = subprocess.Popen.wait
+    monkeypatch.setattr(subprocess.Popen, "wait", lambda self, timeout=None: real(
+        self, 0 if "context" in self.args else timeout))
+    (copy / "src" / "y.py").write_text("def slip():\n    return 3\n", "utf-8")
+    assert _shell(linked, hook_input, f"cd {copy} && git status") == []
+    for _ in range(600):
+        if stale.load_linkmap(copy) is not None:
+            break
+        time.sleep(0.1)
+    assert len(_shell(linked, hook_input, f"cd {copy} && git status")) == 1
+
+
+def test_ex3_a_look_git_was_too_slow_for_comes_again(
+        linked: Path, copy: Path, hook_input, monkeypatch) -> None:
+    (copy / "src" / "y.py").write_text("def slip():\n    return 3\n", "utf-8")
+    real = subprocess.run
+    monkeypatch.setattr(subprocess, "run", lambda args, **kw: real(
+        args, **{**kw, "timeout": 0} if "-U0" in args else kw))
+    assert _shell(linked, hook_input, f"cd {copy} && git status") == []
+    monkeypatch.setattr(subprocess, "run", real)
+    assert len(_shell(linked, hook_input, f"cd {copy} && git status")) == 1
 
 
 def test_ex3_a_merge_or_a_checkout_is_no_edit(linked: Path, copy: Path, hook_input) -> None:

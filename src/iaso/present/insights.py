@@ -188,7 +188,7 @@ def edit(core: Any, ctx: Mapping[str, Any]) -> list[Line]:
 
     rel = str(ctx.get("path") or "")
     if not ctx.get("full"):
-        return bound(core, {rel: str(ctx.get("edited") or "")})
+        return bound(core, {rel: str(ctx.get("edited") or "")}, ctx.get("is_new"))
     index = core.index()
     ids = list(dict.fromkeys(end.record for end in stale.links_touching(core.root, rel)))
     out: list[Line] = []
@@ -218,10 +218,12 @@ def _tests_of(record: Any) -> list[str]:
                    if link.kind == "verified_by"} - {""})
 
 
-def bound(core: Any, edited: Mapping[str, str]) -> list[Line]:
+def bound(core: Any, edited: Mapping[str, str],
+          is_new: Callable[[str, str], bool] | None = None) -> list[Line]:
     """What the requirements linked to the edited files (path: the edited text) ask for, in
     their own words with the nearest example: the ``SHOWN`` whose words the edit shares most.
-    Each is said once a session, whichever of its files is edited."""
+    Each is said once a session, whichever of its files is edited: with the emitter's
+    ``is_new``, those said already leave their place to the next ones."""
     from iaso import stale
     from iaso.explain import _example_text
     from iaso.query import record_text
@@ -237,6 +239,8 @@ def bound(core: Any, edited: Mapping[str, str]) -> list[Line]:
                     if not end[4] or re.search(rf"\b{re.escape(end[4].rpartition('::')[2])}\b",
                                                text)} & index.keys():
             record = index[rid]
+            if is_new is not None and not is_new(f"serves:{rid}", record.hash):
+                continue
             tests = _tests_of(record)
             score = overlap(words, terms(" ".join([record_text(record), *tests])))
             if rid in near and near[rid][0] >= score:

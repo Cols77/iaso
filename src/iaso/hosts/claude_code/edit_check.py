@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 from types import SimpleNamespace
@@ -31,6 +32,10 @@ from iaso.hosts.claude_code.hookio import (
 )
 from iaso.hosts.claude_code.post_edit import repo_relative
 from iaso.paths import state_dir
+
+# how long a shell command waits for git, slow right after a checkout (it reads every file), and
+# for the first read of a new copy's records
+WAIT_S = 0.5
 
 
 def _edited_path(ctx: HookContext) -> tuple[Path, str] | None:
@@ -186,7 +191,8 @@ def _serves(ctx: HookContext, root: Path, rel: str, core: object) -> list[str]:
     told = ctx.data.get("tool_input") or {}
     edited = "\n".join(str(part.get(key) or "") for part in (told, *(told.get("edits") or ()))
                        for key in ("old_string", "new_string", "content", "new_source"))
-    out = emitter.add(insights.lines("edit", core, {"path": rel, "edited": edited}))
+    out = emitter.add(insights.lines("edit", core, {
+        "path": rel, "edited": edited, "is_new": emitter.is_new}))
     emitter.close()
     return out
 
@@ -213,7 +219,7 @@ def after_shell(root: Path, session: str, data: Mapping[str, Any]) -> list[str]:
     def diff(*args: str) -> str:
         return subprocess.run(["git", "--no-optional-locks", "diff", "HEAD", "--no-ext-diff",
                                "--relative", *args], cwd=top, capture_output=True, text=True,
-                              encoding="utf-8", errors="replace", timeout=2).stdout
+                              encoding="utf-8", errors="replace", timeout=WAIT_S).stdout
 
     names = [n for n in diff("--name-only", "-z").split("\0") if n and not n.startswith(".iaso/")]
     if not names:
@@ -225,7 +231,15 @@ def after_shell(root: Path, session: str, data: Mapping[str, Any]) -> list[str]:
     seen = seen if isinstance(seen, dict) else {}
     if seen.get(str(top)) == look or git_operation(top) is not None:
         return []
-    write_json_atomic(kept, {**seen, str(top): look})
+    if stale.load_linkmap(top) is None:     # a new copy: its records were never read there
+        first = subprocess.Popen(
+            [sys.executable, "-m", "iaso", "context", "edit", names[0], "--root", str(top)],
+            cwd=top, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, start_new_session=True)
+        try:
+            first.wait(WAIT_S)
+        except subprocess.TimeoutExpired:
+            return []       # it goes on by itself; the lines come at the next occasion
     from iaso.api import open_core
 
     core = None
@@ -234,14 +248,16 @@ def after_shell(root: Path, session: str, data: Mapping[str, Any]) -> list[str]:
         stale.ensure_linkmap(core)
     ends = (stale.load_linkmap(top) or {}).get("ends") or {}
     linked = [n for n in names if n in ends]
-    if not linked:
-        return []
+    patch = diff("-U0", "--", *linked) if linked else ""
+    write_json_atomic(kept, {**seen, str(top): look})   # a look cut before this comes again
     edited = {}
-    for part in re.split(r"^diff --git ", diff("-U0", "--", *linked), flags=re.M)[1:]:
+    for part in re.split(r"^diff --git ", patch, flags=re.M)[1:]:
         head, _, hunks = part.partition("\n@@")
         # only what the edit adds and removes: a hunk's header names the function beside it
         text = "\n".join(x for x in hunks.splitlines() if x.startswith(("+", "-")))
         edited.update({n: text for n in linked if head.splitlines()[0].endswith(f" b/{n}")})
+    if not edited:
+        return []
     from iaso.present import insights
     from iaso.present.delta import open_emitter
 
@@ -249,7 +265,7 @@ def after_shell(root: Path, session: str, data: Mapping[str, Any]) -> list[str]:
     emitter = open_emitter(SimpleNamespace(
         root=root, session_id=safe_session_id(session), session_dir=state_dir(root) / "session"),
         "edit", config=core.config)
-    out = emitter.add(insights.bound(core, edited))
+    out = emitter.add(insights.bound(core, edited, emitter.is_new))
     emitter.close()
     return out
 
