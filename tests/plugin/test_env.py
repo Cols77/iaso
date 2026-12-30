@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -126,6 +127,17 @@ def test_one_setup_builds_where_two_mkdir_can_both_succeed(tmp_path: Path) -> No
         assert process.returncode == 0, err
     assert log.read_text(encoding="utf-8").count("uv venv") == 1
     assert not (home / "lock").exists()
+
+
+def test_no_script_of_ours_takes_mkdir_as_a_lock() -> None:
+    """report-913cadaf: with uutils (Ubuntu's own) two `mkdir` at once can both succeed; the
+    one place that makes a lock folder is `lock`, where a file inside decides."""
+    root = PLUGIN.parent
+    names = git(root, "ls-files", "*.sh", "plugin/scripts", "scripts").stdout.splitlines()
+    taken = [name for name in names if re.search(
+        r"\b(?:until|while|if)\s+(?:!\s*)?mkdir\s+(?!-p\b)",
+        (root / name).read_text(encoding="utf-8", errors="replace"))]
+    assert "plugin/scripts/iaso" in names and taken == []
 
 
 def test_stale_lock_taken_over(tmp_path: Path) -> None:

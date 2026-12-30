@@ -22,7 +22,6 @@ from typing import Any
 from iaso.contracts import FidelityPacket, Judgment, LinkState, Record
 from iaso.paths import state_dir
 
-BACKENDS = ("judge", "disabled", "fake")
 NOTICE_WINDOW_S = 12 * 3600
 # SR-359: a judge's red line not looked at this long is rechecked (report-b3f947ec)
 JUDGE_RECHECK_S = 15 * 60
@@ -379,12 +378,6 @@ def set_aside(root: Path, questions: Sequence[tuple[str, str]]) -> None:
     aside = [{"question": q, "why": w} for q, w in questions]
     if held.get("set_aside", []) != aside:
         _keep(path, {**held, "set_aside": aside})
-
-
-def report_unavailable(root: Path, exc: BaseException) -> str | None:
-    """The one-line report of ``exc`` the first time it is seen in this session window, else
-    None. Hooks print it without blocking the prompt."""
-    return notice_once(Path(root), f"unavailable:{exc}", f"iaso: judging unavailable: {exc}")
 
 
 def get_backend(core: Any, *, hook: bool) -> Any:

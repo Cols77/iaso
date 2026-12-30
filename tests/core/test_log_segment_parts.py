@@ -154,7 +154,7 @@ def test_a_line_without_the_wanted_text_is_not_read(repo: Path,
     archive_live(repo)
     core, parsed, real = open_core(repo), [], log._parse_entry
     monkeypatch.setattr(log, "_parse_entry", lambda line: parsed.append(1) or real(line))
-    core.events()       # the order is known: only payloads are read from here
+    list(core.log_read("events", [KIND]))   # its order is known: only payloads are read from here
     parsed.clear()
     got = list(core.log_read("events", [KIND], having=['"002"', '"003"']))
     assert [e.payload["n"] for e in got] == ["002", "003"] and len(parsed) == 2

@@ -162,7 +162,8 @@ class Verify:
             if self.map_missing is not None:
                 raise MapUnavailable(self.map_missing)
             try:
-                self._map = build_map(self.core,
+                # a hook leaves the text an agent greps to the next command that builds the map
+                self._map = build_map(self.core, write_text=not self.hook,
                                       max_parse=HOOK_PARSE_MAX if self.hook else None)
             except MapUnavailable as exc:
                 self.map_missing = str(exc)
@@ -397,9 +398,9 @@ class Verify:
     def expected_s(self, targets: Iterable[str]) -> float:
         """The unscaled estimate of ``targets`` (recorded durations, defaults otherwise)."""
         from iaso.verify.evidence import durations
-        from iaso.verify.select import expected_duration
+        from iaso.verify.select import expected_duration, with_families
 
-        known = durations(self.index())
+        known = with_families(durations(self.index()))
         default = float(self.core.config.verify.default_test_s)
         tmap = self.test_map()
         return round(sum(expected_duration(t, tmap.nodes_of, known, default)
