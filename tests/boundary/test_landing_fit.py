@@ -10,10 +10,11 @@ import time
 from pathlib import Path
 
 import pytest
-from boundary.test_landing import docs, head, land_branch
+from boundary.test_landing import debug_cases, decision, docs, head, land_branch
 from core.test_log_compaction import put
-from mergedriver.mdhelpers import commit_all, run_git
+from mergedriver.mdhelpers import commit_all, ex, record, run_git, write_record
 
+from iaso.api import open_core
 from iaso.boundary import landing, premerge
 from iaso.boundary.premerge import install_land_hook, unstaged_iaso
 from iaso.cli import main
@@ -190,3 +191,83 @@ def test_ex4_another_session_s_entry_is_not_taken_by_a_later_landing(repo: Path)
     assert len([p for p in _entries(repo) if "/waiver/" in p]) == 1
 
 
+
+
+def _another_merge(repo: Path) -> None:
+    """A branch ``other`` whose merge into main can be left open."""
+    run_git(repo, "checkout", "-q", "-b", "other")
+    docs(repo, "other.txt")
+    commit_all(repo, "other")
+    run_git(repo, "checkout", "-q", "main")
+
+
+def _tidying(repo: Path) -> tuple[str, str]:
+    docs(repo, "docs/a.md")
+    commit_all(repo, "before")
+    _another_merge(repo)
+    return land_branch(repo, decision("docs/a.md"))
+
+
+OPEN = ("merge", "-q", "--no-ff", "--no-commit", "--no-verify", "other")
+
+
+@pytest.mark.sr("SR-296")
+def test_a_landing_stages_nothing_into_another_merge_left_open(
+        repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """landing:commit-76303288"""
+    monkeypatch.setattr(landing, "MERGE_WAIT_S", 0.0)
+    sha, before = _tidying(repo)
+    run_git(repo, *OPEN)
+    landing.land(repo, sha, before)
+    assert [c["id"] for c in debug_cases(repo, sha)] == ["landing:open-merge"]
+    assert run_git(repo, "diff", "--cached", "--name-only").stdout.split() == ["other.txt"]
+
+
+@pytest.mark.sr("SR-296")
+def test_a_merge_that_begins_during_the_landing_leaves_no_failed_step(
+        repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """landing:commit-76303288: it takes what the landing had staged; nothing is left to commit."""
+    write_record(repo, record("SR-001", "old rule", statement="s", examples=[ex(1)]))
+    put(repo, "judgment", {"subject": "SR-001"})
+    commit_all(repo, "before")
+    _another_merge(repo)
+    sha, before = land_branch(repo, lambda root: write_record(root, record(
+        "SR-002", "new rule", statement="s", examples=[ex(1)],
+        links=[{"kind": "supersedes", "to": "SR-001"}])))
+    over, calls = landing._merge_over, []
+
+    def wait(root: Path) -> bool:
+        calls.append(1)
+        if len(calls) == 2:     # the commit was refused: the other session finishes its merge
+            run_git(repo, "commit", "-q", "--no-verify", "-m", "other")
+        return over(root)
+
+    monkeypatch.setattr(landing, "_merge_over", wait)
+    # it begins after the compaction, which stages nothing itself
+    monkeypatch.setattr(landing, "build_after_landing", lambda core: run_git(repo, *OPEN) and [])
+    result = landing.land(repo, sha, before)
+    assert len(calls) == 2 and result["archived"] == 1
+    assert not [c for c in debug_cases(repo, sha) if c["kind"] == "landing-step"]
+    changed = run_git(repo, "show", "--first-parent", "-m", "--name-only", "--format=",
+                      "HEAD").stdout.split()
+    assert "other.txt" in changed and ".iaso/log/judgment/archive.jsonl" in changed
+
+
+@pytest.mark.sr("SR-377")
+def test_a_file_gone_since_the_build_does_not_stop_its_staging(
+        repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """landing:build-0e099f36: git refuses the whole list for one path that is not there."""
+    (repo / "build.py").write_text("open('version.txt', 'w').write('2')\n", encoding="utf-8")
+    (repo / "version.txt").write_text("1", encoding="utf-8")
+    (repo / ".iaso" / "config.yaml").write_text(
+        'merge:\n  after_landing: ["{python}", build.py]\n', encoding="utf-8")
+    commit_all(repo, "before")
+    seen, dirty = [], landing._dirty
+
+    def once(root: Path) -> set[str]:
+        seen.append(1)
+        return dirty(root) | ({"another-process.tmp"} if len(seen) == 2 else set())
+
+    monkeypatch.setattr(landing, "_dirty", once)
+    assert landing.build_after_landing(open_core(repo)) == ["version.txt"]
+    assert run_git(repo, "diff", "--cached", "--name-only").stdout.split() == ["version.txt"]

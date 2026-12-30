@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import subprocess
@@ -41,12 +42,14 @@ def ran(repo: Path, tmp_path: Path):
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "hooks")
     git(repo, "config", "core.hooksPath", ".githooks")
+    times = itertools.count(1)
 
     def read() -> set[str]:
         said = set(out.read_text(encoding="utf-8").split()) if out.exists() else set()
         out.unlink(missing_ok=True)
-        # a file touched and not changed: the next git status writes the index again
-        os.utime(repo / "README.md", (1, 1))
+        # a file touched and not changed: the next git status writes the index again. A new time
+        # each call: git compares whole seconds, so the same one twice in a second is no change
+        os.utime(repo / "README.md", (next(times),) * 2)
         return said
 
     read()

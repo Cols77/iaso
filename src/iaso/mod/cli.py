@@ -85,7 +85,7 @@ def run(command: str, argv: list[str]) -> int:
         if args.action == "loops":
             from iaso.understand import loops
 
-            _answer(loops.listing(root), args.as_json)
+            _answer(loops.shared(root), args.as_json)
             return EXIT_OK
         if args.action == "settings":
             from iaso import settingspane

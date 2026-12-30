@@ -343,6 +343,52 @@ def test_restated_requirement_supersedes_and_adds_no_near_duplicate(calc: Path) 
 
 
 @pytest.mark.sr("SR-383")
+@pytest.mark.parametrize("old,new", [
+    ("A refund above fifty euros does wait for owner approval",
+     "A refund above fifty euros does not wait for owner approval"),
+    ("A refund above fifty euros does wait for owner approval",
+     "A refund above fifty euros does never wait for owner approval"),
+    ("A refund above 50 euros waits for owner approval",
+     "A refund above 500 euros waits for owner approval"),
+    ("A refund above 50 euros waits for owner approval",
+     "A refund below 50 euros waits for owner approval"),
+    ("Orders ship before payment clears", "Orders ship after payment clears"),
+    ("A refund above 50 and below 90 euros waits", "A refund above 90 and below 50 euros waits"),
+    ("Drawings of a closed customer order stay in the archive folder for 30 days",
+     "Drawings of a closed customer order stay in the archive folder for 30 years"),
+])
+def test_the_opposite_or_another_number_never_replaces_a_requirement(
+        calc: Path, old: str, new: str) -> None:
+    """The word overlap leaves out "not", "above", "after" and numbers, so a requirement was
+    silently superseded by its opposite (found on iaso-lens, 2026-12-30)."""
+    from iaso.capture.capture import capture as run
+
+    def doc(statement: str) -> dict:
+        return {"intent": {"quote": "q", "readback": "r"},
+                "requirements": [{"title": "Refund approval", "statement": statement}]}
+
+    first = run(open_core(calc), doc(old)).written[1]
+    done = run(open_core(calc), doc(new))
+    assert sorted(_live(open_core(calc), "requirement")) == sorted([first, done.written[1]])
+    assert [line for line in done.lines if first in line and "both are kept" in line]
+
+
+@pytest.mark.sr("SR-383")
+@pytest.mark.parametrize("old,new", [
+    ("A refund above fifty euros waits for owner approval",
+     "Every refund above 50 euros waits for the approval of the owner"),
+    ("Orders don't ship before payment clears", "Orders do not ship before the payment clears"),
+])
+def test_a_plain_rewording_still_replaces_the_requirement(
+        calc: Path, old: str, new: str) -> None:
+    from iaso.capture.capture import capture as run
+
+    run(open_core(calc), _cover_doc(old))
+    second = run(open_core(calc), _cover_doc(new)).written[1]
+    assert _live(open_core(calc), "requirement") == [second]
+
+
+@pytest.mark.sr("SR-383")
 def test_restated_decision_is_edited_not_duplicated(calc: Path) -> None:
     """SR-383 EX-1 (decision)."""
     from iaso.capture.capture import capture as run

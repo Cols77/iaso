@@ -423,7 +423,8 @@ def _unsure(entry: dict, mine: list[dict]) -> dict[str, str] | None:
 
     labels = [o.get("label") for o in entry["options"]]
     for e in mine:
-        if e.get("answer") in (None, "open") or (e.get("asks_back") and not e.get("option")) \
+        if e.get("answer") in (None, "open") or e.get("delegated") \
+                or (e.get("asks_back") and not e.get("option")) \
                 or not read.evidence_in(str(e.get("evidence") or ""), entry["answer"]):
             continue
         if e.get("option") in labels:
@@ -487,6 +488,25 @@ def _confirmed(core: Any, entries: list[dict], lines: list[str], done: set[int]
     return about
 
 
+def _ask_meant(core: Any, entry: dict, reply: str, lines: list[str]) -> None:
+    """Have the owner confirm an unsure reading; where they are not asked, the agent decides from
+    their words, and iaso still counts the reading as nobody's answer."""
+    from iaso import levels
+
+    at = levels.level("ask.judge", core.root)
+    if at == levels.BLOCK:
+        lines.append(owner_text.CONFIRM_ASK.format(
+            question=entry["question"], said=reply,
+            ask=json.dumps(_confirm_question(entry), ensure_ascii=False)))
+        return
+    levels.count_once("ask.judge", f"how a reply was meant: {entry['question']}", core.root,
+                      f"reply {entry['question']}")
+    if at == levels.WARN:
+        reading = entry["reading"].get("option") or entry["reading"].get("text")
+        lines.append(owner_text.CONFIRM_DECIDE.format(question=entry["question"], said=reply,
+                                                      reading=reading))
+
+
 def _no_answer(entry: dict, reply: Mapping[str, Any], lines: list[str]) -> None:
     """Nothing is taken from ``entry``: the question ``reply`` was given to is asked again."""
     entry["non_answer"] = True
@@ -546,6 +566,7 @@ def _read_replies(core: Any, ctx: HookContext, entries: list[dict], lines: list[
         # pick, sure enough, and its evidence occurs in the reply (as ``read.apply`` checks)
         found = next((e for e in mine if e.get("answer") not in (None, "open")
                       and not (e.get("asks_back") and not e.get("option"))
+                      and not e.get("delegated")    # "your call" is no pick of the owner's
                       # SR-614: a typed version is used as it stands, however sure the reader is
                       and (is_short or read._confidence(e.get("confidence")) >= threshold)
                       and read.evidence_in(str(e.get("evidence") or ""), reply)), None)
@@ -568,9 +589,7 @@ def _read_replies(core: Any, ctx: HookContext, entries: list[dict], lines: list[
                     _no_answer(entry, first or entry, lines)
                 else:
                     entry.update(non_answer=True, reading=unsure)
-                    lines.append(owner_text.CONFIRM_ASK.format(
-                        question=entry["question"], said=reply,
-                        ask=json.dumps(_confirm_question(entry), ensure_ascii=False)))
+                    _ask_meant(core, entry, reply, lines)
         done.add(id(entry))
 
 
@@ -634,6 +653,8 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
           lambda: _say_replaced(core, live, set(matched or ()), key_of, lines))
     _step(ctx, skipped, "unmatched",
           lambda: _say_unmatched(core, live, ctx.extra.get("waiting") or (), lines))
+    _step(ctx, skipped, "untied", lambda: _say_untied(
+        core, ctx.session_id, live, [digest_of.get(id(e), "") for e in live], lines))
     from iaso.awareness import edit_conflict
 
     edit_conflict.apply_answers(core, ctx.session_id, live)
@@ -1002,6 +1023,49 @@ def _say_unmatched(core: Any, entries: list[dict], waiting: Sequence[Any],
                 waiting="\n".join(json.dumps(
                     {k: q.get(k) for k in ("question", "header", "options")},
                     ensure_ascii=False) for q in near)))
+
+
+UNTIED = ("iaso: the owner's answer to \"{asked}\" does not count for {ids} yet: iaso's judge "
+          "reads only answers tied to a record. If it is about that wording, run this as it "
+          "stands; the judge then reads it, and no terminal is needed:\n{command}")
+
+
+def _say_untied(core: Any, session: str, entries: list[dict], digests: list[str],
+                lines: list[str]) -> None:
+    """SR-702: an answer to the agent's own question about an edit that waits, with the one
+    command that brings it to the judge. Never tied by iaso itself (SR-613)."""
+    import re
+    import shlex
+
+    from iaso import log
+    from iaso.api import open_core
+    from iaso.understand import jobs
+
+    for entry, digest in zip(entries, digests, strict=True):
+        named = set(re.findall(r"\b(?:SR|INT|DEC)-\d+\b", str(entry["question"])))
+        if not named or not entry.get("request") or any(k in entry for k in (
+                "asked", "study", "proof", "waiver", "conflict", "profile")):
+            continue
+        for root in (Path(core.root), *log.sibling_roots(core.paths)):
+            ids = named & {str(r.get("id") if isinstance(r, dict) else r)    # a bare job: ids
+                           for job in jobs.queued(root, session) if job.kind == "judge"
+                           for r in job.inputs.get("records") or ()}
+            if not ids:
+                continue
+            try:
+                where = core if root == Path(core.root) else open_core(root)
+                waits = sorted(i for i, s in where.status(sorted(ids)).items()
+                               if s.confirmation != "confirmed")
+            except Exception:  # noqa: BLE001 - a broken checkout never costs the owner's answer
+                continue
+            if not waits:
+                continue
+            doc = json.dumps({"updates": [{"id": i} for i in waits], "answer_links": [
+                {"source": digest, "target": i, "point": "its new wording"} for i in waits]})
+            lines.append(UNTIED.format(
+                asked=" ".join(str(entry["question"]).split())[:120], ids=", ".join(waits),
+                command=f"cd {shlex.quote(str(root))} && echo {shlex.quote(doc)} | "
+                        f"iaso capture --prompt {entry['request']} --file -"))
 
 
 NOT_APPLIED = ("iaso: your answer on {ic} was not applied ({why}): the conflict stays open; "

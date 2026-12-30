@@ -205,6 +205,33 @@ def test_the_machines_file_is_refused_to_the_agent_at_every_level(repo: Path) ->
     assert not call(repo, "Bash", command="cat src/iaso/levels.py ~/.config/x")[0]
 
 
+def test_a_command_that_only_reads_the_machines_file_goes_through(repo: Path) -> None:
+    machine("preset: full")
+    path = "~/.config/iaso/levels"
+    for command in (f"cat {path}", f"head -n 5 {path}", f"cat {levels.machine_file()}",
+                    f"cat {path} 2>/dev/null", "ls -l $HOME/.config/iaso/levels\n"):
+        assert not call(repo, "Bash", command=command)[0], command
+    for command in (f"cat x > {path}", f"cat {path} > x; mv x {path}", f"sed -i d {path}",
+                    f"cp x {path}", f"mv {path} x", f"rm {path}", f"tee {path}",
+                    f"python3 -c 'open(\"{path}\", \"w\")'", f"python3 x.py {path}",
+                    f"cat {path}; rm $_", f"cat {path} && rm {path}", f"cat {path} | sh",
+                    f"cat $(rm {path})", f"rm \\\ncat {path}", f"cat\nrm {path}"):
+        assert "to read it, use iaso levels" in call(repo, "Bash", command=command)[0], command
+
+
+@pytest.mark.main_guard
+def test_a_hint_never_says_refused_and_keeps_what_the_user_must_be_told(
+        repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    machine("preset: trial")
+    monkeypatch.setattr(levels, "SESSION", "s1")
+    levels.stop("guard.records", "iaso: refused: a record changed by hand.", repo)
+    (said,) = levels.hints(repo)
+    assert said.endswith("(guard.records): a record changed by hand.")
+    refused, told = edit(repo, "src/x.py")
+    assert not refused and "refused" not in told
+    assert "tell the user that the change is not in main yet" in told
+
+
 def test_each_refusal_becomes_a_hint_and_the_next_check_still_looks(repo: Path) -> None:
     stages.set_stage(repo, "INT-001", "clarify")
     stages.advance(repo, "INT-001")

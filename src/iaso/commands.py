@@ -345,6 +345,8 @@ def cmd_repin(command: str, argv: list[str]) -> int:
     parser = _parser(command, "Refresh link pins (and pin unpinned links). Never confirms.")
     parser.add_argument("selector", nargs="?", help="link id (SR-003#2) or record ID")
     parser.add_argument("--all-stale", action="store_true", help="every stale or unpinned link")
+    parser.add_argument("--branch", action="store_true",
+                        help="every link this branch made stale, each as with --after-tests")
     parser.add_argument("--after-tests", action="store_true",
                         help="rerun the linked tests and repin only when they pass and a model "
                              "judges the meaning unchanged; refuses otherwise")
@@ -355,9 +357,12 @@ def cmd_repin(command: str, argv: list[str]) -> int:
     parser.add_argument("--note", default="",
                         help="kept with a plain repin; refused with --after-tests")
     args = parser.parse_args(argv)
-    if not args.selector and not args.all_stale:
-        parser.error("name a link id, a record ID, or --all-stale")
-    if args.after_tests and (not args.selector or args.all_stale):
+    if args.branch and (args.selector or args.all_stale):
+        parser.error("--branch takes no link, record ID or --all-stale")
+    if not args.selector and not args.all_stale and not args.branch:
+        parser.error("name a link id, a record ID, --branch, or --all-stale")
+    args.after_tests = args.after_tests or args.branch
+    if args.after_tests and not args.branch and (not args.selector or args.all_stale):
         parser.error("--after-tests takes one link id or record ID")
     if args.after_tests and args.note:
         parser.error("--note is not used with --after-tests")
@@ -365,18 +370,25 @@ def cmd_repin(command: str, argv: list[str]) -> int:
     refused: list[tuple[str, str]] = []
     would: list[tuple[str, str]] = []
     diagnoses: list[dict[str, Any]] = []
+    changes: list[dict[str, Any]] = []
     try:
         if args.after_tests:
             from iaso.heavy import heavy
 
             with heavy(core.root, "iaso repin --after-tests"):
                 from iaso import stale
+                from iaso.boundary.premerge import branch_stale
 
-                outcome = repin_after_tests(   # DEC-668: own links only are the session's
-                    core, args.selector, dry_run=args.dry_run,
-                    own=stale.own_links(core, stale.current_session(core.root)))
-            changes, refused, would = outcome.changes, outcome.refused, outcome.would
-            diagnoses = outcome.diagnoses
+                own = stale.own_links(core, stale.current_session(core.root))   # DEC-668
+                # one link at a time: a failing test refuses only the links it covers, and
+                # tests that passed for one link are reused for the next
+                for selector in ([r.link for r in branch_stale(core)] if args.branch
+                                 else [args.selector]):
+                    outcome = repin_after_tests(core, selector, dry_run=args.dry_run, own=own)
+                    changes += outcome.changes
+                    refused += outcome.refused
+                    would += outcome.would
+                    diagnoses += outcome.diagnoses
         else:
             changes = repin(core, args.selector, all_stale=args.all_stale, note=args.note,
                             dry_run=args.dry_run)

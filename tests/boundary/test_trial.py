@@ -54,6 +54,7 @@ from iaso.api import open_core
 from iaso.boundary import merge_report, one_question, premerge, render
 from iaso.capture import proof
 from iaso.capture.capture import capture
+from iaso.contracts import Target
 from iaso.hosts.claude_code import pretool
 
 pytestmark = pytest.mark.sr("SR-706", "SR-707")
@@ -216,10 +217,63 @@ def test_a_link_no_model_could_refresh_is_listed_and_lands(moved, unchanged) -> 
     assert said.count("merge.links (") == 2 and f"{LINK} -> src/mod.py" in said, said
 
 
+@pytest.mark.parametrize("trial", [True, False])
+def test_a_new_requirement_nobody_approved_is_said_where_checks_warn(
+        trial: bool, base) -> None:  # noqa: F811
+    """SR-706: a merge that passed on hints lists it. Where every check blocks, what holds this
+    merge is the missing proof, never the approval (SR-516 EX-2), and only that is named."""
+    root, _ = base
+    machine("preset: trial") if trial else levels.machine_file().unlink(missing_ok=True)
+    git(root, "checkout", "-q", "-b", "feat")
+    write(root, ".iaso/requirements/SR-009.md",
+          "---\nid: SR-009\ntitle: Shipping is free\nstatement: Above 50.\n---\n")
+    open_core(root).add_link("SR-009", "derives_from", Target(record="INT-001"))
+    commit(root, "a new requirement")
+    git(root, "checkout", "-q", "main")
+    git(root, "merge", "-q", "--no-commit", "--no-ff", "--no-verify", "feat")
+    report = premerge.check(open_core(root))
+    said = "\n".join(report.lines)
+    assert report.exit == (0 if trial else 5) and report.unapproved_sets == (), said
+    line = "1 new or reworded requirement isn't approved yet: Shipping is free"
+    assert (line in said) is trial, said
+
+
 def test_a_moved_link_holds_the_landing_where_the_check_blocks(moved) -> None:
     levels.machine_file().unlink()
     quick, report, said = _landing(moved[0])
     assert quick == report == 1 and LINK in said, said
+
+
+def _counted(root: Path) -> list[tuple[str, str]]:
+    """The level and the commits of each time the check on links was counted."""
+    path = levels.journal(root)
+    rows = map(json.loads, path.read_text("utf-8").splitlines() if path.exists() else [])
+    return [(r["level"], r["about"]) for r in rows if r.get("check") == "merge.links"]
+
+
+def test_a_merge_is_counted_once_where_it_is_refused_and_where_it_passes(moved) -> None:
+    """Looking at it, before or in between, counts nothing."""
+    levels.machine_file().unlink()
+    root, _ = moved
+    feat = git(root, "rev-parse", "feat").strip()
+    _landing(root)
+    assert _counted(root) == []
+    for hook in (premerge.HOOK, premerge.COMMIT_HOOK):
+        assert premerge.run_hook(open_core(root), hook) == 1
+    assert _counted(root) == [("block", feat)]
+    machine("merge.links: warn")
+    assert premerge.run_hook(open_core(root)) == 0
+    assert _counted(root) == [("block", feat), ("warn", feat)]
+
+
+def test_a_fast_forward_iaso_undoes_is_counted(moved) -> None:
+    levels.machine_file().unlink()
+    root, _ = moved
+    feat, before = (git(root, "rev-parse", r).strip() for r in ("feat", "HEAD"))
+    git(root, "merge", "-q", "--ff-only", "feat")
+    premerge.run_post_merge(root)
+    assert git(root, "rev-parse", "HEAD").strip() == before
+    assert _counted(root) == [("block", feat)]
 
 
 @pytest.mark.parametrize("push", ["warn", "block"])
@@ -237,6 +291,7 @@ def test_a_link_a_landing_only_listed_is_the_pushs_to_judge(
     machine(f"merge.links: {push}")
     code, said = _push(root, before, monkeypatch, capsys)
     assert LINK in said and (code == 1) is (push == "block"), said
+    assert (push, git(root, "rev-parse", "HEAD").strip()) in _counted(root)
     if push == "block":     # what is wrong with it, and each way to fix it
         for words in ("target moved", "its last refresh failed: no model could judge",
                       f"iaso repin {LINK}", f"iaso relink {LINK}", f"iaso unlink {LINK}"):
@@ -771,12 +826,13 @@ def test_each_merge_check_holds_only_where_it_blocks(check: str, repo: Path) -> 
     clean = {"base": "main", "verification": {"available": True}}
     report = MergeReport(**{**clean, **SECTIONS[check]})
     machine(*(f"{c}: warn" for c in SECTIONS if c != check))
-    held = _soften(report, repo)
+    held = _soften(report, repo, "c1")
     assert exit_code(held) != 0 and held.soft == ()
     machine(f"{check}: warn")
-    passed = _soften(report, repo)
+    passed = _soften(report, repo, "c1")
     assert exit_code(passed) == 0 and passed.soft == (check,)
-    assert check in "\n".join(render(passed)) and levels.counts(repo)[check]["warn"] == 1
+    assert check in "\n".join(render(passed))
+    assert levels.counts(repo) == {check: {"block": 1, "warn": 1, "different": 1}}
 
 
 def test_a_damaged_log_holds_at_every_level(repo: Path) -> None:

@@ -354,7 +354,7 @@ def decide(root: Path | str, session: str, tool: str,
         from iaso import main_guard
 
         reason = main_guard.refusal(root, tool, tool_input, data)  # SR-384
-        if stop("guard.main", reason, about="main"):
+        if stop("guard.main", reason, about="main", hint=main_guard.HINT):
             return _deny(reason)
     if tool in EDIT_TOOLS and tool_input is not None:   # SR-589: the stage and the path only
         from iaso import stages
@@ -503,6 +503,17 @@ def main(*, root: Path | str | None = None, watchdog: bool = True, start: float 
         tool_input = data.get("tool_input")
         answer = decide(base, str(data.get("session_id") or ""), str(data.get("tool_name") or ""),
                         tool_input if isinstance(tool_input, dict) else {}, data)
+        if data.get("tool_name") == "Bash" and data.get("session_id") and \
+                "permissionDecision" not in answer.get("hookSpecificOutput", {}):
+            with contextlib.suppress(Exception):    # a hint only: the command goes on
+                from iaso.hosts.claude_code.edit_check import after_shell
+
+                bound = after_shell(base.resolve(), str(data["session_id"]), data)
+                if bound:
+                    answer = answer or {"hookSpecificOutput": {"hookEventName": "PreToolUse"}}
+                    said = answer["hookSpecificOutput"]
+                    said["additionalContext"] = "\n".join(
+                        [*filter(None, [said.get("additionalContext")]), *bound])
         if answer:
             stdout.write(json.dumps(answer, ensure_ascii=False) + "\n")
     except Exception:  # noqa: BLE001 - the guard never blocks on its own failure

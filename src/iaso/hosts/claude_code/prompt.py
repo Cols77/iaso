@@ -102,9 +102,13 @@ def log_prompt(ctx: HookContext, text: str, origin: str = "") -> str:
                    # that host's prompt hook runs (approvals.host_logs_prompts)
                    "host": str(ctx.extra.get("host") or "claude-code"), "origin": origin,
                    **({"from_name": from_name} if from_name else {})})
-    if origin not in ("owner", "iaso"):   # a peer's message starts no turn
-        return digest
     turn_path = ctx.session_dir / ctx.session_id / "turn.json"
+    if origin not in ("owner", "iaso"):   # a peer's message starts no turn of the owner's ...
+        turn = read_json(turn_path)
+        if isinstance(turn, dict) and turn.pop("ended", False):
+            # ... but it wakes a session at rest: what was written here until now is not its work
+            write_json_atomic(turn_path, {**turn, "files_since": time.time()})
+        return digest
     from iaso import ideas
 
     if ideas.words_of(text) is not None and turn_path.is_file():

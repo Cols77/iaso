@@ -59,7 +59,7 @@ CHECKS = {
     "merge.tests": "failing or missing tests, or no full run",
     "merge.proof": "a delivered requirement not shown working",
     "merge.questions": "open questions on the merged records",
-    "merge.approval": "requirements the judge has not approved",
+    "merge.approval": "requirements of a large request the judge has not approved",
     "merge.contradiction": "a requirement that contradicts a live one (a model reads them)",
     "merge.base": "a push whose range or commit iaso cannot read",
     "ask.judge": "what iaso's judge asks the owner about a record",
@@ -326,7 +326,7 @@ def forget() -> None:
 
 def _short(text: str) -> str:
     """``text`` on one line, cut after the last sentence that fits, never inside one."""
-    text = " ".join(text.removeprefix("iaso: ").split())
+    text = " ".join(text.removeprefix("iaso: ").removeprefix("refused: ").split())
     if len(text) <= HINT_WIDTH:
         return text
     ends = [m.end() for m in re.finditer(r"[.;:](?= )", text)]
@@ -348,6 +348,15 @@ def _note(name: str, at: str, reason: str, root: Path | str, about: str = "") ->
     if _safe(machine_file()).get("snapshot") == "on":
         row["files"] = _files(root)
     _write(root, row)
+
+
+def count_once(name: str, reason: str, root: Path | str, about: str) -> None:
+    """Count what ``name`` stops or lets through here, once for the same ``about`` and level: git
+    runs a merge's check again at each try and in more than one hook."""
+    at = level(name, root)
+    if at != OFF and not any((r.get("check"), r.get("level"), r.get("about")) == (name, at, about)
+                             for r in _rows(root)):
+        _note(name, at, reason, root, about)
 
 
 def _told(root: Path | str, said: list[str]) -> None:
@@ -465,21 +474,31 @@ def clear_loop(root: Path | str) -> None:
             continue
 
 
-def counts(root: Path | str) -> dict[str, dict[str, int]]:
-    """``{check: {level: times, "different": distinct reasons}}`` from the journal."""
+def _rows(root: Path | str) -> Iterator[dict]:
+    """The journal's rows, oldest first."""
     path = journal(root)
-    out: dict[str, dict[str, int]] = {}
-    seen: set[tuple[str, str]] = set()
     try:
         lines = path.read_text(encoding="utf-8").splitlines() if path else []
-    except OSError:
+    except (OSError, UnicodeError):
         lines = []
     for line in lines:
         try:
             row = json.loads(line)
-            name, at, same = str(row["check"]), str(row["level"]), str(row["same"])
-        except (ValueError, KeyError, TypeError):
+        except ValueError:
             continue        # a line cut by a killed process
+        if isinstance(row, dict):
+            yield row
+
+
+def counts(root: Path | str) -> dict[str, dict[str, int]]:
+    """``{check: {level: times, "different": distinct reasons}}`` from the journal."""
+    out: dict[str, dict[str, int]] = {}
+    seen: set[tuple[str, str]] = set()
+    for row in _rows(root):
+        try:
+            name, at, same = str(row["check"]), str(row["level"]), str(row["same"])
+        except KeyError:
+            continue        # what the agent was told, not a stop
         got = out.setdefault(name, {})
         got[at] = got.get(at, 0) + 1
         if (name, same) not in seen:
