@@ -786,16 +786,19 @@ def ended_sessions(root: Path, session: str) -> list[str]:
     """Remove each ``.iaso/session/<id>/`` the SessionEnd hook marked (``ended.json``), never
     ``session``'s own and never an unmarked one (owner, 2026-10-20: no age-based deletion).
     A folder that will not go (a file still open) stays for the next landing, and so does one
-    still holding a waiting question (SR-340: its questions are kept)."""
+    still holding a waiting question (SR-340: its questions are kept) or an intent loop neither
+    built nor handed on: the folder is the only place that holds it."""
     from iaso.api import open_core
-    from iaso.understand import files, judge
+    from iaso.understand import cmd_intent, files, judge
 
     core = open_core(root)
     own = files.session_dir(root, session).name
     gone: list[str] = []
     for folder in sorted((state_dir(Path(root)) / "session").glob("*/ended.json")):
         folder = folder.parent
-        if folder.name == own or judge.unanswered(core, folder.name):
+        if folder.name == own or judge.unanswered(core, folder.name) or any(
+                not loop.get("handed_to") and not cmd_intent._passed(loop, "build")
+                for _, loop in cmd_intent.loops(root, folder.name)):
             continue
         shutil.rmtree(folder, ignore_errors=True)
         if not folder.exists():
