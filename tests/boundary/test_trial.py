@@ -54,6 +54,7 @@ from iaso.api import open_core
 from iaso.boundary import merge_report, one_question, premerge, render
 from iaso.capture import proof
 from iaso.capture.capture import capture
+from iaso.contracts import Target
 from iaso.hosts.claude_code import pretool
 
 pytestmark = pytest.mark.sr("SR-706", "SR-707")
@@ -214,6 +215,27 @@ def test_a_link_no_model_could_refresh_is_listed_and_lands(moved, unchanged) -> 
     quick, report, said = _landing(root)
     assert quick == report == 0, said
     assert said.count("merge.links (") == 2 and f"{LINK} -> src/mod.py" in said, said
+
+
+@pytest.mark.parametrize("trial", [True, False])
+def test_a_new_requirement_nobody_approved_never_holds_and_is_said_where_checks_warn(
+        trial: bool, base) -> None:  # noqa: F811
+    """SR-516 EX-2 at both levels; SR-706: a hint that let it pass is listed. Where every check
+    blocks, the quick check names only what holds (SR-374 EX-6)."""
+    root, _ = base
+    machine("preset: trial") if trial else levels.machine_file().unlink(missing_ok=True)
+    git(root, "checkout", "-q", "-b", "feat")
+    write(root, ".iaso/requirements/SR-009.md",
+          "---\nid: SR-009\ntitle: Shipping is free\nstatement: Above 50.\n---\n")
+    open_core(root).add_link("SR-009", "derives_from", Target(record="INT-001"))
+    commit(root, "a new requirement")
+    git(root, "checkout", "-q", "main")
+    git(root, "merge", "-q", "--no-commit", "--no-ff", "--no-verify", "feat")
+    report = premerge.check(open_core(root))
+    said = "\n".join(report.lines)
+    assert report.exit == 0 and report.unapproved_sets == (), said
+    line = "1 new or reworded requirement isn't approved yet: Shipping is free"
+    assert (line in said) is trial, said
 
 
 def test_a_moved_link_holds_the_landing_where_the_check_blocks(moved) -> None:
