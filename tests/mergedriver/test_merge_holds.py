@@ -173,6 +173,31 @@ def test_proof_asked_in_a_worktree_is_confirmed_by_the_hook_run_in_main(
     assert len(list((root / ".iaso" / "log" / "question-answer").glob("*.json"))) == 1
 
 
+def test_a_yes_the_other_worktree_cannot_take_is_said(
+        delivered, hook_input, monkeypatch) -> None:
+    """2026-12-30: that worktree's log was busy, and its entry was left out without a word."""
+    from iaso import log
+
+    root, feat = delivered
+    asked = proof.ask(open_core(feat), "SR-001", "worktree-session")
+    real = log.append_many
+
+    def busy(paths, *args, **kwargs):
+        if Path(paths.root).resolve() == feat.resolve():
+            raise log.LogLockTimeout("log lock busy")
+        return real(paths, *args, **kwargs)
+
+    monkeypatch.setattr(log, "append_many", busy)
+    question = asked["questions"][0]["question"]
+    out = io.StringIO()
+    assert question_answer.main(stdin=io.StringIO(hook_input(
+        "PostToolUse", tool_name="AskUserQuestion", tool_input=asked,
+        tool_response={"answers": {question: proof.YES}})), stdout=out, root=root) == 0
+    assert "could not be saved in" in out.getvalue() and feat.name in out.getvalue()
+    assert _proof_confirmed_in(feat) == []
+    assert [e for e in open_core(root).events() if e.kind == "question-answer"]
+
+
 def test_a_proof_asked_past_the_log_readers_cap_still_finds_its_worktree(
         delivered, hook_input, monkeypatch) -> None:
     """report-89c846ed: every checkout of this machine, not only the ones a log read consults."""

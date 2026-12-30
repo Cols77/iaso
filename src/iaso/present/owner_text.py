@@ -476,6 +476,12 @@ UNKNOWN_SPELLING = ("iaso does not know {word}, so it did nothing with it. iaso 
                     "iaso-intent, iaso-clarify, iaso-debug, iaso-records, iaso-study-video.")
 TYPED_WITHOUT_IASO = ("\"{words}\" changed nothing: iaso acts on it only as /iaso {words}, "
                       "typed as the whole message.")
+TYPED_NOT_DONE = ('Tell the owner: "{words}" did not go through, so nothing changed ({why}). '
+                  "Ask them to type it again; do not do it for them.")
+PROOF_NOT_SHARED = ('The owner\'s yes to "{question}" is logged here, but could not be saved in '
+                    "{folder}, which asked it ({why}). There the proof still counts as not "
+                    "confirmed. Tell the owner, and ask iaso's question once more from that "
+                    "folder.")
 UNDO_WHICH = "/iaso undo needs the number of what to take back, as in /iaso undo {id}. The latest:"
 UNDO_NOTHING = "Nothing iaso confirmed for you can be taken back, so /iaso undo changed nothing."
 AUTO_APPROVE_SWITCHED = "Automatic confirmation is now {state}."
