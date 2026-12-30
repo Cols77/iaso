@@ -843,6 +843,22 @@ def test_a_damaged_log_holds_at_every_level(repo: Path) -> None:
         base="main", verification={"available": True}, integrity=("a broken chain",)), repo)) == 1
 
 
+def test_a_merge_that_drops_a_log_entry_is_held_with_every_check_off(tmp_path: Path) -> None:
+    """report-8406fb49: a branch merge of main recorded with the branch's own tree lost the
+    entries main had just gained; the check git runs only listed it here, and main lost them."""
+    root, _ = _lanes(tmp_path, {"notes2.txt": "x\n"})
+    open_core(root).log_append("events", "rejection", {"record": "SR-001", "reason": "one"})
+    commit(root, "main gains an entry")
+    feat = tmp_path / "feat"
+    bad = git(feat, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-p", "main", "-m", "main in")
+    git(feat, "reset", "-q", "--hard", bad.strip())
+    git(root, "merge", "-q", "--no-commit", "--no-ff", "--no-verify", "feat")
+    machine("*: off")
+    report = premerge.check(open_core(root))
+    assert report.exit == 1 and [r for r in report.validate_errors if "deleted by this" in r]
+    assert premerge.run_hook(open_core(root)) != 0
+
+
 def test_a_merge_goes_on_with_hints_and_never_counts_as_checked(
         delivered, tmp_path: Path) -> None:  # noqa: F811
     root, _ = delivered
