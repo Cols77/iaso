@@ -206,11 +206,11 @@ def after_shell(root: Path, session: str, data: Mapping[str, Any]) -> list[str]:
     edit; a merge, a checkout or a pull leaves nothing there. Looked at again only when a file
     moved.
     shortcut: a command that writes and commits in one go is not seen, nor is a new file"""
-    from iaso import stale
+    from iaso import gitrun, stale
     from iaso.hosts.claude_code.hookio import safe_session_id
     from iaso.mergedriver.driver import git_operation
 
-    command = str((data.get("tool_input") or {}).get("command") or "")
+    command =str((data.get("tool_input") or {}).get("command") or "")
     moved = re.match(r"\s*cd\s+(?:--\s+)?(\"[^\"$]+\"|'[^']+'|[^\s;&|$]+)\s*(?:&&|;|\n)", command)
     here = Path(str(data.get("cwd") or root)) / Path(
         moved.group(1).strip("\"'") if moved else ".").expanduser()
@@ -219,9 +219,9 @@ def after_shell(root: Path, session: str, data: Mapping[str, Any]) -> list[str]:
         return []
 
     def diff(*args: str) -> str:
-        return subprocess.run(["git", "--no-optional-locks", "diff", "HEAD", "--no-ext-diff",
-                               "--relative", *args], cwd=top, capture_output=True, text=True,
-                              encoding="utf-8", errors="replace", timeout=WAIT_S).stdout
+        return gitrun.run(["git", "--no-optional-locks", "diff", "HEAD", "--no-ext-diff",
+                           "--relative", *args], cwd=top, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", timeout=WAIT_S).stdout
 
     names = [n for n in diff("--name-only", "-z").split("\0") if n and not n.startswith(".iaso/")]
     if not names:

@@ -2,21 +2,43 @@
 
 from __future__ import annotations
 
+import ast
 import os
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+import iaso
 from iaso import log, merge, timebox
+from iaso.awareness import publish
+from iaso.hosts.claude_code import edit_check
 from tests.conftest import git
+
+# git commands that never write or refresh the index, however they are ended
+READ_ONLY = {"archive", "cat-file", "check-ignore", "config", "ls-files", "ls-remote",
+             "ls-tree", "merge-base", "merge-tree", "rev-parse", "show"}
+
+
+def _publish(root, monkeypatch):
+    monkeypatch.setattr(publish, "GIT_TIMEOUT_S", 2.0)
+    publish._git(root, "status", "--porcelain")
+
+
+def _after_shell(root, monkeypatch):
+    monkeypatch.setattr(edit_check, "WAIT_S", 2.0)
+    (root / ".iaso").mkdir()
+    edit_check.after_shell(root, "s", {"cwd": str(root), "tool_input": {"command": "ls"}})
 
 
 @pytest.mark.parametrize("call", [
-    lambda root: log._run_git(root, "diff", "--name-only", "HEAD"),
-    lambda root: merge._git(SimpleNamespace(root=root), "diff", "--name-only", "HEAD"),
-], ids=["log", "merge"])
-def test_git_ended_by_time_limit_leaves_no_index_lock(tmp_path, call):
+    lambda root, _: log._run_git(root, "diff", "--name-only", "HEAD"),
+    lambda root, _: merge._git(SimpleNamespace(root=root), "diff", "--name-only", "HEAD"),
+    _publish,
+    _after_shell,
+], ids=["log", "merge", "publish", "after_shell"])
+def test_git_ended_by_time_limit_leaves_no_index_lock(tmp_path, monkeypatch, call):
     root = tmp_path / "work"
     root.mkdir()
     git(root, "init", "-q", "-b", "main")
@@ -40,9 +62,38 @@ def test_git_ended_by_time_limit_leaves_no_index_lock(tmp_path, call):
 
     with timebox.until(2.0):
         try:
-            call(root)
+            call(root, monkeypatch)
         except Exception:   # being out of time may be reported as an error
             pass
 
     assert stalled.exists(), "git never reached the step where it holds the index lock"
     assert not (root / ".git" / "index.lock").exists()
+
+
+def _may_touch_index(argv: ast.expr) -> bool:
+    """Whether ``argv``, written as ``["git", ...]``, may name a command not in READ_ONLY."""
+    if not (isinstance(argv, ast.List) and argv.elts
+            and isinstance(argv.elts[0], ast.Constant) and argv.elts[0].value == "git"):
+        return False
+    words = iter(argv.elts[1:])
+    for word in words:
+        if not isinstance(word, ast.Constant):
+            return True     # *args: any command
+        if word.value in ("-C", "-c"):
+            next(words, None)
+        elif not str(word.value).startswith("-"):
+            return word.value not in READ_ONLY
+    return True
+
+
+def test_no_timed_git_call_that_may_lock_the_index_is_killed_outright():
+    source = Path(iaso.__file__).parent
+    found = []
+    for path in sorted(source.rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if (isinstance(node, ast.Call) and node.args
+                    and ast.unparse(node.func).startswith("subprocess.")
+                    and any(k.arg == "timeout" for k in node.keywords)
+                    and _may_touch_index(node.args[0])):
+                found.append(f"{path.relative_to(source).as_posix()}:{node.lineno}")
+    assert found == [], "use iaso.gitrun.run for these"

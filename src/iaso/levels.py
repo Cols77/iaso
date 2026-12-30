@@ -410,6 +410,8 @@ def _files(root: Path | str) -> str:
     import subprocess
     import tempfile
 
+    from iaso import gitrun
+
     end = time.monotonic() + 4
     with tempfile.TemporaryDirectory() as folder:
         index = Path(folder) / "index"
@@ -418,7 +420,7 @@ def _files(root: Path | str) -> str:
         try:
             shutil.copyfile(_git_dir(root) / "index", index)    # git then reads only what changed
             for args in (("rev-parse", "HEAD"), ("add", "-A"), ("write-tree",)):
-                out.append(subprocess.run(
+                out.append(gitrun.run(
                     ["git", *args], cwd=root, env=env, check=True, text=True, capture_output=True,
                     timeout=max(0.1, end - time.monotonic())).stdout.strip())
         except (OSError, TypeError, subprocess.SubprocessError):

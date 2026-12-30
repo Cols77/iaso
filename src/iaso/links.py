@@ -510,11 +510,11 @@ def _definition_pinned(text: str, pin_hash: str) -> str | None:
 def _git_text(root: Path, args: list[str]) -> str | None:
     import subprocess
 
-    from iaso import timebox
+    from iaso import gitrun, timebox
 
     try:
-        result = subprocess.run(["git", *args], cwd=root, capture_output=True,
-                                timeout=timebox.cap(10), check=False)
+        result = gitrun.run(["git", *args], cwd=root, capture_output=True,
+                            timeout=timebox.cap(10), check=False)
     except (OSError, subprocess.SubprocessError):
         return None
     if result.returncode != 0:

@@ -504,9 +504,11 @@ def _left_out(paths: IasoPaths) -> Path | None:
         return folder
     import subprocess
 
+    from iaso import gitrun
+
     def run(*args: str, names: str = "") -> str:
-        return subprocess.run(["git", *args], cwd=paths.root, input=names.encode(), check=True,
-                              capture_output=True, timeout=GIT_BATCH_TIMEOUT_S).stdout.decode()
+        return gitrun.run(["git", *args], cwd=paths.root, input=names.encode(), check=True,
+                          capture_output=True, timeout=GIT_BATCH_TIMEOUT_S).stdout.decode()
 
     had, files = held.get("files") or {}, {}
     try:

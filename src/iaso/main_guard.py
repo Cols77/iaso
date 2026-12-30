@@ -50,9 +50,11 @@ _REDIRECT = re.compile(r"^(?:[0-9]*|&)(>>?)(.*)$")
 
 
 def _git(directory: Path, *args: str) -> str | None:
+    from iaso import gitrun
+
     try:
-        out = subprocess.run(["git", "-C", str(directory), *args], capture_output=True,
-                             text=True, timeout=5, check=False)
+        out = gitrun.run(["git", "-C", str(directory), *args], capture_output=True,
+                         text=True, timeout=5, check=False)
     except (OSError, subprocess.SubprocessError):
         return None
     return out.stdout if out.returncode == 0 else None

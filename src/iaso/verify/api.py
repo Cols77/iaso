@@ -847,9 +847,11 @@ class Verify:
         """git's output, or None when it fails."""
         import subprocess
 
+        from iaso import gitrun
+
         try:
-            done = subprocess.run(["git", *args], cwd=self.root, capture_output=True,
-                                  text=True, encoding="utf-8", errors="replace", timeout=60)
+            done = gitrun.run(["git", *args], cwd=self.root, capture_output=True,
+                              text=True, encoding="utf-8", errors="replace", timeout=60)
         except (OSError, subprocess.SubprocessError):
             return None
         return done.stdout if done.returncode == 0 else None

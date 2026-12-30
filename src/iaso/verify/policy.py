@@ -54,11 +54,12 @@ def current_diff_digest(root: Any) -> str:
     """sha256 of ``git diff HEAD`` (the working tree's change against the last commit)."""
     import subprocess
 
+    from iaso import gitrun
     from iaso.normalize import sha256_bytes
 
-    out = subprocess.run(["git", "diff", "HEAD", "--no-color", "--no-ext-diff",
-                          "--no-textconv"], cwd=root, capture_output=True, timeout=30,
-                         stdin=subprocess.DEVNULL)
+    out = gitrun.run(["git", "diff", "HEAD", "--no-color", "--no-ext-diff",
+                      "--no-textconv"], cwd=root, capture_output=True, timeout=30,
+                     stdin=subprocess.DEVNULL)
     return sha256_bytes(out.stdout.replace(b"\r\n", b"\n"))
 
 
@@ -69,12 +70,13 @@ def range_digest(root: Any, fork: str) -> str:
     import subprocess
     from pathlib import Path
 
+    from iaso import gitrun
     from iaso.normalize import file_digest, sha256_bytes
 
-    out = subprocess.run(["git", "diff", fork, "--no-color", "--no-ext-diff",
-                          "--no-textconv", "--", ".", ":(exclude).iaso"], cwd=root,
-                         capture_output=True, timeout=30,
-                         stdin=subprocess.DEVNULL)
+    out = gitrun.run(["git", "diff", fork, "--no-color", "--no-ext-diff",
+                      "--no-textconv", "--", ".", ":(exclude).iaso"], cwd=root,
+                     capture_output=True, timeout=30,
+                     stdin=subprocess.DEVNULL)
     others = subprocess.run(["git", "ls-files", "--others", "--exclude-standard", "-z", "--",
                              ".", ":(exclude).iaso"], cwd=root,
                             capture_output=True,
@@ -116,8 +118,10 @@ def index_digest(root: Any) -> str | None:
     after a fast-forward. None while a conflict is open."""
     import subprocess
 
-    out = subprocess.run(["git", "write-tree"], cwd=root, capture_output=True, text=True,
-                         timeout=30, stdin=subprocess.DEVNULL)
+    from iaso import gitrun
+
+    out = gitrun.run(["git", "write-tree"], cwd=root, capture_output=True, text=True,
+                     timeout=30, stdin=subprocess.DEVNULL)
     return tree_digest(root, out.stdout.strip()) if out.returncode == 0 else None
 
 

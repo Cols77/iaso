@@ -13,7 +13,6 @@ from pathlib import Path
 import pytest
 from loadbound import assert_within
 
-from iaso import gitrun
 from iaso.api import open_core
 
 pytestmark = pytest.mark.sr("SR-310")
@@ -226,16 +225,14 @@ def test_git_called_once(repo: Path, hook_input, roomy, monkeypatch) -> None:
 
     seen: list[list[str]] = []
 
-    def spy(real):
-        def run(args, *a, **k):
-            if isinstance(args, list) and args[:1] == ["git"]:
-                seen.append(args)
-            return real(args, *a, **k)
-        return run
+    real = subprocess.Popen     # every git process, however it is started
 
-    # a timed call that can lock the index goes through ``gitrun`` (report-07d65376)
-    monkeypatch.setattr(subprocess, "run", spy(subprocess.run))
-    monkeypatch.setattr(gitrun, "run", spy(gitrun.run))
+    def spy(args, *a, **k):
+        if isinstance(args, list) and args[:1] == ["git"]:
+            seen.append(args)
+        return real(args, *a, **k)
+
+    monkeypatch.setattr(subprocess, "Popen", spy)
     _start(repo, hook_input, verify=FakeVerify())
     assert len([a for a in seen if a[1] == "status"]) == 1, seen
 
