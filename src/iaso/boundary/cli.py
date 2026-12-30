@@ -161,7 +161,7 @@ def _owner_held(root: Path, lines: list[str], default_base: str, url: str
 def _check_push(core: Any, run_full: bool, url: str = "") -> int:
     from iaso import levels
     from iaso.boundary import backlog
-    from iaso.boundary.landed import landed
+    from iaso.boundary.landed import landed, only_records_since
     from iaso.boundary.premerge import default_branch_of, disabled_line
     from iaso.boundary.prepush import hook_bases
 
@@ -175,7 +175,10 @@ def _check_push(core: Any, run_full: bool, url: str = "") -> int:
         (ref, why) for ref, why in
         _owner_held(Path(core.root), lines, str(settings["default_base"]), url)
         if levels.stop("merge.owner-words", "\n".join(why), core.root, about=ref)]
-    bases = hook_bases(Path(core.root), lines, str(settings["default_base"]))
+    # with each ref, the commit git pushes and where to: the ref can move during the push, and
+    # ``git push origin <commit>:main`` names no ref at all
+    bases = [(ref, base, *line.rsplit(" ", 3)[1:3]) for line in lines
+             for ref, base in hook_bases(Path(core.root), [line], str(settings["default_base"]))]
     for ref, why in held:
         print(f"iaso pre-push: {ref}", *why, sep="\n")
     if not bases:
@@ -191,9 +194,11 @@ def _check_push(core: Any, run_full: bool, url: str = "") -> int:
     # Where missing tests hold no push, none waits for them: what is missing is still listed.
     may_run = run_full and bool(settings["prepush_run_full"])
     default_ref = f"refs/heads/{default_branch_of(core.root)}"
-    for ref, base in bases:
+    for ref, base, tip, remote_ref in bases:
+        into_default = default_ref in (ref, remote_ref)
         # each ref follows the owner's pick for its own loops, whatever is checked out here
-        with levels.merging("" if ref == "HEAD" else ref):
+        with levels.merging("" if ref == "HEAD" else ref if ref.startswith("refs/")
+                            else remote_ref):
             print(f"iaso pre-push: {ref}")
             if not base:
                 print(said := "  the remote holds a commit this repository does not have, so "
@@ -202,13 +207,27 @@ def _check_push(core: Any, run_full: bool, url: str = "") -> int:
                 if levels.stop("merge.base", said, core.root, about=ref):
                     worst = max(worst, 1)
                 continue
-            # the full report reads the working tree: only the ref that is HEAD gets it
-            tip = subprocess.run(["git", "rev-parse", ref], cwd=core.root, capture_output=True,
-                                 text=True, encoding="utf-8").stdout.strip()
-            if tip != head or base in seen:
+            # the full report reads the working tree: only a commit whose files are here gets it
+            if tip != head and not (into_default and only_records_since(Path(core.root), tip)):
+                if not into_default:
+                    continue
+                coverage = landed(Path(core.root), base, tip)
+                if coverage.covered and not coverage.unchecked:
+                    print(f"  {len(coverage.covered)} commit(s) already checked at their landing; "
+                          "nothing else to judge")
+                    continue
+                said = (f"  {tip[:12]} was not checked: it is not the commit checked out here. "
+                        f"Push from the checkout of {default_ref.removeprefix('refs/heads/')}, "
+                        "at that commit")
+                if not levels.off("merge.base", core.root):
+                    print(said)
+                if levels.stop("merge.base", said, core.root, about=ref):
+                    worst = max(worst, 1)
+                continue
+            if base in seen:
                 continue
             seen.add(base)
-            coverage = landed(Path(core.root), base) if ref == default_ref else None
+            coverage = landed(Path(core.root), base) if into_default else None
             if coverage and coverage.covered:
                 print(f"iaso pre-push: {len(coverage.covered)} commit(s) already checked at their "
                       f"landing; {len(coverage.unchecked)} judged now")

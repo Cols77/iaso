@@ -178,7 +178,7 @@ def test_ex5_a_fast_forward_starts_the_landing(repo: Path,
 
     started: list[tuple[str, str, bool]] = []
     monkeypatch.setattr(landing, "spawn",
-                        lambda root, h, b, checked: started.append((h, b, checked)))
+                        lambda root, h, b, checked=False: started.append((h, b, checked)))
     run_git(repo, "config", "iaso.mergeHold", "false")
     sha, before = land_branch(repo, lambda root: docs(root, "x.txt"), ff=True)
     assert run_post_merge(repo) == 0

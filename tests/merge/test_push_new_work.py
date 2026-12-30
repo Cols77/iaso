@@ -13,7 +13,7 @@ from hosts.hosts_helpers import REAL_TERMINAL_CHECK
 from merge_helpers import commit, git, write
 from test_prepush import _question_on
 
-from iaso import approvals, cli, log
+from iaso import approvals, cli, levels, log
 from iaso.api import open_core
 from iaso.boundary import backlog, landing, premerge
 from iaso.boundary.landed import landed
@@ -39,12 +39,12 @@ def _branch(repo: Path, n: int, title: str) -> None:
     git(repo, "checkout", "-q", "main")
 
 
-def _push(repo: Path, base: str, monkeypatch, capsys) -> tuple[int, str]:
-    """The pre-push hook on main, as git calls it."""
+def _push(repo: Path, base: str, monkeypatch, capsys, commit: str = "") -> tuple[int, str]:
+    """The pre-push hook on main, as git calls it; with ``commit``, on that commit by its hash."""
     import io
 
     monkeypatch.setattr(sys, "stdin", io.StringIO(
-        f"refs/heads/main {_head(repo)} refs/heads/main {base}\n"))
+        f"{commit or 'refs/heads/main'} {commit or _head(repo)} refs/heads/main {base}\n"))
     code = cli.main(["merge-check", "--hook", "pre-push", "--no-run", "--root", str(repo)])
     said = capsys.readouterr()
     return code, said.out + said.err
@@ -55,9 +55,9 @@ def landings(repo: Path, monkeypatch) -> list[bool]:
     """Lands in this process, as the detached job does; keeps what each was told."""
     told: list[bool] = []
 
-    def spawn(root: Path, head: str, before: str, checked: bool = False) -> bool:
+    def spawn(root: Path, head: str, before: str, checked: bool = False, unheld=()) -> bool:
         told.append(checked)
-        landing.land(root, head, before, checked=checked)
+        landing.land(root, head, before, checked=checked, unheld=unheld)
         return True
 
     monkeypatch.setattr(landing, "spawn", spawn)
@@ -107,6 +107,85 @@ def test_a_landing_whose_job_was_killed_does_not_hold_the_next_push(
     _merge(repo, 2, check=False)
     code, said = _push(repo, base, monkeypatch, capsys)
     assert code == 5 and '"Second"' in said and '"First"' not in said
+
+
+def _records_written(repo: Path) -> None:
+    """iaso saves its records in main, as it does at any moment."""
+    write(repo, ".iaso/studies/x.md", "x\n")
+    git(repo, "add", "-f", ".iaso/studies/x.md")
+    git(repo, "commit", "-q", "--no-verify", "-m", log.RECORDS_SUBJECT)
+
+
+def _levels(*lines: str) -> None:
+    levels.forget()
+    levels.machine_file().parent.mkdir(parents=True, exist_ok=True)
+    levels.machine_file().write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+@pytest.mark.sr("SR-652")
+def test_a_commit_pushed_by_its_hash_is_judged_though_main_moves_meanwhile(
+        repo: Path, landings, monkeypatch, capsys) -> None:
+    """The coordinator's push of 2026-12-30: iaso saved its records just after the push began, so
+    the pushed commit was no longer HEAD and nothing was checked, without a word."""
+    base = _head(repo)
+    _branch(repo, 1, "First")
+    _merge(repo, 1, check=True)
+    code, said = _push(repo, base, monkeypatch, capsys, _head(repo))
+    assert code == 0 and "already checked at their landing" in said
+
+    _branch(repo, 2, "Second")
+    _merge(repo, 2, check=False)
+    pushed = _head(repo)
+    _records_written(repo)
+    for commit_ in (pushed, ""):    # by its hash, and by main's name
+        code, said = _push(repo, base, monkeypatch, capsys, commit_)
+        assert code == 5 and '"Second"' in said and '"First"' not in said
+
+
+@pytest.mark.sr("SR-652")
+def test_a_pushed_commit_that_is_not_here_passes_only_when_its_landing_was_checked(
+        repo: Path, landings, monkeypatch, capsys) -> None:
+    base = _head(repo)
+    _branch(repo, 1, "First")
+    _merge(repo, 1, check=True)
+    checked = _head(repo)
+    write(repo, "notes.md", "n\n")
+    commit(repo, "by hand")
+    by_hand = _head(repo)
+    write(repo, "notes.md", "more\n")
+    commit(repo, "main has moved on")
+    code, said = _push(repo, base, monkeypatch, capsys, checked)
+    assert code == 0 and "already checked at their landing" in said
+
+    code, said = _push(repo, base, monkeypatch, capsys, by_hand)
+    assert code == 1 and "was not checked" in said
+    _levels("merge.base: warn")
+    code, said = _push(repo, base, monkeypatch, capsys, by_hand)
+    assert code == 0 and "was not checked" in said
+    _levels("merge.base: off")
+    code, said = _push(repo, base, monkeypatch, capsys, by_hand)
+    assert code == 0 and "was not checked" not in said
+
+
+@pytest.mark.sr("SR-652")
+@pytest.mark.parametrize("at", ["warn", "off"])
+def test_a_landing_a_check_could_not_hold_is_judged_again_once_that_check_holds(
+        repo: Path, landings, monkeypatch, capsys, at: str) -> None:
+    _levels(f"merge.proof: {at}")
+    base = _head(repo)
+    _branch(repo, 1, "First")
+    git(repo, "merge", "-q", "--no-verify", "--no-ff", "--no-commit", "feat-1")
+    premerge.run_hook(open_core(repo))
+    noted = premerge._passed_path(repo).read_text(encoding="utf-8").split("\n")
+    assert noted[1:] == ["merge.proof"]
+    git(repo, "commit", "-q", "--no-verify", "-m", "land 1")
+    premerge.run_post_commit(repo)
+    assert landings == [False]
+    assert landed(repo, base).covered == (_head(repo),)     # nothing holds more than it did
+    _levels("merge.questions: warn")
+    assert landed(repo, base).unchecked == (_head(repo),)
+    code, said = _push(repo, base, monkeypatch, capsys)
+    assert code == 5 and '"First"' in said
 
 
 def test_the_check_must_have_passed_that_very_tree(repo: Path) -> None:

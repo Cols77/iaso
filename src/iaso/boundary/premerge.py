@@ -461,6 +461,7 @@ class PremergeReport:
     owner_holds: tuple[str, ...] = ()    # SR-539: not the owner's word (holds)
     let_through: tuple[str, ...] = ()    # what the checks that only warn here let pass: listed
     soft: tuple[str, ...] = ()           # ... and those checks: it passes, but is not green
+    unheld: tuple[str, ...] = ()  # those checks, and the ones switched off: none could hold it
     contradictions: tuple[str, ...] = ()  # SR-165: new requirements against live ones
     contradiction_notes: tuple[str, ...] = ()  # unsure verdicts: shown, never held on
     judge_note: str = ""                 # set when the contradiction check could not judge
@@ -654,7 +655,7 @@ def _checked(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
 
     from iaso import levels
     from iaso.claims import claims_check, load_policy
-    from iaso.let_through import other_lines, soften
+    from iaso.let_through import HOLDS, other_lines, soften
     from iaso.merge import required_records, touched_requirements
     from iaso.mergedriver.conflicts import conflict_rows
     from iaso.mergedriver.driver import labels_of
@@ -783,7 +784,8 @@ def _checked(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     code = 1 if held else 5 if main and (untested or report.proofs) else \
         4 if (report.intent_conflicts or report.contradictions
               or (main and (report.questions or report.unapproved_sets))) else 0
-    return _with_lines(replace(report, exit=code))
+    unheld = {*report.soft, *(c for c in HOLDS.values() if levels.off(c, root))}
+    return _with_lines(replace(report, exit=code, unheld=tuple(sorted(unheld))))
 
 
 OWNER_AGAIN = {"config": "makes the setting again in their own terminal",
@@ -1761,7 +1763,7 @@ def run_post_merge(root: Path) -> int:
     for line in report.lines:
         print(line)
     if not report.exit:
-        return _start_landing(root, checked=not report.soft)
+        return _start_landing(root, passed=_as_passed(report.unheld))
     action = os.environ.get("GIT_REFLOG_ACTION")     # git merge set it to its own name
     os.environ["GIT_REFLOG_ACTION"] = HELD_MOVE      # so ``held_work`` knows this reset
     try:
@@ -1789,8 +1791,14 @@ def _passed_path(root: Path) -> Path:
     return state_dir(root) / "cache" / "merge_passed"
 
 
-def _note_passed(root: Path) -> None:
-    """The tree the merge check just let through: only a landing of exactly that tree counts as
+def _as_passed(unheld: Iterable[str]) -> dict[str, Any]:
+    """What ``landing.spawn`` is told of a landing its check let through."""
+    return {"checked": not unheld, "unheld": tuple(unheld)}
+
+
+def _note_passed(root: Path, unheld: Iterable[str] = ()) -> None:
+    """The tree the merge check just let through, then the checks that could not hold it
+    (``PremergeReport.unheld``): only a landing of exactly that tree counts as
     checked at the next push (a switched-off hold or ``--no-verify`` leaves no note). It guards
     against a landing nobody checked, not against forgery: this file and the landing markers
     are plain files in ``.iaso/cache``."""
@@ -1798,20 +1806,23 @@ def _note_passed(root: Path) -> None:
     if tree:
         path = _passed_path(root)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(tree, encoding="utf-8")
+        path.write_text("\n".join((tree, *unheld)), encoding="utf-8")
 
 
-def _passed(root: Path) -> bool:
+def _passed(root: Path) -> dict[str, Any]:
+    """``_as_passed`` of HEAD, ``{}`` when no check let exactly its tree through."""
     tree = (_git(root, "rev-parse", "HEAD^{tree}") or "").strip()
     try:
-        return bool(tree) and _passed_path(root).read_text(encoding="utf-8") == tree
+        noted, *unheld = _passed_path(root).read_text(encoding="utf-8").split("\n")
     except OSError:
-        return False
+        return {}
+    return _as_passed(unheld) if tree and noted == tree else {}
 
 
-def _start_landing(root: Path, before_ref: str = "ORIG_HEAD", checked: bool = False) -> int:
+def _start_landing(root: Path, before_ref: str = "ORIG_HEAD",
+                   passed: Mapping[str, Any] | None = None) -> int:
     """SR-296: work that landed on the default branch (a merge commit or a fast-forward)
-    starts the landing job, detached, so the hook stays within its time limit. ``checked``: a
+    starts the landing job, detached, so the hook stays within its time limit. ``passed``: a
     fast-forward the check just passed; a merge commit is looked up (``_passed``). Every merge
     gets the whole job, one made with the check's hooks gone too (the owner's answers on SR-286
     and SR-296): that is said here, and the next push judges what no check covered."""
@@ -1824,7 +1835,7 @@ def _start_landing(root: Path, before_ref: str = "ORIG_HEAD", checked: bool = Fa
             if moved and _git(root, "merge-base", "--is-ancestor", before, head) is not None:
                 from iaso.boundary import landing
 
-                landing.spawn(root, head, before, checked or _passed(root))
+                landing.spawn(root, head, before, **(passed or _passed(root)))
                 for line in disabled_line(root):
                     print(line)
     except Exception:  # noqa: BLE001 - advisory: never fails the hook
@@ -1839,11 +1850,11 @@ def run_hook(core: Any, hook: str = HOOK) -> int:
     for line in report.lines or render(report):
         print(line)
     # into another branch the check is lighter (DEC-271), and its tree can be the one that lands
-    # one that passed because a check only warns here is not a checked one: the next push looks
-    if not (report.exit or report.skipped or report.soft) and report.operation == "merge" \
+    # the checks that could not hold it are noted too: a push looks again once one of them can
+    if not (report.exit or report.skipped) and report.operation == "merge" \
             and report.into_default:
         try:
-            _note_passed(Path(core.root))
+            _note_passed(Path(core.root), report.unheld)
         except OSError:   # the landing then counts as unchecked: the next push judges it
             pass
     return report.exit
