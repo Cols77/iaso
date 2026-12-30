@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from iaso.contracts import DispatchError
+from iaso.evaluate import proctree
 from iaso.hosts.hermes import models as openrouter
 from iaso.understand.dispatch.hermes import HermesCliDelegate
 
@@ -129,8 +130,7 @@ def hermes_turn(binary: str, scratch: Path, message: str, *, model: str, session
                 "--accept-hooks", "--usage-file", str(usage),
                 *(["--continue"] if session_id else [])]
         try:
-            done = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8",
-                                  cwd=scratch, env=environment, timeout=timeout_s)
+            done = proctree.run(argv, cwd=scratch, env=environment, timeout=timeout_s)
         except subprocess.TimeoutExpired:
             return {**out, "capped": True, "error": "the call ran out of time"}
         except OSError as exc:
