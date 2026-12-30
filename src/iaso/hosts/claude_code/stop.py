@@ -551,7 +551,9 @@ def _next_action(ctx: HookContext, core: Any, index: Any, turn: Mapping[str, Any
                      + " worked before and now fails")
     if not reasons and (v.not_run or v.unselected):
         said = tests_instruction(changed, float(core.config.verify.turn_budget_s))
-        if levels.stop("turn.tests", said, ctx.root, about="tests"):
+        if levels.stop("turn.tests", said, ctx.root, about="tests", hint=(
+                "the covering tests of your last changes have not run: "
+                + _tests_command(changed)[0])):
             reasons = emitter.add([Line(said, subject="tests", must=True, per_turn=True)])
     if not reasons and queued:
         emitter.close()
@@ -868,15 +870,18 @@ def _quote(path: str) -> str:
     return f'"{path}"' if any(c.isspace() for c in path) else path
 
 
-def tests_instruction(changed: Sequence[str], budget: float) -> str:
-    """The test command for this turn: ``--paths`` names the turn's own changed paths, so
-    other uncommitted work in the tree cannot crowd its covering tests out of the budget
-    (``--changed`` covers every uncommitted path); ``--changed`` only for a long list."""
+def _tests_command(changed: Sequence[str]) -> tuple[str, str]:
+    """The test command for this turn and what it covers: ``--paths`` names the turn's own
+    changed paths, so other uncommitted work in the tree cannot crowd its covering tests out of
+    the budget (``--changed`` covers every uncommitted path); ``--changed`` for a long list."""
     if 0 < len(changed) <= MAX_INSTRUCTION_PATHS:
-        command = "iaso tests run --paths " + " ".join(_quote(p) for p in changed)
-        scope = "covering tests of this turn"
-    else:
-        command, scope = "iaso tests run --changed", "covering tests"
+        return ("iaso tests run --paths " + " ".join(_quote(p) for p in changed),
+                "covering tests of this turn")
+    return "iaso tests run --changed", "covering tests"
+
+
+def tests_instruction(changed: Sequence[str], budget: float) -> str:
+    command, scope = _tests_command(changed)
     return f"iaso: run '{command}' ({scope}, budget {budget:g} s), then finish your reply."
 
 

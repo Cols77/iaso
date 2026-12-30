@@ -58,6 +58,9 @@ READING = ("iaso is still reading the owner's message as an answer to its open q
            "none of them, and run iaso clarify --wait again in a few seconds")
 LEFT_TO_IASO = ('The owner left "{question}" to iaso, which takes: {option}. Build that, and list '
                 "it in your reply as iaso's choice, not theirs.")
+ONE_OF_THEM = ("These choices were recommended one by one. If two of them cannot both hold, build "
+               "only one, make the records say that one alone, and tell the owner in one line "
+               "which you kept.")
 JUDGING = ("iaso's judge is still reading the records in the background; go on with the "
            "work: its questions reach you as text.")
 APPROVED = "approved on your behalf: {title} (judge-approved, {by}, {score})"
@@ -225,10 +228,16 @@ def _left(core: Any, digest: str) -> list[str]:
     """What the owner left to iaso in this message, with what iaso took."""
     from iaso.understand import judge
 
-    return [LEFT_TO_IASO.format(question=" ".join(str(p["kept"].get("question") or "").split()),
-                                option=p.get("option"))
-            for e in core.events() if e.kind == "question-withdrawn"
-            and (p := e.payload).get("reason") == judge.LEFT and p.get("source") == digest]
+    return left_lines([(p["kept"].get("question"), p.get("option"))
+                       for e in core.events() if e.kind == "question-withdrawn"
+                       and (p := e.payload).get("reason") == judge.LEFT
+                       and p.get("source") == digest])
+
+
+def left_lines(taken: list[tuple[Any, Any]]) -> list[str]:
+    """What iaso takes for each ``(question, option)`` the owner left to it."""
+    return [*(LEFT_TO_IASO.format(question=" ".join(str(q or "").split()), option=option)
+              for q, option in taken), *([ONE_OF_THEM] if len(taken) > 1 else [])]
 
 
 def _ask(core: Any, session: str, digest: str, questions: list[Mapping[str, Any]],

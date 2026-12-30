@@ -169,6 +169,32 @@ def test_a_command_typed_without_iaso_says_what_to_type_and_changes_nothing(
     assert open_core(repo).status([sr])[sr].confirmation == "confirmed" and changes() == before
 
 
+@pytest.mark.sr("SR-210")
+def test_a_typed_command_the_log_could_not_take_is_never_silent(
+        repo: Path, judge_confirmed: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    """2026-12-30: with the log busy a typed undo changed nothing, and nothing said so."""
+    from iaso import log
+    from iaso.capture.autoapprove import owner_config
+
+    _, sr = judge_confirmed
+
+    def busy(*_: object, **__: object) -> None:
+        raise log.LogLockTimeout("log lock busy")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(log, "append_many", busy)
+        for words in (f"/iaso undo {sr}", "/iaso:iaso auto-approve off", "/iaso evaluator ask"):
+            assert typed(repo, words) == [
+                owner_text.TYPED_NOT_DONE.format(words=words, why="log lock busy")]
+    core = open_core(repo)
+    assert core.status([sr])[sr].confirmation == "confirmed"
+    assert owner_config(core.events(), core.root)["enabled"] is True
+    typed(repo, "/iaso auto-approve off")       # typed again, both go through
+    assert any("proposed again" in line for line in typed(repo, f"/iaso undo {sr}"))
+    core = open_core(repo)
+    assert owner_config(core.events(), core.root)["enabled"] is False
+
+
 @pytest.mark.sr("SR-490")
 def test_an_undo_that_names_nothing_lists_what_it_can_take_back(
         repo: Path, judge_confirmed: list[str]) -> None:
