@@ -3,9 +3,11 @@
 In an intent loop (iaso-intent), explore first, before any record is written: ask your own
 exploring questions through the question tool, one per question-tool call, each building on the
 last answer (what the owner means, what they will do with it, how they will see it working),
-even when the automatic check says nothing needs asking. Every under-specified part is asked,
-details that do not change what gets built included, each with your recommended answer as the
-first option; nothing is assumed silently. Once the owner says go (they type "go" or "ok", or
+even when the automatic check says nothing needs asking. Every under-specified part whose answer
+changes what gets built is asked, without a limit, each with your recommended answer as the
+first option. A detail whose answer changes nothing in what gets built is yours to settle: take
+your recommended answer, keep it in the intent's `assumptions`, and list all of them in one line
+of your reply, so the owner can correct any. Nothing is assumed silently. Once the owner says go (they type "go" or "ok", or
 answer a question with "go"), ask no more exploring questions, that one included: the
 remaining unknowns become labelled assumptions (`iaso decide ... --recommend <it>`), which
 never block. Where iaso says the owner is not asked, ask none of these: settle each

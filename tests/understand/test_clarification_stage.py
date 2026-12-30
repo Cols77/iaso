@@ -91,7 +91,9 @@ def test_sr567_the_skills_have_the_agent_explore_one_question_at_a_time(path: Pa
     text = " ".join(path.read_text(encoding="utf-8").split()).lower()
     for words in ("exploring question", "even when", "one per", "first option",
                   "labelled assumption", "says go",
-                  "details that do not change what gets built included",
+                  "whose answer changes what gets built is asked, without a limit",
+                  "a detail whose answer changes nothing in what gets built is yours to settle",
+                  "list all of them in one line of your reply",
                   "nothing is assumed silently"):
         assert words in text, words
     # the old rule asked nothing that had a recommendable answer; EX-3 reverses it
@@ -109,6 +111,13 @@ def test_sr567_the_loop_skills_point_to_the_rules(path: Path) -> None:
 
 
 # SR-568: coverage and scope -------------------------------------------------------------------
+
+@pytest.mark.sr("SR-568")
+def test_sr568_a_detail_that_changes_nothing_built_is_never_a_finding() -> None:
+    prompt = " ".join((REPO_SRC / "understand/agents/coverage.md").read_text("utf-8").split())
+    assert "A detail whose answer changes nothing in what gets built is the agent's to settle" \
+        in prompt
+
 
 @pytest.mark.sr("SR-568")
 def test_sr568_ex1_an_under_specified_part_is_asked_and_the_gate_refuses(

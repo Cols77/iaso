@@ -10,6 +10,8 @@ and a point one settles is neither beyond nor open. A decision records such a ch
 settles is not a gap.
 A choice the owner left to the agent ("you may choose", "it does not matter to me") is settled
 too: ask neither what to choose nor how that choice will be checked.
+A detail whose answer changes nothing in what gets built is the agent's to settle: it is never a
+finding, in any round. What the owner would see, get or do differently is no such detail.
 The intent's `problem` holds the owner's answers on the problem: `who` it is for, the `situation`,
 what `hurts`, what `success` looks like, what is `out_of_scope`. When the loop drew its design,
 `design` is the page the owner saw, `design_answers` what they said of each sketch,
