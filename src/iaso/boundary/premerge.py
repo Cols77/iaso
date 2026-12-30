@@ -1339,7 +1339,9 @@ def _near(core: Any, paths: Collection[str], index: Mapping[str, Any]) -> list[A
 # never shown at the owner's own terminal, whose texts name no command
 STALE_STEP = ("  one command renews them all: in the work copy of the branch, "
               "`iaso repin --branch`, then commit there")
-UNDO_STEP = "; a merge this holds is undone with `git merge --abort`, then made again"
+UNDO_STEP = ("; a merge this holds is undone with `git merge --abort`, then made again. A link the "
+             "command does not find is stale only together with main's newer commits: merge main "
+             "into the branch first, then run it again")
 
 
 def branch_stale(core: Any) -> list[Any]:

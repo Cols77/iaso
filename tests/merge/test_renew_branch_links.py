@@ -135,3 +135,25 @@ def test_nothing_is_renewed_when_the_branch_s_start_cannot_be_read(pair, judge, 
     assert cli.main(["repin", "--branch", "--root", str(copy)]) == 1
     assert "cannot read the records" in capsys.readouterr().err
     assert _stale(copy) == before and not judge.asked
+
+
+def test_a_link_stale_only_with_main_s_newer_commits_is_renewed_once_main_is_in(
+        pair, judge, capsys, monkeypatch) -> None:
+    repo, copy = pair
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s1")
+    git(copy, "checkout", "-q", ".")
+    open_core(copy).add_link("SR-001", "implemented_by", Target(path="src/pkg/help.py"))
+    commit(copy, "SR-001 also rests on help.py\n\nSR: SR-001")
+    write(repo, "src/pkg/help.py", HELP + "\n\nMOVED = 1\n")
+    links.repin(open_core(repo), "SR-002#1")
+    commit(repo, "main moves on")
+    refused = _merge(repo)
+    assert [r.split()[0] for r in refused.stale_links] == ["SR-001#3"]
+    assert "merge main into the branch first, then run it again" in "\n".join(refused.lines)
+    git(repo, "merge", "--abort")
+    renew = ["repin", "--branch", "--root", str(copy)]
+    assert cli.main(renew) == 0 and "nothing to repin" in capsys.readouterr().out
+    git(copy, "merge", "-q", "--no-verify", "--no-edit", "main")
+    assert cli.main(renew) == 0 and judge.asked == ["SR-001#3"]
+    commit(copy, "links renewed")
+    assert not _merge(repo).stale_links
