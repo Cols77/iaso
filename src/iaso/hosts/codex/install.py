@@ -25,6 +25,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
+from iaso.hosts.claude_code import ask_gate
 from iaso.hosts.common import (
     MARKER_NAME,
     InstallError,
@@ -53,6 +54,7 @@ EVENTS = (("SessionStart", "session-start"), ("UserPromptSubmit", "prompt"),
           ("PreToolUse", "pre-tool"), ("PostToolUse", "question-answer"),
           ("Stop", "stop"))
 MATCHERS = {"PreToolUse": "^(Bash|apply_patch)$", "PostToolUse": "^request_user_input$"}
+STAND_IN_MATCHER = f"^{ask_gate.STAND_IN_TOOL}$"
 TOML_BEGIN = "# >>> iaso (iaso hosts install codex) >>>"
 TOML_END = "# <<< iaso <<<"
 # SR-310: above the watchdog's hard limit (90 s) plus the stop grace, as the Claude plugin's hooks;
@@ -88,10 +90,14 @@ def _paths(root: Path) -> tuple[Path, Path]:
 # --------------------------------------------------------------------------- hooks.json
 
 
-def _without_iaso(groups: Any) -> list[Any]:
-    """The event's matcher groups with iaso's handlers removed (empty groups dropped)."""
+def _without_iaso(groups: Any, keep_stand_in: bool = False) -> list[Any]:
+    """The event's matcher groups with iaso's handlers removed (empty groups dropped);
+    ``keep_stand_in``: not ``hear_stand_in``'s, which ``refresh`` must leave in place."""
     out: list[Any] = []
     for group in groups if isinstance(groups, list) else []:
+        if keep_stand_in and isinstance(group, dict) and group.get("matcher") == STAND_IN_MATCHER:
+            out.append(group)
+            continue
         if not isinstance(group, dict) or not isinstance(group.get("hooks"), list):
             out.append(group)
             continue
@@ -111,7 +117,7 @@ def _hooks_data(path: Path, argv: Sequence[str] | None) -> dict[str, Any]:
         raise InstallError(f"{path}: 'hooks' is not an object; fix it first")
     hooks = dict(hooks)
     for event, name in EVENTS:
-        groups = _without_iaso(hooks.get(event, []))
+        groups = _without_iaso(hooks.get(event, []), keep_stand_in=argv is not None)
         if argv is not None:
             group = {"hooks": [{"type": "command", "command": hook_command(argv, name),
                                 "timeout": HOOK_TIMEOUT_S}]}
@@ -127,6 +133,20 @@ def _hooks_data(path: Path, argv: Sequence[str] | None) -> dict[str, Any]:
     else:
         data.pop("hooks", None)
     return data
+
+
+def hear_stand_in(root: Path) -> None:
+    """DEC-407: a headless run's repository also logs the stand-in question tool's answers.
+    Never part of ``install``: a changed hook would ask every owner to trust the hooks again."""
+    hooks_path, _ = _paths(root)
+    data = read_json_object(hooks_path)
+    argv = _installed_argv(root) or host_argv(root, launcher_argv(root, "auto"))
+    groups = data["hooks"]["PostToolUse"]
+    if not any(g.get("matcher") == STAND_IN_MATCHER for g in groups if isinstance(g, dict)):
+        groups.insert(0, {"matcher": STAND_IN_MATCHER, "hooks": [   # first: refresh appends its own
+            {"type": "command", "command": hook_command(argv, "question-answer"),
+             "timeout": HOOK_TIMEOUT_S}]})
+        hooks_path.write_text(json_text(data), encoding="utf-8")
 
 
 def installed_events(root: Path) -> list[str]:

@@ -242,6 +242,9 @@ def test_ex2_the_scratch_repository_is_set_up_for_codex(built, codex_session, tm
                  runs_dir=tmp_path / "runs", limits={"exchanges": 3})
     (start,) = codex_starts(codex_session)
     assert ".codex" in start["files"] and "AGENTS.md" in start["files"]
+    # Codex runs no hook of a folder it does not trust
+    trusted = next(a for a in start["argv"] if a.startswith("projects="))
+    assert trusted.endswith('={trust_level="trusted"}}') and "scratch" in trusted
 
 
 @pytest.mark.sr("SR-463")

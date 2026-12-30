@@ -153,6 +153,7 @@ def scratch_repo(parent: Path, host: Path | None = None, *, agent: str = "claude
         from iaso.hosts.codex import install as codex_install
 
         codex_install.install(root)
+        codex_install.hear_stand_in(root)
         return root
     if agent == "hermes":   # SR-477: iaso installed for Hermes; the judge answers through it too
         from iaso.hosts.hermes import install as hermes_install
@@ -263,9 +264,13 @@ def codex_turn(binary: str, scratch: Path, message: str, *, model: str, session_
     leads the first message (Codex has no system-prompt flag); ``ask`` gives the agent the
     stand-in question tool as an MCP server. ``max_turns`` has no Codex counterpart."""
     with tempfile.TemporaryDirectory(prefix="iaso-ask-") as folder:
-        config, extra = Path(folder), []
+        # Codex runs a folder's hooks only when the folder is trusted, and skips them with a
+        # warning otherwise: the scratch repository, whose hooks iaso just wrote, is, for this call
+        config = Path(folder)
+        extra = ["-c", f"projects={{{_toml(str(scratch.resolve()))}={{trust_level=\"trusted\"}}}}"]
         if ask:
-            extra = _codex_stand_in(config, ask)
+            extra += _codex_stand_in(config, ask)
+            env = {**(os.environ if env is None else env), ask_gate.STAND_IN_ENV: "1"}
             system += (f"\n\nTo ask the owner a question, call the {ask_gate.STAND_IN_NAME} tool "
                        "of the iaso_ask server; the owner answers at once. Never write a "
                        "question for the owner into your reply.")
