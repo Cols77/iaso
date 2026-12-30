@@ -432,6 +432,10 @@ CONFIRM_ASK = ('The owner replied to the question "{question}" in their own word
                "iaso's reader is not sure what that answers, so nothing was closed yet. Do not "
                "ask the same question again: ask this one now with the question tool, exactly "
                "as given here, nothing added or left out:\n{ask}")
+CONFIRM_DECIDE = ('The owner replied to the question "{question}" in their own words: "{said}". '
+                  "iaso's reader takes it as: {reading}, but is not sure. Decide from their words "
+                  "yourself, note in one line of your reply how you took them, and do not ask "
+                  "them to confirm it.")
 CONFIRM_LATE = ('The owner has answered the question "{question}" since iaso asked how to read '
                 "their earlier reply: that later answer stands, and this one changes nothing.")
 NOTE_ADDED = ('The owner picked "{answer}" for the question "{question}" and wrote beside it: '
@@ -466,6 +470,10 @@ UNKNOWN_SPELLING = ("iaso does not know {word}, so it did nothing with it. iaso 
                     "/iaso <words> (or /iaso:iaso) and its skills as /iaso:<skill>, $<skill> "
                     "or $iaso:<skill>: "
                     "iaso-intent, iaso-clarify, iaso-debug, iaso-records, iaso-study-video.")
+TYPED_WITHOUT_IASO = ("\"{words}\" changed nothing: iaso acts on it only as /iaso {words}, "
+                      "typed as the whole message.")
+UNDO_WHICH = "/iaso undo needs the number of what to take back, as in /iaso undo {id}. The latest:"
+UNDO_NOTHING = "Nothing iaso confirmed for you can be taken back, so /iaso undo changed nothing."
 AUTO_APPROVE_SWITCHED = "Automatic confirmation is now {state}."
 EVALUATOR_SWITCHED = {
     "always": ("The independent evaluator now checks every proof; "

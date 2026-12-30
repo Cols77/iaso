@@ -1,5 +1,5 @@
 """SR-393: the loops the band counts and its pane lists. ``iaso mod loops`` answers what
-``iaso loops --json`` does, with the one change stamp's path, and writes nothing."""
+``iaso loops --json`` does, with the one change stamp's path; the windows share one list."""
 
 from __future__ import annotations
 
@@ -36,4 +36,23 @@ def test_mod_loops_answers_the_listing(repo: Path, monkeypatch, capsys) -> None:
     monkeypatch.setattr("sys.stdin", io.StringIO(""))
     cli.main(["loops", "--root", str(repo), "--json"])
     assert answer == json.loads(capsys.readouterr().out)
-    assert _files(repo) == before
+    after = _files(repo)
+    assert after.pop((repo / ".git" / loops.SHARED).as_posix())    # the list the windows share
+    assert after == before
+
+
+def test_the_windows_share_one_list_until_the_stamp_moves_or_it_is_old(
+        repo: Path, monkeypatch) -> None:
+    cmd_intent.open_loop(repo, "sess", "sha256:" + "a" * 64)
+    made: list[int] = []
+    real = loops.listing
+    monkeypatch.setattr(loops, "listing", lambda root: made.append(1) or real(root))
+    first = loops.shared(repo)
+    assert loops.shared(repo) == first and len(made) == 1
+    cmd_intent.open_loop(repo, "other", "sha256:" + "b" * 64)      # moves the stamp
+    assert len(loops.shared(repo)["rows"]) == 2 and len(made) == 2
+    monkeypatch.setattr(loops, "SHARED_S", -1)
+    loops.shared(repo)
+    assert len(made) == 3
+    (repo / ".git" / loops.SHARED).write_text("{", "utf-8")
+    assert len(loops.shared(repo)["rows"]) == 2 and len(made) == 4

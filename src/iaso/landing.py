@@ -112,6 +112,12 @@ def run(command: str, argv: list[str]) -> int:
             print("iaso: the main checkout is in the middle of a merge; finish or abort it",
                   file=sys.stderr)
             return 1
+        from iaso.background import landing_runs
+
+        if landing_runs(common_dir(cwd).parent):    # report-49645087: it still commits in main
+            print("iaso: the last landing is still being tidied in the main checkout; run this "
+                  "again when it is done", file=sys.stderr)
+            return 1
         first = next((q for q in queue if q["state"] == "waiting"), None)
         if first is None:
             print("iaso: no branch in the queue is ready to land", file=sys.stderr)

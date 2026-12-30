@@ -4,9 +4,16 @@ worker in the background. No dispatcher answers it: ``cascade`` runs ``iaso.self
 
 from __future__ import annotations
 
+import concurrent.futures
+import contextlib
+import contextvars
+import os
+import sys
+from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any
 
-from iaso import debug, selfdebug
+from iaso import debug, heavy, selfdebug
 from iaso.contracts import Applied, Job
 from iaso.understand import files
 from iaso.understand.verdict import Cascaded, Waiting
@@ -59,6 +66,41 @@ def describe(job: Job) -> str:
     return "fixing a defect in iaso"
 
 
+@contextlib.contextmanager
+def _turn(core: Any) -> Iterator[bool]:
+    """SR-388: whether this fix may run now: one at a time, whichever session runs it. The
+    system drops the lock when its process ends, however it ends."""
+    cfg = core.config.debug
+    where = Path(cfg.source) if cfg.self_fix and cfg.source else Path(core.root)
+    with open(heavy.common_dir(where) / "iaso-fix.lock", "a+b") as fh:
+        try:
+            if sys.platform == "win32":
+                import msvcrt
+
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            yield False
+            return
+        yield True
+
+
+def _in_the_background(call: Callable[[], Any]) -> Any:
+    """``call`` at low priority, with every program it starts. On Linux the priority is the
+    thread's, so the worker's own stays.
+    shortcut: on another system the fix keeps the normal priority."""
+    def lower() -> None:
+        if sys.platform == "linux":
+            os.nice(10)     # not 19: the time limits of its test runs still have to be met
+
+    with concurrent.futures.ThreadPoolExecutor(1, initializer=lower) as pool:
+        return pool.submit(contextvars.copy_context().run, call).result()
+
+
 def cascade(core: Any, job: Job, guard: Any = None, **context: Any) -> Cascaded:
     case = next((c for c in debug.open_cases(core.root) if c["id"] == job.inputs["case"]), None)
     if case is None or (job.inputs.get("pick") and not (
@@ -66,11 +108,21 @@ def cascade(core: Any, job: Job, guard: Any = None, **context: Any) -> Cascaded:
         # settled meanwhile, or an earlier answer already resumed it: nothing to run
         return Cascaded({"state": "closed", "branch": "", "detail": "nothing waits for this pick"},
                         "selfdebug")
+    with _turn(core) as mine:
+        if not mine:
+            debug._update(core.root, [case["id"]], stage="turn")
+            raise Waiting("another fix is running; this one waits its turn", "")
+        return _fixed(core, job, case, guard)
+
+
+def _fixed(core: Any, job: Job, case: dict[str, Any], guard: Any) -> Cascaded:
+    if case.get("stage") == "turn":
+        debug._update(core.root, [case["id"]], stage="")
     if job.inputs.get("answer"):    # this answer is taken: it never answers a later wait
         debug._update(core.root, [case["id"]], consumed=[
             *(case.get("consumed") or ()), job.inputs["answer"]])
-    out = selfdebug.fix(core, case, guard=guard, **(
-        {"pick": job.inputs["pick"]} if job.inputs.get("pick") else {}))
+    pick = {"pick": job.inputs["pick"]} if job.inputs.get("pick") else {}
+    out = _in_the_background(lambda: selfdebug.fix(core, case, guard=guard, **pick))
     # report-5777d805: "waiting" (a usage limit, no claude) is no finished job either. Saved as
     # an ok result it never ran again; as a wait it is an uncounted failure that
     # ``queue.retry_failed`` runs again after the host wait (``queue.due``)
