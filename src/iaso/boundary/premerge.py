@@ -1322,11 +1322,59 @@ def new_stale(core: Any, base: str, paths: Collection[str], index: Mapping[str, 
     from iaso import stale
 
     try:
-        near = [r for r in stale.stale_rows(core)
-                if r.what in paths or getattr(index.get(r.record), "path", "") in paths]
-        return stale.new_rows(Path(core.root), base, near)
+        return stale.new_rows(Path(core.root), base, _near(core, paths, index))
     except Exception:  # noqa: BLE001 - an unreadable link state is not this check's hold
         return []
+
+
+def _near(core: Any, paths: Collection[str], index: Mapping[str, Any]) -> list[Any]:
+    from iaso import stale
+
+    return [r for r in stale.stale_rows(core)
+            if r.what in paths or getattr(index.get(r.record), "path", "") in paths]
+
+
+# the agent's way from a refused merge to the merge (main's checkout refuses the renewal itself);
+# never shown at the owner's own terminal, whose texts name no command
+STALE_STEP = ("  one command renews them all: in the work copy of the branch, "
+              "`iaso repin --branch`, then commit there")
+UNDO_STEP = "; a merge this holds is undone with `git merge --abort`, then made again"
+
+
+def branch_stale(core: Any) -> list[Any]:
+    """The stale links this branch's own change made so, as its merge into the default branch
+    names them. Raises ``LinkError`` when that cannot be told, where the merge check would
+    name every one: a link stale for another reason is not this branch's to renew."""
+    from iaso import stale
+    from iaso.links import LinkError
+    from iaso.merge import changed_paths
+
+    root = Path(core.root)
+    base = default_branch_of(root)
+    fork = (_git(root, "merge-base", base, "HEAD") or "").strip()
+    if not fork:
+        raise LinkError(f"cannot find where this branch left {base}")
+    rows = _near(core, set(changed_paths(core, base)[0]), core.index())
+    old = stale.stale_at(root, fork, rows)
+    if old is None:
+        raise LinkError(f"cannot read the records as they were on {base}")
+    return [r for r in rows if r.link not in old]
+
+
+def branch_stale_lines(core: Any) -> list[str]:
+    """What a green full run on a branch ends with: the links its merge would be refused for."""
+    from iaso import levels
+
+    root = Path(core.root)
+    here = (_git(root, "symbolic-ref", "--short", "-q", "HEAD") or "").strip()
+    if here == default_branch_of(root) or levels.off("merge.links", root):
+        return []
+    try:
+        rows = branch_stale(core)
+    except Exception:  # noqa: BLE001 - a hint only: the merge check still names them
+        return []
+    return ["iaso: links this branch leaves stale, which its merge check will name:",
+            *_capped([f"  {r.link} -> {r.what}" for r in rows]), STALE_STEP] if rows else []
 
 
 def _link_problems(core: Any, base: str, paths: Sequence[str],
@@ -1434,6 +1482,7 @@ def drift_problems(core: Any, base: str, paths: Sequence[str]) -> dict[str, Any]
 def drift_lines(report: Any) -> list[str]:
     """The lines of ``drift_problems``' sections (a premerge or a merge-check report)."""
     from iaso.let_through import HEADER
+    from iaso.stale import SESSION_ENV
 
     out: list[str] = []
     for rows, header in ((report.contradictions, owner_text.PREMERGE_CONTRADICTIONS_HEADER),
@@ -1449,6 +1498,8 @@ def drift_lines(report: Any) -> list[str]:
                          (getattr(report, "let_through", ()), HEADER)):
         if rows:
             out += [header, *_capped(rows)]
+            if rows is report.stale_links and any(map(os.environ.get, SESSION_ENV)):
+                out.append(STALE_STEP + UNDO_STEP)
     return out
 
 
