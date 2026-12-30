@@ -104,7 +104,8 @@ def _drop(argv: list[str]) -> int:
     if scan.drop_branch(Path(core.root), args.what):
         removed.append(f"branch {args.what}")
     emit({"removed": removed} if args.as_json else
-         [f"iaso: no longer in flight: {', '.join(removed) or 'nothing matched'}"],
+         [f"iaso: no longer in flight: {', '.join(removed)}" if removed else
+          f"iaso: nothing changed: no claim and no branch is called {args.what}"],
          args.as_json)
     return 0
 
