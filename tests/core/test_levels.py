@@ -370,7 +370,7 @@ def test_a_push_runs_the_whole_suite_only_where_missing_tests_hold_it(
 
     def report(*_a: object, run_full: bool, **_k: object) -> SimpleNamespace:
         ran.append(run_full)
-        return SimpleNamespace(backlog={}, full_run={}, exit=0)
+        return SimpleNamespace(full_run={}, exit=0)
 
     machine(line)
     monkeypatch.setattr(boundary, "_print_report", report)

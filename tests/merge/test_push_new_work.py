@@ -1,24 +1,20 @@
-"""What holds a push: work its landing's check did not let through, less the backlog the owner
-took once (owner, 2026-12-23: accept the past, strict from now)."""
+"""What holds a push: work its landing's check did not let through, each item until it is settled
+(owner, 2026-12-27: nothing is released in bulk)."""
 
 from __future__ import annotations
 
-import json
 import sys
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from hosts.hosts_helpers import REAL_TERMINAL_CHECK
 from merge_helpers import commit, git, write
-from test_prepush import _question_on
 
-from iaso import approvals, cli, levels, log
+from iaso import cli, levels, log
 from iaso.api import open_core
-from iaso.boundary import backlog, landing, premerge
+from iaso.boundary import landing, premerge
 from iaso.boundary.landed import landed
 from iaso.boundary.prepush import ZERO, hook_bases
-from iaso.boundary.report import merge_report
+from iaso.capture import proof
 from iaso.claims import install_commit_msg_hook
 
 pytestmark = pytest.mark.sr("SR-260")
@@ -238,118 +234,20 @@ def test_landings_still_count_once_commits_made_on_the_remote_are_merged_in(
     assert found.covered and git(repo, "rev-parse", "HEAD").strip() in found.unchecked
 
 
-def _held_past(repo: Path) -> tuple[str, str]:
-    """Two landings no check covered, and a question on the first: ``(base, main now)``."""
+@pytest.mark.sr("SR-652")
+def test_waiting_items_are_let_through_one_by_one_never_in_bulk(
+        repo: Path, monkeypatch, capsys) -> None:
     base = _head(repo)
     for n, title in ((1, "First"), (2, "Second")):
         _branch(repo, n, title)
         git(repo, "merge", "-q", "--no-verify", "--no-ff", "-m", f"land {n}", f"feat-{n}")
-    _question_on(repo, "SR-001")
-    at = _head(repo)
-    _ask(repo, at=_filed(repo, at))
-    return base, at
-
-
-def _filed(repo: Path, commit: str, seconds: int = 0) -> str:
-    """The filing time ``seconds`` after ``commit``, as a question carries it."""
-    made = int(git(repo, "show", "-s", "--format=%ct", commit))
-    return datetime.fromtimestamp(made + seconds, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def _ask(repo: Path, **changes: str) -> None:
-    """The question on SR-001 with ``changes``, an empty one taken out."""
-    path = repo / ".iaso" / "session" / "s1" / "judge_questions.json"
-    asked = {**json.loads(path.read_text(encoding="utf-8"))[0], **changes}
-    path.write_text(json.dumps([{k: v for k, v in asked.items() if v}]), encoding="utf-8")
-
-
-def test_the_backlog_the_owner_took_lets_the_past_through_until_it_changes(
-        repo: Path, monkeypatch, capsys) -> None:
-    base, at = _held_past(repo)
-    assert _push(repo, base, monkeypatch, capsys)[0] == 5
-    assert cli.main(["merge-check", "--take-backlog", at, base, "--root", str(repo)]) == 0
-    assert 'question waiting for you: "Is it new?"' in capsys.readouterr().out   # before the y/N
-    listed = backlog.taken(open_core(repo))
-    assert listed["at"] == at and listed["proofs"] == ["SR-001", "SR-002"]
-    assert len(listed["questions"]) == 1 and "new" not in str(listed["questions"])
-    capsys.readouterr()
-
     code, said = _push(repo, base, monkeypatch, capsys)
-    assert code == 0, said
-    assert at[:9] in said and '"First"' in said and '"Second"' in said and "1 question" in said
-
-    # work landed later without a check holds: a new requirement, and a reworded listed one
-    _branch(repo, 3, "Third")
-    git(repo, "merge", "-q", "--no-verify", "--no-ff", "-m", "land 3", "feat-3")
-    git(repo, "checkout", "-q", "-b", "reword")
-    write(repo, ".iaso/requirements/SR-002.md", _sr(2, "Second", "does it otherwise"))
-    commit(repo, "reword\n\nSR: SR-002")
-    git(repo, "checkout", "-q", "main")
-    git(repo, "merge", "-q", "--no-verify", "--no-ff", "-m", "land reword", "reword")
+    assert code == 5 and '"First"' in said and '"Second"' in said
+    waiting = proof.unconfirmed_proofs     # the first one's proof is confirmed, the other's not
+    monkeypatch.setattr(proof, "unconfirmed_proofs", lambda core, ids: [
+        r for r in waiting(core, ids) if r["id"] != "SR-001"])
     code, said = _push(repo, base, monkeypatch, capsys)
-    held, let = said.split("the backlog you let through")
-    assert code == 5 and '"Third"' in held and '"Second"' in held and '"First"' not in held
-    assert '"First"' in let and '"Second"' not in let
-
-    # taken once: it never grows
-    assert cli.main(["merge-check", "--take-backlog", _head(repo), base,
-                     "--root", str(repo)]) == 1
-
-
-@pytest.mark.parametrize("filed", ["later", "unknown"])
-def test_a_question_not_known_to_be_asked_by_then_is_left_out(
-        repo: Path, monkeypatch, capsys, filed: str) -> None:
-    base, at = _held_past(repo)
-    _ask(repo, at=_filed(repo, at, 60) if filed == "later" else "")
-    assert cli.main(["merge-check", "--take-backlog", at, base, "--root", str(repo)]) == 0
-    assert "Is it new?" not in capsys.readouterr().out
-    listed = backlog.taken(open_core(repo))
-    assert listed["questions"] == [] and listed["proofs"] == ["SR-001", "SR-002"]
-    assert _push(repo, base, monkeypatch, capsys)[0] == 4   # the question still holds
-
-
-def test_a_set_let_through_holds_again_on_its_changed_and_added_records_only(
-        repo: Path, monkeypatch) -> None:
-    base = _head(repo)
-    git(repo, "checkout", "-q", "-b", "set")
-    write(repo, ".iaso/intents/INT-002.md", "---\nid: INT-002\ntitle: Big one\nquote: q\n"
-          "readback: r\nmode: escalated\nmembers: [SR-001, SR-002]\n---\n")
-    for n, title in ((1, "First"), (2, "Second")):
-        write(repo, f".iaso/requirements/SR-00{n}.md", _sr(n, title))
-    commit(repo, "set\n\nSR: SR-001")
-    git(repo, "checkout", "-q", "main")
-    git(repo, "merge", "-q", "--no-verify", "--no-ff", "-m", "land set", "set")
-
-    def waiting() -> list[list[str]]:
-        report = merge_report(open_core(repo), base, run_full=False, hook=True)
-        assert bool(report.unapproved_sets) != bool(report.backlog.get("sets"))
-        return [sorted(set(r["waiting"]) - {"INT-002"}) for r in report.unapproved_sets]
-
-    assert waiting() == [["SR-001", "SR-002"]]
-    assert cli.main(["merge-check", "--take-backlog", "HEAD", base, "--root", str(repo)]) == 0
-    assert waiting() == []
-    write(repo, ".iaso/requirements/SR-002.md", _sr(2, "Second", "does it otherwise"))
-    write(repo, ".iaso/requirements/SR-003.md", _sr(3, "Third").replace(
-        "title:", "links:\n- {kind: derives_from, to: INT-002}\ntitle:"))
-    git(repo, "add", "-A")
-    git(repo, "commit", "-q", "--no-verify", "-m", "change the set\n\nSR: SR-002")
-    assert waiting() == [["SR-002", "SR-003"]]
-
-
-def test_only_the_owner_takes_the_backlog(repo: Path, monkeypatch, capsys) -> None:
-    base, at = _held_past(repo)
-    monkeypatch.setattr(approvals, "owner_terminal_answer", REAL_TERMINAL_CHECK)
-    assert cli.main(["merge-check", "--take-backlog", at, base, "--root", str(repo)]) == 3
-    # an entry written by hand, in the owner's name, lets nothing through, even once iaso has
-    # committed it on main
-    monkeypatch.setattr(log, "OWNER_HOOK", False)
-    core = open_core(repo)
-    core.log_append("events", "config", {"by": "owner", backlog.KEY: {
-        "at": at, "proofs": ["SR-001", "SR-002"], "sets": [], "questions": []}})
-    log.commit_written()
-    assert git(repo, "log", "-1", "--format=%s").strip() == log.RECORDS_SUBJECT
-    assert backlog.taken(open_core(repo)) is None
-    assert _push(repo, base, monkeypatch, capsys)[0] != 0
+    assert code == 5 and '"First"' not in said and '"Second"' in said
 
 
 def test_a_merge_its_own_check_let_through_lands_as_checked(repo: Path, landings) -> None:

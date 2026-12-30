@@ -199,7 +199,7 @@ def test_a_push_follows_each_branchs_own_pick(
 
     def report(core: Any, *_a: object, **_k: object) -> SimpleNamespace:
         seen.append(levels.level("merge.tests", core.root))
-        return SimpleNamespace(backlog={}, full_run={}, exit=0)
+        return SimpleNamespace(full_run={}, exit=0)
 
     monkeypatch.setattr(cli, "_print_report", report)
     tip = subprocess.run(["git", "rev-parse", "HEAD"], cwd=copy, capture_output=True, text=True,
