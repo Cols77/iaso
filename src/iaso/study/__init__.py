@@ -473,7 +473,7 @@ def _publish(root: Path, found: dict[str, Any], body: str,
     records = list(records or [])
     head = "" if records or NO_RECORD in body else NO_RECORD + "\n\n"
     tail = ("\n\nWritten from: " + ", ".join(f"{r['id']} {r['title']}" for r in records)
-            if records else "")
+            if records and found.get("stage") != "sketch" else "")     # SR-635: no record there
     fields = {**_fields(found), "records": records}
     if not new:
         _set_mark(root, slug, "", "")
