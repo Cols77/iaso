@@ -1,5 +1,5 @@
-"""The comparison of recipes from saved runs (``bench.compare``): correct work, then cost, then
-time and interruptions; undecided when the runs are too few."""
+"""The comparison of recipes from saved runs (``iaso evaluate compare``): correct work, then cost,
+then time and interruptions; undecided when the runs are too few."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from bench import compare
+from iaso.evaluate import compare
 
 pytestmark = pytest.mark.sr("SR-717")
 MODEL = "claude-opus-5-6"

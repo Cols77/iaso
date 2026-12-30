@@ -1,5 +1,6 @@
 """SR-344, SR-348: ``iaso evaluate <task> (--no-limits | --max-exchanges N --max-turns N
---max-minutes N) [--model M] [--owner-model M] [--rounds N] [--runs-dir D]``."""
+--max-minutes N) [--model M] [--owner-model M] [--rounds N] [--runs-dir D]``. SR-717: with
+``--recipe NAME`` (several times) each recipe runs the task, and the runs are compared."""
 
 from __future__ import annotations
 
@@ -90,9 +91,15 @@ def _case(command: str, argv: list[str]) -> int:
     parser.add_argument("--root", default=None)
     parser.add_argument("--built-tree", action="store_true",
                         help="start the scratch repository from the files --root tracks")
+    parser.add_argument("--recipe", default="", metavar="NAME",
+                        help="open an intent loop on the first request, set to this recipe")
     args = parser.parse_args(argv)
+    from iaso.evaluate import recipe
+
     try:
         task = tasks.load_case(args.folder)
+        args.recipe = recipe.named(args.recipe) if args.recipe else None
+        task = recipe.task(task, args.recipe) if args.recipe else task
     except (OSError, ValueError) as exc:
         print(f"iaso: evaluate case: {exc}")
         return 2
@@ -151,7 +158,7 @@ def _run_case(args: Any, task: Any, stand_in: Any, extra: dict[str, Any]) -> int
     from iaso.evaluate import run as runmod
 
     try:
-        runmod.run_task(resolve_root(args.root), task, model=args.model,
+        done = runmod.run_task(resolve_root(args.root), task, model=args.model,
                         owner=stand_in, built=args.built_tree, **extra,
                         runs_dir=Path(args.runs_dir) if args.runs_dir else None,
                         limits={"exchanges": args.max_exchanges, "turns": args.max_turns,
@@ -162,6 +169,10 @@ def _run_case(args: Any, task: Any, stand_in: Any, extra: dict[str, Any]) -> int
     except RuntimeError as exc:   # no claude or codex command, no free run folder: one line
         print(f"iaso: evaluate case: {exc}")
         return 1
+    if args.recipe:
+        from iaso.evaluate import recipe
+
+        return 0 if recipe.keep(done, task.name, args.recipe, args.model) else 1
     return 0
 
 
@@ -192,6 +203,10 @@ def run(command: str, argv: list[str]) -> int:
         return cloud.remote(Path(argv[1]), Path(argv[2]))
     if argv[:1] == ["case"]:
         return _case(command, argv[1:])
+    if argv[:1] == ["compare"]:
+        from iaso.evaluate import compare
+
+        return compare.main(argv[1:])
 
     parser = argparse.ArgumentParser(
         prog=f"iaso {command}",
@@ -223,12 +238,27 @@ def run(command: str, argv: list[str]) -> int:
                         help="the owner's pick, made up front, for a fix round that failed: "
                              "the next model up or stay on this model; the run goes on and "
                              "logs it (without it the run ends as waiting for the pick)")
+    parser.add_argument("--recipe", action="append", default=[], metavar="NAME",
+                        help="run the task in an intent loop set to this recipe; named several "
+                             "times, each one runs and the runs are compared (no fix rounds)")
+    parser.add_argument("--times", type=int, default=1, metavar="N",
+                        help="with --recipe: runs of the task with each recipe (default 1)")
+    parser.add_argument("--price-agreed", action="store_true",
+                        help="with --recipe: the owner saw the expected price and said yes")
     parser.add_argument("--root", default=None)
     args = parser.parse_args(argv)
     limits = {"exchanges": args.max_exchanges, "turns": args.max_turns,
               "minutes": args.max_minutes}
     limits = capped(limits, args.no_limits)
     root = resolve_root(args.root)
+    if args.recipe:
+        from iaso.evaluate import recipe
+
+        try:
+            args.recipe = [recipe.named(n) for n in dict.fromkeys(args.recipe)]
+        except ValueError as exc:
+            print(f"iaso: evaluate: {exc}")
+            return 2
     if args.host == "hermes":
         import functools
         import shutil
@@ -306,6 +336,10 @@ def _run(root: Path, task: Any, args: Any, kw: dict[str, Any]) -> int:
     from iaso.evaluate import loop, proofcheck
     from iaso.evaluate import run as runmod
 
+    if args.recipe:
+        from iaso.evaluate import recipe
+
+        return recipe.run(root, task, args.recipe, times=args.times, agreed=args.price_agreed, **kw)
     if args.rounds > 0:   # DEC-309: the loop runs by itself; each fix round ends in a rerun
         check = proofcheck.check_fix if args.proof_evaluator else None
         return loop.run_loop(root, task, rounds=args.rounds + 1, check=check,

@@ -711,7 +711,8 @@ def _run_task(root: Path, task: Any, home: Path, *, model: str, owner: Any,
                            design=task.design)
     env = {**os.environ, EVAL_JUDGE_ENV: credential_env(load_config(scratch))}
     transcript: list[Turn] = []
-    state: dict[str, Any] = {"session": None, "start": now(), "out_of_time": False}
+    state: dict[str, Any] = {"session": None, "start": now(), "out_of_time": False,
+                             "usd": 0.0}
 
     def send(n: int, message: str, source: str) -> Turn:
         transcript.append(Turn("owner", message, n, source))
@@ -727,6 +728,7 @@ def _run_task(root: Path, task: Any, home: Path, *, model: str, owner: Any,
                          ask={"brief": task.owner_brief, "request": task.requests[n - 1],
                               "owner_model": str(getattr(owner, "model", "haiku"))})
             record_use(root, f"evaluate {task.name}", model, time.monotonic() - began, got)
+            state["usd"] += usage.usd(got.get("raw"))
             state["session"] = got.get("session_id") or state["session"]
             _log_turn((root, scratch), f"{run_dir.name}-turn-{len(transcript)}", host, model,
                       str(got.get("error") or ""))
@@ -760,6 +762,9 @@ def _run_task(root: Path, task: Any, home: Path, *, model: str, owner: Any,
         encoding="utf-8")
     score = score_mod.checks(scratch, task) | score_mod.trail(scratch, transcript, issues,
                                                               unanswered)
+    # what the run took, iaso's own model calls included, the stand-in owner's left out
+    score |= {"seconds": round(now() - state["start"]),
+              "usd": round(state["usd"] + usage.spent(scratch, but=("owner",)), 4)}
     (run_dir / "score.json").write_text(json.dumps(score, indent=1), encoding="utf-8")
     print(score_mod.line(task.name, model, score))
     if models is not None:

@@ -43,3 +43,21 @@ SR-714 widens the question of SR-709, and both stand: the three profiles stay, r
 - A skipped proof must not reach the merge check as shown: tested first.
 - The first benchmark round is frozen on its own version and folder; nothing here touches either.
 - `levels.py` also changes on `intent/checks-in-settings-pane`; step 1 starts after that lands.
+
+## As built
+
+- An evaluation runs recipes with `iaso evaluate simple --recipe A --recipe B [--times N]`, or one
+  recipe on a case folder with `iaso evaluate case <folder> --recipe A --runs-dir runs`. The first
+  request opens a real intent loop and the stand-in owner picks the recipe at the loop's opening
+  question, so a loop and an evaluation take one file the same way. The run prints what its loop
+  was set to and keeps it as `setup` in `kept/<run>/run.json`; a run whose loop never took the
+  recipe is said and not counted.
+- With a paid model the several-recipe form runs nothing until the owner agreed to the expected
+  price (`--price-agreed`); a free model needs no yes.
+- `iaso evaluate compare <folder> [--json]` ranks saved runs without running or spending anything.
+- The owner's own recipes are read from the `recipes` folder beside the machine's levels file, both
+  under the home folder: a trial with a throwaway home (HOME set for the iaso process) touches
+  neither. `trial`, `landing` and `full` are ready-made and need no file.
+- The loop's page is served by the browser room: `src/iaso/browser/service.py` (`loop_map`, `loop`,
+  `save_recipe`, `change_loop`), its HTTP routes in `server.py`, the rules in `looppage.py`. The
+  browser tests of the page are `ui/tests/e2e/loop.spec.ts`.

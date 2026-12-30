@@ -1,0 +1,124 @@
+"""An evaluation of recipes (INT-192, SR-713, SR-717): ``iaso evaluate <task> --recipe NAME``.
+
+Each recipe runs the task in a real intent loop: the first request opens it and the stand-in owner
+picks the recipe at the loop's opening question, as the owner does. So a loop and an evaluation
+take the same file by the same way, and nothing else can set a run's checks. A run whose loop did
+not take the recipe is no run of it: it is said and not counted. A run kept is
+``<runs>/<recipe>/kept/<run>/run.json``, which ``iaso evaluate compare`` reads."""
+
+from __future__ import annotations
+
+import json
+import re
+import tomllib
+from collections.abc import Sequence
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+from iaso import recipes
+from iaso.evaluate import compare
+from iaso.paths import state_dir
+
+LEAD = "/iaso intent "
+
+
+def named(name: str) -> recipes.Recipe:
+    """The recipe called ``name``; ``ValueError`` when there is none a loop can run."""
+    if (got := recipes.find(name)) is None:
+        ours = [r.name for r in (*recipes.owners()[0], *recipes.ready().values())]
+        raise ValueError(f"there is no recipe {name!r} ({', '.join(ours)})")
+    return got
+
+
+def task(what: Any, recipe: recipes.Recipe) -> Any:
+    """``what`` as a loop whose owner wants ``recipe``."""
+    first, *rest = what.requests
+    first = first if first.startswith(LEAD) else LEAD + first
+    return replace(what, requests=[first, *rest], owner_brief=(
+        f"{what.owner_brief}\n\nWhen you are asked how strictly iaso checks this loop, your answer "
+        f"is exactly: {recipe.label}. Pick the option with that label, whatever is recommended; "
+        "when no option has it, answer with those words alone.").strip())
+
+
+def setup(run_dir: Path, recipe: recipes.Recipe) -> dict[str, Any] | None:
+    """What the run's loop was set to, from its own state; None when it never took the recipe."""
+    for path in sorted((run_dir / ".iaso" / "session").glob("*/intent/*.json")):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if (data.get("profile") or {}).get("picked") == recipe.name:
+            own = data.get("recipe") or {}
+            return {"levels": {k: v for k, v in (data.get("levels") or {}).items()
+                               if k not in ("models", "recipe")},
+                    "models": own.get("models") or {}, "skip": own.get("skip") or []}
+    return None
+
+
+def _content(recipe: recipes.Recipe) -> dict[str, Any]:
+    here = recipes.folder()
+    path = here / f"{recipe.name}.toml" if here else None
+    if recipe.name in recipes.ready() or path is None:
+        return {"levels": f"preset: {recipe.name}"}
+    return tomllib.loads(path.read_text(encoding="utf-8"))
+
+
+def keep(done: Any, name: str, recipe: recipes.Recipe, model: str) -> dict[str, Any] | None:
+    """The run as the comparison reads it, saved outside the folders a later run replaces."""
+    held = setup(done.run_dir, recipe)
+    if held is None:
+        print(f"not counted: the run's loop never took the recipe {recipe.name} "
+              f"(its transcript is in {done.run_dir})")
+        return None
+    score = done.score
+    row = {"case": name, "arm": recipe.name, "hash": recipe.mark(),
+           "recipe": {**_content(recipe), "agent": model}, "setup": held,
+           "right": 0 < score["checks_total"] == score["checks_passed"],
+           "usd": score["usd"], "seconds": score["seconds"],
+           "questions": score["questions_asked"]}
+    into = done.run_dir.parent / "kept" / done.run_dir.name
+    into.mkdir(parents=True)
+    (into / "run.json").write_text(json.dumps(row, indent=1), encoding="utf-8")
+    levels = ", ".join(f"{k} {v}" for k, v in held["levels"].items())
+    models = ", ".join(f"{k} on {v}" for k, v in held["models"].items())
+    print(f"{recipe.name} ran with: levels {levels or 'of this machine'}; models "
+          f"{models or 'of this machine'}; skipped {', '.join(held['skip']) or 'nothing'}")
+    return row
+
+
+def price(model: str, runs: int, folder: Path) -> str:
+    """What ``runs`` runs are expected to cost, in words; "" when the model is free."""
+    if model.endswith(":free"):
+        return ""
+    seen = [float(r["usd"]) for r in compare.load(folder) if r["recipe"].get("agent") == model]
+    if not seen:
+        return f"{runs} runs with {model}; no earlier run says what one costs"
+    each = sum(seen) / len(seen)
+    return (f"{runs} runs with {model}, about ${each * runs:.2f} in all "
+            f"(${each:.2f} each in {len(seen)} earlier)")
+
+
+def run(root: Path, what: Any, chosen: Sequence[recipes.Recipe], *, times: int = 1,
+        agreed: bool = False, runs_dir: Path | None = None, model: str, **kw: Any) -> int:
+    """Run ``what`` ``times`` times with each recipe, then say which is better. A paid model waits
+    for the owner's yes to the price."""
+    from iaso.evaluate import run as runmod
+
+    folder = runs_dir or state_dir(root) / "eval" / "recipes"
+    cost = price(model, times * len(chosen), folder)
+    if cost and not agreed:
+        print(f"nothing ran: {cost}. Ask the owner; on their yes, run it again with "
+              "--price-agreed")
+        return 3
+    kept = []
+    for _ in range(times):
+        for recipe in chosen:
+            done = runmod.run_task(
+                root, task(what, recipe), model=model, **kw,
+                runs_dir=folder / re.sub(r"[^\w.-]", "-", recipe.name))
+            kept.append(keep(done, what.name, recipe, model))
+    print(compare.show(compare.report(
+        r for r in compare.load(folder) if r["recipe"].get("agent") == model
+        and r["hash"] in {c.mark() for c in chosen})) or "no finished runs there")
+    return 0 if all(kept) else 1

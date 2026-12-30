@@ -166,6 +166,37 @@ def test_sr713_ex3_ex4_a_recipe_with_a_wrong_line_is_refused_and_relaxes_nothing
 
 
 @pytest.mark.sr("SR-713")
+def test_sr713_ex5_a_recipe_written_for_an_evaluation_opens_a_loop_too(picked: Any) -> None:
+    """The benchmark's own form, as its recipes are written, with the settings a run needs."""
+    repo, path, said = picked("""# As landing, with links out of date let through.
+agent = "claude-sonnet-5-6"
+effort = "medium"
+iaso = true
+levels = \"\"\"
+preset: landing
+merge.links: off
+snapshot: on
+\"\"\"
+[models]
+judge = "openrouter:perplexity/pplx-decider-v1.3:free"
+""")
+    assert "merge.links is off" in said and "Made for claude-sonnet-5-6 medium" in said
+    held = files.read_json(path)
+    assert {k: held["levels"][k] for k in ("preset", "merge.links", "snapshot")} == {
+        "preset": "landing", "merge.links": "off", "snapshot": "on"}
+    assert modelmenu.pick("judge", repo) == ("openrouter", "perplexity/pplx-decider-v1.3:free")
+
+
+@pytest.mark.sr("SR-713")
+@pytest.mark.parametrize("text", ["iaso = false", "iaso = false\nnotes = true"])
+def test_sr713_an_evaluations_arm_without_iaso_is_no_loop(text: str) -> None:
+    _save("none", text)
+    assert recipes.owners() == ([], [])
+    with pytest.raises(recipes.Unreadable, match="only the benchmark"):
+        recipes.find("none")
+
+
+@pytest.mark.sr("SR-713")
 def test_sr713_an_every_check_line_leaves_the_owners_words_guarded(picked: Any) -> None:
     repo, _path, _ = picked('levels = "*: off"\n')
     assert levels.level("gate.probe", repo) == "off"

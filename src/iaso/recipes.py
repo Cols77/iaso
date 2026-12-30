@@ -215,5 +215,5 @@ def find(said: str) -> Recipe | None:
     if path is None:
         return None
     read(path)      # says why, when it is the file's fault
-    raise Unreadable(f"the recipe {path.stem} runs without iaso or with a notes file: only an "
-                     "evaluation can use it")
+    raise Unreadable(f"the recipe {path.stem} runs without iaso or with a notes file: only the "
+                     "benchmark's own runner can use it")

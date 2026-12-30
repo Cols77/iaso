@@ -1,7 +1,7 @@
 """Which recipe is best for an agent model, from saved runs (INT-192, SR-717). It runs nothing,
 spends nothing and changes nothing: the default it proposes changes only on the owner's yes.
 
-    python -m bench.compare <folder of runs> [--json]
+    iaso evaluate compare <folder of runs> [--json]
 
 A run is a ``run.json`` anywhere below the folder: ``case``, ``arm`` (the recipe's name),
 ``recipe`` (its content, with ``agent``), ``right``, ``usd``, ``seconds``, ``questions``.
@@ -165,7 +165,7 @@ def show(rows: Iterable[Mapping[str, Any]]) -> str:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="bench.compare", description=__doc__.split("\n")[0])
+    ap = argparse.ArgumentParser(prog="iaso evaluate compare", description=__doc__.split("\n")[0])
     ap.add_argument("folder", type=Path)
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
@@ -177,6 +177,3 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(json.dumps(rows, indent=1) if args.json else show(rows) or "no finished runs there")
     return 0
 
-
-if __name__ == "__main__":
-    raise SystemExit(main())
