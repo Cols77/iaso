@@ -8,6 +8,7 @@ says why the check matters."""
 # ruff: noqa: F811 - fixtures imported from the sibling test modules
 from __future__ import annotations
 
+import shlex
 from pathlib import Path
 from typing import Any
 
@@ -59,7 +60,7 @@ def test_ex10_the_owner_is_given_the_full_command_what_it_shows_why_and_the_requ
     proof.set_guided(open_core(root), "SR-001", SCRIPT, "it prints thing", "nothing prints",
                      why="only your eyes can tell whether the colours are right")
     question = proof.ask(open_core(root), "SR-001", "s")["questions"][0]["question"]
-    assert f"bash {root / SCRIPT}" in question                     # the absolute path
+    assert f"bash {shlex.quote(str(root / SCRIPT))}" in question   # the absolute path
     assert "it prints thing" in question and "nothing prints" in question
     assert "only your eyes can tell whether the colours are right" in question
     assert "SR-001" in question
