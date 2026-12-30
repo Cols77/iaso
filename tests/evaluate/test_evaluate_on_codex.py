@@ -315,3 +315,13 @@ def test_only_new_empty_sandbox_folders_are_removed_from_the_temporary_folder(tm
     (tmp_path / ".agents" / "kept").write_text("x", encoding="utf-8")
     run.remove_leftovers(absent)
     assert sorted(p.name for p in tmp_path.iterdir()) == [".agents", ".codex"]
+
+
+@pytest.mark.sr("SR-466")
+def test_ex2_the_stand_in_owner_reaches_its_model_from_behind_a_proxy(
+        monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("HTTPS_PROXY", "http://user:secret@proxy:3128")
+    flags = " ".join(run._codex_stand_in(tmp_path, {}))
+    passed = flags.split(".env_vars=")[1]
+    assert '"HTTPS_PROXY"' in passed and '"https_proxy"' in passed
+    assert "secret" not in flags                       # by name: never on the command line

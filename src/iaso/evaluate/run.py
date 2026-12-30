@@ -284,6 +284,12 @@ def _toml(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False)   # a JSON string, list or number is TOML too
 
 
+# Codex gives a tool server few of its variables: without these the stand-in owner, a model call of
+# its own, never answers on a machine behind a proxy. Passed by name: a value may hold a password
+PROXY_VARS = [n for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY")
+              for n in (name, name.lower())]
+
+
 def _codex_stand_in(folder: Path, ask: dict[str, str]) -> list[str]:
     """The ``-c`` overrides that register the stand-in question tool (``ask_server``) as an MCP
     server of the call; its brief file is in ``folder``, outside the scratch repository."""
@@ -301,6 +307,7 @@ def _codex_stand_in(folder: Path, ask: dict[str, str]) -> list[str]:
     return ["-c", f"{name}.command={_toml(sys.executable)}",
             "-c", f'{name}.args=["-m", "iaso.evaluate.ask_server"]',
             "-c", f"{name}.env={inline}",
+            "-c", f"{name}.env_vars={_toml(PROXY_VARS)}",
             # a headless call has nobody to approve the tool: this one tool server is allowed
             "-c", f'{name}.default_tools_approval_mode="approve"']
 
