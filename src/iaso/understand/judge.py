@@ -620,7 +620,9 @@ def _branch_of(root: Any) -> str:
 
 # SR-216, SR-218: the reasons a ``question-withdrawn`` entry closes a question, which only
 # ``iaso question reopen`` takes back; "link" and "branch" only log what removed it from its file.
-WITHDRAWN_CLOSES = ("replaced", "answered", "duplicate", "settled")
+# LEFT: the owner left the choice to iaso, which took what it recommends
+LEFT = "left to iaso"
+WITHDRAWN_CLOSES = ("replaced", "answered", "duplicate", "settled", LEFT)
 
 
 # the jobs whose questions outlive a judge job on their records (they are not its verdicts)
@@ -813,6 +815,8 @@ def _closures(core: Any) -> tuple[set[str], dict[Topic, list[set[str]]]]:
             close(e.payload["asked"])
         elif e.kind == "question-withdrawn" and e.payload.get("reason") in WITHDRAWN_CLOSES:
             keys.add(str(e.payload.get("key")))
+            if e.payload["reason"] == LEFT:
+                close(e.payload.get("kept"))
         elif e.kind == "answer-unbound":     # SR-218: the owner took a closure back
             key = str(e.payload.get("key"))
             keys.discard(key)
@@ -1257,6 +1261,14 @@ def _answered_before(core: Any, index: Mapping[str, Any], made: Mapping[str, Any
             picked = _MARKER.sub("", _flat(p.get("answer") or p.get("option"))).strip()
             if picked in labels or e.digest in reading or str(p.get("source")) in reading:
                 return f'"{said}"'
+    if principle:       # left to iaso once, at any version: never asked again
+        from iaso.words import events_of
+
+        for e in events_of(core, ("question-withdrawn",)):
+            kept = e.payload.get("kept")
+            if e.payload.get("reason") == LEFT and isinstance(kept, Mapping) \
+                    and kept.get("principle") == principle and _ids_of(kept) & _ids_of(made):
+                return f"left to iaso: {e.payload.get('option')}"
     return ""
 
 
