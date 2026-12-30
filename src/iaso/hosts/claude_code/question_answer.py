@@ -656,7 +656,7 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     from iaso.awareness import edit_conflict
 
     edit_conflict.apply_answers(core, ctx.session_id, live)
-    others = [*_share_proofs(core, live, elsewhere), *approved]
+    others = [*_share_proofs(core, live, elsewhere, lines), *approved]
     judge.rejudge(core, ctx.session_id, [
         entry for entry, e in zip(logged, entries, strict=False) if any(e is x for x in live)])
     try:    # SR-514: an answered model chooser queues its case to run again on the pick
@@ -841,12 +841,14 @@ def _free_text(entry: dict[str, Any]) -> bool:
     return rest.strip(" ,;\n") != ""
 
 
-def _share_proofs(core, entries: list[dict], elsewhere: list[tuple[Any, dict]]) -> list[Any]:
+def _share_proofs(core, entries: list[dict], elsewhere: list[tuple[Any, dict]],
+                  lines: list[str]) -> list[Any]:
     """DEC-116, DEC-257: the owner's yes to a proof is an outcome, committed so it follows the
     record through a merge and a renumber; the answer entry itself (their words) stays local.
     A yes to a question filed in another checkout also goes in that checkout's log, where the
-    branch delivering the record carries it. Returns those other checkouts, once each: their
-    logs are staged by the caller, a step that can wait."""
+    branch delivering the record carries it; one it can't be written in is named in ``lines``.
+    Returns those other checkouts, once each: their logs are staged by the caller, a step that
+    can wait."""
     from iaso.capture import proof
 
     def share(where, entry: dict) -> None:
@@ -864,7 +866,9 @@ def _share_proofs(core, entries: list[dict], elsewhere: list[tuple[Any, dict]]) 
     for where, entry in elsewhere:
         try:
             share(where, entry)
-        except Exception:  # noqa: BLE001 - the answer is logged; another checkout never fails it
+        except Exception as exc:  # noqa: BLE001 - the answer is logged; it never fails for this
+            lines.append(owner_text.PROOF_NOT_SHARED.format(
+                question=entry["question"], folder=where.root, why=exc))
             continue
         if not any(where is seen for seen in others):
             others.append(where)
