@@ -250,6 +250,20 @@ def test_waiting_items_are_let_through_one_by_one_never_in_bulk(
     assert code == 5 and '"First"' not in said and '"Second"' in said
 
 
+@pytest.mark.sr("SR-652")
+def test_a_landing_the_remote_already_holds_is_past(repo: Path, monkeypatch, capsys) -> None:
+    before = _head(repo)
+    _branch(repo, 1, "First")
+    git(repo, "merge", "-q", "--no-verify", "--no-ff", "-m", "land 1", "feat-1")
+    pushed = _head(repo)
+    write(repo, "notes.md", "n\n")
+    git(repo, "add", "notes.md")
+    git(repo, "commit", "-q", "--no-verify", "-m", "notes")
+    assert '"First"' in _push(repo, before, monkeypatch, capsys)[1]
+    code, said = _push(repo, pushed, monkeypatch, capsys)
+    assert code == 0 and '"First"' not in said, said
+
+
 def test_a_merge_its_own_check_let_through_lands_as_checked(repo: Path, landings) -> None:
     git(repo, "checkout", "-q", "-b", "docs")
     write(repo, "notes.md", "n\n")
