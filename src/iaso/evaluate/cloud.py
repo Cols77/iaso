@@ -184,6 +184,9 @@ def start(core: Any, ids: list[str], *, model: str | None = None,
                 info = tarfile.TarInfo(name)
                 info.size, info.mode = len(data), 0o600
                 tar.addfile(info, io.BytesIO(data))
+    for path, old in _jobs(root):       # a lost run is over once its requirements go again
+        if old.get("lost") and {r.id for _, m in groups.values() for r in m} & {*old["given"]}:
+            path.unlink()
     _ssh(where, f"umask 077; D=~/.iaso-cloud/{run}; mkdir -p $D && tar xf - -C $D && "
                 "(nohup sh $D/run.sh > $D/log 2>&1 < /dev/null &)", START_S, packed.getvalue())
     write_json_atomic(_store(root) / "cloud" / f"{run}.json", {
@@ -252,12 +255,13 @@ def fetch(core: Any) -> tuple[list[dict[str, Any]], list[str], bool]:
     """Read and record every answer this work copy waits for: the rows recorded, what else to
     say, and whether one is still being worked on. It takes no name and no file."""
     from iaso.evaluate import proofcheck
+    from iaso.understand.files import write_json_atomic
 
     root = Path(core.root)
     rows: list[dict[str, Any]] = []
     said: list[str] = []
     waiting = False
-    jobs = _jobs(root)
+    jobs = [(path, job) for path, job in _jobs(root) if not job.get("lost")]
     for path, job in jobs:
         asked, folder = ", ".join(job["given"]), f"~/.iaso-cloud/{job['run']}"
         if job["where"] != runner(root):
@@ -280,6 +284,7 @@ def fetch(core: Any) -> tuple[list[dict[str, Any]], list[str], bool]:
         if verdicts is None:
             why = rest.decode("utf-8", "replace").strip()[-400:] if state == b"failed" \
                 else "its answer is not one to what was asked"
+            write_json_atomic(path, {**job, "lost": why})   # SR-398: said until it is run again
             said.append(f"iaso: {asked}: nothing saved, the evaluator's run on the cloud machine "
                         f"gave no verdict: {why}")
         elif _moved(root, job):
