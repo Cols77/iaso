@@ -116,6 +116,9 @@ export type IasoSettings = {
   tabs: string[]; evaluator_mode: string
   models: IasoModelRow[]; self_fix: string; default_agent: Record<string, string>
   agents: string[]; providers: string[]
+  /** SR-711: how strictly iaso checks this machine: the profile in force ('' when none fits), how
+   * many checks have a level of their own, and the line iaso cannot read */
+  checks: { now: string; own: number; problem: string; choices: { value: string; label: string; note: string }[] }
 }
 /** The settings pane's own state (SR-543): the tab shown, the setting whose choices are open. */
 export type IasoSettingsPane = { tab?: string; open?: string }

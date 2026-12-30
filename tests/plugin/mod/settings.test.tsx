@@ -12,9 +12,11 @@ const offer = (provider: string, model: string, over: object = {}) =>
   ({ provider, model, size: 'm', free: false, recommended: false, reason: '', ...over })
 
 const SETTINGS = {
-  tabs: ['models', 'self-fix', 'default agent', 'evaluator mode'],
+  tabs: ['models', 'self-fix', 'default agent', 'evaluator mode', 'checks'],
   evaluator_mode: 'ask', self_fix: 'wait', default_agent: { codex: 'codex' },
   agents: ['claude-code', 'codex', 'hermes'], providers: ['claude-code', 'codex', 'hermes', 'openrouter'],
+  checks: { now: 'full', own: 1, problem: '', choices: [{ value: 'trial', label: 'Hints only', note: 'for strong models' },
+    { value: 'landing', label: 'Stop only at the merge', note: 'in between' }, { value: 'full', label: 'Every check stops', note: 'for local models' }] },
   models: [{ part: 'judge', current: { provider: 'claude-code', model: 'sonnet' },
     offered: [offer('claude-code', 'sonnet', { recommended: true, reason: 'best value' }), offer('openrouter', 'meta/llama:free', { free: true })],
     not_offered: [{ provider: 'codex', reason: 'not installed' }] }],
@@ -38,6 +40,7 @@ function settingsWorld() {
       if (sent.tab === 'self-fix') now = { ...now, self_fix: sent.value }
       if (sent.tab === 'default agent') now = { ...now, default_agent: { ...now.default_agent, [sent.agent]: sent.value } }
       if (sent.tab === 'evaluator mode') now = { ...now, evaluator_mode: sent.value }
+      if (sent.tab === 'checks') now = { ...now, checks: { ...now.checks, now: sent.value } }
       return { exitCode: 0, data: now }
     }
     return base(action, argv)
@@ -66,6 +69,7 @@ async function open($: any, on: any, surface: 'terminal' | 'desktop', row: strin
 const VALUES: Record<string, string[]> = {
   'sel:model:judge': ['claude-code:sonnet', 'openrouter:meta/llama:free'], 'sel:selffix': ['wait', 'stay', 'up'],
   'sel:agent:codex': ['claude-code', 'codex', 'hermes', 'openrouter'], 'sel:evaluator': ['always', 'ask'],
+  'sel:checks': ['trial', 'landing', 'full'],
 }
 const shown = async (view: any, key: string) => {
   for (const v of VALUES[key]!) if (JSON.stringify(await view.find({ key: `${key}|${v}` }) ?? '').includes('●')) return v
@@ -119,6 +123,28 @@ for (const surface of SURFACES) {
       expect(await shown(view, 'sel:evaluator')).toBe('always')
     })
 
+    test('SR-711: the checks tab shows the three profiles and saves the pick with the key', async ($, on) => {
+      const { w, view } = await open($, on, surface, 'checks')
+      expect(await shown(view, 'sel:checks')).toBe('full')
+      expect(await view.find({ type: 'Text', text: '   ○ Hints only   for strong models' })).toBeDefined()
+      expect(await view.find({ type: 'Text', text: '1 check or family keeps its own level' })).toBeDefined()
+      expect(await view.find({ key: 'checks:problem' })).toBeUndefined()
+      await view.press({ key: 'sel:checks|trial' })
+      expect(saves(w)[0]).toMatchObject({ tab: 'checks', value: 'trial' })
+      expect(typeof saves(w)[0].key).toBe('string')
+      expect(await shown(view, 'sel:checks')).toBe('trial')
+    })
+
+    test('SR-711: a line iaso cannot read is said in the tab', async ($, on) => {
+      const w = settingsWorld()
+      const ok = w.answer
+      w.answer = (action, argv) => action === 'settings'
+        ? { exitCode: 0, data: { ...SETTINGS, checks: { ...SETTINGS.checks, now: '', problem: 'mend this line' } } } : ok(action, argv)
+      const { view } = await open($, on, surface, 'checks', w)
+      expect(await shown(view, 'sel:checks')).toBeUndefined()
+      expect(await view.find({ type: 'Text', text: 'mend this line' })).toBeDefined()
+    })
+
     test('SR-543: a refusal toasts iaso\'s own words and the pane stays as it was', async ($, on) => {
       const w = settingsWorld()
       const ok = w.answer
@@ -140,7 +166,7 @@ for (const surface of SURFACES) {
       const band = await $.ui.mount({ plugin: 'iaso', surface, ...BAND })
       await band.press({ key: 'chip:settings' })
       const view = await $.ui.mount(pane(surface))
-      for (const t of ['models', 'self-fix', 'default agent', 'evaluator mode']) expect(await view.find({ key: `stab:${t}` })).toBeDefined()
+      for (const t of ['models', 'self-fix', 'default agent', 'evaluator mode', 'checks']) expect(await view.find({ key: `stab:${t}` })).toBeDefined()
       expect(await view.find({ key: 'open:sel:model:judge' })).toBeDefined()
       expect(await view.find({ key: 'sel:selffix|wait' })).toBeUndefined()
       expect(await view.find({ key: 'sel:model:judge|claude-code:sonnet' })).toBeUndefined() // closed until pressed
