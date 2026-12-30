@@ -200,9 +200,10 @@ def test_clarify_card_answered_before_any_edit(tmp_path: Path, hook_input: Any) 
 
 
 @pytest.mark.parametrize("who", ["s1", "s2", ""])
-def test_a_conflict_reaches_only_the_session_whose_change_raised_it(
+def test_where_nobody_is_asked_only_the_change_itself_tells_the_agent_to_decide(
         who: str, tmp_path: Path, hook_input: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    """In a checkout several sessions share. Nobody known for it (a landing): only counted."""
+    """In a checkout several sessions share: no turn's end says it to one that can't act on it,
+    and it is counted once."""
     from iaso import levels
 
     path = levels.machine_file()
@@ -212,13 +213,22 @@ def test_a_conflict_reaches_only_the_session_whose_change_raised_it(
     _start_turn(mine)
     if who:
         monkeypatch.setenv("IASO_SESSION_ID", who)
-        change(mine, OURS)
+        said = "\n".join([*change(mine, OURS).lines, _clarify(mine)])
         monkeypatch.delenv("IASO_SESSION_ID")
-    else:
+        assert "Decide it yourself" in said and "ask the owner" not in said, said
+    else:       # a landing, or a file a command wrote
         requirement(mine, "SR-005", "relay checks", OURS, feature="FEAT-002")
-    before = levels.counts(mine).get("ask.version", {})
     told = "".join(_turn(mine, hook_input)[1] for _ in range(2))
-    assert told.count("SR-005 says something else") == (who == "s1"), told
+    assert "says something else" not in told and ASK_OWNER not in told, told
     monkeypatch.setattr(levels, "SESSION", "")
-    after = levels.counts(mine).get("ask.version", {})
-    assert (after.get("warn", 0) - before.get("warn", 0) == 1) == (who == ""), (before, after)
+    assert levels.counts(mine)["ask.version"] == {"warn": 1, "different": 1}
+
+
+def test_another_sessions_conflict_is_not_asked_here(
+        tmp_path: Path, hook_input: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    _other, mine = _lanes(tmp_path)
+    _start_turn(mine)
+    monkeypatch.setenv("IASO_SESSION_ID", "s2")
+    change(mine, OURS)
+    monkeypatch.delenv("IASO_SESSION_ID")
+    assert not early_asks(_turn(mine, hook_input)[1])

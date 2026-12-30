@@ -253,16 +253,14 @@ def _inflight(core: Core, request: str, backend: Any) -> tuple[list[str], bool]:
     """The early intent-conflict check of the read-back (R17, SR-081): ``(lines, whether a
     card is among them)``. Advisory: an error shows nothing."""
     try:
-        from iaso.awareness.early import check_text, request_cards
+        from iaso.awareness.early import check_text, notes, request_cards
 
         result = check_text(core, request, backend=backend)
         request_cards(core, result.conflicts)  # the owner sees them at the end of the turn
     except Exception:  # noqa: BLE001 - intent in flight never fails the read-back
         return [], False
     # the stop hook hands it back to the agent to ask (SR-151, DEC-384: no card)
-    lines = [INFLIGHT_NOTE.format(title=c.title or c.record, branch=c.branch)
-             for c in result.conflicts]
-    return lines + list(result.lines), bool(result.conflicts)
+    return notes(core, result.conflicts) + list(result.lines), bool(result.conflicts)
 
 
 def write_session(core: Core, view: ClarifyView, request: str) -> None:
@@ -281,7 +279,8 @@ def write_session(core: Core, view: ClarifyView, request: str) -> None:
         pass
 
 
-def view_lines(view: ClarifyView) -> list[str]:
+def view_lines(view: ClarifyView, asks: bool = True) -> list[str]:
+    """``asks``: the owner is asked here (``levels``); else the agent settles each point."""
     lines = list(getattr(view, "inflight", ()) or ())
     lines.append(f"depth: {view.depth} ({view.reason})")
     if view.answered:
@@ -290,7 +289,9 @@ def view_lines(view: ClarifyView) -> list[str]:
     for suggestion in view.escalation:
         lines.append(suggestion.line)
     if view.questions:
-        lines.append("questions that matter, ask them all at once with the question tool:")
+        lines.append("questions that matter, ask them all at once with the question tool:" if asks
+                     else "points that matter: decide each one yourself, note your choices in one "
+                          "line of your reply and go on:")
         for n, q in enumerate(view.questions, start=1):
             options = " / ".join(_option_label(o) for o in q.get("options") or [])
             rec = f" (recommended: {q['recommended']})" if q.get("recommended") else ""

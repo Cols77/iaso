@@ -497,9 +497,10 @@ def ask_now(conflict: Any) -> str:
 
 def early_hint(conflict: Any) -> str:
     """What the agent is told of ``conflict`` where the owner is not asked."""
-    return (f"{conflict.record} says something else on {conflict.branch}: \"{conflict.theirs}\". "
-            "Go on with the wording you judge best, one that keeps both where it can, and say in "
-            "your reply which you took; the merge settles the two")
+    theirs = conflict.theirs if len(conflict.theirs) <= 90 else conflict.theirs[:87] + "..."
+    return (f"{conflict.record} says something else on {conflict.branch}. Decide it yourself, "
+            "keeping what both ask for where you can, note your choice in one line of your reply "
+            f"and go on; the merge settles the two. There it says: \"{theirs}\"")
 
 
 MERGE_HINT = ("a merge left two versions of {titles}. Write one version that keeps what both ask "

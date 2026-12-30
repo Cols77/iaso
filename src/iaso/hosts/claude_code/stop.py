@@ -370,10 +370,17 @@ def handle(ctx: HookContext, *, verify: Any = LAZY, unjudged: Any = LAZY) -> Hoo
 
     levels.SESSION = ctx.session_id
     levels.forget()
+    out = None
     try:
-        return _handle(ctx, verify=verify, unjudged=unjudged)
+        out = _handle(ctx, verify=verify, unjudged=unjudged)
+        return out
     finally:
         queue_notes(ctx, levels.hints(ctx.root))
+        if not (out and out.block_reason):      # the next message finds the session at rest
+            turn_path = ctx.session_dir / ctx.session_id / "turn.json"
+            turn = read_json(turn_path)
+            if isinstance(turn, dict) and turn:
+                write_json_atomic(turn_path, {**turn, "ended": True})
 
 
 def _handle(ctx: HookContext, *, verify: Any = LAZY, unjudged: Any = LAZY) -> HookOutput | None:
@@ -388,8 +395,9 @@ def _handle(ctx: HookContext, *, verify: Any = LAZY, unjudged: Any = LAZY) -> Ho
     turn = turn if isinstance(turn, dict) else {}
     try:
         turn_start = float(turn.get("turn_start") or 0)
+        files_since = max(turn_start, float(turn.get("files_since") or 0))
     except (TypeError, ValueError):
-        turn_start = 0.0
+        turn_start = files_since = 0.0
     asked = turn.get("asked") if isinstance(turn.get("asked"), dict) else {}
     skipped: list[str] = []
     git_timeout = min(GIT_TIMEOUT_S, max(ctx.deadline.remaining_s(), 0.05))
@@ -416,7 +424,7 @@ def _handle(ctx: HookContext, *, verify: Any = LAZY, unjudged: Any = LAZY) -> Ho
     core = open_core(ctx.root)
     core.index()  # read while git status runs; both turn paths need it
     ctx.mark("record index")
-    changed = changed_paths(ctx.root, session_dir / "touched.txt", turn_start, git_timeout,
+    changed = changed_paths(ctx.root, session_dir / "touched.txt", files_since, git_timeout,
                             skipped, job)
     ctx.mark("changed paths")
     if not changed:
@@ -666,9 +674,9 @@ def early_asks(ctx: HookContext, core: Any, turn: Mapping[str, Any]) -> list[str
     """SR-259, SR-295: the fallback for each early conflict of this turn the agent did not ask
     (DEC-742: the ask is handed on right after the write; this one waits for the next prompt):
     asked means the owner answered, this turn, a question ``iaso conflict ask`` filed for it.
-    One another session's change raised is that session's. One nobody is known for (a landing, a
-    file written by a command) is asked where the check blocks, else only counted: a hint would
-    reach sessions that can do nothing about it. Never fails the stop."""
+    One another session's change raised is that session's. Where the owner is not asked, it is only
+    counted here: the agent whose change raised it was told at that step, and no other can act on
+    it. Never fails the stop."""
     from iaso import levels
     from iaso.awareness.answer import ask_now, early_hint, version_asks
 
@@ -694,7 +702,7 @@ def early_asks(ctx: HookContext, core: Any, turn: Mapping[str, Any]) -> list[str
     for c in conflicts:
         if (c.record, c.branch) in done or c.session not in ("", ctx.session_id):
             continue
-        if not c.session and levels.level("ask.version", core.root) != levels.BLOCK:
+        if levels.level("ask.version", core.root) != levels.BLOCK:
             levels.count_once("ask.version", ask_now(c), core.root, f"{c.record} {c.branch}")
             continue
         lines += version_asks(core.root, [ask_now(c)], early_hint(c))

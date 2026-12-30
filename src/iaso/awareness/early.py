@@ -675,11 +675,18 @@ def check_text(core: Any, request: str, *, backend: Any = None) -> EarlyCheck:
     return result
 
 
-def notes(conflicts: Sequence[EarlyConflict]) -> list[str]:
+def notes(core: Any, conflicts: Sequence[EarlyConflict]) -> list[str]:
     """What the agent is told of conflicts: ask the owner now, in this turn, with iaso's own
-    question (SR-151, DEC-384, SR-259)."""
+    question (SR-151, DEC-384, SR-259), or, where the owner is not asked, decide."""
+    from iaso import levels
+    from iaso.awareness.answer import ask_now, early_hint
     from iaso.capture.clarify import INFLIGHT_NOTE
 
+    at = levels.level("ask.version", core.root)
+    if at != levels.BLOCK:
+        for c in conflicts:
+            levels.count_once("ask.version", ask_now(c), core.root, f"{c.record} {c.branch}")
+        return [f"iaso: {early_hint(c)}" for c in conflicts if at == levels.WARN]
     return [INFLIGHT_NOTE.format(title=c.title or c.record, branch=c.branch)
             for c in conflicts]
 
@@ -935,7 +942,7 @@ def after_capture(core: Any, *, written: Sequence[str], updated: Sequence[str],
         return []
     mine = [index[i] for i in ids if index[i].kind != "decision"]
     check = check_records(core, mine, new=written, backend=backend, note=not dry_run)
-    lines = notes(check.conflicts) + check.lines
+    lines = notes(core, check.conflicts) + check.lines
     if dry_run:
         return [*lines, text.EARLY_DRY_RUN] if lines else []
     if not summary and intent and intent in index:
@@ -983,7 +990,7 @@ def preview(core: Any, requirements: Sequence[Mapping[str, Any]],
             mine[-1] = _with_feature(mine[-1], str(fields["feature"]))
         new.append(record_id)
     result = check_records(core, mine, ours=ours, new=new, planned=planned, backend=backend)
-    lines = notes(result.conflicts) + result.lines
+    lines = notes(core, result.conflicts) + result.lines
     return [*lines, text.EARLY_DRY_RUN] if lines else []
 
 

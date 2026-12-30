@@ -538,3 +538,27 @@ def test_the_landing_jobs_files_are_no_sessions_turn(repo: Path, tmp_path: Path)
     mark = repo / ".iaso" / "cache" / "landing.pid"     # a job killed before it could tidy up
     mark.write_text("999999999", encoding="utf-8")
     assert "built.txt" in changed_paths(repo, touched, 1.0)
+
+
+@pytest.mark.sr("SR-706")
+def test_a_message_from_another_session_that_wakes_this_one_starts_its_own_files(
+        repo: Path, hook_input) -> None:
+    """One that arrives while the session works leaves what it wrote in its turn."""
+    from types import SimpleNamespace
+
+    from iaso.hosts.claude_code import prompt, stop
+
+    folder = repo / ".iaso" / "session"
+    ctx = SimpleNamespace(session_dir=folder, session_id="s1", extra={}, root=repo)
+    turn = folder / "s1" / "turn.json"
+    prompt.log_prompt(ctx, "build it", "owner")
+    prompt.log_prompt(ctx, "a word from another session", "peer")
+    assert "files_since" not in json.loads(turn.read_text("utf-8"))
+    out = io.StringIO()
+    assert stop.main(stdin=io.StringIO(hook_input("Stop", session_id="s1")), stdout=out,
+                     root=repo) == 0
+    before = json.loads(turn.read_text("utf-8"))
+    prompt.log_prompt(ctx, "a word from another session", "peer")
+    after = json.loads(turn.read_text("utf-8"))
+    assert after.pop("files_since") > before["turn_start"]
+    assert before.pop("ended") and after == before      # still the owner's turn in all else
