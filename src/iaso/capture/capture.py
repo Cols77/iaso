@@ -17,11 +17,13 @@ from typing import TYPE_CHECKING, Any
 
 from iaso.capture.records import (
     ANSWER_NEEDS_QUESTION,
+    OWNER_AGAIN,
     CaptureError,
     example_entry,
     intent_fields,
     is_short_answer,
     new_record,
+    owner_next,
     record_fields,
     rewrite,
     short_title,
@@ -249,7 +251,7 @@ class _Plan:
             allowed = UPDATABLE.get(record.kind, ())
             changes = {k: v for k, v in item.items() if k != "id"}
             bad = set(changes) - set(allowed)
-            if bad or not changes:
+            if bad or not changes and not doc.get("answer_links"):   # an answer alone is news
                 raise CaptureError(f"updates[{n}]: {record.id} ({record.kind}) takes "
                                    + ", ".join(allowed))
             self.updates.append((record.id, self._changes(record, changes)))
@@ -581,7 +583,7 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
     statuses = core.status(written + updated)
     lines = [f"{rid} {statuses[rid].confirmation}" for rid in written + updated]
     lines += [f"iaso: {m}" for m in plan.merged]
-    lines += [f"{rid} was confirmed; this edit needs the owner again" for rid in again]
+    lines += [OWNER_AGAIN.format(id=rid) + owner_next(core.root, rid) for rid in again]
     if updated:  # SR-111 EX-2: the records that derive from a reworded one may disagree now
         from iaso.stale import derived_lines
 

@@ -100,6 +100,55 @@ def test_unconfirmed_proof_holds_a_merge_into_main_until_the_owner_says_yes(
     assert report.exit == 0, report.lines
 
 
+@pytest.mark.parametrize("message", [[], ["-m", "Deliver the pins"]])
+def test_a_merge_older_than_its_branch_is_held_saying_so_first(
+        tmp_path: Path, hook_input, message: list[str]) -> None:
+    """2026-12-30, a benchmark run: the proof was committed on the branch after the merge began.
+    The agent finished that same merge until its answers ran out; it was always refused."""
+    from iaso.present import owner_text
+
+    root = make_repo(tmp_path / "main")
+    _sr001(root)
+    commit_all(root, "SR-001")
+    feat = _branch(root, "feat-x", tmp_path / "feat")
+    _reword_sr001(feat)
+    _change(root, "notes.txt", "main side")
+    merge = ("merge", "--no-commit", "--no-ff", "--no-verify", *message, "feat-x")
+    run_git(root, *merge)
+    report = check(open_core(root))
+    assert report.exit == 5 and report.lines[-1] == owner_text.MERGE_HELD    # not older yet
+    _shown(feat)
+    commit_all(feat, "proof shown")
+    _answer(root, hook_input, proof.ask(open_core(feat), "SR-001", "test-session"), proof.YES)
+    commit_all(feat, "the owner's yes")
+    report = check(open_core(root))
+    assert report.exit == 5, report.lines
+    assert report.lines[1] == owner_text.MERGE_OLD.format(branch="feat-x")
+    assert any("its proof is not shown working yet" in line for line in report.lines)
+    assert report.lines[-1] == owner_text.MERGE_OLD_HELD.format(branch="feat-x")
+    run_git(root, "merge", "--abort")       # what it says to do
+    run_git(root, *merge)
+    report = check(open_core(root))
+    assert report.exit == 0, report.lines
+
+
+def test_a_merge_names_no_newer_branch_it_cannot_be_sure_of(tmp_path: Path) -> None:
+    """A second branch built on the one merged is not that branch's newer work."""
+    root = make_repo(tmp_path / "main")
+    _sr001(root)
+    commit_all(root, "SR-001")
+    feat = _branch(root, "feat-x", tmp_path / "feat")
+    _reword_sr001(feat)
+    run_git(feat, "checkout", "-q", "-b", "next")
+    _change(feat, "next.txt", "more")
+    _change(root, "notes.txt", "main side")
+    for message in ([], ["-m", "Deliver the pins"]):
+        run_git(root, "merge", "--no-commit", "--no-ff", "--no-verify", *message, "feat-x")
+        report = check(open_core(root))
+        assert report.exit == 5 and report.moved == "", report.lines
+        run_git(root, "merge", "--abort")
+
+
 def _proof_confirmed_in(root: Path) -> list[str]:
     return [e.payload["record"] for e in open_core(root).events()
             if e.kind == "proof-confirmed"]

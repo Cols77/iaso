@@ -743,6 +743,8 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
           lambda: _say_replaced(core, live, set(matched or ()), key_of, lines))
     _step(ctx, skipped, "unmatched",
           lambda: _say_unmatched(core, live, ctx.extra.get("waiting") or (), lines))
+    _step(ctx, skipped, "untied", lambda: _say_untied(
+        core, ctx.session_id, live, [digest_of.get(id(e), "") for e in live], lines))
     from iaso.awareness import edit_conflict
 
     edit_conflict.apply_answers(core, ctx.session_id, live)
@@ -1111,6 +1113,49 @@ def _say_unmatched(core: Any, entries: list[dict], waiting: Sequence[Any],
                 waiting="\n".join(json.dumps(
                     {k: q.get(k) for k in ("question", "header", "options")},
                     ensure_ascii=False) for q in near)))
+
+
+UNTIED = ("iaso: the owner's answer to \"{asked}\" does not count for {ids} yet: iaso's judge "
+          "reads only answers tied to a record. If it is about that wording, run this as it "
+          "stands; the judge then reads it, and no terminal is needed:\n{command}")
+
+
+def _say_untied(core: Any, session: str, entries: list[dict], digests: list[str],
+                lines: list[str]) -> None:
+    """SR-702: an answer to the agent's own question about an edit that waits, with the one
+    command that brings it to the judge. Never tied by iaso itself (SR-613)."""
+    import re
+    import shlex
+
+    from iaso import log
+    from iaso.api import open_core
+    from iaso.understand import jobs
+
+    for entry, digest in zip(entries, digests, strict=True):
+        named = set(re.findall(r"\b(?:SR|INT|DEC)-\d+\b", str(entry["question"])))
+        if not named or not entry.get("request") or any(k in entry for k in (
+                "asked", "study", "proof", "waiver", "conflict", "profile")):
+            continue
+        for root in (Path(core.root), *log.sibling_roots(core.paths)):
+            ids = named & {str(r.get("id") if isinstance(r, dict) else r)    # a bare job: ids
+                           for job in jobs.queued(root, session) if job.kind == "judge"
+                           for r in job.inputs.get("records") or ()}
+            if not ids:
+                continue
+            try:
+                where = core if root == Path(core.root) else open_core(root)
+                waits = sorted(i for i, s in where.status(sorted(ids)).items()
+                               if s.confirmation != "confirmed")
+            except Exception:  # noqa: BLE001 - a broken checkout never costs the owner's answer
+                continue
+            if not waits:
+                continue
+            doc = json.dumps({"updates": [{"id": i} for i in waits], "answer_links": [
+                {"source": digest, "target": i, "point": "its new wording"} for i in waits]})
+            lines.append(UNTIED.format(
+                asked=" ".join(str(entry["question"]).split())[:120], ids=", ".join(waits),
+                command=f"cd {shlex.quote(str(root))} && echo {shlex.quote(doc)} | "
+                        f"iaso capture --prompt {entry['request']} --file -"))
 
 
 NOT_APPLIED = ("iaso: your answer on {ic} was not applied ({why}): the conflict stays open; "

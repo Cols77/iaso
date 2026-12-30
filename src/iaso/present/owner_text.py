@@ -151,6 +151,10 @@ SUGGESTED = ("iaso: your suggestion on {record} \"{title}\" is put in the confli
 # -- the merge-time check and its hook (10, R17)
 MERGE_HELD = ("iaso: the merge is not recorded yet; once this is settled, say \"finish the "
               "merge\"")
+MERGE_OLD = ('"{branch}" has newer commits than this merge took in, so committing it again changes '
+             "nothing: abort it (git merge --abort), then merge \"{branch}\" again. What is below "
+             "was read from the older commit:")
+MERGE_OLD_HELD = 'iaso: the merge is not recorded yet; abort it and merge "{branch}" again'
 FOREIGN_HOOK = ("iaso: your own pre-merge-commit hook was kept; say \"call iaso from my merge "
                 "hook\" to add it")
 PREMERGE_INSTALLED = ("iaso: merges are checked before git records them (a quick check, no "
