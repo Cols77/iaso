@@ -24,7 +24,9 @@ from iaso.contracts import LogEntry, Record
 
 
 def entries(core: Any) -> list[LogEntry]:
-    return [e for e in core.events() if e.kind == "renumber"]
+    from iaso.words import events_of
+
+    return list(events_of(core, ("renumber",)))
 
 
 def _mapping(payload: Mapping[str, Any]) -> dict[str, str]:
@@ -64,17 +66,6 @@ def approval_aliases(core: Any) -> dict[tuple[str, str], tuple[str, str]]:
         if reverted_hash(record, _mapping(payload)) != pinned:
             continue
         out[(new, record.hash)] = (old, pinned)
-    return out
-
-
-def _listed(core: Any) -> dict[str, set[str]]:
-    """``{new id: approval digests}`` the renumber entries list."""
-    out: dict[str, set[str]] = {}
-    for entry in entries(core):
-        new = entry.payload.get("to")
-        if isinstance(new, str):
-            out.setdefault(new, set()).update(
-                str(d) for d in entry.payload.get("approvals") or [])
     return out
 
 

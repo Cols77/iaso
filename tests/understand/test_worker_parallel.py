@@ -167,3 +167,27 @@ def test_unlocked_lets_go_of_the_guard_only_while_its_method_is_out() -> None:
         assert client.judge("q") == ("q", False)     # out: the guard is free
         assert guard.locked()                        # back: held again
     assert client.last_error == "none"               # everything else passes through
+
+
+@pytest.mark.parametrize("limit", [1, 3])
+def test_a_fix_runs_alone_and_last_so_no_other_answer_waits_for_it(
+        repo: Path, monkeypatch: pytest.MonkeyPatch, limit: int) -> None:
+    written: list[list[str]] = []     # the answers already written when each fix ran
+    fix = worker.UNLIMITED[0]
+
+    def starts(core, job):
+        written.append([j.id for j in made if jobs.result(repo, "s1", j.id) is not None])
+        return dict(job.inputs)
+
+    core, dispatcher, applied = _setup(repo, monkeypatch, limit)
+    fake_kinds(monkeypatch, {fix: FakeKind(fix, recompute=starts)})
+    fixes = [jobs.new_job(fix, "s1", "a.v1", {"n": n}, created="2026-01-01T00:00:00Z")
+             for n in (1, 2)]         # queued before the others
+    made = [_job(1), _job(2)]
+    for job in [*fixes, *made]:
+        queue.enqueue(core, job)
+    worker.run_once(core, "s1")
+    assert written and all(sorted(w) == sorted(j.id for j in made) for w in written)
+    assert dispatcher.log[-4:] == [(e, j) for j in (dispatcher.log[-4][1], dispatcher.log[-1][1])
+                                   for e in ("start", "end")]      # one fix, then the other
+    assert all(jobs.result(repo, "s1", j.id).status == "ok" for j in [*fixes, *made])

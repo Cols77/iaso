@@ -184,20 +184,6 @@ def awaiting_lines(core: Any, statuses: Mapping[str, Any]) -> list[str]:
     return lines or [owner_text.AWAITS_NOTHING]
 
 
-def early_say(core: Any, record: Any) -> str:
-    """The answer words of an early-conflict decision's card (R17), from this session's
-    branch; "" for any other record."""
-    try:
-        from iaso.awareness.answer import _current, early_of, say_line
-
-        early = early_of(record)
-        if early is None:
-            return ""
-        return say_line(early, _current(core)).replace("Say:", "say", 1)
-    except Exception:  # noqa: BLE001 - the card falls back to its plain state
-        return ""
-
-
 # --------------------------------------------------------------------------- the session
 
 

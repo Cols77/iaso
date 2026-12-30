@@ -167,7 +167,8 @@ def test_attempt_a_record_edited_by_a_patch_body_is_refused_naming_capture(
 @pytest.mark.sr("SR-259")
 def test_a_notice_on_one_file_of_a_patch_does_not_let_a_record_through(
         project: Path, monkeypatch) -> None:
-    """The two-week trial answers an allowed edit with a notice; it is not the patch's answer."""
+    """A check that only warns answers an allowed edit with a hint; it is not the patch's answer."""
+    from iaso.hosts import neutral
     from iaso.hosts.claude_code import pretool
 
     monkeypatch.setattr(pretool, "_allow", lambda root, locked: {
@@ -175,7 +176,11 @@ def test_a_notice_on_one_file_of_a_patch_does_not_let_a_record_through(
     record = next((project / ".iaso" / "requirements").glob("SR-*.md")).relative_to(project)
     body = ("*** Begin Patch\n*** Update File: notes/new.md\n@@\n-a\n+b\n"
             "*** Update File: {}\n@@\n-a\n+b\n*** End Patch")
-    refused = pretool.decide(project, SESSION, "Edit", {"patch": body.format(record.as_posix())})
-    assert refused["hookSpecificOutput"]["permissionDecision"] == "deny"
-    noticed = pretool.decide(project, SESSION, "Edit", {"patch": body.format("notes/b.md")})
-    assert noticed["hookSpecificOutput"]["additionalContext"] == "a notice"
+
+    def guard(second: str) -> dict:
+        calls = neutral.patch_calls(body.format(second))
+        return neutral.guard_calls(project, SESSION, calls, {}, "hermes")["hookSpecificOutput"]
+
+    refused = guard(record.as_posix())
+    assert refused["permissionDecision"] == "deny"
+    assert "a notice" in guard("notes/b.md")["additionalContext"]

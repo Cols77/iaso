@@ -69,12 +69,13 @@ def _hook(argv: list[str]) -> int:
         from iaso.hosts.cli import EVENTS, hook_main  # sp4 3.1: any host through hosts.neutral
 
         # Codex's pre-tool and question-answer payloads need its own reading (apply_patch,
-        # request_user_input): hosts.cli sends them to iaso.hosts.codex.tools
-        codex = "--host=codex" in argv or any(
-            a == "--host" and argv[i + 1:i + 2] == ["codex"] for i, a in enumerate(argv))
-        if codex or any(a in EVENTS for a in argv):
+        # request_user_input), and so does Hermes's pre-tool (patch): hosts.cli sends them there
+        host = next((a.partition("=")[2] or argv[i + 1:i + 2] and argv[i + 1]
+                     for i, a in enumerate(argv) if a.split("=", 1)[0] == "--host"), "")
+        if host == "codex" or (host == "hermes" and "pre-tool" in argv) or any(
+                a in EVENTS for a in argv):
             return hook_main(argv, start)
-        # an event only the Claude-shaped modules have (pre-tool, question-answer, ...): a
+        # an event only the Claude-shaped modules have (question-answer, ...): a
         # host that sends their payload (Hermes, SR-475) names itself; the module reads it as is
         kept: list[str] = []
         skip = False

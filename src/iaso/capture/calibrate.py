@@ -444,20 +444,6 @@ def judge_calibrations(core: Core) -> list[Any]:
             if e.kind == "calibration" and e.payload.get("source") == "logged"]
 
 
-def fingerprint_stale(core: Core) -> bool:
-    """Whether the judge model or the prompt differs from the latest calibration's
-    fingerprint (SR-106, SR-186); a calibration that recorded none is not stale."""
-    latest = latest_calibration(core)
-    if latest is None or "prompt_digest" not in latest.payload:
-        return False
-    return any(latest.payload.get(k) != v for k, v in fingerprint(core).items())
-
-
-def latest_judge_calibration(core: Core) -> Any:
-    entries = judge_calibrations(core)
-    return entries[-1] if entries else None
-
-
 def result_lines(results: Mapping[str, Any], version: str | None) -> list[str]:
     lines = [f"calibration (judge {version or '?'}; per record kind)"]
     for kind, r in results.items():

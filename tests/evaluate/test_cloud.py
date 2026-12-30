@@ -240,6 +240,22 @@ def test_a_verdict_changed_after_iaso_saved_it_counts_for_nothing(
 
 
 @pytest.mark.sr("SR-705")
+def test_a_damaged_download_cache_there_does_not_stop_the_check(
+        copy: Path, machine: Path) -> None:
+    """report-f8d889be: every run failed at setup until someone emptied the cache by hand."""
+    (copy / "uv.lock").write_text("version = 1\n", encoding="utf-8")
+    run_git(copy, "add", "uv.lock")
+    run_git(copy, "commit", "-q", "--no-verify", "-m", "lock")
+    uv = machine / ".local/bin/uv"
+    uv.parent.mkdir(parents=True)
+    uv.write_text('#!/bin/sh\necho "$UV_NO_CACHE" >> ~/tried\n[ -n "$UV_NO_CACHE" ]\n',
+                  encoding="utf-8")
+    uv.chmod(0o755)
+    folder = sent(copy, machine)
+    assert (machine / "tried").read_text(encoding="utf-8") == "\n1\n"
+    assert (folder / "result.json").exists()
+
+
 def test_no_answer_is_said_with_the_machines_own_words(copy: Path, machine: Path, capsys) -> None:
     folder = sent(copy, machine)
     (folder / "result.json").unlink()

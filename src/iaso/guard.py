@@ -322,20 +322,24 @@ IDEAS_REASON = ("iaso: refused: the idea ledger is written by iaso alone, so nob
 
 # never a level of its own (``levels``): who writes this file switches off every other check
 LEVELS_REASON = ("iaso: refused: ~/.config/iaso/levels says how hard iaso's checks bite on this "
-                 "machine, and only the owner writes it; iaso levels shows it, and iaso levels "
-                 "set gives the loop of this work copy its own.")
+                 "machine, and only the owner writes it; to read it, use iaso levels; iaso "
+                 "levels set gives the loop of this work copy its own.")
 # shortcut: the file named, or a copy or move into its folder; a path a script builds, or
 # another HOME, is not seen: this stops a slip, not an agent set on it
 _LEVELS_FILE = re.compile(r"\.config/+iaso\b.*\blevels\b|\.config\b.*\biaso/+levels(?![\w.-])|"
                           r"\b(?:cp|mv|ln|install|rsync)\b[^;&|\n]*\.config/+iaso/?[\"']?\s*"
                           r"(?:$|[;&|\n])", re.S)
+# nothing but one plain read of it; with anything beside it, the command is refused as before
+_LEVELS_READ = re.compile(r" *(?:cat|head|tail|wc|ls|stat)(?: +-\w+| +\d+)* +"
+                          r"(?:~|\$HOME|/[\w./-]+)/\.config/iaso/levels(?: +2> ?/dev/null)?\s*")
 
 
 def denied_command(text: str) -> str | None:
     """The plain reason the shell command ``text`` is refused, or ``None``."""
     if MARKER_NAME in (text or ""):
         return MARKER_REASON
-    if _LEVELS_FILE.search(_without_heredocs(text or "").replace("\\", "/")):
+    if _LEVELS_FILE.search(_without_heredocs(text or "").replace("\\", "/")) \
+            and not _LEVELS_READ.fullmatch(text):
         return LEVELS_REASON
     if _OWNER_PATHS.search(_without_heredocs(text or "").replace("\\", "/")):   # SR-538
         return STORE_REASON
@@ -366,30 +370,11 @@ def _paths(tool_input: Mapping[str, Any]) -> Iterable[str]:
             yield edit["file_path"]
 
 
-_PATCH_FILE = re.compile(r"\*\*\*\s*(?:(?:Add|Update|Delete)\s+File|Move\s+to):\s*(.+)")
-_PATCH_MOVE = re.compile(r"\*\*\*\s*Move\s+File:\s*(.+?)\s*->\s*(.+)")
-
-
-def patch_paths(body: str) -> list[str]:
-    """The files a patch body names (Codex's ``apply_patch``, Hermes's ``patch`` mode). An
-    indented header counts: Codex applies it too."""
-    found: list[str] = []
-    for line in body.split("\n"):
-        match = _PATCH_FILE.match(line.strip()) or _PATCH_MOVE.match(line.strip())
-        found += match.groups() if match else ()
-    return found
-
-
 def _inside(path: str, folder: str) -> bool:
     """``path``, absolute or relative, names ``folder`` or something in it, however it is
     spelled (``./``, ``../``, ``\\``, other case: two of the platforms ignore it)."""
     norm = posixpath.normpath("/" + path.replace("\\", "/")).lower() + "/"
     return f"/{folder}/" in norm
-def _under_log(path: str) -> bool:
-    from iaso import access  # SR-593: the log is a row of the access table
-
-    row = access.row_for(path)
-    return row is not None and row.name == "log"
 
 
 def is_record_file(path: str) -> bool:

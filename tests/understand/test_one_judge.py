@@ -151,6 +151,35 @@ def test_ex3_a_typed_undo_of_a_record_nobody_judged_changes_nothing(
     assert lines and not [e for e in open_core(repo).events() if e.kind == "revocation"]
 
 
+@pytest.mark.sr("SR-490")
+def test_a_command_typed_without_iaso_says_what_to_type_and_changes_nothing(
+        repo: Path, judge_confirmed: list[str]) -> None:
+    """report-da006188: "undo DEC-003" was logged and nothing said that nothing was undone."""
+    _, sr = judge_confirmed
+
+    def changes() -> int:
+        return len([e for e in open_core(repo).events() if e.kind in ("revocation", "config")])
+
+    before = changes()
+    for words in (f"undo {sr}", "auto-approve on"):
+        told = owner_text.TYPED_WITHOUT_IASO.format(words=words)
+        assert told in typed(repo, words) and f"/iaso {words}," in told
+    for prose in (f"please undo {sr}", "undo that", "go", "idea: a page"):
+        assert not any("changed nothing" in line for line in typed(repo, prose)), prose
+    assert open_core(repo).status([sr])[sr].confirmation == "confirmed" and changes() == before
+
+
+@pytest.mark.sr("SR-490")
+def test_an_undo_that_names_nothing_lists_what_it_can_take_back(
+        repo: Path, judge_confirmed: list[str]) -> None:
+    first, *rows = typed(repo, "/iaso:iaso undo")
+    assert first.startswith("/iaso undo needs the number")
+    assert {row.split(":")[0] for row in rows} == {f"- {i}" for i in judge_confirmed}
+    for record_id in judge_confirmed:
+        typed(repo, f"/iaso undo {record_id}")
+    assert typed(repo, "/iaso undo") == [owner_text.UNDO_NOTHING]
+
+
 # ---- SR-133 ------------------------------------------------------------------------------
 
 

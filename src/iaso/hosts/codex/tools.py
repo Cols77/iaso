@@ -7,7 +7,6 @@ import json
 from pathlib import Path
 from typing import Any
 
-from iaso.guard import patch_paths
 from iaso.hosts import neutral
 
 
@@ -57,11 +56,11 @@ def run(event: str, data: dict[str, Any], *, root: str | None, start: float) -> 
         command = args.get("command") if isinstance(args, dict) else None
         if data.get("hook_event_name") != "PreToolUse" or not isinstance(command, str):
             return 0
-        calls = []
+        calls: list[tuple[str, dict[str, Any]]] = []
         if tool == "Bash":
             calls.append(("Bash", args))
         elif tool == "apply_patch":
-            calls += [("Edit", {"file_path": path}) for path in patch_paths(command)]
+            calls = neutral.patch_calls(command)
         code = neutral.run_tool_guard(data, calls, root=root, start=start) if calls else 0
         if tool == "Bash" and "iaso" in command:
             _reserve_ids(root)

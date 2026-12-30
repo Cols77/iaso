@@ -327,8 +327,13 @@ def remaining_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
                       ) -> dict[str, list[tuple[str, str, LogEntry]]]:
     """Per record, the valid approvals ``(hash, by, entry)`` left after revocations, in
     order (the entry carries the labels: ``self_recorded``, the auto-judge score, a set)."""
+    return _standing(checked_entries(entries, affirmations, escalated, core))
+
+
+def _standing(pairs: Iterable[tuple[LogEntry, str | None]]
+              ) -> dict[str, list[tuple[str, str, LogEntry]]]:
     remaining: dict[str, list[tuple[str, str, LogEntry]]] = {}
-    for entry, problem in checked_entries(entries, affirmations, escalated, core):
+    for entry, problem in pairs:
         if problem is not None:
             continue
         by = str(entry.payload.get("by"))
@@ -375,17 +380,33 @@ def confirm_events(core: Any) -> Sequence[LogEntry]:
     return words.events_of(core, CONFIRM_KINDS)
 
 
-def checked(core: Core) -> list[tuple[LogEntry, str | None]]:
+def checked(core: Core, escalated: Collection[str] | None = None
+            ) -> list[tuple[LogEntry, str | None]]:
     """``checked_entries`` of ``core``'s event log with every re-check input (the one entry
-    point for callers holding a Core)."""
-    return checked_entries(confirm_events(core), core.config.approve.affirmations,
-                           escalated_of(core), core)
+    point for callers holding a Core), kept while the log and the records stay as they are.
+    ``escalated``: ``escalated_of`` when not given."""
+    escalated = (escalated_of(core) if escalated is None else escalated) or ()
+    from iaso.capture.autoapprove import SET_ONLY
+
+    if look := getattr(core, "_look", None):
+        look()      # an approval another process wrote meanwhile counts too
+    index, config = core.index(), core.config
+    log = getattr(core, "_log_generation", None)       # moves when this core logs or forgets
+    held = getattr(core, "_checked", None)
+    if log is None or held is None or held[0] != log or held[1] is not index \
+            or held[2] is not config:
+        held = core._checked = (log, index, config, [])
+    for given, out in held[3]:
+        # sets that refused nothing changed nothing: the same check without them says the same
+        if given == escalated or not escalated and not any(p and SET_ONLY in p for _, p in out):
+            return out
+    out = checked_entries(confirm_events(core), config.approve.affirmations, escalated, core)
+    held[3].append((escalated, out))
+    return out
 
 
 def remaining(core: Core) -> dict[str, list[tuple[str, str, LogEntry]]]:
-    standing = remaining_entries(confirm_events(core), core.config.approve.affirmations,
-                                 escalated_of(core), core)
-    return carry_renumbers(core, standing)[0]
+    return carry_renumbers(core, _standing(checked(core)))[0]
 
 
 def carry_renumbers(core: Core, standing: dict[str, list[tuple[str, str, LogEntry]]]
@@ -426,14 +447,6 @@ def pinned_through_renumbers(core: Core, pairs: Iterable[tuple[LogEntry, str | N
     return out
 
 
-def remaining_approvals(entries: Iterable[LogEntry], affirmations: Sequence[str],
-                        escalated: Collection[str] = ()) -> dict[str, list[tuple[str, str]]]:
-    """Per record, the valid approvals ``(hash, by)`` left after revocations, in order."""
-    return {record_id: [(h, by) for h, by, _ in approvals]
-            for record_id, approvals in remaining_entries(entries, affirmations,
-                                                          escalated).items()}
-
-
 def self_recorded_approvals(entries: Iterable[LogEntry], affirmations: Sequence[str],
                             escalated: Collection[str] = ()) -> int:
     """How many valid approvals rest on a self-recorded message (R13 Q4)."""
@@ -456,8 +469,13 @@ def approved_test_pins(entries: Iterable[LogEntry], affirmations: Sequence[str],
     """``{SR: {verified_by end: content hashes}}``: what the owner's approvals of each
     requirement at its current hash pinned for its acceptance tests (approvals still standing
     after revocations). An approval written before ends were pinned pins nothing."""
+    return _test_pins(checked_entries(entries, affirmations, core=core), index)
+
+
+def _test_pins(pairs: Iterable[tuple[LogEntry, str | None]], index: Mapping[str, Record]
+               ) -> dict[str, dict[str, set[str]]]:
     standing: dict[str, list[tuple[str, Mapping[str, Any]]]] = {}
-    for entry, problem in checked_entries(entries, affirmations, core=core):
+    for entry, problem in pairs:
         if problem is not None:
             continue
         for item in entry.payload.get("records") or []:
@@ -521,12 +539,9 @@ def judge_auto(payload: Mapping[str, Any]) -> Mapping[str, Any] | None:
 def statuses(core: Core, ids: Iterable[str] | None = None) -> dict[str, RecordStatus]:
     index = core.index()
     selected = list(index) if ids is None else [i for i in ids if i in index]
-    events = confirm_events(core)
-    standing, carried = carry_renumbers(
-        core, remaining_entries(events, core.config.approve.affirmations,
-                                escalated_of(core), core))
+    standing, carried = carry_renumbers(core, _standing(checked(core)))
     approvals = {r: [(h, by) for h, by, _ in items] for r, items in standing.items()}
-    pins = approved_test_pins(events, core.config.approve.affirmations, index, core)
+    pins = _test_pins(checked(core, ()), index)
     from iaso.hashing import stat_cached
 
     with stat_cached(core.root):

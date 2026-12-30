@@ -29,7 +29,6 @@ from iaso.hosts.claude_code.providers import LAZY, verify_api
 from iaso.paths import state_dir
 
 HARD_CAP = 40
-NOT_CHECKED = "tests: not checked (budget)"
 
 
 class StepTimer:
@@ -65,11 +64,6 @@ class StepTimer:
             pass
 
 
-def _clip_list(items: list[str], shown: int = 2) -> str:
-    head = ", ".join(items[:shown])
-    return head + (f", +{len(items) - shown} more" if len(items) > shown else "")
-
-
 def tests_summary(core: Any, verify: Any) -> dict[str, Any]:
     """The brief's test evidence, as plain JSON (cached by the verify fingerprint)."""
     from iaso.hosts.claude_code.snapshot import tests_state
@@ -87,9 +81,6 @@ def tests_summary(core: Any, verify: Any) -> dict[str, Any]:
         "not_yet": sorted(n for n, e in evidence.items()
                           if e.state == "fresh-fail" and not e.regression),
         "pending": bool(pending.pending), "reasons": list(pending.reasons)}
-
-
-BACKGROUND = "tests: not checked (checking in the background)"
 
 
 def cached_summary(core: Any, verify: Any) -> dict[str, Any]:

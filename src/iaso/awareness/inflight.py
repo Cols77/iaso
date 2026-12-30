@@ -471,9 +471,12 @@ def update(root: Path, mutate: Callable[[dict[str, Any]], dict[str, Any] | None]
         changed = mutate(copy.deepcopy(current))
         if changed is None or _canonical(changed) == _canonical(current):
             return current
-        code, blob = _git(root, "hash-object", "-w", "--stdin", stdin=_canonical(changed))
-        new = blob.decode().strip()
-        if code != 0 or not new:
+        for _ in range(2):      # one slow write on a busy machine must not lose the claim
+            code, blob = _git(root, "hash-object", "-w", "--stdin", stdin=_canonical(changed))
+            new = blob.decode().strip()
+            if code == 0 and new:
+                break
+        else:
             raise InflightBusy("cannot write the register blob")
         code, _ = _git(root, "update-ref", "-m", "iaso: intent in flight", REF, new,
                        old or gitfiles.ZERO_OID)

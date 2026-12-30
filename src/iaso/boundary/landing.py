@@ -37,7 +37,7 @@ _ID = re.compile(r"^(?:INT|SR|DEC|FEAT|NC)-\d+$")
 NEVER = frozenset({"config", "judge-setup", "calibration", "gate", "intent-gate", "revocation"})
 # shortcut: only these record-less kinds are compacted by age (no hook reads them by age);
 # widen once every hook reader of another kind is known not to need its old entries
-BY_AGE = frozenset({"merge-evidence", "prompt", "job-note", "mod-hello"})
+BY_AGE = frozenset({"merge-evidence", "prompt", "job-note", "mod-hello", "judgment"})
 RETIRED = frozenset({"offer"})   # SR-403: no reader; its loose files go to the segment
 
 
@@ -230,14 +230,15 @@ def _command_lines() -> str | None:
 def works_in(path: Path) -> bool:
     """A running process has ``path``, or a folder in it, as its working folder; also when the
     system cannot tell. Linux reads /proc, macOS asks lsof; Windows refuses to rename a folder
-    a process works in, even to its own name (shortcut: a folder inside it is not seen there)."""
+    a process works in, even to its own name, so each folder is tried."""
     if sys.platform == "win32":
-        try:
-            os.rename(path, path)
-        except FileNotFoundError:
-            return False
-        except OSError:
-            return True
+        for folder, _, _ in os.walk(path):
+            try:
+                os.rename(folder, folder)
+            except FileNotFoundError:
+                continue
+            except OSError:
+                return True
         return False
     if sys.platform == "darwin":
         try:
@@ -387,7 +388,7 @@ BUILD_NOTE = "rebuilt by the landing (merge.after_landing); its outputs only (SR
 
 
 def _dirty(root: Path) -> set[str]:
-    out = _git(root, "status", "--porcelain", "-z", "--untracked-files=all")
+    out = _git(root, "status", "--porcelain", "-z", "--untracked-files=all", "--no-renames")
     return {item[3:] for item in out.split("\0") if len(item) > 3}
 
 
@@ -422,8 +423,12 @@ def build_after_landing(core: Any) -> list[str]:
     for link in stale:
         links.repin(open_core(root), link.id, note=BUILD_NOTE)
     index = core.index()
-    staged = [*built, *sorted({index[link.source].path for link in stale})]
-    _git(root, "add", "-A", "--", *staged)
+    # git refuses the whole list for one file that was another process's and is gone by now
+    left = _dirty(root)
+    staged = [p for p in [*built, *sorted({index[link.source].path for link in stale})]
+              if p in left]
+    if staged:
+        _git(root, "add", "-A", "--", *staged)
     return staged
 
 
@@ -533,9 +538,7 @@ def compaction(core: Any, since_at: str, tracked: set[str],
         if entry.kind in NEVER and entry.name not in undone:
             continue
         named = named_records(entry.payload)
-        if telemetry:
-            move = entry.at < since_at
-        elif entry.kind in RETIRED:
+        if entry.kind in RETIRED:
             move = True
         elif entry.kind == "test-run":
             move = entry.digest not in kept_runs
@@ -557,6 +560,17 @@ def compaction(core: Any, since_at: str, tracked: set[str],
         for name in back:
             cited.update(_refs(moving.pop(name).payload))
     return sorted(moving)
+
+
+def judge_notes(core: Any) -> dict[str, Any]:
+    """SR-376: what the judge entries left live cost: how many there are and how long reading
+    them takes. Each landing's result keeps it, so their growth can be read back."""
+    from iaso import log
+
+    start = time.perf_counter()
+    with log.live_only():
+        live = sum(1 for _ in core.log_read("events", sorted(log.TELEMETRY_KINDS)))
+    return {"live": live, "read_s": round(time.perf_counter() - start, 3)}
 
 
 def compact(core: Any, before: str) -> list[str]:
@@ -619,10 +633,27 @@ def status_cases(core: Any, session: str, queued_line: str) -> list[dict]:
 # --------------------------------------------------------------------------- the job
 
 
+MERGE_WAIT_S = 900.0
+
+
+def _merge_over(root: Path) -> bool:
+    """Wait for a merge, rebase or cherry-pick under way in main to end: until then git makes
+    no commit of some paths only, and what is staged here goes into that merge. False when it
+    is still there after ``MERGE_WAIT_S``."""
+    from iaso.log import _IN_PROGRESS
+
+    until = time.monotonic() + MERGE_WAIT_S
+    while any((root / ".git" / n).exists() for n in _IN_PROGRESS if n != "index.lock"):
+        if time.monotonic() >= until:
+            return False
+        time.sleep(min(2, MERGE_WAIT_S))
+    return True
+
+
 def _commit(root: Path, removed: list[str], archived: list[str], head: str,
             subject: str = "") -> None:
     """One tidy commit of exactly these paths (``removed`` already staged by ``git rm``); the
-    owner's other staged work stays staged."""
+    owner's other staged work stays staged. None when a merge that began meanwhile took them."""
     from iaso import log
 
     spec = state_dir(root) / "cache" / f"landing-{head[:12]}.paths"
@@ -646,9 +677,17 @@ def _commit(root: Path, removed: list[str], archived: list[str], head: str,
                     raise RuntimeError(f"git commit: {done.stderr.strip()[:200]}")
                 return
             except RuntimeError as exc:
-                if "index.lock" not in str(exc) or attempt == 4:
+                if attempt == 4:
                     raise
-                time.sleep(2)
+                if "partial commit" in str(exc):    # a merge began since the steps before
+                    if not _merge_over(root):
+                        raise
+                    if not log._status(root, paths):
+                        return
+                elif "index.lock" in str(exc):
+                    time.sleep(2)
+                else:
+                    raise
     finally:
         spec.unlink(missing_ok=True)
 
@@ -757,16 +796,19 @@ def ended_sessions(root: Path, session: str) -> list[str]:
     """Remove each ``.iaso/session/<id>/`` the SessionEnd hook marked (``ended.json``), never
     ``session``'s own and never an unmarked one (owner, 2026-10-20: no age-based deletion).
     A folder that will not go (a file still open) stays for the next landing, and so does one
-    still holding a waiting question (SR-340: its questions are kept)."""
+    still holding a waiting question (SR-340: its questions are kept) or an intent loop neither
+    built nor handed on: the folder is the only place that holds it."""
     from iaso.api import open_core
-    from iaso.understand import files, judge
+    from iaso.understand import cmd_intent, files, judge
 
     core = open_core(root)
     own = files.session_dir(root, session).name
     gone: list[str] = []
     for folder in sorted((state_dir(Path(root)) / "session").glob("*/ended.json")):
         folder = folder.parent
-        if folder.name == own or judge.unanswered(core, folder.name):
+        if folder.name == own or judge.unanswered(core, folder.name) or any(
+                not loop.get("handed_to") and not cmd_intent._passed(loop, "build")
+                for _, loop in cmd_intent.loops(root, folder.name)):
             continue
         shutil.rmtree(folder, ignore_errors=True)
         if not folder.exists():
@@ -803,13 +845,15 @@ def land(root: Path, head: str, before: str, session: str | None = None,
     approvals_back: list[str] = []
     closed: list[str] = []
     notes: list[str] = []
+    measured: dict[str, Any] = {}
 
     def step(name: str, run: Any) -> None:
         try:
             run()
         except Exception as exc:  # noqa: BLE001 - SR-296 EX-6: the failure is a case
+            said = " ".join(str(getattr(exc, "stderr", None) or "").split())   # git's own words
             cases.append({"id": f"landing:{name}", "kind": "landing-step", "target": name,
-                          "detail": f"{type(exc).__name__}: {exc}"[:300]})
+                          "detail": f"{type(exc).__name__}: {said or exc}"[:300]})
 
     def do_tidy() -> None:
         found = tidy(open_core(root), before, head)
@@ -819,6 +863,9 @@ def land(root: Path, head: str, before: str, session: str | None = None,
 
     def do_compact() -> None:
         archived.extend(compact(open_core(root), before))
+
+    def do_judge_notes() -> None:
+        measured.update(judge_notes(open_core(root)))
 
     def do_build() -> None:
         built.extend(build_after_landing(open_core(root)))     # staged, as the tidy's removals
@@ -861,15 +908,23 @@ def land(root: Path, head: str, before: str, session: str | None = None,
     step("proofs", lambda: proofs.extend(post_merge_proofs(open_core(root), before, head)))
     step("fixes", lambda: debug.landed(root, head))  # before the worktrees step drops branches
     step("duplicates", lambda: debug.merge_duplicates(root))   # SR-518
-    step("tidy", do_tidy)
     step("eval-scratch", lambda: swept.extend(sweep_eval_scratch(root)))
-    step("compaction", do_compact)
-    # DEC-1168: only approvals with no proof that they are the owner's, which decide nothing; every
-    # other approval stays one tracked file each (SR-376)
-    step("old-approvals", lambda: archived.extend(ownerstore.archive_old(open_core(root))))
-    step("approvals-back", lambda: approvals_back.extend(ownerstore.bring_back(open_core(root))))
-    step("build", do_build)
-    step("commit", do_commit)
+
+    if not _merge_over(root):   # these steps would stage their files into that merge
+        cases.append({"id": "landing:open-merge", "kind": "landing-step", "target": "open-merge",
+                      "detail": "another merge stayed open in main, so nothing was tidied, "
+                                "compacted or built; the next landing compacts and builds"})
+    else:
+        step("tidy", do_tidy)
+        step("compaction", do_compact)
+        step("judge-notes", do_judge_notes)
+        # DEC-1168: only approvals with no proof that they are the owner's, which decide nothing;
+        # every other approval stays one tracked file each (SR-376)
+        step("old-approvals", lambda: archived.extend(ownerstore.archive_old(open_core(root))))
+        step("approvals-back",
+             lambda: approvals_back.extend(ownerstore.bring_back(open_core(root))))
+        step("build", do_build)
+        step("commit", do_commit)
     step("worktrees", do_worktrees)
     step("sessions", lambda: ended.extend(ended_sessions(root, session)))
     step("ideas", do_ideas)
@@ -883,6 +938,8 @@ def land(root: Path, head: str, before: str, session: str | None = None,
     parts = [f"tidied {', '.join([*removed, *outside])}" if removed or outside
              else "nothing to tidy",
              f"compacted {moved} log entries" if moved else "",
+             f"{measured['live']} judge entries stay live, read in {measured['read_s']} s"
+             if measured.get("live") else "",
              f"the configured build changed {len(built)} file(s), in the tidy commit" if built
              else "",
              f"removed unused work copies {', '.join(gone)} ({len(gone)} in all)" if gone else "",
@@ -899,7 +956,7 @@ def land(root: Path, head: str, before: str, session: str | None = None,
               "queued": queued, "worktrees": gone, "kept": kept, "sessions": ended,
               "cases": len(cases),
               "post_merge": proofs, "owner_words": len(words_back),
-              "notes": notes, "merged_by": merged_by}
+              "judge_notes": measured, "notes": notes, "merged_by": merged_by}
     summary.write_cases(open_core(root), head,
                         [{**c, "state": "open"} for c in debug.from_landing(root, cases)])
     files.write_json_atomic(done, result)
@@ -1028,7 +1085,10 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--merged-by")
     args = parser.parse_args(argv)
     root = Path(_git(Path.cwd(), "rev-parse", "--show-toplevel").strip())
-    land(root, args.head, args.before, checked=args.checked, merged_by=args.merged_by)
+    from iaso.background import landing_job
+
+    with landing_job(root):
+        land(root, args.head, args.before, checked=args.checked, merged_by=args.merged_by)
     return 0
 
 

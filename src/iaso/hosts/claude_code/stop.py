@@ -126,6 +126,16 @@ def _git_status(root: Path, timeout: float) -> list[str] | None:
     return out
 
 
+def _turn_status(root: Path, timeout: float) -> list[str] | None:
+    """``_git_status``, with nothing in it while the landing job writes here: its files are no
+    session's. Looked at on both sides of the call, for a job that starts or ends meanwhile."""
+    from iaso.background import landing_runs
+
+    before = landing_runs(root)
+    found = _git_status(root, timeout)
+    return [] if before or landing_runs(root) else found
+
+
 class GitStatusJob:
     """``git status`` running beside the work that does not need it (the record index), so
     a loaded machine pays for the two at once; ``changed_paths`` collects the answer."""
@@ -139,7 +149,7 @@ class GitStatusJob:
 
     def _run(self, root: Path, timeout: float) -> None:
         try:
-            self.result = _git_status(root, timeout)
+            self.result = _turn_status(root, timeout)
         except Exception:  # noqa: BLE001 - no answer reads as a timeout, named in the notice
             self.result = None
 
@@ -159,7 +169,7 @@ def changed_paths(root: Path, touched_file: Path, turn_start: float,
         if not _ignored(rel):
             seen.setdefault(rel, None)
     if turn_start > 0:
-        status = job.wait() if job is not None else _git_status(root, timeout)
+        status = job.wait() if job is not None else _turn_status(root, timeout)
         if status is None and skipped is not None:
             skipped.append(GIT_SKIPPED)
         for rel in status or ():
@@ -360,10 +370,17 @@ def handle(ctx: HookContext, *, verify: Any = LAZY, unjudged: Any = LAZY) -> Hoo
 
     levels.SESSION = ctx.session_id
     levels.forget()
+    out = None
     try:
-        return _handle(ctx, verify=verify, unjudged=unjudged)
+        out = _handle(ctx, verify=verify, unjudged=unjudged)
+        return out
     finally:
         queue_notes(ctx, levels.hints(ctx.root))
+        if not (out and out.block_reason):      # the next message finds the session at rest
+            turn_path = ctx.session_dir / ctx.session_id / "turn.json"
+            turn = read_json(turn_path)
+            if isinstance(turn, dict) and turn:
+                write_json_atomic(turn_path, {**turn, "ended": True})
 
 
 def _handle(ctx: HookContext, *, verify: Any = LAZY, unjudged: Any = LAZY) -> HookOutput | None:
@@ -378,8 +395,9 @@ def _handle(ctx: HookContext, *, verify: Any = LAZY, unjudged: Any = LAZY) -> Ho
     turn = turn if isinstance(turn, dict) else {}
     try:
         turn_start = float(turn.get("turn_start") or 0)
+        files_since = max(turn_start, float(turn.get("files_since") or 0))
     except (TypeError, ValueError):
-        turn_start = 0.0
+        turn_start = files_since = 0.0
     asked = turn.get("asked") if isinstance(turn.get("asked"), dict) else {}
     skipped: list[str] = []
     git_timeout = min(GIT_TIMEOUT_S, max(ctx.deadline.remaining_s(), 0.05))
@@ -406,7 +424,7 @@ def _handle(ctx: HookContext, *, verify: Any = LAZY, unjudged: Any = LAZY) -> Ho
     core = open_core(ctx.root)
     core.index()  # read while git status runs; both turn paths need it
     ctx.mark("record index")
-    changed = changed_paths(ctx.root, session_dir / "touched.txt", turn_start, git_timeout,
+    changed = changed_paths(ctx.root, session_dir / "touched.txt", files_since, git_timeout,
                             skipped, job)
     ctx.mark("changed paths")
     if not changed:
@@ -656,7 +674,10 @@ def early_asks(ctx: HookContext, core: Any, turn: Mapping[str, Any]) -> list[str
     """SR-259, SR-295: the fallback for each early conflict of this turn the agent did not ask
     (DEC-742: the ask is handed on right after the write; this one waits for the next prompt):
     asked means the owner answered, this turn, a question ``iaso conflict ask`` filed for it.
-    Never fails the stop."""
+    One another session's change raised is that session's. Where the owner is not asked, it is only
+    counted here: the agent whose change raised it was told at that step, and no other can act on
+    it. Never fails the stop."""
+    from iaso import levels
     from iaso.awareness.answer import ask_now, early_hint, version_asks
 
     conflicts = early_conflicts(ctx, core, turn)
@@ -677,8 +698,15 @@ def early_asks(ctx: HookContext, core: Any, turn: Mapping[str, Any]) -> list[str
                 for b in e.branches}
     except Exception:  # noqa: BLE001 - every conflict is said, as before
         done = set()
-    return [line for c in conflicts if (c.record, c.branch) not in done
-            for line in version_asks(core.root, [ask_now(c)], early_hint(c))]
+    lines: list[str] = []
+    for c in conflicts:
+        if (c.record, c.branch) in done or c.session not in ("", ctx.session_id):
+            continue
+        if levels.level("ask.version", core.root) != levels.BLOCK:
+            levels.count_once("ask.version", ask_now(c), core.root, f"{c.record} {c.branch}")
+            continue
+        lines += version_asks(core.root, [ask_now(c)], early_hint(c))
+    return lines
 
 
 def queue_notes(ctx: HookContext, notes: Sequence[str]) -> None:

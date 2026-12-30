@@ -242,3 +242,48 @@ def test_untracked_iaso_dir_leaves_records_open_in_mains_checkout(main: Path) ->
     assert refused(bash(main, "echo x > src/app.py"))        # code edits stay refused
     code_call = {"file_path": str(main / "src" / "app.py"), "content": "y\n"}
     assert refused(pretool.decide(main, "s1", "Write", code_call, {"cwd": str(main)}))
+
+
+def test_a_command_that_only_reads_brings_no_hint(main: Path) -> None:
+    """Where the guard blocks, inline code stays refused unless it is sure to only read."""
+    from iaso import levels
+
+    reads = "python3 - <<'E'\nprint(open('src/app.py').read())\nE"
+    assert refused(bash(main, reads))
+    assert not refused(bash(main, "iaso repin --all-stale --dry-run"))
+    path = levels.machine_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("guard.main: warn\n", encoding="utf-8")
+    assert bash(main, reads) == {} and "warn" not in levels.counts(main)["guard.main"]
+    for code in ("open('src/app.py', 'w')", "Path('a').write_text('')", "os.remove('a')"):
+        bash(main, f"python3 -c \"{code}\"")
+    assert levels.counts(main)["guard.main"]["warn"] == 3
+
+
+@pytest.mark.parametrize("code", [
+    'import json,sys; print(json.loads(sys.stdin.read())["result"]["finding"])',
+    'print(open("src/app.py").read().replace("a", "b"))',
+    'import json, re\nfrom collections import Counter\n'
+    'with open("a.json", encoding="utf-8") as f:\n'
+    '    print(Counter(re.findall("x", json.load(f)["written"])))',
+])
+def test_ex5_inline_python_that_only_reads_goes_ahead_where_the_guard_blocks(
+        main: Path, code: str) -> None:
+    """2026-12-30: the first command was refused as an edit in a benchmark session."""
+    assert bash(main, f"sed -n 4p /tmp/journal.jsonl | python3 -c '{code}'") == {}
+    assert refused(bash(main, f"python3 -c '{code}' > src/app.py"))
+    assert refused(bash(main, f"python3 -c '{code}' && sed -i s/1/2/ src/app.py"))
+
+
+@pytest.mark.parametrize("code", [
+    'open("src/app.py", "w").write("x")', 'open("src/app.py", mode="a")', 'm = "w"; open("a", m)',
+    'o = open; o("a", "w")', 'open(*["a", "w"])', 'open("a", **{"mode": "w"})',
+    'import os; os.remove("src/app.py")', 'import json, pathlib', 'from os import remove',
+    'import json; json.codecs.open("a", "w")', 'import json; j = json; j.codecs.open("a", "w")',
+    'from json import codecs', 'import sys; sys.modules["os"].remove("a")', 'exec("x")',
+    '__import__("os").remove("a")', 'getattr(1, "x")', '().__class__', 'print("$X")', "x = = 1",
+    '(x for x in []).gi_frame.f_builtins["open"]("a", "w")', "",
+    'type(open("a").buffer.raw)("b", "w")',
+])
+def test_inline_python_that_may_write_stays_refused(main: Path, code: str) -> None:
+    assert refused(bash(main, f"python3 -c '{code}'"))

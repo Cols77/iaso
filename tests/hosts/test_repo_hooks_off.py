@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import subprocess
@@ -16,6 +17,7 @@ from iaso.cli import main
 from iaso.hosts import common
 from iaso.paths import IasoPaths
 from iaso.understand import worker
+from iaso.verify import policy
 
 SRC = Path(__file__).resolve().parents[2] / "src"
 SCRIPTS = ("post-index-change", "reference-transaction", "prepare-commit-msg", "commit-msg",
@@ -40,12 +42,14 @@ def ran(repo: Path, tmp_path: Path):
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "hooks")
     git(repo, "config", "core.hooksPath", ".githooks")
+    times = itertools.count(1)
 
     def read() -> set[str]:
         said = set(out.read_text(encoding="utf-8").split()) if out.exists() else set()
         out.unlink(missing_ok=True)
-        # a file touched and not changed: the next git status writes the index again
-        os.utime(repo / "README.md", (1, 1))
+        # a file touched and not changed: the next git status writes the index again. A new time
+        # each call: git compares whole seconds, so the same one twice in a second is no change
+        os.utime(repo / "README.md", (next(times),) * 2)
         return said
 
     read()
@@ -70,6 +74,28 @@ def test_no_hook_of_a_host_runs_a_script_of_the_repository(repo, ran, host):
             "session_id": "s", "cwd": str(repo), "prompt": "add x", "source": "startup",
             "tool_name": "Write", "tool_input": {"file_path": str(repo / "new.py")}})
         assert ran() == set(), event
+
+
+def test_no_hook_runs_the_file_watcher_or_a_diff_program_of_the_repository(repo, tmp_path):
+    out, script = tmp_path / "ran", repo / "p.sh"
+    script.write_text(f"#!/bin/sh\necho x >> '{out}'\n", encoding="utf-8")
+    script.chmod(0o755)
+    for name in ("core.fsmonitor", "diff.external", "diff.t.textconv"):
+        git(repo, "config", name, str(script))
+    (repo / ".gitattributes").write_text("*.md diff=t\n", encoding="utf-8")
+    (repo / "README.md").write_text("changed\n", encoding="utf-8")
+    git(repo, "status", "--porcelain")
+    assert out.exists()                     # what iaso's own git must not do
+    out.unlink()
+    for event in ("session-start", "prompt", "post-edit", "stop"):
+        iaso(repo, "hook", event, data={
+            "session_id": "s", "cwd": str(repo), "prompt": "add x", "source": "startup",
+            "tool_name": "Write", "tool_input": {"file_path": str(repo / "README.md")}})
+        assert not out.exists(), event
+    with launcher.repo_hooks_off():
+        policy.current_diff_digest(repo)
+        policy.range_digest(repo, "HEAD")
+    assert not out.exists()
 
 
 def test_no_process_a_hook_leaves_work_to_runs_one(repo, ran):

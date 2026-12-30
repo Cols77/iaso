@@ -554,6 +554,18 @@ def _resolved(root: Any, raw: Any) -> list[tuple[Mapping[str, Any], Mapping[str,
     return out
 
 
+def waiting_in(root: Path, session: str) -> bool:
+    """Whether ``session`` has a question here that no answer has closed in the shared store,
+    from the files alone: the prompt hook looks in every work copy."""
+    from iaso.paths import IasoPaths
+
+    raw = files.read_json(questions_path(root, session))
+    store = IasoPaths(root).question_store()
+    return isinstance(raw, list) and any(
+        isinstance(q, Mapping) and ("question" in q or store is None
+                                    or (store / f"{q.get('id')}.json").is_file()) for q in raw)
+
+
 def _logged_questions(root: Any, session: str, *,
                       heads: Callable[[], set[str] | None] | None = None,
                       ) -> list[Mapping[str, Any]]:
@@ -620,7 +632,9 @@ def _branch_of(root: Any) -> str:
 
 # SR-216, SR-218: the reasons a ``question-withdrawn`` entry closes a question, which only
 # ``iaso question reopen`` takes back; "link" and "branch" only log what removed it from its file.
-WITHDRAWN_CLOSES = ("replaced", "answered", "duplicate", "settled")
+# LEFT: the owner left the choice to iaso, which took what it recommends
+LEFT = "left to iaso"
+WITHDRAWN_CLOSES = ("replaced", "answered", "duplicate", "settled", LEFT)
 
 
 # the jobs whose questions outlive a judge job on their records (they are not its verdicts)
@@ -813,6 +827,8 @@ def _closures(core: Any) -> tuple[set[str], dict[Topic, list[set[str]]]]:
             close(e.payload["asked"])
         elif e.kind == "question-withdrawn" and e.payload.get("reason") in WITHDRAWN_CLOSES:
             keys.add(str(e.payload.get("key")))
+            if e.payload["reason"] == LEFT:
+                close(e.payload.get("kept"))
         elif e.kind == "answer-unbound":     # SR-218: the owner took a closure back
             key = str(e.payload.get("key"))
             keys.discard(key)
@@ -898,13 +914,14 @@ def open_questions(core: Any, session: str, *, statuses: Mapping[str, Any] | Non
     # a stale link's question (job ``stale:<link>``) lives as long as the link is stale
     # (``drop_settled_questions``), and a loop's own (``loop:``, a reopen or a model
     # disagreement) until it is answered, whether or not its record is confirmed
-    return [q for q in asked if not settled(q) and (
+    return [q for q in asked if (
         str(q.get("job") or "").startswith(OWN_LIFE) or any(
             str(r.get("id")) in index and index[str(r.get("id"))].hash == r.get("hash")
             and str(r.get("id")) not in closed
             and str(r.get("id")) in statuses
             and statuses[str(r.get("id"))].confirmation != "confirmed"
-            for r in q.get("records") or () if isinstance(r, Mapping)))]
+            for r in q.get("records") or () if isinstance(r, Mapping)))
+        and not settled(q)]     # last: it reads every decision
 
 
 def to_ask(core: Any, session: str) -> list[Mapping[str, Any]]:
@@ -970,14 +987,21 @@ def _cli_questions(core: Any, ours: set[str],
     a landing's judge files them there, where no agent session asks them, yet they hold every
     merge on their records (``premerge.open_questions_on``). The session working on one of
     their records asks them; its answer closes them wherever they were filed (``_closures``).
-    SR-592: a checkout is opened only when one of its questions is on ``ours``, and every
-    checkout's questions are judged with this command's one read (``read``: statuses, log)."""
+    SR-592: a checkout is opened only when one of its questions is on ``ours`` and may still be
+    open, and every checkout's questions are judged with this command's one read (``read``:
+    statuses, log)."""
     from iaso import log
     from iaso.api import open_core
 
+    def may_be_open(q: Mapping[str, Any]) -> bool:      # what ``open_questions`` asks at least
+        return not _closed(q, *read.closures) and (
+            str(q.get("job") or "").startswith(OWN_LIFE) or any(
+                i in read.statuses and read.statuses[i].confirmation != "confirmed"
+                for i in _ids_of(q)))
+
     out: list[Mapping[str, Any]] = []
     for root in (Path(core.root), *log.sibling_roots(core.paths)):
-        if not any(_ids_of(q) & ours for q in _logged_questions(
+        if not any(_ids_of(q) & ours and may_be_open(q) for q in _logged_questions(
                 root, files.CLI_SESSION, heads=lambda: read.heads)):
             continue
         try:
@@ -1249,6 +1273,14 @@ def _answered_before(core: Any, index: Mapping[str, Any], made: Mapping[str, Any
             picked = _MARKER.sub("", _flat(p.get("answer") or p.get("option"))).strip()
             if picked in labels or e.digest in reading or str(p.get("source")) in reading:
                 return f'"{said}"'
+    if principle:       # left to iaso once, at any version: never asked again
+        from iaso.words import events_of
+
+        for e in events_of(core, ("question-withdrawn",)):
+            kept = e.payload.get("kept")
+            if e.payload.get("reason") == LEFT and isinstance(kept, Mapping) \
+                    and kept.get("principle") == principle and _ids_of(kept) & _ids_of(made):
+                return f"left to iaso: {e.payload.get('option')}"
     return ""
 
 
@@ -1638,6 +1670,11 @@ def drop_merged_branch_questions(core: Any, merged: Collection[str]) -> None:
                              branch=str(q["branch"]))
 
 
+NO_QUESTION = "the judge asked no question about it"
+ASK_YOURSELF = ("; ask the owner about its wording yourself, naming {id}, and run the command "
+                "iaso then prints")
+
+
 def _say_waiting(core: Any, session: str, waits: Mapping[str, str]) -> str:
     """SR-245: the records the judge answered but did not settle wait, and the once-per-window
     line says so; never "no judge can be reached": the judge answered (SR-359 EX-2)."""
@@ -1980,8 +2017,11 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
                   for i in quiet if i not in approved | covered | set(waits)})
     guarded = {i: w for i, w in guarded.items() if i not in approved | covered | set(waits)}
     waits.update(guarded)
-    why = "; ".join(w for _, w in refused) or "the judge asked no question about it"
-    waits.update({i: why for i in judged if i not in approved | covered | set(waits)})
+    why = "; ".join(w for _, w in refused)
+    if not why:
+        why = NO_QUESTION + ("" if as_they_stand else ASK_YOURSELF)
+    waits.update({i: why.replace("{id}", i)
+                  for i in judged if i not in approved | covered | set(waits)})
     if waits:
         notes.append(_say_waiting(core, job.session, waits))
     if guarded:
@@ -2011,7 +2051,10 @@ def queue_for_capture(core: Any, result: Any, *, prompt_digest: str | None = Non
         return None
     ids = [str(i) for i in (*getattr(result, "written", ()), *getattr(result, "updated", ()),
                             *getattr(result, "answered", ()))]
-    session = files.CLI_SESSION
+    from iaso.stale import current_session
+
+    # what the judge asks and says goes to the session that captured, named prompt or not
+    session = current_session(core.root)
     if prompt_digest:
         from iaso.approvals import Refused, find_prompt
 

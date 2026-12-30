@@ -62,15 +62,6 @@ def open(core: Any, session: str, digest: str, by: str, reason: str = "",  # noq
     return True
 
 
-open_gate = open
-
-
-def pending_digest(root: Path, session: str) -> str | None:
-    """The message the gate is closed for, or None when it is open."""
-    current = state(root, session)
-    return current.message_digest if current.state == "closed" else None
-
-
 def closed_reason(root: Path, session: str) -> str:
     return state(root, session).reason
 
@@ -90,8 +81,10 @@ def problems(core: Any) -> list[str]:
         return out
     opened: set[str] | None = None
     for path in sorted(folder.glob("*/gate")):
-        found = files.gate_from_json(files.read_json(path))
-        if found.state != "open" or not found.message_digest:
+        raw = files.read_json(path)
+        found = files.gate_from_json(raw)
+        # an older iaso's "intent change:" closure reads as open too, and nobody opened it
+        if found.state != "open" or not found.message_digest or raw.get("state") == "closed":
             continue
         if opened is None:
             opened = _opened(core)

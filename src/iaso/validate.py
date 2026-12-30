@@ -15,6 +15,7 @@ from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING
 
 from iaso import log, ownerstore
+from iaso.capture.records import owner_next
 from iaso.confirm import NOT_IN_STORE, checked
 from iaso.links import kind_problem
 
@@ -150,7 +151,8 @@ def validate(core: Core) -> list[Finding]:
             add("warning", "unconfirmed-edit", status.id,
                 ("acceptance test changed since its approval: "
                  + ", ".join(status.changed_tests)) if status.changed_tests else
-                "edited since its approval; awaits the owner's confirmation")
+                "edited since its approval; awaits the owner's confirmation"
+                + owner_next(core.root, status.id))
         if record.kind == "requirement":
             if status.confirmation == "confirmed" and status.uncovered_examples:
                 add("warning", "uncovered", status.id, "confirmed examples without a "
