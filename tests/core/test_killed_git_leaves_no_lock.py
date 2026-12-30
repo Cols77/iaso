@@ -23,7 +23,8 @@ READ_ONLY = {"archive", "cat-file", "check-ignore", "config", "ls-files", "ls-re
 
 def _publish(root, monkeypatch):
     monkeypatch.setattr(publish, "GIT_TIMEOUT_S", 2.0)
-    publish._git(root, "status", "--porcelain")
+    # not ``status``: it refreshes before it takes the lock, so the filter below never stalls it
+    publish._git(root, "diff", "--name-only", "HEAD")
 
 
 def _after_shell(root, monkeypatch):
