@@ -761,7 +761,8 @@ def _checked(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
                             untested_links=tuple(untested_links),
                             validate_errors=tuple(validate_errors), untraced=tuple(untraced),
                             owner_holds=tuple(owner),
-                            let_through=tuple(other_lines(core, paths)),
+                            let_through=(*other_lines(core, paths),
+                                         *_unapproved_lines(core, base, paths, index)),
                             contradictions=tuple(contradictions),
                             contradiction_notes=tuple(contradiction_notes),
                             judge_note=judge_note, into_default=main,
@@ -1450,6 +1451,23 @@ def drift_lines(report: Any) -> list[str]:
         if rows:
             out += [header, *_capped(rows)]
     return out
+
+
+def _unapproved_lines(core: Any, base: str, paths: Sequence[str], index: Mapping[str, Any]
+                      ) -> list[str]:
+    """SR-706: where approval only warns, the new or reworded requirements still without one, in
+    one line. Where it blocks, only what holds is printed (SR-374 EX-6)."""
+    from iaso import levels
+
+    if levels.level("merge.approval", core.root) != levels.WARN:
+        return []
+    ids = _reworded(core, base, paths, index)
+    names = [index[i].title for i, s in core.status(ids).items() if s.confirmation != "confirmed"]
+    if not names:
+        return []
+    more = f" and {len(names) - 3} more" if len(names) > 3 else ""
+    said = "requirement isn't" if len(names) == 1 else "requirements aren't"
+    return [f"  {len(names)} new or reworded {said} approved yet: {'; '.join(names[:3])}{more}"]
 
 
 def _reworded(core: Any, base: str, paths: Sequence[str], index: Mapping[str, Any]
