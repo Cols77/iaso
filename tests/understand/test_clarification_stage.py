@@ -402,11 +402,13 @@ def test_sr570_ex3_a_kept_choice_is_not_raised_again_in_the_loop(
         capsys: pytest.CaptureFixture) -> None:
     models.script = {"coverage": {"findings": []}, "critic": {"suggestions": [SUGGEST]}}
     assert _clarify(intent, tmp_path) == 0
+    models.script["critic"] = {"suggestions": [
+        SUGGEST, {**SUGGEST, "point": "another", "question": "And one more thing?"}]}
     capsys.readouterr()
     assert _clarify(intent, tmp_path) == 0
     out = capsys.readouterr()
     assert "Let the owner end the stage with go?" not in out.out + out.err
-    assert len(models.ran("critic")) == 2                 # it ran again; it stayed quiet
+    assert "And one more thing?" not in out.out + out.err  # it spoke at this gate already
 
 
 @pytest.mark.sr("SR-570")

@@ -908,12 +908,14 @@ def _plan_checks(core: Any, args: argparse.Namespace, path: Path, data: dict[str
 
 
 def _critic(core: Any, args: argparse.Namespace, path: Path, data: dict[str, Any]) -> None:
-    """SR-570: the critic's suggestions are printed as questions; they never hold the gate and a
-    point already raised in this loop is not raised again."""
+    """SR-570: the critic's suggestions are printed as questions; they never hold the gate. It
+    speaks once at each gate: an answer changes the records, the gate runs again, and new points
+    at every pass kept a loop from ending."""
     from iaso import levels
     from iaso.understand import critic
 
-    if levels.off("gate.critic", core.root):
+    spoke = data.setdefault("critic_spoke", [])
+    if args.stage in spoke or levels.off("gate.critic", core.root):
         return
     plan = None
     if args.stage == "plan":
@@ -925,6 +927,8 @@ def _critic(core: Any, args: argparse.Namespace, path: Path, data: dict[str, Any
     fresh = critic.suggest(core, path.parent.parent.name, args.intent,
                            requirements_of(core, args.intent), _since(core, data),
                            plan, raised)
+    if fresh:
+        spoke.append(args.stage)
     for s in fresh:
         raised.append(s.get("point"))
         options = [*map(str, s.get("options") or []), critic.KEEP]
