@@ -1,3 +1,5 @@
+Status: internal: the build plan of the settings pane's Checks tab.
+
 # How strictly iaso checks, chosen in the settings pane
 
 INT-191, SR-711, DEC-1262.
