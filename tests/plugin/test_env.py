@@ -8,7 +8,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -152,6 +154,91 @@ def test_stale_lock_taken_over(tmp_path: Path) -> None:
     assert process.returncode == 0, err
     assert (home / "current.json").is_file()
     assert not (home / "lock").exists()
+
+
+def _user_launcher(home: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    """``IASO_HOME/bin/iaso`` as git's pre-push hook runs it, with what is pushed on stdin."""
+    clean = {k: v for k, v in env.items() if k not in ("IASO_HOME", "IASO_PLUGIN_ROOT")}
+    return subprocess.run([SH, slashes(home / "bin" / "iaso"), "merge-check", "--hook", "x"],
+                          env=clean, input="pushed refs", capture_output=True, text=True,
+                          timeout=60)
+
+
+def test_the_user_launcher_sets_iaso_up_again_when_its_python_is_gone(tmp_path: Path) -> None:
+    """2026-12-30: a deleted temporary home took the Python with it, and every commit failed."""
+    log, home = tmp_path / "uv.log", tmp_path / "home"
+    env = env_with([_fake_uv(tmp_path / "fakebin", log, delay=0)], IASO_HOME=str(home))
+    assert _bootstrap(env).wait(timeout=60) == 0
+    ran = Path(f"{log}.python")
+    python = Path(json.loads((home / "current.json").read_text(encoding="utf-8"))["python"])
+    for left in ("the file", "the whole environment"):
+        shutil.rmtree(python.parents[1]) if left != "the file" else python.unlink()
+        ran.unlink(missing_ok=True)
+        done = _user_launcher(home, env)
+        assert done.returncode == 0, done.stderr
+        assert ran.read_text(encoding="utf-8").count("argv:-m iaso merge-check --hook x") == 1
+    assert log.read_text(encoding="utf-8").count("uv venv") == 3
+
+
+def test_a_launcher_that_cannot_be_repaired_says_so_and_fails(tmp_path: Path) -> None:
+    """The hook that called it then holds the commit: no check is skipped in silence."""
+    log, home = tmp_path / "uv.log", tmp_path / "home"
+    tools = _fake_uv(tmp_path / "fakebin", log, delay=0)
+    env = env_with([tools], IASO_HOME=str(home))
+    assert _bootstrap(env).wait(timeout=60) == 0
+    Path(json.loads((home / "current.json").read_text(encoding="utf-8"))["python"]).unlink()
+    write_script(tools / "uv", "exit 3")
+    done = _user_launcher(home, env)
+    assert done.returncode == 1 and "so nothing was checked" in done.stderr
+    launcher = home / "bin" / "iaso"        # nor when the plugin itself is gone
+    launcher.write_text(launcher.read_text(encoding="utf-8").replace(
+        slashes(PLUGIN), slashes(tmp_path / "gone")), encoding="utf-8")
+    done = _user_launcher(home, env)
+    assert done.returncode == 1 and "so nothing was checked" in done.stderr
+
+
+@pytest.mark.parametrize("owner", [True, False])
+def test_the_python_stays_with_iaso_when_home_is_another_folder(
+        tmp_path: Path, owner: bool) -> None:
+    """2026-12-30: with a temporary HOME, uv took a Python under it for the owner's real copy."""
+    real, temporary = tmp_path / "real", tmp_path / "temporary"
+    temporary.mkdir()
+    home = real / ".claude" / "plugins" / "data" / "iaso"
+    log = tmp_path / "uv.log"
+    tools = _fake_uv(tmp_path / "fakebin", log, delay=0)
+    uv = (tools / "uv").read_text(encoding="utf-8")
+    (tools / "uv").write_text(uv.replace(
+        'echo "uv $*"', 'echo "uv $* [$UV_PYTHON_INSTALL_DIR]"'), encoding="utf-8")
+    real.mkdir(exist_ok=True)
+    env = env_with([tools], IASO_HOME=str(home), HOME=str(real if owner else temporary))
+    env.pop("UV_PYTHON_INSTALL_DIR", None)
+    process = _bootstrap(env)
+    _, err = process.communicate(timeout=60)
+    assert process.returncode == 0, err
+    said = log.read_text(encoding="utf-8").splitlines()[0]
+    assert said.endswith("[]" if owner else f"[{slashes(home / 'python')}]"), said
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a symlink stands in for the other Python")
+def test_no_copy_is_built_on_a_python_of_another_home(tmp_path: Path) -> None:
+    temporary, tools = tmp_path / "temporary", tmp_path / "fakebin"
+    home = tmp_path / "real" / ".claude" / "iaso"
+    temporary.mkdir()
+    tools.mkdir()
+    # what runs `-c CODE ARGS` as a Python that lives under the temporary home would
+    python = tools / "their-python"
+    python.write_text(f"#!{sys.executable}\nimport sys\nsys.base_prefix = '{temporary}/py'\n"
+                      "code, sys.argv[1:] = sys.argv[2], sys.argv[3:]\nexec(code)\n",
+                      encoding="utf-8")
+    python.chmod(0o755)
+    write_script(tools / "uv", (
+        'for a; do last=$a; done\n[ "$1" = venv ] || exit 0\n'
+        f'mkdir -p "$last/bin"\ncp "{python}" "$last/bin/python"'))
+    process = _bootstrap(env_with([tools], IASO_HOME=str(home), HOME=str(temporary)))
+    _, err = process.communicate(timeout=60)
+    assert process.returncode == 1 and "is not in this home folder" in err, err
+    assert not (home / "current.json").exists() and not (home / "lock").exists()
+    assert list((home / "env").iterdir()) == []
 
 
 def test_launcher_runs_the_bundled_python(tmp_path: Path) -> None:
