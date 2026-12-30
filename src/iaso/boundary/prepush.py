@@ -36,6 +36,8 @@ def hook_path(root: Path) -> Path:
 
 
 TO_URL = ' --push-url "$2"'       # git gives the hook the remote's name and its address
+NO_URL = (f"  end the iaso line of your pre-push hook with{TO_URL}: without it iaso cannot ask the "
+          "remote whether it already holds what is named here")
 
 
 def hook_text(interpreter: str) -> str:
@@ -134,7 +136,7 @@ def hook_bases(root: Path, lines: Iterable[str], default_base: str) -> list[tupl
     return out
 
 
-def owner_bases(root: Path, lines: Iterable[str], default_base: str, tip: str
+def owner_bases(root: Path, lines: Iterable[str], default_base: str, tip: str | None
                 ) -> list[tuple[str, str, str, tuple[str, ...], tuple[str, ...]]]:
     """``[(local ref, base, pushed sha, starts, landed)]`` to look for owner entries from
     (SR-539): what the remote has, up to what git pushes, whatever the ref names by now. A new
@@ -143,7 +145,9 @@ def owner_bases(root: Path, lines: Iterable[str], default_base: str, tip: str
     default branch the push builds on, whose entries it may not take away; the project's file
     names that branch, so git's own and the usual names count too, at every remote.
     ``landed``: those that may vouch for an entry the push adds. ``tip``: the commit that branch
-    holds (``remote_main``), "" for none. A push ``hook_bases`` refuses is left out. shortcut: a
+    holds (``remote_main``), "" for none; None when the hook does not say which remote it is: this
+    clone's picture of ``origin`` then vouches, but at a push to the default branch, where git's
+    report of it is known (SR-710). A push ``hook_bases`` refuses is left out. shortcut: a
     default branch of another name is known here only from ``origin/HEAD`` or the project's file;
     read that file at the remote's commit if a project has neither."""
     out: list[tuple[str, str, str, tuple[str, ...], tuple[str, ...]]] = []
@@ -157,14 +161,18 @@ def owner_bases(root: Path, lines: Iterable[str], default_base: str, tip: str
         local_ref, local_sha, remote_ref, remote_sha = parts[:4]
         left = {r: [sha for d in defaults for sha in _merge_bases(root, r + d, local_sha)]
                 for r in remotes}
-        landed = _merge_bases(root, tip, local_sha)
+        to_default = remote_ref.removeprefix("refs/heads/") in defaults
+        if tip is None:
+            landed = () if to_default else tuple(left.get("refs/remotes/origin/", ()))
+        else:
+            landed = _merge_bases(root, tip, local_sha)
         starts = tuple(dict.fromkeys((*landed, *(sha for shas in left.values() for sha in shas))))
         if not remote_sha.strip("0"):
             remote_sha = next(iter(landed), tip) or _git(
                 root, "hash-object", "-t", "tree", os.devnull) or ""
         elif _git(root, "cat-file", "-e", f"{remote_sha}^{{commit}}") is None:
             continue
-        elif remote_ref.removeprefix("refs/heads/") in defaults:
+        elif to_default:
             starts = tuple(dict.fromkeys((remote_sha, *starts)))    # any branch may be called so
         out.append((local_ref, remote_sha, local_sha, starts, landed))
     return out
@@ -180,9 +188,6 @@ def remote_main(root: Path, url: str, default_base: str) -> tuple[str, str]:
     ``("", why)`` when that cannot be known. Its commit is brought here, moving no branch.
     shortcut: the program git connects with (``core.sshCommand``, a proxy) could answer for the
     remote; ask it another way if that is ever used."""
-    if not url:
-        return "", ("the pre-push hook here does not say which remote the push goes to, so what "
-                    f"that one holds could not be asked: end its iaso line with{TO_URL}")
     if _git(root, "ls-remote", "--get-url", url) != url or f"remote.{url}." in (
             _git(root, "config", "--name-only", "--get-regexp", "^remote[.]") or ""):
         return "", ("a git setting here (url.*.insteadOf, or a remote named by its address) could "

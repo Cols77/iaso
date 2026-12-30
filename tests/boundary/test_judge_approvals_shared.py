@@ -182,15 +182,35 @@ def test_an_answer_made_up_beside_it_vouches_for_nothing_at_a_push(
 
 
 @pytest.mark.sr("SR-710")
-def test_a_push_that_does_not_say_where_it_goes_is_held(
-        owners: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    """A hook of the owner's own that calls iaso without the address: no remote can be asked,
-    and this copy's picture of one can be moved."""
+@pytest.mark.parametrize("by", ["auto-model", "owner"])
+def test_a_push_that_does_not_say_where_it_goes_is_held_only_for_an_unproven_approval(
+        owners: Path, monkeypatch: pytest.MonkeyPatch, capsys, by: str) -> None:
+    """A hook of the owner's own that calls iaso without the address. git still tells it what the
+    shared main holds, so this copy's picture of it, which can be moved, is not needed there."""
     was = git(owners, "rev-parse", "origin/main").strip()
-    forge(owners, monkeypatch)
+    push(owners, monkeypatch, "main", was, address=False)
+    said = capsys.readouterr().out
+    assert "approval entry" not in said and "--push-url" not in said
+    forged = forge(owners, monkeypatch, by=by)
     git(owners, "update-ref", "refs/remotes/origin/main", "HEAD")
     assert push(owners, monkeypatch, "main", was, address=False) == 1
-    assert '--push-url "$2"' in capsys.readouterr().out
+    said = capsys.readouterr().out
+    assert forged in said and '--push-url "$2"' in said
+
+
+@pytest.mark.sr("SR-710")
+def test_a_new_branch_is_not_held_for_what_shared_main_has_where_the_hook_names_no_remote(
+        owners: Path, other: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    """One copy here would have named 407 old entries, nearly all real, at each new branch."""
+    land(owners)
+    git(other, "fetch", "-q")
+    git(other, "config", "user.name", "T")
+    git(other, "config", "user.email", "t@example.com")
+    push(other, monkeypatch, "new", "0" * 40, address=False)
+    assert "approval entry" not in capsys.readouterr().out
+    forged = forge(other, monkeypatch)
+    assert push(other, monkeypatch, "new", "0" * 40, address=False) == 1
+    assert forged in capsys.readouterr().out
 
 
 @pytest.mark.sr("SR-710")
