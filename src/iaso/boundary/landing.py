@@ -230,14 +230,15 @@ def _command_lines() -> str | None:
 def works_in(path: Path) -> bool:
     """A running process has ``path``, or a folder in it, as its working folder; also when the
     system cannot tell. Linux reads /proc, macOS asks lsof; Windows refuses to rename a folder
-    a process works in, even to its own name (shortcut: a folder inside it is not seen there)."""
+    a process works in, even to its own name, so each folder is tried."""
     if sys.platform == "win32":
-        try:
-            os.rename(path, path)
-        except FileNotFoundError:
-            return False
-        except OSError:
-            return True
+        for folder, _, _ in os.walk(path):
+            try:
+                os.rename(folder, folder)
+            except FileNotFoundError:
+                continue
+            except OSError:
+                return True
         return False
     if sys.platform == "darwin":
         try:
