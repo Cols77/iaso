@@ -554,6 +554,18 @@ def _resolved(root: Any, raw: Any) -> list[tuple[Mapping[str, Any], Mapping[str,
     return out
 
 
+def waiting_in(root: Path, session: str) -> bool:
+    """Whether ``session`` has a question here that no answer has closed in the shared store,
+    from the files alone: the prompt hook looks in every work copy."""
+    from iaso.paths import IasoPaths
+
+    raw = files.read_json(questions_path(root, session))
+    store = IasoPaths(root).question_store()
+    return isinstance(raw, list) and any(
+        isinstance(q, Mapping) and ("question" in q or store is None
+                                    or (store / f"{q.get('id')}.json").is_file()) for q in raw)
+
+
 def _logged_questions(root: Any, session: str, *,
                       heads: Callable[[], set[str] | None] | None = None,
                       ) -> list[Mapping[str, Any]]:

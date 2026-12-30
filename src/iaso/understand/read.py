@@ -237,6 +237,11 @@ def recompute(core: Any, job: Job) -> Mapping[str, Any] | None:
     logged = logged_prompt(core, digest)
     if logged is None:
         return {"message": {"digest": digest, "text": ""}, "shown": [], "questions": []}
+    if job.inputs.get("elsewhere"):     # no reply of that checkout is the one answered
+        open_ = judge_items(core, job.session)
+        return {"message": {"digest": logged["digest"], "text": logged["text"]}, "shown": [],
+                "questions": open_, **_reply_to(core, str(logged["digest"]), open_)} \
+            if open_ else None
     shown = shown_items(core, str(logged.get("at") or ""))
     if not shown:
         index = core.index()
@@ -266,10 +271,12 @@ def describe(job: Job) -> str:
 
 
 def _went_on(core: Any, session: str) -> list[tuple[Any, str]]:
-    """The work copies this session's open loops went on in, each with the session there. A
-    session opened again starts in main's folder, while its questions wait in the work copy."""
+    """The other checkouts whose questions a message of ``session`` may answer, each with the
+    session there: where its open loops went on, and where it has questions waiting. A session
+    works in a work copy from main's folder, and one opened again starts there."""
     from iaso.api import open_core
-    from iaso.understand import cmd_intent
+    from iaso.awareness import gitfiles
+    from iaso.understand import cmd_intent, judge
 
     out: list[tuple[Any, str]] = []
     seen, look = {Path(core.root).resolve()}, [(Path(core.root), session)]
@@ -283,6 +290,9 @@ def _went_on(core: Any, session: str) -> list[tuple[Any, str]]:
                 seen.add(root.resolve())
                 out.append((open_core(root), who))
                 look.append((root, who))
+    for tree in gitfiles.worktrees(Path(core.root)):
+        if tree.path.resolve() not in seen and judge.waiting_in(tree.path, session):
+            out.append((open_core(tree.path), session))
     return out
 
 
@@ -305,19 +315,20 @@ def on_prompt(ctx: Any, core: Any, entry: Any) -> str | None:
     keep_reply(core, transcript, text)
     from iaso.understand import clarify, queue, worker
 
-    queued = None
     for where, who in [(core, session), *_went_on(core, session)]:
         clarify.frozen_context(Path(where.root), session, str(entry.get("digest") or ""),
                                transcript, text)
-        job = build(where, who, message=entry)
-        if job is not None:
-            queue.enqueue(where, job)
-            worker.start_detached(where.root, who)
-        if where is core:
-            queued = job.id if job is not None else None
-        else:
-            queue.retry_failed(where, who)
-    return queued
+        if where is not core:   # the worker finds the questions: seconds per checkout, not here
+            queue.enqueue(where, files.make_job("read", who, SCHEMA_ID, {
+                "message": {"digest": str(entry.get("digest") or ""), "text": text,
+                            "at": _utc_now()},
+                "shown": [], "questions": [], "elsewhere": True}, created=_utc_now()))
+    job = build(core, session, message=entry)
+    if job is None:
+        return None
+    queue.enqueue(core, job)
+    worker.start_detached(core.root, session)
+    return job.id
 
 
 def reading(root: Path, session: str, digest: str = "") -> bool:

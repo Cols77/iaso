@@ -5,6 +5,7 @@ ahead ..." were each sent eight times, never read, and nothing was built)."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,7 +17,7 @@ from iaso.api import open_core
 from iaso.understand import cmd_clarify, cmd_intent, cmd_question, files, jobs, judge, read
 from understand.fakes import as_worker
 from understand.test_read_apply import write_applied
-from understand.test_read_job import SESSION, log_prompt, make_core, record_text
+from understand.test_read_job import SESSION, log_prompt, make_core, record_text, state
 
 pytestmark = pytest.mark.sr("SR-214", "SR-468")
 
@@ -31,19 +32,21 @@ REPLY = ("The question picker isn't available, so please reply here. 1. What doe
          "limit count? All refunds of an order (my recommendation), or each refund?")
 
 
-@pytest.fixture
-def resumed(repo: Path, write_record, tmp_path: Path):
-    """(main's core, the work copy, the transcript): the loop went on in the work copy, where
-    three questions wait; the resumed session's hook runs in main."""
+@pytest.fixture(params=["loop", "no loop"])
+def resumed(request, repo: Path, write_record, tmp_path: Path):
+    """(main's core, the work copy, the transcript): three questions wait in the work copy, where
+    the session's loop went on or, with no loop, where it captured the records; the session's
+    hook runs in main."""
     core = make_core(repo, write_record, [record_text(1)])
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "records")
     wt = tmp_path / "wt"
     git(repo, "worktree", "add", "-q", "-b", "impl/refunds", str(wt))
     digest = "sha256:" + "a" * 64
-    old = cmd_intent.open_loop(repo, SESSION, digest)
-    assert cmd_intent.run("intent", ["adopt", "--root", str(wt), "--session", SESSION]) == 0
-    assert files.read_json(old)["handed_to"]["root"] == wt.as_posix()
+    if request.param == "loop":
+        old = cmd_intent.open_loop(repo, SESSION, digest)
+        assert cmd_intent.run("intent", ["adopt", "--root", str(wt), "--session", SESSION]) == 0
+        assert files.read_json(old)["handed_to"]["root"] == wt.as_posix()
     there = open_core(wt)
     for text, (best, other) in QUESTIONS.items():
         judge.add_question(there, SESSION, {
@@ -53,6 +56,7 @@ def resumed(repo: Path, write_record, tmp_path: Path):
             "records": [{"id": "SR-001", "hash": there.index()["SR-001"].hash}],
             "options": [{"label": f"{best} (Recommended)", "description": "a"},
                         {"label": other, "description": "b"}]})
+    state(there, ["SR-001"])
     transcript = tmp_path / "t.jsonl"
     transcript.write_text("".join(json.dumps(x) + "\n" for x in (
         {"type": "user", "message": {"role": "user", "content": "Refunds need my approval."}},
@@ -73,7 +77,8 @@ def _say(resumed, text: str, **entry) -> dict:
     waiting = cmd_clarify.wait(there, SESSION)
     assert waiting.state == "waiting" and not waiting.questions, "no question before the reading"
     inputs = read.recompute(there, job)
-    assert inputs == job.inputs
+    assert not inputs["shown"], "an older reply in that work copy is not the one answered"
+    job = dataclasses.replace(job, inputs=inputs)       # as the worker does
     answers = {"entries": [
         {"id": q["id"], "hash": "", "answer": "change", "option": q["recommended"],
          "change": None, "evidence": text.split(",")[0].split(".")[0], "confidence": 0.95, **entry}
@@ -144,6 +149,18 @@ def test_left_to_iaso_without_a_recommendation_leaves_the_question_open(
             "confidence": 0.95}]})
     write_applied(core, applied)
     assert len(judge.open_questions(open_core(core.root), SESSION)) == 1
+
+
+def test_once_answered_the_next_message_asks_no_model_there(resumed) -> None:
+    core, wt, transcript = resumed
+    _say(resumed, ACCEPT)
+    text = "Thanks. Now add a logo."
+    digest = log_prompt(core, text)
+    ctx = SimpleNamespace(session_id=SESSION, root=core.root, data={})
+    read.on_prompt(ctx, open_core(core.root), {"digest": digest, "text": text})
+    later = [j for j in jobs.queued(wt, SESSION) if j.kind == "read"
+             and j.inputs["message"]["digest"] == digest]
+    assert all(read.recompute(open_core(wt), j) is None for j in later)
 
 
 def test_the_gate_waits_for_the_reading_of_the_answer(resumed, monkeypatch) -> None:
