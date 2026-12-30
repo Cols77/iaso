@@ -16,6 +16,7 @@ _KINDS = {"flowchart", "graph", "sequenceDiagram", "classDiagram", "stateDiagram
           "mindmap", "block-beta", "quadrantChart", "xychart-beta", "pie"}
 _FENCE = re.compile(r"```(\w*)[^\n]*\n(.*?)```", re.S)
 _LINK = re.compile(r"\]\(concept:([^)\s]+)\)")
+_RECORD = re.compile(r"\b(?:INT|SR|DEC|FEAT|NC)-\d+\b")
 _UNFINISHED_EDGE = re.compile(r"(?:-+>|-\.+->|={2,}>|-{3,}|~{3,})(?:\s*\|[^|\n]*\|?)?\s*;?$")
 
 
@@ -70,7 +71,9 @@ def check(root: Path, body: str, what: str = "design presentation") -> None:
     # checked (older plain previews); upgrade when the guide's shape is mandatory.
     if what != "sketch" and not re.search(r"^## (?:" + "|".join(SECTIONS) + ")", body, re.M):
         return
-    found = "; ".join(problems(root, body))
+    named = dict.fromkeys(_RECORD.findall(body)) if what == "sketch" else ()
+    found = "; ".join([*problems(root, body), *(
+        f"it names {r}: say what that is in the owner's words" for r in named)])     # SR-635
     if found and levels.stop("gate.form", f"the {what} is refused: {found}", root,
                              hint=f"the {what} is published as it is, but {found}"):
         raise ValueError(f"the {what} is refused: {found}")

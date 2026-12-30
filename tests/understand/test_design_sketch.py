@@ -278,3 +278,14 @@ def test_where_the_owner_is_not_asked_no_message_is_read_for_the_sketch(loop, mo
     assert loop.draw() == 0
     monkeypatch.setattr(levels, "level", lambda *a, **k: levels.WARN)
     assert sketch.open_item(open_core(loop.root), SESSION) == []
+
+
+@pytest.mark.sr("SR-635")
+def test_ex1_a_sketch_names_no_record(loop, capsys):
+    """The evaluator, 2026-12-31: a page for someone who never heard of iaso named INT-002 and
+    ended with "Written from: INT-002, SR-003"."""
+    assert loop.draw(BODY.replace("Drawn.", "INT-001 waits; it touches no other.")) != 0
+    assert "it names INT-001" in capsys.readouterr().err
+    assert loop.draw() == 0
+    [page] = study.studies(loop.root)
+    assert page["records"] and "Written from" not in page["body"]

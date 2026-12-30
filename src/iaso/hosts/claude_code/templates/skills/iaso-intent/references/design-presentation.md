@@ -63,7 +63,11 @@ The sketch is the first stage of the loop's one design page. It uses the section
 the options you weighed under the part they change, and suggests how each thing it promises
 will be checked; the owner agrees the checks once, in the verification plan. Write it in the
 project's own words and the owner's: no record number, and a word of iaso's only where it is
-explained. Add a short clip only where a complex idea is clearer moving.
+explained. So "Which loop" names this work by what the owner asked for and says where it
+stands ("drawn, nothing built yet"), "Where it sits" which other parts of the project change,
+and "Status" that the owner says next whether this is what they mean; none of them speaks of
+intents, records, requirements, a judge, gates or stages. Your questions about the sketch keep
+to the same words. Add a short clip only where a complex idea is clearer moving.
 
 Say in one line why this loop gets a sketch, then run
 `{iaso} intent sketch --intent <intent> --file <markdown> --reason "<that line>"`. It opens the
