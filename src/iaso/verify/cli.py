@@ -224,7 +224,12 @@ def cmd_run(prog: str, argv: list[str]) -> int:
     if args.as_json:
         emit(report.as_dict(), True)
     else:
-        emit(report_lines(report, verify.core), False)
+        lines = report_lines(report, verify.core)
+        if args.full and report.ok:
+            from iaso.boundary.premerge import branch_stale_lines
+
+            lines += branch_stale_lines(verify.core)
+        emit(lines, False)
     if report.run_id is None:
         return EXIT_OK
     return EXIT_OK if report.ok else EXIT_FINDINGS
