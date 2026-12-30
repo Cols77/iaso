@@ -466,6 +466,10 @@ UNKNOWN_SPELLING = ("iaso does not know {word}, so it did nothing with it. iaso 
                     "/iaso <words> (or /iaso:iaso) and its skills as /iaso:<skill>, $<skill> "
                     "or $iaso:<skill>: "
                     "iaso-intent, iaso-clarify, iaso-debug, iaso-records, iaso-study-video.")
+TYPED_WITHOUT_IASO = ("\"{words}\" changed nothing: iaso acts on it only as /iaso {words}, "
+                      "typed as the whole message.")
+UNDO_WHICH = "/iaso undo needs the number of what to take back, as in /iaso undo {id}. The latest:"
+UNDO_NOTHING = "Nothing iaso confirmed for you can be taken back, so /iaso undo changed nothing."
 AUTO_APPROVE_SWITCHED = "Automatic confirmation is now {state}."
 EVALUATOR_SWITCHED = {
     "always": ("The independent evaluator now checks every proof; "

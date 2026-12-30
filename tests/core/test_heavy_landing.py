@@ -101,6 +101,19 @@ def test_two_queued_branches_land_one_at_a_time_and_the_board_shows_both(gitrepo
 
 
 @pytest.mark.sr("SR-386")
+def test_no_branch_lands_while_the_last_landings_job_still_works_in_main(gitrepo: Path) -> None:
+    """report-49645087: its merge was in main, so the next one could start under its commit."""
+    from iaso.background import landing_job
+
+    assert run(gitrepo, "landing", "add", "intent/b").returncode == 0
+    with landing_job(gitrepo):
+        held = run(gitrepo, "landing", "next")
+        assert held.returncode == 1 and not held.stdout and "still being tidied" in held.stderr
+        assert "intent/b: waiting" in run(gitrepo, "landing").stdout
+    assert run(gitrepo, "landing", "next").stdout.strip() == "intent/b"
+
+
+@pytest.mark.sr("SR-386")
 def test_a_branch_waiting_on_the_owner_does_not_hold_the_next(gitrepo: Path) -> None:
     """EX-5: the first waits on the owner, the next lands; main mid-merge refuses."""
     run(gitrepo, "landing", "add", "intent/a", "--session", "s-a")
