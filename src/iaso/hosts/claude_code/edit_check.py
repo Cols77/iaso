@@ -169,10 +169,10 @@ def _early_asks(ctx: HookContext, root: Path, record: str | None, core: object) 
 
 def _serves(ctx: HookContext, root: Path, rel: str, core: object) -> list[str]:
     """SR-374 EX-3: the requirements the edited file serves, their examples and covering
-    tests, from the insight table, once per session per record state."""
+    tests, from the insight table, once per session per record state, in a work copy too."""
     from iaso import stale
 
-    if root != ctx.root or not stale.links_touching(root, rel) or ctx.deadline.expired():
+    if not stale.links_touching(root, rel) or ctx.deadline.expired():
         return []
     from iaso.present import insights
     from iaso.present.delta import open_emitter
@@ -182,7 +182,10 @@ def _serves(ctx: HookContext, root: Path, rel: str, core: object) -> list[str]:
 
         core = open_core(root)
     emitter = open_emitter(ctx, "edit", config=core.config)  # type: ignore[attr-defined]
-    out = emitter.add(insights.lines("edit", core, {"path": rel}))
+    told = ctx.data.get("tool_input") or {}
+    edited = "\n".join(str(part.get(key) or "") for part in (told, *(told.get("edits") or ()))
+                       for key in ("old_string", "new_string", "content", "new_source"))
+    out = emitter.add(insights.lines("edit", core, {"path": rel, "edited": edited}))
     emitter.close()
     return out
 

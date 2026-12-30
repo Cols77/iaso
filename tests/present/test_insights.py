@@ -113,9 +113,39 @@ def test_ex3_an_edit_names_the_requirement_examples_tests_and_stale_link(
                          tool_input={"file_path": str(linked / "src" / "x.py")})
     assert edit_check.main(stdin=io.StringIO(payload), stdout=out, root=linked) == 0
     text = json.loads(out.getvalue())["hookSpecificOutput"]["additionalContext"]
-    assert ("iaso: src/x.py serves SR-005 Relay checks the quote; examples EX-1; tests "
-            "tests/test_x.py::test_f") in text
+    assert ("iaso: src/x.py is bound by SR-005 Relay checks the quote; EX-1: given a quote, when "
+            "relay runs, then it checks it; tests tests/test_x.py::test_f") in text
     assert "SR-005's link to src/x.py is stale" in text
+
+
+def _edit(root: Path, hook_input, path: Path, old: str, new: str) -> list[str]:
+    """What the agent of a session in ``root`` reads after an edit of ``path``."""
+    path.write_text(path.read_text("utf-8").replace(old, new), "utf-8")
+    out = io.StringIO()
+    payload = hook_input("PostToolUse", tool_name="Edit", session_id=SESSION, tool_input={
+        "file_path": str(path), "old_string": old, "new_string": new})
+    assert edit_check.main(stdin=io.StringIO(payload), stdout=out, root=root) == 0
+    text = out.getvalue()
+    return [line for line in json.loads(text)["hookSpecificOutput"]["additionalContext"]
+            .splitlines() if " is bound by " in line] if text else []
+
+
+def test_ex3_an_edit_in_a_work_copy_names_the_nearest_five_each_once(
+        linked: Path, hook_input, write_record, tmp_path: Path) -> None:
+    from tests.merge.merge_helpers import commit, git
+
+    for n, topic in enumerate(("parsing", "refund", "holiday", "slip", "deposit", "notice"), 10):
+        write_record(linked, f"---\nid: SR-0{n}\ntitle: Rule {n}\nstatement: The {topic} is kept."
+                             f"\n---\n")
+        open_core(linked).add_link(f"SR-0{n}", "implemented_by", Target(path="src/x.py"))
+    commit(linked, "setup")
+    copy = tmp_path / "copy"
+    git(linked, "worktree", "add", "-q", "-b", "work", str(copy))
+    said = _edit(linked, hook_input, copy / "src" / "x.py", "a + b", "refund_deposit(a, b)")
+    assert len(said) == 5 and "SR-011 Rule 11: The refund is kept" in said[0]
+    assert "SR-014" in said[1] and "+2 more" in said[4]
+    again = _edit(linked, hook_input, copy / "src" / "x.py", "refund_deposit", "notice")
+    assert [line.split()[5] for line in again] == ["SR-015"]     # new: only it was not said yet
 
 
 def test_ex4_a_test_that_never_passed_is_not_yet_passing_and_names_its_example(
