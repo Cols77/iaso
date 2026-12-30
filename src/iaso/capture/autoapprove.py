@@ -30,7 +30,7 @@ owner's answers, and the strict floor and the minimum confidence label still app
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from iaso.contracts import AutoApproveState, LogEntry
@@ -224,7 +224,8 @@ def recheck(entry: LogEntry, config: Mapping[str, Any] | None,
             calibrations: Mapping[str, LogEntry], prompts: set[str],
             approved: set[str], escalated: Collection[str] = (),
             answers: Mapping[str, Mapping[str, Any]] | None = None, *,
-            confirmed: Collection[tuple[str, str]] = (), history: Any = None) -> str | None:
+            confirmed: Collection[tuple[str, str]] = (), history: Any = None,
+            landed: Callable[[], bool] = lambda: False) -> str | None:
     """Why an ``auto-judge`` approval fails its re-check, or None (sp2 8.2): the calibration it
     cites, if any, passing for the same model version (DEC-143: none is needed), a score
     strictly above the recorded thresholds and 0.9, the owner's minimum confidence label and
@@ -262,7 +263,8 @@ def recheck(entry: LogEntry, config: Mapping[str, Any] | None,
             return f"auto-judge approval of claim kind {kind} without a passing calibration"
     if after_answers:
         versions = confirmed if payload.get("answer_lineage") else ()
-        why = cited_answers_problem(payload, answers or {}, "auto-judge", versions, history=history)
+        why = cited_answers_problem(payload, answers or {}, "auto-judge", versions,
+                                    history=history, landed=landed)
         if why:
             return why
     elif payload.get("prompt_digest") not in prompts:
