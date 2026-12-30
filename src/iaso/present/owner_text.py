@@ -425,6 +425,16 @@ NOT_AN_ANSWER = ('The owner replied to the question "{question}" in their own wo
                  "That is not an answer: nothing was closed and the question stays open. Answer "
                  "what they asked, or make the change they asked for, then ask the same "
                  "question again through the question tool, with that change made.")
+LEFT_TO_AGENT = ('The owner left "{question}" to you: "{said}". Decide it now{best}, never ask it '
+                 "again, and say in one line of your reply what you took, as your choice, not "
+                 "theirs.")
+LEFT_BEST = ', taking what you recommended ("{option}") unless you know better since'
+LEFT_NEEDS_THEM = ('The owner answered "{said}" to "{question}". It stays open: only they can say '
+                   "{why}. Say so in one line of your reply, and do not ask it again now.")
+SEEN_WORKING = "whether they saw it working"
+WHICH_HOLDS = "which version holds"
+LET_THROUGH = "what may be let through"
+LARGER_MODEL = "whether a larger model may run"
 CONFIRM_HEADER = "Your answer"
 CONFIRM_QUESTION = ('You answered "{said}" to the question "{question}" iaso is not sure it '
                     "understood. It reads your answer as: {reading}\n\nIs that what you meant?")
