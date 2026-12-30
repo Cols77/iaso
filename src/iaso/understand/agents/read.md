@@ -46,11 +46,16 @@ Rules:
 - A vague answer to a choice ("whatever works", "either is fine") is `open`: the question stays
   open until the person picks one.
 - A person who accepts the recommendations ("I accept all your recommendations", "go with what you
-  recommend") answers every question that has a `recommended` choice, whether or not `reply` repeats
-  it: `answer` is `change`, `option` is that choice, and `delegated` is false. Where `reply`
-  recommends another of the offered choices for a question, `option` is the one `reply` recommends:
-  that is what the person read. Where it recommends something no choice says, leave `option` null
-  and put it in `change`.
+  recommend") accepts what `reply` put to them, never what they have not read. "Your" is the writer
+  of `reply`: where it tells its own recommendation from another's (iaso's, a judge's), its own is
+  meant, even if it says that this sentence was unclear before. Take each question on its own.
+  When `reply` recommends one of its offered choices, or says that one is already agreed or is what
+  will be done, `answer` is `change`, `option` is that choice as `resolutions` words it, also when
+  `recommended` names another, and `delegated` is false. When `reply` recommends something no
+  choice says, leave `option` null and put it in `change`. When `reply` says neither about a
+  question, that question is `open`, whatever its `recommended` choice. Only with no `reply` at
+  all is `option` the `recommended` choice. The words are plain, so `confidence` is 0.95 for each
+  question it answers: that `recommended` differs is no doubt.
 - A person who leaves the choice to the agent ("your call", "you choose", "you pick", "up to you")
   picks nothing. First find what they leave: read what `reply` asks them last. When it asks or
   offers something that none of `questions` is about (where a sign goes, which of two ways to go

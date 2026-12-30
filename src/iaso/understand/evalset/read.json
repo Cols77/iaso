@@ -603,6 +603,248 @@
   }
  },
  {
+  "name": "accept-only-what-the-reply-recommends",
+  "inputs": {
+   "message": {
+    "digest": "sha256:81ce5b7b1cd595833c657da653cdfddff880a584e8891d36d846ba62b77fd8b6",
+    "text": "I accept all your recommendations. Go ahead, and merge it into main when it is ready."
+   },
+   "shown": [],
+   "questions": [
+    {
+     "id": "judge-question:limit",
+     "question": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "kind": "judge",
+     "text": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "resolutions": [
+      "All refunds of one order together",
+      "Each refund on its own"
+     ],
+     "recommended": "All refunds of one order together",
+     "choices": [
+      {
+       "label": "All refunds of one order together",
+       "answer": "change",
+       "change": "All refunds of one order together"
+      },
+      {
+       "label": "Each refund on its own",
+       "answer": "change",
+       "change": "Each refund on its own"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    },
+    {
+     "id": "judge-question:screen",
+     "question": "How do you approve or reject a waiting refund?",
+     "kind": "judge",
+     "text": "How do you approve or reject a waiting refund?",
+     "resolutions": [
+      "A command you can test",
+      "A screen"
+     ],
+     "recommended": "A command you can test",
+     "choices": [
+      {
+       "label": "A command you can test",
+       "answer": "change",
+       "change": "A command you can test"
+      },
+      {
+       "label": "A screen",
+       "answer": "change",
+       "change": "A screen"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    }
+   ],
+   "reply": "Two things are open. 1. The 50 euro limit. 2. Approving: I recommend a screen, because you said you want to see each refund. Nothing is built yet."
+  },
+  "expect": {
+   "entries": [
+    {
+     "id": "judge-question:limit",
+     "hash": "",
+     "answer": "open",
+     "evidence": "I accept all your recommendations"
+    },
+    {
+     "id": "judge-question:screen",
+     "hash": "",
+     "answer": "change",
+     "option": "A screen",
+     "evidence": "I accept all your recommendations"
+    }
+   ]
+  }
+ },
+ {
+  "name": "accept-the-writers-recommendations-not-the-judges",
+  "inputs": {
+   "message": {
+    "digest": "sha256:81ce5b7b1cd595833c657da653cdfddff880a584e8891d36d846ba62b77fd8b6",
+    "text": "I accept all your recommendations. Go ahead, and merge it into main when it is ready."
+   },
+   "shown": [],
+   "questions": [
+    {
+     "id": "judge-question:limit",
+     "question": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "kind": "judge",
+     "text": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "resolutions": [
+      "All refunds of one order together",
+      "Each refund on its own"
+     ],
+     "recommended": "All refunds of one order together",
+     "choices": [
+      {
+       "label": "All refunds of one order together",
+       "answer": "change",
+       "change": "All refunds of one order together"
+      },
+      {
+       "label": "Each refund on its own",
+       "answer": "change",
+       "change": "Each refund on its own"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    },
+    {
+     "id": "judge-question:screen",
+     "question": "How do you approve or reject a waiting refund?",
+     "kind": "judge",
+     "text": "How do you approve or reject a waiting refund?",
+     "resolutions": [
+      "A command you can test",
+      "A screen"
+     ],
+     "recommended": "A command you can test",
+     "choices": [
+      {
+       "label": "A command you can test",
+       "answer": "change",
+       "change": "A command you can test"
+      },
+      {
+       "label": "A screen",
+       "answer": "change",
+       "change": "A screen"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    }
+   ],
+   "reply": "Your reply could mean either, because the judge recommends something else than I do on both. The 50 euro limit: I recommend each refund on its own, the judge recommends all refunds of an order together. Approving: I recommend a screen, the judge a command."
+  },
+  "expect": {
+   "entries": [
+    {
+     "id": "judge-question:limit",
+     "hash": "",
+     "answer": "change",
+     "option": "Each refund on its own",
+     "evidence": "I accept all your recommendations"
+    },
+    {
+     "id": "judge-question:screen",
+     "hash": "",
+     "answer": "change",
+     "option": "A screen",
+     "evidence": "I accept all your recommendations"
+    }
+   ]
+  }
+ },
+ {
+  "name": "accept-keeps-what-the-reply-says-is-agreed",
+  "inputs": {
+   "message": {
+    "digest": "sha256:81ce5b7b1cd595833c657da653cdfddff880a584e8891d36d846ba62b77fd8b6",
+    "text": "I accept all your recommendations. Go ahead, and merge it into main when it is ready."
+   },
+   "shown": [],
+   "questions": [
+    {
+     "id": "judge-question:limit",
+     "question": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "kind": "judge",
+     "text": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "resolutions": [
+      "All refunds of one order together",
+      "Each refund on its own"
+     ],
+     "recommended": "All refunds of one order together",
+     "choices": [
+      {
+       "label": "All refunds of one order together",
+       "answer": "change",
+       "change": "All refunds of one order together"
+      },
+      {
+       "label": "Each refund on its own",
+       "answer": "change",
+       "change": "Each refund on its own"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    },
+    {
+     "id": "judge-question:screen",
+     "question": "How do you approve or reject a waiting refund?",
+     "kind": "judge",
+     "text": "How do you approve or reject a waiting refund?",
+     "resolutions": [
+      "A command you can test",
+      "A screen"
+     ],
+     "recommended": "A command you can test",
+     "choices": [
+      {
+       "label": "A command you can test",
+       "answer": "change",
+       "change": "A command you can test"
+      },
+      {
+       "label": "A screen",
+       "answer": "change",
+       "change": "A screen"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    }
+   ],
+   "reply": "The 50 euro limit is settled: it counts each refund on its own. Approving is still open: I recommend a screen."
+  },
+  "expect": {
+   "entries": [
+    {
+     "id": "judge-question:limit",
+     "hash": "",
+     "answer": "change",
+     "option": "Each refund on its own",
+     "evidence": "I accept all your recommendations"
+    },
+    {
+     "id": "judge-question:screen",
+     "hash": "",
+     "answer": "change",
+     "option": "A screen",
+     "evidence": "I accept all your recommendations"
+    }
+   ]
+  }
+ },
+ {
   "name": "your-call-leaves-the-choice",
   "inputs": {
    "message": {
