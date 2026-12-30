@@ -135,6 +135,40 @@ def test_your_call_takes_the_recommendations_as_iasos_choice_never_the_owners(re
     assert len(judge.open_questions(open_core(resumed[1]), SESSION)) == 1
 
 
+def test_the_judge_is_told_what_was_left_until_the_owner_takes_it_back(resumed) -> None:
+    """A contradicting pair, 2026-12-30: the agent kept the other option and the judge asked the
+    owner the very point they had left, in new words."""
+    said = "Your call, as long as I hear of it the same day."
+    _say(resumed, said, delegated=True, evidence="Your call")
+    there = open_core(resumed[1])
+    (entry,) = judge.entries_for(there, ["SR-001"])
+    assert [(p["question"], p["recommended"], p["said"]) for p in entry["left"]] == [
+        (q, best, said) for q, (best, _) in QUESTIONS.items()]
+    assert cmd_question.run("question", ["--root", str(resumed[1]), "--session", SESSION,
+                                         "reopen", next(iter(QUESTIONS))[:30]]) == 0
+    (entry,) = judge.entries_for(open_core(resumed[1]), ["SR-001"])
+    assert [p["question"] for p in entry["left"]] == list(QUESTIONS)[1:]
+
+
+def test_a_point_left_on_a_decision_reaches_the_requirement_it_decides(
+        repo: Path, write_record) -> None:
+    core = make_core(repo, write_record, [record_text(1)])
+    write_record(core.root, """---
+id: DEC-001
+title: How refunds are approved
+question: How are refunds approved?
+chosen: a command
+links:
+- kind: decides
+  to: SR-001
+---
+""")
+    judge.withdraw(core, SESSION, "how?", judge.LEFT, option="A command", said="your call",
+                   kept={"question": "How?", "principle": "how", "records": [{"id": "DEC-001"}]})
+    entries = judge.entries_for(open_core(core.root), ["SR-001", "DEC-001"])
+    assert [e["left"][0]["recommended"] for e in entries] == ["A command", "A command"]
+
+
 def test_left_to_iaso_without_a_recommendation_leaves_the_question_open(
         repo: Path, write_record) -> None:
     from understand.test_read_job import open_question

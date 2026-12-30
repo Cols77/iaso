@@ -750,5 +750,240 @@
   "expect": {
    "entries": []
   }
+ },
+ {
+  "name": "your-call-with-nothing-recommended",
+  "inputs": {
+   "message": {
+    "digest": "sha256:f36a5bb2ada00b781e1d412bc85e5da06a7c28258d3f2df6440186e241661190",
+    "text": "Your call."
+   },
+   "shown": [],
+   "questions": [
+    {
+     "id": "judge-question:limit",
+     "question": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "kind": "judge",
+     "text": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "resolutions": [
+      "All refunds of one order together",
+      "Each refund on its own"
+     ],
+     "choices": [
+      {
+       "label": "All refunds of one order together",
+       "answer": "change",
+       "change": "All refunds of one order together"
+      },
+      {
+       "label": "Each refund on its own",
+       "answer": "change",
+       "change": "Each refund on its own"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    }
+   ]
+  },
+  "expect": {
+   "entries": [
+    {
+     "id": "judge-question:limit",
+     "hash": "",
+     "answer": "open",
+     "option": null,
+     "evidence": "Your call",
+     "delegated": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "no-preference-the-agent-may-choose",
+  "inputs": {
+   "message": {
+    "digest": "sha256:9690ebc5463a6c436a9ca4bfcfb304336ff557e93a004a8ff31c2b7f7594260e",
+    "text": "It does not matter to me, the agent may choose."
+   },
+   "shown": [],
+   "questions": [
+    {
+     "id": "judge-question:limit",
+     "question": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "kind": "judge",
+     "text": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "resolutions": [
+      "All refunds of one order together",
+      "Each refund on its own"
+     ],
+     "recommended": "All refunds of one order together",
+     "choices": [
+      {
+       "label": "All refunds of one order together",
+       "answer": "change",
+       "change": "All refunds of one order together"
+      },
+      {
+       "label": "Each refund on its own",
+       "answer": "change",
+       "change": "Each refund on its own"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    }
+   ]
+  },
+  "expect": {
+   "entries": [
+    {
+     "id": "judge-question:limit",
+     "hash": "",
+     "answer": "change",
+     "option": "All refunds of one order together",
+     "evidence": "the agent may choose",
+     "delegated": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "the-agent-may-choose-with-a-limit",
+  "inputs": {
+   "message": {
+    "digest": "sha256:7bfdb88955ad9e0a03d69be528aa8bfaff3eb8f1d4b288109fbb362380e96d8d",
+    "text": "The limit does not matter to me; the agent may choose, as long as I hear about a waiting refund the same day."
+   },
+   "shown": [],
+   "questions": [
+    {
+     "id": "judge-question:limit",
+     "question": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "kind": "judge",
+     "text": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "resolutions": [
+      "All refunds of one order together",
+      "Each refund on its own"
+     ],
+     "recommended": "All refunds of one order together",
+     "choices": [
+      {
+       "label": "All refunds of one order together",
+       "answer": "change",
+       "change": "All refunds of one order together"
+      },
+      {
+       "label": "Each refund on its own",
+       "answer": "change",
+       "change": "Each refund on its own"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    }
+   ]
+  },
+  "expect": {
+   "entries": [
+    {
+     "id": "judge-question:limit",
+     "hash": "",
+     "answer": "change",
+     "option": "All refunds of one order together",
+     "evidence": "the agent may choose",
+     "delegated": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "no-preference-pick-one",
+  "inputs": {
+   "message": {
+    "digest": "sha256:1f75b23d8295242b7de4ba72ab1e8f6661433d6a99683eed974867b2865ee1e6",
+    "text": "I have no preference, pick one."
+   },
+   "shown": [],
+   "questions": [
+    {
+     "id": "judge-question:limit",
+     "question": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "kind": "judge",
+     "text": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "resolutions": [
+      "All refunds of one order together",
+      "Each refund on its own"
+     ],
+     "recommended": "All refunds of one order together",
+     "choices": [
+      {
+       "label": "All refunds of one order together",
+       "answer": "change",
+       "change": "All refunds of one order together"
+      },
+      {
+       "label": "Each refund on its own",
+       "answer": "change",
+       "change": "Each refund on its own"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    }
+   ]
+  },
+  "expect": {
+   "entries": [
+    {
+     "id": "judge-question:limit",
+     "hash": "",
+     "answer": "change",
+     "option": "All refunds of one order together",
+     "evidence": "pick one",
+     "delegated": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "not-sure-stays-open",
+  "inputs": {
+   "message": {
+    "digest": "sha256:bd5c47939c8e582886685c927d0c840678d1b8fbeb6b034a8128d9cfb927edea",
+    "text": "Not sure."
+   },
+   "shown": [],
+   "questions": [
+    {
+     "id": "judge-question:limit",
+     "question": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "kind": "judge",
+     "text": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "resolutions": [
+      "All refunds of one order together",
+      "Each refund on its own"
+     ],
+     "recommended": "All refunds of one order together",
+     "choices": [
+      {
+       "label": "All refunds of one order together",
+       "answer": "change",
+       "change": "All refunds of one order together"
+      },
+      {
+       "label": "Each refund on its own",
+       "answer": "change",
+       "change": "Each refund on its own"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    }
+   ]
+  },
+  "expect": {
+   "entries": []
+  }
  }
 ]

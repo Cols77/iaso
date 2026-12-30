@@ -12,7 +12,7 @@ from understand.test_read_job import make_core, record_text
 
 from iaso.api import open_core
 from iaso.present import owner_text
-from iaso.understand import cmd_clarify, cmd_question, judge
+from iaso.understand import cmd_clarify, cmd_question, files, judge
 
 pytestmark = pytest.mark.sr("SR-468")
 
@@ -48,7 +48,7 @@ def reader(monkeypatch):
         q, = job.inputs["questions"]
         best = q.get("recommended")
         return {"entries": [{"id": q["id"], "hash": "", "answer": "change" if best else "open",
-                             "option": best, "delegated": bool(best), "change": None,
+                             "option": best, "delegated": True, "change": None,
                              "evidence": job.inputs["message"]["text"], "confidence": .95}]}
     fake = FakeDispatcher(script=script)
     monkeypatch.setattr("iaso.understand.dispatch.configured", lambda *a, **k: fake)
@@ -77,12 +77,46 @@ def test_your_call_closes_the_question_as_iasos_choice(
     assert len(judge.open_questions(open_core(there.root), SESSION)) == 1
 
 
-@pytest.mark.parametrize("kind", ["nothing recommended", "not the judge's"])
-def test_your_call_settles_no_other_question(repo, hook_input, core, reader, kind):
-    q = ask(core, best=BEST) if kind == "nothing recommended" else question("Merge it now?")
+def test_a_question_of_the_judges_with_nothing_recommended_stays_open(
+        repo, hook_input, core, reader):
+    q = ask(core, best=BEST)
     line = reply(repo, hook_input, CALL, q)
-    assert line == owner_text.NOT_AN_ANSWER.format(question=q["question"], said=CALL)
-    assert not [e for e in open_core(repo).events() if e.kind == "question-withdrawn"]
+    assert line == owner_text.NOT_AN_ANSWER.format(question=LIMIT, said=CALL)
+    assert len(judge.open_questions(open_core(repo), SESSION)) == 1
+
+
+@pytest.mark.parametrize("best", [BEST, f"{BEST} (Recommended)"])
+def test_the_agents_own_question_is_decided_and_never_asked_again(
+        repo, hook_input, core, reader, best):
+    line = reply(repo, hook_input, CALL, question("Which name should the button have?", best))
+    assert "Decide it now" in line and "never ask it again" in line and "your choice" in line
+    assert ("taking what you recommended" in line and BEST in line) is ("(Rec" in best)
+    logged, = _answers(repo)
+    assert logged.payload["non_answer"] is True, "nothing is logged as the owner's choice"
+
+
+@pytest.mark.parametrize(("name", "why"), [
+    ("proof_questions.json", owner_text.SEEN_WORKING),
+    ("conflict_questions.json", owner_text.WHICH_HOLDS),
+    ("early_questions.json", owner_text.WHICH_HOLDS),
+    ("waiver_questions.json", owner_text.LET_THROUGH)])
+def test_what_only_the_owner_can_say_stays_open_with_the_reason(
+        repo, hook_input, core, reader, name, why):
+    q = question("Did you see SR-001 working?" if "proof" in name else "Which one should hold?")
+    path = files.session_dir(repo, SESSION) / name
+    filed = [{"key": judge.question_key(q["question"]), "record": "SR-001"}]
+    files.write_json_atomic(path, filed)
+    line = reply(repo, hook_input, CALL, q)
+    assert line == owner_text.LEFT_NEEDS_THEM.format(question=q["question"], said=CALL, why=why)
+    assert files.read_json(path) == filed
+
+
+def test_a_larger_model_waits_for_the_owners_own_pick(
+        repo, hook_input, core, reader, monkeypatch):
+    q = question("Which model should try this next?")
+    monkeypatch.setattr("iaso.debug.open_cases", lambda *a, **k: [{"id": "x", "question": q}])
+    monkeypatch.setattr("iaso.understand.selfdebug.resume_picked", lambda *a, **k: [])
+    assert owner_text.LARGER_MODEL in reply(repo, hook_input, CALL, q)
 
 
 def test_two_left_at_once_are_not_both_taken_when_they_contradict():
