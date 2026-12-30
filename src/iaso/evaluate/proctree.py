@@ -1,8 +1,8 @@
-"""Run a host's agent so that one that does not finish leaves nothing running (report-5b13d05e).
+"""Run a host's agent so that one that runs out of time leaves nothing running (report-5b13d05e).
 
 ``subprocess.run`` ends only the process it started; the agent's own commands (its test runs) go
-on. Here they are all ended when the time runs out or the call is interrupted. The agent stays in
-iaso's process group, so Ctrl-C and a kill of the whole group still reach it."""
+on. Here they are all ended when the time runs out. The agent stays in iaso's process group, so
+Ctrl-C and a kill of the whole group still reach it."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ MARKER = "IASO_CALL_TREE"
 
 def run(argv: Sequence[str], *, input: str | None = None, timeout: float | None = None,
         env: dict[str, str] | None = None, **options: Any) -> subprocess.CompletedProcess[str]:
-    """``subprocess.run`` with captured UTF-8 text, ending the whole tree on any exception."""
+    """``subprocess.run`` with captured UTF-8 text, ending the whole tree on a timeout."""
     mark = uuid.uuid4().hex
     env = {**(os.environ if env is None else env), MARKER: mark}
     with subprocess.Popen(argv, stdin=subprocess.PIPE if input is not None else None,
@@ -28,8 +28,11 @@ def run(argv: Sequence[str], *, input: str | None = None, timeout: float | None 
                           encoding="utf-8", env=env, **options) as process:
         try:
             out, err = process.communicate(input, timeout=timeout)
-        except BaseException:
+        except subprocess.TimeoutExpired:
             _end_tree(process, mark)
+            raise
+        except BaseException:   # as subprocess.run: only the process it started
+            process.kill()
             raise
     return subprocess.CompletedProcess(argv, process.returncode, out, err)
 
