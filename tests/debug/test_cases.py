@@ -197,3 +197,30 @@ def test_ex1_one_cause_seen_by_two_processes_is_one_case(repo: Path) -> None:
         debug.hook_error(repo, "stop", f'File "x.py", line 3\nPermissionError: '
                                        f"'.status.json.{pid}.tmp' -> 'status.json'")
     assert len(debug.open_cases(repo)) == 1
+
+
+OPEN = "the check before building is open in session {} but the log has no record of it"
+A, B = "01a2147a-ca23-7681-b7f2-d3093f01668a", "0081d97f-9a1f-40f9-9955-c2b388c26d5e"
+
+
+def _opened(root: Path, detail: str, session: str) -> None:
+    debug.open_case(root, id=f"validate-{debug._same(detail)}", kind="validate", target="gate",
+                    detail=detail, session=session)
+
+
+def test_one_failure_met_by_two_sessions_is_one_case_that_names_both(repo: Path) -> None:
+    for session in (A, B, B, A):
+        _opened(repo, OPEN.format(session), session)
+    (case,) = debug.all_cases(repo)
+    assert case["session"] == A and A in case["detail"]
+    assert [(s["session"], s["ids"]) for s in case["seen"]] == [(B, [B])]
+    sha = "sha256:" + "ab" * 32
+    assert debug._same(f"no entry {sha}") == debug._same("no entry sha256:" + "cd" * 32)
+
+
+def test_two_failures_that_differ_in_a_file_or_record_name_stay_apart(repo: Path) -> None:
+    texts = ["gate.py: no record", "gates.py: no record", "INT-1 is open", "SR-1 is open",
+             "case deadbeef failed", "case cafebabe failed"]
+    for text in texts:
+        _opened(repo, text, A)
+    assert sorted(c["detail"] for c in debug.all_cases(repo)) == sorted(texts)

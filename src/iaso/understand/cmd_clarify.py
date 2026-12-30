@@ -54,6 +54,10 @@ ASK_QUESTIONS = ("Ask these {n} questions with the question tool, all at once, n
 REWORD_FIRST = ("{n} of them use iaso's own words (`reword: true`): reword those before asking, "
                 "with no record id or iaso term.")
 UNMATCHED = "Ask these questions as given; the last answer matched none of them."
+READING = ("iaso is still reading the owner's message as an answer to its open questions: ask "
+           "none of them, and run iaso clarify --wait again in a few seconds")
+LEFT_TO_IASO = ('The owner left "{question}" to iaso, which takes: {option}. Build that, and list '
+                "it in your reply as iaso's choice, not theirs.")
 JUDGING = ("iaso's judge is still reading the records in the background; go on with the "
            "work: its questions reach you as text.")
 APPROVED = "approved on your behalf: {title} (judge-approved, {by}, {score})"
@@ -199,6 +203,11 @@ def _judged(core: Any, session: str, digest: str, at: str, turn: str = "") -> Ou
         worker.start_detached(root, session)
     said = [e for e in core.events() if e.kind == "question-answer"
             and e.payload.get("session") == session and e.at >= (turn or at)]
+    from iaso.understand import read
+
+    if read.reading(root, session, digest):     # what it asks may just have been answered
+        worker.start_detached(root, session)
+        return Outcome("waiting", digest, [READING])
     questions = _open_questions(core, session)   # SR-336 EX-2: less study-held
     failed = [j for j in since if j.kind == "judge"    # a failed push-back keeps the question
               and (r := result_of(root, session, j.id)) is not None and r.status == "error"]
@@ -209,7 +218,17 @@ def _judged(core: Any, session: str, digest: str, at: str, turn: str = "") -> Ou
     if questions:
         return _ask(core, session, digest, questions, [e.payload for e in said if e.at >= at])
     return Outcome("ready", digest, [READY, *([JUDGING] if pending else []),
-                                     *_approved(core, at)])
+                                     *_left(core, digest), *_approved(core, at)])
+
+
+def _left(core: Any, digest: str) -> list[str]:
+    """What the owner left to iaso in this message, with what iaso took."""
+    from iaso.understand import judge
+
+    return [LEFT_TO_IASO.format(question=" ".join(str(p["kept"].get("question") or "").split()),
+                                option=p.get("option"))
+            for e in core.events() if e.kind == "question-withdrawn"
+            and (p := e.payload).get("reason") == judge.LEFT and p.get("source") == digest]
 
 
 def _ask(core: Any, session: str, digest: str, questions: list[Mapping[str, Any]],
