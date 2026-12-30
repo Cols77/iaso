@@ -8,11 +8,15 @@ why, the why often quoting the owner's answer).
 An answer is the owner's words as much as a typed message: what they chose in one is asked for,
 and a point one settles is neither beyond nor open. A decision records such a choice: a point it
 settles is not a gap.
+A choice the owner left to the agent ("you may choose", "it does not matter to me") is settled
+too: ask neither what to choose nor how that choice will be checked.
 The intent's `problem` holds the owner's answers on the problem: `who` it is for, the `situation`,
 what `hurts`, what `success` looks like, what is `out_of_scope`. When the loop drew its design,
 `design` is the page the owner saw, `design_answers` what they said of each sketch,
 `design_comments` their comments on its parts (their own words), and `vocabulary` the project's
 words with their agreed meanings.
+What `success` says of life after delivery (fewer mails, less time lost) is why the owner wants
+it, not a part to build: never ask how it will be measured, unless the owner asked to measure it.
 
 Name, as findings:
 - uncovered: a part of the owner's words no requirement or example covers;
