@@ -30,6 +30,8 @@ from iaso.paths import state_dir
 LIVE_S = 600          # without `claude agents`: a session folder written within this is live
 GOAL_CHARS = 100
 STAMP = "iaso-loops.stamp"
+SHARED = "iaso-loops.json"
+SHARED_S = 30         # a kept list older than this is made again: who is live moves no stamp
 KINDS = ("intent", "debug", "evaluate")
 _HEX = re.compile(r"[0-9a-f]{6,}")
 _REOPEN = re.compile(r"\bre-?open|\bopen\b.*\bagain\b|\bresume\b", re.I)
@@ -285,6 +287,35 @@ def listing(root: Path, *, agents: Mapping[str, Any] | None = None,
     return {"rows": rows, "live": sum(c["live"] for c in counts.values()),
             "idle": sum(c["idle"] for c in counts.values()), "stamp": _stamp(Path(root)),
             "counts": counts}
+
+
+def shared(root: Path) -> dict[str, Any]:
+    """``listing`` for the panels: every open window asks when the stamp moves, so the first one
+    makes the list and the others wait for it and take it from the git common dir."""
+    from iaso.awareness import gitfiles
+    from iaso.debug import _locked
+
+    common = gitfiles.common_dir(Path(root))
+    if common is None:
+        return listing(root)
+    path = common / SHARED
+    with _locked(path, pause=0.2):
+        try:
+            seen = (common / STAMP).read_text("utf-8")
+        except OSError:
+            return listing(root)      # no loop was ever written
+        try:
+            kept = json.loads(path.read_text("utf-8"))
+            if kept["seen"] == seen and 0 <= time.time() - kept["at"] <= SHARED_S:
+                return dict(kept["data"])
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        data = listing(root)
+        try:
+            path.write_text(json.dumps({"seen": seen, "at": time.time(), "data": data}), "utf-8")
+        except OSError:
+            pass                      # the next window makes its own
+        return data
 
 
 def find(rows: list[dict[str, Any]], words: str) -> dict[str, Any]:
