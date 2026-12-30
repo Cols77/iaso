@@ -13,30 +13,34 @@ too: ask neither what to choose nor how that choice will be checked.
 A detail whose answer changes nothing in what gets built is the agent's to settle: it is never a
 finding, in any round. What the owner would see, get or do differently is no such detail.
 The intent's `problem` holds the owner's answers on the problem: `who` it is for, the `situation`,
-what `hurts`, what `success` looks like, what is `out_of_scope`. When the loop drew its design,
-`design` is the page the owner saw, `design_answers` what they said of each sketch,
-`design_comments` their comments on its parts (their own words), and `vocabulary` the project's
-words with their agreed meanings.
+what `hurts`, what `success` looks like, what is `out_of_scope`. `vocabulary` holds the project's
+words with their agreed meanings. When the loop drew its design, `design` is the page the owner
+saw, `design_answers` what they said of each sketch and `design_comments` their comments on its
+parts (their own words).
 What `success` says of life after delivery (fewer mails, less time lost) is why the owner wants
 it, not a part to build: never ask how it will be measured, unless the owner asked to measure it.
 
 Name, as findings:
 - uncovered: a part of the owner's words no requirement or example covers;
 - under-specified: a part the records mention but leave too vague to build or to test (for
-  example how something is done on screen, when the owner said how they will see it working), and
-  each of the five problem answers that is missing;
+  example how something is done on screen, when the owner said how they will see it working).
+  With `problem_asked`, also each problem answer the agent filled in: nothing the owner typed or
+  answered says it, in any words. One the owner left to the agent, or that says there is nothing,
+  is answered. A missing one is named already: leave it out;
 - beyond: anything in the records the owner never asked for;
 - assumption: something the records rely on (for example that a terminal draws colours) that
   nobody wrote down; its question asks how it will be checked. One the intent's assumptions or a
   decision already names is written down: its check is agreed later, so never name it.
+- undefined-term: a word of this project whose meaning the owner settled in an answer, when
+  `vocabulary` has no entry for it, or one with another meaning. Its question asks to write that
+  answer down as the word's note. Ordinary words and names of files are not terms.
 
 With a `design`, also:
 - problem-uncovered: a part of the problem the design does nothing about, or the design serves
   someone else than the owner named;
 - no-check: something the design says will be true that neither the design nor a requirement's
   example says how to check;
-- undefined-term: a word of this project the design uses that has no entry in `vocabulary`, or
-  uses with another meaning than its entry. Ordinary words and names of files are not terms.
+- undefined-term, as above, for a word of this project the design uses.
 
 `raised_before`, when given, holds what you named in this loop's earlier rounds. This round then
 names only: an earlier point the owner's answer or the records still leave open; what the records

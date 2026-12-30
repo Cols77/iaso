@@ -228,7 +228,10 @@ def test_sr568_the_coverage_judge_sees_the_decisions_on_the_intent(
 
 # SR-569: fit with the live records ---------------------------------------------------------
 
-OLD = {"intent": {"quote": "tasks can recur every 3 days", "title": "Recurring tasks",
+SAID = {"who": "staff", "situation": "weekly chores", "hurts": "they are forgotten",
+        "success": "none is missed", "out_of_scope": "reminders"}   # SR-630
+OLD = {"intent": {"problem": SAID,
+                  "quote": "tasks can recur every 3 days", "title": "Recurring tasks",
                   "readback": "A task can recur: it comes back every N days."},
        "requirements": [{"title": "A recurring task comes back after N days",
                          "statement": "A recurring task is created again N days after it "
@@ -236,7 +239,8 @@ OLD = {"intent": {"quote": "tasks can recur every 3 days", "title": "Recurring t
                          "examples": [{"given": "a task recurs every 3 days",
                                        "when": "it is done on Monday",
                                        "then": "it is created again on Thursday"}]}]}
-NEW = {"intent": {"quote": "a recurring task repeats every few days", "title": "Tasks repeat",
+NEW = {"intent": {"problem": SAID,
+                  "quote": "a recurring task repeats every few days", "title": "Tasks repeat",
                   "readback": "A task repeats: it comes back every N days."},
        "requirements": [{"title": "A task repeats after N days",
                          "statement": "A recurring task is created again N days after it "
@@ -541,17 +545,35 @@ def test_sr634_ex2_ex3_the_judge_reads_the_design_and_its_finding_reaches_the_ow
 
 
 @pytest.mark.sr("SR-630")
-def test_sr630_ex4_the_judge_sees_which_problem_answer_is_missing(
-        intent: Path, models: FakeDispatcher, tmp_path: Path) -> None:
-    from iaso.api import open_core
-    from iaso.capture.capture import capture
-
-    capture(open_core(intent), {"updates": [{"id": "INT-001", "problem": {"who": "adopters"}}]})
+def test_sr630_ex4_a_problem_answer_left_out_or_invented_reaches_the_owner(
+        intent: Path, models: FakeDispatcher, tmp_path: Path, write_record: Any,
+        capsys: pytest.CaptureFixture) -> None:
+    """A topic left out is a plain check; one the agent filled in itself is the judge's to name."""
+    write_record(intent, int_text(1, problem="problem: {who: adopters}\n"))
     models.script = {"coverage": {"findings": []}}
-    _clarify(intent, tmp_path)
-    assert models.ran("coverage")[0].inputs["intent"]["problem"] == {"who": "adopters"}
-    prompt = (REPO_SRC / "understand/agents/coverage.md").read_text("utf-8")
-    assert "each of the five problem answers that is missing" in " ".join(prompt.split())
+    assert _clarify(intent, tmp_path) != 0
+    said = capsys.readouterr().err
+    assert "success" in said and "Who is this for" not in said
+    given = models.ran("coverage")[0].inputs
+    assert given["intent"]["problem"] == {"who": "adopters"} and given["problem_asked"] is True
+    prompt = " ".join((REPO_SRC / "understand/agents/coverage.md").read_text("utf-8").split())
+    assert "each problem answer the agent filled in" in prompt
+
+
+@pytest.mark.sr("SR-637")
+def test_sr637_ex1_the_judge_sees_the_words_with_no_design_and_the_loop_is_told_to_write_them(
+        intent: Path, models: FakeDispatcher, tmp_path: Path) -> None:
+    folder = intent / ".iaso" / "concepts"
+    folder.mkdir()
+    (folder / "tag.md").write_text(
+        "---\ntitle: Tag\nsummary: A fixed category.\nexplains: []\n---\n", encoding="utf-8")
+    models.script = {"coverage": {"findings": []}}
+    assert _clarify(intent, tmp_path) == 0
+    assert models.ran("coverage")[0].inputs["vocabulary"] == [
+        {"term": "Tag", "also": [], "meaning": "A fixed category."}]
+    for base in BASES:
+        text = " ".join((ROOT / base / "iaso-intent/SKILL.md").read_text("utf-8").split())
+        assert "right after the answer write or correct `.iaso/concepts/<word>.md`" in text
 
 
 @pytest.mark.sr("SR-568")

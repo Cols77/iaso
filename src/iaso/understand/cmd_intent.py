@@ -245,13 +245,51 @@ def _find(root: Path, session: str | None, intent: str) -> tuple[Path, dict[str,
         if data.get("intent") is None:
             data["intent"] = intent
             return path, data
+    # 2026-12-30, live: an intent captured anew left the loop on the one it replaces, for good
+    held = [(p, d) for p, d in reversed(found if session else []) if not _passed(d, "build")]
+    for path, data in held:
+        if data["intent"] in _replaced_by(root, intent):
+            _follow(root, data, intent)
+            return path, data
     elsewhere = [r for r in _checkouts(root)[1:] for _p, d in loops(r)
                  if d.get("intent") in (None, intent) and not d.get("handed_to")
                  and not _passed(d, "build")]
+    if held and not elsewhere:
+        old = held[0][1]["intent"]
+        raise LookupError(
+            f"this session's loop is on {old}, not on {intent}. If {intent} only corrects it, put "
+            f"the changes in {old} (capture with \"updates\") and name {old} here; if {intent} "
+            f"replaces it, say so (iaso link {intent} supersedes {old}) and run this again")
     hint = (f"; an open loop is in {elsewhere[0]}: run iaso intent adopt --intent {intent} here"
             if elsewhere else "")
     raise LookupError(f"no open loop for {intent}: iaso intent open comes first{hint}"
                       + ("" if session else " (or name the session with --session)"))
+
+
+def _replaced_by(root: Path, intent: str) -> set[str]:
+    """Every intent ``intent`` replaces, directly or through another."""
+    from iaso.api import open_core
+
+    index = open_core(root).index()
+    gone: set[str] = set()
+    todo = [intent]
+    while todo:
+        record = index.get(todo.pop())
+        new = {link.target.record for link in (record.links if record else ())
+               if link.kind == "supersedes" and link.target.record} - gone
+        gone |= new
+        todo += new
+    return gone
+
+
+def _follow(root: Path, data: dict[str, Any], intent: str) -> None:
+    """The loop goes on with the intent that replaces its own; its work copy's stage keeps."""
+    from iaso import stages
+
+    old, data["intent"] = data["intent"], intent
+    if stages.is_work_copy(root):
+        stages.rename(root, old, intent)
+    print(f"iaso: the loop goes on with {intent}, which replaces {old}", file=sys.stderr)
 
 
 def _passed(data: Mapping[str, Any], stage: str) -> bool:
@@ -768,13 +806,16 @@ def _coverage(core: Any, args: argparse.Namespace, path: Path, data: dict[str, A
     held = data["stages"]["clarify"].get("coverage")
     go = getattr(args, "go", False)
     raised = data.setdefault("coverage_raised", [])
+    asked = levels.level("ask.problem", core.root) == levels.BLOCK
     if go and held is not None:
         found = held
     else:   # a judge that forgot its earlier rounds found something else each time (2026-12-23)
-        found = _stage_judge(core, args, path, data,
-                             extra={"raised_before": list(raised)} if raised else None)
+        found = _stage_judge(core, args, path, data, extra={
+            **({"raised_before": list(raised)} if raised else {}),
+            **({"problem_asked": True} if asked else {})})
         if found is None:
             return False
+        found = (_unanswered(core, args.intent) if asked else []) + found
     if found and not go:
         data["stages"]["clarify"] = {**data["stages"]["clarify"], "coverage": found}
         raised += [{"what": f.get("what"), "question": f.get("question")} for f in found]
@@ -793,6 +834,19 @@ def _coverage(core: Any, args: argparse.Namespace, path: Path, data: dict[str, A
         **data["stages"]["clarify"], "coverage": None if go else found,
         **({"assumptions": [f"assumption: {f.get('what')}" for f in found]} if go else {})}
     return False
+
+
+TOPICS = {"who": "Who is this for?", "situation": "What is the situation they are in today?",
+          "hurts": "What hurts today?", "success": "What does success look like?",
+          "out_of_scope": "What stays out of this change?"}
+
+
+def _unanswered(core: Any, intent: str) -> list[dict[str, Any]]:
+    """SR-630: a plain check, no model: each problem topic the intent holds no answer to."""
+    said = core.index()[intent].fields.get("problem") or {}
+    return [{"kind": "under-specified", "what": f"the problem: {topic.replace('_', ' ')}",
+             "question": question, "options": ["the likeliest answer first", "another reading"]}
+            for topic, question in TOPICS.items() if not said.get(topic)]
 
 
 def _as_question(f: Mapping[str, Any]) -> str:
@@ -1043,7 +1097,10 @@ def _open_preview(root: Path, slug: str) -> None:
     import webbrowser
 
     from iaso.browser.launch import open_design_preview
+    from iaso.evaluate.run import EVAL_JUDGE_ENV
 
+    if EVAL_JUDGE_ENV in os.environ:    # an evaluator's case: nobody looks at its page
+        return
     try:
         open_design_preview(root, slug)
     except (OSError, webbrowser.Error):
