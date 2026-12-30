@@ -6,6 +6,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import shlex
 from pathlib import Path
 
 import pytest
@@ -53,7 +54,7 @@ def _owed(root: Path) -> tuple[list, list]:
 
 def test_the_owner_gets_one_command_and_three_answers(root: Path) -> None:
     asked = _offer(root)
-    assert f"bash {root / SCRIPT}" in asked["question"]
+    assert f"bash {shlex.quote(str(root / SCRIPT))}" in asked["question"]
     assert "it prints thing" in asked["question"] and "nothing prints" in asked["question"]
     assert [o["label"] for o in asked["options"]] == [proof.YES, proof.NO, proof.COULDNT_RUN]
 
