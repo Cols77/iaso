@@ -42,6 +42,16 @@ def git(root: Path, *args: str) -> str:
     return result.stdout
 
 
+def shared_remote(root: Path, holds: str = "") -> str:
+    """The address of a remote for ``root`` whose main holds the commit ``holds``, or nothing."""
+    at = root.parent / f"{root.name}-shared.git"
+    if not at.exists():
+        git(root.parent, "init", "-q", "--bare", "-b", "main", str(at))
+    if holds:
+        git(root, "push", "-q", "--force", "--no-verify", str(at), f"{holds}:refs/heads/main")
+    return str(at)
+
+
 def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption("--browser", action="store_true",
                      help="also collect tests/browser, the browser workspace lane")
