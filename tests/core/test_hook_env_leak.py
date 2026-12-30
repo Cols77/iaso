@@ -134,7 +134,7 @@ def test_the_evaluators_agent_runs_without_the_hook_variables(
         seen.update(kwargs["env"])   # type: ignore[call-overload]
         return subprocess.CompletedProcess(argv, 0, "{}", "")
 
-    monkeypatch.setattr(runmod.subprocess, "run", run)
+    monkeypatch.setattr(runmod.proctree, "run", run)
     for env in (None, dict(os.environ)):   # evaluate passes none, proofcheck its own copy
         seen.clear()
         runmod._claude_call("claude", tmp_path, "hi", model="sonnet", session_id=None,

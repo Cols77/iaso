@@ -56,11 +56,17 @@ Stage A, clarify and integrate, until `iaso intent gate clarify` passes:
   says (its references/exploring.md); a labelled assumption is recorded with
   `iaso decide --question Q --chosen <it> --alt B --recommend <it>`.
 - The problem comes first, one question per question-tool call, even when the request repeats
-  an earlier record (ask that after); then the design sketch before
-  the clarify gate: when the loop has three or more requirements, adds a feature, or touches a
-  screen or another host, draw it as [the design presentation
-  guide](references/design-presentation.md) says under "Sketch". Else pass the gate with
-  `--no-sketch "<why, in one line>"`.
+  an earlier record (ask that after): who it is for, the situation, what hurts, what success
+  looks like, what is out of scope, all five before any detail. Write down only what the owner
+  said; the gate names a topic left out or filled in by you.
+- The project's words: read the titles in `.iaso/concepts/`. A project word of the request that
+  has no note there, or is meant otherwise than its note says: ask which meaning holds, and
+  right after the answer write or correct `.iaso/concepts/<word>.md` (the format is under
+  "Concept notes" in [the design presentation guide](references/design-presentation.md)).
+- Then the design sketch before the clarify gate: when the loop has three or more
+  requirements, adds a feature, or touches a screen or another host, draw it as [the design
+  presentation guide](references/design-presentation.md) says under "Sketch". Else pass the
+  gate with `--no-sketch "<why, in one line>"`.
 - Check each candidate against every live record, confirmed or still proposed:
   `iaso brief --all` lists them, `iaso show <ID>` gives the examples it
   touches, `iaso inflight` the same intent on another branch, and capture prints "may
@@ -89,7 +95,9 @@ Stage A, clarify and integrate, until `iaso intent gate clarify` passes:
   Otherwise, picked: add `--evaluator` to each `iaso proof --plan` of the loop
   (`"evaluator": true` in a capture document's proof). Declined: nothing changes.
 - Capture with `iaso capture --prompt <digest> --file <doc.json>` (`"mode": "escalated"`
-  in the intent for a big one), naming in `supersedes` every record a new one replaces, and in
+  in the intent for a big one). A record of this loop that an answer changes is corrected in
+  place, under `updates`, the intent's own assumptions and problem too: never capture it again
+  as a new one. Name in `supersedes` every earlier record a new one replaces, and in
   `answer_links` each answer of the owner a record rests on: the judge sees no other answer,
   and asks them again what they already settled (iaso-records, references/capture-doc.md).
   A part the owner agrees to put off, here or in a later stage, goes under `later` with why:

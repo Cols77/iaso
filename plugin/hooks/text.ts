@@ -80,6 +80,8 @@ export const T = {
   settingsAgentWhy: 'The provider each coding agent\'s sessions use, over the settings order.',
   settingsSelfFixWhy: 'What a failed fix round does when nobody is there to pick:',
   settingsEvaluatorWhy: 'Whether an independent evaluator checks every proof:',
+  settingsChecksWhy: 'How strictly iaso checks work on this machine, whichever agent does it:',
+  settingsChecksOwn: (n: number) => (n === 1 ? '1 check or family keeps its own level' : `${n} checks or families keep their own level`),
   settingsPart: { judge: 'confirms records', reader: 'reads your messages', verdict: 'decides each turn',
     repin: 're-ties code links', diagnose: 'finds a fault\'s cause', fixer: 'fixes iaso itself',
     evaluator: 'checks proofs', workflow: 'runs workflow agents' } as Record<string, string>,
