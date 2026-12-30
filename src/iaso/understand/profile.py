@@ -104,9 +104,11 @@ def answered(core: Any, session: str, entries: Sequence[dict[str, Any]],
 
 
 def _git(root: Path | str, *args: str) -> str:
+    from iaso import gitrun
+
     try:
-        return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True,
-                              encoding="utf-8", timeout=10).stdout.strip()
+        return gitrun.run(["git", *args], cwd=root, capture_output=True, text=True,
+                          encoding="utf-8", timeout=10).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return ""
 

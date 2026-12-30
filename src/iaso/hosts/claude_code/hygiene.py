@@ -14,6 +14,8 @@ import subprocess
 import threading
 from pathlib import Path
 
+from iaso import gitrun
+
 GIT_TIMEOUT_S = 0.8
 _OPERATIONS = (("rebase-merge", "rebase"), ("rebase-apply", "rebase"),
                ("CHERRY_PICK_HEAD", "cherry-pick"), ("REVERT_HEAD", "revert"),
@@ -93,7 +95,7 @@ class TreeScan:
 
     def _run(self) -> None:
         try:
-            result = subprocess.run(
+            result = gitrun.run(
                 ["git", "status", "--porcelain=v2", "--untracked-files=no"], cwd=self.root,
                 capture_output=True, text=True, encoding="utf-8", errors="replace",
                 timeout=self.timeout, check=False)

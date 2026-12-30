@@ -20,9 +20,11 @@ def digest(value: Any) -> str:
 
 
 def git(root: Path, *args: str) -> str:
+    from iaso import gitrun
+
     try:
-        run = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True,
-                             encoding="utf-8", errors="replace", timeout=5)
+        run = gitrun.run(["git", *args], cwd=root, capture_output=True, text=True,
+                         encoding="utf-8", errors="replace", timeout=5)
     except (OSError, subprocess.SubprocessError):
         return ""
     return run.stdout.strip() if run.returncode == 0 else ""

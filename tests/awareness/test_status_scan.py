@@ -160,14 +160,14 @@ def test_the_merged_check_is_not_one_git_process_per_branch(
         run_git(main, "checkout", "-q", "main")
         run_git(main, "merge", "-q", "--no-ff", "--no-verify", "--no-edit", f"old-{n}")
     ran: list[str] = []
-    real = subprocess.run
+    real = subprocess.Popen     # every git process, however it is started
 
     def run(args, *a, **k):
         if args[0] == "git":
             ran.append(args[1])
         return real(args, *a, **k)
 
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "Popen", run)
     lines = status_section(open_core(main))
     assert not any("old-" in line for line in lines), lines
     assert "merge-base" not in ran, ran

@@ -20,6 +20,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from iaso import gitrun
 from iaso.contracts import NodeEvidence
 from iaso.normalize import canonical_json, file_digest, sha256_bytes
 
@@ -64,8 +65,8 @@ def closure_digest(pairs: Iterable[tuple[str, str]]) -> str:
 
 def _git(root: Path, *args: str) -> str | None:
     try:
-        out = subprocess.run(["git", *args], cwd=root, capture_output=True, timeout=10,
-                             stdin=subprocess.DEVNULL)
+        out = gitrun.run(["git", *args], cwd=root, capture_output=True, timeout=10,
+                         stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if out.returncode != 0:

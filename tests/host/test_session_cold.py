@@ -223,15 +223,16 @@ def test_git_called_once(repo: Path, hook_input, roomy, monkeypatch) -> None:
     """One git status pass for the whole start, however many steps want the tree."""
     from fakes import FakeVerify
 
-    real = subprocess.run
     seen: list[list[str]] = []
+
+    real = subprocess.Popen     # every git process, however it is started
 
     def spy(args, *a, **k):
         if isinstance(args, list) and args[:1] == ["git"]:
             seen.append(args)
         return real(args, *a, **k)
 
-    monkeypatch.setattr(subprocess, "run", spy)
+    monkeypatch.setattr(subprocess, "Popen", spy)
     _start(repo, hook_input, verify=FakeVerify())
     assert len([a for a in seen if a[1] == "status"]) == 1, seen
 

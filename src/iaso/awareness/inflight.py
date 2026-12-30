@@ -101,9 +101,11 @@ def _canonical(data: Mapping[str, Any]) -> bytes:
 
 
 def _git(root: Path, *args: str, stdin: bytes | None = None) -> tuple[int, bytes]:
+    from iaso import gitrun
+
     try:   # no repository hook, as in ids.ref.git
-        result = subprocess.run(["git", "-c", f"core.hooksPath={os.devnull}", *args], cwd=root,
-                                input=stdin, capture_output=True, timeout=GIT_TIMEOUT_S)
+        result = gitrun.run(["git", "-c", f"core.hooksPath={os.devnull}", *args], cwd=root,
+                            input=stdin, capture_output=True, timeout=GIT_TIMEOUT_S)
     except (OSError, subprocess.SubprocessError):
         return 1, b""
     return result.returncode, result.stdout

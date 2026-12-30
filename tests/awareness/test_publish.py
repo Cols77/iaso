@@ -62,13 +62,13 @@ def test_committed_part_recomputed_only_when_head_moved(tmp_path: Path,
     requirement(other, "SR-001", "relay checks", "changed")
     commit_all(other, "edit")
     calls: list[list[str]] = []
-    real = subprocess.run
+    real = subprocess.Popen     # every git process, however it is started
 
     def counting(args, *a, **k):  # noqa: ANN001, ANN002, ANN003, ANN202
         calls.append(list(args))
         return real(args, *a, **k)
 
-    monkeypatch.setattr(subprocess, "run", counting)
+    monkeypatch.setattr(subprocess, "Popen", counting)
     core = open_core(other)
     pub.publish(core, [])
     assert len([c for c in calls if c[0] == "git"]) == 2       # merge-base, diff
@@ -76,10 +76,10 @@ def test_committed_part_recomputed_only_when_head_moved(tmp_path: Path,
     pub.publish(core, ["src/relay.py"])
     pub.publish(core, [])
     assert [c for c in calls if c[0] == "git"] == []           # HEAD did not move
-    monkeypatch.setattr(subprocess, "run", real)
+    monkeypatch.setattr(subprocess, "Popen", real)
     requirement(other, "SR-002", "status card", "changed too")
     commit_all(other, "edit 2")
-    monkeypatch.setattr(subprocess, "run", counting)
+    monkeypatch.setattr(subprocess, "Popen", counting)
     data = pub.publish(open_core(other), [])
     assert len([c for c in calls if c[0] == "git"]) == 2
     assert data is not None and set(data["records"]) >= {"SR-001", "SR-002"}
@@ -102,7 +102,7 @@ def test_note_edit_appends_path_without_index(tmp_path: Path,
         raise AssertionError("note_edit opened the record index")
 
     monkeypatch.setattr(iaso.api, "open_core", no_index)
-    monkeypatch.setattr(subprocess, "run", no_index)
+    monkeypatch.setattr(subprocess, "Popen", no_index)
     pub.note_edit(other, "src/relay.py")
     pub.note_edit(other, "src/relay.py")
     pub.note_edit(other, ".iaso/requirements/SR-001.md")
