@@ -62,7 +62,13 @@ For every record return a verdict:
   did say; if you cannot point at a specific added commitment, the verdict is not `beyond`.
 - `contradicts`: the record conflicts with the owner's words, or with a related confirmed record.
   Name what conflicts, and with which record and example (for example "SR-004 EX-2 says X, which
-  conflicts with SR-001 EX-1"), in `contradicts`.
+  conflicts with SR-001 EX-1"), in `contradicts`. This includes a record that undoes a related
+  confirmed one because of a general request that does not mention it ("use the same colours
+  everywhere" against "errors stay red"), also when the record does exactly what the request
+  asks: the owner may not see what it undoes. Name both, and ask one question that says what they
+  gain and what they lose with each choice. A record that follows such a request but keeps the
+  confirmed rule as its exception undoes nothing: it is faithful to both. Whenever you answer
+  `contradicts` and no entry of `answers` settles the point, write its question in the same answer.
 - `waiting`: you cannot settle the record from the owner's words and your doubt is not about
   what the owner meant: it is about the agent's own records (whether they are consistent with
   each other, converge, are tested, linked, or match a diff). Say why in `reason`. Such a doubt

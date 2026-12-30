@@ -120,6 +120,30 @@ def test_ex3_a_reversal_of_confirmed_behaviour_asks_one_question(
     assert [r["id"] for r in question["records"]] == ["SR-001"]
 
 
+@pytest.mark.parametrize("level", ["block", "warn", "off"])
+def test_ex8_a_contradiction_without_its_question_is_asked_by_iaso(
+        world: Path, monkeypatch: pytest.MonkeyPatch, level: str) -> None:
+    """The judge says ``contradicts`` and forgets the question: iaso writes it from what the
+    judge found. With hints only it is a hint, and nothing where the question is off."""
+    from core.test_levels import machine
+
+    machine(f"ask.judge: {level}")
+    core = configure(world)
+    fast_track_on(core, monkeypatch)
+    found = "exactly 50 euros is paid at once, and this makes it wait"
+    model = FakeDispatcher({"judge": answer(
+        ("SR-001", "contradicts"), questions=[], **{"SR-001": {"contradicts": [found]}})})
+    applied = judged(core, ["SR-001"], Labelled("contradicts", 0.02), model)
+    assert approvals(applied) == []
+    (question,) = written(world)
+    assert found in question["question"]
+    assert [r["id"] for r in question["records"]] == ["SR-001"]
+    assert not any(judge.NO_QUESTION in n for n in applied.notes)
+    write(world, applied)
+    asked = judge.to_ask(open_core(world), SESSION)
+    assert len(asked) == (1 if level == "block" else 0)
+
+
 def test_ex4_a_feature_the_owner_never_asked_for_asks_whether_it_is_theirs(
         world: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     core = configure(world)
