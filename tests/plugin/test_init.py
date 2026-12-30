@@ -81,6 +81,8 @@ def test_init_sets_nothing_up_where_git_refuses_the_folder(
 
     root = git_repo(tmp_path / "repo")
     monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")    # git's own switch for this
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")      # a machine may allow every folder, as
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)     # GitHub's do
     assert main(["init", "--root", str(root)]) == 1
     said = capsys.readouterr()
     assert owner_text.INIT_DONE not in said.out

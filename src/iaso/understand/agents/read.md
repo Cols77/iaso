@@ -43,7 +43,8 @@ Rules:
   object to or change some of them: then those items get their own answer.
 - A record the person names that is not in `shown` still gets an entry, with an empty `hash`.
 - A short answer to an open question is read against that question.
-- A vague answer to a choice ("whatever works", "either is fine") is `open`: the question stays
+- A vague answer to a choice ("whatever works", "either is fine", "not sure"), which hands
+  it to nobody, is `open`: the question stays
   open until the person picks one.
 - A person who accepts the recommendations ("I accept all your recommendations", "go with what you
   recommend") accepts what `reply` put to them, never what they have not read. "Your" is the writer
@@ -56,14 +57,15 @@ Rules:
   question, that question is `open`, whatever its `recommended` choice. Only with no `reply` at
   all is `option` the `recommended` choice. The words are plain, so `confidence` is 0.95 for each
   question it answers: that `recommended` differs is no doubt.
-- A person who leaves the choice to the agent ("your call", "you choose", "you pick", "up to you")
-  picks nothing. First find what they leave: read what `reply` asks them last. When it asks or
+- A person who leaves the choice to the agent ("your call", "you choose", "you pick", "up to you",
+  "it does not matter to me, the agent may choose") picks nothing, also when they add a limit ("as
+  long as it is quick"). First find what they leave: read what `reply` asks them last. When it asks or
   offers something that none of `questions` is about (where a sign goes, which of two ways to go
   on), that is what they leave, and every one of `questions` is `open`. Otherwise, when `reply`
   puts the questions to them, only says that the work waits for them ("still waiting for your
   answers", "send go and I continue") or is not given, they leave the questions: for each one with
   a `recommended` choice, `answer` is `change`, `option` is that choice and `delegated` is true. A
-  question with no `recommended` choice stays `open`.
+  question with no `recommended` choice stays `open`, `option` null, with `delegated` true.
 - In both cases `confidence` is how sure you are that the person accepts the recommendations, or
   leaves the choice, not how much they said about each question: plain words such as the ones
   quoted here are 0.95 or more, whatever else the message asks for.

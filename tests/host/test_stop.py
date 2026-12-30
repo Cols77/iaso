@@ -109,6 +109,21 @@ def test_blocks_once_when_covering_tests_not_fresh(project: Path, hook_input) ->
     assert verify.select_calls == [("src/calc.py",)]
 
 
+def test_as_a_hint_the_tests_line_names_the_command_and_no_reply_to_finish(
+        project: Path, hook_input, monkeypatch) -> None:
+    from iaso import levels
+
+    hints = {}
+    monkeypatch.setattr(levels, "stop", lambda name, *_, hint="", **__: hints.update(
+        {name: hint}) or "")
+    start_turn(project)
+    edit(project, "src/calc.py", "def add(a, b):\n    return b + a\n")
+    run_stop(project, hook_input, verify=FakeVerify(
+        nodes=(NODE, NODE2), evidence_map=fresh(NODE)))
+    assert hints["turn.tests"] == ("the covering tests of your last changes have not run: "
+                                   "iaso tests run --paths src/calc.py")
+
+
 def test_block_falls_back_to_changed_for_many_paths(project: Path, hook_input) -> None:
     start_turn(project)
     for i in range(9):
