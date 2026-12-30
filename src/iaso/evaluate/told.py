@@ -4,6 +4,7 @@ start and again only when it changes. It asks and stops nothing: calling the loo
 
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 from pathlib import Path
@@ -14,21 +15,27 @@ from iaso import levels
 NAMED = 3
 
 
-def _failed(core: Any, ids: list[str]) -> list[Any]:
-    """The records of ``ids`` whose last evaluator verdict, on their words as they stand, is no."""
+def _candidates(core: Any, ids: list[str]) -> list[Any]:
+    """The requirements of ``ids`` whose own record says a check failed."""
     from iaso.capture import proof
-    from iaso.query import retired_ids
 
     index = core.index()
-    found = [r for i in ids if (r := index.get(i)) is not None and r.kind == "requirement"
-             and (proof.evidence_of(r) or {}).get("passed") is False]
-    if not found:       # the log is read only when a record says something failed
+    return [r for i in ids if (r := index.get(i)) is not None and r.kind == "requirement"
+            and (proof.evidence_of(r) or {}).get("passed") is False]
+
+
+def _failed(core: Any, found: list[Any]) -> list[Any]:
+    """Those of ``found`` whose last evaluator verdict, on their words as they stand, is no."""
+    from iaso.capture import proof
+    from iaso.query import retired_ids
+    from iaso.words import events_of
+
+    if not found:
         return []
     last: dict[str, tuple[str, Any]] = {}
-    for entry in core.events():
-        if entry.kind in (proof.VERIFIED, proof.NOT_VERIFIED, proof.OVERRULED):
-            last[str(entry.payload.get("record"))] = (entry.kind, entry.payload.get("hash"))
-    retired = retired_ids(index)
+    for entry in events_of(core, (proof.VERIFIED, proof.NOT_VERIFIED, proof.OVERRULED)):
+        last[str(entry.payload.get("record"))] = (entry.kind, entry.payload.get("hash"))
+    retired = retired_ids(core.index())
     return [r for r in found
             if last.get(r.id) == (proof.NOT_VERIFIED, r.hash) and r.id not in retired]
 
@@ -59,7 +66,9 @@ def _overdue(job: dict[str, Any], now: float) -> bool:
 
 def line(core: Any, session: str, now: float | None = None) -> Any:
     """The line (``delta.Line``), or None: nothing to say, or the check is silent or off here."""
-    from iaso.present.delta import Line
+    from iaso.capture.proof import evidence_of
+    from iaso.paths import state_dir
+    from iaso.present.delta import Line, read_seen, seen_path
     from iaso.understand import cmd_intent
 
     root = Path(core.root)
@@ -73,23 +82,30 @@ def line(core: Any, session: str, now: float | None = None) -> Any:
     # a work copy with no loop of this session answers for its own runs, not for main's records
     ids = [i for n in intents for i in cmd_intent.requirements_of(core, n)] if intents \
         else [] if check == "gate.proof" else sorted(index)
-    failed = _failed(core, list(dict.fromkeys(ids)))
+    found = _candidates(core, list(dict.fromkeys(ids)))
+    jobs = [(", ".join(job.get("given") or ()), bool(job.get("lost")), job)
+            for job in runs(root)]
+    jobs = [j for j in jobs if j[1] or _overdue(j[2], time.time() if now is None else now)]
+    state = hashlib.sha256(repr((level, [(r.id, r.hash, (evidence_of(r) or {}).get("at"))
+                                         for r in found], [j[:2] for j in jobs])
+                                ).encode()).hexdigest()[:16]
+    if session and read_seen(seen_path(state_dir(root) / "session", session)
+                             ).get("evaluator") == state:
+        return None         # said already: the log is not read for it at every message
+    failed = _failed(core, found)
     said = []
     if failed:
         more = f" and {len(failed) - NAMED} more" if len(failed) > NAMED else ""
         said.append(f"{len(failed)} requirement(s) checked by the evaluator and not passed: "
                     + "; ".join(f"{r.id} {r.title}" for r in failed[:NAMED]) + more
                     + " (iaso show ID says what was missing)")
-    for job in runs(root):
-        asked = ", ".join(job.get("given") or ())
-        if job.get("lost"):
-            said.append(f"the evaluator's run for {asked} was lost, no verdict: start it again")
-        elif _overdue(job, time.time() if now is None else now):
-            said.append(f"the evaluator's run for {asked} is past its time: iaso evaluate fetch")
+    for asked, lost, _ in jobs:
+        said.append(f"the evaluator's run for {asked} was lost, no verdict: start it again" if lost
+                    else f"the evaluator's run for {asked} is past its time: iaso evaluate fetch")
     if not said:
         return None
     held = {"gate.proof": "the loop is not done until they pass",
             "merge.proof": "a merge that changes them waits until they pass"}[check]
     text = f"iaso: {'; '.join(said)}; " + (
         held if level == levels.BLOCK else "only a hint, nothing is stopped")
-    return Line(text, subject="evaluator", state=text, must=True)
+    return Line(text, subject="evaluator", state=state, must=True)
