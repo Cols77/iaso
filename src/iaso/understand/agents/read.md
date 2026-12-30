@@ -52,10 +52,13 @@ Rules:
   that is what the person read. Where it recommends something no choice says, leave `option` null
   and put it in `change`.
 - A person who leaves the choice to the agent ("your call", "you choose", "you pick", "up to you")
-  picks nothing: for every question with a `recommended` choice that `reply` puts to them or says
-  is waiting (every one, when `reply` is not given), `answer` is `change`, `option` is the
-  `recommended` choice and `delegated` is true. A question with no `recommended` choice stays
-  `open`.
+  picks nothing. First find what they leave: read what `reply` asks them last. When it asks or
+  offers something that none of `questions` is about (where a sign goes, which of two ways to go
+  on), that is what they leave, and every one of `questions` is `open`. Otherwise, when `reply`
+  puts the questions to them, only says that the work waits for them ("still waiting for your
+  answers", "send go and I continue") or is not given, they leave the questions: for each one with
+  a `recommended` choice, `answer` is `change`, `option` is that choice and `delegated` is true. A
+  question with no `recommended` choice stays `open`.
 - In both cases `confidence` is how sure you are that the person accepts the recommendations, or
   leaves the choice, not how much they said about each question: plain words such as the ones
   quoted here are 0.95 or more, whatever else the message asks for.
