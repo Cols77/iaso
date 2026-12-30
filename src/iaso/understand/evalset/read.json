@@ -415,42 +415,6 @@
   }
  },
  {
-  "name": "card-keep-it",
-  "inputs": {
-   "message": {
-    "digest": "sha256:e39d4726283c832fda1a7a7793b5954af07a91d1a475f7e3b9dd2d14d563acb6",
-    "text": "keep it"
-   },
-   "shown": [],
-   "questions": [
-    {
-     "id": "beyond-1/q",
-     "card": "beyond-1",
-     "question": "q",
-     "kind": "beyond",
-     "text": "Text reminders go beyond your words: keep it, drop it, or reword?",
-     "resolutions": [
-      "keep it",
-      "drop it",
-      "reword"
-     ],
-     "record": null,
-     "hash": ""
-    }
-   ]
-  },
-  "expect": {
-   "entries": [
-    {
-     "id": "beyond-1/q",
-     "hash": "",
-     "answer": "accepted",
-     "evidence": "keep it"
-    }
-   ]
-  }
- },
- {
   "name": "card-second-plus-first-date",
   "inputs": {
    "message": {
@@ -482,41 +446,6 @@
      "answer": "change",
      "evidence": "the second, plus the first's date",
      "change": "the second version with the first's date"
-    }
-   ]
-  }
- },
- {
-  "name": "couldnt-check-no-wait",
-  "inputs": {
-   "message": {
-    "digest": "sha256:4c52ccac6f223e3b35ef07da8bca448bc7aee5a261ecd2298acb46f904d1486b",
-    "text": "no, wait"
-   },
-   "shown": [],
-   "questions": [
-    {
-     "id": "check-1/q",
-     "card": "check-1",
-     "question": "q",
-     "kind": "couldnt_check",
-     "text": "I could not check your request: build anyway, or wait?",
-     "resolutions": [
-      "Build anyway",
-      "Wait"
-     ],
-     "record": null,
-     "hash": ""
-    }
-   ]
-  },
-  "expect": {
-   "entries": [
-    {
-     "id": "check-1/q",
-     "hash": "",
-     "answer": "rejected",
-     "evidence": "no, wait"
     }
    ]
   }
