@@ -31,16 +31,23 @@ Name, as findings:
 - assumption: something the records rely on (for example that a terminal draws colours) that
   nobody wrote down; its question asks how it will be checked. One the intent's assumptions or a
   decision already names is written down: its check is agreed later, so never name it.
-- undefined-term: a word of this project whose meaning the owner settled in an answer, when
-  `vocabulary` has no entry for it, or one with another meaning. Its question asks to write that
-  answer down as the word's note. Ordinary words and names of files are not terms.
+- undefined-term: a word of this project whose meaning the owner settled, in an answer or a
+  message, when `vocabulary` has no entry for it, or one with another meaning. An everyday word
+  the owner gives a meaning of its own here is one: a "stamp" that is a reason in capitals. Its
+  question asks to write that meaning down as the word's note. A word in its usual meaning and
+  names of files are not terms.
 
 With a `design`, also:
 - problem-uncovered: a part of the problem the design does nothing about, or the design serves
   someone else than the owner named;
 - no-check: something the design says will be true that neither the design nor a requirement's
   example says how to check;
-- undefined-term, as above, for a word of this project the design uses.
+- undefined-term, as above, for a word of this project the design uses, whether or not the owner
+  said what it means. Read what the design does with each such word and hold that against the
+  word's entry in `vocabulary`: name it when the entry says something else (the design adds to
+  what the entry calls fixed), and name it when there is no entry and a newcomer could read the
+  word in two ways. The question asks which meaning holds, the likeliest readings as options.
+  The page's `##` headings and the word loop are iaso's own, never this project's.
 
 `raised_before`, when given, holds what you named in this loop's earlier rounds. This round then
 names only: an earlier point the owner's answer or the records still leave open; what the records
