@@ -204,6 +204,7 @@ def test_ex3_a_test_names_its_requirement_only_when_it_is_itself_edited(
 
 def test_ex3_a_command_does_not_wait_for_a_new_copy_s_first_read(
         linked: Path, copy: Path, hook_input, monkeypatch) -> None:
+    monkeypatch.setattr(edit_check, "MANY", 0)
     real = subprocess.Popen.wait
     monkeypatch.setattr(subprocess.Popen, "wait", lambda self, timeout=None: real(
         self, 0 if "context" in self.args else timeout))

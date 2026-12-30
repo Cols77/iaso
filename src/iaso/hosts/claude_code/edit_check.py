@@ -13,6 +13,7 @@ hook's deadline. Each link state is said once per session.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -36,6 +37,7 @@ from iaso.paths import state_dir
 # how long a shell command waits for git, slow right after a checkout (it reads every file), and
 # for the first read of a new copy's records
 WAIT_S = 0.5
+MANY = 200      # requirements: fewer are read well inside that time, sooner than a process starts
 
 
 def _edited_path(ctx: HookContext) -> tuple[Path, str] | None:
@@ -231,7 +233,8 @@ def after_shell(root: Path, session: str, data: Mapping[str, Any]) -> list[str]:
     seen = seen if isinstance(seen, dict) else {}
     if seen.get(str(top)) == look or git_operation(top) is not None:
         return []
-    if stale.load_linkmap(top) is None:     # a new copy: its records were never read there
+    if stale.load_linkmap(top) is None and len(
+            os.listdir(state_dir(top) / "requirements")) > MANY:   # a new copy, never read there
         first = subprocess.Popen(
             [sys.executable, "-m", "iaso", "context", "edit", names[0], "--root", str(top)],
             cwd=top, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
