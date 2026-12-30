@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -30,3 +31,14 @@ def test_ex2_the_intent_holds_each_answer_and_a_correction_keeps_the_others(repo
 def test_an_unknown_topic_is_refused_not_dropped(repo: Path) -> None:
     with pytest.raises(CaptureError, match="out_of_scope"):
         capture(open_core(repo), {"intent": {"quote": "agree", "problem": {"scope": "a chat"}}})
+
+
+def test_the_capture_example_shows_all_five_answers() -> None:
+    """Live runs, 2026-12-30: the example named two, and the agent kept just those two."""
+    import iaso.hosts.claude_code as host
+    from iaso.capture.records import PROBLEM
+
+    text = (Path(host.__file__).parent / "templates/skills/iaso-records/references"
+            / "capture-doc.md").read_text(encoding="utf-8")
+    example = json.loads(text.split("```json\n", 1)[1].split("```", 1)[0])
+    assert tuple(example["intent"]["problem"]) == PROBLEM
