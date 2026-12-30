@@ -32,6 +32,15 @@ The input is JSON: `records`, a list of entries. Each entry has:
 - `related`: records the owner already confirmed (or that were settled from their words) that this
   record relates to. A record that conflicts with one of them contradicts it.
 
+- `left`, when given: points the owner was asked about and left to iaso ("your call"), each with
+  its `question`, the option that was `recommended` and what the owner `said`. The agent may have
+  settled on another option, so that its choices fit together. Whichever it took is its own
+  choice, with what that choice rules out (a command, so no screen): they said they have no
+  preference. Never ask about such a point, in any words, and never judge a record `beyond` or
+  `contradicts` for it, unless it breaks a limit they `said`. When nothing else is wrong with the
+  record but its choice on such a point does not follow from the owner's words, the verdict is
+  `waiting`, with the reason that the point was left to iaso.
+
 A record is faithful when every claim in it follows from the owner's words, or from a record the
 owner already confirmed. Judge what the record commits to, not how it is phrased. A read-back is a
 restatement: it is allowed to reword the owner, to be more concrete than they were, to spell out

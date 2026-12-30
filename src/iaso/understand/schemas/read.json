@@ -25,7 +25,7 @@
           "change": {"type": ["string", "null"], "description": "What the owner asked to change, or the chosen version or combination."},
           "option": {"type": ["string", "null"], "description": "For a question that offers choices: the exact label of the one offered choice the message picks as it stands; null when it picks none or asks for a change to it. A request added beside the pick is no change to it."},
           "asks_back": {"type": "boolean", "description": "True when the message asks a question back about the item, or asks for the question itself to be changed (reworded, shown differently), and picks no offered choice."},
-          "delegated": {"type": "boolean", "description": "True when the person leaves the choice to the agent ('your call', 'you choose') and the question has a `recommended` choice; `option` is then that choice."},
+          "delegated": {"type": "boolean", "description": "True when the person leaves the choice to the agent ('your call', 'you choose'); `option` is then the `recommended` choice, or null and `answer` open when there is none."},
           "evidence": {"type": "string", "description": "The owner's exact words that carry this answer, copied from the message."},
           "confidence": {"type": "number", "minimum": 0, "maximum": 1}
         }
