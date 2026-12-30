@@ -124,12 +124,13 @@ def answered(core: Any, session: str, entries: Sequence[dict[str, Any]],
         if recipe.name not in PROFILES:
             held["recipe"] = recipe.name
         # the levels as picked, so a file changed later never changes what the owner said yes to
-        entry["profile"] = {"name": recipe.name, "loop": _id(data), "levels": held}
+        own = {"models": dict(recipe.models), "skip": list(recipe.skip)}
+        entry["profile"] = {"name": recipe.name, "loop": _id(data), "levels": held, **own}
         models = (data.get("levels") or {}).get("models")
         cmd_intent.save(path, {
             **data, "profile": {**data["profile"], "picked": recipe.name},
             "levels": {**held, **({"models": models} if models else {})},
-            "recipe": {"models": dict(recipe.models), "skip": list(recipe.skip)}})
+            "recipe": own})
         levels.LOOP_SESSION = session
         levels.free_stage(root)
         lines.append(f"iaso: this loop runs with: {recipe.label}. "

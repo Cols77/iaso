@@ -42,18 +42,27 @@ def task(what: Any, recipe: recipes.Recipe) -> Any:
 
 
 def setup(run_dir: Path, recipe: recipes.Recipe) -> dict[str, Any] | None:
-    """What the run's loop was set to, from its own state; None when it never took the recipe."""
-    for path in sorted((run_dir / ".iaso" / "session").glob("*/intent/*.json")):
+    """What the run's loop was set to, from the owner's logged answer (the loop's own state goes
+    when it is done); None when it never took the recipe."""
+    held = None
+    for path in sorted((state_dir(run_dir) / "log").rglob("*.json")):
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            said = _picked(json.loads(path.read_text(encoding="utf-8")))
         except (OSError, ValueError):
             continue
-        if (data.get("profile") or {}).get("picked") == recipe.name:
-            own = data.get("recipe") or {}
-            return {"levels": {k: v for k, v in (data.get("levels") or {}).items()
-                               if k not in ("models", "recipe")},
-                    "models": own.get("models") or {}, "skip": own.get("skip") or []}
-    return None
+        held = said or held
+    if held is None or held.get("name") != recipe.name:
+        return None
+    return {"levels": {k: v for k, v in held["levels"].items() if k != "recipe"},
+            "models": held.get("models") or {}, "skip": held.get("skip") or []}
+
+
+def _picked(entry: Any) -> dict[str, Any] | None:
+    """The pick a log entry holds, whether it is the entry's own field or its payload's."""
+    if not isinstance(entry, dict):
+        return None
+    got = entry.get("profile") or _picked(entry.get("payload"))
+    return got if isinstance(got, dict) and "levels" in got else None
 
 
 def _content(recipe: recipes.Recipe) -> dict[str, Any]:

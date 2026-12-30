@@ -57,6 +57,8 @@ def agent(engine_standins: Any, hook_input: Any, monkeypatch: pytest.MonkeyPatch
                 self.seen.append((levels.level("gate.probe", scratch),
                                   modelmenu.pick("reader", scratch),
                                   cmd_intent._skips(data, "plan")))
+                # a loop that is done leaves no state behind
+                cmd_intent.loop_path(scratch, SESSION, digest).unlink()
             return {"text": "ok", "session_id": "s", "error": "", "capped": False,
                     "raw": json.dumps({"total_cost_usd": 0.25})}
     return Agent()
