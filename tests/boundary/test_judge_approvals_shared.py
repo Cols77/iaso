@@ -78,7 +78,10 @@ def test_it_counts_elsewhere_once_that_copy_has_seen_it_on_shared_main(
     assert state(other, "SR-001")[0] == "proposed"          # nor on that copy's own main
     land(owners)
     assert state(other, "SR-001")[0] == "proposed"          # landed, not fetched yet
+    running = open_core(other)          # a program that runs on, with its check already done
+    assert running.status(["SR-001"])["SR-001"].confirmation == "proposed"
     git(other, "fetch", "-q")
+    assert running.status(["SR-001"])["SR-001"].confirmation == "confirmed"
     assert state(other, "SR-001") == state(owners, "SR-001")
     git(other, "remote", "remove", "origin")
     assert state(other, "SR-001")[0] == "proposed"          # no remote, no shared main
@@ -147,6 +150,7 @@ def test_a_push_asks_the_remote_not_this_copys_own_picture_of_it(
     forged = forge(owners, monkeypatch)
     if moved:
         git(owners, "update-ref", "refs/remotes/origin/main", "HEAD")
+        assert state(owners, "INT-001")[0] == "confirmed"   # a reader trusts it, the push does not
     assert push(owners, monkeypatch, "main", was) == 1
     assert forged in capsys.readouterr().out
 

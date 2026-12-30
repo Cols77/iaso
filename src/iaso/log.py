@@ -878,11 +878,13 @@ def other_checkouts(paths: IasoPaths, kinds: Collection[str] | None = None) -> l
 
 def watched(paths: IasoPaths) -> list[str]:
     """Every folder whose time moves when a read of the events would find something new: this
-    checkout's kinds, the owner's words of every other checkout, and the lists of both."""
+    checkout's kinds, the owner's words of every other checkout, and the lists of both; and the
+    remote's branches as last fetched, whose default one vouches for an approval (SR-710)."""
     from iaso.levels import _git_dir
 
     git = _git_dir(paths.root, common=True)
-    out = [str(paths.log_dir), *([str(git / "worktrees")] if git else []),
+    out = [str(paths.log_dir),
+           *([str(git / "worktrees"), str(git / "refs/remotes/origin")] if git else []),
            *(path for _, path in _kind_dirs(paths, "events"))]
     for other in sibling_roots(paths):
         folder = os.path.join(state_dir(other), "log")
