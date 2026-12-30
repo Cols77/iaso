@@ -365,17 +365,17 @@ def test_a_push_runs_the_whole_suite_only_where_missing_tests_hold_it(
     from types import SimpleNamespace
 
     from iaso.boundary import cli as boundary
-    from iaso.boundary import prepush
 
     ran: list[bool] = []
 
     def report(*_a: object, run_full: bool, **_k: object) -> SimpleNamespace:
         ran.append(run_full)
-        return SimpleNamespace(backlog={}, full_run={}, exit=0)
+        return SimpleNamespace(full_run={}, exit=0)
 
     machine(line)
     monkeypatch.setattr(boundary, "_print_report", report)
-    monkeypatch.setattr(prepush, "hook_bases", lambda *_a: [("HEAD", "main")])
-    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    tip = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True,
+                         check=True).stdout.strip()
+    monkeypatch.setattr(sys, "stdin", io.StringIO(f"HEAD {tip} refs/heads/work {tip}\n"))
     assert boundary._check_push(open_core(repo), True) == 0
     assert ran == [runs]

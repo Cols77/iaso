@@ -38,14 +38,10 @@ Decide:
   has a short stable `id`, the `question`, two or three `suggestions`, `consequences` (one line
   per suggestion: what picking it means) and `recommended` (the position of the one you would
   pick).
-- Recommend whenever you can. A gap you can recommend on is an assumption line, never a
-  question: put one line in `assumptions`, the question, a colon, then the answer you recommend, and
-  leave the gap out.
-- Set a gap's `blocking` to true only when no suggestion is better supported by the
-  conversation, the records and the code AND a wrong pick is costly to undo. Mark every gap
-  that passes that test blocking, however many there are: all of them are asked at once, with
-  the question tool, in one turn. A gap that fails the test is assumed with its recommended
-  suggestion. The count alone never turns the questions into a spec session.
+- Every gap is asked: set its `blocking` to true and put the suggestion you would pick first,
+  however sure you are of it. Never turn a gap into an assumption: `assumptions` holds only
+  details whose answer changes nothing in what gets built. All the gaps are asked at once, with
+  the question tool, in one turn. The count alone never turns the questions into a spec session.
 - Write every question as the one decision, with the recommended suggestion first and a
   one-line consequence for each suggestion. Use the person's own vocabulary, never the names of
   internals (hooks, plugins, statuses, hashes, files, modules); each consequence says what the

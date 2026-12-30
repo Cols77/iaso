@@ -323,22 +323,24 @@ def _archive(main: Path, tree: Path) -> None:
     partial.replace(target)
 
 
-def _open_cases(main: Path, trees: list[Path]) -> set[str]:
-    """The ids of the unsettled debug cases of main and of every work copy (a fixer started
-    from a copy files its case there); where main has the case, main's word counts."""
-    from iaso import debug
+def _open_cases(main: Path, trees: list[Path]) -> dict[str, str]:
+    """The unsettled debug cases of main and of every work copy (a fixer started from a copy
+    files its case there), each id with the name of its copy; where main has the case, main's
+    word counts."""
+    from iaso import casestate, debug, selfdebug
 
-    known = {str(c["id"]): debug.state(c) for c in debug.all_cases(main)}
-    states = [(str(c["id"]), debug.state(c)) for t in trees if t != main
+    known = {str(c["id"]): c for c in debug.all_cases(main)}
+    copies = [(str(c["id"]), c) for t in trees if t != main
               for c in debug.all_cases(t) if str(c["id"]) not in known]
-    return {i for i, state in (*known.items(), *states) if state != "resolved"}
+    return {i: selfdebug._copy_slug(c) for i, c in (*known.items(), *copies)
+            if debug.state(c) not in casestate.DONE}
 
 
-def _busy(tree: Path, serves: dict[str, Any], cases: set[str]) -> str:
+def _busy(tree: Path, serves: dict[str, Any], cases: dict[str, str]) -> str:
     """Why a copy is in use: a live session (its folder has no ``ended.json``), until the copy's
     work has been in main for a day, or process, a job not marked finished, an open debug case or
     loop, or any process working inside it."""
-    from iaso import progress, selfdebug
+    from iaso import progress
     from iaso.boundary.landing import _loop_reason, works_in
 
     main = main_root(tree)
@@ -353,7 +355,7 @@ def _busy(tree: Path, serves: dict[str, Any], cases: set[str]) -> str:
         return f"a {why} is in progress"
     if works_in(tree):
         return "a process works in it"
-    if any(c == serves.get("case") or tree.name == f"debug-{selfdebug._slug(c)}" for c in cases):
+    if any(c == serves.get("case") or tree.name == f"debug-{slug}" for c, slug in cases.items()):
         return "an open debug case needs it"
     branch = _git(tree, "branch", "--show-current").strip()
     return _loop_reason(main, tree, branch) if branch else ""

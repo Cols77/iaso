@@ -1,4 +1,5 @@
-"""SR-514 (INT-150): a failed round never moves to a larger model by itself. The round ends
+"""SR-514 (INT-150), as SR-656 changed it: the rounds on the usual model follow each other
+unasked, and nothing moves to a larger model by itself. A case iaso stops on ends
 ``waiting`` with ``Outcome.question`` ({"question", "options": [{"label": "<provider>:<model>",
 "description": reason}]}, the recommended option first); ``selfdebug.fix(..., pick=
 "<provider>:<model>")`` resumes on the owner's pick. ``benchmark={"allowed": [providers],
@@ -12,6 +13,7 @@ import pytest
 from understand.providers_helpers import machine
 
 from iaso import debug
+from iaso.caseflow import PARK
 from iaso.understand.repin import Meaning
 from tests.debug.test_selffix import (  # noqa: F401 - fixtures and helpers
     CASE,
@@ -43,12 +45,12 @@ def config(repo: Path, text: str) -> None:
 
 def test_ex1_a_failed_sonnet_round_asks_for_opus_and_waits(
         iaso_repo: Path, claude_only) -> None:  # noqa: F811
-    fixer = Fixer(fixes_nothing, fixes_add)
+    fixer = Fixer(fixes_nothing)
     out, _, _ = _fix(iaso_repo, fixer, SAME)
-    assert out.state == "waiting" and fixer.models == ["sonnet"]   # nothing ran on Opus
+    assert out.state == "waiting" and set(fixer.models) == {"sonnet"}   # nothing ran on Opus
     first = out.question["options"][0]
     assert "opus" in first["label"] and first["description"]
-    assert not any(s.startswith("round 2") for s in (m["stage"] for m in row(iaso_repo)["models"]))
+    assert not any(m["model"] == "opus" for m in row(iaso_repo)["models"])
 
 
 def test_ex2_the_owners_pick_runs_the_next_round(
@@ -62,23 +64,23 @@ def test_ex2_the_owners_pick_runs_the_next_round(
 def test_ex3_no_larger_model_reachable_says_so_and_stops_with_no_defect_report(
         iaso_repo: Path, claude_only) -> None:  # noqa: F811
     config(iaso_repo, "understand:\n  repin_model: fable\n")
-    fixer = Fixer(fixes_nothing, fixes_add)
+    fixer = Fixer(fixes_nothing)
     out, _, _ = _fix(iaso_repo, fixer, SAME)
     assert out.state == "owner" and "no larger model is reachable" in out.detail
-    assert fixer.models == ["fable"] and out.question is None
+    assert set(fixer.models) == {"fable"} and out.question is None
     saved = row(iaso_repo)
-    assert not saved.get("report") and saved["stage"] == "owner"     # no defect report
-    assert "no larger model is reachable" in saved["waiting"]
+    assert not saved.get("report") and debug.state(saved) == "waiting"     # no defect report
+    assert "none is reachable here" in saved["waiting"]
 
 
 def test_ex4_a_benchmark_run_waits_for_the_pick_and_the_wait_is_in_the_case_file(
         iaso_repo: Path, claude_only) -> None:  # noqa: F811
-    fixer = Fixer(fixes_nothing, fixes_add)
+    fixer = Fixer(fixes_nothing)
     out, _, _ = _fix(iaso_repo, fixer, SAME, benchmark=BENCH)
-    assert out.state == "waiting" and out.question and fixer.models == ["sonnet"]
+    assert out.state == "waiting" and out.question and set(fixer.models) == {"sonnet"}
     saved = row(iaso_repo)      # what a read-only reader of iaso's files sees
-    assert saved["stage"] == "owner" and saved["question"] == out.question
-    assert saved["waiting"] and "opus" in saved["question"]["options"][0]["label"]
+    assert debug.state(saved) == "needs the owner" and saved["question"] == out.question
+    assert "opus" in saved["question"]["options"][0]["label"]
     after = Fixer(fixes_add)
     out, _, _ = _fix(iaso_repo, after, SAME, benchmark=BENCH, pick="claude-code:opus")
     assert out.state == "fixed" and after.models == ["opus"]
@@ -95,13 +97,13 @@ def test_ex5_a_free_only_run_offers_free_models_only_and_refuses_a_paid_pick(
                    {"model": "b:free", "size": "opus", "free": True},
                    {"model": "paid-c", "size": "fable", "free": False}]})
     bench = {"provider": "hermes", "free_only": True}
-    fixer = Fixer(fixes_nothing, fixes_add)
+    fixer = Fixer(fixes_nothing)
     out, _, _ = _fix(iaso_repo, fixer, SAME, benchmark=bench)
-    assert fixer.models == ["a:free"] and out.state == "waiting"
-    assert [o["label"] for o in out.question["options"]] == ["hermes:b:free"]
+    assert set(fixer.models) == {"a:free"} and out.state == "waiting"
+    assert _models_offered(out) == ["hermes:b:free"]
     paid, _, _ = _fix(iaso_repo, fixer, SAME, benchmark=bench, pick="hermes:paid-c")
     assert paid.state == "waiting" and "not a free model" in paid.detail
-    assert fixer.models == ["a:free"]       # nothing ran on the paid model
+    assert set(fixer.models) == {"a:free"}       # nothing ran on the paid model
     after = Fixer(fixes_add)
     out, _, _ = _fix(iaso_repo, after, SAME, benchmark=bench, pick="hermes:b:free")
     assert out.state == "fixed" and after.models == ["b:free"]
@@ -111,12 +113,17 @@ def test_ex6_two_sizes_naming_one_model_record_no_move_up_and_offer_the_larger_o
         iaso_repo: Path, claude_only) -> None:  # noqa: F811
     config(iaso_repo, "understand:\n  levels: {haiku: haiku, sonnet: sonnet, opus: sonnet, "
                       "fable: fable}\n")
-    fixer = Fixer(fixes_nothing, fixes_add)
+    fixer = Fixer(fixes_nothing)
     out, _, _ = _fix(iaso_repo, fixer, SAME)
     assert out.state == "waiting" and "no larger model is set" in out.detail
-    assert fixer.models == ["sonnet"]
-    assert [m for m in row(iaso_repo)["models"] if m["stage"].startswith("round 2")] == []
+    assert set(fixer.models) == {"sonnet"}
+    assert [m for m in row(iaso_repo)["models"] if m["stage"].endswith(" model")] == []
     assert any("fable" in o["label"] for o in out.question["options"])
+
+
+def _models_offered(out) -> list[str]:
+    """The larger models of a question, without the choice to leave the case parked."""
+    return [o["label"] for o in out.question["options"] if o["label"] != PARK]
 
 
 def _pre_picked(repo: Path) -> list[dict]:
@@ -156,15 +163,15 @@ def test_a_chooser_wait_runs_nothing_again_until_the_owner_picks_and_resumes_at_
     first = Fixer(fixes_nothing)
     out, _, _ = _fix(iaso_repo, first, SAME)
     saved = row(iaso_repo)
-    assert saved["next_round"] == 2 and saved["tried"] == out.rounds and saved["question"]
+    assert saved["stopped"] and saved["tried"] == out.rounds and saved["question"]
     idle = Fixer(fixes_add)
     again, _, _ = _fix(iaso_repo, idle, SAME)       # no pick: nothing runs, nothing is spent
     assert again.state == "waiting" and again.question == out.question and idle.models == []
     after = Fixer(fixes_add)
     done, _, _ = _fix(iaso_repo, after, SAME, pick="claude-code:opus")
     assert done.state == "fixed" and after.models == ["opus"]
-    assert done.rounds == out.rounds                # the earlier round's text is kept
-    assert [m["stage"] for m in row(iaso_repo)["models"]][-3:][0] == "round 2 diagnosis"
+    assert done.rounds == out.rounds                # the earlier rounds' text is kept
+    assert [m["stage"] for m in row(iaso_repo)["models"]][1:] == ["round 3 fix", "round 3 review"]
     assert row(iaso_repo)["question"] is None and row(iaso_repo)["waiting"] == ""
 
 
@@ -203,7 +210,7 @@ def test_a_paid_pick_in_a_free_only_run_is_refused_and_recorded_in_the_case_file
     asked = row(iaso_repo)["question"]
     paid, _, _ = _fix(iaso_repo, Fixer(fixes_add), SAME, benchmark=bench, pick="hermes:paid-c")
     saved = row(iaso_repo)
-    assert "not a free model" in saved["waiting"] and saved["stage"] == "owner"
+    assert "not a free model" in saved["waiting"] and debug.state(saved) == "needs the owner"
     assert saved["question"] == asked and paid.question == asked
 
 
@@ -248,14 +255,16 @@ def test_the_owners_answer_in_their_session_resumes_the_case_on_the_picked_model
 
     first = Fixer(fixes_nothing)
     out, _, _ = _fix(iaso_repo, first, SAME)
-    ask = row(iaso_repo)["question"]
     core = open_core(iaso_repo)
-    assert any(CASE in text and ask["question"] in text for _, text in landing.lines(iaso_repo))
+    said = [text for _, text in landing.lines(iaso_repo, session="s")]
+    ask = row(iaso_repo)["question"]
+    assert any(ask["question"] in text for text in said)
     assert kind.resume_picked(core, "s") == []          # nobody answered: nothing is queued
     entry = {"session": "s", "question": ask["question"], "options": ask["options"],
              "answer": ask["options"][0]["label"], "via": "question-tool"}
     core.log_append_many("events", [("question-answer", entry)])
-    assert not any(CASE in text for _, text in landing.lines(iaso_repo))   # asked once only
+    assert not any(ask["question"] in text                               # asked once only
+                   for _, text in landing.lines(iaso_repo, session="s"))
     after = Fixer(fixes_add)
     real = selfdebug.fix
     monkeypatch.setattr(selfdebug, "fix", lambda c, case, **kw: real(
@@ -281,7 +290,7 @@ def test_the_log_is_read_once_however_many_cases_wait_for_a_pick(
 
     options = [{"label": "claude:opus", "description": "larger"},
                {"label": "claude:fable", "description": "largest"}]
-    cases = [{"id": f"case-{n}", "waiting": True,
+    cases = [{"id": f"case-{n}", "state": "open", "waiting": True,
               "question": {"question": f"Which model for case {n}?", "options": options}}
              for n in range(5)]
     core = open_core(iaso_repo)
@@ -290,7 +299,7 @@ def test_the_log_is_read_once_however_many_cases_wait_for_a_pick(
             "session": "s", "question": "Which model for case 3?", "options": options,
             "answer": label, "via": "question-tool"})
     built, reads = [], []
-    monkeypatch.setattr(debug, "open_cases", lambda root: cases)
+    monkeypatch.setattr(debug, "all_cases", lambda root: cases)
     monkeypatch.setattr(kind, "build", lambda core, session, **kw: (
         built.append(kw) or SimpleNamespace(id="job")))
     monkeypatch.setattr("iaso.understand.queue.enqueue", lambda core, job: None)
@@ -300,7 +309,8 @@ def test_the_log_is_read_once_however_many_cases_wait_for_a_pick(
     assert [(b["case"], b["pick"]) for b in built] == [("case-3", "claude:fable")]
     assert len(reads) == 1
     reads.clear()
-    waiting = [case["id"] for case in landing._unpicked(iaso_repo)]
+    picked = landing._picked(iaso_repo)
+    waiting = [case["id"] for case in cases if not picked(case)]
     assert waiting == ["case-0", "case-1", "case-2", "case-4"]
     assert len(reads) == 1
 
@@ -329,6 +339,7 @@ def test_an_answer_a_run_has_taken_never_answers_a_later_wait(
     entry = {"session": "s", "question": ask["question"], "options": ask["options"],
              "answer": ask["options"][0]["label"], "via": "question-tool"}
     core.log_append_many("events", [("question-answer", entry)])
+    larger = [o["label"] for o in ask["options"] if o["label"] != PARK]
     pick, digest = selfdebug.picked(core, row(iaso_repo))
     assert pick == ask["options"][0]["label"] and digest
     (job_id,) = kind.resume_picked(core, "s")
@@ -339,7 +350,7 @@ def test_an_answer_a_run_has_taken_never_answers_a_later_wait(
     assert taken["consumed"] == [digest]
     assert selfdebug.picked(core, taken) == ("", "")
     assert kind.resume_picked(core, "s") == []
-    entry["answer"] = ask["options"][-1]["label"]       # a fresh answer is a new job
+    entry["answer"] = larger[-1]                        # a fresh answer is a new job
     core.log_append_many("events", [("question-answer", entry)])
     (again,) = kind.resume_picked(core, "s")
     assert again != job_id
@@ -354,7 +365,7 @@ def test_free_only_survives_a_resume_and_a_paid_pick_is_refused_then(
     assert "not a free model" in paid.detail
     out, _, _ = _fix(iaso_repo, Fixer(fixes_nothing), SAME, pick="hermes:a:free")
     assert out.state == "waiting" and out.question
-    assert [o["label"] for o in out.question["options"]] == ["hermes:b:free"]
+    assert _models_offered(out) == ["hermes:b:free"]
 
 
 def test_a_resume_cut_off_after_its_round_started_loses_no_round(
@@ -369,7 +380,7 @@ def test_a_resume_cut_off_after_its_round_started_loses_no_round(
     with pytest.raises(KeyboardInterrupt):
         _fix(iaso_repo, Killed(fixes_add), SAME, pick="claude-code:opus")
     cut = row(iaso_repo)
-    assert cut["tried"] == saved["tried"] and cut["next_round"] == 2 and cut["resume_pick"]
+    assert cut["tried"] == saved["tried"] and cut["resume_pick"]
     after = Fixer(fixes_add)
     done, _, _ = _fix(iaso_repo, after, SAME)           # no pick given: the saved one goes on
     assert done.state == "fixed" and after.models == ["opus"] and done.rounds == saved["tried"]
@@ -394,41 +405,17 @@ def test_the_case_file_lock_is_taken_by_token_and_only_a_stale_one_is_broken(
     lock.unlink()
 
 
-def test_a_fix_hosted_elsewhere_keeps_the_wait_and_shows_it_in_the_host_case_file(
-        iaso_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
-    from types import SimpleNamespace
-
-    from iaso import selfdebug
-
-    host = tmp_path / "host"
-    (host / ".iaso").mkdir(parents=True)
-    debug.open_case(host, id=CASE, kind="hook-error", target="t", detail="d")
-    ask = {"question": "q?", "options": [{"label": "claude-code:opus", "description": "d"}]}
-    debug._update(iaso_repo, [CASE], question=ask, tried=["round 1: x"], next_round=2,
-                  waiting="w")
-    core = SimpleNamespace(root=host, config=SimpleNamespace(debug=SimpleNamespace(
-        self_fix=True, source=str(iaso_repo))))
-    monkeypatch.setattr(selfdebug, "fix", lambda src, case, **kw: selfdebug.Outcome(
-        "waiting", "b", "w", question=ask))
-    selfdebug.handle(core, {"id": CASE, "kind": "hook-error", "target": "t", "detail": "d"})
-    src = row(iaso_repo)
-    assert src["question"] == ask and src["tried"] == ["round 1: x"] and src["next_round"] == 2
-    mine = next(c for c in debug.all_cases(host) if c["id"] == CASE)
-    assert mine["question"] == ask and mine["tried"] == ["round 1: x"]   # announced from here
-
-
-def test_a_resume_that_ends_as_a_report_leaves_nothing_to_resume_at(
+def test_a_failed_pick_is_asked_about_again_and_nothing_is_left_to_resume(
         iaso_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     bench = _hermes(tmp_path, monkeypatch)
     _fix(iaso_repo, Fixer(fixes_nothing), SAME, benchmark=bench)
-    out, _, _ = _fix(iaso_repo, Fixer(fixes_nothing), SAME, rounds=2, pick="hermes:a:free")
-    assert out.state == "reported"
+    out, _, _ = _fix(iaso_repo, Fixer(fixes_nothing), SAME, pick="hermes:a:free")
+    assert out.state == "waiting" and _models_offered(out) == ["hermes:b:free"]
     ended = row(iaso_repo)
-    assert ended["resume_pick"] == "" and ended["next_round"] == 0 and ended["tried"] == []
-    assert ended["benchmark"] is None
+    assert ended["resume_pick"] == "" and ended["stopped"] and len(ended["tried"]) == 3
     plain = Fixer(fixes_add)
-    done, _, _ = _fix(iaso_repo, plain, SAME)       # a plain fix starts at round 1, no old pick
-    assert done.state == "fixed" and plain.models == ["sonnet"]
+    done, _, _ = _fix(iaso_repo, plain, SAME)       # no pick: nothing runs
+    assert done.state == "waiting" and plain.models == []
 
 
 def test_a_second_answer_does_not_resume_twice_and_a_settled_case_ends_cleanly(

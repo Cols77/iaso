@@ -13,6 +13,7 @@ from capture.capture_helpers import log_prompt
 from mergedriver.mdhelpers import conflicted
 from mod.helpers import DIGEST, KEY, run_mod
 from understand import test_intent_loop
+from understand.fakes import agree_plan
 from understand.test_intent_loop import SESSION, _findings
 
 from iaso import study
@@ -150,6 +151,8 @@ def test_sr293_ex3_none_for_a_step_whose_topic_is_known(intent: Path, tmp_path: 
 def test_sr293_ex5_three_steps_at_most_three_studies(intent: Path, tmp_path: Path) -> None:
     """SR-293 EX-5: a loop with three steps proposes at most three studies."""
     for n, stage in enumerate(("clarify", "plan", None)):
+        if stage == "plan":
+            agree_plan(intent, SESSION)
         assert _add(intent, tmp_path, f"Study {n} of the step", f"topic {n}") == 0
         assert _add(intent, tmp_path, f"Another study {n}", f"other {n}") != 0
         if stage:
@@ -191,6 +194,7 @@ def test_sr293_ex6_a_passed_gate_tells_the_agent_to_pick_the_steps_study(
     assert test_intent_loop._run(intent, "gate", "clarify", "--intent", "INT-001",
                                  "--findings", low) == 0
     assert "study" not in capsys.readouterr().out      # the plan step already has its idea
+    agree_plan(intent, SESSION)
     assert test_intent_loop._run(intent, "gate", "plan", "--intent", "INT-001",
                                  "--findings", low) == 0
     assert "pick the build step's study" in capsys.readouterr().out

@@ -16,6 +16,8 @@ and ask the owner about until the owner confirmed them."""
 
 from __future__ import annotations
 
+import functools
+import hashlib
 import json
 import os
 import re
@@ -136,7 +138,8 @@ def proof_lines(root: Path, ids: Iterable[str]) -> list[tuple[str, str]]:
 # --------------------------------------------------------------------------- start
 
 
-def spawn(root: Path, head: str, before: str, checked: bool = False) -> bool:
+def spawn(root: Path, head: str, before: str, checked: bool = False,
+          unheld: Iterable[str] = ()) -> bool:
     """From the post-merge hook: run ``land`` in a detached process, so the hook returns at
     once. Never raises; nothing started for a landing already done.
     The session whose agent made the merge goes with it, when known (SR-649)."""
@@ -149,13 +152,14 @@ def spawn(root: Path, head: str, before: str, checked: bool = False) -> bool:
         from iaso.understand import files
         from iaso.understand.cmd_intent import own_session
 
-        if checked:     # report-b83aebee: a job that is killed leaves no marker of its own
+        if checked or unheld:   # report-b83aebee: a killed job leaves no marker of its own
             files.write_json_atomic(checked_note(root, head), {
                 "line": f"iaso: landing {head[:12]}: its merge check let it through",
-                "head": head, "before": before, "checked": True})
+                "head": head, "before": before, "checked": checked, "unheld": list(unheld)})
         merged_by = own_session()
         launch([sys.executable, "-m", "iaso.boundary.landing", "--head", head,
                 "--before", before, *(["--checked"] if checked else []),
+                *(["--unheld", ",".join(unheld)] if unheld else []),
                 *(["--merged-by", merged_by] if merged_by else [])],
                root=root, kind="landing", job="landing")
     except Exception:  # noqa: BLE001 - a hook calls this
@@ -727,7 +731,7 @@ def _held(root: Path, tree: Path) -> str:
         if other != tree and other.is_relative_to(tree) and other.exists():
             return (f"another worktree sits inside it ({other.name}): move it out "
                     f"(git worktree move); a later landing removes this one")
-    ids = [str(c["id"]) for c in debug.open_cases(tree)]
+    ids = [str(c["id"]) for c in debug.cases_in(tree) if c.get("state") == "open"]
     return (f"it holds open debug cases ({', '.join(ids[:3])}): let their fixer finish; "
             "a later landing copies their records into main and removes it") if ids else ""
 
@@ -817,9 +821,11 @@ def ended_sessions(root: Path, session: str) -> list[str]:
 
 
 def land(root: Path, head: str, before: str, session: str | None = None,
-         checked: bool = False, merged_by: str | None = None) -> dict[str, Any]:
+         checked: bool = False, merged_by: str | None = None,
+         unheld: Iterable[str] = ()) -> dict[str, Any]:
     """Run the landing's steps once; the result is also the marker's content. ``checked``: the
     merge check let this landing through; without it the next push judges the landing.
+    ``unheld``: it was let through, but these checks only warned or were off (``landed``).
     ``merged_by``: the session given the notes about the ideas (SR-649)."""
     from iaso import debug, ownerstore
     from iaso.api import open_core
@@ -952,6 +958,7 @@ def land(root: Path, head: str, before: str, session: str | None = None,
              f"{len(cases)} cases went to debugging"]
     line = f"iaso: landing {head[:12]}: " + "; ".join(p for p in parts if p)
     result = {"line": line, "head": head, "before": before, "checked": checked,
+              "unheld": list(unheld),
               "removed": removed, "built": built, "outside": outside, "archived": moved,
               "queued": queued, "worktrees": gone, "kept": kept, "sessions": ended,
               "cases": len(cases),
@@ -974,22 +981,25 @@ def _level_models(root: Path) -> dict[str, str]:
     return out
 
 
-def _unpicked(root: Path) -> list[dict[str, Any]]:
-    """The open cases whose model chooser waits for the owner's answer (SR-514); the answers
-    are read once for all of them."""
-    from iaso import debug, selfdebug
+def _picked(root: Path) -> Callable[[dict[str, Any]], bool]:
+    """Whether the owner answered a case's question; their answers are read once for all the
+    cases, and only when one is asked about."""
+    from iaso import selfdebug
     from iaso.api import open_core
 
-    waiting = [case for case in debug.open_cases(root) if case.get("waiting")
-               and isinstance(case.get("question"), dict) and case["question"].get("question")]
-    if not waiting:
-        return []
-    try:
+    @functools.cache
+    def answers() -> tuple[Any, list[Any]]:
         core = open_core(Path(root))
-        answers = selfdebug.owner_answers(core)
-        return [case for case in waiting if not selfdebug.picked(core, case, answers)[0]]
-    except Exception:  # noqa: BLE001 - a line about a question is never worth a failed turn
-        return waiting
+        return core, selfdebug.owner_answers(core)
+
+    def said(case: dict[str, Any]) -> bool:
+        try:
+            core, read = answers()
+            return bool(selfdebug.picked(core, case, read)[0])
+        except Exception:  # noqa: BLE001 - a line about a question is never worth a failed turn
+            return False
+
+    return said
 
 
 def landed_intents(root: Path, before: str, head: str) -> list[str]:
@@ -1034,7 +1044,8 @@ def note_lines(root: Path, session: str) -> list[tuple[str, str]]:
     return out
 
 
-def lines(root: Path, workflow: str = "", session: str = "") -> list[tuple[str, str]]:
+def lines(root: Path, workflow: str = "", session: str = "",
+          rows: list[dict[str, Any]] | None = None) -> list[tuple[str, str]]:
     """``(key, text)`` for the next turn: the latest landing's line, the notes for the session
     that landed, then the open debug cases (SR-300) with how many were resolved; ``workflow``
     names the shipped workflow (SR-385)."""
@@ -1056,17 +1067,36 @@ def lines(root: Path, workflow: str = "", session: str = "") -> list[tuple[str, 
             out.extend(note_lines(Path(root), session))
         except (OSError, ValueError, AttributeError):
             pass
-    for case in _unpicked(root):     # SR-514: a model chooser waits for the owner
-        ask = case["question"]
-        labels = "; ".join(f"{o['label']} ({o['description']})" for o in ask["options"])
-        said = (f"iaso: {case['id']} waits for the owner's model pick. Ask it once with "
-                f"the question tool, the question text exactly as: {ask['question']} "
-                f"Options (label exactly, with its description): {labels}. Nothing else "
-                "to do: iaso runs the case again on the answer.")
-        if levels.stop("ask.model", said, root, about=str(case["id"]), hint=(
-                f"iaso's fixer gave up on {case['id']}. If your work needs it, fix it yourself "
-                f"from iaso debug show {case['id']}")):
-            out.append((f"model-pick:{case['id']}:{len(labels)}", said))
+    from iaso import caseflow
+    from iaso.understand import issues
+
+    # SR-656, SR-657: the cases iaso stopped on, then the landed fixes only the owner's screen
+    # shows, each kind in one question at the owner's next turn; SR-654: a case's own question
+    picked = _picked(Path(root))
+    for ask_of, kind, words in (
+            (caseflow.ask_stopped, "model-pick", "the defects iaso stopped on wait for the "
+                                                 "owner's pick"),
+            (caseflow.ask_screen, "seen", "landed fixes only the owner can see wait for their "
+                                          "look"),
+            (caseflow.ask_behaviour, "behaviour", "a defect cannot be fixed without the owner's "
+                                                  "word"),
+            (caseflow.ask_issues, "issues", "defects reported on GitHub wait for the owner's "
+                                            "yes"),
+            (issues.ask_look, "look", "issues on iaso's GitHub page wait for somebody to look")):
+        # building the question marks the case as asked: where nobody is asked it is not built
+        check = "ask.model" if kind == "model-pick" else "ask.defects"
+        if levels.level(check, root) != levels.BLOCK:
+            continue
+        ask = ask_of(Path(root), session, picked, rows)
+        if ask:
+            labels = "; ".join(f"{o['label']} ({o['description']})" for o in ask["options"])
+            key = hashlib.sha256(ask["question"].encode()).hexdigest()[:12]
+            out.append((f"{kind}:{key}",
+                        f"iaso: {words}. Ask once with the question tool, the question text "
+                        f"exactly as: {ask['question']} Options (label exactly, with its "
+                        f"description): {labels}. Nothing else to do: iaso goes on by itself on "
+                        "the answer."))
+    out.extend(caseflow.listed(Path(root), session, rows))
     open_rows, resolved = summary.open_cases(root)
     if open_rows:
         out.append((f"cases:{len(open_rows)}:{resolved}",
@@ -1082,13 +1112,15 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--head", required=True)
     parser.add_argument("--before", required=True)
     parser.add_argument("--checked", action="store_true")
+    parser.add_argument("--unheld", default="")
     parser.add_argument("--merged-by")
     args = parser.parse_args(argv)
     root = Path(_git(Path.cwd(), "rev-parse", "--show-toplevel").strip())
     from iaso.background import landing_job
 
     with landing_job(root):
-        land(root, args.head, args.before, checked=args.checked, merged_by=args.merged_by)
+        land(root, args.head, args.before, checked=args.checked, merged_by=args.merged_by,
+             unheld=[c for c in args.unheld.split(",") if c])
     return 0
 
 

@@ -37,7 +37,8 @@ MIDWAY_S = 120.0     # a count older than this is not the pass in progress
 _HELD: dict[tuple[str, str], str] = {}     # the locks this process holds: (root, session) -> token
 ENDED_LOOK_S = 60.0             # a worker asks this often whether its session still runs
 _SESSION_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
-UNLIMITED = ("selfdebug",)   # an agent fixing code, for many minutes by design (median 906 s)
+# an agent fixing code (median 906 s), by design
+UNLIMITED = ("selfdebug",)
 LATEST_ONLY = ("tidy",)      # reads every question, answer and request when it runs
 PREPARING, ASKING = "preparing its inputs", "waiting for the model"
 ALARM_GRACE_S = 1.0

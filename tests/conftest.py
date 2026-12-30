@@ -66,6 +66,16 @@ def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool 
 
 
 @pytest.fixture(autouse=True)
+def sketch_settled(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The clarify gate's wait for a design sketch (SR-631) is tested where a module says
+    ``ASKS_SKETCH``; every other loop here goes on as one whose sketch is settled."""
+    if not getattr(request.module, "ASKS_SKETCH", False):
+        from iaso.understand import sketch
+
+        monkeypatch.setattr(sketch, "holds", lambda *args: False)
+
+
+@pytest.fixture(autouse=True)
 def owner_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
     """The test process stands in for the owner's interactive terminal: every owner-only
     question (``approvals.require_owner``) is answered "y". The guard's own tests

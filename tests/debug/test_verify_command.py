@@ -10,6 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from debug.flow import owner_asked
 from debug.test_selffix import (  # noqa: F401 - the fixtures and the scripted fixer
     CASE,
     SR1,
@@ -23,9 +24,8 @@ from debug.test_selffix import (  # noqa: F401 - the fixtures and the scripted f
     no_real_models,
 )
 
-from iaso import debug, selfdebug, stale
+from iaso import debug, selfdebug
 from iaso.api import open_core
-from iaso.understand import judge
 from iaso.understand.repin import Meaning
 
 pytestmark = pytest.mark.sr("SR-510")
@@ -95,5 +95,6 @@ def test_ex3_a_meaning_change_is_one_owner_question_and_not_resolved(
                         Judge(Meaning(False, "the sum is now rounded to two decimals")))
     assert _verify(root, wt) == 1
     assert "question" in capsys.readouterr().out
-    assert len(judge._logged_questions(root, stale.current_session(root))) == 1
+    (text,) = owner_asked(root, "s1")
+    assert "rounded to two decimals" in text
     assert [c["state"] for c in debug.all_cases(root) if c["id"] == CASE] in ([], ["open"])

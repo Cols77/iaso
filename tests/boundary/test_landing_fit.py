@@ -56,7 +56,8 @@ def _merge_by_hand(repo: Path, monkeypatch: pytest.MonkeyPatch,
     """Merge a branch into main with no hook of git's; the landings started, checked or not."""
     started: list[tuple[str, bool]] = []
     monkeypatch.setattr(landing, "spawn",
-                        lambda root, h, before, checked: started.append((h, checked)) or True)
+                        lambda root, h, before, checked=False, unheld=(): started.append(
+                            (h, checked)) or True)
     run_git(repo, "config", "iaso.mergeHold", "false")
     run_git(repo, "checkout", "-q", "-b", "feat")
     docs(repo, "x.txt")

@@ -17,6 +17,7 @@ from typing import Any
 from iaso.hosts.claude_code.ask_gate import STAND_IN_NAME, STAND_IN_SERVER
 
 CONFIG_ENV = "IASO_ASK_CONFIG"   # a JSON file {brief, request, owner_model} written per turn
+ASKED = "asked.jsonl"   # beside it: one {question, answer} per line, for the run's transcript
 NO_ANSWER = "No preference: use your best judgment and say what you chose."
 
 _OPTION = {"type": "object", "required": ["label"], "properties": {
@@ -96,8 +97,8 @@ class AskServer:
     """The MCP session, newline-delimited JSON-RPC 2.0 over stdio, with the one stand-in tool
     (iaso's own MCP server is gone: only what a question tool needs is here)."""
 
-    def __init__(self, config: Mapping[str, Any], owner: Any) -> None:
-        self.config, self.owner = config, owner
+    def __init__(self, config: Mapping[str, Any], owner: Any, log: Path | None = None) -> None:
+        self.config, self.owner, self.log = config, owner, log
 
     def handle(self, message: Any) -> dict[str, Any] | None:
         """The response to one message, or None for a notification."""
@@ -127,6 +128,12 @@ class AskServer:
 
     def _call(self, questions: list[Any]) -> dict[str, Any]:
         answers = answer_questions(questions, self.config, self.owner)
+        if self.log:
+            with self.log.open("a", encoding="utf-8") as out:
+                for item in questions:
+                    if isinstance(item, Mapping) and str(item.get("question")) in answers:
+                        out.write(json.dumps({"question": _shown(item), "answer": answers[
+                            str(item["question"])]}, ensure_ascii=False) + "\n")
         said = ", ".join(f'"{q}"="{a}"' for q, a in answers.items())
         data = {"questions": questions, "answers": answers}
         return {"content": [
@@ -157,8 +164,10 @@ def serve(server: AskServer, stdin: Any = None, stdout: Any = None) -> int:
 def main() -> int:
     from iaso.evaluate.owner import ScriptedOwner
 
-    config = json.loads(Path(os.environ[CONFIG_ENV]).read_text(encoding="utf-8"))
-    return serve(AskServer(config, ScriptedOwner(str(config.get("owner_model") or "haiku"))))
+    path = Path(os.environ[CONFIG_ENV])
+    config = json.loads(path.read_text(encoding="utf-8"))
+    return serve(AskServer(config, ScriptedOwner(str(config.get("owner_model") or "haiku")),
+                           path.with_name(ASKED)))
 
 
 if __name__ == "__main__":

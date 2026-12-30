@@ -47,17 +47,21 @@ iaso sends no telemetry. It keeps its records in your repository and calls out o
   plugin is behind GitHub's main (`src/iaso/build.py`). A successful check is cached for 15 minutes.
   A failed check can be retried after 60 seconds. The check reads one commit ID and sends nothing
   from your repository.
-- Defect issues, off by default: with `debug.report_issues: true` in `.iaso/config.yaml` and the `gh`
-  CLI installed, a defect iaso could not fix itself is filed as a GitHub issue under your `gh` login
-  on `Cols77/iaso`, or the repository `debug.issues_repo` names (`src/iaso/selfdebug.py`). The issue
-  includes the defect kind, the local case filename, and the generic `iaso debug` command. Error messages,
-  tracebacks, project paths, and records stay in the local report.
+- Defect issues, off by default: with `post_defects: true` under `understand:` in your own settings
+  (`~/.iaso/config.yaml`; a project's shared settings turn nothing on) and the `gh` CLI installed, a
+  defect of iaso's own that it could not fix is filed as a GitHub issue under your `gh` login on
+  `Cols77/iaso` (`src/iaso/selfdebug.py`). The issue holds iaso's version, the step of iaso that
+  failed, the places in iaso's own code and the error text made again from iaso's own source
+  (`src/iaso/elsewhere.py`); no project name, path, file name, record or word of yours.
+- Open issues, in iaso's own repository only: a new session lists the open issues of `Cols77/iaso`
+  with `gh issue list`, and reads them only after your yes (`src/iaso/understand/issues.py`). Nothing
+  is written there.
 
 These are all the outgoing calls in the code: a search of `src/` and `plugin/` for `urlopen(`,
 `http.client`, `requests`, `httpx`, `aiohttp` and `fetch(` finds exactly the three files above,
 and a search of their subprocess calls for `git ls-remote`, `fetch`, `clone`, `push` and `pull`,
-`gh`, `curl`, `uv`, `pip` and `npm` finds only the first-use install, the update check and the
-defect issues.
+`gh`, `curl`, `uv`, `pip` and `npm` finds only the first-use install, the update check, the
+defect issues and the list of open issues.
 
 ## Reporting a vulnerability
 

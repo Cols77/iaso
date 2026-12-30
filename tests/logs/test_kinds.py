@@ -93,7 +93,7 @@ def test_stage_never_stages_a_local_kind(tmp_path: Path) -> None:
 
 
 OWNER_WORDS = ("pre-intent", "question-answer", "answer-bound", "prompt", "premise",
-               "owner-words")
+               "owner-words", "room-comment")
 
 
 def _append(core, kind: str, payload: dict) -> None:

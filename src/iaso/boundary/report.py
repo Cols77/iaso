@@ -97,8 +97,6 @@ class MergeReport:
     owner_holds: tuple[str, ...] = ()    # SR-539: not the owner's word (exit 1)
     let_through: tuple[str, ...] = ()    # what the checks that only warn here let pass: listed
     soft: tuple[str, ...] = ()           # ... and those checks: it passes, but is not green
-    # the listed backlog the pre-push hook let through (``backlog``): {at, proofs, sets, questions}
-    backlog: Mapping[str, Any] = field(default_factory=dict)
 
 
 def as_dict(report: MergeReport) -> dict[str, Any]:
@@ -493,12 +491,6 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
         asked_on += required_records(core, held)
     questions = open_questions_on(core, asked_on, landing=preview)
     sets = _unapproved_sets(core, fork, paths) if into_default or preview else []
-    let_through: dict[str, Any] = {}
-    if hook and into_default:
-        from iaso.boundary.backlog import split
-
-        held, let_through = split(core, proofs, sets, questions)
-        proofs, sets, questions = held["proofs"], held["sets"], held["questions"]
     # report-4901add3: a hidden-regression flag is never a question to the owner; it holds
     # as a failing test, naming the work the judge cascade left (``merge.failing_line``)
 
@@ -518,7 +510,7 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
         questions=tuple(questions), proofs=tuple(proofs),
         into_default=into_default, unapproved_sets=tuple(sets), preview=preview,
         landing_untraced=tuple(loose) if preview else (),
-        landed=() if coverage is None else tuple(coverage.covered), backlog=let_through)
+        landed=() if coverage is None else tuple(coverage.covered))
     unmerged, conflicts = _merge_state(core, hook, settle)
     report = _replace(report, unmerged=tuple(unmerged), intent_conflicts=tuple(conflicts),
                       uncommitted=tuple(unstaged_iaso(Path(core.root))))

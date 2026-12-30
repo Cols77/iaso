@@ -136,8 +136,10 @@ def test_sr396_ex3_the_pick_is_not_carried_to_another_requirement(core) -> None:
 
 
 def test_sr396_ex4_landing_names_the_evaluator_for_a_post_merge_proof(core) -> None:
-    proof.set_plan(core, "SR-001", "run the thing", "command", post=True)
-    proof.set_plan(core, "SR-002", "run it", "command", post=True)
+    proof.set_plan(core, "SR-001", "run the thing", "command", post=True,
+                   post_reason="only main loads it")
+    proof.set_plan(core, "SR-002", "run it", "command", post=True,
+                   post_reason="only main loads it")
     lines = dict(landing.proof_lines(Path(core.root), ["SR-001", "SR-002"]))
     picked, plain = lines["post-merge-proof:SR-001"], lines["post-merge-proof:SR-002"]
     assert "iaso evaluate proof SR-001" in picked and "--ask" not in picked

@@ -1,5 +1,6 @@
 """The study room's operations (SR-380: no card is drawn or pressed here any more)."""
 
+import re
 import threading
 from pathlib import Path
 
@@ -7,7 +8,7 @@ from iaso import study
 from iaso.api import open_core
 from iaso.cli import commit_records
 from iaso.mod.session import refuse_under_marker
-from iaso.study import preview, video
+from iaso.study import comments, living, preview, video
 
 
 class BrowserService:
@@ -31,7 +32,8 @@ class BrowserService:
         with self.lock:
             return {
                 "studies": [
-                    self._video({k: v for k, v in s.items() if k != "body"})
+                    self._video({**{k: v for k, v in s.items() if k != "body"},
+                                 **self._comments(s)})
                     for s in study.studies(self.root)
                     if s["status"] in study.WRITTEN    # an idea has no page (DEC-207)
                 ],
@@ -44,11 +46,59 @@ class BrowserService:
     def open_study(self, slug):
         """The owner reads a study: it is opened, and the band's study line goes (SR-294)."""
         with self.lock:
-            opened = study.mark(self.root, slug, "opened")
+            opened = study.mark(self.root, living.now(self.root, slug), "opened")
             commit_records()
             return self._written(opened)
 
+    def _comments(self, s):
+        """What the owner may comment on, and whether the agent read each comment (SR-633)."""
+        return {"parts": living.parts(s["body"]),
+                "comments": comments.of(self.root, s["loop"])} if s.get("stage") else {}
+
+    def comment_study(self, slug, payload):
+        refuse_under_marker("comment")
+        with self.lock:
+            comments.add(self.root, living.now(self.root, slug), payload.get("part"),
+                         payload.get("text"))
+            return self._comments(study.get(self.root, living.now(self.root, slug)))
+
+    def concepts(self):
+        """Every concept in one line, with the names that find it (SR-638 EX-1)."""
+        from iaso import concepts
+        stale = set(concepts.stale(self.root))
+        notes = [concepts.read(self.root, s) for s in concepts.slugs(self.root)]
+        return {"concepts": [{"slug": n["slug"], "title": str(n["title"]),
+                              "summary": str(n["summary"]), "names": n["names"],
+                              "stale": n["slug"] in stale} for n in notes],
+                "problems": concepts.check(self.root)}
+
+    def correct_concept(self, slug, payload):
+        from iaso import concepts
+        with self.lock:
+            self.concept(slug)
+            concepts.correct(self.root, slug, payload.get("summary"), payload.get("body"))
+            commit_records()
+            return self.concept(slug)
+
+    def concept(self, slug):
+        """A concept note for the room (SR-603), its names and its relations (SR-636)."""
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,79}", slug):
+            raise LookupError("No such concept note")
+        from iaso import concepts
+        try:
+            note = concepts.read(self.root, slug)
+        except OSError:
+            raise LookupError("No such concept note") from None
+        titles = {s: str(concepts.read(self.root, s)["title"]) for s in concepts.slugs(self.root)}
+        return {"slug": slug, "title": str(note["title"]), "summary": str(note["summary"]),
+                "names": note["names"], "body": note["body"],
+                "linked_from": concepts.linked_from(self.root, slug),
+                "relations": [{"how": how, "slug": to, "title": titles[to]}
+                              for how, targets in note["relations"].items()
+                              for to in targets if to in titles]}
+
     def _written(self, found):
+        found = {**found, **self._comments(found)}
         if found.get("presentation"):
             found = {**found, "body": preview.view(open_core(self.root), found)}
         elif found.get("preview_of"):

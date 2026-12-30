@@ -308,6 +308,10 @@ def on_prompt(ctx: Any, core: Any, entry: Any) -> str | None:
     if parsed is not None:                # a typed "approve" is prose, read by meaning (SR-209)
         if parsed.command in ("auto-approve", "evaluator"):
             typed.switch_now(core, parsed, str(entry.get("digest") or ""), session)
+        if parsed.command == "coordinator":
+            from iaso import coordinator
+
+            coordinator.set_typed(core, str(entry.get("digest") or ""), session)
         return None                       # auto-approve, undo, go, settle: no reading
     data = getattr(ctx, "data", None)
     transcript = data.get("transcript_path") if isinstance(data, Mapping) else None

@@ -163,6 +163,9 @@ class PresentConfig:
     # retired (SR-173): the intent card's full | compact | off; read as off, ignored
     card: str = ""
     ascii: bool = False          # the status card without glyphs
+    # SR-607: off where nobody looks (a benchmark's throwaway project): no design is published
+    # or opened. It says nothing about whether somebody answers questions
+    design: bool = True
 
 
 @dataclass(frozen=True)
@@ -257,12 +260,10 @@ def model_of(config: Config, level: str, provider: str | None = None) -> str:
 
 @dataclass(frozen=True)
 class DebugConfig:
-    """SR-327: self-debug outside iaso's own repository, and issue reporting, both off."""
+    """SR-327: self-debug outside iaso's own repository, off. Where iaso's checkout is and
+    whether a defect may be posted are the owner's own settings (``iaso.elsewhere``)."""
 
     self_fix: bool = False
-    source: str = ""             # iaso's source checkout, where the fix lands on a branch
-    report_issues: bool = False
-    issues_repo: str = ""        # owner/name; empty: iaso's own GitHub repository
 
 
 @dataclass(frozen=True)

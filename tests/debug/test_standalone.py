@@ -46,18 +46,18 @@ def test_ex2_the_smallest_model_gathers_evidence_the_middle_one_fixes_the_larges
         iaso_repo: Path, claude_only,  # noqa: F811
 ) -> None:
     # SR-514: the retry one size up runs on the owner's pick
-    fixer = Fixer(fixes_nothing, fixes_add)
+    fixer = Fixer(fixes_nothing)
     out, _, _ = _fix(iaso_repo, fixer, Meaning(True, "wording only", 0.9))
     assert out.state == "waiting"
     after = Fixer(fixes_add)
     out, _, _ = _fix(iaso_repo, after, Meaning(True, "wording only", 0.9), pick="claude-code:opus")
     assert out.state == "fixed", out.detail
-    assert fixer.models == ["sonnet"] and after.models == ["opus"]
+    assert set(fixer.models) == {"sonnet"} and after.models == ["opus"]
     row = next(c for c in debug.all_cases(iaso_repo) if c["id"] == CASE)
-    # SR-388: each round is three stages, all at the round's level
+    # SR-388: the stages of a round all run at the round's level
     assert row["models"] == [{"stage": "evidence", "model": "haiku"}] + [
-        {"stage": f"round 2 {s}", "level": "opus", "model": "opus"}
-        for s in ("diagnosis", "fix", "review")]
+        {"stage": f"round 3 {s}", "level": "opus", "model": "opus"}
+        for s in ("fix", "review")]     # the cause named before still stands
 
 
 @pytest.mark.sr("SR-389")
@@ -66,16 +66,16 @@ def test_ex3_the_sonnet_like_level_set_to_another_model_runs_the_first_round(
 ) -> None:
     (iaso_repo / ".iaso" / "config.yaml").write_text(
         "understand:\n  levels:\n    sonnet: other-model\n", encoding="utf-8")
-    fixer = Fixer(fixes_nothing, fixes_add)
+    fixer = Fixer(fixes_nothing)
     out, _, _ = _fix(iaso_repo, fixer, Meaning(True, "wording only", 0.9), benchmark=BENCH)
-    assert out.state == "waiting" and fixer.models == ["other-model"]
+    assert out.state == "waiting" and set(fixer.models) == {"other-model"}
     after = Fixer(fixes_add)
     out, _, _ = _fix(iaso_repo, after, Meaning(True, "wording only", 0.9), pick="claude-code:opus")
     assert out.state == "fixed", out.detail
-    assert fixer.models == ["other-model"] and after.models == ["opus"]
+    assert after.models == ["opus"]
     row = next(c for c in debug.all_cases(iaso_repo) if c["id"] == CASE)
-    assert row["models"][1:4] == [{"stage": f"round 2 {s}", "level": "opus", "model": "opus"}
-                                  for s in ("diagnosis", "fix", "review")]
+    assert row["models"][1:] == [{"stage": f"round 3 {s}", "level": "opus", "model": "opus"}
+                                 for s in ("fix", "review")]
 
 
 @pytest.mark.sr("SR-389")

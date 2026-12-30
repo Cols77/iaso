@@ -28,7 +28,6 @@ from iaso.cliutil import EXIT_FINDINGS, EXIT_USAGE, add_common, emit, resolve_ro
 from iaso.paths import state_dir
 
 LIVE_S = 600          # without `claude agents`: a session folder written within this is live
-GOAL_CHARS = 100
 STAMP = "iaso-loops.stamp"
 SHARED = "iaso-loops.json"
 SHARED_S = 30         # a kept list older than this is made again: who is live moves no stamp
@@ -131,7 +130,7 @@ def owner_entries(roots: list[Path], session: str) -> list[Mapping[str, Any]]:
 
 def _one_line(text: str) -> str:
     line = " ".join(text.split())
-    return line if len(line) <= GOAL_CHARS else line[:GOAL_CHARS - 1] + "…"
+    return line
 
 
 def _readback(checkout: Path, intent: str) -> str:
@@ -264,6 +263,73 @@ def intent_rows(root: Path, agents: Mapping[str, Any] | None, now: datetime,
     return list(rows.values())
 
 
+def closed_rows(root: Path) -> list[dict[str, Any]]:
+    """SR-222 EX-8..EX-10: an intent whose loop closed stays open until its branch has landed and
+    its after-merge proofs are shown; the row names what it waits for."""
+    from iaso.api import open_core
+    from iaso.awareness.publish import default_branch
+    from iaso.capture import proof
+    from iaso.log import kinds_of_other_checkouts
+    from iaso.merge import GitError, _git
+    from iaso.paths import IasoPaths
+    from iaso.understand import cmd_intent
+
+    # main's records say what is owed after a landing; a loop built in a worktree logs its close
+    # there alone until it lands, so every checkout's log is read
+    main = cmd_intent._checkouts(Path(root))[-1]
+    paths = IasoPaths(main)
+    # shortcut: archived intent-closed entries are not seen; a waiting loop's entry is recent
+    own = paths.log_kind_dir("intent-closed").is_dir()  # a listing only reads
+    others = kinds_of_other_checkouts(paths, ("intent-closed",))
+    if not own and not others:
+        return []
+    core = open_core(main)
+    events = [*(core.events_of(["intent-closed"]) if own else ()), *others]
+    latest = {str(e.payload.get("intent")): e for e in sorted(events, key=lambda e: str(e.at))
+              if e.payload.get("intent")}
+    if not latest:
+        return []
+    base = default_branch(core)
+    index = core.index()
+
+    def landed_by(payload: Mapping[str, Any]) -> bool:
+        # shortcut: work landed through a rebuilt branch (squash, rebase) stays listed; its record
+        # in main proves nothing, since records can be carried there before the work
+        head, branch = str(payload.get("head")), str(payload.get("branch") or "")
+        try:
+            if payload.get("uncommitted"):  # the head logged at the close is not the work
+                tip = _git(core, "rev-parse", "--verify", f"refs/heads/{branch}").strip()
+                if tip == head:
+                    return False
+                head = tip
+            _git(core, "merge-base", "--is-ancestor", head, base)
+        except (GitError, OSError):
+            return False
+        return True
+
+    rows = []
+    for intent, event in latest.items():
+        landed = landed_by(event.payload)
+        owed = [] if not landed else [r for r in cmd_intent.requirements_of(core, intent)
+                                      if r in index and proof.post_merge(index[r])
+                                      and proof.not_shown(core, [r])]
+        waits = ("the landing of " + str(event.payload.get("branch")) if not landed
+                 else "the after-merge check: " + ", ".join(owed) if owed else "")
+        if waits:
+            last = str(event.at)
+            title = index[intent].title if intent in index \
+                else str(event.payload.get("title") or intent)
+            rows.append({
+                "kind": "intent", "id": str(event.payload.get("head"))[:12], "intent": intent,
+                "goal": _one_line(title), "goal_full": title, "progress": "built",
+                "done": list(cmd_intent.STAGES), "left": owed or ["landing"], "waits": waits,
+                "live": False, "state": "idle", "last": last, "idle_since": last[:10],
+                "branch": str(event.payload.get("branch") or ""), "root": Path(root).as_posix(),
+                "session": "", "reopen": False, "send": False, "steps": [],
+                "tasks": {"done": 0, "total": None, "left": []}, "message": None})
+    return rows
+
+
 def listing(root: Path, *, agents: Mapping[str, Any] | None = None,
             now: datetime | None = None) -> dict[str, Any]:
     """Every loop of the project, live first (newest first), then idle; reads only."""
@@ -274,12 +340,17 @@ def listing(root: Path, *, agents: Mapping[str, Any] | None = None,
     from iaso.evaluate import loop as evaluate
 
     rows = intent_rows(Path(root), agents, now)
+    rows += closed_rows(Path(root))
     others: dict[tuple[str, str], dict[str, Any]] = {}
-    for tree in checkouts(Path(root)):
-        for row in [*debug.loop_rows(tree.path), *evaluate.rows(tree.path)]:
+    trees = checkouts(Path(root))
+    for tree in trees:
+        # the cases are read once: they cover every checkout (SR-658)
+        cases = debug.loop_rows(root) if tree is trees[0] else []
+        for row in [*cases, *evaluate.rows(tree.path)]:
             key = (row["kind"], row["id"])      # one run or case seen from two checkouts
             if key not in others or others[key]["last"] < row["last"]:
-                others[key] = {**row, "branch": row["branch"] or tree.branch or ""}
+                others[key] = {**row, "branch": row["branch"] or (
+                    "" if row["kind"] == "debug" else tree.branch or "")}
     rows += others.values()
     rows.sort(key=lambda r: (not r["live"], [-ord(c) for c in r["last"]]))
     counts = {k: {"live": sum(r["live"] for r in rows if r["kind"] == k),
@@ -363,10 +434,12 @@ def text(data: Mapping[str, Any]) -> list[str]:
 def owner_answers(root: Path, session: str) -> list[tuple[str, str]]:
     """``(at, answer)`` of the owner's question-tool answers in ``session``, oldest first, from
     the log of every checkout (the agent's question is never read)."""
+    from iaso.paths import IasoPaths
+
     out = set()
     # only the answer files: the whole log of each checkout takes minutes
     for w in checkouts(root):
-        for path in (state_dir(w.path) / "log" / "question-answer").glob("*.json"):
+        for path in IasoPaths(w.path).log_kind_dir("question-answer").glob("*.json"):
             try:
                 e = json.loads(path.read_text("utf-8"))
                 p = e["payload"]
@@ -743,8 +816,12 @@ def take_inbox(root: Path, session: str) -> list[dict[str, Any]]:
 
 def message_label(got: list[Mapping[str, Any]]) -> str:
     """What the target reads: the owner's words, labelled as sent through the loop list."""
-    return ("iaso: the owner sent you a message through iaso's loop list: "
-            + " ".join(f"\u00ab{m['text']}\u00bb" for m in got))
+    from iaso.study import comments
+
+    sent = [m for m in got if m.get("via") != comments.VIA]
+    told = ["iaso: the owner sent you a message through iaso's loop list: "
+            + " ".join(f"\u00ab{m['text']}\u00bb" for m in sent)] if sent else []
+    return " ".join([*told, *comments.label([m for m in got if m.get("via") == comments.VIA])])
 
 
 def message_state(root: Path | None, session: str, loop: str) -> dict[str, str] | None:

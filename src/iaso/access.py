@@ -52,9 +52,9 @@ ROWS: tuple[Row, ...] = (
         "iaso's session scratch is never frozen (SR-592: every stage keeps one allowed action)",
         ".iaso/session/note.txt"),
     Row("loop", "loop", STAGES,
-        (r"\.(?:brief|plan|review-plan)-[^/]+$", r"\.iaso/studies/"),
-        "the loop's own working files (plan, brief, reviews, studies) are never frozen: freezing "
-        "them would stall the loop (SR-592)", ".plan-INT-170-r3.md"),
+        (r"\.(?:brief|plan|review-plan)-[^/]+$", r"\.iaso/(?:studies|concepts)/"),
+        "the loop's own working files (plan, brief, reviews, studies, concept notes) are never "
+        "frozen: freezing them would stall the loop (SR-592)", ".plan-INT-170-r3.md"),
     Row("records", "intent", ("clarify", "plan"),
         (r"\.iaso/(?:decisions|requirements|intents|features|ncs|proofs|proofs-out|eval"
          r"|evidence)/", r"\.iaso/[^/]+\.(?:json|yaml)$"),
