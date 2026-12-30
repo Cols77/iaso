@@ -210,7 +210,7 @@ def after_shell(root: Path, session: str, data: Mapping[str, Any]) -> list[str]:
     from iaso.hosts.claude_code.hookio import safe_session_id
     from iaso.mergedriver.driver import git_operation
 
-    command =str((data.get("tool_input") or {}).get("command") or "")
+    command = str((data.get("tool_input") or {}).get("command") or "")
     moved = re.match(r"\s*cd\s+(?:--\s+)?(\"[^\"$]+\"|'[^']+'|[^\s;&|$]+)\s*(?:&&|;|\n)", command)
     here = Path(str(data.get("cwd") or root)) / Path(
         moved.group(1).strip("\"'") if moved else ".").expanduser()

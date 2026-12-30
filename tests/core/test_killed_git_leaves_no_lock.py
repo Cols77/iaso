@@ -11,9 +11,10 @@ from types import SimpleNamespace
 import pytest
 
 import iaso
-from iaso import log, merge, timebox
+from iaso import gitrun, log, merge, timebox
 from iaso.awareness import publish
 from iaso.hosts.claude_code import edit_check
+from iaso.understand import worker
 from tests.conftest import git
 
 # git commands that never write or refresh the index, however they are ended
@@ -27,18 +28,32 @@ def _publish(root, monkeypatch):
     publish._git(root, "diff", "--name-only", "HEAD")
 
 
+def _worker_job(root, monkeypatch):
+    """The worker's limit on a job is a timer that raises, whatever git's own timeout is."""
+    monkeypatch.setattr(worker, "ALARM_GRACE_S", 0.0)
+    try:
+        with worker._limited(time.monotonic() + 2.0):
+            gitrun.run(["git", "diff", "--name-only", "HEAD"], cwd=root, capture_output=True,
+                       timeout=60)
+    except worker._Overtime:
+        pass
+
+
 def _after_shell(root, monkeypatch):
     monkeypatch.setattr(edit_check, "WAIT_S", 2.0)
     (root / ".iaso").mkdir()
     edit_check.after_shell(root, "s", {"cwd": str(root), "tool_input": {"command": "ls"}})
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no signal git could catch: the lock "
+                                           "can still stay behind there (gitrun)")
 @pytest.mark.parametrize("call", [
     lambda root, _: log._run_git(root, "diff", "--name-only", "HEAD"),
     lambda root, _: merge._git(SimpleNamespace(root=root), "diff", "--name-only", "HEAD"),
     _publish,
     _after_shell,
-], ids=["log", "merge", "publish", "after_shell"])
+    _worker_job,
+], ids=["log", "merge", "publish", "after_shell", "worker_job"])
 def test_git_ended_by_time_limit_leaves_no_index_lock(tmp_path, monkeypatch, call):
     root = tmp_path / "work"
     root.mkdir()

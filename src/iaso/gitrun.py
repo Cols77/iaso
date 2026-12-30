@@ -22,7 +22,9 @@ def run(argv: Sequence[str], *, timeout: float | None = None, input: Any = None,
         **kwargs: Any) -> subprocess.CompletedProcess[Any]:
     """``subprocess.run``, except for how a call that runs out of time is ended. It raises
     ``TimeoutExpired`` as ``subprocess.run`` does."""
-    if timeout is None or os.name == "nt":     # Windows has no signal git could catch
+    # shortcut: Windows has no signal git could catch, so there the lock can still stay behind;
+    # when that is seen, remove the lock this call made once its git is gone
+    if timeout is None or os.name == "nt":
         return subprocess.run(argv, timeout=timeout, input=input, check=check,
                               capture_output=capture_output, **kwargs)
     if input is not None:
@@ -32,7 +34,7 @@ def run(argv: Sequence[str], *, timeout: float | None = None, input: Any = None,
     with subprocess.Popen(argv, **kwargs) as process:
         try:
             out, err = process.communicate(input, timeout=timeout)
-        except BaseException:
+        except BaseException:   # a time limit too: the worker's is a timer that raises
             _stop(process)
             raise
     done = subprocess.CompletedProcess(process.args, process.returncode, out, err)
