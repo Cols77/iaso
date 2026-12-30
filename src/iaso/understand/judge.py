@@ -1795,7 +1795,7 @@ def _weak_set_question(ids: Sequence[str]) -> dict[str, Any]:
 
 
 def _clash_question(record_id: str, found: Sequence[str]) -> dict[str, Any]:
-    """SR-372 EX-8: the judge found a contradiction and wrote no question about it: iaso asks
+    """SR-372 EX-9: the judge found a contradiction and wrote no question about it: iaso asks
     with what it found, never silence."""
     clash = " ".join(_flat(f).rstrip(".") + "." for f in found) or (
         f"{record_id} goes against something you said or agreed to.")

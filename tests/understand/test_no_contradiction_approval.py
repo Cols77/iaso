@@ -121,7 +121,7 @@ def test_ex3_a_reversal_of_confirmed_behaviour_asks_one_question(
 
 
 @pytest.mark.parametrize("level", ["block", "warn", "off"])
-def test_ex8_a_contradiction_without_its_question_is_asked_by_iaso(
+def test_ex9_a_contradiction_without_its_question_is_asked_by_iaso(
         world: Path, monkeypatch: pytest.MonkeyPatch, level: str) -> None:
     """The judge says ``contradicts`` and forgets the question: iaso writes it from what the
     judge found. With hints only it is a hint, and nothing where the question is off."""
