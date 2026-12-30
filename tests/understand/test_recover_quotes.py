@@ -194,6 +194,38 @@ def test_ex5_owner_messages_keep_only_what_the_owner_typed(project: Path,
     assert texts == [OCT4, OTHER, DIGEST]
 
 
+def test_a_transcript_is_read_line_by_line_and_only_where_it_grew(tmp_path: Path) -> None:
+    """A judge question reads every past session: whole files took 1.6 GB, 25 s each time."""
+    import tracemalloc
+
+    folder = tmp_path / recover.project_dir_name(tmp_path)
+    folder.mkdir()
+    path = folder / "s.jsonl"
+    other = json.dumps({"type": "assistant", "message": {"content": "x" * 100_000}}) + "\n"
+    path.write_text(_line("one", "2026-10-01T00:00:00Z") + "\n" + other * 200, "utf-8")
+
+    def said() -> list[str]:
+        return [m.text for m in recover.owner_messages(tmp_path, tmp_path)]
+
+    tracemalloc.start()
+    try:
+        assert said() == ["one"]
+        assert tracemalloc.get_traced_memory()[1] < 5_000_000       # the file is 20 MB
+    finally:
+        tracemalloc.stop()
+    two = _line("two", "2026-10-02T00:00:00Z")
+    with path.open("a", encoding="utf-8") as out:
+        out.write(two[:30])
+        out.flush()
+        assert said() == ["one"]        # the host is still writing that line
+        out.write(two[30:] + "\n")
+    assert said() == ["one", "two"] == said()
+    read = recover._READ[path][0]
+    assert read == path.stat().st_size      # nothing is left to read again
+    path.write_text(_line("new", "2026-10-03T00:00:00Z") + "\n", "utf-8")
+    assert said() == ["new"]
+
+
 def test_ex1_the_span_and_date_are_shown_and_the_record_stays_proposed(
         project: Path, transcripts: Path) -> None:
     core = open_core(project)
