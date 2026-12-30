@@ -1227,5 +1227,103 @@
   "expect": {
    "entries": []
   }
+ },
+ {
+  "name": "whatever-works-leaves-the-choice",
+  "inputs": {
+   "message": {
+    "digest": "sha256:d69890729dca9ee7e28acf6898fd8611e875160117b15e33ca30eb2f9d73283f",
+    "text": "Whatever works."
+   },
+   "shown": [],
+   "questions": [
+    {
+     "id": "judge-question:limit",
+     "question": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "kind": "judge",
+     "text": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "resolutions": [
+      "All refunds of one order together",
+      "Each refund on its own"
+     ],
+     "recommended": "All refunds of one order together",
+     "choices": [
+      {
+       "label": "All refunds of one order together",
+       "answer": "change",
+       "change": "All refunds of one order together"
+      },
+      {
+       "label": "Each refund on its own",
+       "answer": "change",
+       "change": "Each refund on its own"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    }
+   ]
+  },
+  "expect": {
+   "entries": [
+    {
+     "id": "judge-question:limit",
+     "hash": "",
+     "answer": "change",
+     "option": "All refunds of one order together",
+     "evidence": "Whatever works",
+     "delegated": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "either-is-fine-leaves-the-choice",
+  "inputs": {
+   "message": {
+    "digest": "sha256:4488cdd757539e2a9177538a3833e2116a6a8fffdb4b685b13b85de0f51c5fca",
+    "text": "Either is fine."
+   },
+   "shown": [],
+   "questions": [
+    {
+     "id": "judge-question:limit",
+     "question": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "kind": "judge",
+     "text": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "resolutions": [
+      "All refunds of one order together",
+      "Each refund on its own"
+     ],
+     "recommended": "All refunds of one order together",
+     "choices": [
+      {
+       "label": "All refunds of one order together",
+       "answer": "change",
+       "change": "All refunds of one order together"
+      },
+      {
+       "label": "Each refund on its own",
+       "answer": "change",
+       "change": "Each refund on its own"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    }
+   ]
+  },
+  "expect": {
+   "entries": [
+    {
+     "id": "judge-question:limit",
+     "hash": "",
+     "answer": "change",
+     "option": "All refunds of one order together",
+     "evidence": "Either is fine",
+     "delegated": true
+    }
+   ]
+  }
  }
 ]
