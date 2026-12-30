@@ -99,7 +99,8 @@ def test_only_this_projects_own_install_is_updated(env, tmp_path: Path, monkeypa
         listed.write_text(json.dumps({"plugins": {"iaso@iaso": [{**entry, **e}
                                                                 for e in entries]}}), "utf-8")
 
-    (tmp_path / "bin" / "claude").write_text(f'#!/bin/sh\necho "$PWD $@" >> {calls}\n', "utf-8")
+    write_command(tmp_path / "bin", "claude", SAYS.format(calls=str(calls)).replace(
+        "sys.argv[1:]", "[os.getcwd(), *sys.argv[1:]]").replace("import sys", "import os, sys"))
     installs({"scope": "local", "projectPath": str(other)},
              {"scope": "project", "projectPath": str(root)})
     assert _start(root).wait(timeout=30) == 0

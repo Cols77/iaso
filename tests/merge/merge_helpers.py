@@ -83,4 +83,5 @@ def reword(root: Path, record_id: str = "SR-001") -> None:
     path = next((root / ".iaso" / "requirements").glob(f"{record_id}*"))
     text = path.read_text(encoding="utf-8")
     line = next(x for x in text.splitlines() if x.startswith("statement:"))
-    path.write_text(text.replace(line, line.rstrip(".") + ", always."), encoding="utf-8")
+    path.write_text(text.replace(line, line.rstrip(".") + ", always."), encoding="utf-8",
+                    newline="\n")      # as iaso writes it: other line ends change every line
