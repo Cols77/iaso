@@ -3,8 +3,9 @@ exact commit, starts the evaluator there and reads its answer back over a connec
 itself, so nobody carries a verdict by hand. The machine is the one the owner named, once, in their
 own terminal (``iaso config runner WHERE:FOLDER``); what is asked and which commit is kept on this
 computer beside the owner's word, never in the work copy. An answer counts only for the commit
-that was sent, iaso's own saved results aside. The evaluator there runs the iaso that landed, not
-the branch's. The limit the owner accepted: a script made on purpose could fake an answer on that
+that was sent, iaso's own saved results aside. In iaso's own repository the evaluator there runs
+the iaso of that commit, which must hold the main branch (the owner, 2026-12-31); elsewhere the
+installed one. The limit the owner accepted: a script made on purpose could fake an answer on that
 machine, as it already could on this computer."""
 
 from __future__ import annotations
@@ -42,8 +43,8 @@ cd {folder} && {{ git fetch -q origin || true; }} && git fetch -q "$D/code.bundl
   && git worktree add -q --detach "$D/tree" {commit} && cd "$D/tree" \\
   && {{ [ ! -f uv.lock ] || uv sync -q --frozen --all-groups \\
        || {{ export UV_NO_CACHE=1; uv sync -q --frozen --all-groups; }}; }} \\
-  && PATH="$D/tree/.venv/bin:$PATH" uvx --from "$D"/iaso-*.whl iaso evaluate remote \\
-     "$D/job.json" "$D/result.json"
+  && export PATH="$D/tree/.venv/bin:$PATH" \\
+  && {iaso} evaluate remote "$D/job.json" "$D/result.json"
 cd {folder} && git worktree remove --force "$D/tree"
 touch "$D/done"
 find ~/.iaso-cloud -mindepth 1 -maxdepth 1 -mtime +7 -exec rm -rf {{}} +
@@ -131,28 +132,32 @@ def _ssh(where: str, command: str, limit: float, data: bytes = b"") -> bytes:
     return done.stdout
 
 
-def _landed_iaso(root: Path) -> tuple[str, bytes]:
-    """The iaso that landed, as its wheel: the default branch's in iaso's own repository, else
-    the installed plugin's. Never this work copy's."""
+def _installed_iaso(root: Path) -> tuple[str, bytes]:
+    """The installed plugin's iaso, as its wheel, for a project that is not iaso itself."""
     from iaso import build
-    from iaso.boundary.premerge import default_branch_of
 
-    landed = default_branch_of(root)
-    names = subprocess.run(["git", "ls-tree", "--name-only", landed, "plugin/vendor/"],
-                           cwd=root, capture_output=True, text=True).stdout
-    for name in names.split():
-        if re.fullmatch(r"plugin/vendor/iaso-[\w.-]+\.whl", name):
-            return Path(name).name, subprocess.run(["git", "show", f"{landed}:{name}"], cwd=root,
-                                                   capture_output=True, check=True).stdout
     plugin = build._plugin(root)
     for wheel in sorted((Path(plugin) / "vendor").glob("iaso-*.whl")) if plugin else []:
         return wheel.name, wheel.read_bytes()
-    raise ValueError("no landed iaso to send: the plugin is not installed here")
+    raise ValueError("no iaso to send: the plugin is not installed here")
+
+
+def _holds_main(root: Path) -> None:
+    """Refuse a branch that lacks the main branch: its verdict would be on what never lands."""
+    from iaso.boundary.premerge import default_branch_of
+
+    main = default_branch_of(root)
+    found = subprocess.run(["git", "merge-base", "--is-ancestor", main, "HEAD"], cwd=root,
+                           capture_output=True)
+    if found.returncode == 1:       # 128: there is no such branch here
+        raise ValueError(f"this branch does not hold the newest {main}; merge {main} into it, "
+                         "then evaluate")
 
 
 def start(core: Any, ids: list[str], *, model: str | None = None,
           minutes: int | None = None) -> list[str]:
     """Send HEAD and what to check, and let the evaluator run there; nothing waits here."""
+    from iaso import selfdebug
     from iaso.evaluate import proofcheck
     from iaso.understand.files import write_json_atomic
 
@@ -162,13 +167,16 @@ def start(core: Any, ids: list[str], *, model: str | None = None,
         raise ValueError(NO_RUNNER)
     if _git(root, "status", "--porcelain", "--untracked-files=no"):
         raise ValueError("this work copy has uncommitted changes; commit them, then evaluate")
+    _holds_main(root)
     groups = proofcheck.grouped(core, ids)
     commit, run = _git(root, "rev-parse", "HEAD"), f"{time.strftime('%Y%m%dT%H%M%S')}-" \
         f"{uuid.uuid4().hex[:8]}"
     job = {"run": run, "commit": commit, "model": model, "evaluations": [
         {"name": n, "subject": text, "minutes": minutes or 30 * len(members)}
         for n, (text, members) in groups.items()]}
-    script = SCRIPT.format(folder=_quoted(_folder(where)), commit=commit)
+    own = selfdebug._own(root)
+    script = SCRIPT.format(folder=_quoted(_folder(where)), commit=commit,
+                           iaso="python -m iaso" if own else 'uvx --from "$D"/iaso-*.whl iaso')
     with tempfile.TemporaryDirectory(prefix="iaso-") as scratch:
         bundle = Path(scratch) / "code.bundle"
         known = [f"^{sha}" for sha in _git(root, "rev-parse", "--remotes=origin").split()]
@@ -177,8 +185,8 @@ def start(core: Any, ids: list[str], *, model: str | None = None,
         _git(root, "bundle", "create", "-q", str(bundle), "HEAD", *known)
         packed = io.BytesIO()
         with tarfile.open(fileobj=packed, mode="w") as tar:
-            wheel, body = _landed_iaso(root)
-            for name, data in (("code.bundle", bundle.read_bytes()), (wheel, body),
+            for name, data in (("code.bundle", bundle.read_bytes()),
+                               *([] if own else [_installed_iaso(root)]),
                                ("job.json", json.dumps(job).encode()),
                                ("run.sh", script.encode())):
                 info = tarfile.TarInfo(name)

@@ -22,11 +22,11 @@ from iaso.evaluate import cloud
 SR = ("---\nid: {id}\ntitle: One\nstatement: s\nexamples:\n"
       "  - {{id: EX-1, given: g, when: w, then: t}}\n---\n")
 SSH = '#!/bin/sh\nfor last; do :; done\nHOME="{home}" exec sh -c "$last"\n'
-# the landed iaso: the wheel's name is checked, the evaluator's session is what the test says
+# the installed iaso: the wheel is checked, the evaluator's session is what the test says
 UVX = '''#!{python}
 import json, os, pathlib, sys
 sys.path.insert(0, {src!r})
-assert sys.argv[1] == "--from" and pathlib.Path(sys.argv[2]).read_bytes() == b"landed wheel"
+assert sys.argv[1] == "--from" and pathlib.Path(sys.argv[2]).read_bytes() == b"installed wheel"
 from iaso import cli
 from iaso.evaluate import proofcheck
 said = json.loads(pathlib.Path({said!r}).read_text())
@@ -45,9 +45,10 @@ def machine(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path
     (repo / ".iaso/requirements/SR-001.md").write_text(SR.format(id="SR-001"), encoding="utf-8")
     (repo / "code.txt").write_text("one\n", encoding="utf-8")
     proof.set_plan(open_core(repo), "SR-001", "run it", "command", evaluator=True)
-    wheel = repo / "plugin/vendor/iaso-1.0-py3-none-any.whl"
+    wheel = tmp_path / "plugin/vendor/iaso-1.0-py3-none-any.whl"
     wheel.parent.mkdir(parents=True)
-    wheel.write_bytes(b"landed wheel")
+    wheel.write_bytes(b"installed wheel")
+    monkeypatch.setenv("CLAUDE_PLUGIN_ROOT", str(tmp_path / "plugin"))
     commit_all(repo, "start")
     home, bin_ = tmp_path / "far", tmp_path / "bin"
     bin_.mkdir()
@@ -113,6 +114,43 @@ def test_iaso_fetches_the_answer_and_saves_it_itself(
     assert name.split("/")[2] == kind                    # committed by iaso, nobody asked
     assert proof.confirmed(open_core(copy), "SR-001") is (said == "verified")
     assert iaso(copy, "evaluate", "fetch") == 1 and verdicts(copy) == [kind]      # once
+
+
+@pytest.mark.sr("SR-705")
+def test_a_branch_of_iaso_itself_is_checked_by_its_own_version(
+        copy: Path, machine: Path, capsys) -> None:
+    """report-24015f1e: main's iaso was sent, so a branch that changes iaso was never tried."""
+    (copy / "pyproject.toml").write_text('[project]\nname = "iaso"\n', encoding="utf-8")
+    own = copy / "src/iaso"
+    own.mkdir(parents=True)
+    (own / "__init__.py").write_text("", encoding="utf-8")
+    (own / "__main__.py").write_text(
+        "import json, sys\nfrom pathlib import Path\n"
+        "job = json.loads(Path(sys.argv[3]).read_text())\n"
+        "Path(sys.argv[4]).write_text(json.dumps({**job, 'verdicts': [{'name': e['name'],\n"
+        "    'verdict': 'verified', 'summary': 'the branch checked it', 'checked': '',\n"
+        "    'limit': False, 'check': '', 'expect': '', 'failure': ''}\n"
+        "    for e in job['evaluations']]}))\n", encoding="utf-8")
+    python = machine / ".local/bin/python"      # stands in for the one uv sync makes there
+    python.parent.mkdir(parents=True)
+    python.write_text(f'#!/bin/sh\nPYTHONPATH="$PWD/src" exec {sys.executable} "$@"\n',
+                      encoding="utf-8")
+    python.chmod(0o755)
+    commit_all(copy, "iaso itself")
+    folder = sent(copy, machine)
+    assert not list(folder.glob("*.whl"))
+    assert iaso(copy, "evaluate", "fetch") == 0
+    assert "the branch checked it" in capsys.readouterr().out
+
+
+@pytest.mark.sr("SR-705")
+def test_a_branch_that_lacks_main_is_not_sent(
+        repo: Path, copy: Path, machine: Path, capsys) -> None:
+    (repo / "code.txt").write_text("main moved\n", encoding="utf-8")
+    commit_all(repo, "main moves on")
+    assert iaso(copy, "evaluate", "proof", "SR-001", "--cloud") == 2
+    assert "merge main into it" in capsys.readouterr().out
+    assert not (machine / ".iaso-cloud").exists()
 
 
 @pytest.mark.sr("SR-705")
