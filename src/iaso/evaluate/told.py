@@ -1,4 +1,4 @@
-"""SR-398: one line for the agent on every evaluator check that failed or was lost, at a session's
+"""SR-719: one line for the agent on every evaluator check that failed or was lost, at a session's
 start and again only when it changes. It asks and stops nothing: calling the loop done
 (``gate.proof``) and the merge into main (``merge.proof``) hold by their own levels."""
 

@@ -133,7 +133,7 @@ def blocks_line(summary: Mapping[str, Any] | None) -> str | None:
 
 
 def evaluator_lines(core: Any, ctx: Mapping[str, Any]) -> list[Line]:
-    """SR-398: the evaluator checks that failed or were lost, one line until that changes."""
+    """SR-719: the evaluator checks that failed or were lost, one line until that changes."""
     try:
         from iaso.evaluate import told
 

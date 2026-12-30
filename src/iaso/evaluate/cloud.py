@@ -284,7 +284,7 @@ def fetch(core: Any) -> tuple[list[dict[str, Any]], list[str], bool]:
         if verdicts is None:
             why = rest.decode("utf-8", "replace").strip()[-400:] if state == b"failed" \
                 else "its answer is not one to what was asked"
-            write_json_atomic(path, {**job, "lost": why})   # SR-398: said until it is run again
+            write_json_atomic(path, {**job, "lost": why})   # SR-719: said until it is run again
             said.append(f"iaso: {asked}: nothing saved, the evaluator's run on the cloud machine "
                         f"gave no verdict: {why}")
         elif _moved(root, job):

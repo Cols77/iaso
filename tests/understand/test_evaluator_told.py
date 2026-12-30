@@ -1,4 +1,4 @@
-"""SR-398: a check of the evaluator that failed or was lost is said once, as the level says: off
+"""SR-719: a check of the evaluator that failed or was lost is said once, as the level says: off
 says nothing, a warning warns, a stop says what is held (and the loop's own gate holds it)."""
 
 # ruff: noqa: F811 - fixtures imported from the sibling test modules
@@ -24,7 +24,7 @@ from understand.test_clarification_stage import (  # noqa: F401 - the fixtures o
     models,
 )
 
-pytestmark = pytest.mark.sr("SR-398")
+pytestmark = pytest.mark.sr("SR-719")
 
 
 def _level(text: str) -> None:
