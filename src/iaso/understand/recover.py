@@ -153,6 +153,40 @@ def _synthetic(entry: Mapping[str, Any]) -> bool:
     return isinstance(origin, Mapping) and origin.get("kind") not in _OWNER_ORIGINS
 
 
+_READ: dict[Path, tuple[int, list[Message]]] = {}   # transcript -> bytes read, messages found
+
+
+def _typed(path: Path) -> list[Message]:
+    """The owner's messages of one transcript, read line by line (one can pass 250 MB) and
+    from where this process stopped last time: the host only adds lines to it."""
+    done, found = _READ.get(path, (0, []))
+    if path.stat().st_size < done:      # another file under the same name
+        done, found = 0, []
+    found = list(found)
+    with path.open("rb") as handle:
+        handle.seek(done)
+        for line in handle:
+            if line.endswith(b"\n"):    # one still being written is read again next time
+                done += len(line)
+            if b'"user"' not in line:
+                continue
+            try:
+                entry = json.loads(line.decode("utf-8", "replace"))
+            except ValueError:
+                continue
+            if not isinstance(entry, dict) or entry.get("type") != "user" or _synthetic(entry):
+                continue
+            message = entry.get("message")
+            text = _owner(_text_of(message.get("content") if isinstance(message, Mapping)
+                                   else None))
+            if text:
+                found.append(Message(text=text, at=str(entry.get("timestamp") or ""),
+                                     session=str(entry.get("sessionId") or path.stem),
+                                     path=str(path)))
+    _READ[path] = (done, found)
+    return found
+
+
 def owner_messages(project_root: Path | str, base: Path | None = None) -> list[Message]:
     """The owner's own messages in this project's past sessions, oldest first, each text
     once (its earliest time): user messages only (``type == "user"``, text parts), no
@@ -168,27 +202,13 @@ def owner_messages(project_root: Path | str, base: Path | None = None) -> list[M
         return []
     for path in files:
         try:
-            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+            typed = _typed(path)
         except OSError:
             continue
-        for line in lines:
-            try:
-                entry = json.loads(line)
-            except ValueError:
-                continue
-            if not isinstance(entry, dict) or entry.get("type") != "user" or _synthetic(entry):
-                continue
-            message = entry.get("message")
-            text = _owner(_text_of(message.get("content") if isinstance(message, Mapping)
-                                   else None))
-            if not text:
-                continue
-            at = str(entry.get("timestamp") or "")
-            known = found.get(text)
-            if known is None or (at and at < known.at):
-                found[text] = Message(text=text, at=at,
-                                      session=str(entry.get("sessionId") or path.stem),
-                                      path=str(path))
+        for message in typed:
+            known = found.get(message.text)
+            if known is None or (message.at and message.at < known.at):
+                found[message.text] = message
     return sorted(found.values(), key=lambda m: m.at)
 
 
