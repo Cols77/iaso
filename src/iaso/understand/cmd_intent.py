@@ -718,6 +718,10 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
         _stop(path, data, f"the {args.stage} gate: frozen files changed")
         print(refused, file=sys.stderr)
         return EXIT_FINDINGS
+    if args.stage == "clarify":
+        from iaso import concepts
+
+        concepts.pin(root)
     # SR-305: the pane names the low findings left
     data["stages"][args.stage] = {"state": "passed", "at": _now(), "findings": len(findings),
                                   "left": [f["what"] for f in findings],

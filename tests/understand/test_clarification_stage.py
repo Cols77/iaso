@@ -563,12 +563,17 @@ def test_sr630_ex4_a_problem_answer_left_out_or_invented_reaches_the_owner(
 @pytest.mark.sr("SR-637")
 def test_sr637_ex1_the_judge_sees_the_words_with_no_design_and_the_loop_is_told_to_write_them(
         intent: Path, models: FakeDispatcher, tmp_path: Path) -> None:
+    from iaso import concepts
+
     folder = intent / ".iaso" / "concepts"
     folder.mkdir()
     (folder / "tag.md").write_text(
-        "---\ntitle: Tag\nsummary: A fixed category.\nexplains: []\n---\n", encoding="utf-8")
+        "---\ntitle: Tag\nsummary: A fixed category.\nexplains: [SR-040]\n---\nText.\n",
+        encoding="utf-8")
     models.script = {"coverage": {"findings": []}}
     assert _clarify(intent, tmp_path) == 0
+    assert concepts.stale(intent) == [] and concepts.read(intent, "tag")["explains"]["SR-040"]
+    assert concepts.read(intent, "tag")["body"] == "Text.\n"
     assert models.ran("coverage")[0].inputs["vocabulary"] == [
         {"term": "Tag", "also": [], "meaning": "A fixed category."}]
     for base in BASES:
