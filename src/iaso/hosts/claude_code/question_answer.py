@@ -701,6 +701,7 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     done: set[int] = set()
     assigned = [entry for entry in entries if not entry.get("unassigned")]
     about = _confirmed(core, assigned, lines, done)
+    done |= {id(e) for e in assigned if profile.names_one(e)}     # an exact name needs no reader
     _step(ctx, skipped, "read", lambda: _read_replies(core, ctx, assigned, lines, done, about))
     for entry in assigned:       # the read was skipped or cut short: unread is no answer
         if _free_text(entry) and id(entry) not in done:

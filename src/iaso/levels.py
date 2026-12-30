@@ -21,7 +21,7 @@ import json
 import os
 import re
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -90,6 +90,8 @@ PRESETS: dict[str, dict[str, str]] = {
     "trial": {**_HINTS_ONLY, "merge.contradiction": OFF},
     "off": {"*": OFF},
 }
+# the names of a settings text that are no check: how it is made, not how one bites
+SETTINGS = ("preset", "models", "snapshot", "recipe")
 # what one loop's levels never change: a merge concerns every session, and the owner's word is
 # the owner's; the machine's own file can, and so can a profile the owner picked for the loop
 # (``understand.profile``), save for the entries in their name
@@ -103,7 +105,7 @@ HOST = ""       # who runs iaso now, for the journal; the hook runner sets both
 SESSION = ""
 LOOP_SESSION = ""   # the session a loop command names with --session: that loop's levels count
 MERGING = ""        # the branch whose merge is checked
-_PICKED: dict[tuple[str, str], list[str]] = {}  # the picks for a branch's loops, read once
+_PICKED: dict[tuple[str, str], list[dict[str, str]]] = {}  # a branch's loops' picks
 OPENING: dict[str, str] = {}    # the levels of the loop this very command opens
 HINT_WIDTH = 300
 HINTS_A_CALL = 3
@@ -168,14 +170,26 @@ def _work_copy(root: Path | str) -> bool:
 
 def _loop(root: Path | str) -> dict[str, str]:
     """What this checkout's loop sets. A setting iaso cannot read relaxes nothing: all blocks."""
-    held = OPENING or ((got := _open_loop(root)) and got[1].get("levels")) or {}
+    return trusted(OPENING or ((got := _open_loop(root)) and got[1].get("levels")) or {})
+
+
+def trusted(held: Mapping[str, str]) -> dict[str, str]:
+    """Kept levels read again; what iaso cannot read any more relaxes nothing: all blocks."""
     try:
         return parse(_text(held))
     except (ValueError, AttributeError):
         return {"preset": "full"}
 
 
-def _text(held: dict[str, str]) -> str:
+def loop_recipe(root: Path | str) -> dict:
+    """What the recipe the owner picked for this checkout's loop sets beside its levels:
+    ``models`` by part and the steps to ``skip`` (``iaso.recipes``)."""
+    got = _open_loop(root)
+    held = got[1].get("recipe") if got else None
+    return held if isinstance(held, dict) else {}
+
+
+def _text(held: Mapping[str, str]) -> str:
     return "".join(f"{k}: {v}\n" for k, v in held.items())
 
 
@@ -195,14 +209,15 @@ def _covers(pattern: str, name: str) -> bool:
 
 def parse(text: str) -> dict[str, str]:
     """``{name, family or *: level}`` of a settings text, one ``name: level`` a line; ``preset``
-    takes a preset's name, ``models`` says what the loop runs on, and ``snapshot: on`` keeps the
+    takes a preset's name, ``models`` says what the loop runs on, ``recipe`` names the one the owner
+    picked for it (``iaso.recipes``), and ``snapshot: on`` keeps the
     exact files of each stop (``_files``)."""
     out: dict[str, str] = {}
     for line in text.splitlines():
         key, colon, value = (part.strip() for part in line.split("#")[0].partition(":"))
         if not (key or colon):
             continue
-        if not (key == "models" or (key == "preset" and value in PRESETS)
+        if not (key in ("models", "recipe") or (key == "preset" and value in PRESETS)
                 or (key == "snapshot" and value in ("on", "off"))
                 or (_known(key) and value in LEVELS)):
             raise Unreadable(f"iaso can't read this line, so nothing is relaxed: {line.strip()}")
@@ -244,7 +259,7 @@ def level(name: str, root: Path | str) -> str:
     loops = [loop]
     if name.startswith("merge.") and name != "merge.owner-words":
         # each loop's work keeps the owner's pick for it; one without a pick, the machine's
-        loops = [{"preset": p} if p else {} for p in _picks(root)] or loops
+        loops = _picks(root) or loops
     return max((min((_of(held, n) or _of(machine, n) or BLOCK for held in loops),
                     key=LEVELS.index) for n in (name, FOLLOWS.get(name)) if n), key=LEVELS.index)
 
@@ -261,7 +276,7 @@ def merging(branch: str) -> Iterator[None]:
         MERGING = before
 
 
-def _picks(root: Path | str) -> list[str]:
+def _picks(root: Path | str) -> list[dict[str, str]]:
     key = (str(root), MERGING)
     if key not in _PICKED:
         from iaso.understand import profile
@@ -281,7 +296,7 @@ def machine() -> tuple[str, int]:
     or families have a level of their own. ``Unreadable`` when a line makes no sense."""
     held = settings(machine_file())
     return ("" if "*" in held else held.get("preset", "full"),
-            len(held.keys() - {"preset", "*", "models", "snapshot"}))
+            len(held.keys() - {"*", *SETTINGS}))
 
 
 def set_machine(preset: str) -> None:
@@ -379,7 +394,7 @@ def _note(name: str, at: str, reason: str, root: Path | str, about: str = "") ->
     shortcut: the file only grows, one short line a stop; cut it when a machine's passes 50 MB."""
     loop = _loop(root)
     row = {"check": name, "level": at, "models": loop.get("models", ""),
-           "profile": loop.get("preset") or machine_preset(),
+           "profile": loop.get("recipe") or loop.get("preset") or machine_preset(),
            "copy": Path(root).name, "about": about, "why": reason[:2000], "same": _same(reason)}
     if _safe(machine_file()).get("snapshot") == "on":
         row["files"] = _files(root)
@@ -455,6 +470,9 @@ def asked(lines: Iterable[str], models: str = "") -> dict[str, str]:
     rows = [f"preset: {line}" if line in PRESETS else line.replace("=", ": ", 1)
             for line in lines]
     held = parse("\n".join([*rows, *([f"models: {models}"] if models else [])]))
+    if "recipe" in held:
+        raise ValueError("a recipe is the owner's pick for a loop: recommend it with "
+                         "iaso intent open --profile <its name>")
     fixed = [k for k in held if k in CHECKS and any(_covers(p, k) for p in MACHINE_ONLY)
              or k in MACHINE_ONLY]
     if fixed:
