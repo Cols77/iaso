@@ -205,6 +205,18 @@ def test_the_main_guard_starts_python_only_for_a_command_that_could_write(tmp_pa
     env = env_with([poison], IASO_HOME=str(home), CLAUDE_PROJECT_DIR=str(root))
     run_hook("pre-tool", root, hook_data("pre-tool", tool_input={"command": "ls"}), env)
     assert not sentinel.exists()
+    # a session started in a linked worktree: only a commit does, for what its files are bound by
+    (root / ".git").rename(root / "kept")
+    (root / ".git").write_text("gitdir: x\n", encoding="utf-8")
+    run_hook("pre-tool", root, hook_data("pre-tool", tool_input={"command": "sed -i s/a/b/ x"}),
+             env)
+    assert not sentinel.exists()
+    run_hook("pre-tool", root, hook_data("pre-tool", tool_input={"command": "git commit -m x"}),
+             env)
+    assert sentinel.exists()
+    sentinel.unlink()
+    (root / ".git").unlink()
+    (root / "kept").rename(root / ".git")
     run_hook("pre-tool", root, hook_data("pre-tool", tool_input={"command": "echo x > a"}), env)
     assert sentinel.exists()
 

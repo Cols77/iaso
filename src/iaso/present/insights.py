@@ -14,6 +14,7 @@ library only at import: each builder imports what it needs.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -227,10 +228,14 @@ def bound(core: Any, edited: Mapping[str, str]) -> list[Line]:
     from iaso.text import overlap, terms
 
     index = core.index()
+    ends = (stale.load_linkmap(core.root) or {}).get("ends") or {}
     near: dict[str, tuple[float, str, Any, str]] = {}
     for rel, text in edited.items():
         words = terms(text)
-        for rid in {end.record for end in stale.links_touching(core.root, rel)} & index.keys():
+        # a test proves a requirement, it is not what keeps it: it counts when itself edited
+        for rid in {end[0] for end in ends.get(rel) or ()
+                    if not end[4] or re.search(rf"\b{re.escape(end[4].rpartition('::')[2])}\b",
+                                               text)} & index.keys():
             record = index[rid]
             tests = _tests_of(record)
             score = overlap(words, terms(" ".join([record_text(record), *tests])))
@@ -240,9 +245,9 @@ def bound(core: Any, edited: Mapping[str, str]) -> list[Line]:
                           key=lambda t: overlap(words, terms(t)))
             said = str(record.fields.get("statement") or "").strip(" .")
             says = "" if said.lower() in ("", record.title.strip(" .").lower()) else (
-                ": " + _clip(said, 240))
+                ": " + _clip(said))
             near[rid] = (score, rid, record, (
-                f"iaso: {rel} is bound by {rid} {record.title}{says}; {_clip(example, 240)}; tests "
+                f"iaso: {rel} is bound by {rid} {record.title}{says}; {_clip(example)}; tests "
                 + (", ".join(tests[:2]) or "none") + (" ..." if len(tests) > 2 else "")))
     ranked = sorted(near.values(), key=lambda n: (-n[0], n[1]))
     more = len(ranked) - SHOWN

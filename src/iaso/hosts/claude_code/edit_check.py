@@ -12,8 +12,13 @@ hook's deadline. Each link state is said once per session.
 
 from __future__ import annotations
 
+import json
+import re
+import subprocess
+from collections.abc import Mapping
 from pathlib import Path
-from typing import TextIO
+from types import SimpleNamespace
+from typing import Any, TextIO
 
 from iaso.hosts.claude_code.hookio import (
     HookContext,
@@ -25,11 +30,13 @@ from iaso.hosts.claude_code.hookio import (
     write_json_atomic,
 )
 from iaso.hosts.claude_code.post_edit import repo_relative
+from iaso.paths import state_dir
 
 
 def _edited_path(ctx: HookContext) -> tuple[Path, str] | None:
-    """``(root, path in it)``: the file's own adopted root when it lies outside this one (a
-    workflow agent in another worktree), recorded for the subagent-stop hook (SR-166)."""
+    """``(root, path in it)``: the file's own adopted root when it is not this one (another
+    worktree, which iaso puts inside main's folder), recorded for the subagent-stop hook
+    (SR-166)."""
     tool_input = ctx.data.get("tool_input")
     if not isinstance(tool_input, dict):
         return None
@@ -38,15 +45,9 @@ def _edited_path(ctx: HookContext) -> tuple[Path, str] | None:
         return None
     cwd = ctx.data.get("cwd")
     cwd = cwd if isinstance(cwd, str) else None
-    root = ctx.root
+    root = (_iaso_root(Path(raw).parent) if Path(raw).is_absolute() else None) or ctx.root
     rel = repo_relative(root, raw, cwd)
-    if rel is None and Path(raw).is_absolute():
-        other = _iaso_root(Path(raw).parent)
-        rel = repo_relative(other, raw, cwd) if other is not None else None
-        root = other if rel is not None and other is not None else root
-    if rel is None:
-        return None
-    return root, rel
+    return None if rel is None else (root, rel)
 
 
 def _note_stale(ctx: HookContext, root: Path, link_ids: list[str]) -> None:
@@ -186,6 +187,69 @@ def _serves(ctx: HookContext, root: Path, rel: str, core: object) -> list[str]:
     edited = "\n".join(str(part.get(key) or "") for part in (told, *(told.get("edits") or ()))
                        for key in ("old_string", "new_string", "content", "new_source"))
     out = emitter.add(insights.lines("edit", core, {"path": rel, "edited": edited}))
+    emitter.close()
+    return out
+
+
+def after_shell(root: Path, session: str, data: Mapping[str, Any]) -> list[str]:
+    """SR-374 EX-3 for files a shell command wrote, which no hook after an edit sees: said
+    before the next shell command that starts iaso anyway (one that may write, or git), so it
+    comes one command late and before the commit. What git holds as uncommitted is the agent's
+    edit; a merge, a checkout or a pull leaves nothing there. Looked at again only when a file
+    moved.
+    shortcut: a command that writes and commits in one go is not seen, nor is a new file"""
+    from iaso import stale
+    from iaso.hosts.claude_code.hookio import safe_session_id
+    from iaso.mergedriver.driver import git_operation
+
+    command = str((data.get("tool_input") or {}).get("command") or "")
+    moved = re.match(r"\s*cd\s+(?:--\s+)?(\"[^\"$]+\"|'[^']+'|[^\s;&|$]+)\s*(?:&&|;|\n)", command)
+    here = Path(str(data.get("cwd") or root)) / Path(
+        moved.group(1).strip("\"'") if moved else ".").expanduser()
+    top = _iaso_root(here)
+    if top is None:
+        return []
+
+    def diff(*args: str) -> str:
+        return subprocess.run(["git", "--no-optional-locks", "diff", "HEAD", "--no-ext-diff",
+                               "--relative", *args], cwd=top, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=2).stdout
+
+    names = [n for n in diff("--name-only", "-z").split("\0") if n and not n.startswith(".iaso/")]
+    if not names:
+        return []
+    look = json.dumps([[n, (top / n).stat().st_mtime_ns if (top / n).exists() else 0]
+                       for n in names])
+    kept = stale.session_path(root, safe_session_id(session)) / "shell_look.json"
+    seen = read_json(kept)
+    seen = seen if isinstance(seen, dict) else {}
+    if seen.get(str(top)) == look or git_operation(top) is not None:
+        return []
+    write_json_atomic(kept, {**seen, str(top): look})
+    from iaso.api import open_core
+
+    core = None
+    if stale.load_linkmap(top) is None or stale.linkmap_outdated(top):
+        core = open_core(top)
+        stale.ensure_linkmap(core)
+    ends = (stale.load_linkmap(top) or {}).get("ends") or {}
+    linked = [n for n in names if n in ends]
+    if not linked:
+        return []
+    edited = {}
+    for part in re.split(r"^diff --git ", diff("-U0", "--", *linked), flags=re.M)[1:]:
+        head, _, hunks = part.partition("\n@@")
+        # only what the edit adds and removes: a hunk's header names the function beside it
+        text = "\n".join(x for x in hunks.splitlines() if x.startswith(("+", "-")))
+        edited.update({n: text for n in linked if head.splitlines()[0].endswith(f" b/{n}")})
+    from iaso.present import insights
+    from iaso.present.delta import open_emitter
+
+    core = core or open_core(top)
+    emitter = open_emitter(SimpleNamespace(
+        root=root, session_id=safe_session_id(session), session_dir=state_dir(root) / "session"),
+        "edit", config=core.config)
+    out = emitter.add(insights.bound(core, edited))
     emitter.close()
     return out
 

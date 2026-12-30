@@ -13,7 +13,7 @@ import pytest
 from iaso import cli, stale, trace
 from iaso.api import open_core
 from iaso.contracts import Target
-from iaso.hosts.claude_code import edit_check, hookio, prompt, session_start
+from iaso.hosts.claude_code import edit_check, hookio, pretool, prompt, session_start
 from iaso.understand import cmd_intent
 
 pytestmark = pytest.mark.sr("SR-374")
@@ -131,7 +131,7 @@ def _edit(root: Path, hook_input, path: Path, old: str, new: str) -> list[str]:
 
 
 def test_ex3_an_edit_in_a_work_copy_names_the_nearest_five_each_once(
-        linked: Path, hook_input, write_record, tmp_path: Path) -> None:
+        linked: Path, hook_input, write_record) -> None:
     from tests.merge.merge_helpers import commit, git
 
     for n, topic in enumerate(("parsing", "refund", "holiday", "slip", "deposit", "notice"), 10):
@@ -139,13 +139,84 @@ def test_ex3_an_edit_in_a_work_copy_names_the_nearest_five_each_once(
                              f"\n---\n")
         open_core(linked).add_link(f"SR-0{n}", "implemented_by", Target(path="src/x.py"))
     commit(linked, "setup")
-    copy = tmp_path / "copy"
+    copy = linked / ".iaso" / "wt" / "copy"      # where iaso itself makes one
     git(linked, "worktree", "add", "-q", "-b", "work", str(copy))
     said = _edit(linked, hook_input, copy / "src" / "x.py", "a + b", "refund_deposit(a, b)")
     assert len(said) == 5 and "SR-011 Rule 11: The refund is kept" in said[0]
     assert "SR-014" in said[1] and "+2 more" in said[4]
     again = _edit(linked, hook_input, copy / "src" / "x.py", "refund_deposit", "notice")
     assert [line.split()[5] for line in again] == ["SR-015"]     # new: only it was not said yet
+
+
+def _shell(root: Path, hook_input, command: str) -> list[str]:
+    """What the agent of a session in ``root`` reads with its next shell command."""
+    out = io.StringIO()
+    payload = hook_input("PreToolUse", tool_name="Bash", session_id=SESSION, cwd=str(root),
+                         tool_input={"command": command})
+    assert pretool.main(stdin=io.StringIO(payload), stdout=out, root=root) == 0
+    said = json.loads(out.getvalue() or "{}").get("hookSpecificOutput", {})
+    return [line for line in said.get("additionalContext", "").splitlines()
+            if " is bound by " in line]
+
+
+@pytest.fixture
+def copy(linked: Path, write_record, tmp_path: Path) -> Path:
+    """A work copy of ``linked``, which also has SR-020 on src/y.py."""
+    from tests.merge.merge_helpers import commit, git
+
+    write_record(linked, "---\nid: SR-020\ntitle: Slips\nstatement: Every slip lists allergens."
+                         "\n---\n")
+    (linked / "src" / "y.py").write_text("def slip():\n    return 1\n", "utf-8")
+    open_core(linked).add_link("SR-020", "implemented_by", Target(path="src/y.py"))
+    commit(linked, "setup")
+    git(linked, "worktree", "add", "-q", "-b", "work", str(tmp_path / "copy"))
+    return tmp_path / "copy"
+
+
+def test_ex3_files_a_shell_command_wrote_are_named_before_the_commit_once(
+        linked: Path, copy: Path, hook_input) -> None:
+    look = f"cd '{copy}' && git status"
+    assert _shell(linked, hook_input, look) == []
+    for name in ("x", "y"):
+        path = copy / "src" / f"{name}.py"
+        path.write_text(path.read_text("utf-8").replace("return", "return 2 *"), "utf-8")
+    assert _shell(linked, hook_input, "git status") == []      # main's folder: nothing there
+    said = _shell(linked, hook_input, look)
+    assert len(said) == 2 and any("Every slip lists allergens" in line for line in said)
+    assert _shell(linked, hook_input, f"cd {copy} && git commit -am done") == []   # said already
+    (copy / "src" / "y.py").write_text("def slip():\n    return 3\n", "utf-8")
+    assert _shell(linked, hook_input, look) == []
+
+
+def test_ex3_a_test_names_its_requirement_only_when_it_is_itself_edited(
+        linked: Path, copy: Path, hook_input) -> None:
+    path = copy / "tests" / "test_x.py"
+    path.write_text(path.read_text("utf-8") + "\n\ndef test_new():\n    assert True\n", "utf-8")
+    assert _shell(linked, hook_input, f"cd {copy} && git status") == []
+    path.write_text(path.read_text("utf-8").replace("def test_f()", "def test_f_()"), "utf-8")
+    (said,) = _shell(linked, hook_input, f"cd {copy} && git status")
+    assert "tests/test_x.py is bound by SR-005" in said
+
+
+def test_ex3_a_merge_or_a_checkout_is_no_edit(linked: Path, copy: Path, hook_input) -> None:
+    from tests.merge.merge_helpers import commit, git
+
+    (linked / "src" / "x.py").write_text(CODE.replace("a + b", "b + a"), "utf-8")
+    commit(linked, "main moves on")
+    git(copy, "checkout", "-q", "-b", "other", "main")
+    assert _shell(linked, hook_input, f"cd {copy} && git status") == []
+    git(copy, "checkout", "-q", "work")
+    git(copy, "merge", "-q", "--no-ff", "--no-commit", "--no-verify", "main")
+    assert _shell(linked, hook_input, f"cd {copy} && git commit -m merged") == []
+
+
+def test_ex3_a_command_where_nothing_changed_reads_no_record(
+        linked: Path, copy: Path, hook_input, monkeypatch) -> None:
+    (copy / "src" / "y.py").write_text("def slip():\n    return 3\n", "utf-8")
+    assert _shell(linked, hook_input, f"cd {copy} && git status")
+    monkeypatch.setattr("iaso.api.open_core", lambda *a, **k: pytest.fail("records were read"))
+    monkeypatch.setattr(stale, "load_linkmap", lambda *a: pytest.fail("the link map was read"))
+    assert _shell(linked, hook_input, f"cd {copy} && git status") == []
 
 
 def test_ex4_a_test_that_never_passed_is_not_yet_passing_and_names_its_example(
