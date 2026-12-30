@@ -18,12 +18,15 @@ from iaso.understand import files
 PROFILES = {
     "trial": ("Hints only", "Nothing stops and iaso asks you nothing, while the agent works and "
               "when this work merges: each check becomes a short hint and the agent decides. "
-              "Entries in your name stay protected."),
+              "It works out the problem itself and does not ask you about it. Entries in your "
+              "name stay protected."),
     "landing": ("Stop only at the merge", "The agent works on hints alone and iaso asks you "
-                "nothing. The merge still stops on failing tests, missing proof or requirements "
-                "nobody approved."),
+                "nothing: the agent works out the problem itself. The merge still stops on failing "
+                "tests, missing proof or requirements nobody approved."),
     "full": ("Every check stops", "Edits, each step and the merge stop until their checks pass, "
-             "and iaso's judge asks you what it doubts. The strictest and the slowest."),
+             "and iaso's judge asks you what it doubts. The agent first asks you about the "
+             "problem: who it is for, what hurts, what success looks like. The strictest and the "
+             "slowest."),
 }
 RECOMMENDED = " (Recommended)"
 _KEY = "iasoloop"       # git config branch.<name>.iasoloop, one line a loop (``_id``)
