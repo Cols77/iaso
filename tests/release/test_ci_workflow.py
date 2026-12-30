@@ -5,6 +5,9 @@ the run."""
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 
 import pytest
 import yaml
@@ -47,6 +50,27 @@ def test_tests_run_on_three_systems_with_two_workers() -> None:
     for system in ("ubuntu", "windows", "macos"):
         assert system in runners, system
     assert all("-n 2" in _runs(j) for j in jobs)
+
+
+def _collected(*args: str) -> list[str]:
+    done = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-p",
+                           "no:cacheprovider", *args], cwd=REPO, capture_output=True, text=True,
+                          encoding="utf-8", env={**os.environ, "PYTHONUTF8": "1"}, timeout=600)
+    assert done.returncode == 0, done.stdout[-2000:] + done.stderr[-2000:]
+    return [line for line in done.stdout.splitlines() if "::" in line and " " not in
+            line.split("::")[0]]
+
+
+def test_the_two_windows_jobs_together_run_each_test_once() -> None:
+    job = _workflows()["ci.yml"]["jobs"]["tests"]
+    parts = {p["part"]: p["tests"].split() for p in job["strategy"]["matrix"]["include"]
+             if p["os"] == "windows-latest"}
+    assert sorted(parts) == [1, 2]
+    [shared, *others] = [s for s in job["steps"] if "pytest" in s.get("run", "")]
+    assert shared["run"].endswith("${{ matrix.tests }}") and "if" not in shared
+    assert others and all("&& matrix.part != 1" in s["if"] for s in others)   # part 2 only
+    one, two = _collected(*parts[1]), _collected(*parts[2])
+    assert one and two and sorted(one + two) == sorted(_collected())
 
 
 def test_ruff_and_plugin_validation_each_run_once() -> None:
