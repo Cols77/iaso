@@ -800,6 +800,9 @@ def _checked(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
         **({"outside": left, "failing_tests": untested, "verify_lines": untested and [""],
             "proofs": proofs, "questions": questions, "unapproved_sets": sets} if main else {})},
         " ".join(sha for sha, _ in heads) if hook or operation == "fast-forward" else "")
+    if not report.validate_errors:      # SR-706 EX-9: a damaged log holds at every level
+        report = replace(report, validate_errors=tuple(
+            row for row in validate_errors if row.startswith("  [log]")))
     held = bool(collisions or unstaged or unreadable or settled or report.owner_holds
                 or report.stale_links or report.untested_links or report.validate_errors
                 or report.untraced or (main and any(map(_record_file, report.outside))))
