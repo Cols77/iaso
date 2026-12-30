@@ -7,6 +7,7 @@ import importlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -37,8 +38,9 @@ def _iaso(root: Path, script: str) -> str:
     """What ``script`` prints, run by a shell in ``root`` as the agent's session runs it."""
     env = {**os.environ, "CLAUDE_CODE_SESSION_ID": SESSION}
     shell = f'iaso() {{ "{sys.executable}" -m iaso "$@"; }}\n{script}'
-    done = subprocess.run(["bash", "-c", shell], cwd=root, env=env, capture_output=True,
-                          text=True)
+    # by its path: on Windows a bare "bash" starts the Linux subsystem's, not the agent's Git Bash
+    done = subprocess.run([shutil.which("bash") or "bash", "-c", shell], cwd=root, env=env,
+                          capture_output=True, text=True, encoding="utf-8")
     assert done.returncode == 0, done.stderr
     return done.stdout
 
@@ -117,6 +119,7 @@ def test_where_the_owner_is_asked_nothing_the_line_sends_nobody_to_them(
     (home / ".config" / "iaso").mkdir(parents=True)
     (home / ".config" / "iaso" / "levels").write_text("preset: trial\n")
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))    # the home folder on Windows
     tree, said = _reworded(world, tmp_path)
     assert "needs the owner again" in said and "clarify --wait" not in said
     judge.apply(open_core(tree), judge_jobs(tree)[0], UNASKED)

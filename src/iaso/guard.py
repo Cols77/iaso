@@ -331,7 +331,8 @@ _LEVELS_FILE = re.compile(r"\.config/+iaso\b.*\blevels\b|\.config\b.*\biaso/+lev
                           r"(?:$|[;&|\n])", re.S)
 # nothing but one plain read of it; with anything beside it, the command is refused as before
 _LEVELS_READ = re.compile(r" *(?:cat|head|tail|wc|ls|stat)(?: +-\w+| +\d+)* +"
-                          r"(?:~|\$HOME|/[\w./-]+)/\.config/iaso/levels(?: +2> ?/dev/null)?\s*")
+                          r"(?:~|\$HOME|(?:[A-Za-z]:)?/[\w./-]+)/\.config/iaso/levels"
+                          r"(?: +2> ?/dev/null)?\s*")
 
 
 def denied_command(text: str) -> str | None:
