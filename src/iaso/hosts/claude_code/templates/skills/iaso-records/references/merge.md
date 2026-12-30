@@ -34,5 +34,6 @@ Installing the hooks (only when the owner asks):
   `{iaso} merge-check --install-pre-merge-commit --json` to their own pre-merge-commit (or
   prepare-commit-msg) hook.
 - "run the tests when I push": `{iaso} merge-check --install-pre-push`.
-- "call iaso from my push hook": add `<python> -m iaso merge-check --hook pre-push` (git's
-  pushed refs arrive on its stdin) to their own pre-push hook.
+- "call iaso from my push hook": add
+  `<python> -m iaso merge-check --hook pre-push --push-url "$2"` to their own pre-push hook
+  (git's pushed refs arrive on its stdin, the remote's address as `$2`).

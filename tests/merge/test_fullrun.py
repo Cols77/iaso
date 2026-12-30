@@ -181,6 +181,7 @@ def test_hook_many_bases_runs_once(red, monkeypatch: pytest.MonkeyPatch, capsys)
     runs the suite, the second only reports (sp3 4: never a second full run)."""
     import io
 
+    from conftest import shared_remote
     from merge_helpers import git
 
     from iaso.boundary.cli import _hook_pre_push
@@ -194,7 +195,7 @@ def test_hook_many_bases_runs_once(red, monkeypatch: pytest.MonkeyPatch, capsys)
     stdin = (f"refs/heads/x {head} refs/heads/x {sha}\n"
              f"refs/heads/y {head} refs/heads/y {first}\n")
     monkeypatch.setattr("sys.stdin", io.StringIO(stdin))
-    assert _hook_pre_push(open_core(root), True) == 5
+    assert _hook_pre_push(open_core(root), True, shared_remote(root)) == 5
     assert runner.calls == 1
     assert capsys.readouterr().out.count("iaso pre-push: refs/heads/") == 2
 
