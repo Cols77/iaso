@@ -548,6 +548,11 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
             save(path, data)
         return EXIT_FINDINGS
     held = _questions_open(core, args.intent, path.parent.parent.name)
+    if held and _read_first(core, path.parent.parent.name):
+        from iaso.api import open_core
+
+        core = open_core(core.root)
+        held = _questions_open(core, args.intent, path.parent.parent.name)
     if held and _holds(     # SR-594: a judge question holds the next stage change, never an edit
             core, path, data, "gate.questions",
             f"the {args.stage} gate: {len(held)} question(s) to answer",
@@ -940,6 +945,21 @@ def _open_preview(root: Path, slug: str) -> None:
     except (OSError, webbrowser.Error):
         print(f"iaso: the browser did not open; the study room still has {slug}",
               file=sys.stderr)
+
+
+def _read_first(core: Any, session: str) -> bool:
+    """Wait, up to ``JUDGE_WAIT_S``, for the background reading of the owner's message, which may
+    answer what holds the gate. Whether one was waited for."""
+    from iaso.understand import read, worker
+
+    root, until = Path(core.root), time.monotonic() + JUDGE_WAIT_S
+    if not read.reading(root, session):
+        return False
+    worker.start_detached(root, session)
+    while time.monotonic() < until and read.reading(root, session):
+        time.sleep(0.5)
+    time.sleep(1.0)     # the result is written just before what it changes
+    return True
 
 
 def _questions_open(core: Any, intent: str, session: str = "") -> list[str]:

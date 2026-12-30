@@ -83,6 +83,22 @@ def test_ex6_one_click_makes_an_unsure_reading_the_answer(
     assert logged["question"] == q["question"] and logged["answer"] == owner_text.CONFIRM_YES
 
 
+def test_where_the_owner_is_not_asked_the_agent_decides_how_an_unsure_reply_was_meant(
+        repo, hook_input, core, monkeypatch):
+    """Under hints only, "Is that what you meant?" goes to nobody, and iaso's reading of the
+    reply is still no answer of the owner's."""
+    from iaso import levels
+
+    levels.machine_file().parent.mkdir(parents=True, exist_ok=True)
+    levels.machine_file().write_text("preset: trial\n", encoding="utf-8")
+    reader(monkeypatch, option=SECOND)
+    line = reply(repo, hook_input, SAID)
+    assert SAID in line and SECOND in line and "Decide" in line
+    assert '{"question"' not in line and "question tool" not in line
+    assert not for_the_judge(repo)
+    assert list(_answers(repo))[-1].payload["non_answer"] is True
+
+
 def test_ex7_no_takes_nothing_and_the_first_question_comes_back(
         repo, hook_input, core, monkeypatch):
     reader(monkeypatch, option=SECOND)

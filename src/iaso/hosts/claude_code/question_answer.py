@@ -423,7 +423,8 @@ def _unsure(entry: dict, mine: list[dict]) -> dict[str, str] | None:
 
     labels = [o.get("label") for o in entry["options"]]
     for e in mine:
-        if e.get("answer") in (None, "open") or (e.get("asks_back") and not e.get("option")) \
+        if e.get("answer") in (None, "open") or e.get("delegated") \
+                or (e.get("asks_back") and not e.get("option")) \
                 or not read.evidence_in(str(e.get("evidence") or ""), entry["answer"]):
             continue
         if e.get("option") in labels:
@@ -487,6 +488,25 @@ def _confirmed(core: Any, entries: list[dict], lines: list[str], done: set[int]
     return about
 
 
+def _ask_meant(core: Any, entry: dict, reply: str, lines: list[str]) -> None:
+    """Have the owner confirm an unsure reading; where they are not asked, the agent decides from
+    their words, and iaso still counts the reading as nobody's answer."""
+    from iaso import levels
+
+    at = levels.level("ask.judge", core.root)
+    if at == levels.BLOCK:
+        lines.append(owner_text.CONFIRM_ASK.format(
+            question=entry["question"], said=reply,
+            ask=json.dumps(_confirm_question(entry), ensure_ascii=False)))
+        return
+    levels.count_once("ask.judge", f"how a reply was meant: {entry['question']}", core.root,
+                      f"reply {entry['question']}")
+    if at == levels.WARN:
+        reading = entry["reading"].get("option") or entry["reading"].get("text")
+        lines.append(owner_text.CONFIRM_DECIDE.format(question=entry["question"], said=reply,
+                                                      reading=reading))
+
+
 def _no_answer(entry: dict, reply: Mapping[str, Any], lines: list[str]) -> None:
     """Nothing is taken from ``entry``: the question ``reply`` was given to is asked again."""
     entry["non_answer"] = True
@@ -546,6 +566,7 @@ def _read_replies(core: Any, ctx: HookContext, entries: list[dict], lines: list[
         # pick, sure enough, and its evidence occurs in the reply (as ``read.apply`` checks)
         found = next((e for e in mine if e.get("answer") not in (None, "open")
                       and not (e.get("asks_back") and not e.get("option"))
+                      and not e.get("delegated")    # "your call" is no pick of the owner's
                       # SR-614: a typed version is used as it stands, however sure the reader is
                       and (is_short or read._confidence(e.get("confidence")) >= threshold)
                       and read.evidence_in(str(e.get("evidence") or ""), reply)), None)
@@ -568,9 +589,7 @@ def _read_replies(core: Any, ctx: HookContext, entries: list[dict], lines: list[
                     _no_answer(entry, first or entry, lines)
                 else:
                     entry.update(non_answer=True, reading=unsure)
-                    lines.append(owner_text.CONFIRM_ASK.format(
-                        question=entry["question"], said=reply,
-                        ask=json.dumps(_confirm_question(entry), ensure_ascii=False)))
+                    _ask_meant(core, entry, reply, lines)
         done.add(id(entry))
 
 
