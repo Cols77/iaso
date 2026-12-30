@@ -37,13 +37,13 @@ def _working_on(main: Path, *records: str) -> None:
 
 def _counting(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
     calls: list[list[str]] = []
-    real = subprocess.run
+    real = subprocess.Popen     # every git process, however it is started
 
     def counting(args, *a, **k):  # noqa: ANN001, ANN002, ANN003, ANN202
         calls.append(list(args))
         return real(args, *a, **k)
 
-    monkeypatch.setattr(subprocess, "run", counting)
+    monkeypatch.setattr(subprocess, "Popen", counting)
     return calls
 
 

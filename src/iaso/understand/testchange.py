@@ -63,9 +63,11 @@ def __getattr__(name: str) -> Any:
 def _git_text(root: Path, *args: str) -> str:
     import subprocess
 
+    from iaso import gitrun
+
     try:
-        done = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True,
-                              encoding="utf-8", errors="replace", timeout=20)
+        done = gitrun.run(["git", *args], cwd=root, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", timeout=20)
     except (OSError, subprocess.SubprocessError):
         return ""
     return done.stdout if done.returncode == 0 else ""

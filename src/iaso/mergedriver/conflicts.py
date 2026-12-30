@@ -504,7 +504,7 @@ def stage_choice(core: Any, *record_paths: str) -> None:
     commit whose ``.iaso/`` files differ from the index."""
     import subprocess
 
-    from iaso import timebox
+    from iaso import gitrun, timebox
     from iaso.mergedriver.driver import git_operation
 
     root = core.root
@@ -514,8 +514,8 @@ def stage_choice(core: Any, *record_paths: str) -> None:
 
     try:
         if record_paths:
-            subprocess.run(["git", "add", "-A", "--", *record_paths], cwd=root,
-                           capture_output=True, timeout=timebox.cap(30))
+            gitrun.run(["git", "add", "-A", "--", *record_paths], cwd=root,
+                       capture_output=True, timeout=timebox.cap(30))
         # only the entries this step wrote, never the whole log directory: an untracked entry
         # another session left in the checkout is not this commit's (report-5f3a5de0)
         _log.stage_written(root, timeout=timebox.cap(30))

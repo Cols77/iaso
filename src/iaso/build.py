@@ -41,9 +41,11 @@ def _digest(text: str | None) -> str:
 
 
 def _git(root: Path | str, *args: str, timeout: float = 2.0) -> str | None:
+    from iaso import gitrun
+
     try:
-        done = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True,
-                              encoding="utf-8", errors="replace", timeout=timeout)
+        done = gitrun.run(["git", *args], cwd=root, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", timeout=timeout)
     except (OSError, subprocess.SubprocessError):
         return None
     return done.stdout if done.returncode == 0 else None

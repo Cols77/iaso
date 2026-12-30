@@ -278,7 +278,7 @@ def test_no_git_is_skipped_silently(repo: Path, hook_input, monkeypatch) -> None
         raise FileNotFoundError("git")
 
     (repo / "README.md").write_text("edited\n", "utf-8")
-    monkeypatch.setattr(hygiene.subprocess, "run", missing)
+    monkeypatch.setattr(hygiene.gitrun, "run", missing)
     out = _run(repo, hook_input, verify=FakeVerify())
     assert _notice(out) == [] and "check skipped" not in out
     assert not (repo / ".iaso" / "session" / "errors.log").exists()
@@ -293,7 +293,7 @@ def test_a_slow_git_is_skipped_silently(repo: Path, hook_input, monkeypatch) -> 
         raise subprocess.TimeoutExpired("git", 0.1)
 
     (repo / "README.md").write_text("edited\n", "utf-8")
-    monkeypatch.setattr(hygiene.subprocess, "run", slow)
+    monkeypatch.setattr(hygiene.gitrun, "run", slow)
     out = _run(repo, hook_input, verify=FakeVerify())
     assert _notice(out) == [] and "check skipped" not in out
 

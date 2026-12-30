@@ -34,11 +34,11 @@ SIDE_HEADS = ("MERGE_HEAD", "REBASE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD")
 
 
 def _git(root: Path, *args: str) -> str | None:
-    from iaso import timebox
+    from iaso import gitrun, timebox
 
     try:
-        out = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True,
-                             encoding="utf-8", errors="replace", timeout=timebox.cap(10))
+        out = gitrun.run(["git", *args], cwd=root, capture_output=True, text=True,
+                         encoding="utf-8", errors="replace", timeout=timebox.cap(10))
     except (OSError, subprocess.SubprocessError):
         return None
     return out.stdout.strip() if out.returncode == 0 else None

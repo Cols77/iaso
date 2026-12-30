@@ -39,8 +39,10 @@ def launcher_for(interpreter: str) -> str:
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True,
-                          encoding="utf-8", errors="replace", timeout=30)
+    from iaso import gitrun
+
+    return gitrun.run(["git", *args], cwd=root, capture_output=True, text=True,
+                      encoding="utf-8", errors="replace", timeout=30)
 
 
 def _in_git(root: Path) -> bool:
