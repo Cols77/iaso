@@ -15,7 +15,7 @@ from understand.test_cascade_fast_track import judged, write
 from understand.test_judge_cascade import StubJev, configure
 from understand.test_round_approval import model_says, owner_answers, state
 
-from iaso import cli, log
+from iaso import cli, levels, log
 from iaso.api import open_core
 from iaso.approvals import approval_items
 from iaso.boundary import premerge
@@ -103,11 +103,12 @@ def test_an_undo_holds_elsewhere_too_whenever_it_arrives(
 
 
 def push(root: Path, monkeypatch: pytest.MonkeyPatch, branch: str, was: str,
-         address: bool = True) -> int:
-    """The push check for HEAD onto the shared ``branch``, which the remote has at ``was``."""
-    tip = git(root, "rev-parse", "HEAD").strip()
+         address: bool = True, commit: str = "") -> int:
+    """The push check for HEAD onto the shared ``branch``, which the remote has at ``was``; with
+    ``commit``, for that one by its hash."""
+    tip = commit or git(root, "rev-parse", "HEAD").strip()
     monkeypatch.setattr(sys, "stdin", io.StringIO(
-        f"refs/heads/work {tip} refs/heads/{branch} {was}\n"))
+        f"{commit or 'refs/heads/work'} {tip} refs/heads/{branch} {was}\n"))
     to = ["--push-url", str(root.parent / "shared.git")] if address else []
     return cli.main(["merge-check", "--hook", "pre-push", "--no-run", "--root", str(root), *to])
 
@@ -196,6 +197,37 @@ def test_a_push_that_does_not_say_where_it_goes_is_held_only_for_an_unproven_app
     assert push(owners, monkeypatch, "main", was, address=False) == 1
     said = capsys.readouterr().out
     assert forged in said and '--push-url "$2"' in said
+
+
+@pytest.mark.sr("SR-710")
+@pytest.mark.parametrize("address", [True, False])
+def test_where_the_check_only_warns_the_push_goes_on_and_names_the_approval(
+        owners: Path, monkeypatch: pytest.MonkeyPatch, capsys, address: bool) -> None:
+    """The warning went to a list that no push prints, so nobody saw it."""
+    was = git(owners, "rev-parse", "origin/main").strip()
+    levels.machine_file().parent.mkdir(parents=True, exist_ok=True)
+    levels.machine_file().write_text("merge.owner-words: warn\n", encoding="utf-8")
+    push(owners, monkeypatch, "main", was, address)
+    assert "only a hint" not in capsys.readouterr().out
+    forged = forge(owners, monkeypatch)
+    assert push(owners, monkeypatch, "main", was, address) == 0
+    said = capsys.readouterr().out
+    assert forged in said and "only a hint, the push goes on" in said
+    assert ("--push-url" in said) != address
+
+
+@pytest.mark.sr("SR-710")
+def test_the_commit_that_is_pushed_is_read_not_the_one_checked_out(
+        owners: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    was = git(owners, "rev-parse", "origin/main").strip()
+    clean = git(owners, "rev-parse", "HEAD").strip()
+    forged = forge(owners, monkeypatch)
+    made_up = git(owners, "rev-parse", "HEAD").strip()
+    push(owners, monkeypatch, "main", was, commit=clean)
+    assert forged not in capsys.readouterr().out
+    git(owners, "reset", "-q", "--hard", clean)
+    assert push(owners, monkeypatch, "main", was, commit=made_up) == 1
+    assert forged in capsys.readouterr().out
 
 
 @pytest.mark.sr("SR-710")

@@ -172,13 +172,14 @@ def _check_push(core: Any, run_full: bool, url: str = "") -> int:
     settings = merge_settings(core)
     lines = sys.stdin.read().splitlines()
     # SR-539: every pushed ref is checked for owner words the owner store lacks
-    held = [] if levels.off("merge.owner-words", core.root) else [
-        (ref, why) for ref, why in
-        _owner_held(Path(core.root), lines, str(settings["default_base"]), url)
-        if levels.stop("merge.owner-words", "\n".join(why), core.root, about=ref)]
+    found = [] if levels.off("merge.owner-words", core.root) else [
+        (ref, why, levels.stop("merge.owner-words", "\n".join(why), core.root, about=ref))
+        for ref, why in _owner_held(Path(core.root), lines, str(settings["default_base"]), url)]
+    held = any(stopped for _, _, stopped in found)
     bases = hook_bases(Path(core.root), lines, str(settings["default_base"]))
-    for ref, why in held:
-        print(f"iaso pre-push: {ref}", *why, sep="\n")
+    for ref, why, stopped in found:     # git shows it: no session is told a push's hints
+        print(f"iaso pre-push: {ref}", *why, *([] if stopped else [
+            "  only a hint, the push goes on (merge.owner-words)"]), sep="\n")
     if not bases:
         print("iaso pre-push: no pushed ref with a known base; merge-check skipped")
         return 1 if held else 0
