@@ -193,7 +193,7 @@ type Row = { id: string; glyph: string; title: string; state: string; live: bool
 
 const CLASSES = ['loops', 'studies', 'problems', 'judge', 'build']
 // SR-543: the settings pane's tabs, as iaso names them, and as the strip shows them
-const SETTINGS_TABS = [['models', 'Models'], ['self-fix', 'Self-fix'], ['default agent', 'Default agent'], ['evaluator mode', 'Evaluator']] as const
+const SETTINGS_TABS = [['models', 'Models'], ['self-fix', 'Self-fix'], ['default agent', 'Default agent'], ['evaluator mode', 'Evaluator'], ['checks', 'Checks']] as const
 
 /** a line cut to the pane's width with an ellipsis: nothing wraps (SR-410 EX-5) */
 const cutTo = (t: string, n = paneWidth) => (t.length > n ? `${t.slice(0, n - 1)}…` : t)
@@ -218,10 +218,10 @@ function problemRows(known: IasoKnown): Row[] {
 }
 
 /** SR-543..SR-548: the settings pane, apart from the class pane: a tab strip (models, self-fix,
- * default agent, evaluator mode), one tab shown. A model part or a coding agent is one line (name,
+ * default agent, evaluator mode, checks), one tab shown. A model part or a coding agent is one line (name,
  * what it does, value, ▾); a press opens its choices under it, the recommended first with its
  * reason, free marked, the current one ●; a press on a choice saves it (`<element>|<value>`).
- * Self-fix and the evaluator mode show their few choices at once. */
+ * Self-fix, the evaluator mode and the checks (SR-711) show their few choices at once. */
 function settingsPane(ui: Ui, s: IasoSettings, sp: IasoSettingsPane, color: string) {
   const { Box, Button, Text } = ui
   const tab = sp.tab ?? SETTINGS_TABS[0]![0]
@@ -270,6 +270,12 @@ function settingsPane(ui: Ui, s: IasoSettings, sp: IasoSettingsPane, color: stri
   } else if (tab === 'self-fix') {
     body = [<Text key="selffix:why" dimColor>{cutTo(T.settingsSelfFixWhy)}</Text>,
       ...choices('sel:selffix', s.self_fix, ['wait', 'stay', 'up'].map(v => ({ value: v, label: T.settingsSelfFix[v]!, note: '' })))]
+  } else if (tab === 'checks') {
+    const { now, own, problem, choices: list } = s.checks
+    body = [<Text key="checks:why" dimColor>{cutTo(T.settingsChecksWhy)}</Text>,
+      ...choices('sel:checks', now, list),
+      ...(own ? [<Text key="checks:own" dimColor>{cutTo(T.settingsChecksOwn(own))}</Text>] : []),
+      ...(problem ? [<Text key="checks:problem" color={RED}>{problem}</Text>] : [])]
   } else {
     body = [<Text key="evaluator:why" dimColor>{cutTo(T.settingsEvaluatorWhy)}</Text>,
       ...choices('sel:evaluator', s.evaluator_mode, [{ value: 'always', label: T.settingsAlways, note: '' }, { value: 'ask', label: T.settingsAsk, note: '' }])]
@@ -295,6 +301,7 @@ async function saveSetting($: any, io: Io, link: IasoLink, element: string, valu
   const [kind, ...rest] = element.slice('sel:'.length).split(':')
   const change: Record<string, unknown> | null = kind === 'evaluator' ? { tab: 'evaluator mode', value }
     : kind === 'selffix' ? { tab: 'self-fix', value }
+    : kind === 'checks' ? { tab: 'checks', value }
     : kind === 'agent' ? { tab: 'default agent', agent: rest.join(':'), value }
     : kind === 'model' ? { tab: 'models', part: rest.join(':'), choice: value } // the value is provider:model, a model name may hold ':'
     : null

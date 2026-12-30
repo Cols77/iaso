@@ -276,6 +276,31 @@ def machine_preset() -> str:
     return held.get("preset", "" if held else "full")
 
 
+def machine() -> tuple[str, int]:
+    """The preset that sets this machine's checks, "" when a ``*`` line does, and how many checks
+    or families have a level of their own. ``Unreadable`` when a line makes no sense."""
+    held = settings(machine_file())
+    return ("" if "*" in held else held.get("preset", "full"),
+            len(held.keys() - {"preset", "*", "models", "snapshot"}))
+
+
+def set_machine(preset: str) -> None:
+    """The owner's pick for this machine, from the settings pane (``settingspane``): it replaces
+    the lines that set every check and keeps the others as written."""
+    path = machine_file()
+    if path is None:
+        raise ValueError("no home folder to keep this machine's levels in")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        text = ""
+    parse(text)     # a line iaso cannot read is the owner's to mend: nothing is written over it
+    kept = [line for line in text.splitlines()
+            if line.split("#")[0].partition(":")[0].strip() not in ("preset", "*")]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join([f"preset: {preset}", *kept]) + "\n", encoding="utf-8")
+
+
 def off(name: str, root: Path | str) -> bool:
     return level(name, root) == OFF
 
@@ -529,7 +554,8 @@ def run(command: str, argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="iaso levels", description=(
         "How hard each check and question bites here: block, warn (a hint, nothing "
         "stops) or off. This machine's levels are in ~/.config/iaso/levels, one 'name: level' "
-        "a line, or 'preset: trial'."))
+        "a line, or 'preset: trial'; in Claude Code the owner picks it in the settings pane, "
+        "tab Checks."))
     verbs = parser.add_subparsers(dest="verb")
     setter = verbs.add_parser("set", help="the levels of this checkout's loop, replacing its "
                                           "old ones; none clears them")
