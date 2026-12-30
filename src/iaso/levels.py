@@ -61,7 +61,7 @@ CHECKS = {
     "merge.questions": "open questions on the merged records",
     "merge.approval": "requirements of a large request the judge has not approved",
     "merge.contradiction": "a requirement that contradicts a live one (a model reads them)",
-    "merge.base": "a push whose range iaso cannot read",
+    "merge.base": "a push whose range or commit iaso cannot read",
     "ask.judge": "what iaso's judge asks the owner about a record",
     "ask.request": "what is unclear in the request the owner typed",
     "ask.version": "which branch's version of a record to keep",
