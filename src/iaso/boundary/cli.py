@@ -115,19 +115,6 @@ def _print_report(core: Any, base: str, *, run_full: bool, as_json: bool,
     return report
 
 
-def _take_backlog(core: Any, commit: str, base: str) -> int:
-    from iaso.approvals import Declined, Refused
-    from iaso.boundary.backlog import take
-
-    try:
-        entry = take(core, commit, base)
-    except (Refused, Declined, ValueError) as exc:
-        print(f"iaso: {exc}", file=sys.stderr)
-        return 3 if isinstance(exc, Refused) else 1
-    print("iaso: nothing to let through" if entry is None else "iaso: the backlog is recorded")
-    return 0
-
-
 def _hook_pre_push(core: Any, run_full: bool, url: str = "") -> int:
     from iaso import log, ownerstore
     from iaso.boundary.landing import _commit
@@ -160,10 +147,10 @@ def _owner_held(root: Path, lines: list[str], default_base: str, url: str
 
 def _check_push(core: Any, run_full: bool, url: str = "") -> int:
     from iaso import levels
-    from iaso.boundary import backlog
-    from iaso.boundary.landed import landed
+    from iaso.boundary.landed import landed, only_records_since
     from iaso.boundary.premerge import default_branch_of, disabled_line
     from iaso.boundary.prepush import hook_bases
+    from iaso.let_through import HOLDS
 
     for line in disabled_line(Path(core.root)):
         print(line)
@@ -175,7 +162,10 @@ def _check_push(core: Any, run_full: bool, url: str = "") -> int:
         (ref, why) for ref, why in
         _owner_held(Path(core.root), lines, str(settings["default_base"]), url)
         if levels.stop("merge.owner-words", "\n".join(why), core.root, about=ref)]
-    bases = hook_bases(Path(core.root), lines, str(settings["default_base"]))
+    # with each ref, the commit git pushes and where to: the ref can move during the push, and
+    # ``git push origin <commit>:main`` names no ref at all
+    bases = [(ref, base, *line.rsplit(" ", 3)[1:3]) for line in lines
+             for ref, base in hook_bases(Path(core.root), [line], str(settings["default_base"]))]
     for ref, why in held:
         print(f"iaso pre-push: {ref}", *why, sep="\n")
     if not bases:
@@ -191,9 +181,11 @@ def _check_push(core: Any, run_full: bool, url: str = "") -> int:
     # Where missing tests hold no push, none waits for them: what is missing is still listed.
     may_run = run_full and bool(settings["prepush_run_full"])
     default_ref = f"refs/heads/{default_branch_of(core.root)}"
-    for ref, base in bases:
+    for ref, base, tip, remote_ref in bases:
+        into_default = default_ref in (ref, remote_ref)
         # each ref follows the owner's pick for its own loops, whatever is checked out here
-        with levels.merging("" if ref == "HEAD" else ref):
+        with levels.merging("" if ref == "HEAD" else ref if ref.startswith("refs/")
+                            else remote_ref):
             print(f"iaso pre-push: {ref}")
             if not base:
                 print(said := "  the remote holds a commit this repository does not have, so "
@@ -202,13 +194,29 @@ def _check_push(core: Any, run_full: bool, url: str = "") -> int:
                 if levels.stop("merge.base", said, core.root, about=ref):
                     worst = max(worst, 1)
                 continue
-            # the full report reads the working tree: only the ref that is HEAD gets it
-            tip = subprocess.run(["git", "rev-parse", ref], cwd=core.root, capture_output=True,
-                                 text=True, encoding="utf-8").stdout.strip()
-            if tip != head or base in seen:
+            here = tip == head or into_default and only_records_since(Path(core.root), tip)
+            if not here and not into_default:
+                continue
+            coverage = landed(Path(core.root), base, "HEAD" if here else tip) \
+                if into_default else None
+            # what looks at the whole project again only does where a check can still hold
+            if coverage and coverage.covered and not coverage.unchecked and not (here and any(
+                    levels.level(c, core.root) == levels.BLOCK for c in set(HOLDS.values()))):
+                print(f"  {len(coverage.covered)} commit(s) already checked at their landing; "
+                      "nothing else to judge")
+                continue
+            if not here:    # the full report reads the files checked out here
+                said = (f"  {tip[:12]} was not checked: it is not the commit checked out here. "
+                        f"Push from the checkout of {default_ref.removeprefix('refs/heads/')}, "
+                        "at that commit")
+                if not levels.off("merge.base", core.root):
+                    print(said)
+                if levels.stop("merge.base", said, core.root, about=ref):
+                    worst = max(worst, 1)
+                continue
+            if base in seen:
                 continue
             seen.add(base)
-            coverage = landed(Path(core.root), base) if ref == default_ref else None
             if coverage and coverage.covered:
                 print(f"iaso pre-push: {len(coverage.covered)} commit(s) already checked at their "
                       f"landing; {len(coverage.unchecked)} judged now")
@@ -217,8 +225,6 @@ def _check_push(core: Any, run_full: bool, url: str = "") -> int:
             report = _print_report(core, base, run_full=may_run and levels.level(
                 "merge.tests", core.root) == levels.BLOCK, as_json=False, hook=True,
                                    coverage=coverage)
-            for line in backlog.lines(core, report.backlog):
-                print(line)
             if (report.full_run or {}).get("ran"):
                 may_run = False
             worst = max(worst, report.exit)
@@ -343,10 +349,6 @@ def run(command: str, argv: list[str]) -> int:
                        "install write it by default)")
     group.add_argument("--uninstall-pre-push", action="store_true",
                        help="remove iaso's pre-push hook (a foreign hook is left)")
-    group.add_argument("--take-backlog", metavar="COMMIT", default=None,
-                       help="owner only, once: let the open proofs, sets and questions whose "
-                            "records read as they did at COMMIT through the push check (a y/N "
-                            "in the owner's own terminal)")
     group.add_argument("--install-pre-merge-commit", action="store_true",
                        help="write the git pre-merge-commit and prepare-commit-msg hooks "
                             "(the quick merge check; iaso hooks install writes them by "
@@ -408,8 +410,6 @@ def run(command: str, argv: list[str]) -> int:
     if args.hook == "pre-push":
         return _hook_pre_push(core, not args.no_run, args.push_url)
     base = args.base or str(merge_settings(core)["default_base"])
-    if args.take_backlog:
-        return _take_backlog(core, args.take_backlog, base)
     # SR-260: by hand the check is the quick one; only the pre-push hook or --run runs tests
     run_full = args.run and not args.no_run
     return int(_print_report(core, base, run_full=run_full, as_json=args.as_json).exit)
