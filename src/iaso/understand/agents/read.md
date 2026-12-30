@@ -43,9 +43,8 @@ Rules:
   object to or change some of them: then those items get their own answer.
 - A record the person names that is not in `shown` still gets an entry, with an empty `hash`.
 - A short answer to an open question is read against that question.
-- A vague answer to a choice ("whatever works", "either is fine", "not sure"), which hands
-  it to nobody, is `open`: the question stays
-  open until the person picks one.
+- A vague answer to a choice ("not sure", "hard to say") is `open`: the question stays open until
+  the person picks one.
 - A person who accepts the recommendations ("I accept all your recommendations", "go with what you
   recommend") answers every question that has a `recommended` choice, whether or not `reply` repeats
   it: `answer` is `change`, `option` is that choice, and `delegated` is false. Where `reply`
@@ -53,7 +52,7 @@ Rules:
   that is what the person read. Where it recommends something no choice says, leave `option` null
   and put it in `change`.
 - A person who leaves the choice to the agent ("your call", "you choose", "you pick", "up to you",
-  "it does not matter to me, the agent may choose") picks nothing, also when they add a limit ("as
+  "whatever works", "either is fine", "it does not matter to me, the agent may choose") picks nothing, also when they add a limit ("as
   long as it is quick"). First find what they leave: read what `reply` asks them last. When it asks or
   offers something that none of `questions` is about (where a sign goes, which of two ways to go
   on), that is what they leave, and every one of `questions` is `open`. Otherwise, when `reply`
