@@ -218,7 +218,9 @@ def test_a_landing_stages_nothing_into_another_merge_left_open(
     sha, before = _tidying(repo)
     run_git(repo, *OPEN)
     landing.land(repo, sha, before)
-    assert [c["id"] for c in debug_cases(repo, sha)] == ["landing:open-merge"]
+    # where no judge can be reached (GitHub's machines), the record waiting for one is a case too
+    assert [c["id"] for c in debug_cases(repo, sha)
+            if c["kind"] != "judge-waiting"] == ["landing:open-merge"]
     assert run_git(repo, "diff", "--cached", "--name-only").stdout.split() == ["other.txt"]
 
 

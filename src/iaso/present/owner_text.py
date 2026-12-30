@@ -151,6 +151,10 @@ SUGGESTED = ("iaso: your suggestion on {record} \"{title}\" is put in the confli
 # -- the merge-time check and its hook (10, R17)
 MERGE_HELD = ("iaso: the merge is not recorded yet; once this is settled, say \"finish the "
               "merge\"")
+MERGE_OLD = ('"{branch}" has newer commits than this merge took in, so committing it again changes '
+             "nothing: abort it (git merge --abort), then merge \"{branch}\" again. What is below "
+             "was read from the older commit:")
+MERGE_OLD_HELD = 'iaso: the merge is not recorded yet; abort it and merge "{branch}" again'
 FOREIGN_HOOK = ("iaso: your own pre-merge-commit hook was kept; say \"call iaso from my merge "
                 "hook\" to add it")
 PREMERGE_INSTALLED = ("iaso: merges are checked before git records them (a quick check, no "
@@ -482,6 +486,12 @@ UNKNOWN_SPELLING = ("iaso does not know {word}, so it did nothing with it. iaso 
                     "iaso-intent, iaso-clarify, iaso-debug, iaso-records, iaso-study-video.")
 TYPED_WITHOUT_IASO = ("\"{words}\" changed nothing: iaso acts on it only as /iaso {words}, "
                       "typed as the whole message.")
+TYPED_NOT_DONE = ('Tell the owner: "{words}" did not go through, so nothing changed ({why}). '
+                  "Ask them to type it again; do not do it for them.")
+PROOF_NOT_SHARED = ('The owner\'s yes to "{question}" is logged here, but could not be saved in '
+                    "{folder}, which asked it ({why}). There the proof still counts as not "
+                    "confirmed. Tell the owner, and ask iaso's question once more from that "
+                    "folder.")
 UNDO_WHICH = "/iaso undo needs the number of what to take back, as in /iaso undo {id}. The latest:"
 UNDO_NOTHING = "Nothing iaso confirmed for you can be taken back, so /iaso undo changed nothing."
 AUTO_APPROVE_SWITCHED = "Automatic confirmation is now {state}."

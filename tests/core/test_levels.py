@@ -208,8 +208,9 @@ def test_the_machines_file_is_refused_to_the_agent_at_every_level(repo: Path) ->
 def test_a_command_that_only_reads_the_machines_file_goes_through(repo: Path) -> None:
     machine("preset: full")
     path = "~/.config/iaso/levels"
-    for command in (f"cat {path}", f"head -n 5 {path}", f"cat {levels.machine_file()}",
-                    f"cat {path} 2>/dev/null", "ls -l $HOME/.config/iaso/levels\n"):
+    for command in (f"cat {path}", f"head -n 5 {path}", "cat C:/Users/me/.config/iaso/levels",
+                    f"cat {levels.machine_file().as_posix()}", f"cat {path} 2>/dev/null",
+                    "ls -l $HOME/.config/iaso/levels\n"):
         assert not call(repo, "Bash", command=command)[0], command
     for command in (f"cat x > {path}", f"cat {path} > x; mv x {path}", f"sed -i d {path}",
                     f"cp x {path}", f"mv {path} x", f"rm {path}", f"tee {path}",

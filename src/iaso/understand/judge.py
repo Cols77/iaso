@@ -1696,6 +1696,11 @@ def drop_merged_branch_questions(core: Any, merged: Collection[str]) -> None:
                              branch=str(q["branch"]))
 
 
+NO_QUESTION = "the judge asked no question about it"
+ASK_YOURSELF = ("; ask the owner about its wording yourself, naming {id}, and run the command "
+                "iaso then prints")
+
+
 def _say_waiting(core: Any, session: str, waits: Mapping[str, str]) -> str:
     """SR-245: the records the judge answered but did not settle wait, and the once-per-window
     line says so; never "no judge can be reached": the judge answered (SR-359 EX-2)."""
@@ -2038,8 +2043,11 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
                   for i in quiet if i not in approved | covered | set(waits)})
     guarded = {i: w for i, w in guarded.items() if i not in approved | covered | set(waits)}
     waits.update(guarded)
-    why = "; ".join(w for _, w in refused) or "the judge asked no question about it"
-    waits.update({i: why for i in judged if i not in approved | covered | set(waits)})
+    why = "; ".join(w for _, w in refused)
+    if not why:
+        why = NO_QUESTION + ("" if as_they_stand else ASK_YOURSELF)
+    waits.update({i: why.replace("{id}", i)
+                  for i in judged if i not in approved | covered | set(waits)})
     if waits:
         notes.append(_say_waiting(core, job.session, waits))
     if guarded:
@@ -2069,7 +2077,10 @@ def queue_for_capture(core: Any, result: Any, *, prompt_digest: str | None = Non
         return None
     ids = [str(i) for i in (*getattr(result, "written", ()), *getattr(result, "updated", ()),
                             *getattr(result, "answered", ()))]
-    session = files.CLI_SESSION
+    from iaso.stale import current_session
+
+    # what the judge asks and says goes to the session that captured, named prompt or not
+    session = current_session(core.root)
     if prompt_digest:
         from iaso.approvals import Refused, find_prompt
 
