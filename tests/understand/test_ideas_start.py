@@ -307,7 +307,9 @@ def test_650_from_yes_to_clarify_gate(repo, window, monkeypatch, tmp_path, write
     # the intent quotes the owner, and keeps the idea it came from
     core = open_core(copy)
     got = capture(core, {
-        "intent": {"quote": quote, "readback": "Totals below zero are red."},
+        "intent": {"quote": quote, "readback": "Totals below zero are red.",
+                   "problem": {"who": "me", "situation": "monthly", "hurts": "I miss them",
+                               "success": "I see them", "out_of_scope": "alerts"}},
         "requirements": [{"title": "Red totals", "statement": "A total below zero is red",
                           "examples": [{"given": "a total of -1", "when": "it is shown",
                                         "then": "it is red"}]}]}, prompt_digest=request)
