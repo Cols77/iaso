@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -201,9 +202,13 @@ def test_a_push_follows_each_branchs_own_pick(
         return SimpleNamespace(backlog={}, full_run={}, exit=0)
 
     monkeypatch.setattr(cli, "_print_report", report)
-    monkeypatch.setattr("sys.stdin", io.StringIO(""))
-    monkeypatch.setattr(prepush, "hook_bases", lambda *_a: [
-        ("refs/heads/main", "one"), ("refs/heads/intent/x", "two"), ("HEAD", "three")])
+    tip = subprocess.run(["git", "rev-parse", "HEAD"], cwd=copy, capture_output=True, text=True,
+                         check=True).stdout.strip()
+    pushed = {"refs/heads/main": "one", "refs/heads/intent/x": "two", "HEAD": "three"}
+    monkeypatch.setattr("sys.stdin", io.StringIO("".join(
+        f"{ref} {tip} refs/heads/{base} {tip}\n" for ref, base in pushed.items())))
+    monkeypatch.setattr(prepush, "hook_bases", lambda _root, lines, _base: [
+        (ref := lines[0].split()[0], pushed[ref])])
     assert cli._check_push(open_core(copy), True) == 0
     assert seen == ["block", "warn", "warn"]
 
