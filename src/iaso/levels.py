@@ -43,7 +43,7 @@ CHECKS = {
     "gate.findings": "the agent's own findings above low",
     "gate.questions": "open questions on the loop's records",
     "gate.disagreement": "two models that judge a record differently",
-    "gate.contradiction": "a record that contradicts a live one (a model reads them)",
+    "gate.contradiction": "a record that contradicts a live one, or the owner's words (by a model)",
     "gate.coverage": "what the records leave out of the owner's words (a model reads them)",
     "gate.examples": "an example the plan gives no test",
     "gate.scope": "plan items beyond the records (a model reads them)",

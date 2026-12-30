@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 from capture.capture_helpers import log_prompt
 
+from iaso import log
 from iaso.api import open_core
 from iaso.capture import proof
 from iaso.contracts import Target
@@ -408,3 +409,25 @@ def test_open_on_an_ordinary_message_says_no_loop_not_start_building(
     assert _run(repo, "open", "--wait", "--timeout", "5") == 0
     out = capsys.readouterr().out
     assert "No intent loop opened" in out and "start building" not in out
+
+
+@pytest.mark.parametrize("ident", ["INT-001", "SR-040"])
+def test_ex5_a_record_that_contradicts_the_owners_words_holds_the_gate_until_reworded(
+        intent: Path, tmp_path: Path, monkeypatch: Any, capsys: Any, ident: str) -> None:
+    """report-092e2947: the judge's ruling was one note to the agent and the gate passed."""
+    monkeypatch.setattr(log, "worker_token_problem", lambda *a: None)   # a ruling is the worker's
+    core = open_core(intent)
+    why = "its assumption says promised date; the owner answered two working days"
+    core.log_append("events", "verdict", {"id": ident, "hash": core.index()[ident].hash,
+                                          "verdict": "contradicts", "contradicts": [why]})
+    gate_it = ("gate", "clarify", "--intent", "INT-001", "--findings", _findings(tmp_path, "low"))
+    assert _run(intent, *gate_it) == 1
+    said = capsys.readouterr().err
+    assert ident in said and why in said and "Reword" in said
+    path = next((intent / ".iaso").glob(f"*/{ident}.md"))
+    path.write_text(path.read_text(encoding="utf-8").replace("statement: ", "statement: now ", 1)
+                    if ident == "SR-040" else
+                    path.read_text(encoding="utf-8").replace("title: ", "title: now ", 1),
+                    encoding="utf-8")
+    assert open_core(intent).index()[ident].hash != core.index()[ident].hash
+    assert _run(intent, *gate_it) == 0

@@ -172,8 +172,8 @@ def start(core: Any, ids: list[str], *, model: str | None = None,
     with tempfile.TemporaryDirectory(prefix="iaso-") as scratch:
         bundle = Path(scratch) / "code.bundle"
         known = [f"^{sha}" for sha in _git(root, "rev-parse", "--remotes=origin").split()]
-        if any(commit == sha[1:] for sha in known):     # git makes no empty bundle
-            known = []
+        if f"^{commit}" in known:     # git makes no empty bundle: this commit, not all history
+            known = [f"^{sha}" for sha in _git(root, "rev-parse", f"{commit}^@").split()]
         _git(root, "bundle", "create", "-q", str(bundle), "HEAD", *known)
         packed = io.BytesIO()
         with tarfile.open(fileobj=packed, mode="w") as tar:
