@@ -82,3 +82,29 @@ def test_a_new_loop_is_told_to_ask_about_the_problem_first(repo: Path) -> None:
     assert "Nothing in your request needs asking" not in first
     cmd_intent.save(path, {**files.read_json(path), "intent": "INT-001"})
     assert "who it is for" not in told()      # its records are written: on to the gate
+
+
+@pytest.mark.sr("SR-630")
+def test_the_problem_comes_before_the_checks_own_questions(repo: Path) -> None:
+    """The evaluator, 2026-12-30: on a vague request the check asks how it will be reached, and
+    the agent asked that first."""
+    from iaso import levels
+    from iaso.understand.cmd_clarify import ASK_QUESTIONS, Outcome
+
+    path = cmd_intent.open_loop(repo, "s1", DIGEST)
+    asks = Outcome("ask", DIGEST, [ASK_QUESTIONS.format(n=1)], [{"question": "Web or terminal?"}])
+
+    def told() -> list[str]:
+        out = cmd_intent.ready_in_loop(repo, "s1", asks)
+        assert out.questions == asks.questions and out.lines[-1] == asks.lines[0]
+        return out.lines[:-1]
+
+    first, = told()
+    for topic in ("who it is for", "situation", "hurts", "success", "out of scope"):
+        assert topic in first
+    levels.machine_file().parent.mkdir(parents=True, exist_ok=True)
+    levels.machine_file().write_text("ask.problem: warn\n", encoding="utf-8")
+    assert told() == []         # there the owner is not asked
+    levels.machine_file().unlink()
+    cmd_intent.save(path, {**files.read_json(path), "intent": "INT-001"})
+    assert told() == []         # its records are written: the check's questions alone

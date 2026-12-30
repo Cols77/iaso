@@ -145,15 +145,15 @@ def _front(fields: dict[str, Any]) -> str:
 
 
 def _parse(path: Path) -> dict[str, Any] | None:
-    import yaml
+    from iaso.model import RecordError, load_yaml
 
     text = path.read_text(encoding="utf-8")
     if not text.startswith("---\n") or "\n---\n" not in text[3:]:
         return None
     head, body = text[4:].split("\n---\n", 1)
     try:
-        fields = yaml.safe_load(head)
-    except yaml.YAMLError:
+        fields = load_yaml(head)
+    except RecordError:
         return None
     if not isinstance(fields, dict) or fields.get("status") not in STATUSES:
         return None

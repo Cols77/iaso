@@ -125,13 +125,13 @@ def test_selection_never_contains_whole_suite_marker(project: Path) -> None:
 
 @pytest.mark.sr("SR-255")
 def test_parametrized_durations_count_for_their_node() -> None:
-    from iaso.verify.select import expected_duration
+    from iaso.verify.select import expected_duration, with_families
 
     def nodes_of(_: str) -> list[str]:
         return ["tests/t.py::test_p", "tests/t.py::test_q"]
 
-    durations = {"tests/t.py::test_p[1]": 0.5, "tests/t.py::test_p[2]": 0.25,
-                 "tests/t.py::test_q": 0.25}
+    durations = with_families({"tests/t.py::test_p[1]": 0.5, "tests/t.py::test_p[2]": 0.25,
+                               "tests/t.py::test_q": 0.25})
     assert expected_duration("tests/t.py", nodes_of, durations, 1.0) == 1.0
     assert expected_duration("tests/t.py::test_p", nodes_of, durations, 1.0) == 0.75
     del durations["tests/t.py::test_q"]

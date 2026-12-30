@@ -84,10 +84,6 @@ def digest_of(premise: Premise) -> str:
     return input_digest(premise.as_input())
 
 
-def digests_of(premise: Premise) -> list[str]:
-    return sorted(m["digest"] for m in premise.messages)
-
-
 # --------------------------------------------------------------------------- the logs
 
 

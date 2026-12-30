@@ -125,6 +125,7 @@ def log_prompt(ctx: HookContext, text: str, origin: str = "") -> str:
 
 RECORDS_HEADER = ("iaso: relevant records, new or changed this session (iaso show <ID> for "
                   "examples and tests):")
+RECORDS_HEADER_NO_STATE = RECORDS_HEADER.replace("for examples", "for its state, examples")
 
 
 def seen_key(record: Any, status: Any) -> str:
@@ -135,11 +136,11 @@ def seen_key(record: Any, status: Any) -> str:
 
 def record_line(record_id: str, index: Mapping[str, Any], statuses: Mapping[str, Any]) -> Any:
     """The one delta line of a relevant record (ID, state, title), keyed by its hash and
-    confirmation state (sp5 3)."""
+    confirmation state (sp5 3); without the state where no status was worked out."""
     from iaso.present.delta import Line
 
-    state = statuses[record_id].confirmation if record_id in statuses else "?"
-    return Line(_clip(f"{record_id} [{state}] {index[record_id].title}"),
+    state = f" [{statuses[record_id].confirmation}]" if record_id in statuses else ""
+    return Line(_clip(f"{record_id}{state} {index[record_id].title}"),
                 subject=f"record:{record_id}",
                 state=seen_key(index[record_id], statuses.get(record_id)),
                 record=record_id, group="records")
@@ -264,16 +265,15 @@ def intent_lines(ctx: HookContext, core: Any, index: Mapping[str, Any],
 
     A flag is an instruction to the agent, the cascade's LLM tier (concept 6.2): it is never
     shown to the owner by itself (the stop hook's ``concluded_flags``)."""
+    from iaso import levels
     from iaso.present.delta import Line
 
-    confirmed = [index[i] for i in ids if statuses[i].confirmation == "confirmed"]
     out: list[Any] = []
     flagged: dict[str, dict[str, Any]] = {}
-    if not confirmed:
+    if levels.off("ask.change", core.root):     # first: no status is worked out then
         return out, flagged
-    from iaso import levels
-
-    if levels.off("ask.change", core.root):
+    confirmed = [index[i] for i in ids if statuses[i].confirmation == "confirmed"]
+    if not confirmed:
         return out, flagged
     judgments: list[Any] | None = None
     try:
@@ -537,9 +537,12 @@ def _handle(ctx: HookContext, *, verify: Any = LAZY, backend: Any = LAZY) -> Hoo
     # Prioritize the intent lines over the later advisory status.
     ids, strong = _relevant_ids(core, text) if text.strip() else ([], [])
     index = core.index()
-    statuses = core.status(ids) if ids else {}
-    records = emitter.add([record_line(i, index, statuses) for i in ids],
-                          headers={"records": RECORDS_HEADER})
+    # a status checks every approval again (1 s of the 2 s a message costs): with the check of a
+    # confirmed record off, nothing else here needs it, and the agent asks iaso show for it
+    stateless = levels.off("ask.change", core.root)
+    statuses = core.status(ids) if ids and not stateless else {}
+    records = emitter.add([record_line(i, index, statuses) for i in ids], headers={
+        "records": RECORDS_HEADER_NO_STATE if stateless else RECORDS_HEADER})
     injected = [i for i in ids if f"record:{i}" in emitter.emitted]
     ctx.keep([*records, *understood, *emitter.add([*queued, *tail], commit=False)])
     ctx.mark("relevant records")

@@ -141,4 +141,4 @@ def test_worker_pass_holds_no_whole_log(repo: Path, write_record, opened: list[s
     assert whole == []
     assert opened and not set(opened) & set(BULK), opened
     assert not paths.log_pack("events").exists()
-    assert json.loads(paths.log_chain_pack("events").read_text("utf-8"))["order"]
+    assert json.loads(paths.log_chain_pack("events-lean").read_text("utf-8"))["order"]

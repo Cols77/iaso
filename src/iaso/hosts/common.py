@@ -13,7 +13,7 @@ import os
 import re
 import shlex
 import shutil
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
 from typing import Any
@@ -350,11 +350,6 @@ def prompt_lines(root: Path, prompt_hook: bool, how: str) -> list[str]:
     if count or not prompt_hook:
         lines.append(f"confirmations resting on a {SELF_RECORDED}: {count}")
     return lines
-
-
-def installed_hosts(root: Path, detectors: Iterable[tuple[str, Callable[[Path], bool]]],
-                    skip: str) -> list[str]:
-    return [name for name, installed in detectors if name != skip and installed(root)]
 
 
 # --------------------------------------------------------------------------- shared block

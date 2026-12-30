@@ -52,20 +52,9 @@ def _utc_now() -> str:
 
 def _prompt_entries(core: Any) -> list[Mapping[str, Any]]:
     """The owner's own entries of the prompt log (SR-168: a peer's message is not one)."""
-    from iaso.approvals import is_owner_entry
+    from iaso.approvals import is_owner_entry, prompt_entries
 
-    out: list[Mapping[str, Any]] = []
-    try:
-        for line in core.paths.prompt_lines():
-            try:
-                item = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(item, Mapping) and is_owner_entry(item):
-                out.append(item)
-    except OSError:
-        pass
-    return out
+    return [item for item in prompt_entries(core.paths) if is_owner_entry(item)]
 
 
 def logged_prompt(core: Any, digest: str) -> Mapping[str, Any] | None:

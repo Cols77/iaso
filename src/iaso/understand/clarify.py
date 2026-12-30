@@ -442,31 +442,6 @@ def _already_answered(question: ClarifyQuestion, answered: Sequence[Mapping[str,
     return False
 
 
-def request_records(core: Any, digest: str) -> list[Any]:
-    """The records of the request ``digest``: the intents whose ``prompt`` field is its digest
-    (a 12+ hex prefix either way), and what derives from or decides them, however deep."""
-    want = digest.removeprefix("sha256:")
-    index = core.index()
-    found = set()
-    for r in index.values():
-        said = str(r.fields.get("prompt") or "")
-        if r.kind == "intent" and len(said) >= 12 and (want.startswith(said)
-                                                       or said.startswith(want)):
-            found.add(r.id)
-    while True:
-        more = {r.id for r in index.values() if r.id not in found and any(
-            link.kind in ("derives_from", "decides") and link.target.record in found
-            for link in r.links)}
-        if not more:
-            return [index[i] for i in sorted(found)]
-        found |= more
-
-
-def _clipped(text: str) -> str:
-    clipped = " ".join(text.split())
-    return clipped if len(clipped) <= 80 else clipped[:79].rstrip() + "..."
-
-
 def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
     if core is None:
         return Applied(job=job.id)

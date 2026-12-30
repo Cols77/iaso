@@ -31,7 +31,6 @@ from iaso.present import owner_text
 
 JUDGE_TIMEOUT_S = 5.0
 JUDGMENT_ACTION = "conflict-compatibility"
-TAKES = ("ours", "theirs", "combined")
 _FIELD_NAMES = {
     "statement": "What it says", "title": "Its name", "body": "Its notes",
     "will": "What it will do", "wont": "What it won't do", "assumptions": "Assumed",
@@ -750,7 +749,6 @@ class _CachedOnly:
 
 
 CACHED_ONLY = _CachedOnly()
-SHOWN_FILE = "conflicts-shown.json"
 
 
 def conflict_rows(core: Any, *, hook: bool, settle: bool = False) -> list[dict[str, Any]]:

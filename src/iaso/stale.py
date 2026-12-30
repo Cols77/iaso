@@ -643,15 +643,6 @@ def current_session(root: Path | str) -> str:
     return best
 
 
-def turn_number(root: Path | str, session: str) -> int:
-    """The turn's start time in seconds: the number a card is ordered by."""
-    data = _read_json(session_path(root, session) / "turn.json")
-    try:
-        return int(float(data.get("turn_start") or 0)) if isinstance(data, dict) else 0
-    except (TypeError, ValueError):
-        return 0
-
-
 def own_links(core: Core, session: str) -> set[str]:
     """DEC-668: the links this session's own change made stale: new in its current turn, to a
     file the edit hook recorded the session editing this turn (``touched.txt``). Nothing is

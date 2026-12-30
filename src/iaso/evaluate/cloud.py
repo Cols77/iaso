@@ -33,13 +33,15 @@ NO_RUNNER = ("the owner has not named a cloud machine: they do it once, in their
              "gcloud:MACHINE/ZONE/PROJECT, FOLDER the clone of this project there)")
 # On the machine: git, uv, the agent's command, and the clone. The keys the evaluator needs are
 # read there from ~/.iaso-secrets.env, when the owner keeps them in it; iaso sends none.
+# A damaged download cache there fails every setup: the second try, and what follows, goes without.
 SCRIPT = """D=$(cd "$(dirname "$0")" && pwd)
 echo $$ > "$D/pid"
 export PATH="$HOME/.local/bin:$PATH" GIT_PAGER=cat
 if [ -f ~/.iaso-secrets.env ]; then set -a; . ~/.iaso-secrets.env; set +a; fi
 cd {folder} && {{ git fetch -q origin || true; }} && git fetch -q "$D/code.bundle" HEAD \\
   && git worktree add -q --detach "$D/tree" {commit} && cd "$D/tree" \\
-  && {{ [ ! -f uv.lock ] || uv sync -q --frozen --all-groups; }} \\
+  && {{ [ ! -f uv.lock ] || uv sync -q --frozen --all-groups \\
+       || {{ export UV_NO_CACHE=1; uv sync -q --frozen --all-groups; }}; }} \\
   && PATH="$D/tree/.venv/bin:$PATH" uvx --from "$D"/iaso-*.whl iaso evaluate remote \\
      "$D/job.json" "$D/result.json"
 cd {folder} && git worktree remove --force "$D/tree"

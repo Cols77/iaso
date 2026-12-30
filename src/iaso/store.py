@@ -167,11 +167,6 @@ class Store:
         for kind, got in ids.reserve_all(self.paths, counts, local=self.index()).items():
             self._reserved.setdefault(kind, []).extend(got)
 
-    def peek_id(self, kind: str) -> str:
-        """The ID ``next_id`` would hand out, reserving nothing (previews, dry runs)."""
-        from iaso import ids
-
-        return ids.peek(self.paths, kind, local=self.index())
 
     def write_record(self, kind: str, fields: Mapping[str, Any], body: str = "",
                      *, record_id: str | None = None) -> Record:

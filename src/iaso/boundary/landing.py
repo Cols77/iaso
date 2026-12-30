@@ -39,7 +39,7 @@ _ID = re.compile(r"^(?:INT|SR|DEC|FEAT|NC)-\d+$")
 NEVER = frozenset({"config", "judge-setup", "calibration", "gate", "intent-gate", "revocation"})
 # shortcut: only these record-less kinds are compacted by age (no hook reads them by age);
 # widen once every hook reader of another kind is known not to need its old entries
-BY_AGE = frozenset({"merge-evidence", "prompt", "job-note", "mod-hello"})
+BY_AGE = frozenset({"merge-evidence", "prompt", "job-note", "mod-hello", "judgment"})
 RETIRED = frozenset({"offer"})   # SR-403: no reader; its loose files go to the segment
 
 
@@ -535,9 +535,7 @@ def compaction(core: Any, since_at: str, tracked: set[str],
         if entry.kind in NEVER and entry.name not in undone:
             continue
         named = named_records(entry.payload)
-        if telemetry:
-            move = entry.at < since_at
-        elif entry.kind in RETIRED:
+        if entry.kind in RETIRED:
             move = True
         elif entry.kind == "test-run":
             move = entry.digest not in kept_runs
@@ -559,6 +557,17 @@ def compaction(core: Any, since_at: str, tracked: set[str],
         for name in back:
             cited.update(_refs(moving.pop(name).payload))
     return sorted(moving)
+
+
+def judge_notes(core: Any) -> dict[str, Any]:
+    """SR-376: what the judge entries left live cost: how many there are and how long reading
+    them takes. Each landing's result keeps it, so their growth can be read back."""
+    from iaso import log
+
+    start = time.perf_counter()
+    with log.live_only():
+        live = sum(1 for _ in core.log_read("events", sorted(log.TELEMETRY_KINDS)))
+    return {"live": live, "read_s": round(time.perf_counter() - start, 3)}
 
 
 def compact(core: Any, before: str) -> list[str]:
@@ -805,6 +814,7 @@ def land(root: Path, head: str, before: str, session: str | None = None,
     approvals_back: list[str] = []
     closed: list[str] = []
     notes: list[str] = []
+    measured: dict[str, Any] = {}
 
     def step(name: str, run: Any) -> None:
         try:
@@ -821,6 +831,9 @@ def land(root: Path, head: str, before: str, session: str | None = None,
 
     def do_compact() -> None:
         archived.extend(compact(open_core(root), before))
+
+    def do_judge_notes() -> None:
+        measured.update(judge_notes(open_core(root)))
 
     def do_build() -> None:
         built.extend(build_after_landing(open_core(root)))     # staged, as the tidy's removals
@@ -866,6 +879,7 @@ def land(root: Path, head: str, before: str, session: str | None = None,
     step("tidy", do_tidy)
     step("eval-scratch", lambda: swept.extend(sweep_eval_scratch(root)))
     step("compaction", do_compact)
+    step("judge-notes", do_judge_notes)
     # DEC-1168: only approvals with no proof that they are the owner's, which decide nothing; every
     # other approval stays one tracked file each (SR-376)
     step("old-approvals", lambda: archived.extend(ownerstore.archive_old(open_core(root))))
@@ -885,6 +899,8 @@ def land(root: Path, head: str, before: str, session: str | None = None,
     parts = [f"tidied {', '.join([*removed, *outside])}" if removed or outside
              else "nothing to tidy",
              f"compacted {moved} log entries" if moved else "",
+             f"{measured['live']} judge entries stay live, read in {measured['read_s']} s"
+             if measured.get("live") else "",
              f"the configured build changed {len(built)} file(s), in the tidy commit" if built
              else "",
              f"removed unused work copies {', '.join(gone)} ({len(gone)} in all)" if gone else "",
@@ -901,7 +917,7 @@ def land(root: Path, head: str, before: str, session: str | None = None,
               "queued": queued, "worktrees": gone, "kept": kept, "sessions": ended,
               "cases": len(cases),
               "post_merge": proofs, "owner_words": len(words_back),
-              "notes": notes, "merged_by": merged_by}
+              "judge_notes": measured, "notes": notes, "merged_by": merged_by}
     summary.write_cases(open_core(root), head,
                         [{**c, "state": "open"} for c in debug.from_landing(root, cases)])
     files.write_json_atomic(done, result)

@@ -94,13 +94,13 @@ def test_a_new_event_invalidates(root: Path, monkeypatch: pytest.MonkeyPatch) ->
     from iaso import confirm
 
     runs: list[int] = []
-    real = confirm.remaining_entries
+    real = confirm._standing
 
     def counted(*args, **kwargs):
         runs.append(1)
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(confirm, "remaining_entries", counted)
+    monkeypatch.setattr(confirm, "_standing", counted)
     core = open_core(root)
     with hashing.stat_cached(root):
         core.status()
@@ -129,3 +129,23 @@ def test_a_file_end_is_hashed_once_per_process(
             assert hashing.hash_target(root, {}, Target(path="src/n.py", symbol=symbol))
         assert hashing.hash_target(root, {}, Target(path="src/n.py"))
     assert len(reads) <= 2  # the whole-file digest and one parse, never one per end
+
+
+def test_the_approvals_are_checked_once_for_the_same_log(
+        root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from iaso import confirm
+
+    runs: list[int] = []
+    real = confirm.checked_entries
+    monkeypatch.setattr(confirm, "checked_entries", lambda *a, **k: runs.append(1) or real(*a, **k))
+    core = open_core(root)
+    before = confirm.checked(core)
+    core.status()
+    core.status(["SR-001"])
+    assert confirm.checked(core) is before and len(runs) == 1
+    core.log_append("events", "note", {"x": 0})
+    with_sets = confirm.checked(core, {"SR-999": frozenset({"SR-999"})})
+    assert confirm.checked(core, ()) is with_sets and len(runs) == 2    # they refused nothing
+    core.log_append("events", "note", {"x": 1})
+    core.status()
+    assert len(runs) == 3

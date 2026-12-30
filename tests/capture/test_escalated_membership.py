@@ -89,6 +89,12 @@ def test_validate_rejects_auto_jev_of_a_record_of_an_escalated_set(ready) -> Non
     inert = [f for f in validate(core) if f.code == "inert-approval" and sr in f.subject]
     assert any("escalated spec set" in f.message for f in inert)   # SR-251: a warning
     assert core.status([sr])[sr].confirmation == "proposed"
+    # a check the set refused something in never stands for the check without the sets
+    from iaso.confirm import checked
+
+    fresh = open_core(repo)
+    assert any("escalated spec set" in (p or "") for _, p in checked(fresh))
+    assert not any("escalated spec set" in (p or "") for _, p in checked(fresh, ()))
 
 
 def test_set_state_covers_records_derived_from_the_set(repo: Path, write_record) -> None:
