@@ -1522,7 +1522,9 @@ def drift_lines(report: Any) -> list[str]:
                          (getattr(report, "let_through", ()), HEADER)):
         if rows:
             out += [header, *_capped(rows)]
-            if rows is report.stale_links and any(map(os.environ.get, SESSION_ENV)):
+            # an older merge is made again first: its links may be renewed already
+            if rows is report.stale_links and not getattr(report, "moved", "") and any(
+                    map(os.environ.get, SESSION_ENV)):
                 out.append(STALE_STEP + UNDO_STEP)
     return out
 

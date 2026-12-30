@@ -157,3 +157,21 @@ def test_a_link_stale_only_with_main_s_newer_commits_is_renewed_once_main_is_in(
     assert cli.main(renew) == 0 and judge.asked == ["SR-001#3"]
     commit(copy, "links renewed")
     assert not _merge(repo).stale_links
+
+
+def test_a_merge_older_than_its_branch_says_so_before_the_links(pair, judge, capsys,
+                                                                monkeypatch) -> None:
+    """Links renewed while the merge is open: it still sees the old ones, and says the one step
+    that ends it, not the command that would find nothing."""
+    repo, copy = pair
+    commit(copy, "edit\n\nSR: SR-001")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s1")
+    _full(copy, capsys)
+    _merge(repo)
+    assert cli.main(["repin", "--branch", "--root", str(copy)]) == 0
+    commit(copy, "links renewed")
+    said = "\n".join(check(open_core(repo)).lines)
+    assert "SR-001#1" in said and re.findall(r"git merge --abort|iaso repin --branch", said) == [
+        "git merge --abort"]
+    git(repo, "merge", "--abort")
+    assert not _merge(repo).stale_links
