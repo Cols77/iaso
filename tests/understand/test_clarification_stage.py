@@ -158,6 +158,25 @@ def test_sr568_ex3_the_findings_of_a_round_reach_the_owner_at_once(
 
 
 @pytest.mark.sr("SR-568")
+def test_sr568_what_the_owner_already_settled_goes_to_the_agent_not_to_them(
+        intent: Path, models: FakeDispatcher, tmp_path: Path,
+        capsys: pytest.CaptureFixture) -> None:
+    note = _gaps("same tag has no note", kind="settle")
+    models.script = {"coverage": {"findings": [*_gaps("gap one")["findings"], *note["findings"]]}}
+    capsys.readouterr()
+    assert _clarify(intent, tmp_path) == 1
+    said = capsys.readouterr()
+    owners, agents = (said.err + said.out).split("the owner already settled these")
+    assert "gap one" in owners and "same tag" not in owners
+    assert "same tag has no note" in agents and "gap one" not in agents
+    models.script = {"coverage": note}      # only that is left: no question for the owner at all
+    assert _clarify(intent, tmp_path) == 1
+    said = capsys.readouterr()
+    assert "Ask the owner" not in said.err + said.out
+    assert "ask the owner nothing about them" in said.err + said.out
+
+
+@pytest.mark.sr("SR-568")
 def test_sr568_ex4_go_passes_and_the_gaps_left_are_labelled_assumptions(
         intent: Path, models: FakeDispatcher, tmp_path: Path) -> None:
     models.script = {"coverage": _gaps("gap one", "gap two")}
@@ -544,7 +563,7 @@ def test_sr634_ex2_ex3_the_judge_reads_the_design_and_its_finding_reaches_the_ow
         {"term": "Pane", "also": ["panel"], "meaning": "One part of the screen."}]
     # the evaluator, 2026-12-31: a word nobody had explained went by unnamed
     prompt = " ".join((REPO_SRC / "understand/agents/coverage.md").read_text("utf-8").split())
-    assert "whether or not the owner said what it means" in prompt
+    assert "also when nobody said what it means" in prompt
 
 
 @pytest.mark.sr("SR-630")

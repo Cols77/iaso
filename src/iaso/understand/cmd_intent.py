@@ -823,13 +823,20 @@ def _coverage(core: Any, args: argparse.Namespace, path: Path, data: dict[str, A
     if found and not go:
         data["stages"]["clarify"] = {**data["stages"]["clarify"], "coverage": found}
         raised += [{"what": f.get("what"), "question": f.get("question")} for f in found]
+        settled = [f for f in found if f.get("kind") == "settle"]
+        ask = [f for f in found if f not in settled]
         if _holds(core, path, data, "gate.coverage",
-                  f"the clarify gate: {len(found)} question(s) for the owner", [
-                f"iaso: the clarify gate does not pass: the records leave {len(found)} part(s) "
-                "uncovered, under-specified or beyond the owner's words. Ask the owner these in "
-                "ONE question-tool call (recommendation first), update the records and judge "
-                "again; when the owner says go, run the gate with --go:",
-                *map(_as_question, found)],
+                  f"the clarify gate: {len(ask)} question(s) for the owner", [
+                *([f"iaso: the clarify gate does not pass: the records leave {len(ask)} part(s) "
+                   "uncovered, under-specified or beyond the owner's words. Ask the owner these "
+                   "in ONE question-tool call (recommendation first), update the records and "
+                   "judge again; when the owner says go, run the gate with --go:",
+                   *map(_as_question, ask)] if ask else []),
+                *(["iaso: the clarify gate does not pass yet: the owner already settled these. "
+                   "Write them down, ask the owner nothing about them, list them in one line of "
+                   "your reply and judge again:",
+                   *(f"  {f.get('what')}: {f.get('question')}" for f in settled)]
+                  if settled else [])],
                 f"the records may leave out or add {len(found)} part(s) of the owner's words; "
                 "decide each and note it: " + "; ".join(str(f.get("what")) for f in found)):
             return True

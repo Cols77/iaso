@@ -11,7 +11,8 @@
         "required": ["kind", "what", "question", "options"],
         "properties": {
           "kind": {"type": "string", "enum": ["uncovered", "under-specified", "beyond", "assumption",
-                                           "problem-uncovered", "no-check", "undefined-term"]},
+                                           "problem-uncovered", "no-check", "undefined-term",
+                                           "settle"]},
           "what": {"type": "string"},
           "question": {"type": "string"},
           "options": {"type": "array", "items": {"type": "string"}}
