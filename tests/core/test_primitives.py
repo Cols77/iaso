@@ -69,11 +69,16 @@ def test_find_root_prefers_iaso_dir(tmp_path: Path) -> None:
 
 
 
-def test_a_folder_with_session_files_alone_is_no_repository(tmp_path: Path) -> None:
+def test_a_folder_with_a_sessions_leftovers_alone_is_no_repository(tmp_path: Path) -> None:
     """report-3074fcc7: a stray /tmp/.iaso/session made every folder below /tmp part of it."""
     work = tmp_path / "x"
     work.mkdir()
     (tmp_path / ".iaso" / "session" / "s1").mkdir(parents=True)
+    assert find_root(work) == work.resolve()
+    # a session opened there also leaves a log and a cache: `iaso init` refused in each new
+    # project below, and other commands wrote to the folder above
+    (tmp_path / ".iaso" / "log" / "mod-hello").mkdir(parents=True)
+    (tmp_path / ".iaso" / "cache").mkdir()
     assert find_root(work) == work.resolve()
     (tmp_path / ".iaso" / "requirements").mkdir()
     assert find_root(work) == tmp_path.resolve()

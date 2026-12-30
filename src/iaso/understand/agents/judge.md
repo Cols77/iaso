@@ -28,7 +28,9 @@ The input is JSON: `records`, a list of entries. Each entry has:
   `short` is a shorter version of words too long to show, with the owner's answer to it: read it
   as their words, and what they typed in that answer over the rest. An answer's `note` is what
   the owner wrote beside the option they picked: it completes or limits the pick. Its `reading`
-  is what they confirmed their own words mean.
+  is what they confirmed their own words mean. Its `picked` is the option their typed words
+  choose, read with the reply they were answering: that option is their answer, also when another
+  one is marked "(Recommended)". "I accept your recommendations" with `picked` accepts that one.
 - `related`: records the owner already confirmed (or that were settled from their words) that this
   record relates to. A record that conflicts with one of them contradicts it.
 
