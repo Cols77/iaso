@@ -11,6 +11,7 @@ queues the judge job; judge and the fast track run there (SR-242, SR-248).
 from __future__ import annotations
 
 import contextlib
+import re
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -263,16 +264,23 @@ class _Plan:
 
         def closest(kind: str, text: str, taken: set[str]) -> str | None:
             mine, best, found = terms(text), COVER_MIN, None
+            apart = []
             for rid, rec in index.items():
                 if rec.kind != kind or rid in gone or rid in taken:
                     continue
                 body = rec.fields.get("statement") or rec.fields.get("question") or ""
                 other = terms(f"{rec.title} {body}")
-                if (mine ^ other) & NEGATORS:  # opposites stay apart (contradiction check)
-                    continue
                 score = len(mine & other) / len(mine | other) if mine | other else 0.0
-                if score >= best:
+                if score < COVER_MIN:
+                    continue
+                if turning(text) != turning(f"{rec.title} {body}"):
+                    apart.append(rid)       # the opposite, or another amount: never replaced
+                elif score >= best:
                     best, found = score, rid
+            if found is None and apart:
+                self.merged.append(
+                    f"{', '.join(apart)} says nearly the same with another negation, direction or "
+                    "number: both are kept; if the new one replaces it, name it in supersedes")
             return found
 
         taken: set[str] = {o for r in [*self.requirements, *self.decisions]
@@ -331,7 +339,39 @@ class _Plan:
         return out
 
 
-NEGATORS = frozenset({"never", "not", "without", "cannot", "neither", "nor"})
+# the words that turn a sentence round or change its amount. ``terms`` drops most of them and
+# every number, so they are read from the text itself
+TURNING = frozenset("""
+no not never none nor neither without cannot except unless
+above below over under before after until since off out inside outside
+more less most least fewer min max minimum maximum first last higher lower earlier later
+enable disable allow deny refuse block accept reject show hide open close start stop
+include exclude add remove keep delete increase decrease newest oldest ascending descending
+second minute hour day week month year
+""".split())
+_NUMBERS = {w: str(n) for w, n in zip(
+    "two three four five six seven eight nine ten eleven twelve twenty thirty forty fifty sixty "
+    "seventy eighty ninety hundred thousand".split(),
+    [*range(2, 13), *range(20, 101, 10), 1000], strict=True)}
+
+
+def turning(text: str) -> tuple[str, ...]:
+    """The negations, directions, numbers and units of ``text``, each once, in its order: two
+    texts that differ here do not say the same, however many words they share. The order
+    counts, or "above 50 and below 30" would be "above 30 and below 50"."""
+    found: dict[str, None] = {}
+    for word in re.findall(r"\d+(?:[.,:]\d+)*|[a-z]+(?:['\u2019]t\b)?", text.lower()):
+        if word[-2:] in ("'t", "\u2019t"):     # doesn't, can't
+            word = "not"
+        word = _NUMBERS.get(word, word)
+        if word not in TURNING and len(word) > 3 and word[-1] in "sd":      # allows, closed
+            word = word[:-2] if word.endswith("ed") and word[:-2] in TURNING and len(word) > 5 \
+                else word[:-1]
+        if word in TURNING or word[0].isdigit():
+            found[word] = None
+    return tuple(found)
+
+
 COVER_MIN = 0.8  # shortcut: word overlap, not meaning; upgrade to the judge's verdict
 
 UNCHECKED_NOTE = ("quote not checked (no --prompt): it is kept as the agent's quote, not as "
