@@ -31,6 +31,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, TextIO
 
+from iaso import gitrun
 from iaso.hosts.claude_code.hookio import (
     BudgetExceeded,
     Deadline,
@@ -97,9 +98,9 @@ def git_changed(root: Path, timeout: float = GIT_TIMEOUT_S) -> list[str]:
 def _git_status(root: Path, timeout: float) -> list[str] | None:
     """Like ``git_changed``; None when the call timed out (a loaded machine)."""
     try:
-        result = subprocess.run(["git", "status", "--porcelain", "-z", "--untracked-files=all"],
-                                cwd=root, capture_output=True, timeout=max(timeout, 0.05),
-                                check=False)
+        result = gitrun.run(["git", "status", "--porcelain", "-z", "--untracked-files=all"],
+                            cwd=root, capture_output=True, timeout=max(timeout, 0.05),
+                            check=False)
     except subprocess.TimeoutExpired:
         return None
     except (OSError, subprocess.SubprocessError):

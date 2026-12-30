@@ -51,13 +51,13 @@ class GitError(RuntimeError):
 
 
 def _git(core: Core, *args: str, check: bool = True) -> str:
-    from iaso import timebox
+    from iaso import gitrun, timebox
 
     try:
         # under a hook's time limit (``timebox.until``) no git call outlasts the time left;
         # outside one there is no timeout, as before
-        result = subprocess.run(["git", *args], cwd=core.root, capture_output=True, text=True,
-                                encoding="utf-8", errors="replace", timeout=timebox.cap(None))
+        result = gitrun.run(["git", *args], cwd=core.root, capture_output=True, text=True,
+                            encoding="utf-8", errors="replace", timeout=timebox.cap(None))
     except subprocess.TimeoutExpired:
         if check:
             raise GitError(f"git {' '.join(args)} ran out of time") from None

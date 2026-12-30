@@ -1527,26 +1527,26 @@ def stage_written(root: Path | str, timeout: float | None = None) -> list[str]:
     """Stage the entries ``written_here`` names that git does not ignore, and the change or
     removal of an entry git already tracks. An untracked entry this process did not write is
     never staged. Returns the entries staged."""
-    import subprocess
+    from iaso import gitrun
 
     root = Path(root)
     rel = f"{state_dir(root).name}/log"
     if not (root / rel).exists():
         return []
     env = {**os.environ, "GIT_LITERAL_PATHSPECS": "1"}
-    subprocess.run(["git", "add", "-u", "--", rel], cwd=root, capture_output=True,
-                   timeout=timeout, env=env)
+    gitrun.run(["git", "add", "-u", "--", rel], cwd=root, capture_output=True,
+               timeout=timeout, env=env)
     own = written_here(root)
     if not own:
         return []
     # an ignored entry (telemetry) named to ``git add`` would fail the whole call
-    listed = subprocess.run(["git", "ls-files", "-o", "--exclude-standard", "-z", "--", *own],
-                            cwd=root, capture_output=True, text=True, encoding="utf-8",
-                            errors="replace", timeout=timeout, env=env).stdout
+    listed = gitrun.run(["git", "ls-files", "-o", "--exclude-standard", "-z", "--", *own],
+                        cwd=root, capture_output=True, text=True, encoding="utf-8",
+                        errors="replace", timeout=timeout, env=env).stdout
     own = sorted(p for p in listed.split(chr(0)) if p)
     if own:
-        subprocess.run(["git", "add", "--", *own], cwd=root, capture_output=True,
-                       timeout=timeout, env=env)
+        gitrun.run(["git", "add", "--", *own], cwd=root, capture_output=True,
+                   timeout=timeout, env=env)
     return own
 
 
@@ -1574,14 +1574,12 @@ def _on_default(root: Path) -> bool:
 
 
 def _run_git(root: Path, *args: str, paths: Sequence[str] = ()) -> str:
-    import subprocess
+    from iaso import gitrun, timebox
 
-    from iaso import timebox
-
-    done = subprocess.run(["git", *args, *(["--", *paths] if paths else [])], cwd=root,
-                          env={**os.environ, "GIT_LITERAL_PATHSPECS": "1"},
-                          timeout=timebox.cap(10.0),
-                          capture_output=True, text=True, encoding="utf-8", errors="replace")
+    done = gitrun.run(["git", *args, *(["--", *paths] if paths else [])], cwd=root,
+                      env={**os.environ, "GIT_LITERAL_PATHSPECS": "1"},
+                      timeout=timebox.cap(10.0),
+                      capture_output=True, text=True, encoding="utf-8", errors="replace")
     if done.returncode:
         raise RuntimeError(f"git {args[0]}: {done.stderr.strip()[:200]}")
     return done.stdout

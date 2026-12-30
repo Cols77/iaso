@@ -18,6 +18,8 @@ import time
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
+from iaso import gitrun
+
 if TYPE_CHECKING:
     from iaso.api import Core
 
@@ -50,8 +52,8 @@ def _now_text(core: Core, path: str) -> str:
 def changed_paths(core: Core) -> list[str]:
     """Working-tree changes (tracked and untracked), for ``iaso drift``."""
     try:
-        result = subprocess.run(["git", "status", "--porcelain", "-z", "--untracked-files=all"],
-                                cwd=core.root, capture_output=True, timeout=2.0, check=False)
+        result = gitrun.run(["git", "status", "--porcelain", "-z", "--untracked-files=all"],
+                            cwd=core.root, capture_output=True, timeout=2.0, check=False)
     except (OSError, subprocess.SubprocessError):
         return []
     out = []

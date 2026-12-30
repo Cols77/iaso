@@ -453,7 +453,7 @@ def test_a_slow_git_status_is_reported_not_read_as_no_changes(project: Path, hoo
     def slow_run(*args, **kwargs):
         raise subprocess.TimeoutExpired(cmd="git status", timeout=kwargs.get("timeout", 0))
 
-    monkeypatch.setattr(stop.subprocess, "run", slow_run)
+    monkeypatch.setattr(stop.gitrun, "run", slow_run)
     summary = _summary(run_stop(project, hook_input, verify=FakeVerify()))
     assert summary == ""                                 # cards only: the status line says it
     assert _status(project)["skipped"] == "change detection (git status)"

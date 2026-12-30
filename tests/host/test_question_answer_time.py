@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from conftest import git
 
-from iaso import timebox
+from iaso import gitrun, timebox
 from iaso.api import open_core
 from iaso.hosts.claude_code import question_answer
 from iaso.hosts.claude_code.hookio import HARD_LIMIT_S
@@ -95,15 +95,17 @@ def test_every_git_call_of_the_hook_takes_no_longer_than_the_time_left(
     used_s = HARD_LIMIT_S - question_answer.HARD_RESERVE_S - left_s
     timeouts: list[tuple[str, object]] = []
     threads: set[str] = set()
-    real_run = subprocess.run
+    def spy(real):  # noqa: ANN001, ANN202
+        def run(argv, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
+            if isinstance(argv, list) and argv[:1] == ["git"]:
+                timeouts.append((" ".join(argv[1:3]), kwargs.get("timeout")))
+                threads.add(threading.current_thread().name)
+            return real(argv, *args, **kwargs)
+        return run
 
-    def run(argv, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
-        if isinstance(argv, list) and argv[:1] == ["git"]:
-            timeouts.append((" ".join(argv[1:3]), kwargs.get("timeout")))
-            threads.add(threading.current_thread().name)
-        return real_run(argv, *args, **kwargs)
-
-    monkeypatch.setattr(subprocess, "run", run)
+    # a timed call that can lock the index goes through ``gitrun`` (report-07d65376)
+    monkeypatch.setattr(subprocess, "run", spy(subprocess.run))
+    monkeypatch.setattr(gitrun, "run", spy(gitrun.run))
 
     _run(repo, hook_input, used_s=used_s)
 
