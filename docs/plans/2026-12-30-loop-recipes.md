@@ -61,3 +61,9 @@ SR-714 widens the question of SR-709, and both stand: the three profiles stay, r
 - The loop's page is served by the browser room: `src/iaso/browser/service.py` (`loop_map`, `loop`,
   `save_recipe`, `change_loop`), its HTTP routes in `server.py`, the rules in `looppage.py`. The
   browser tests of the page are `ui/tests/e2e/loop.spec.ts`.
+- A recipe that skips the proof: the agent is told when it is picked and at the build, evidence
+  offered while the loop is open is refused, and the end of the loop says `proof (skipped)`. The
+  merge check still looks for each proof itself.
+- Where the machine's levels decide (main's checkout, merges, entries in the owner's name) a loop's
+  own level counts when it is the harder one, never the softer. A loop's turn-end checks hold until
+  the turn that finished it is over.

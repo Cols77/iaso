@@ -312,6 +312,19 @@ def _skips(data: Mapping[str, Any], step: str) -> bool:
     return step in ((data.get("recipe") or {}).get("skip") or ())
 
 
+def _say_skipped_proof(data: Mapping[str, Any]) -> None:
+    if _skips(data, "proof"):
+        print(f"iaso: {PROOF_SKIPPED}")
+
+
+def skips_proof(core: Any, sr_id: str) -> bool:
+    """``sr_id``'s intent has an open loop of this session whose recipe skips the proof."""
+    root = Path(core.root)
+    return any(_skips(d, "proof") and d.get("intent") and sr_id in requirements_of(
+        core, d["intent"]) for _, d in loops(root, own_session() or None)
+        if not d.get("handed_to") and not _passed(d, "build"))
+
+
 def ready_in_loop(root: Path, session: str, outcome: Any) -> Any:
     """report-26082d0f: while the checked message's unbuilt loop has not passed its clarify
     and plan gates, a ready check names the next gate, never "start building", and a failed
@@ -524,6 +537,8 @@ def cmd_open(core: Any, args: argparse.Namespace) -> int:
 
 PLAN_SKIPPED = ("the plan review is skipped, as the owner's recipe for this loop says: it is not "
                 "passed; build next")
+PROOF_SKIPPED = ("the proof is skipped, as the owner's recipe for this loop says: show and record "
+                 "none, and tell the owner it was skipped, never that it was shown")
 ASK_PROFILE = ("iaso: ask the owner exactly this with the question tool, the text and options "
                "unchanged and nothing beside it: it sets how hard every check bites in this loop. "
                "Then run iaso intent open --wait again, answered or not: with no answer, this "
@@ -673,6 +688,7 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
             data.update(tasks=None, stopped=None)
             save(path, data)
         print(f"iaso: {args.intent}: {PLAN_SKIPPED}")
+        _say_skipped_proof(data)
         return 0
     findings = findings_from(args.findings, candidate["revision"] if candidate else "")
     data["files"] = sorted({*data.get("files", ()), str(Path(args.findings).resolve())})
@@ -784,6 +800,8 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
           + (f", with only a hint from: {', '.join(let_through)}" if let_through else ""))
     if skipped:
         print(f"iaso: {PLAN_SKIPPED}")
+    if skipped or args.stage == "plan":
+        _say_skipped_proof(data)
     _say_hints(core)
     if preview and (not previous or previous.get("slug") != preview):
         _open_preview(root, preview)
@@ -1358,7 +1376,8 @@ def cmd_done(core: Any, args: argparse.Namespace) -> int:
     # SR-713: what the owner's recipe skips is left out, never shown: the loop is not closed for
     # the merge check, which looks for each proof itself
     let_through = ["plan (skipped)"] if not _passed(data, "plan") and not missing else []
-    if _skips(data, "proof") and owed.pop("gate.proof"):
+    if _skips(data, "proof"):
+        owed.pop("gate.proof")
         let_through.append("proof (skipped)")
     for check, rows in owed.items():
         if rows and levels.stop(check, "\n".join(rows), root, hint="; ".join(rows)):
@@ -1388,6 +1407,9 @@ def cmd_done(core: Any, args: argparse.Namespace) -> int:
         **({"let_through": let_through} if let_through else {})})
     if not let_through:     # the merge check takes a closed loop for a proven one
         _record_closed(core, root, args.intent)
+    from iaso import levels
+
+    levels.loop_ended(root, path.parent.parent.name, data.get("levels") or {})
     _clean_up(root, path, data)
     print(f"iaso: {args.intent} done: " + (
         f"with only a hint from, or skipped: {', '.join(let_through)}" if let_through else
@@ -1474,6 +1496,7 @@ def cmd_status(core: Any, args: argparse.Namespace) -> int:
     for _, data in found:
         states = ", ".join(f"{s} {data['stages'].get(s, {}).get('state', 'open')}" for s in STAGES)
         print(f"{data.get('intent') or data['digest'].removeprefix('sha256:')[:12]}: {states}")
+        _say_skipped_proof(data)
         if data.get("presentation"):
             print("  " + presentation_command(data["presentation"]))
     if not found:

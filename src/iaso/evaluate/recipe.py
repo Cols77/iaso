@@ -21,6 +21,9 @@ from iaso.evaluate import compare
 from iaso.paths import state_dir
 
 LEAD = "/iaso intent "
+# dollars a request, before any run with a model says it: one small request measured on Haiku
+# ($0.03 and $0.06, 2026-12-31), the others by their price a token beside Haiku's
+GUESS = {"haiku": 0.05, "sonnet": 1.0, "opus": 2.0, "fable": 4.0}
 
 
 def named(name: str) -> recipes.Recipe:
@@ -39,6 +42,16 @@ def task(what: Any, recipe: recipes.Recipe) -> Any:
         f"{what.owner_brief}\n\nWhen you are asked how strictly iaso checks this loop, your answer "
         f"is exactly: {recipe.label}. Pick the option with that label, whatever is recommended; "
         "when no option has it, answer with those words alone.").strip())
+
+
+def agent(chosen: Sequence[recipes.Recipe], said: str | None, default: str | None) -> str | None:
+    """The one agent model all of ``chosen`` run with: the one named, else the one they are made
+    for, else ``default``. ``ValueError`` when they are made for different ones."""
+    made = sorted({r.agent.split()[0] for r in chosen if r.agent})
+    if not said and len(made) > 1:
+        raise ValueError(f"these recipes are made for different agent models ({', '.join(made)}), "
+                         "and recipes are compared on one: name it with --model")
+    return said or (made[0] if made else default)
 
 
 def setup(run_dir: Path, recipe: recipes.Recipe) -> dict[str, Any] | None:
@@ -96,13 +109,16 @@ def keep(done: Any, name: str, recipe: recipes.Recipe, model: str) -> dict[str, 
     return row
 
 
-def price(model: str, runs: int, folder: Path) -> str:
+def price(model: str, runs: int, folder: Path, requests: int = 1) -> str:
     """What ``runs`` runs are expected to cost, in words; "" when the model is free."""
     if model.endswith(":free"):
         return ""
     seen = [float(r["usd"]) for r in compare.load(folder) if r["recipe"].get("agent") == model]
     if not seen:
-        return f"{runs} runs with {model}; no earlier run says what one costs"
+        guess = next((usd for name, usd in GUESS.items() if name in model), None)
+        return f"{runs} runs with {model}, " + (
+            f"about ${guess * requests * runs:.2f} in all (a rough guess, no run with it is kept)"
+            if guess else "a model iaso knows no price of and has kept no run with")
     each = sum(seen) / len(seen)
     return (f"{runs} runs with {model}, about ${each * runs:.2f} in all "
             f"(${each:.2f} each in {len(seen)} earlier)")
@@ -115,7 +131,7 @@ def run(root: Path, what: Any, chosen: Sequence[recipes.Recipe], *, times: int =
     from iaso.evaluate import run as runmod
 
     folder = runs_dir or state_dir(root) / "eval" / "recipes"
-    cost = price(model, times * len(chosen), folder)
+    cost = price(model, times * len(chosen), folder, len(what.requests))
     if cost and not agreed:
         print(f"nothing ran: {cost}. Ask the owner; on their yes, run it again with "
               "--price-agreed")

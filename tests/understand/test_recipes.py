@@ -67,8 +67,12 @@ def test_sr713_a_skipped_proof_is_never_taken_as_shown(
     repo, _path = skipping("proof")
     low = _findings(tmp_path)
     assert _run(repo, "gate", "clarify", *GATE, low) == 0
-    assert _run(repo, "gate", "plan", *GATE, low) == 0
     capsys.readouterr()
+    assert _run(repo, "gate", "plan", *GATE, low) == 0
+    assert "the proof is skipped" in capsys.readouterr().out    # the agent is told as it builds
+    shown = ["SR-040", "--evidence", "README.md", "--summary", "it ran", "--passed"]
+    assert proof.run("proof", [*shown, "--root", str(repo)]) != 0       # nor is one recorded
+    assert "the proof is skipped" in "".join(capsys.readouterr())
     assert _run(repo, "done", "--intent", "INT-001") == 0
     assert "every proof shown" not in (out := capsys.readouterr().out) and "proof (skipped)" in out
     core = open_core(repo)

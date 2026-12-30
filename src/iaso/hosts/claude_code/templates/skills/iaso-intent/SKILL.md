@@ -31,7 +31,8 @@ that it proves; never a bare `python app.py`.
 Open: `{iaso} intent open --wait` on the owner's words. It first gives one question, how
 strictly iaso checks this loop; recommend an answer from the models you plan to use, with
 `--profile <trial|landing|full, or a recipe of theirs> --why <reason>`, ask it alone and as
-printed, then open again. A step their recipe skips is reported as skipped, never as passed.
+printed, then open again. A step their recipe skips is not done, and is reported as skipped,
+never as passed.
 It drafts the candidates (what will be done, what won't, assumptions labelled) and says which
 check it ran; act on that answer as iaso-clarify does (ready, ask, a choice question, couldn't
 check, waiting).

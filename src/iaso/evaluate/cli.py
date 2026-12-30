@@ -81,7 +81,8 @@ def _case(command: str, argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog=f"iaso {command} case",
                                      description="Run an evaluation case folder.")
     parser.add_argument("folder")
-    parser.add_argument("--model", default="haiku")
+    parser.add_argument("--model", default=None,
+                        help="the working agent's model (default: the recipe's, else haiku)")
     parser.add_argument("--owner-model", default="haiku")
     parser.add_argument("--max-minutes", type=int, default=20, metavar="N")
     parser.add_argument("--max-turns", type=int, metavar="N")
@@ -100,6 +101,7 @@ def _case(command: str, argv: list[str]) -> int:
         task = tasks.load_case(args.folder)
         args.recipe = recipe.named(args.recipe) if args.recipe else None
         task = recipe.task(task, args.recipe) if args.recipe else task
+        args.model = recipe.agent([args.recipe] if args.recipe else [], args.model, "haiku")
     except (OSError, ValueError) as exc:
         print(f"iaso: evaluate case: {exc}")
         return 2
@@ -256,6 +258,7 @@ def run(command: str, argv: list[str]) -> int:
 
         try:
             args.recipe = [recipe.named(n) for n in dict.fromkeys(args.recipe)]
+            args.model = recipe.agent(args.recipe, args.model, None)
         except ValueError as exc:
             print(f"iaso: evaluate: {exc}")
             return 2

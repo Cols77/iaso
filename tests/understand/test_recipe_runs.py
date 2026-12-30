@@ -127,7 +127,8 @@ def test_sr717_a_paid_evaluation_says_its_price_and_waits(
         agent: Any, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     trial = recipe.named("trial")
     assert _go(tmp_path, agent, trial, times=4) == 3
-    assert "no earlier run says what one costs" in capsys.readouterr().out and not agent.said
+    assert "4 runs with haiku, about $0.40 in all (a rough guess" in capsys.readouterr().out
+    assert not agent.said
     assert _go(tmp_path, agent, trial, agreed=True) == 0
     ran = len(agent.said)
     assert _go(tmp_path, agent, trial, times=4) == 3 and len(agent.said) == ran
@@ -156,3 +157,15 @@ def test_sr713_an_evaluation_refuses_a_recipe_it_cannot_run(
     assert cli.run("evaluate", ["simple", "--recipe", "bad", "--root", str(tmp_path)]) == 2
     assert says in capsys.readouterr().out
     assert not (tmp_path / ".iaso").exists()
+
+
+@pytest.mark.sr("SR-713")
+def test_sr713_an_evaluation_runs_with_the_agent_model_its_recipe_names() -> None:
+    opus, sonnet = (_save(n, f'agent = "claude-{n}-5-6"\neffort = "high"\n')
+                    for n in ("opus", "sonnet"))
+    trial = recipe.named("trial")
+    assert recipe.agent([opus, trial], None, "haiku") == "claude-opus-5-6"
+    assert recipe.agent([opus, sonnet], "haiku", None) == "haiku"       # the one named wins
+    assert recipe.agent([trial], None, "haiku") == "haiku"
+    with pytest.raises(ValueError, match="different agent models"):
+        recipe.agent([opus, sonnet], None, None)

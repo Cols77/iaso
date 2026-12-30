@@ -89,3 +89,22 @@ def test_only_tasks_both_ran_count_and_repeats_are_paired_in_order() -> None:
     assert len(compare.pairs([*a, *a], b)) == 2
     assert len(compare.pairs([*a, *a], [*b, *b])) == 4
     assert compare.compare(a, _runs("b", 1, 1, case="other")).why == "they ran no task in common"
+
+
+@pytest.mark.parametrize("n", [4, 12, 30])
+def test_ex3_each_winning_as_often_alone_still_says_how_many_more_runs_would_tell(n: int) -> None:
+    a, b = _runs("one", n), _runs("two", n)
+    a, b = a[:n], b[:n]
+    a[0]["right"] = b[1]["right"] = False
+    (row,) = compare.report([*a, *b])
+    (pair,) = row["pairs"]
+    if pair["better"] == "" and "can't tell" in pair["why"]:
+        assert pair["more"] > 0 and f"about {pair['more']} more runs" in compare.show([row])
+    else:
+        assert n == 30      # enough: as good as each other
+
+
+def test_so_many_more_runs_as_said_do_settle_it() -> None:
+    more = compare._more(1, 1, 4)
+    k = (4 + more) // 4
+    assert compare._as_good(k, k, 4 + more) and not compare._as_good(1, 1, 4)

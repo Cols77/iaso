@@ -92,11 +92,11 @@ PRESETS: dict[str, dict[str, str]] = {
 }
 # the names of a settings text that are no check: how it is made, not how one bites
 SETTINGS = ("preset", "models", "snapshot", "recipe")
-# what one loop's levels never change: a merge concerns every session, and the owner's word is
+# what one loop's levels never relax: a merge concerns every session, and the owner's word is
 # the owner's; the machine's own file can, and so can a profile the owner picked for the loop
 # (``understand.profile``), save for the entries in their name
 MACHINE_ONLY = ("merge.*", "guard.owner-words")
-# in main's checkout, which every session uses, a loop's levels never reach the edit guards either
+# in main's checkout, which every session uses, a loop's levels never relax the edit guards either
 MAIN_TOO = (*MACHINE_ONLY, "guard.*")
 FIXED = ("guard.owner-words", "merge.owner-words")  # the entries in the owner's name
 # a question nobody asks holds nothing: the check on the left is never harder than the one right
@@ -144,9 +144,7 @@ def _open_loop(root: Path | str) -> tuple[Path, dict] | None:
     loop of the work copy it runs in; in main's checkout, none."""
     from iaso.paths import state_dir
 
-    session = LOOP_SESSION or SESSION or next(
-        filter(None, (os.environ.get(n, "").strip() for n in _SESSION_ENV)), "")
-    session = re.sub(r"[^A-Za-z0-9_-]+", "-", session).strip("-")[:80]
+    session = _session()
     if not session and not _work_copy(root):
         return None
     found = []
@@ -163,6 +161,41 @@ def _open_loop(root: Path | str) -> tuple[Path, dict] | None:
 
 _SESSION_ENV = ("IASO_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID",
                 "CODEX_THREAD_ID")      # ``stale.SESSION_ENV``, without its imports
+
+
+def _session() -> str:
+    session = LOOP_SESSION or SESSION or next(
+        filter(None, (os.environ.get(n, "").strip() for n in _SESSION_ENV)), "")
+    return re.sub(r"[^A-Za-z0-9_-]+", "-", session).strip("-")[:80]
+
+
+def _ended(root: Path | str, session: str) -> Path:
+    from iaso.paths import state_dir
+
+    return state_dir(Path(root)) / "session" / session / "ended-levels.json"
+
+
+def loop_ended(root: Path | str, session: str, held: Mapping[str, str]) -> None:
+    """The loop is done in the middle of a turn: its ``turn.*`` levels hold until that turn is
+    over, else a loop done in one turn never had them. The owner's next message ends it."""
+    if held:
+        path = _ended(root, session)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(dict(held)), encoding="utf-8")
+
+
+def new_turn(root: Path | str, session: str) -> None:
+    if session:
+        _ended(root, session).unlink(missing_ok=True)
+
+
+def _last_turn(root: Path | str) -> dict[str, str]:
+    if not (session := _session()):
+        return {}
+    try:
+        return trusted(json.loads(_ended(root, session).read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return {}
 
 
 def _work_copy(root: Path | str) -> bool:
@@ -256,11 +289,15 @@ def level(name: str, root: Path | str) -> str:
     if name not in CHECKS:
         raise KeyError(name)
     machines = any(_covers(p, name) for p in (MACHINE_ONLY if _work_copy(root) else MAIN_TOO))
-    loop, machine = {} if machines else _loop(root), _safe(machine_file())
-    loops = [loop]
+    loop, machine = _loop(root), _safe(machine_file())
+    if not loop and name.startswith("turn."):
+        loop, machines = _last_turn(root), True
+    # where the machine decides, a loop's own level still counts when it is the harder one
+    loops = [{}, loop] if machines else [loop]
     if name.startswith("merge.") and name != "merge.owner-words":
         # each loop's work keeps the owner's pick for it; one without a pick, the machine's
-        loops = _picks(root) or loops
+        # a named branch no loop is known of is not this session's loop's work either
+        loops = _picks(root) or ([{}] if MERGING else loops)
     return _hardest(name, loops, machine)
 
 
@@ -273,7 +310,7 @@ def _hardest(name: str, loops: Iterable[Mapping[str, str]], machine: Mapping[str
 def under(held: Mapping[str, str]) -> dict[str, str]:
     """Every check's level for a loop set to ``held`` on this machine."""
     machine = _safe(machine_file())
-    return {n: _hardest(n, [{}] if n in FIXED else [held], machine) for n in CHECKS}
+    return {n: _hardest(n, [{}, held] if n in FIXED else [held], machine) for n in CHECKS}
 
 
 @contextmanager

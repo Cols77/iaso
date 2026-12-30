@@ -135,6 +135,8 @@ def answered(core: Any, session: str, entries: Sequence[dict[str, Any]],
         levels.free_stage(root)
         lines.append(f"iaso: this loop runs with: {recipe.label}. "
                      + (recipe.does + " " if recipe.name not in PROFILES else "")
+                     + (f"In this loop {cmd_intent.PROOF_SKIPPED}. "
+                        if "proof" in recipe.skip else "")
                      + (levels.notice(root).removeprefix("iaso: ") or "Checks stop as they say"))
 
 

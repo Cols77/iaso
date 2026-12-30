@@ -17,12 +17,13 @@ import json
 import sys
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from math import comb
+from math import comb, sqrt
 from pathlib import Path
 from typing import Any
 
 CHANCE = 0.10       # a difference chance gives this often or less is a real one
 MARGIN = 0.15       # "as good": at most this share of the tasks lost, all but CHANCE sure
+SURE = 1.2816       # the normal deviate that leaves CHANCE above it
 SAME = 0.10         # costs or times closer than this count as the same
 INTERRUPTION = 600  # seconds one question to the owner counts as, to add it to the time
 MOST = 1000         # runs looked ahead for "how many more would tell"
@@ -48,16 +49,20 @@ def _real(won: int, lost: int) -> bool:
     return bool(n) and min(1.0, 2 * _tail(min(won, lost), n, 0.5)) <= CHANCE
 
 
-def _as_good(lost: int, n: int) -> bool:
-    """Whether ``lost`` of ``n`` tasks rule out a loss of more than ``MARGIN``."""
-    return bool(n) and _tail(lost, n, MARGIN) <= CHANCE
+def _as_good(won: int, lost: int, n: int) -> bool:
+    """Whether neither gets more than ``MARGIN`` of the tasks right beyond the other: enough tasks
+    that a loss would have shown, and the difference that the split still allows is small."""
+    if not n or _tail(0, n, MARGIN) > CHANCE:
+        return False
+    apart = abs(won - lost)
+    return (apart + SURE * sqrt(won + lost - apart**2 / n)) / n <= MARGIN
 
 
 def _more(won: int, lost: int, n: int) -> int:
     """The runs still missing until either question above is settled; 0 when none in sight."""
     for m in range(n + 1, MOST):
         w, lo = round(won * m / n), round(lost * m / n)
-        if _real(w, lo) or _as_good(lo, m) and _as_good(w, m):
+        if _real(w, lo) or _as_good(w, lo, m):
             return m - n
     return 0
 
@@ -96,7 +101,7 @@ def compare(a: Sequence[Run], b: Sequence[Run]) -> Answer:
         extra = usd[i] - usd[1 - i]
         return Answer(names[i], f"{abs(won - lost)} more of {n} tasks right, for "
                       f"${abs(extra):.2f} {'more' if extra > 0 else 'less'} a task")
-    if not (_as_good(lost, n) and _as_good(won, n)):
+    if not _as_good(won, lost, n):
         return Answer("", f"{n} tasks can't tell which gets more right ({names[0]} alone {won}, "
                       f"{names[1]} alone {lost})", _more(won, lost, n))
     for (x, y), what in ((usd, "cheaper: ${:.2f} against ${:.2f} a task"),
@@ -156,7 +161,9 @@ def show(rows: Iterable[Mapping[str, Any]]) -> str:
         lines += [f"  {n}: {r['right']} of {r['runs']} right, ${r['usd']:.2f}, {r['minutes']} min "
                   f"and {r['questions']} questions a task" for n, r in row["recipes"].items()]
         for p in row["pairs"]:
-            tell = f"; about {p['more']} more runs of each would tell" if p["more"] else ""
+            tell = f"; about {p['more']} more runs of each would tell" if p["more"] else (
+                "" if p["better"] or not p["why"].endswith(")") else
+                f"; no number of runs up to {MOST} would tell")
             lines.append(f"  {' or '.join(p['of'])}: {p['better'] or 'undecided'} ({p['why']}"
                          f"{tell})")
         lines.append(f"  proposed default: {row['proposed']}; nothing changes without the owner's "
