@@ -49,6 +49,20 @@ def test_a_name_two_notes_share_and_an_unknown_relation_are_named(repo):
 
 
 @pytest.mark.sr("SR-636")
+def test_a_note_written_by_hand_with_a_colon_in_its_meaning_still_reads(repo):
+    path = concepts.folder(repo) / "ontology.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("---\ntitle: ontology\nsummary: Where tags are kept: with each article.\n"
+                    "explains: [INT-002, SR-003]\nnames:\n- tag store\n---\nThe body.\n",
+                    encoding="utf-8")
+    note = concepts.read(repo, "ontology")
+    assert note["title"] == "ontology"
+    assert note["summary"] == "Where tags are kept: with each article."
+    assert list(note["explains"]) == ["INT-002", "SR-003"] and note["names"] == ["tag store"]
+    assert note["body"] == "The body.\n"
+
+
+@pytest.mark.sr("SR-636")
 def test_a_note_written_before_names_and_relations_still_reads(repo):
     note(repo, "gate", "Gate")
     old = concepts.read(repo, "gate")

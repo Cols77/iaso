@@ -94,13 +94,30 @@ def linked_from(root: Path, slug: str) -> list[dict[str, str]]:
 def read(root: Path, slug: str) -> dict:
     text = (folder(root) / f"{slug}.md").read_text(encoding="utf-8")
     match = re.fullmatch(r"---\n(.*?)\n---\n(.*)", text, re.S)
-    head = yaml.safe_load(match.group(1)) if match else {}
-    head = head if isinstance(head, dict) else {}
+    head = _head(match.group(1)) if match else {}
     explains = head.get("explains") or {}
     return {"slug": slug, "title": head.get("title") or slug, "summary": head.get("summary") or "",
             "explains": explains if isinstance(explains, dict) else dict.fromkeys(explains, ""),
             "names": _texts(head.get("names")), "relations": _relations(head.get("relations")),
             "body": match.group(2) if match else text}
+
+
+def _head(text: str) -> dict:
+    """The frontmatter. An agent writes it by hand: in a head that is no YAML (a colon in a
+    sentence) each key is read alone: the title and the meaning are the text they hold, and any
+    other key that is still no YAML counts as left out."""
+    try:
+        head = yaml.safe_load(text)
+    except yaml.YAMLError:
+        head = {}
+        for part in re.split(r"\n(?=[a-z]+:)", text):
+            key, _, value = part.partition(":")
+            try:
+                head[key] = " ".join(value.split()) if key in ("title", "summary") else (
+                    yaml.safe_load(value))
+            except yaml.YAMLError:
+                head[key] = None
+    return head if isinstance(head, dict) else {}
 
 
 def _texts(value: object) -> list[str]:
