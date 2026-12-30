@@ -6,6 +6,7 @@ Ctrl-C and a kill of the whole group still reach it."""
 
 from __future__ import annotations
 
+import contextlib
 import os
 import signal
 import subprocess
@@ -39,8 +40,9 @@ def run(argv: Sequence[str], *, input: str | None = None, timeout: float | None 
 
 def _end_tree(process: subprocess.Popen[str], mark: str) -> None:
     if os.name == "nt":     # /T follows the parent links, so before the parent is gone
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True,
-                       check=False)
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):   # the kill below stays
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)],
+                           capture_output=True, check=False, timeout=30)
     else:
         # stop each one before looking again: a stopped process starts no more, and keeps its
         # children's parent link
