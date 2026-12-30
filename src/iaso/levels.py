@@ -22,7 +22,7 @@ import os
 import re
 import time
 from collections.abc import Iterable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 BLOCK, WARN, SILENT, OFF = LEVELS = ("block", "warn", "silent", "off")
@@ -98,6 +98,7 @@ SETTINGS = ("preset", "models", "snapshot", "recipe")
 MACHINE_ONLY = ("merge.*", "guard.owner-words")
 # in main's checkout, which every session uses, a loop's levels never reach the edit guards either
 MAIN_TOO = (*MACHINE_ONLY, "guard.*")
+FIXED = ("guard.owner-words", "merge.owner-words")  # the entries in the owner's name
 # a question nobody asks holds nothing: the check on the left is never harder than the one right
 FOLLOWS = {"gate.questions": "ask.judge", "merge.questions": "ask.judge"}
 
@@ -260,8 +261,19 @@ def level(name: str, root: Path | str) -> str:
     if name.startswith("merge.") and name != "merge.owner-words":
         # each loop's work keeps the owner's pick for it; one without a pick, the machine's
         loops = _picks(root) or loops
+    return _hardest(name, loops, machine)
+
+
+def _hardest(name: str, loops: Iterable[Mapping[str, str]], machine: Mapping[str, str]) -> str:
+    loops = list(loops)
     return max((min((_of(held, n) or _of(machine, n) or BLOCK for held in loops),
                     key=LEVELS.index) for n in (name, FOLLOWS.get(name)) if n), key=LEVELS.index)
+
+
+def under(held: Mapping[str, str]) -> dict[str, str]:
+    """Every check's level for a loop set to ``held`` on this machine."""
+    machine = _safe(machine_file())
+    return {n: _hardest(n, [{}] if n in FIXED else [held], machine) for n in CHECKS}
 
 
 @contextmanager
@@ -528,6 +540,27 @@ def clear_loop(root: Path | str) -> None:
                 write_json_atomic(path, data)
         except (OSError, ValueError, AttributeError):
             continue
+
+
+def happened(root: Path | str, session: str, since: str) -> list[dict]:
+    """What the checks did in ``session`` from ``since`` on, oldest first.
+    shortcut: the last 4 MB of the journal; a loop with more shows its latest only."""
+    path, rows = journal(root), []
+    try:
+        with path.open("rb") as handle:
+            handle.seek(max(0, path.stat().st_size - 4_000_000))
+            lines = handle.read().decode("utf-8", "replace").splitlines()
+    except (OSError, AttributeError):
+        return []
+    for line in lines:
+        if f'"{session}"' not in line or '"check"' not in line:
+            continue
+        with suppress(ValueError):      # a line cut by the 4 MB, or by a killed process
+            row = json.loads(line)
+            if row.get("session") == session and str(row.get("at")) >= since \
+                    and row.get("check") in CHECKS:
+                rows.append(row)
+    return rows
 
 
 def _rows(root: Path | str) -> Iterator[dict]:

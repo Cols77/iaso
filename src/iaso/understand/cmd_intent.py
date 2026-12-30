@@ -91,9 +91,16 @@ def loop_path(root: Path, session: str, digest: str) -> Path:
         digest.removeprefix("sha256:")[:12] + ".json")
 
 
+SETUP = ("levels", "recipe", "changes")     # what the loop's page sets (``looppage``)
+
+
 def save(path: Path, data: dict[str, Any]) -> None:
     """Write the loop state with its ``step``: the first stage not over, ``proven`` after all."""
     data["step"] = next((s for s in STAGES if not _over(data, s)), "proven")
+    held = files.read_json(path)    # a gate takes minutes: what the owner set meanwhile stays
+    if isinstance(held, Mapping) and len(held.get("changes") or ()) > len(
+            data.get("changes") or ()):
+        data.update({k: held[k] for k in SETUP if k in held})
     files.write_json_atomic(path, data)
     _mirror_to_handed_copy(path, data)
     if len(path.parents) > 4:       # <root>/.iaso/session/<id>/intent/<file>
@@ -655,7 +662,16 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
     # SR-607: a benchmark run (the evaluator's sandbox) publishes no presentation and writes no note
     bench = sketch.off(core)
     candidate = design.candidate(core, path, data, args) if args.plan_file and not bench else None
-    if args.stage == "plan" and data["stages"].get("plan", {}).get("state") == "skipped":
+    if args.stage == "plan" and _passed(data, "clarify") and not _passed(data, "plan") \
+            and _skips(data, "plan"):
+        if not _over(data, "plan"):     # the owner skipped it on the page while it was due
+            if refused := _set_stage(root, args.intent, "build"):
+                _stop(path, data, "the plan gate: frozen files changed")
+                print(refused, file=sys.stderr)
+                return EXIT_FINDINGS
+            data["stages"]["plan"] = {"state": "skipped", "at": _now()}
+            data.update(tasks=None, stopped=None)
+            save(path, data)
         print(f"iaso: {args.intent}: {PLAN_SKIPPED}")
         return 0
     findings = findings_from(args.findings, candidate["revision"] if candidate else "")
@@ -1368,6 +1384,7 @@ def cmd_done(core: Any, args: argparse.Namespace) -> int:
     reset_head(root, path.parent.parent.name)
     core.log_append("events", "intent-done", {
         "intent": args.intent, "digest": data["digest"],
+        **({"changes": data["changes"]} if data.get("changes") else {}),    # no plain recipe's run
         **({"let_through": let_through} if let_through else {})})
     if not let_through:     # the merge check takes a closed loop for a proven one
         _record_closed(core, root, args.intent)

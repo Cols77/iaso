@@ -123,6 +123,7 @@ LOCAL_KINDS = frozenset({
     "question-withdrawn", "answer-read",
     "test-run",         # SR-536: written to the store in git's common folder (paths.test_run_store)
     "link-refresh",     # SR-703, DEC-1214: a moved link whose refresh did not go through
+    "loop-setup",       # SR-716: the owner's change of a running loop, on its page
     "study-choice",     # the owner's press on a study idea; the studies stay on the machine too
     # DEC-605, DEC-607: machine-local; a debug case's review, a mod's and the browser's hello
     "selfdebug-review", "selfdebug-guard", "mod-hello", "browser-hello",

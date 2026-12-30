@@ -184,8 +184,9 @@ def picks(root: Path | str, branch: str = "") -> list[dict[str, str]]:
         return []
     paths = open_core(Path(root)).paths
     found: dict[str, tuple[str, dict[str, str]]] = {}
-    for entry in [*log.read_kinds(paths, "events", ("question-answer",)),
-                  *log.kinds_of_other_checkouts(paths, ("question-answer",))]:
+    said = ("question-answer", "loop-setup")    # answered, or set on the loop's page (SR-716)
+    for entry in [*log.read_kinds(paths, "events", said),
+                  *log.kinds_of_other_checkouts(paths, said)]:
         pick = entry.payload.get("profile")
         if not isinstance(pick, Mapping) or entry.payload.get("non_answer"):
             continue

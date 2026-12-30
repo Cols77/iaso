@@ -18,8 +18,10 @@ that makes no sense refuses the whole recipe, so it relaxes nothing."""
 from __future__ import annotations
 
 import hashlib
+import json
+import re
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -27,7 +29,6 @@ from typing import Any
 from iaso import levels
 
 SKIPS = {"plan": "the plan review", "proof": "the proof"}
-OWNERS = ("guard.owner-words", "merge.owner-words")     # the entries in the owner's name
 _KEYS: dict[str, type] = {"agent": str, "effort": str, "levels": str, "skip": list,
                           "models": dict, "iaso": bool, "notes": bool}
 _SAYS = {"block": "stops", "warn": "only hints", "silent": "is only counted", "off": "is off"}
@@ -67,14 +68,20 @@ def ready() -> dict[str, Recipe]:
 
 def read(path: Path) -> Recipe:
     """The recipe in ``path``; ``Unreadable`` when any of it makes no sense."""
-    name = path.stem
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, ValueError) as exc:
+        raise Unreadable(f"the recipe {path.stem} can't be read: {exc}") from exc
+    return parse(path.stem, text)
 
+
+def parse(name: str, text: str) -> Recipe:
     def no(why: str) -> Unreadable:
         return Unreadable(f"the recipe {name} can't be used, and relaxes nothing: {why}")
 
     try:
-        said = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
+        said = tomllib.loads(text)
+    except ValueError as exc:
         raise no(str(exc)) from exc
     for key, value in said.items():
         if key not in _KEYS:
@@ -85,7 +92,7 @@ def read(path: Path) -> Recipe:
         held = levels.parse(said.get("levels", ""))
     except levels.Unreadable as exc:
         raise no(str(exc)) from exc
-    for check in OWNERS:
+    for check in levels.FIXED:
         if held.get(check, levels.BLOCK) != levels.BLOCK:
             raise no(f"{check}: only this machine's own levels lower the check on entries in the "
                      "owner's name")
@@ -99,6 +106,41 @@ def read(path: Path) -> Recipe:
     agent = " ".join(filter(None, (said.get("agent", ""), said.get("effort", ""))))
     return Recipe(name, name, _does(held, models, skip, agent), held, models, skip, agent,
                   said.get("iaso", True) and not said.get("notes", False))
+
+
+def text(held: Mapping[str, str], models: Mapping[str, str], skip: Sequence[str],
+         agent: str = "", effort: str = "") -> str:
+    """A recipe's file. JSON's strings and lists are TOML's too."""
+    rows = [f"{k} = {json.dumps(v)}" for k, v in (("agent", agent), ("effort", effort)) if v]
+    if held:
+        rows += ['levels = """', *(f"{k}: {v}" for k, v in held.items()), '"""']
+    if skip:
+        rows.append(f"skip = {json.dumps(list(skip))}")
+    if models:
+        rows += ["[models]", *(f"{part} = {json.dumps(m)}" for part, m in models.items())]
+    return "\n".join(rows) + "\n"
+
+
+def save(name: str, content: str, replace: bool = False) -> Recipe:
+    """Keep ``content`` as the owner's recipe ``name``, once it reads as one. ``FileExistsError``
+    when there is one of that name and they did not say to replace it."""
+    name, here = " ".join(name.split()), folder()
+    if not re.fullmatch(r"\w[\w -]{0,39}", name):
+        raise ValueError("a recipe's name is 1 to 40 letters, digits, spaces, - or _")
+    if name.casefold() in {t.casefold() for r in ready().values() for t in (r.name, r.label)}:
+        raise ValueError(f"{name} is the name of a ready-made recipe: choose another")
+    if here is None:
+        raise ValueError("no home folder to keep recipes in")
+    recipe = parse(name, content)
+    here.mkdir(parents=True, exist_ok=True)
+    held = next((p for p in here.glob("*.toml") if p.stem.casefold() == name.casefold()), None)
+    if held and not replace:
+        raise FileExistsError(f"there is already a recipe {held.stem}")
+    path = held or here / f"{name}.toml"
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(content, encoding="utf-8", newline="\n")
+    tmp.replace(path)
+    return recipe
 
 
 def _known_model(part: str, choice: Any, no: Any) -> None:
