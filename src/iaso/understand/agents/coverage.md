@@ -40,7 +40,12 @@ With a `design`, also:
   someone else than the owner named;
 - no-check: something the design says will be true that neither the design nor a requirement's
   example says how to check;
-- undefined-term, as above, for a word of this project the design uses.
+- undefined-term, as above, for a word of this project the design uses, whether or not the owner
+  said what it means. Read what the design does with each such word and hold that against the
+  word's entry in `vocabulary`: name it when the entry says something else (the design adds to
+  what the entry calls fixed), and name it when there is no entry and a newcomer could read the
+  word in two ways. The question asks which meaning holds, the likeliest readings as options.
+  The page's `##` headings and the word loop are iaso's own, never this project's.
 
 `raised_before`, when given, holds what you named in this loop's earlier rounds. This round then
 names only: an earlier point the owner's answer or the records still leave open; what the records
