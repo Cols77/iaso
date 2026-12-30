@@ -170,7 +170,7 @@ def cmd_intent(command: str, argv: list[str]) -> int:
 
 
 def cmd_example(command: str, argv: list[str]) -> int:
-    from iaso.capture.records import add_example
+    from iaso.capture.records import OWNER_AGAIN, add_example, owner_next
 
     parser = _parser(command, "Append a given/when/then example EX-n to a requirement.")
     parser.add_argument("sr")
@@ -197,7 +197,8 @@ def cmd_example(command: str, argv: list[str]) -> int:
         if args.quote and prompt is None:
             lines.append("iaso: " + UNCHECKED_NOTE)
         if was is not None and was.confirmation == "confirmed":
-            lines.append(f"iaso: {record.id} was confirmed; this edit needs the owner again")
+            lines.append(f"iaso: {OWNER_AGAIN.format(id=record.id)}"
+                         + owner_next(core.root, record.id))
         emit({"id": record.id, "example": example_id, "state": state} if args.as_json
              else lines, args.as_json)
         return 0
