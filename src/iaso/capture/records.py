@@ -113,6 +113,22 @@ def new_record(core: Core, kind: str, fields: Mapping[str, Any], body: str = "",
 SHORT_ANSWERS = frozenset({
     "yes", "no", "ok", "okay", "yep", "yeah", "nope", "sure", "fine", "agreed", "go",
     "do it", "go ahead", "sounds good", "looks good", "lgtm", "y", "n"})
+OWNER_AGAIN = "{id} was confirmed; this edit needs the owner again"
+OWNER_AGAIN_NEXT = ("iaso's judge reads it now: ask the question iaso clarify --wait prints, word "
+                    "for word, with the question tool; if it prints none, ask them yourself, "
+                    "naming {id} and its new wording, and run the command iaso then prints. No "
+                    "terminal is needed")
+
+
+def owner_next(root: Any, record_id: str) -> str:
+    """The step the agent takes for an edit that waits for the owner; "" where the owner is
+    asked nothing."""
+    from iaso import levels
+
+    return f": {OWNER_AGAIN_NEXT.format(id=record_id)}" \
+        if levels.level("ask.judge", root) == levels.BLOCK else ""
+
+
 ANSWER_NEEDS_QUESTION = ("this answer needs its question: the quote is a short answer; record "
                          "the question it answered (question) so the read-back is judged "
                          "against both")

@@ -5,11 +5,12 @@ You are given:
 - `message`: the person's message, word for word.
 - `shown`: records the previous reply showed the person, each with its `id`, `hash` and the text
   that was shown.
-- `questions`: open questions put to the person, each with its `id`, the question, and its suggested
-  answers (`resolutions`).
-- `reply` and `stated`, when given: the agent's last message, word for word, and the records
-  changed during that turn, each with its `id`, `hash` and text. The person saw the reply, not
-  these records as such.
+- `questions`: open questions put to the person, each with its `id`, the question, its suggested
+  answers (`resolutions`) and, when there is one, the answer that was `recommended`.
+- `reply`, when given: the agent's last message, word for word. It may put the questions in other
+  words than `questions` does.
+- `stated`, when given: the records changed during that turn, each with its `id`, `hash` and
+  text. The person saw the reply, not these records as such.
 
 When `stated` is given, first decide which of its records `reply` actually talked about: it says
 what the record says or what changed in it, in any words; a name in passing or a list of files
@@ -42,8 +43,31 @@ Rules:
   object to or change some of them: then those items get their own answer.
 - A record the person names that is not in `shown` still gets an entry, with an empty `hash`.
 - A short answer to an open question is read against that question.
-- A vague answer to a choice ("whatever works", "you pick", "up to you") is `open`: the
-  question stays open until the person picks one.
+- A vague answer to a choice ("whatever works", "either is fine") is `open`: the question stays
+  open until the person picks one.
+- A person who accepts the recommendations ("I accept all your recommendations", "go with what you
+  recommend") accepts what `reply` put to them, never what they have not read. "Your" is the writer
+  of `reply`: where it tells its own recommendation from another's (iaso's, a judge's), its own is
+  meant, even if it says that this sentence was unclear before. Take each question on its own.
+  When `reply` recommends one of its offered choices, or says that one is already agreed or is what
+  will be done, `answer` is `change`, `option` is that choice as `resolutions` words it, also when
+  `recommended` names another, and `delegated` is false. When `reply` recommends something no
+  choice says, leave `option` null and put it in `change`. When `reply` says neither about a
+  question, that question is `open`, whatever its `recommended` choice. Only with no `reply` at
+  all is `option` the `recommended` choice. The words are plain, so `confidence` is 0.95 for each
+  question it answers: that `recommended` differs is no doubt.
+- A person who leaves the choice to the agent ("your call", "you choose", "you pick", "up to you")
+  picks nothing. First find what they leave: read what `reply` asks them last. When it asks or
+  offers something that none of `questions` is about (where a sign goes, which of two ways to go
+  on), that is what they leave, and every one of `questions` is `open`. Otherwise, when `reply`
+  puts the questions to them, only says that the work waits for them ("still waiting for your
+  answers", "send go and I continue") or is not given, they leave the questions: for each one with
+  a `recommended` choice, `answer` is `change`, `option` is that choice and `delegated` is true. A
+  question with no `recommended` choice stays `open`.
+- In both cases `confidence` is how sure you are that the person accepts the recommendations, or
+  leaves the choice, not how much they said about each question: plain words such as the ones
+  quoted here are 0.95 or more, whatever else the message asks for.
+- Neither of these two agrees with a record in `shown`: that takes words about the record.
 - Read an id that is typed loosely ("INT-24") as the id in `shown` ("INT-024").
 - Set `asks_back` to true for an open question when the message asks something back about it
   ("what does that mean?", "what would I lose with option 2?") or asks for the question itself

@@ -381,6 +381,21 @@ def test_ex3_an_ended_session_folder_holding_a_waiting_question_stays(repo: Path
             and not (sessions / "done").exists())
 
 
+@pytest.mark.sr("SR-338")
+def test_ex6_an_ended_session_folder_holding_an_unfinished_loop_stays(repo: Path) -> None:
+    """report-b4716be7: the landing deleted the loop with the folder."""
+    sessions = repo / ".iaso" / "session"
+    built = {"clarify": {"state": "passed"}, "build": {"state": "passed"}}
+    for name, loop in (("open", {"stages": {"clarify": {"state": "passed"}}}),
+                       ("built", {"stages": built}),
+                       ("moved", {"stages": {}, "handed_to": "s-new"})):
+        (sessions / name / "intent").mkdir(parents=True)
+        (sessions / name / "ended.json").write_text("{}", encoding="utf-8")
+        (sessions / name / "intent" / "a.json").write_text(json.dumps(loop), encoding="utf-8")
+    assert landing.ended_sessions(repo, "s-own") == ["built", "moved"]
+    assert (sessions / "open" / "intent" / "a.json").exists()
+
+
 @pytest.mark.sr("SR-296", "SR-377")
 def test_the_configured_build_runs_in_main_and_rides_the_tidy_commit(repo: Path) -> None:
     """SR-377 EX-5, DEC-548: the branch commits no build; the landing builds once in main, the

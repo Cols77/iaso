@@ -58,6 +58,8 @@ def waits_on(row: Mapping[str, Any]) -> str:
         return "the owner's next turn, to be asked about with the others that stopped"
     if row.get("stage") == "held":
         return "a judge model"
+    if row.get("stage") == "turn":
+        return "the fix that is running"
     missing = str(row.get("report") or "").strip().rpartition("Missing: ")[2]
     return missing.partition(". The attempts are commits on")[0]
 

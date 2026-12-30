@@ -67,7 +67,7 @@ CHECKS = {
     "merge.tests": "failing or missing tests, or no full run",
     "merge.proof": "a delivered requirement not shown working",
     "merge.questions": "open questions on the merged records",
-    "merge.approval": "requirements the judge has not approved",
+    "merge.approval": "requirements of a large request the judge has not approved",
     "merge.contradiction": "a requirement that contradicts a live one (a model reads them)",
     "merge.base": "a push whose range iaso cannot read",
     "ask.judge": "what iaso's judge asks the owner about a record",

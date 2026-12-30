@@ -331,3 +331,14 @@ def test_a_case_taken_up_twice_in_one_session_is_queued_twice(
     assert len(again()) == 1                                # once for each time
     debug.release(iaso_repo, CASE)
     assert len(again()) == 2
+
+
+def test_a_case_waiting_for_the_running_fix_says_so_everywhere(plain: Path, capsys) -> None:
+    """One fix runs at a time: the others wait for it, and none of them reads as just found."""
+    row = _case(plain, stage="turn")
+    assert _listed(plain, capsys)["cases"][0]["state"] == casestate.WAITING
+    assert casestate.next_step(row) == ("waits on the fix that is running", "IASO")
+    [shown] = debug.loop_rows(plain)
+    assert (shown["progress"], shown["waits"]) == ("waits its turn: one fix at a time",
+                                                   "the fix that is running")
+    assert caseflow.held_by(plain, row) == ""      # the fixer itself takes it up again

@@ -887,6 +887,8 @@ class _Pass:
                 need = jobs.result(self.root, self.session, job.needs)
                 if need is None or need.status != "ok":
                     continue
+            if job.kind in UNLIMITED:
+                continue        # SR-388: a fix runs alone: a batch's answers all wait for its last
             out.append(job)
             if len(out) == limit:
                 break
@@ -1007,6 +1009,7 @@ class _Pass:
                 [j for j in jobs.pending(self.root, self.session) if j.id not in seen])
             if not waiting:
                 break
+            waiting.sort(key=lambda j: j.kind in UNLIMITED)     # a fix once nothing else waits
             # report-470898e5: a record another process changed meanwhile is read as it is now
             self.core.store.invalidate()
             if limit > 1 and len(batch := self._batch(waiting, limit)) > 1:

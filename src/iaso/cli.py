@@ -95,7 +95,7 @@ records and integrity:
   relink       point a link at a new target (--note why), keeping its number and example
   repin        refresh link pins; the plain form does not judge the meaning and never
                confirms; --after-tests: only when the linked tests pass and a model judges
-               the meaning unchanged
+               the meaning unchanged; --branch: that, for every link this branch made stale
   debug        the debug cases, listed and counted (runs nothing); debug run: rerun each
                once through tests and the meaning cascade, say what it did and what is
                missing (--dry-run)

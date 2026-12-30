@@ -107,12 +107,15 @@ def test_a_copy_a_process_works_in_is_seen_on_every_platform(tmp_path: Path, mon
 
     here = tmp_path.resolve() / "copy"
     (here / "sub").mkdir(parents=True)
-    child = subprocess.Popen([sys.executable, "-c", "input()"], cwd=here, stdin=subprocess.PIPE)
-    try:
-        assert landing.works_in(here)
-    finally:
-        child.communicate(b"\n")
-    assert not landing.works_in(here)
+    for where in (here, here / "sub"):
+        child = subprocess.Popen([sys.executable, "-c", "print('up', flush=True); input()"],
+                                 cwd=where, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        try:
+            child.stdout.readline()     # on Windows a process opens its folder as it starts up
+            assert landing.works_in(here)
+        finally:
+            child.communicate(b"\n")
+        assert not landing.works_in(here)
 
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(subprocess, "run",
@@ -121,8 +124,9 @@ def test_a_copy_a_process_works_in_is_seen_on_every_platform(tmp_path: Path, mon
     monkeypatch.setattr(sys, "platform", "win32")
     assert not landing.works_in(here) and not landing.works_in(here / "gone")
 
-    def held(*paths) -> None:
-        raise PermissionError(32, "used by another process")
+    def held(folder, _) -> None:
+        if Path(folder).name == "sub":
+            raise PermissionError(32, "used by another process")
 
     monkeypatch.setattr(os, "rename", held)
     assert landing.works_in(here)
