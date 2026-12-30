@@ -348,7 +348,7 @@ def decide(root: Path | str, session: str, tool: str,
         if reason:
             name = "guard.records" if reason == RECORD_REASON else "guard.owner-words"
             said = _guard_row(reason, tool, tool_input)
-            if reason == LEVELS_REASON or stop(name, said):
+            if reason == LEVELS_REASON or stop(name, said, hint=reason):
                 return _deny(said)
     if tool_input is not None and (tool == "Bash" or tool in EDIT_TOOLS):
         from iaso import main_guard
@@ -375,7 +375,8 @@ def decide(root: Path | str, session: str, tool: str,
             # SR-593, DEC-876: a record is written through iaso capture alone, at any stage
             record = next((rel for rel in targets if is_record_file(rel)), None)
             held = [rel for rel in targets if stages.frozen(root, rel)]
-            reason = stop("guard.records", _row_named(RECORD_REASON, record)) \
+            reason = stop("guard.records", _row_named(RECORD_REASON, record),
+                          hint=RECORD_REASON) \
                 if record is not None else ""
             if held and not reason:
                 reason = _locked(root, stages.frozen(root, held[0]), held[0])

@@ -207,6 +207,10 @@ def test_two_threads_calling_heavy_in_one_process_take_turns(
     assert not (repo / ".git" / "iaso-heavy.lock").exists()
 
 
+def _nice() -> int:
+    return os.nice(0) if hasattr(os, "nice") else 0     # Windows has none
+
+
 def test_ex3_three_cases_run_one_at_a_time_at_low_priority_whatever_the_limit(
         iaso_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(heavy_mod, "HEAVY_WAIT_S", 0.01)
@@ -242,7 +246,7 @@ def test_ex3_three_cases_run_one_at_a_time_at_low_priority_whatever_the_limit(
             wts[case["id"]] = worktree
             names.append(name)
             seen_env.append(os.environ.get("IASO_JOB"))
-            nice.append(os.nice(0))
+            nice.append(_nice())
             count("out", "peak", 1)
             try:
                 until = time.monotonic() + 5      # long enough for another stage to be out too
@@ -288,7 +292,7 @@ def test_ex3_three_cases_run_one_at_a_time_at_low_priority_whatever_the_limit(
     assert sorted(c["state"] for c in debug.all_cases(iaso_repo)) == ["resolved"] * 3
     assert box["peak"] == 1                      # one case at a time
     # 19 is the lowest priority there is: a run started low already stops there
-    assert set(nice) == {min(19, os.nice(0) + 10) if sys.platform == "linux" else os.nice(0)}
+    assert set(nice) == {min(19, _nice() + 10) if sys.platform == "linux" else _nice()}
     assert box["run_peak"] == 1                  # the test runs went one at a time
     assert len({p.resolve() for p in wts.values()}) == 3
     for cid, wt in wts.items():

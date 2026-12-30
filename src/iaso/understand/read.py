@@ -513,7 +513,8 @@ def _left_to_iaso(work: Any, job: Job, item: Mapping[str, Any]) -> None:
     if asked is not None and item.get("recommended"):
         work.entries.append({"kind": "question-withdrawn", "payload": {
             "session": job.session, "key": asked.get("key"), "reason": judge.LEFT,
-            "source": work.digest, "option": item["recommended"], "kept": dict(asked)}})
+            "source": work.digest, "option": item["recommended"], "said": work.message,
+            "kept": dict(asked)}})
 
 
 def _answer_judge_question(work: Any, job: Job, item: Mapping[str, Any],

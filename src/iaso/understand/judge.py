@@ -177,6 +177,34 @@ def entry_for(core: Any, record: Any, statuses: Mapping[str, Any],
             "related": _related(core, record, index, statuses)}
 
 
+def left_to_iaso(core: Any) -> list[Mapping[str, Any]]:
+    """What the owner left to iaso ("your call") and has not taken back since: the entries."""
+    from iaso.words import events_of
+
+    left: dict[str, Mapping[str, Any]] = {}
+    for e in events_of(core, ("question-withdrawn", "answer-unbound")):
+        key = str(e.payload.get("key"))
+        if e.kind == "answer-unbound":
+            left.pop(key, None)
+        elif e.payload.get("reason") == LEFT and isinstance(e.payload.get("kept"), Mapping):
+            left[key] = e.payload
+    return list(left.values())
+
+
+def _with_left(entry: dict[str, Any], index: Mapping[str, Any],
+               left: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """``entry`` with the points left to iaso on the record, on one it decides or on a decision
+    about it."""
+    own = entry["id"]
+    about = {own, *(k.target.record for k in index[own].links if k.kind == "decides"),
+             *(r.id for r in index.values() if left and any(
+                 k.kind == "decides" and k.target.record == own for k in r.links))}
+    points = [{"question": _flat(p["kept"].get("question")), "recommended": str(p.get("option")),
+               "said": _flat(p.get("said"))}
+              for p in left if about & _ids_of(p["kept"])]
+    return {**entry, "left": points} if points else entry
+
+
 def entries_for(core: Any, ids: Sequence[str]) -> list[dict[str, Any]]:
     index = core.index()
     wanted = [i for i in dict.fromkeys(ids) if i in index and index[i].kind in KINDS_JUDGED]
@@ -185,7 +213,9 @@ def entries_for(core: Any, ids: Sequence[str]) -> list[dict[str, Any]]:
     statuses = core.status()
     known = premise.committed(core)
     sources = evidence.Sources(core)
-    return [entry_for(core, index[i], statuses, known, sources) for i in wanted]
+    left = left_to_iaso(core)
+    return [_with_left(entry_for(core, index[i], statuses, known, sources), index, left)
+            for i in wanted]
 
 
 # --------------------------------------------------------------------------- the kind
@@ -1275,13 +1305,9 @@ def _answered_before(core: Any, index: Mapping[str, Any], made: Mapping[str, Any
             if picked in labels or e.digest in reading or str(p.get("source")) in reading:
                 return f'"{said}"'
     if principle:       # left to iaso once, at any version: never asked again
-        from iaso.words import events_of
-
-        for e in events_of(core, ("question-withdrawn",)):
-            kept = e.payload.get("kept")
-            if e.payload.get("reason") == LEFT and isinstance(kept, Mapping) \
-                    and kept.get("principle") == principle and _ids_of(kept) & _ids_of(made):
-                return f"left to iaso: {e.payload.get('option')}"
+        for p in left_to_iaso(core):
+            if p["kept"].get("principle") == principle and _ids_of(p["kept"]) & _ids_of(made):
+                return f"left to iaso: {p.get('option')}"
     return ""
 
 

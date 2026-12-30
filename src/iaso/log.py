@@ -47,6 +47,9 @@ LOCK_STALE_S = 10.0
 # machine delays an append and never loses it; under a hook's time limit (timebox.until)
 # it waits only the time left
 LOCK_WAIT_S = LOCK_STALE_S + 2.0
+# while the lock goes from writer to writer the log moves, so the wait starts again at each
+# change: on a slow disk the others' entries alone outlast it. In all it never waits longer:
+LOCK_LIMIT_S = 120.0
 APPEND_BATCH_SIZE = 32  # bound each lock hold; every entry remains its own immutable file
 PACK_VERSION = 1
 # A cold read takes the entry files the pack cache misses from git's object store in one
@@ -358,7 +361,8 @@ class _Lock:
         from iaso import timebox
 
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        deadline = time.monotonic() + (timebox.cap(LOCK_WAIT_S) or LOCK_WAIT_S)
+        limit = time.monotonic() + (timebox.cap(LOCK_LIMIT_S) or LOCK_LIMIT_S)
+        deadline, holder = limit, None
         while True:
             try:
                 fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
@@ -367,10 +371,12 @@ class _Lock:
                 return self
             except FileExistsError:
                 try:
-                    if (time.time() - self.path.stat().st_mtime > LOCK_STALE_S
-                            or _holder_dead(self.path)):
+                    held = self.path.stat()
+                    if time.time() - held.st_mtime > LOCK_STALE_S or _holder_dead(self.path):
                         os.remove(self.path)
                         continue
+                    if holder != (holder := (held.st_ino, held.st_mtime_ns)):
+                        deadline = min(limit, time.monotonic() + LOCK_WAIT_S)
                 except OSError:
                     continue
                 if time.monotonic() > deadline:

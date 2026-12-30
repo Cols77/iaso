@@ -208,8 +208,9 @@ def test_the_machines_file_is_refused_to_the_agent_at_every_level(repo: Path) ->
 def test_a_command_that_only_reads_the_machines_file_goes_through(repo: Path) -> None:
     machine("preset: full")
     path = "~/.config/iaso/levels"
-    for command in (f"cat {path}", f"head -n 5 {path}", f"cat {levels.machine_file()}",
-                    f"cat {path} 2>/dev/null", "ls -l $HOME/.config/iaso/levels\n"):
+    for command in (f"cat {path}", f"head -n 5 {path}", "cat C:/Users/me/.config/iaso/levels",
+                    f"cat {levels.machine_file().as_posix()}", f"cat {path} 2>/dev/null",
+                    "ls -l $HOME/.config/iaso/levels\n"):
         assert not call(repo, "Bash", command=command)[0], command
     for command in (f"cat x > {path}", f"cat {path} > x; mv x {path}", f"sed -i d {path}",
                     f"cp x {path}", f"mv {path} x", f"rm {path}", f"tee {path}",
@@ -230,6 +231,14 @@ def test_a_hint_never_says_refused_and_keeps_what_the_user_must_be_told(
     refused, told = edit(repo, "src/x.py")
     assert not refused and "refused" not in told
     assert "tell the user that the change is not in main yet" in told
+
+
+def test_the_hint_on_the_owners_files_says_why_without_the_refusals_notes(repo: Path) -> None:
+    assert "access row: log" in call(repo, "Bash", command="ls .iaso/log")[0]
+    machine("preset: trial")
+    refused, told = call(repo, "Bash", command="ls .iaso/log")
+    assert not refused and "the agent never runs one" in told
+    assert "access row" not in told and "Next:" not in told
 
 
 def test_each_refusal_becomes_a_hint_and_the_next_check_still_looks(repo: Path) -> None:
@@ -356,17 +365,17 @@ def test_a_push_runs_the_whole_suite_only_where_missing_tests_hold_it(
     from types import SimpleNamespace
 
     from iaso.boundary import cli as boundary
-    from iaso.boundary import prepush
 
     ran: list[bool] = []
 
     def report(*_a: object, run_full: bool, **_k: object) -> SimpleNamespace:
         ran.append(run_full)
-        return SimpleNamespace(backlog={}, full_run={}, exit=0)
+        return SimpleNamespace(full_run={}, exit=0)
 
     machine(line)
     monkeypatch.setattr(boundary, "_print_report", report)
-    monkeypatch.setattr(prepush, "hook_bases", lambda *_a: [("HEAD", "main")])
-    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    tip = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True,
+                         check=True).stdout.strip()
+    monkeypatch.setattr(sys, "stdin", io.StringIO(f"HEAD {tip} refs/heads/work {tip}\n"))
     assert boundary._check_push(open_core(repo), True) == 0
     assert ran == [runs]

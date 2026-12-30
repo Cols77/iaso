@@ -165,9 +165,8 @@ def archive_old(root: Path | str, now: datetime) -> None:
     closed = superseded_ids(open_core(Path(root)).index())
     store = _store(root)
     for q in waiting:
-        if judge_pending(root, sorted(ids(q))):
-            continue     # an answer is being closed: the judge still reads these records
-        if _age(q, now) > MAX_WAIT or (q["records"] and ids(q) <= closed):
+        if (_age(q, now) > MAX_WAIT or (q["records"] and ids(q) <= closed)) \
+                and not judge_pending(root, sorted(ids(q))):   # it still reads these records
             (store / "archive").mkdir(exist_ok=True)
             shutil.move(_path(store, q), store / "archive" / _path(store, q).name)
 

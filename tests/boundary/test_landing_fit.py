@@ -56,7 +56,8 @@ def _merge_by_hand(repo: Path, monkeypatch: pytest.MonkeyPatch,
     """Merge a branch into main with no hook of git's; the landings started, checked or not."""
     started: list[tuple[str, bool]] = []
     monkeypatch.setattr(landing, "spawn",
-                        lambda root, h, before, checked: started.append((h, checked)) or True)
+                        lambda root, h, before, checked=False, unheld=(): started.append(
+                            (h, checked)) or True)
     run_git(repo, "config", "iaso.mergeHold", "false")
     run_git(repo, "checkout", "-q", "-b", "feat")
     docs(repo, "x.txt")
@@ -218,7 +219,9 @@ def test_a_landing_stages_nothing_into_another_merge_left_open(
     sha, before = _tidying(repo)
     run_git(repo, *OPEN)
     landing.land(repo, sha, before)
-    assert [c["id"] for c in debug_cases(repo, sha)] == ["landing:open-merge"]
+    # where no judge can be reached (GitHub's machines), the record waiting for one is a case too
+    assert [c["id"] for c in debug_cases(repo, sha)
+            if c["kind"] != "judge-waiting"] == ["landing:open-merge"]
     assert run_git(repo, "diff", "--cached", "--name-only").stdout.split() == ["other.txt"]
 
 
