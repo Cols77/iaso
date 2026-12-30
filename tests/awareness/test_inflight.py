@@ -161,6 +161,7 @@ def test_hook_read_needs_no_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
         raise AssertionError("git process")
 
     monkeypatch.setattr(subprocess, "run", refuse)
+    monkeypatch.setattr(subprocess, "Popen", refuse)
     _oid, data = inflight.read(main)
     assert [c["branch"] for c in data["claims"]] == ["feat-x"]
 

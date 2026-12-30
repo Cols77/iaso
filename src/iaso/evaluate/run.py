@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from iaso import usage
-from iaso.evaluate import ask_server
+from iaso.evaluate import ask_server, proctree
 from iaso.evaluate import issues as issues_mod
 from iaso.evaluate import score as score_mod
 from iaso.hosts.claude_code import ask_gate
@@ -128,7 +128,7 @@ def seed_built_tree(scratch: Path, built: Path) -> None:
 
 
 def scratch_repo(parent: Path, host: Path | None = None, *, agent: str = "claude-code",
-                 judge_model: str = "", built: bool = False) -> Path:
+                 judge_model: str = "", built: bool = False, design: bool = False) -> Path:
     """A git repository with a first commit (so hooks work), adopted by iaso with the hooks of
     ``agent`` installed (Claude Code's by the owner's choice, DEC-306; SR-466: Codex's from a
     Codex session; SR-477: Hermes's) and a judge named from ``host``."""
@@ -147,7 +147,8 @@ def scratch_repo(parent: Path, host: Path | None = None, *, agent: str = "claude
     update_section(root, "merge", {"guard_main": False})
     _name_the_judge(root, host)
     _test_with_the_hosts_python(root, host)
-    update_section(root, "present", {"design": False})   # SR-607, on every host
+    # SR-607, on every host; an evaluator's case may ask for it, or no proof of it can be shown
+    update_section(root, "present", {"design": design})
     if agent == "codex":
         from iaso.hosts.codex import install as codex_install
 
@@ -526,8 +527,7 @@ def _codex_call(binary: str, cwd: Path, message: str, *, model: str, resume: boo
            "raw": None, "host": "codex"}
     text = message if resume or not system else f"{system}\n\n{message}"
     try:
-        done = subprocess.run(argv, input=text, capture_output=True, text=True,
-                              encoding="utf-8", cwd=cwd, env=env, timeout=timeout_s)
+        done = proctree.run(argv, input=text, cwd=cwd, env=env, timeout=timeout_s)
     except subprocess.TimeoutExpired:
         return {**out, "capped": True, "error": "the call ran out of time"}
     except OSError as exc:
@@ -577,8 +577,7 @@ def _claude_call(binary: str, scratch: Path, message: str, *, model: str, sessio
     argv[1:1] = login_args(env)   # report-31313dfd: started from an agent's shell
     out = {"text": "", "session_id": session_id, "capped": False, "error": ""}
     try:
-        done = subprocess.run(argv, input=message, capture_output=True, text=True,
-                              encoding="utf-8", cwd=scratch, env=env, timeout=timeout_s)
+        done = proctree.run(argv, input=message, cwd=scratch, env=env, timeout=timeout_s)
     except subprocess.TimeoutExpired:
         return {**out, "raw": "", "capped": True, "error": "the call ran out of time"}
     except OSError as exc:
@@ -708,7 +707,8 @@ def _run_task(root: Path, task: Any, home: Path, *, model: str, owner: Any,
     run_dir = _new_run_dir(runs_dir or state_dir(root) / "eval" / "runs",
                            f"{time.strftime('%Y%m%dT%H%M%S')}-{task.name}-"
                            + re.sub(r"[^\w.-]", "-", model))
-    scratch = scratch_repo(home, host=root, agent=host, judge_model=model, built=built)
+    scratch = scratch_repo(home, host=root, agent=host, judge_model=model, built=built,
+                           design=task.design)
     env = {**os.environ, EVAL_JUDGE_ENV: credential_env(load_config(scratch))}
     transcript: list[Turn] = []
     state: dict[str, Any] = {"session": None, "start": now(), "out_of_time": False}

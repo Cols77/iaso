@@ -22,8 +22,13 @@ def record_text(n: int, title: str = "") -> str:
             f"  then: c\n---\n")
 
 
-def int_text(n: int, title: str = "") -> str:
-    return f"---\nid: INT-{n:03d}\ntitle: {title or f'Intent {n}'}\nstatus: proposed\n---\nbody\n"
+PROBLEM = ("problem: {who: shop staff, situation: at the till, hurts: it is slow, "
+           "success: it is quick, out_of_scope: refunds}\n")   # SR-630: the clarify gate asks
+
+
+def int_text(n: int, title: str = "", problem: str = PROBLEM) -> str:
+    return (f"---\nid: INT-{n:03d}\ntitle: {title or f'Intent {n}'}\nstatus: proposed\n{problem}"
+            "---\nbody\n")
 
 
 def make_core(repo: Path, write_record, texts: list[str]):

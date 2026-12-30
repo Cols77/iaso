@@ -64,7 +64,7 @@ def _inputs(core: Any, session: str, intent: str, requirements: list[str], since
 
 def _design(core: Any, session: str, intent: str) -> dict[str, Any]:
     """SR-634: the loop's design page, the owner's answers to its sketches and comments on it,
-    and the project's words (SR-637); nothing of it when the loop has none."""
+    and the project's words (SR-637); only the words when the loop has none."""
     from iaso import concepts, study
     from iaso.study import comments, living
     from iaso.understand.cmd_intent import loops
@@ -76,14 +76,14 @@ def _design(core: Any, session: str, intent: str) -> dict[str, Any]:
         drawn = study.get(root, living.draft(page)) if page else None
     except LookupError:
         drawn = None
-    if drawn is None:
-        return {}
     notes = [concepts.read(root, s) for s in concepts.slugs(root)]
+    words = {"vocabulary": [{"term": n["title"], "also": n["names"], "meaning": n["summary"]}
+                            for n in notes]}
+    if drawn is None:
+        return words
     return {"design": drawn["body"], "design_answers": drawn.get("answers") or [],
             "design_comments": [{"part": c["part"], "comment": c["text"]}
-                                for c in comments.of(root, page)],
-            "vocabulary": [{"term": n["title"], "also": n["names"], "meaning": n["summary"]}
-                           for n in notes]}
+                                for c in comments.of(root, page)], **words}
 
 
 def _answers(core: Any, session: str, since: str) -> list[dict[str, str]]:

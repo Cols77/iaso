@@ -262,11 +262,13 @@ COLD_SCAN_S = 0.15  # with no branch cache yet, one session start scans no longe
 
 
 def _diff(root: Path, default: str, tip: str) -> list[str] | None:
+    from iaso import gitrun
+
     try:
-        result = subprocess.run(["git", "diff", "--name-only", "--no-renames", "-z",
-                                 f"{default}...{tip}"], cwd=root, capture_output=True,
-                                text=True, encoding="utf-8", errors="replace",
-                                timeout=GIT_TIMEOUT_S)
+        result = gitrun.run(["git", "diff", "--name-only", "--no-renames", "-z",
+                             f"{default}...{tip}"], cwd=root, capture_output=True,
+                            text=True, encoding="utf-8", errors="replace",
+                            timeout=GIT_TIMEOUT_S)
     except (OSError, subprocess.SubprocessError):
         return None
     if result.returncode != 0:

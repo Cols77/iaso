@@ -215,3 +215,77 @@ def test_the_draft_follows_a_loop_taken_over_by_another_checkout(loop, tmp_path)
     subprocess.run(["git", "init", "-q", str(other)], check=True)
     living.carry(loop.root, other, ident)
     assert "Today --> After" in study.get(other, living.draft(ident))["body"]
+
+
+def _types(loop: Any, text: str, at: str = "", **reading: Any) -> None:
+    """The owner types ``text``; the reader found ``reading`` in it."""
+    from capture.capture_helpers import log_prompt
+
+    from iaso.understand import read
+    from understand.fakes import as_worker
+    from understand.test_read_apply import write_applied
+
+    digest = log_prompt(loop.root, text, session=SESSION, at=at or cmd_intent._now())
+    core = open_core(loop.root)
+    job = read.build(core, SESSION, message={"digest": digest, "text": text})
+    [item] = [q for q in job.inputs["questions"] if q["kind"] == "sketch"]
+    with as_worker(loop.root, SESSION):
+        applied = read.apply(core, job, {"entries": [{
+            "id": item["id"], "answer": "change", "evidence": text, "confidence": 0.95,
+            **reading}]})
+    write_applied(core, applied)
+
+
+@pytest.mark.sr("SR-335")
+@pytest.mark.parametrize("reading", [{"option": sketch.MATCHES}, {"answer": "accepted"}])
+def test_a_plain_yes_typed_in_a_message_answers_the_sketch(loop, reading):
+    """Live, 2026-12-31: "Yes, the sketch matches" was typed, and the question came back."""
+    assert loop.draw() == 0
+    _types(loop, "Yes, the sketch matches", **reading)
+    assert loop.gate() == 0
+    [page] = study.studies(loop.root)
+    assert [a["answer"] for a in page["answers"]] == ["matches"]
+
+
+@pytest.mark.sr("SR-335")
+@pytest.mark.parametrize("reading", [
+    {"answer": "open"}, {"option": sketch.MATCHES, "confidence": 0.3},
+    {"option": None, "delegated": True}, {"option": sketch.MATCHES, "evidence": "never said"}])
+def test_an_unclear_typed_answer_leaves_the_sketch_question_open(
+        loop, capsys, reading):
+    assert loop.draw() == 0
+    _types(loop, "hm, go on maybe", **reading)
+    capsys.readouterr()
+    assert loop.gate() != 0
+    assert "sketch 1 is not answered" in capsys.readouterr().err
+
+
+@pytest.mark.sr("SR-335")
+def test_a_typed_correction_counts_and_the_latest_answer_wins(loop, capsys):
+    assert loop.draw() == 0
+    _types(loop, "The pane goes on the left", option=None)
+    assert loop.gate() != 0 and "The pane goes on the left" in capsys.readouterr().err
+    assert loop.draw(BODY.replace("Today -->", "Left -->")) == 0
+    assert loop.gate() != 0             # typed about sketch 1: it says nothing of sketch 2
+    loop.say("Not yet")
+    _types(loop, "It matches after all", at="2999-01-01T00:00:00Z", option=sketch.MATCHES)
+    assert loop.gate() == 0
+
+
+def test_where_the_owner_is_not_asked_no_message_is_read_for_the_sketch(loop, monkeypatch):
+    from iaso import levels
+
+    assert loop.draw() == 0
+    monkeypatch.setattr(levels, "level", lambda *a, **k: levels.WARN)
+    assert sketch.open_item(open_core(loop.root), SESSION) == []
+
+
+@pytest.mark.sr("SR-635")
+def test_ex1_a_sketch_names_no_record(loop, capsys):
+    """The evaluator, 2026-12-31: a page for someone who never heard of iaso named INT-002 and
+    ended with "Written from: INT-002, SR-003"."""
+    assert loop.draw(BODY.replace("Drawn.", "INT-001 waits; it touches no other.")) != 0
+    assert "it names INT-001" in capsys.readouterr().err
+    assert loop.draw() == 0
+    [page] = study.studies(loop.root)
+    assert page["records"] and "Written from" not in page["body"]

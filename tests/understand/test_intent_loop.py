@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 from capture.capture_helpers import log_prompt
 
+from iaso import log
 from iaso.api import open_core
 from iaso.capture import proof
 from iaso.contracts import Target
@@ -408,3 +409,74 @@ def test_open_on_an_ordinary_message_says_no_loop_not_start_building(
     assert _run(repo, "open", "--wait", "--timeout", "5") == 0
     out = capsys.readouterr().out
     assert "No intent loop opened" in out and "start building" not in out
+
+
+@pytest.mark.parametrize("ident", ["INT-001", "SR-040"])
+def test_ex5_a_record_that_contradicts_the_owners_words_holds_the_gate_until_reworded(
+        intent: Path, tmp_path: Path, monkeypatch: Any, capsys: Any, ident: str) -> None:
+    """report-092e2947: the judge's ruling was one note to the agent and the gate passed."""
+    monkeypatch.setattr(log, "worker_token_problem", lambda *a: None)   # a ruling is the worker's
+    core = open_core(intent)
+    why = "its assumption says promised date; the owner answered two working days"
+    core.log_append("events", "verdict", {"id": ident, "hash": core.index()[ident].hash,
+                                          "verdict": "contradicts", "contradicts": [why]})
+    gate_it = ("gate", "clarify", "--intent", "INT-001", "--findings", _findings(tmp_path, "low"))
+    assert _run(intent, *gate_it) == 1
+    said = capsys.readouterr().err
+    assert ident in said and why in said and "Reword" in said
+    path = next((intent / ".iaso").glob(f"*/{ident}.md"))
+    path.write_text(path.read_text(encoding="utf-8").replace("statement: ", "statement: now ", 1)
+                    if ident == "SR-040" else
+                    path.read_text(encoding="utf-8").replace("title: ", "title: now ", 1),
+                    encoding="utf-8")
+    assert open_core(intent).index()[ident].hash != core.index()[ident].hash
+    assert _run(intent, *gate_it) == 0
+
+
+@pytest.mark.parametrize("tried", [False, True])
+def test_a_loop_follows_the_intent_that_replaces_its_own(
+        intent: Path, tmp_path: Path, write_record: Any, capsys: Any, tried: bool) -> None:
+    """Live, 2026-12-30: the agent captured the intent anew after a refused gate, and the loop
+    knew only the old one, so no gate ran again."""
+    if tried:
+        assert _run(intent, "gate", "clarify", "--intent", "INT-001", "--findings",
+                    _findings(tmp_path, "high")) == 1
+    write_record(intent, int_text(2))
+    write_record(intent, record_text(41))
+    core = open_core(intent)
+    core.add_link("SR-041", "derives_from", Target(record="INT-002"))
+    gate_it = ("gate", "clarify", "--intent", "INT-002", "--findings", _findings(tmp_path, "low"))
+    capsys.readouterr()
+    if tried:       # nothing says yet that it replaces the first: the way on is named
+        assert _run(intent, *gate_it) != 0
+        said = capsys.readouterr().err
+        assert "INT-001" in said and '"updates"' in said and "supersedes INT-001" in said
+    core.add_link("INT-002", "supersedes", Target(record="INT-001"))
+    assert _run(intent, *gate_it) == 0
+    [(_, data)] = cmd_intent.loops(intent, SESSION)
+    assert data["intent"] == "INT-002" and data["stages"]["clarify"]["state"] == "passed"
+
+
+def test_the_stage_of_a_work_copy_follows_too(tmp_path: Path) -> None:
+    from iaso import stages
+
+    (tmp_path / ".git").mkdir()
+    stages._file(tmp_path).write_text('{"intent": "INT-001", "stage": "clarify"}', "utf-8")
+    stages.rename(tmp_path, "INT-007", "INT-002")
+    assert stages.current(tmp_path, "INT-001") == "clarify"
+    stages.rename(tmp_path, "INT-001", "INT-002")
+    assert stages.current(tmp_path, "INT-002") == "clarify"
+
+
+@pytest.mark.sr("SR-630")
+def test_a_problem_topic_without_an_answer_is_named_by_the_gate(
+        intent: Path, tmp_path: Path, write_record: Any, capsys: Any) -> None:
+    """A plain check: the model that reads the records found nothing."""
+    write_record(intent, int_text(1, problem="problem: {who: shop staff, hurts: it is slow}\n"))
+    gate_it = ("gate", "clarify", "--intent", "INT-001", "--findings", _findings(tmp_path, "low"))
+    assert _run(intent, *gate_it) == 1
+    said = capsys.readouterr().err
+    assert "situation" in said and "success" in said and "out of scope" in said
+    assert "Who is this for" not in said and "What hurts" not in said
+    write_record(intent, int_text(1))
+    assert _run(intent, *gate_it) == 0

@@ -223,9 +223,13 @@ def test_ex3_a_new_note_is_listed_with_a_one_line_summary(repo):
 
 @pytest.mark.sr("SR-607")
 @pytest.mark.skipif(sys.platform == "win32", reason="the agent double is a script")
-def test_ex1_the_agent_of_an_evaluation_publishes_and_opens_nothing(plan, tmp_path, monkeypatch):
-    """The agent is a process of its own in the scratch project, so only that project can tell it
-    that nobody looks: its previews opened in the owner's browser."""
+@pytest.mark.parametrize("asked", [False, True])
+def test_ex1_the_agent_of_an_evaluation_publishes_and_opens_nothing(
+        plan, tmp_path, monkeypatch, asked):
+    """A case that asks for the design page gets it, or no check of it could show anything
+    (2026-12-30); it opens nothing either way. The agent is a process of its own in the scratch
+    project, so only that project can tell it that nobody looks: its previews opened in the
+    owner's browser."""
     import iaso
     from iaso.evaluate import run
     from iaso.evaluate.tasks import Task
@@ -260,8 +264,8 @@ print(json.dumps({{"result": "ok", "session_id": "s1"}}))
             return {"asks": False, "answer": ""}
 
     done = run.run_task(tmp_path / "host",
-                        Task("t", "agent", "owner", ["go"], tmp_path / "checks"),
+                        Task("t", "agent", "owner", ["go"], tmp_path / "checks", asked),
                         model="haiku", owner=Owner(), runs_dir=tmp_path / "runs",
                         claude=run.claude_turn, binary=str(agent), limits={"exchanges": 1})
     assert seen.exists(), (done.run_dir / "transcript.jsonl").read_text(encoding="utf-8")
-    assert json.loads(seen.read_text(encoding="utf-8")) == [0, [], 0]
+    assert json.loads(seen.read_text(encoding="utf-8")) == [0, [], int(asked)]

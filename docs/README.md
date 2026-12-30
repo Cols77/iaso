@@ -31,6 +31,7 @@ Start with [getting-started.md](getting-started.md) if you are new. The project'
 | plans/2026-12-23-defect-flow-brief.md | internal | Before-and-after design of the defect flow |
 | plans/2026-12-25-defect-flow-paused.md | internal | Where the defect flow was paused, and which defects are really fixed |
 | plans/2026-12-30-loop-recipes.md | internal | Plan of tailored intent loops: recipes, evaluations and the loop page |
+| plans/2026-12-30-checks-in-settings-pane.md | internal | Build plan of the settings pane's Checks tab |
 | reviews/2026-10-26-iaso-design-review.md | internal, historical | Design review of 2026-10-26 |
 | reviews/2026-11-04-why-cards-survived.md | internal, historical | Defect report on retired cards |
 | specs/sp9-intent-loop.md | internal, historical | Intent loop spec of 2026-10-16 |

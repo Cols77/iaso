@@ -220,11 +220,13 @@ def test_ex3_a_command_does_not_wait_for_a_new_copy_s_first_read(
 def test_ex3_a_look_git_was_too_slow_for_comes_again(
         linked: Path, copy: Path, hook_input, monkeypatch) -> None:
     (copy / "src" / "y.py").write_text("def slip():\n    return 3\n", "utf-8")
-    real = subprocess.run
-    monkeypatch.setattr(subprocess, "run", lambda args, **kw: real(
+    from iaso import gitrun
+
+    real = gitrun.run
+    monkeypatch.setattr(gitrun, "run", lambda args, **kw: real(
         args, **{**kw, "timeout": 0} if "-U0" in args else kw))
     assert _shell(linked, hook_input, f"cd {copy} && git status") == []
-    monkeypatch.setattr(subprocess, "run", real)
+    monkeypatch.setattr(gitrun, "run", real)
     assert len(_shell(linked, hook_input, f"cd {copy} && git status")) == 1
 
 

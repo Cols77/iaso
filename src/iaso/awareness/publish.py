@@ -98,9 +98,11 @@ def _default_branch(core: Any) -> str:
 def _git(root: Path, *args: str) -> str | None:
     import subprocess  # here: the post-edit hook imports this module and must stay light
 
+    from iaso import gitrun
+
     try:
-        result = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True,
-                                encoding="utf-8", errors="replace", timeout=GIT_TIMEOUT_S)
+        result = gitrun.run(["git", *args], cwd=root, capture_output=True, text=True,
+                            encoding="utf-8", errors="replace", timeout=GIT_TIMEOUT_S)
     except (OSError, subprocess.SubprocessError):
         return None
     return result.stdout if result.returncode == 0 else None

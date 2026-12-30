@@ -37,13 +37,13 @@ def by_worker(root: Path | str, kind: str, payload: Mapping[str, Any]) -> bool:
 
 
 def _git(root: Path, *args: str, data: bytes | None = None, index: Path | None = None) -> str:
-    import subprocess  # not at the top: a hook that has nothing to save stays fast
+    from iaso import gitrun  # not at the top: a hook that has nothing to save stays fast
 
     env = {k: v for k, v in os.environ.items() if k not in _GIT_ENV}
     if index is not None:
         env["GIT_INDEX_FILE"] = str(index)
-    done = subprocess.run(["git", *args], cwd=root, env=env, input=data, capture_output=True,
-                          timeout=60)
+    done = gitrun.run(["git", *args], cwd=root, env=env, input=data, capture_output=True,
+                      timeout=60)
     if done.returncode:
         raise RuntimeError(f"git {args[0]}: {done.stderr.decode('utf-8', 'replace').strip()[:200]}")
     return done.stdout.decode("utf-8", "replace")

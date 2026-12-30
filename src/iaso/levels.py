@@ -43,7 +43,7 @@ CHECKS = {
     "gate.findings": "the agent's own findings above low",
     "gate.questions": "open questions on the loop's records",
     "gate.disagreement": "two models that judge a record differently",
-    "gate.contradiction": "a record that contradicts a live one (a model reads them)",
+    "gate.contradiction": "a record that contradicts a live one, or the owner's words (by a model)",
     "gate.coverage": "what the records leave out of the owner's words (a model reads them)",
     "gate.examples": "an example the plan gives no test",
     "gate.scope": "plan items beyond the records (a model reads them)",
@@ -276,6 +276,31 @@ def machine_preset() -> str:
     return held.get("preset", "" if held else "full")
 
 
+def machine() -> tuple[str, int]:
+    """The preset that sets this machine's checks, "" when a ``*`` line does, and how many checks
+    or families have a level of their own. ``Unreadable`` when a line makes no sense."""
+    held = settings(machine_file())
+    return ("" if "*" in held else held.get("preset", "full"),
+            len(held.keys() - {"preset", "*", "models", "snapshot"}))
+
+
+def set_machine(preset: str) -> None:
+    """The owner's pick for this machine, from the settings pane (``settingspane``): it replaces
+    the lines that set every check and keeps the others as written."""
+    path = machine_file()
+    if path is None:
+        raise ValueError("no home folder to keep this machine's levels in")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        text = ""
+    parse(text)     # a line iaso cannot read is the owner's to mend: nothing is written over it
+    kept = [line for line in text.splitlines()
+            if line.split("#")[0].partition(":")[0].strip() not in ("preset", "*")]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join([f"preset: {preset}", *kept]) + "\n", encoding="utf-8")
+
+
 def off(name: str, root: Path | str) -> bool:
     return level(name, root) == OFF
 
@@ -385,6 +410,8 @@ def _files(root: Path | str) -> str:
     import subprocess
     import tempfile
 
+    from iaso import gitrun
+
     end = time.monotonic() + 4
     with tempfile.TemporaryDirectory() as folder:
         index = Path(folder) / "index"
@@ -393,7 +420,7 @@ def _files(root: Path | str) -> str:
         try:
             shutil.copyfile(_git_dir(root) / "index", index)    # git then reads only what changed
             for args in (("rev-parse", "HEAD"), ("add", "-A"), ("write-tree",)):
-                out.append(subprocess.run(
+                out.append(gitrun.run(
                     ["git", *args], cwd=root, env=env, check=True, text=True, capture_output=True,
                     timeout=max(0.1, end - time.monotonic())).stdout.strip())
         except (OSError, TypeError, subprocess.SubprocessError):
@@ -529,7 +556,8 @@ def run(command: str, argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="iaso levels", description=(
         "How hard each check and question bites here: block, warn (a hint, nothing "
         "stops) or off. This machine's levels are in ~/.config/iaso/levels, one 'name: level' "
-        "a line, or 'preset: trial'."))
+        "a line, or 'preset: trial'; in Claude Code the owner picks it in the settings pane, "
+        "tab Checks."))
     verbs = parser.add_subparsers(dest="verb")
     setter = verbs.add_parser("set", help="the levels of this checkout's loop, replacing its "
                                           "old ones; none clears them")
