@@ -248,7 +248,7 @@ def test_capture_names_the_requirement_a_new_one_contradicts(calc: Path) -> None
     second = run(open_core(calc), _relay_doc("The agent never relays the choice the owner made"),
                  backend=_Judge("contradicts"))
     old, new = first.written[1], second.written[1]
-    assert any(f"{new} contradicts {old}" in line and f"supersedes: [{old}]" in line
+    assert any(f"{new} contradicts {old}" in line and f'"supersedes": ["{old}"]' in line
                for line in second.lines)
 
 

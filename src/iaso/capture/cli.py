@@ -13,6 +13,7 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
+from iaso import levels
 from iaso.cliutil import EXIT_FINDINGS, EXIT_REFUSED, EXIT_USAGE, add_common, emit, resolve_root
 
 
@@ -125,7 +126,7 @@ def cmd_new(command: str, argv: list[str]) -> int:
             lines.append("iaso: " + UNCHECKED_NOTE.replace("give --prompt", "use iaso "
                                                             "intent --prompt"))
         emit({"id": record.id, "path": record.path, "hash": record.hash} if args.as_json
-             else lines, args.as_json)
+             else [*lines, *levels.hints(core.root)], args.as_json)
         return 0
 
     return _guarded(act)
@@ -211,7 +212,11 @@ def cmd_decide(command: str, argv: list[str]) -> int:
 
     parser = _parser(command, "Record a decision: \"I assumed A; B also fits\".")
     parser.add_argument("--question", default="")
-    parser.add_argument("--chosen", required=True)
+    parser.add_argument("--chosen", default="")
+    parser.add_argument("--check", default="", help="the check that settles this assumption")
+    parser.add_argument("--result", default=None, metavar="DEC",
+                        help="record what the check of DEC showed (with --saw)")
+    parser.add_argument("--saw", default="", help="what the check showed")
     parser.add_argument("--alt", action="append", default=[], dest="alternatives")
     parser.add_argument("--matters", action="store_true",
                         help="the answer changes what gets built (may be asked, once)")
@@ -227,6 +232,15 @@ def cmd_decide(command: str, argv: list[str]) -> int:
         from iaso.approvals import Refused
         from iaso.awareness.answer import unbacked_choice
 
+        if args.result:
+            from iaso.capture.records import record_result
+
+            record_result(core, args.result, args.saw)
+            emit({"id": args.result} if args.as_json
+                 else f"iaso: {args.result} checked: {args.saw}", args.as_json)
+            return 0
+        if not args.chosen:
+            parser.error("--chosen is required")
         refusal = unbacked_choice(core, args.decides, args.chosen, args.supersede,
                                   supersede=bool(args.supersede))
         if refusal:
@@ -234,7 +248,8 @@ def cmd_decide(command: str, argv: list[str]) -> int:
         record = decide(core, args.question, args.chosen, args.alternatives,
                         matters=args.matters, recommended=args.recommended,
                         decides=args.decides, derives_from=args.derives,
-                        supersede=args.supersede, rationale=args.rationale)
+                        supersede=args.supersede, rationale=args.rationale,
+                        check=args.check)
         alts = record.fields.get("alternatives") or []
         line = (f"iaso: {record.id} proposed: I assumed {record.fields['chosen']}"
                 + (f"; {' / '.join(alts)} also fits" if alts else ""))

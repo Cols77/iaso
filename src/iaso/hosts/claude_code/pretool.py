@@ -396,6 +396,16 @@ def decide(root: Path | str, session: str, tool: str,
         if reason == SAME_WORDING or stop(
                 "guard.owner-words" if reason == NOT_YOURS else "guard.question-form", reason):
             return _deny(reason)
+    if len((tool_input or {}).get("questions") or []) > 1 and session:
+        from iaso.hosts.claude_code import ask_gate
+
+        try:
+            alone = tool in ask_gate.QUESTION_TOOLS and _exploring(root, session)
+        except Exception:  # noqa: BLE001 - a hook never blocks on its own failure
+            alone = False
+        if alone and stop("ask.one-at-a-time", ONE_AT_A_TIME, hint=(
+                "while a loop still explores, questions build on each other better one at a time")):
+            return _deny(ONE_AT_A_TIME)
     told = ""
     if session and not (data or {}).get("agent_id"):   # SR-395: the main agent only
         from iaso.understand import loops
@@ -446,6 +456,21 @@ def _locked(root: Path | str, reason: str, rel: str) -> str:
     if not refused:
         stages.let_through(root)
     return refused
+
+
+ONE_AT_A_TIME = ("iaso: the intent loop is still exploring, so its questions come one per call: "
+                 "ask the first one alone, then build the next one on the owner's answer.")
+
+
+def _exploring(root: str | Path, session: str) -> bool:
+    """SR-567 EX-2: this session's newest loop has no intent yet (no gate has claimed one) and
+    the judge has no question waiting: its questions come all at once."""
+    from iaso.understand import cmd_intent, judge
+
+    live = [d for _, d in cmd_intent.loops(Path(root), session) if not d.get("handed_to")]
+    if not live or live[-1].get("intent") or live[-1].get("stopped"):
+        return False
+    return not judge._logged_questions(root, session)
 
 
 def _row_named(reason: str, rel: str) -> str:

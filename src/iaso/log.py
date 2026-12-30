@@ -75,6 +75,8 @@ SHARED_KINDS = frozenset({
     "proof-confirmed",    # DEC-116: the owner's yes to a proof (the outcome, not their words)
     "proof-verified", "proof-not-verified", "proof-overruled",  # SR-397: outcomes only
     "proof-unchecked",    # SR-472: could not check, so a guided check may be offered
+    # SR-341: a sandbox limit shown real, and the owner's yes to landing it unseen
+    "proof-limit-confirmed", "proof-sandbox-allowed",
     "test-change-verdict",   # SR-207: a judge's reading of a test edit that hid a regression
     "question-pushback", "question-ruling",   # SR-362: past send-backs (the step is gone)
     "intent-closed",      # SR-506: the merge into main reads which branches a loop closed
@@ -87,6 +89,7 @@ OWNER_WORDS_KINDS = frozenset({
     "pre-intent",         # iaso's first reading of a message, kept verbatim
     "question-answer",    # the owner's answer to a question of iaso's
     "answer-bound",       # SR-362: an answer given before its rewording, pointed at its keys
+    "room-comment",       # SR-633: the owner's comment on a part of the loop's design page
     "premise",            # the messages a record's judgment read (committed before DEC-116)
     "owner-words",        # DEC-116: the text split out of a shared entry, joined by digest
 })

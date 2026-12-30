@@ -1,5 +1,5 @@
 ---
-title: "Design preview: Hermes and Codex keep each of the six guards of a normal session..."
+title: Hermes and Codex keep all six guards of a normal session
 topic: "Design preview: Hermes and Codex keep each of the six guards of a normal session..."
 loop: "5eebbe30154ef6efd587ef89"
 step: "plan"

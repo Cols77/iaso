@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from debug.staged import CAUSE, OK, Fixer, Stage, diagnosis, not_ok
+from debug.staged import CAUSE, NO_CHECK, OK, Fixer, Stage, diagnosis, not_ok
 from debug.test_selffix import (  # noqa: F401 - fixtures
     BRANCH,
     CASE,
@@ -42,11 +42,15 @@ pytestmark = pytest.mark.sr("SR-388")
 FINDING = "the fixer's test does not exercise the cause the diagnosis named"
 
 
+def no_check(**_):
+    return NO_CHECK
+
+
 def _run(repo: Path, fixer: Fixer, diag: Stage, review: Stage, rounds: int = 3):
     core = open_core(repo)
     case = next(c for c in debug.open_cases(repo) if c["id"] == CASE)
     runner = Runner(fixer)
-    out = selfdebug.fix(core, case, rounds=rounds, fixer=fixer, diagnoser=diag,
+    out = selfdebug.fix(core, case, rounds=rounds, fixer=fixer, diagnoser=diag, checker=no_check,
                         reviewer=review, runner=runner,
                         judge=Judge(Meaning(True, "same", 0.9)))
     return out, runner
@@ -71,7 +75,7 @@ def test_ex1_the_case_names_three_stages_with_their_models_and_the_review_is_its
     assert out.state == "fixed", out.detail
     models = _models(iaso_repo)
     assert [m["stage"] for m in models] == [
-        "evidence", "round 1 diagnosis", "round 1 fix", "round 1 review"]
+        "evidence", "check", "round 1 diagnosis", "round 1 fix", "round 1 review"]
     got = {m["stage"]: m for m in models}
     assert got["round 1 diagnosis"]["model"] == diag.models[0]
     assert got["round 1 fix"]["model"] == fixer.models[0]
@@ -123,13 +127,14 @@ def test_ex2_a_review_that_says_not_ok_fails_the_round_and_the_next_is_given_the
     case = next(c for c in debug.open_cases(iaso_repo) if c["id"] == CASE)
     runner = Runner(fixer)
     out_runner.append(runner)
-    out = selfdebug.fix(core, case, fixer=fixer, diagnoser=diag, reviewer=review,
+    out = selfdebug.fix(core, case, fixer=fixer, diagnoser=diag, checker=no_check, reviewer=review,
                         runner=runner, judge=Judge(Meaning(True, "same", 0.9)))
-    # SR-514: the failed round waits for the owner's pick; no round 2 runs by itself
-    assert out.state == "waiting" and len(out.rounds) == 1
+    # SR-655: the cause stands, so the next round is a fix with the finding, unasked
+    assert out.state == "fixed" and len(out.rounds) == 1
     assert out.rounds[0].startswith("round 1:") and FINDING in out.rounds[0]
+    assert FINDING in fixer.seen[1]
     assert runs_at == [0]               # no test ran for a round whose review said not ok
-    assert trail == [("diagnosis", 1), ("fix", 1), ("review", 1)]
+    assert trail == [("diagnosis", 1), ("fix", 1), ("review", 1), ("fix", 2), ("review", 2)]
 
 
 def test_ex2_a_not_ok_review_commits_nothing(iaso_repo: Path) -> None:
@@ -137,18 +142,20 @@ def test_ex2_a_not_ok_review_commits_nothing(iaso_repo: Path) -> None:
     out, runner = _run(iaso_repo, Fixer(trail, fixes_add),
                        Stage("diagnosis", [diagnosis()], trail),
                        Stage("review", [not_ok(FINDING)], trail), rounds=1)
-    assert out.state == "reported" and FINDING in out.detail
+    # the rounds are used up: the case stops with its account (EX-4), and "waiting" is only for
+    # the owner's pick of a larger model (SR-514)
+    assert out.state == "waiting" and FINDING in out.detail
     assert _commits(iaso_repo) == "0" and _state(iaso_repo) == "open"
     assert runner.calls == []
 
 
-def test_ex4_a_round_failed_by_the_review_waits_and_the_owners_pick_runs_the_next(
+def test_ex4_a_case_stopped_by_the_review_waits_and_the_owners_pick_runs_the_next(
         iaso_repo: Path) -> None:
     trail: list = []
     fixer = Fixer(trail, fixes_add)
     diag = Stage("diagnosis", [diagnosis()], trail)
     review = Stage("review", [not_ok(FINDING), OK], trail)
-    out, _ = _run(iaso_repo, fixer, diag, review)
+    out, _ = _run(iaso_repo, fixer, diag, review, rounds=1)
     assert out.state == "waiting" and FINDING in out.rounds[0]
     assert fixer.models == diag.models == review.models == ["sonnet"]
     assert _commits(iaso_repo) == "0" and _state(iaso_repo) == "open"
@@ -156,11 +163,12 @@ def test_ex4_a_round_failed_by_the_review_waits_and_the_owners_pick_runs_the_nex
     case = next(c for c in debug.open_cases(iaso_repo) if c["id"] == CASE)
     after = Fixer(trail, fixes_add)
     diag2, review2 = Stage("diagnosis", [diagnosis()], trail), Stage("review", [OK], trail)
-    out = selfdebug.fix(core, case, fixer=after, diagnoser=diag2, reviewer=review2,
-                        runner=Runner(after), judge=Judge(Meaning(True, "same", 0.9)),
+    out = selfdebug.fix(core, case, fixer=after, diagnoser=diag2, checker=no_check,
+                        reviewer=review2, runner=Runner(after),
+                        judge=Judge(Meaning(True, "same", 0.9)),
                         pick="claude-code:opus")
     assert out.state == "fixed", out.detail
-    assert after.models == ["opus"] and diag2.models == ["opus"]
+    assert after.models == ["opus"] and diag2.models == []      # the cause named still stands
 
 
 # --- one at a time ----------------------------------------------------------------------
@@ -241,7 +249,10 @@ def test_ex3_three_cases_run_one_at_a_time_at_low_priority_whatever_the_limit(
             nice.append(_nice())
             count("out", "peak", 1)
             try:
-                time.sleep(0.2)
+                until = time.monotonic() + 5      # long enough for another stage to be out too
+                while box["peak"] < 2 and time.monotonic() < until:
+                    time.sleep(0.01)
+                time.sleep(0.05)                  # and for a third one, were it let through
                 if step:
                     step(case["id"], worktree)
             finally:
@@ -269,7 +280,7 @@ def test_ex3_three_cases_run_one_at_a_time_at_low_priority_whatever_the_limit(
 
     def scripted(c, case, **kw):
         n = case["id"][-1]
-        return real(c, case, diagnoser=stage("d", diagnosis()),
+        return real(c, case, diagnoser=stage("d", diagnosis()), checker=no_check,
                     fixer=lambda **k: (stage("f", {"test": f"tests/test_c{n}.py::test_c"},
                                              writes)(**k)),
                     reviewer=stage("r", OK), runner=runner,
@@ -329,5 +340,5 @@ def test_a_refused_commit_fails_the_round_with_git_stderr(iaso_repo: Path) -> No
     trail: list = []
     out, _ = _run(iaso_repo, Fixer(trail, fixes_add), Stage("diagnosis", [diagnosis()], trail),
                   Stage("review", [OK], trail), rounds=1)
-    assert out.state == "reported" and "no-commit-today" in out.detail
+    assert out.state == "waiting" and "no-commit-today" in out.detail
     assert _commits(iaso_repo) == "0"

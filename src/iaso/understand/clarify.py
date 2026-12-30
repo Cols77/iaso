@@ -477,7 +477,7 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
     gaps = [(g, _gap_question(g, n)) for n, g in enumerate(answer.get("gaps") or (), 1)
             if isinstance(g, Mapping)]
     gaps = [(g, q) for g, q in gaps if q.text and not _already_answered(q, answered)]
-    # SR-223 EX-15: every gap with no better-supported answer is asked, all at once, with the
+    # SR-223 EX-15: every gap whose answer changes what gets built is asked, all at once, with the
     # question tool; a count alone offers no spec session; a gap that is not blocking is
     # assumed. The questions are stored for ``clarify --wait`` to hand to the agent
     open_gaps = [(g, q) for g, q in gaps if g.get("blocking")]

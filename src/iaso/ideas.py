@@ -347,7 +347,7 @@ def answer(root: Path | str, rows: list[dict[str, Any]], idea: str) -> list[str]
 
 def _touching(root: Path, row: Mapping[str, Any]) -> list[str]:
     """What is already under way on the records and faults ``row`` is about, one line each."""
-    from iaso import debug, landing
+    from iaso import casestate, debug, landing
     from iaso.api import open_core
     from iaso.awareness import inflight
     from iaso.awareness.publish import default_branch
@@ -367,7 +367,7 @@ def _touching(root: Path, row: Mapping[str, Any]) -> list[str]:
         who = f"{intent}, {claim.get('summary')}" if intent else claim.get("summary") or "work"
         state = "a branch waiting to land" if claim["branch"] in waiting else "in progress"
         out.append(f"{who} ({state}, on {claim['branch']}) already changes {what}")
-    open_faults = {c["id"] for c in debug.open_cases(root)}
+    open_faults = {c["id"] for c in debug.all_cases(root) if casestate.unfinished(c)}
     out += [f"the open fault {to} is about it" for to in sorted(about.keys() & open_faults)]
     return out
 
@@ -583,7 +583,7 @@ def checked_research(raw: Any) -> dict[str, Any]:
 def _now_of(root: Path, core: Any, to: str) -> tuple[str, str] | None:
     """What ``to`` is in this checkout and its state now: a record or a file with its hash, a
     fault or a known issue open or fixed. None: nothing here has that name."""
-    from iaso import debug
+    from iaso import casestate, debug
     from iaso.contracts import Target
 
     if to in core.index():
@@ -593,7 +593,7 @@ def _now_of(root: Path, core: Any, to: str) -> tuple[str, str] | None:
         if row["id"] == to:
             return "known issue", "open" if debug._is_open(row, cases) else "fixed"
     if to in cases:
-        return "fault", "open" if debug.state(cases[to]) == "open" else "fixed"
+        return "fault", "open" if casestate.unfinished(cases[to]) else "fixed"
     held = core.hash_target(Target(path=to)) if (root / to).is_file() else None
     return ("file", str(held)) if held else None
 

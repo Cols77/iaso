@@ -272,3 +272,8 @@ code { overflow-wrap:anywhere; }
   .inbox { position:fixed; top:0; bottom:0; left:0; width:min(340px,90vw); height:100dvh; z-index:21; max-height:none; transform:translateX(-101%); box-shadow:10px 0 40px #0006; }.inbox.drawer-open { transform:translateX(0); }.drawer-close { display:block; font-size:23px; padding:2px 9px; }.drawer-shade { display:block; position:fixed; inset:0; background:#0009; border:0; border-radius:0; z-index:20; }.drawer-shade:hover:not(:disabled) { background:#0009; }
   .evidence-pane { border-top:1px solid var(--line2); }.pane-content { padding:24px 20px; }.diagram-head { align-items:flex-start; flex-direction:column; gap:4px; }.source-name { max-width:100%; }.diagram-viewport { min-height:100px; padding:10px; }.answer-buttons button { flex-grow:1; }.connection-error { padding:12px 16px; }.main-empty { margin:12vh auto; }
 }
+.study-body a.concept { color:var(--accent,#c9a227); text-decoration:underline dotted; text-underline-offset:3px; cursor:pointer; }
+.concept-link { padding:0; border:0; background:transparent; color:var(--accent,#c9a227); text-align:left; text-decoration:underline dotted; text-underline-offset:3px; }
+.concept-field { display:block; width:100%; max-width:76ch; margin:6px 0 14px; }.concept-back { display:block; margin-bottom:16px; }
+.concept-list { padding:0; list-style:none; line-height:1.5; }.concept-list li { padding:9px 0; border-bottom:1px solid var(--line); }
+.comment-here { display:block; margin:4px 0 14px; padding:2px 8px; font-size:.8rem; }.comments { margin:28px 0; padding-top:18px; border-top:1px solid var(--line); }.comments li { margin-bottom:8px; }

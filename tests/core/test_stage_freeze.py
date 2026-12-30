@@ -232,7 +232,7 @@ def test_592_the_loops_working_files_have_a_row_writable_at_every_stage() -> Non
     from iaso import access
 
     for path in (".plan-INT-170-r2.md", ".brief-INT-170-r2.md", ".review-plan-INT-170-r2.txt",
-                 ".iaso/studies/who-may-write.md"):
+                 ".iaso/studies/who-may-write.md", ".iaso/concepts/pane.md"):
         assert access.row_for(path).owner == "loop", path
         for stage in ("clarify", "plan", "build", "proven"):
             assert access.decide(path, stage).allowed, (path, stage)

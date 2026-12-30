@@ -15,6 +15,7 @@ from iaso.study import cli as study_cli
 from iaso.understand import cmd_intent, loops
 from tests.conftest import git
 from tests.understand import test_design_preview
+from tests.understand.fakes import owner_answers_plan
 from tests.understand.test_intent_loop import SESSION, _run, intent  # noqa: F401
 
 pytest_plugins = [test_design_preview.__name__]
@@ -33,6 +34,10 @@ def _inputs(plan, text, capsys, *, root=None, session=SESSION):
                                      "--root", str(root)]) == 0
     candidate = json.loads(capsys.readouterr().out)
     findings.write_text(json.dumps({"revision": candidate["revision"], "findings": []}))
+    assert cmd_intent.run("intent", ["verify", "--intent", "INT-001", "--show", "--session",
+                                     session, "--root", str(root)]) == 0   # SR-620: shown first
+    owner_answers_plan(root, session)
+    capsys.readouterr()
     return candidate, ["gate", "plan", *flags, "--findings", str(findings)]
 
 
@@ -106,11 +111,12 @@ def test_review_is_bound_to_the_same_loop_and_plan_across_retries(plan, capsys):
     [first] = study.studies(root)
     _, gate = _inputs(plan, "Another version", capsys)
     assert _run(root, *gate) == 0
-    assert "supersedes this presentation" in BrowserService(root).open_study(first["slug"])["body"]
+    opened = BrowserService(root).open_study(first["slug"])["body"]    # SR-632: the same page
+    assert "Another version" in opened and "supersedes this presentation" not in opened
     old, gate = _inputs(plan, "First version", capsys)
     findings.write_text(findings_a, encoding="utf-8")
     assert _run(root, *gate) == 2
-    assert len(study.studies(root)) == len(urls) == 2
+    assert len(study.studies(root)) == len(urls) == 1
 
 
 @pytest.mark.sr("SR-511")

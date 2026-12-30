@@ -8,7 +8,8 @@ import pytest
 from iaso import study
 from iaso.browser import launch
 from understand import test_intent_loop
-from understand.test_intent_loop import _run
+from understand.fakes import agree_plan
+from understand.test_intent_loop import SESSION, _run
 
 intent = test_intent_loop.intent
 
@@ -39,6 +40,7 @@ def plan(intent, tmp_path, monkeypatch):
         return True
 
     monkeypatch.setattr(launch.webbrowser, "open", open_browser)
+    agree_plan(intent, SESSION)
     args = ("gate", "plan", "--intent", "INT-001", "--findings", str(findings),
             "--preview-file", str(body))
     return intent, findings, body, urls, args

@@ -254,6 +254,17 @@ def test_the_scratch_repository_hears_the_stand_in_tool(tmp_path):
     assert heard["hooks"][0]["command"].endswith("hook question-answer")
 
 
+@pytest.mark.sr("SR-567")
+def test_the_scratch_repository_checks_a_stand_in_call_first(tmp_path):
+    """As the plugin's hooks.json: a question a real session is refused is refused here too."""
+    from iaso.hosts.claude_code import ask_gate
+
+    scratch = run.scratch_repo(tmp_path)
+    groups = json.loads((scratch / ".claude" / "settings.json").read_text())["hooks"]["PreToolUse"]
+    (checked,) = [g for g in groups if g["matcher"] == ask_gate.STAND_IN_TOOL]
+    assert checked["hooks"][0]["command"].endswith("hook pre-tool")
+
+
 @pytest.mark.sr("SR-396")
 def test_the_stand_in_answer_is_logged_before_the_agent_goes_on(tmp_path):
     """report-787ac9d0: the scripted owner answers at once and the agent's next step captures
@@ -315,6 +326,34 @@ def test_a_new_run_folder_removes_the_older_runs_of_its_series(tmp_path: Path) -
     new = run._new_run_dir(tmp_path, "20260101T000004-proof-SR-1")
     assert sorted(d.name for d in tmp_path.iterdir()) == [
         "20260101T000001-proof-SR-2", "20260101T000003-proof-SR-1", new.name]
+
+
+@pytest.mark.sr("SR-346")
+def test_a_question_put_through_the_tool_is_in_the_transcript_and_the_score(tmp_path):
+    """A live agent asked three times through the tool and its score said 0 questions."""
+    class Asks(Claude):
+        def __call__(self, *args, **kw):
+            return {**super().__call__(*args, **kw),
+                    "asked": [{"question": "Colour?\\n- red", "answer": "red"}]}
+
+    result = go(tmp_path, Asks())
+    turns = [json.loads(x) for x in (result.run_dir / "transcript.jsonl").read_text().splitlines()]
+    assert [(t["role"], t["source"]) for t in turns[:4]] == [
+        ("owner", "script"), ("agent", "question"), ("owner", "scripted-owner"), ("agent", "")]
+    assert (result.score["questions_asked"], result.score["questions_answered"]) == (2, 2)
+
+
+@pytest.mark.sr("SR-344")
+def test_the_agent_is_told_the_iaso_command_it_may_run(tmp_path, monkeypatch):
+    """With no iaso on the PATH the skills said ``uv run --no-sync iaso``: every step refused."""
+    import shutil
+
+    monkeypatch.setenv("PATH", str(Path(shutil.which("git")).parent))
+    scratch = run.scratch_repo(tmp_path)
+    skill = scratch / ".claude" / "skills" / "iaso-intent" / "SKILL.md"
+    assert "`iaso intent open --wait`" in skill.read_text(encoding="utf-8")
+    settings = scratch / ".claude" / "settings.json"
+    assert "uv run --no-sync" not in settings.read_text(encoding="utf-8")
 
 
 @pytest.mark.sr("SR-344")

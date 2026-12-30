@@ -22,8 +22,8 @@ waive (let a failing test pass once), to repin or relink (tie a record to the ch
 again). Say a version as the version alone, never with a build number.
 
 Pick the branch by the first word of the arguments, ignoring case (`Status` is `status`),
-except for the typed commands (`go`, `undo <ID>`, `auto-approve`): iaso acts on those only
-typed in lower case as the whole message.
+except for the typed commands (`go`, `undo <ID>`, `auto-approve`, `coordinator`): iaso acts
+on those only typed in lower case as the whole message.
 Typed otherwise (`/iaso Go`), iaso acted on nothing: undo, release or switch nothing
 yourself, and tell them to type it again in lower case.
 `<digest>` below is the sha256 of the owner's message: `message_digest` in
@@ -46,6 +46,11 @@ checks nothing of the request and answers `ask` with iaso's judge's questions, o
   and report the status, and for auto-approve whether it is on and, when not in effect yet,
   what is missing. The same words inside a sentence ("turn auto-approve on") change
   nothing: tell them to type the command as the whole message.
+- `coordinator`, typed as the whole message: iaso's prompt hook named this session the
+  coordinator; run nothing for it. From now on, until the owner types it in another session,
+  each of your turns starts with the list of unfinished defects of iaso, in order. Tell the
+  owner this session coordinates and how many defects wait for what. Then get each next step
+  moving yourself, first to last, and ask them only what the list says they have to answer.
 - `settle ...`: that switch no longer exists; the prompt hook said so. Change and run nothing.
 - `intent <words>`: the owner opens the intent loop on those words (questions through the
   question tool until the intent is clear on its own and against the confirmed records, one
@@ -64,8 +69,8 @@ checks nothing of the request and answers `ask` with iaso's judge's questions, o
 - `debug` (also "what is stuck?", "what went wrong in iaso?", "is iaso fixing itself?"):
   run `iaso debug` (it lists the cases, running nothing; `iaso debug run` reruns them, with
   `--dry-run` when they only want to know what it would do) and tell
-  them in their terms what iaso could not settle on its own and what still needs them; the
-  routine fixes iaso made quietly stay out unless they ask for them. Never a record number,
+  them in their terms what iaso could not settle on its own, what it fixed and what still
+  needs them. Never a record number,
   a link or a command: those are yours, in the iaso-debug skill. A behaviour that changed
   under one of their decisions reaches them as one question through the question tool, which
   you pass on as the iaso-records skill says. You decide nothing for them. iaso reruns its

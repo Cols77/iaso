@@ -56,6 +56,8 @@ def record_lines(record: Any) -> list[str]:
     if record.kind == "intent":
         text = fields.get("readback") or fields.get("quote") or record.title
         lines.append(f"{rid}: {_flat(text)}")
+        for topic, said in (fields.get("problem") or {}).items():     # SR-630
+            lines.append(f"{rid} {topic.replace('_', ' ')}: {_flat(said)}")
         will = _items(fields.get("will"))
         if will:
             lines.append(f"{rid} will: " + "; ".join(t for _, t in will))

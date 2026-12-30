@@ -251,6 +251,10 @@ def _handle(ctx: HookContext, verify: Any, timer: StepTimer) -> HookOutput:
         from iaso.understand import backlog
 
         backlog.spawn(core, ctx.session_id)
+        if scan is not None:        # SR-661: a new session, not one that goes on
+            from iaso.understand import issues
+
+            issues.queue_look(core, ctx.session_id)
     timer.mark("awareness")
     emitter.close()
     return HookOutput(text="\n".join(lines))

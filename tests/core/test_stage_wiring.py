@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 from conftest import git
+from understand.fakes import agree_plan
 from understand.test_question_scope import (  # noqa: F401  two_records is a fixture
     ASK_1,
     ASK_2,
@@ -59,6 +60,8 @@ def _denied(got: dict) -> str:
 
 
 def _run(root: Path, *argv: str) -> int:
+    if argv[:2] == ("gate", "plan"):   # SR-620: the gate also needs the agreed verification plan
+        agree_plan(root, SESSION)
     return cmd_intent.run("intent", [*argv, "--root", str(root), "--session", SESSION])
 
 

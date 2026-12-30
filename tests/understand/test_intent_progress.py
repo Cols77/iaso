@@ -10,6 +10,7 @@ import pytest
 
 from iaso.understand import cmd_intent, files
 from understand import test_intent_loop
+from understand.fakes import agree_plan
 from understand.test_intent_loop import DIGEST, SESSION, _findings, _run
 
 pytestmark = pytest.mark.sr("SR-291")
@@ -55,6 +56,8 @@ def test_sr291_ex2_clarify_with_two_of_four_questions_answered(intent: Path) -> 
 def test_sr291_ex3_build_with_an_unknown_total(intent: Path, tmp_path: Path) -> None:
     """SR-291 EX-3: the build step with an unknown total keeps no total and its start time."""
     for stage in ("clarify", "plan"):
+        if stage == "plan":
+            agree_plan(intent, SESSION)
         assert _run(intent, "gate", stage, "--intent", "INT-001",
                     "--findings", _findings(tmp_path)) == 0
     assert _run(intent, "progress", "--task", "building") == 0
@@ -67,6 +70,8 @@ def test_sr291_ex4_intent_done_closes_the_loop(intent: Path, tmp_path: Path,
                                                monkeypatch: pytest.MonkeyPatch) -> None:
     """SR-291 EX-4 (data side): after intent done the loop is proven, with no task left."""
     for stage in ("clarify", "plan"):
+        if stage == "plan":
+            agree_plan(intent, SESSION)
         assert _run(intent, "gate", stage, "--intent", "INT-001",
                     "--findings", _findings(tmp_path)) == 0
     from iaso.capture import proof
@@ -94,6 +99,8 @@ def test_sr291_ex7_ex8_a_workflow_phase_gate_reports_through_iaso(intent: Path, 
     """SR-291 EX-7: the colours slice's gate passed, slice 2 of 4, reported through iaso.
     SR-291 EX-8: a phase's gate failed: the task names the phase, and no agents of iaso's own."""
     for stage in ("clarify", "plan"):
+        if stage == "plan":
+            agree_plan(intent, SESSION)
         assert _run(intent, "gate", stage, "--intent", "INT-001",
                     "--findings", _findings(tmp_path)) == 0
     assert _run(intent, "progress", "--task", f"colours gate {gate}",
@@ -108,6 +115,8 @@ def test_sr291_ex7_ex8_a_workflow_phase_gate_reports_through_iaso(intent: Path, 
 def _build_with_a_phase_gate_line(intent: Path, tmp_path: Path) -> None:
     """Both gates passed; a workflow phase then reported 'plan gate passed' 1/4 (DEC-157)."""
     for stage in ("clarify", "plan"):
+        if stage == "plan":
+            agree_plan(intent, SESSION)
         assert _run(intent, "gate", stage, "--intent", "INT-001",
                     "--findings", _findings(tmp_path)) == 0
     assert _run(intent, "progress", "--task", "plan gate passed",
@@ -208,6 +217,8 @@ def test_sr291_a_new_loop_and_intent_done_reset_the_band_head(intent: Path, tmp_
     clean()
     stale()
     for stage in ("clarify", "plan"):
+        if stage == "plan":
+            agree_plan(intent, SESSION)
         assert _run(intent, "gate", stage, "--intent", "INT-001",
                     "--findings", _findings(tmp_path)) == 0
     from iaso.capture import proof

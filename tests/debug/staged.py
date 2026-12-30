@@ -39,14 +39,17 @@ class Stage:
 
 
 def diagnosis(cause: str = CAUSE) -> dict[str, Any]:
-    return {"cause": cause, "path": "src/iaso/calc.py"}
+    return {"cause": cause, "path": "src/iaso/calc.py", "verdict": "fixable"}
+
+
+NO_CHECK = {"test": "", "why": "a report in words only"}
 
 
 OK = {"ok": True, "findings": []}
 
 
-def not_ok(finding: str) -> dict[str, Any]:
-    return {"ok": False, "findings": [finding]}
+def not_ok(finding: str, why: str = "wrong-fix") -> dict[str, Any]:
+    return {"ok": False, "findings": [finding], "why": why}
 
 
 class Fixer(base.Fixer):
@@ -64,7 +67,9 @@ class Fixer(base.Fixer):
 
 
 def ok_stages() -> dict[str, Any]:
-    """``selfdebug.fix(..., fixer=f, **ok_stages())``: a diagnosis, then a review that says ok."""
+    """``selfdebug.fix(..., fixer=f, **ok_stages())``: a check that finds no step to try, a
+    diagnosis, then a review that says ok."""
     trail: list = []
-    return {"diagnoser": Stage("diagnosis", [diagnosis()], trail),
+    return {"checker": Stage("check", [NO_CHECK], trail),
+            "diagnoser": Stage("diagnosis", [diagnosis()], trail),
             "reviewer": Stage("review", [OK], trail)}

@@ -155,6 +155,20 @@ def test_651_ex7_a_fixed_fault_marks_the_idea_and_leaves_it_open(project) -> Non
     assert "KI-1" in marks(project)
 
 
+@pytest.mark.parametrize("now, done", [
+    ({}, False), ({"waiting": "a usage limit"}, False),
+    ({"state": "resolved", "branch": "debug/f-1"}, False),       # a fix that is only ready
+    ({"state": "resolved", "landed": "abc"}, False),             # in main, not tried again
+    ({"state": "resolved", "landed": "abc", "proven": "def"}, True)])
+def test_651_a_linked_fault_reads_fixed_only_at_its_true_end(project, now, done) -> None:
+    fault = debug.open_case(project, id="f-1", kind="hook-error", target="stop", detail="slow")
+    assert run(project, "link", "I-1", str(fault)) == 0
+    assert ideas.load(project)[0]["links"][0]["was"] == "open"
+    [row] = debug.all_cases(project)
+    debug._write_case(project, {**row, **now})
+    assert (str(fault) in marks(project)) is done
+
+
 def test_651_a_link_to_nothing_is_refused_and_a_wrong_one_can_go(project, capsys) -> None:
     assert run(project, "link", "I-1", "no/such/file") != 0
     assert "no/such/file" in capsys.readouterr().err

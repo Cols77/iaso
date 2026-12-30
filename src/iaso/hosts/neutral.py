@@ -200,9 +200,12 @@ def handle_event(event: TurnEvent, *, deadline: Deadline | None = None,
             from iaso.present.delta import Line, emit
 
             # DEC-317, DEC-318: a self-fix ready to land; the defect this session hit is fixed
-            shown = emit(ctx, [Line(t, subject=f"landing:{k}", must=True) for k, t in
-                               [*lines(root, cases_workflow(event.host), ctx.session_id),
-                                *debug.lines(root, ctx.session_id)]], "prompt")
+            rows = debug.all_cases(root)        # one read for every line below
+            shown = emit(ctx, [Line(t, subject=f"landing:{k}", must=True,
+                                    per_turn=k == "coordinator") for k, t in [
+                                        *lines(root, cases_workflow(event.host),
+                                               ctx.session_id, rows),
+                                        *debug.lines(root, ctx.session_id, rows)]], "prompt")
             output = replace(output, agent_context=(*output.agent_context, *shown))
         except Exception:  # noqa: BLE001 - advisory
             pass

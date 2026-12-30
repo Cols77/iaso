@@ -10,6 +10,7 @@ edit of a confirmed record is an unconfirmed edit (sp1 5.6).
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from iaso.contracts import KIND_PREFIX, Record, Target
@@ -27,11 +28,27 @@ class CaptureError(ValueError):
 
 
 def short_title(text: str, width: int = TITLE_WIDTH) -> str:
+    """The title as one line; one over the limit is refused, never cut (SR-605)."""
     text = " ".join(str(text or "").split())
-    if len(text) <= width:
-        return text
-    cut = text[: width - 3].rsplit(" ", 1)[0]
-    return (cut or text[: width - 3]) + "..."
+    if len(text) > width:
+        from iaso import levels
+
+        # the checkout the command runs in: a title is read before any core is at hand
+        if said := levels.stop("gate.form", f"the title is {len(text)} characters, over the "
+                               f"{width} limit: write a shorter complete title (not a cut one): "
+                               f"{text}", Path.cwd(),
+                               hint=f"a title of {len(text)} characters is kept whole; a shorter "
+                                    f"one, {width} at most, is easier to read in a list"):
+            raise CaptureError(said)
+    return text
+
+
+def title_or(title: Any, fallback: Any) -> str:
+    """A written title is held to the limit (SR-605); with none, the whole fallback sentence
+    (a question, a readback, a statement) is the title, on one line and never cut."""
+    if str(title or "").strip():
+        return short_title(str(title))
+    return " ".join(str(fallback or "").split())
 
 
 def _clean_list(values: Any) -> list[str]:
@@ -127,17 +144,30 @@ def is_short_answer(quote: Any) -> bool:
     return all(len(w) == 1 for w in words) or " ".join(words) in SHORT_ANSWERS
 
 
+# SR-630: the problem answers an intent keeps; one left out is the coverage judge's to name
+PROBLEM = ("who", "situation", "hurts", "success", "out_of_scope")
+
+
+def problem_answers(value: Any) -> dict[str, str]:
+    if not isinstance(value or {}, Mapping) or (unknown := set(value or {}) - set(PROBLEM)):
+        raise CaptureError("problem holds only " + ", ".join(PROBLEM)
+                           + (f"; not {', '.join(sorted(map(str, unknown)))}"
+                              if isinstance(value, Mapping) else ""))
+    said = {k: " ".join(str((value or {}).get(k) or "").split()) for k in PROBLEM}
+    return {k: v for k, v in said.items() if v}
+
+
 def intent_fields(quote: str, readback: str, *, will: Any = (), wont: Any = (),
                   assumptions: Any = (), mode: str = "incremental", title: str = "",
                   members: Sequence[str] = (), prompt: str | None = None,
-                  question: str | None = None) -> dict[str, Any]:
+                  question: str | None = None, problem: Any = None) -> dict[str, Any]:
     quote = str(quote or "").strip()
     if not quote:
         raise CaptureError("an intent needs the owner's verbatim words (quote)")
     if mode not in ("incremental", "escalated"):
         raise CaptureError("mode is incremental or escalated")
     fields: dict[str, Any] = {
-        "title": short_title(title or readback or quote), "quote": quote,
+        "title": title_or(title, readback or quote), "quote": quote,
         "readback": " ".join(str(readback or quote).split()),
         "will": _clean_list(will), "wont": _clean_list(wont),
         "assumptions": _clean_list(assumptions), "mode": mode}
@@ -147,6 +177,8 @@ def intent_fields(quote: str, readback: str, *, will: Any = (), wont: Any = (),
         fields["prompt"] = prompt.removeprefix("sha256:")[:16]
     if question and str(question).strip():
         fields["question"] = " ".join(str(question).split())
+    if answers := problem_answers(problem):
+        fields["problem"] = answers
     return fields
 
 
@@ -187,11 +219,33 @@ def add_example(core: Core, sr_id: str, given: str, when: str, then: str,
     return rewrite(core, record, {"examples": raw}), example_id
 
 
+def assumptions_of(core: Core, intent: str) -> list[Record]:
+    """SR-621: the live decisions deriving from ``intent`` that carry a check."""
+    from iaso.query import superseded_ids
+
+    index = core.index()
+    gone = superseded_ids(index)
+    return [r for r in index.values() if r.kind == "decision" and r.id not in gone
+            and r.fields.get("check") and any(
+                link.kind == "derives_from" and link.target.record == intent
+                for link in r.links)]
+
+
+def record_result(core: Core, dec: str, saw: str) -> Record:
+    """SR-621: what the check of assumption ``dec`` showed."""
+    record = core.index().get(dec)
+    if record is None or record.kind != "decision" or not record.fields.get("check"):
+        raise CaptureError(f"{dec} is not an assumption with a check")
+    if not " ".join(saw.split()):
+        raise CaptureError("--saw says what the check showed")
+    return rewrite(core, record, {"result": " ".join(saw.split())})
+
+
 def decide(core: Core, question: str, chosen: str, alternatives: Sequence[str], *,
            matters: bool = False, recommended: str | None = None,
            decides: Sequence[str] = (), derives_from: Sequence[str] = (),
            supersede: str | None = None, rationale: str = "", title: str = "",
-           extra: Mapping[str, Any] | None = None) -> Record:
+           check: str = "", extra: Mapping[str, Any] | None = None) -> Record:
     """``iaso decide``: "I assumed A; B also fits" as a DEC. With ``supersede``, a new DEC
     with a ``supersedes`` link; the superseded decision is never edited in place."""
     index = core.index()
@@ -214,12 +268,14 @@ def decide(core: Core, question: str, chosen: str, alternatives: Sequence[str], 
     for target in [*decides, *derives_from]:
         if target not in index:
             raise CaptureError(f"no record {target}")
-    fields: dict[str, Any] = {"title": short_title(title or question), "question": question,
+    fields: dict[str, Any] = {"title": title_or(title, question), "question": question,
                               "chosen": chosen, "alternatives": alts, "matters": bool(matters)}
     if rationale:
         fields["rationale"] = " ".join(rationale.split())
     if recommended is not None:
         fields["recommended"] = recommended
+    if check.strip():   # SR-621: an assumption carries the check that settles it
+        fields["check"] = " ".join(check.split())
     for key, value in (extra or {}).items():  # e.g. ``early``: the early conflict it asks
         fields.setdefault(key, value)
     record = core.write_record("decision", fields)

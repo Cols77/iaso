@@ -360,11 +360,12 @@ function classPane(ui: Ui, view: IasoView, loops: IasoLoops, known: IasoKnown, p
     : cls === 'judge' ? judgeRows(view.status ?? undefined, color) : cls === 'build' ? buildRows(view.status ?? undefined) : []
   // expanded, the title stays the row's Button: Enter on it folds the row again
   const fold = (r: Row) => {
-    const line = cutTo(r.state ? `${r.glyph} ${r.title} · ${r.state}` : `${r.glyph} ${r.title}`)
+    // SR-605: a long title wraps onto the next line, never cut
+    const line = r.state ? `${r.glyph} ${r.title} · ${r.state}` : `${r.glyph} ${r.title}`
     return r.id === pane.row ? (
       <Box key={`row:${cls}:${r.id}:open`} flexDirection="column">
         <Button key={`row:${cls}:${r.id}`} plain onPress={() => {}}>
-          <Text key={`row:${cls}:${r.id}:title`} bold color={'color' in r ? r.color : color}>{cutTo(r.title)}</Text>
+          <Text key={`row:${cls}:${r.id}:title`} bold color={'color' in r ? r.color : color}>{r.title}</Text>
         </Button>
         {r.details.map((d, n) => <Text key={`row:${cls}:${r.id}:d${n}`} dimColor>{cutTo(`  ${d}`)}</Text>)}
         {r.extra}

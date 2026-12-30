@@ -7,7 +7,8 @@ judge gate: it passes only when no high or medium finding remains, and ``plan`` 
 ``clarify`` has not passed; a refused gate leaves ``stopped`` (what the loop waits for) in the
 state. ``iaso intent progress --task <words> [--done N --total M] [--left <words>]...`` sets the
 current step's task the band's bar draws (SR-291) and the tasks left its pane names (SR-305).
-``iaso intent done --intent INT-###`` refuses while the plan gate
+``iaso intent sketch --intent INT-### --file FILE --reason <words>`` shows the owner the design
+before the clarify gate (SR-631). ``iaso intent done --intent INT-###`` refuses while the plan gate
 has not passed or a requirement of the intent lacks proof evidence that passed. ``iaso intent
 status`` lists the open loops.
 
@@ -33,18 +34,41 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, NoReturn
 
+from iaso import study
 from iaso.cliutil import EXIT_FINDINGS, EXIT_USAGE, add_common, emit, resolve_root
 from iaso.paths import state_dir
+from iaso.study import living
 from iaso.study import preview as design
-from iaso.understand import files, gate
+from iaso.understand import files, gate, sketch
 
 LOOP_VERBS = ("open", "gate", "done", "status", "progress", "adopt", "drop",
-              "review-plan", "delivery", "reopen")
+              "review-plan", "delivery", "reopen", "verify", "sketch")
 STAGES = ("clarify", "plan", "build")
 LEVELS = ("high", "medium", "low")
 BLOCKING = ("high", "medium")
 # what a ready check says once the loop is open: its gates are still open, so the next action is
 # capture and the judge, never building (report-26082d0f)
+EXPLORE = (
+    "The check has no question of its own; yours come first. Build nothing yet, and before you "
+    "write any record ask the owner about the problem through the question tool, one question "
+    "per call: who it is for, the situation, what hurts today, what success looks like, what is "
+    "out of scope. Cover all five before anything else, on a small or clear request too: an "
+    "overlap with an earlier record, the details of what to build and the proof are asked after "
+    "them. Stop when the problem is clear or the owner says go. Next, capture the intent and "
+    "its requirements as proposed records and submit them for judgment (iaso intent gate clarify "
+    "--intent INT-### --findings FILE); build only after the clarify and plan gates pass.")
+# SR-630: a vague request, on which the check has questions about what to build
+PROBLEM_FIRST = (
+    "The problem comes before the check's own questions. Unless you have done it in this loop, "
+    "first ask the owner about it through the question tool, one question per call: who it is "
+    "for, the situation, what hurts today, what success looks like, what is out of scope. Cover "
+    "all five, then:")
+# where the owner is not asked (ask.problem below block)
+EXPLORE_ALONE = (
+    "The owner is not asked about the problem here. Settle it yourself from their words before "
+    "you write any record: who it is for, the situation, what hurts today, what success looks "
+    "like, what is out of scope. Write down what you assumed as an assumption, and note it in one "
+    "line of your reply. ")
 NOTHING_TO_ASK = "Nothing in your request needs asking. "
 NEXT_CLARIFY = ("Build nothing yet: the intent loop's gates "
                 "are open. Next, capture the intent and its requirements as proposed records and "
@@ -162,6 +186,8 @@ def open_loop(root: Path, session: str, digest: str, at: str = "") -> Path:
         save(path, {
             "digest": digest, "intent": None, "opened_at": _now(),
             "baseline": design.commit(root, "HEAD"),
+            # SR-569: the requirements already there, also those of an intent this loop extends
+            "earlier": sorted(p.stem for p in state_dir(Path(root)).glob("requirements/SR-*.md")),
             "stages": {stage: {"state": "open"} for stage in STAGES}, "tasks": None,
             "stopped": None})
         _set_stage(root, "", "clarify")
@@ -236,17 +262,28 @@ def ready_in_loop(root: Path, session: str, outcome: Any) -> Any:
     """report-26082d0f: while the checked message's unbuilt loop has not passed its clarify
     and plan gates, a ready check names the next gate, never "start building", and a failed
     check never "work on" (report-b04c212a). Any other message is untouched (SR-193 EX-4)."""
+    from iaso import levels
     from iaso.understand import cmd_clarify
 
     live = [d for _, d in loops(root, session)
             if d.get("digest") == outcome.digest
             and not d.get("handed_to") and not _passed(d, "build")]
+    if outcome.state == "ask" and live and not live[-1].get("intent") \
+            and levels.level("ask.problem", root) == levels.BLOCK:
+        return dataclasses.replace(outcome, lines=[PROBLEM_FIRST, *outcome.lines])
     if outcome.state not in ("ready", "couldnt_check") or not live or _passed(live[-1], "plan"):
         return outcome
-    told = NEXT_PLAN if _passed(live[-1], "clarify") else NEXT_CLARIFY
+    if _passed(live[-1], "clarify"):
+        told = NOTHING_TO_ASK + NEXT_PLAN
+    elif live[-1].get("intent"):
+        told = NOTHING_TO_ASK + NEXT_CLARIFY
+    else:       # SR-630: no record yet
+        told = EXPLORE if levels.level("ask.problem", root) == levels.BLOCK else (
+            EXPLORE_ALONE + NEXT_CLARIFY)
     return dataclasses.replace(outcome, lines=[
-        NOTHING_TO_ASK + told if line == cmd_clarify.READY
-        else line.replace(cmd_clarify.WORK_ON, ". " + told) for line in outcome.lines])
+        told if line == cmd_clarify.READY
+        else line.replace(cmd_clarify.WORK_ON,
+                          ". " + told.removeprefix(NOTHING_TO_ASK)) for line in outcome.lines])
 
 
 def _session(args: argparse.Namespace, root: Path) -> str | None:
@@ -457,20 +494,53 @@ def cmd_review_plan(core: Any, args: argparse.Namespace) -> int:
     if not _passed(data, "clarify"):
         raise ValueError("the clarify gate has not passed")
     emit(design.candidate(core, path, data, args), True)
+    _say_hints(core)
     return 0
 
 
 def cmd_delivery(core: Any, args: argparse.Namespace) -> int:
     root = Path(core.root)
-    _path, data = _find(root, _session(args, root), args.intent)
+    loop_file, data = _find(root, _session(args, root), args.intent)
     held = data.get("presentation") or {}
     if not _passed(data, "plan") or held.get("revision") != args.revision:
         raise ValueError("this delivery belongs to a different plan revision")
     if Path(held["worktree"]) != root.resolve():
         raise ValueError(f"record delivery from the reviewed worktree at {held['worktree']}")
-    design.save_delivery(core, held, design.text(args.file), args.source)
+    body = design.text(args.file)
+    design.committed(root, args.source)     # refused before the draft becomes the final design
+    held["slug"] = living.finish(root, data["preview_loop"])
+    save(loop_file, data)
+    design.save_delivery(core, held, body, args.source)
     path = design.delivery_path(root, held["slug"]).relative_to(root)
     print(f"iaso: delivery recorded in {path}")
+    return 0
+
+
+def cmd_verify(core: Any, args: argparse.Namespace) -> int:
+    """SR-620: show the verification plan, or change one line of it (the owner's change)."""
+    from iaso import levels
+    from iaso.understand import verification
+
+    root = Path(core.root)
+    _intent(core, args.intent)
+    path, data = _find(root, _session(args, root), args.intent)
+    if args.line:
+        verification.change(core, args.intent, data, args.line, check=args.check, by=args.by,
+                            when=args.when, summary=args.probe_summary, runs_on=args.runs_on,
+                            env=args.env,
+                            output=str(Path(args.probe_output).resolve())
+                            if args.probe_output else None)
+    if args.ask_skip:
+        question = verification.ask_skip(core, args.intent, data, args.line, args.reason or "",
+                                         args.cost or "", args.unchecked or "")
+        if levels.level("gate.probe", root) == levels.BLOCK:
+            print(json.dumps(question))
+        else:
+            print("iaso: the owner is not asked here: leave the probe out if its cost is not worth "
+                  "it, and note that choice in one line of your reply")
+    if args.show:
+        print("\n".join(verification.show(core, args.intent, data)))
+    save(path, data)
     return 0
 
 
@@ -525,7 +595,9 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
         raise ValueError("the design preview belongs to the plan review")
     if args.plan_file and not args.preview_file:
         raise ValueError("a reviewed plan needs a --preview-file")
-    candidate = design.candidate(core, path, data, args) if args.plan_file else None
+    # SR-607: a benchmark run (the evaluator's sandbox) publishes no presentation and writes no note
+    bench = sketch.off(core)
+    candidate = design.candidate(core, path, data, args) if args.plan_file and not bench else None
     findings = findings_from(args.findings, candidate["revision"] if candidate else "")
     data["files"] = sorted({*data.get("files", ()), str(Path(args.findings).resolve())})
     data.pop("let_through", None)       # an earlier try's
@@ -564,6 +636,8 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
     if _held_earlier(core, path, data, args.intent, STAGES[:STAGES.index(args.stage)]) \
             or _disagreeing(core, path, data, args.intent, args.stage):
         return EXIT_FINDINGS
+    if args.stage == "clarify" and sketch.holds(core, args, path, data):
+        return EXIT_FINDINGS
     verdicts: list[dict[str, Any]] = []
     if args.stage == "clarify" and _contradictions(core, args.intent, path, data, verdicts):
         return EXIT_FINDINGS
@@ -576,26 +650,23 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
     preview = None
     previous = data.get("presentation")
     if candidate:
-        title = core.index()[args.intent].title
-        held = design.publish(root, candidate, f"Design preview: {title}")
+        held = design.publish(root, candidate, core.index()[args.intent].title)
         data.update(presentation=held, preview_loop=candidate["loop"])
         if candidate["baseline"]:
             data["baseline"] = candidate["baseline"]
         preview = held["slug"]
-    elif args.preview_file:
-        from iaso import study
-
+    elif args.preview_file and not bench:
         try:
             body = args.preview_file.read_text(encoding="utf-8")
         except (OSError, UnicodeError) as exc:
             raise ValueError(f"could not read the design preview: {exc}") from exc
-        index = core.index()
-        record_ids = [args.intent, *requirements_of(core, args.intent)]
-        records = [{"id": rid, "title": index[rid].title, "hash": index[rid].hash}
-                   for rid in record_ids]
-        preview = study.publish_preview(root, loop=path.stem,
-                                        title=f"Design preview: {index[args.intent].title}",
-                                        body=body, records=records)
+        from iaso.study import brief_check
+
+        brief_check.check(root, body)
+        data["preview_loop"] = design.identity(root, path, data)
+        preview = living.publish(root, loop=data["preview_loop"], stage="plan",
+                                 title=core.index()[args.intent].title, body=body,
+                                 records=design.records(core, args.intent))
     if candidate and previous == data["presentation"] and _passed(data, "plan") \
             and not data.get("stopped"):
         # Retry a failed browser launch but never open a study twice.
@@ -695,14 +766,17 @@ def _coverage(core: Any, args: argparse.Namespace, path: Path, data: dict[str, A
         return False
     held = data["stages"]["clarify"].get("coverage")
     go = getattr(args, "go", False)
+    raised = data.setdefault("coverage_raised", [])
     if go and held is not None:
         found = held
-    else:
-        found = _stage_judge(core, args, path, data)
+    else:   # a judge that forgot its earlier rounds found something else each time (2026-12-23)
+        found = _stage_judge(core, args, path, data,
+                             extra={"raised_before": list(raised)} if raised else None)
         if found is None:
             return False
     if found and not go:
         data["stages"]["clarify"] = {**data["stages"]["clarify"], "coverage": found}
+        raised += [{"what": f.get("what"), "question": f.get("question")} for f in found]
         if _holds(core, path, data, "gate.coverage",
                   f"the clarify gate: {len(found)} question(s) for the owner", [
                 f"iaso: the clarify gate does not pass: the records leave {len(found)} part(s) "
@@ -730,7 +804,12 @@ def _plan_checks(core: Any, args: argparse.Namespace, path: Path, data: dict[str
     """SR-571: whether the plan gate holds. A plain check names each example of the intent's
     requirements the plan gives no acceptance test; then one judge run names plan items beyond
     the records or the owner's words, each an owner question."""
+    from iaso.understand import verification
 
+    for check, why, hint in verification.holds(core, args.intent, data, path.parent.parent.name):
+        if _holds(core, path, data, check, "the plan gate: the verification plan is not agreed",
+                  ["iaso: the plan gate does not pass: " + "; ".join(why)], hint):
+            return True
     if not args.plan_file:
         return False
     try:
@@ -783,8 +862,9 @@ def _critic(core: Any, args: argparse.Namespace, path: Path, data: dict[str, Any
     for s in fresh:
         raised.append(s.get("point"))
         options = [*map(str, s.get("options") or []), critic.KEEP]
-        said = (f"iaso: suggestion (does not hold the gate; ask the owner, keep-my-choice is an "
-                f"option): {s.get('question')} options: {' | '.join(options)}")
+        said = ("iaso: suggestion: ask the owner this now through the question tool, before you "
+                "go on; the gate does not wait for it, and keeping their choice is an option: "
+                f"{s.get('question')} options: {' | '.join(options)}")
         if levels.stop("gate.critic", said, core.root, hint=(
                 f"a second model would weigh this; take it or leave it: {s.get('question')}")):
             print(said)
@@ -1027,7 +1107,8 @@ def _contradictions(core: Any, intent: str, path: Path, data: dict[str, Any],
     waits = levels.level("gate.contradiction", core.root) == levels.BLOCK
     try:
         judge = early._backend(core, None)
-        found, notes = early.intent_conflicts(core, intent, backend=judge, verdicts=verdicts)
+        found, notes = early.intent_conflicts(core, intent, backend=judge, verdicts=verdicts,
+                                              earlier=data.get("earlier") or ())
     except Exception as exc:  # noqa: BLE001 - a broken check is said, never a crash of the gate
         print(f"iaso: {intent} was not checked against the live records ({exc})",
               file=sys.stderr)
@@ -1048,28 +1129,12 @@ def _contradictions(core: Any, intent: str, path: Path, data: dict[str, Any],
              "the question tool, naming the earlier record and its example, with the options "
              "replace, keep both and merge; then record the answer and judge again:"]
     for item in found:
-        old = index[item["old"]]
-        what = "overlaps" if item.get("kind") == "overlaps" else "contradicts"
-        lines.append(
-            f"  {item['new']} {what} {old.id} ({old.title}; {item['why']}); its example: "
-            f"{_example_of(index, old)}. replace: capture \"supersedes\": [\"{old.id}\"] "
-            f"on the new {old.kind} (or iaso link <new {old.kind}> supersedes {old.id}); "
-            f'keep both: a decision of {intent} with "decides": ["{old.id}"]; merge: reword '
-            f"the new one to extend {old.id} and keep both")
+        lines.append("  " + early.settle_line(index, item["new"], index[item["old"]],
+                                              item["kind"], item["why"]))
     return _holds(core, path, data, "gate.contradiction",
                   "the clarify gate: a contradicted record to settle", lines,
                   "these pull against live records; settle each from the owner's newest words: "
                   + "; ".join(f"{i['new']} and {i['old']}" for i in found))
-
-
-def _example_of(index: Mapping[str, Any], record: Any) -> str:
-    """One example of ``record``, or of the first requirement derived from it (SR-569)."""
-    for rec in (record, *(r for r in index.values() if any(
-            link.kind == "derives_from" and link.target.record == record.id
-            for link in r.links))):
-        for e in rec.examples:
-            return f"given {e.given}, when {e.when}, then {e.then}"
-    return "none written"
 
 
 def _study_hint(root: Path, path: Path, data: Mapping[str, Any]) -> None:
@@ -1117,9 +1182,15 @@ def _record_closed(core: Any, root: Path, intent: str) -> None:
     try:
         branch = _git(core, "rev-parse", "--abbrev-ref", "HEAD").strip()
         head = _git(core, "rev-parse", "HEAD").strip()
+        dirty = _git(core, "status", "--porcelain", "--", ".", ":(exclude).iaso").strip()
     except (GitError, OSError):
         return
-    core.log_append("events", "intent-closed", {"intent": intent, "branch": branch, "head": head})
+    payload: dict[str, Any] = {"intent": intent, "branch": branch, "head": head}
+    if intent in (index := core.index()):   # the loop list names it before main holds the record
+        payload["title"] = index[intent].title
+    if dirty:       # SR-222 EX-8: ``head`` is not the work, so it cannot say the work landed
+        payload["uncommitted"] = True
+    core.log_append("events", "intent-closed", payload)
 
 
 def cmd_done(core: Any, args: argparse.Namespace) -> int:
@@ -1135,6 +1206,8 @@ def cmd_done(core: Any, args: argparse.Namespace) -> int:
 
     missing = [] if _passed(data, "plan") else ["the plan gate has not passed"]
     required = requirements_of(core, args.intent)
+    from iaso.understand import verification
+
     owed = {
         # SR-197 EX-2: nothing captured is no proof shown
         "gate.proof": [
@@ -1146,6 +1219,10 @@ def cmd_done(core: Any, args: argparse.Namespace) -> int:
               for row in proof.unverified(core, required))],
         "gate.untraced": [f"{rel}: untraced source, no requirement owns it (link a requirement)"
                           for rel in _untraced_source(core, root)],
+        "gate.assumptions": [
+            f"{rid}: assumption unchecked (its check: {check}; record the result with "
+            f"iaso intent verify --intent {args.intent} --line {rid} --saw TEXT)"
+            for rid, check in verification.unchecked(core, args.intent, data)],
         "gate.questions": [f"question open on {args.intent}'s records: {key}"     # SR-594
                            for key in _questions_open(core, args.intent)]}
     let_through = []
@@ -1161,6 +1238,11 @@ def cmd_done(core: Any, args: argparse.Namespace) -> int:
         for line in missing:
             print(f"  {line}", file=sys.stderr)
         return EXIT_FINDINGS
+    if data.get("preview_loop") and (study.folder(root) / (
+            living.draft(data["preview_loop"]) + ".md")).is_file():
+        # SR-632 EX-5: no delivery was recorded, the last draft is the design the project keeps
+        print(f"iaso: the loop's final design: {living.finish(root, data['preview_loop'])}; "
+              "commit it with the loop's work")
     _set_stage(root, args.intent, "proven")   # SR-589: code, tests and records locked to landing
     data["stages"]["build"] = {"state": "passed", "at": _now()}
     data.update(tasks=None, stopped=None)   # step proven: the loop is closed, the band one line
@@ -1355,6 +1437,12 @@ def cmd_adopt(core: Any, args: argparse.Namespace) -> int:
                                                          "session": session, "at": _now()}})
     from iaso.understand.loops import touch
 
+    if data.get("preview_loop"):
+        from iaso.study import comments
+
+        if old_root.resolve() != root.resolve():
+            living.carry(old_root, root, data["preview_loop"])
+        comments.hand_over(root, data["preview_loop"], old_session, session)
     touch(root)
     _carry_stage(root, data.get("intent") or args.intent or "", data)
     held = gate.state(old_root, old_session)
@@ -1493,6 +1581,14 @@ def run(command: str, argv: list[str]) -> int:
                        help="publish and open this design preview when the plan passes")
     gater.add_argument("--go", action="store_true",
                        help="the owner said go: the coverage findings left become assumptions")
+    gater.add_argument("--no-sketch", metavar="REASON",
+                       help="why this loop has no design sketch, in one line")
+    sketcher = verbs.add_parser("sketch", help="show the owner the design before the clarify "
+                                               "gate; again after each correction")
+    sketcher.add_argument("--intent", required=True, metavar="INT-###")
+    sketcher.add_argument("--file", type=Path, required=True, metavar="MARKDOWN")
+    sketcher.add_argument("--reason", required=True, metavar="TEXT",
+                          help="why this loop gets a sketch, in one line")
     review = verbs.add_parser("review-plan", help="read the inputs bound to a plan review")
     review.add_argument("--intent", required=True)
     review.add_argument("--preview-file", type=Path, required=True)
@@ -1505,6 +1601,26 @@ def run(command: str, argv: list[str]) -> int:
     delivery.add_argument("--revision", required=True)
     delivery.add_argument("--file", type=Path, required=True)
     delivery.add_argument("--source", action="append", required=True, metavar="PATH")
+    verify = verbs.add_parser("verify", help="show or change the verification plan (SR-620)")
+    verify.add_argument("--intent", required=True, metavar="INT-###")
+    verify.add_argument("--show", action="store_true")
+    verify.add_argument("--line", metavar="ID", help="the requirement or assumption to change")
+    verify.add_argument("--check")
+    verify.add_argument("--by")
+    verify.add_argument("--when")
+    verify.add_argument("--env", action=argparse.BooleanOptionalAction, default=None,
+                        help="whether the assumption depends on the real environment (a terminal "
+                        "UI, another host or OS), and so needs a probe")
+    verify.add_argument("--probe-summary", "--saw", metavar="TEXT",
+                        help="what the line's check or probe showed")
+    verify.add_argument("--probe-output", metavar="FILE")
+    verify.add_argument("--runs-on", help="where the probe runs: this-machine, cloud-vm, "
+                        "docker or unavailable (SR-622)")
+    verify.add_argument("--ask-skip", action="store_true",
+                        help="print the question asking the owner to skip this line's probe")
+    verify.add_argument("--reason")
+    verify.add_argument("--cost")
+    verify.add_argument("--unchecked")
     doner = verbs.add_parser("done")
     doner.add_argument("--intent", required=True, metavar="INT-###")
     reopener = verbs.add_parser("reopen", help="go back a stage, with a reason; undoes nothing")
@@ -1537,7 +1653,8 @@ def run(command: str, argv: list[str]) -> int:
     try:
         return {"open": cmd_open, "gate": cmd_gate, "done": cmd_done, "status": cmd_status,
                 "progress": cmd_progress, "adopt": cmd_adopt, "drop": cmd_drop,
-                "review-plan": cmd_review_plan, "reopen": cmd_reopen, "delivery": cmd_delivery}[
+                "review-plan": cmd_review_plan, "reopen": cmd_reopen, "delivery": cmd_delivery,
+                "verify": cmd_verify, "sketch": sketch.cmd_sketch}[
             args.verb](core, args)
     except (LookupError, ValueError) as exc:
         print(f"iaso: {exc}", file=sys.stderr)

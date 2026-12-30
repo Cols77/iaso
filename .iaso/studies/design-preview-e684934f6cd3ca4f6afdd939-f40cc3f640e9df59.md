@@ -1,5 +1,5 @@
 ---
-title: "Design preview: Make iaso reliable by structure: each thing iaso keeps (work..."
+title: Make iaso reliable by structure, not by memory
 topic: "Design preview: Make iaso reliable by structure: each thing iaso keeps (work..."
 loop: "e684934f6cd3ca4f6afdd939"
 step: "plan"

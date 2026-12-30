@@ -34,7 +34,7 @@ import json
 import re
 import subprocess
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -48,6 +48,23 @@ from iaso.hosts.claude_code.hookio import (
 )
 from iaso.paths import state_dir
 from iaso.present import owner_text
+
+SAID_GO = re.compile(r"\W*(?:/iaso(?::iaso)?\s+)?go(?:\s+ahead)?\W*", re.IGNORECASE)
+GO_ON = ("iaso: the owner said go, which ends the exploring questions: ask no more of them, this "
+         "one included. Write the intent and its requirements now from what they already said, "
+         "leave out each problem topic they did not answer, and record every other unknown as a "
+         "labelled assumption with your recommended answer (iaso decide --question Q --chosen "
+         "<it> --alt B --recommend <it>). Tell the owner the assumptions in your reply. Only a "
+         "clash or overlap with an earlier record and the judge's own questions are still asked.")
+
+
+def _go_ends_exploring(ctx: HookContext, answers: Iterable[object]) -> bool:
+    """SR-567 EX-5: a bare go given as the answer to an exploring question counts as go; an
+    agent that was told nothing asked the same question again (vm-run.1WBm)."""
+    from iaso.hosts.claude_code.pretool import _exploring
+
+    return any(isinstance(a, str) and SAID_GO.fullmatch(a) for a in answers) \
+        and _exploring(ctx.root, ctx.session_id)
 
 
 def _answered(response: object) -> dict | None:
@@ -152,10 +169,13 @@ def handle(ctx: HookContext) -> HookOutput | None:
             entries[-1].update(unassigned=True, presentations=possible, host_question_id=None)
         if item.get("response_question_id") is not None:
             entries[-1]["response_question_id"] = item["response_question_id"]
+    go = _go_ends_exploring(ctx, answers.values())
     if entries:     # on disk before anything slow: a cut from here on loses no answer
         _keep(ctx, entries, questions)
     lines = finish_kept(ctx)    # an earlier answer first: the latest one stays the latest
     lines += _process(ctx, entries, time_left_s(ctx))
+    if go:
+        lines.append(GO_ON)
     return HookOutput(additional_context="\n".join(lines)) if lines else None
 
 
@@ -945,7 +965,10 @@ def _share_proofs(core, entries: list[dict], elsewhere: list[tuple[Any, dict]],
 
     def share(where, entry: dict) -> None:
         tag = entry.get("proof")
-        if isinstance(tag, dict) and entry.get("answer") == proof.YES:
+        if isinstance(tag, dict) and tag.get("kind") in proof.AGREE:   # SR-341
+            if entry.get("answer") == proof.AGREE[tag["kind"]]:
+                proof.apply_agreed(where, tag)
+        elif isinstance(tag, dict) and entry.get("answer") == proof.YES:
             where.log_append("events", "proof-confirmed", {
                 "record": tag.get("record"), "hash": tag.get("hash"),
                 "evidence_at": tag.get("evidence_at"), "answer": proof.YES})
@@ -1331,7 +1354,7 @@ def _tag_proofs(core, session: str, entries: list[dict], key_of,
             if "proof" in entry or found not in asked:
                 continue
             tag = proof.confirmation(where, found.get("record"), shown,
-                                     [o["label"] for o in entry["options"]])
+                                     [o["label"] for o in entry["options"]], found)
             if tag is None and str(found.get("record")) in where.index():
                 # report-0ac085dc: an answer that confirms nothing leaves the question pending
                 # and says why, so it is asked once more as iaso words it, not filed again
@@ -1341,7 +1364,9 @@ def _tag_proofs(core, session: str, entries: list[dict], key_of,
                 if explained is not None:
                     explained.append(entry)
                 continue
-            asked.remove(found)
+            if not (tag is not None and tag.get("kind") in proof.AGREE
+                    and entry["answer"] != proof.AGREE[tag["kind"]]):   # a no stays askable
+                asked.remove(found)
             if tag is not None:
                 entry["proof"] = tag
                 if where is not core:

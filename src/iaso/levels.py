@@ -48,8 +48,16 @@ CHECKS = {
     "gate.examples": "an example the plan gives no test",
     "gate.scope": "plan items beyond the records (a model reads them)",
     "gate.critic": "what a second model would do differently",
+    "gate.verification-plan": "a plan of the checks the owner has not agreed to",
+    "gate.real-environment": "an assumption not marked as needing a real terminal, host or system",
+    "gate.probe": "an assumption about a real environment that was not tried in it",
+    "gate.sketch": "a design sketch the owner has not seen or has not agreed to",
+    "gate.form": "a title too long, or a design page with parts missing or cut",
+    "gate.live-proof": "a proof put off until after the merge, or never shown working",
+    "gate.assumptions": "an assumption with no result when the loop ends",
     "gate.proof": "a requirement with no proof shown and checked",
     "gate.untraced": "changed source no requirement owns",
+    "gate.fix-scope": "code of iaso's own fix that its requirement does not mention",
     "merge.owner-words": "an entry in the owner's name that they never wrote",
     "merge.conflict": "two versions of a record left open by the merge",
     "merge.links": "links out of date, or to files no test covers",
@@ -68,6 +76,9 @@ CHECKS = {
     "ask.change": "a request that may change a confirmed record (a model reads each request)",
     "ask.model": "which larger model fixes a fault iaso's fixer could not",
     "ask.study": "whether a step of the loop deserves a study",
+    "ask.problem": "the opening questions about the problem to solve",
+    "ask.one-at-a-time": "several opening questions put in one call",
+    "ask.defects": "what to do with a fault: is it fixed on screen, meant that way, or from GitHub",
 }
 # off: a model answers while the agent waits, so a warning would cost what a stop costs
 _HINTS_ONLY = {"*": WARN, **dict.fromkeys((

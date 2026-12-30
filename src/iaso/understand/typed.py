@@ -42,7 +42,8 @@ _PASTE = re.compile(r"^<pasted_content\b[^>]*>(.*?)</pasted_content\b[^>]*>(.*)$
 class Typed:
     """A parsed typed command."""
 
-    command: str          # undo | auto-approve | evaluator | go | settle | clarify | intent | idea
+    # undo | auto-approve | evaluator | coordinator | go | settle | clarify | intent | idea
+    command: str
     ids: tuple[str, ...] = ()          # undo: the ID it names
     words: str = ""                    # clarify/intent: the request; idea: as typed
     state: str = ""                    # auto-approve: on | off
@@ -86,8 +87,8 @@ def parse(text: Any) -> Typed | None:
         return Typed("auto-approve", state=tokens[0])
     if verb == "evaluator" and len(tokens) == 1 and tokens[0] in ("always", "ask"):
         return Typed("evaluator", state=tokens[0])    # SR-434
-    if verb == "go" and not tokens:
-        return Typed("go")
+    if verb in ("go", "coordinator") and not tokens:    # SR-658: this session coordinates
+        return Typed(verb)
     if verb in ("clarify", "intent") and rest:
         # SR-171, SR-193: the words are the request (intent also opens the loop)
         return Typed(verb, words=" ".join(rest.split()))
