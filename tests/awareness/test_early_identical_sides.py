@@ -57,6 +57,22 @@ def test_the_options_show_the_difference_and_the_stored_words_stay_whole(tmp_pat
     assert "SR-005" in answer.superseded(open_core(main))
 
 
+def test_one_slow_git_write_loses_no_conflict(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    real, writes = inflight._git, []
+
+    def git(root: Path, *args: str, stdin: bytes | None = None) -> tuple[int, bytes]:
+        writes.extend(args[:1] if args[0] == "hash-object" else ())
+        slow = args[0] == "hash-object" and len(writes) == 1
+        return (1, b"") if slow else real(root, *args, stdin=stdin)     # as after a timeout
+
+    main, other = setup(tmp_path)
+    monkeypatch.setattr(inflight, "_git", git)
+    _then(other, "the group is pinned")
+    _then(main, "only the affirmed records are pinned")
+    assert len(_questions(main)) == 1
+
+
 def test_question_shows_a_difference_late_in_a_long_statement(tmp_path: Path) -> None:
     main, other = setup(tmp_path)
     long = "A relay pins the stated records. " * 12

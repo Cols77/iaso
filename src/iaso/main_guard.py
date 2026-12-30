@@ -23,10 +23,18 @@ REASON = ("iaso: edits in main's checkout are refused; do this work on a branch 
           "is not in main yet and name the worktree's folder and branch, and when the work is done "
           "offer to merge it into main. A loop opened here is taken over in the worktree with "
           "iaso intent adopt.")
+HINT = ("this writes in main's checkout. In your reply, tell the user that the change is not in "
+        "main yet and where it is. Work belongs on a branch in a worktree (iaso workcopy makes "
+        "it), landed by merge.")
 IASO_WRITES = frozenset({"capture", "decide", "link", "unlink", "relink", "repin", "proof"})
 PATH_COMMANDS = frozenset({"rm", "mv", "cp", "touch", "mkdir", "chmod", "ln"})
 _BRANCH_MOVES = frozenset({"-b", "-B", "-c", "-C", "--create", "--force-create", "--orphan",
                            "--detach", "-d", "-t", "--track"})
+# shortcut: words, not a reading of the code: where the guard only warns, a write none of them
+# names goes without its hint; it is still refused where the guard blocks
+_WRITES = re.compile(r"write|\bopen\b.*[\"'][rbt]*[wax+][rwbt+]*[\"']|subprocess|shutil|unlink|"
+                     r"os\.(?:system|re(?:move|name|place)|mkdir|makedirs)|"
+                     r"\.(?:rename|touch|mkdir|chmod)\(")
 _REDIRECT = re.compile(r"^(?:[0-9]*|&)(>>?)(.*)$")
 
 
@@ -113,7 +121,8 @@ def _targets(name: str, words: list[str]) -> list[str]:
     return args
 
 
-def _bash_refuses(top: Path, base: Path, words: list[str]) -> bool:
+def _bash_refuses(top: Path, base: Path, words: list[str], inline: bool = True) -> bool:
+    """``inline``: inline Python counts as a write."""
     from iaso.guard import _ASSIGN, _PREFIX_WORDS, _PY, _base, iaso_args
 
     words = list(words)
@@ -131,15 +140,15 @@ def _bash_refuses(top: Path, base: Path, words: list[str]) -> bool:
         return False
     args = iaso_args(words)
     if args is not None:
-        if args[1:2] in (["-h"], ["--help"]) or _records_untracked(top):
-            # direct subcommand help exits during argument parsing; help writes nothing
+        if args[1:2] in (["-h"], ["--help"]) or "--dry-run" in args or _records_untracked(top):
+            # direct subcommand help exits during argument parsing; neither writes anything
             return False
         sub = next((a for a in args if not a.startswith("-")), "")
         return sub in IASO_WRITES or (
             sub == "intent" and any(a == "--quote" or a.startswith("--quote=") for a in args))
     name = _base(words[0]).lower()
     if _PY.match(name):                              # SR-538: inline code (-c, a heredoc) can write
-        return any(w in ("-", "-c") for w in words[1:])
+        return inline and any(w in ("-", "-c") for w in words[1:])
     if name in PATH_COMMANDS or name in ("sed", "tee"):
         return any(_counts(top, base, t) for t in _targets(name, words))
     if name != "git":
@@ -185,8 +194,10 @@ def _counts_dir(directory: Path, top: Path) -> bool:
 
 
 def _bash(root: Path, command: str, cwd: Path) -> bool:
+    from iaso import levels
     from iaso.guard import commands
 
+    inline = bool(_WRITES.search(command)) or levels.level("guard.main", root) == levels.BLOCK
     top: Path | None = None
     known: dict[Path, Path | None] = {}
     base = cwd
@@ -197,7 +208,7 @@ def _bash(root: Path, command: str, cwd: Path) -> bool:
         if base not in known:
             known[base] = main_checkout(base, root)
         top = known[base]
-        if top is not None and _bash_refuses(top, base, words):
+        if top is not None and _bash_refuses(top, base, words, inline):
             return True
     return False
 

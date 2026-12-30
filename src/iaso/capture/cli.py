@@ -371,6 +371,7 @@ def cmd_clarify(command: str, argv: list[str]) -> int:
         import dataclasses
         import json
 
+        from iaso import levels
         from iaso.capture.records import CaptureError
 
         questions = []
@@ -386,7 +387,8 @@ def cmd_clarify(command: str, argv: list[str]) -> int:
         request = " ".join(args.request)
         view = clarify(core, request, questions)
         write_session(core, view, request)
-        emit(dataclasses.asdict(view) if args.as_json else view_lines(view), args.as_json)
+        asks = levels.level("ask.request", core.root) == levels.BLOCK
+        emit(dataclasses.asdict(view) if args.as_json else view_lines(view, asks), args.as_json)
         return 0
 
     return _guarded(act)

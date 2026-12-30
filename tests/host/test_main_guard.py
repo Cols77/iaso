@@ -242,3 +242,19 @@ def test_untracked_iaso_dir_leaves_records_open_in_mains_checkout(main: Path) ->
     assert refused(bash(main, "echo x > src/app.py"))        # code edits stay refused
     code_call = {"file_path": str(main / "src" / "app.py"), "content": "y\n"}
     assert refused(pretool.decide(main, "s1", "Write", code_call, {"cwd": str(main)}))
+
+
+def test_a_command_that_only_reads_brings_no_hint(main: Path) -> None:
+    """Where the guard blocks, inline code stays refused: what it does can't be read for sure."""
+    from iaso import levels
+
+    reads = "python3 - <<'E'\nprint(open('src/app.py').read())\nE"
+    assert refused(bash(main, reads))
+    assert not refused(bash(main, "iaso repin --all-stale --dry-run"))
+    path = levels.machine_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("guard.main: warn\n", encoding="utf-8")
+    assert bash(main, reads) == {} and "warn" not in levels.counts(main)["guard.main"]
+    for code in ("open('src/app.py', 'w')", "Path('a').write_text('')", "os.remove('a')"):
+        bash(main, f"python3 -c \"{code}\"")
+    assert levels.counts(main)["guard.main"]["warn"] == 3

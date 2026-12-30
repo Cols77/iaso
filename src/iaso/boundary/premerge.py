@@ -618,7 +618,8 @@ def check(core: Any, operation: str | None = None, *, hook: str | None = None,
         report = soften(PremergeReport(
             into=labels_of(root, [])[0], operation=operation,
             intent_conflicts=tuple(conflicts), unstaged=unstaged, unreadable=unreadable,
-            settled=settled), root, {"intent_conflicts": conflicts})
+            settled=settled), root, {"intent_conflicts": conflicts},
+            (_git(root, "rev-parse", "HEAD") or "").strip() if hook else "")
         code = 1 if (unstaged or unreadable or settled) else 4 if report.intent_conflicts else 0
         return _with_lines(replace(report, exit=code))
     heads = incoming_heads(root)
@@ -775,7 +776,8 @@ def _checked(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
         "intent_conflicts": conflicts, "contradictions": contradictions,
         # DEC-271: these hold only a merge into the default branch
         **({"outside": left, "failing_tests": untested, "verify_lines": untested and [""],
-            "proofs": proofs, "questions": questions, "unapproved_sets": sets} if main else {})})
+            "proofs": proofs, "questions": questions, "unapproved_sets": sets} if main else {})},
+        " ".join(sha for sha, _ in heads) if hook or operation == "fast-forward" else "")
     held = bool(collisions or unstaged or unreadable or settled or report.owner_holds
                 or report.stale_links or report.untested_links or report.validate_errors
                 or report.untraced or (main and any(map(_record_file, report.outside))))
