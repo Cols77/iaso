@@ -633,7 +633,8 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
             f"{len(held)} question(s) on the records stay open. Settle each yourself and note "
             "your choice in one line: " + "; ".join(held)):
         return EXIT_FINDINGS
-    if _held_earlier(core, path, data, args.intent, STAGES[:STAGES.index(args.stage)]) \
+    if _against_the_owner(core, path, data, args.intent, args.stage) \
+            or _held_earlier(core, path, data, args.intent, STAGES[:STAGES.index(args.stage)]) \
             or _disagreeing(core, path, data, args.intent, args.stage):
         return EXIT_FINDINGS
     if args.stage == "clarify" and sketch.holds(core, args, path, data):
@@ -983,6 +984,29 @@ def _disagreeing(core: Any, path: Path, data: dict[str, Any], intent: str, stage
                                  (f"{a['version']}: {a['verdict']}", "That verdict stands."),
                                  (f"{b['version']}: {b['verdict']}", "That verdict stands.")])
     return True
+
+
+def _against_the_owner(core: Any, path: Path, data: dict[str, Any], intent: str,
+                       stage: str) -> bool:
+    """report-092e2947: whether the gate is held because the judge last ruled that a record of
+    ``intent``, worded as it stands now, contradicts the owner's words. The agent was told once,
+    in passing; a reword (another hash) or a newer ruling settles it."""
+    index = core.index()
+    standing: dict[str, Any] = {}
+    for entry in core.log_read("events", ["verdict"]):
+        standing[str(entry.payload.get("id"))] = entry.payload
+    found = {i: "; ".join(map(str, said["contradicts"]))
+             for i in (intent, *requirements_of(core, intent))
+             if (said := standing.get(i)) and said.get("contradicts") and i in index
+             and said.get("hash") == index[i].hash}
+    return bool(found) and _holds(
+        core, path, data, "gate.contradiction",
+        f"the {stage} gate: {', '.join(found)} against the owner's words",
+        [f"iaso: the {stage} gate does not pass: the owner's words contradict {len(found)} "
+         "record(s). Reword each to agree with them, then judge again:",
+         *(f"  {i}: {why}" for i, why in found.items())],
+        "the owner's words contradict these; reword each to agree with them: "
+        + "; ".join(f"{i} ({why})" for i, why in found.items()))
 
 
 def _held_earlier(core: Any, path: Path, data: dict[str, Any], intent: str,

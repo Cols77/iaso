@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from conftest import shared_remote
 from merge_helpers import commit, git, write
 
 from iaso import cli, levels, log
@@ -41,7 +42,8 @@ def _push(repo: Path, base: str, monkeypatch, capsys, commit: str = "") -> tuple
 
     monkeypatch.setattr(sys, "stdin", io.StringIO(
         f"{commit or 'refs/heads/main'} {commit or _head(repo)} refs/heads/main {base}\n"))
-    code = cli.main(["merge-check", "--hook", "pre-push", "--no-run", "--root", str(repo)])
+    code = cli.main(["merge-check", "--hook", "pre-push", "--no-run", "--root", str(repo),
+                     "--push-url", shared_remote(repo)])
     said = capsys.readouterr()
     return code, said.out + said.err
 

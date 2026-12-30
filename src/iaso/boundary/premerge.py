@@ -188,6 +188,7 @@ def land_hook_text(interpreter: str) -> str:
 # commit yet) starts it too. ``-a`` and ``--no-renames``: neither a "binary" attribute nor a rename
 # hides an entry.
 _OWNER_WORDS = ("owner", "owner-answer", "owner-words", "agent-relayed", "revocation")
+_JUDGE_WORDS = ("auto-judge", "auto-model")     # only a merge and a push look for them
 _OWNER_WORD = f'"({"|".join(_OWNER_WORDS)})"|' + r"\\u00[2-7]"
 _DIFF = ("GIT_NO_REPLACE_OBJECTS=1 git diff-index --cached --quiet -a --no-renames --no-ext-diff "
          "--no-textconv --diff-filter=")
@@ -820,6 +821,13 @@ OWNER_NEXT = ("the owner takes it out with `git restore --source={base} --staged
               "origin as last fetched (a fork left behind: update the fork first)")
 
 
+JUDGE_NEXT = ("  approval entry {path} says iaso's judge gave it on the owner's answers, and "
+              "nothing here shows it did; other machines would count it once it is on the shared "
+              "default branch: take it out with `git restore --source={base} --staged --worktree "
+              "--ignore-skip-worktree-bits -- {path}` on that branch and commit; the judge gives "
+              "it again if it was its own")
+
+
 OWNER_GONE = ("is the owner's, and this takes it away, so an earlier word of theirs could count "
               "again; the owner puts it back with `git restore --source={base} --staged --worktree "
               "--ignore-skip-worktree-bits -- {path}` on that branch and commits, and changes "
@@ -841,7 +849,8 @@ def _entries_at(root: Path, places: Sequence[tuple[str, str]], every: bool = Fal
     them all."""
     import json
 
-    words = [b"\\u00", *(f'"{w}"'.encode() for w in _OWNER_WORDS)]    # a pattern is 10x slower
+    names = (*_OWNER_WORDS, *_JUDGE_WORDS)
+    words = [b"\\u00", *(f'"{w}"'.encode() for w in names)]      # a pattern is 10x slower
     asked = [p for p in places if "\n" not in p[1]]     # iaso names no file so: read as no entry
     done = subprocess.run(["git", "cat-file", "--batch"], cwd=root, capture_output=True,
                           check=True, input="".join(f"{r}:{p}\n" for r, p in asked).encode())
@@ -889,7 +898,8 @@ def owner_entries(root: Path, base: str, tip: str = "HEAD", starts: Sequence[str
     ``landed``: those whose entries need no other proof. ``copy``: this clone's copy of the
     remote's default branch vouches too; not at a push, which asks the remote. An old one with
     no proof is no exception here: ``ownerstore.archive_old`` takes it out of the default branch
-    at the landing, or at the first push, so it holds none (EX-4)."""
+    at the landing, or at the first push, so it holds none (EX-4). An approval of the judge's
+    needs its receipt too (SR-710): a script can log the answer it cites as well."""
     from iaso import ownerstore
 
     root = Path(root)
@@ -913,6 +923,9 @@ def owner_entries(root: Path, base: str, tip: str = "HEAD", starts: Sequence[str
                 kind, "answers when iaso asks again"))
             out[path] = (f"  {kind} entry {path} says it is the owner's; the owner store does "
                          f"not hold it{after}; {following}")
+        elif entry and ownerstore.judges(entry) and not proven(entry, path) \
+                and entry not in _entries_at(root, [(s, path) for s in landed]).values():
+            out[path] = JUDGE_NEXT.format(base=base[:12], path=path)
     for start in (base,) if starts is None else starts:
         for path, _, before, entry in _changed_entries(root, start, tip, "MTD"):
             if not path:

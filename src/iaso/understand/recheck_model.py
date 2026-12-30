@@ -9,7 +9,7 @@ it approves at that version."""
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from typing import Any
 
 from iaso.contracts import LogEntry
@@ -107,14 +107,16 @@ def from_request(entry: LogEntry, core: Any) -> bool:
 
 def cited_answers_problem(payload: Mapping[str, Any], logged: Mapping[str, Mapping[str, Any]],
                           by: str, confirmed: Collection[tuple[str, str]] = (), *,
-                          history: Any = None
-                          ) -> str | None:
+                          history: Any = None,
+                          landed: Callable[[], bool] = lambda: False) -> str | None:
     """Why the answers an approval cites do not carry it, or None. ``logged``: digest ->
     payload of the question-answer entries (and the read path's ``pre-intent`` entries,
     ``via: read``) logged before the approval; ``confirmed``: the ``(id, hash)`` pairs
     approved before it. An answer carries the record at the version asked about or at a
     later wording of a version never confirmed (SR-209 EX-4), never an edit of a confirmed
-    one (SR-248 EX-9)."""
+    one (SR-248 EX-9). An answer stays on the machine it was given on (DEC-116): where one is
+    not on file, the approval stands once it is on the shared main branch (``landed``,
+    SR-537 EX-8), and before that it carries nothing."""
     from iaso.understand.premise import ANSWER_VIA, carries
 
     cited = payload.get("answers")
@@ -123,6 +125,8 @@ def cited_answers_problem(payload: Mapping[str, Any], logged: Mapping[str, Mappi
     asked: list[tuple[str, Mapping[str, Any]]] = []
     for digest in cited:
         answer = logged.get(str(digest))
+        if answer is None and landed():
+            return None
         if answer is None or answer.get("via") not in ANSWER_VIA.values() \
                 or not isinstance(answer.get("asked"), Mapping) \
                 or payload.get("answer_lineage") and (

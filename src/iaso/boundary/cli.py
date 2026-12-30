@@ -130,18 +130,19 @@ def _hook_pre_push(core: Any, run_full: bool, url: str = "") -> int:
 def _owner_held(root: Path, lines: list[str], default_base: str, url: str
                 ) -> list[tuple[str, list[str]]]:
     """SR-539: what holds each pushed ref. ``url``: the remote git pushes to, asked once what its
-    default branch holds; an older hook does not name it, and this clone's copy speaks for it."""
+    default branch holds. Without it git's own report of the pushed branch is what a push to the
+    default branch goes by, and this clone's picture of the remote speaks for the other branches."""
     from iaso.boundary.premerge import owner_holds
-    from iaso.boundary.prepush import ZERO, owner_bases, remote_main
+    from iaso.boundary.prepush import NO_URL, ZERO, owner_bases, remote_main
 
     pushes = any(line.rsplit(" ", 3)[1:2] not in ([], [ZERO]) for line in lines)
     tip, unknown = remote_main(root, url, default_base) if url and pushes else (None, "")
     held = []
     for ref, base, sha, starts, landed in owner_bases(root, lines, default_base, tip):
         why = [f"  {unknown}"] if unknown else owner_holds(
-            root, base, sha, starts, landed, copy=not url)
+            root, base, sha, starts, landed, copy=False)
         if why:                 # one ref may be pushed to two places
-            held.append((ref, why))
+            held.append((ref, why if url else [*why, NO_URL]))
     return held
 
 
@@ -158,16 +159,17 @@ def _check_push(core: Any, run_full: bool, url: str = "") -> int:
     settings = merge_settings(core)
     lines = sys.stdin.read().splitlines()
     # SR-539: every pushed ref is checked for owner words the owner store lacks
-    held = [] if levels.off("merge.owner-words", core.root) else [
-        (ref, why) for ref, why in
-        _owner_held(Path(core.root), lines, str(settings["default_base"]), url)
-        if levels.stop("merge.owner-words", "\n".join(why), core.root, about=ref)]
+    found = [] if levels.off("merge.owner-words", core.root) else [
+        (ref, why, levels.stop("merge.owner-words", "\n".join(why), core.root, about=ref))
+        for ref, why in _owner_held(Path(core.root), lines, str(settings["default_base"]), url)]
+    held = any(stopped for _, _, stopped in found)
     # with each ref, the commit git pushes and where to: the ref can move during the push, and
     # ``git push origin <commit>:main`` names no ref at all
     bases = [(ref, base, *line.rsplit(" ", 3)[1:3]) for line in lines
              for ref, base in hook_bases(Path(core.root), [line], str(settings["default_base"]))]
-    for ref, why in held:
-        print(f"iaso pre-push: {ref}", *why, sep="\n")
+    for ref, why, stopped in found:     # git shows it: no session is told a push's hints
+        print(f"iaso pre-push: {ref}", *why, *([] if stopped else [
+            "  only a hint, the push goes on (merge.owner-words)"]), sep="\n")
     if not bases:
         print("iaso pre-push: no pushed ref with a known base; merge-check skipped")
         return 1 if held else 0
