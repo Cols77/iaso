@@ -18,12 +18,15 @@ pytestmark = pytest.mark.sr("SR-222")
 
 SESSION = "s1"
 DIGEST = "sha256:" + "a" * 64
-RECUR = {"intent": {"quote": "tasks can recur every 3 days", "title": "Recurring tasks",
+SAID = {"who": "staff", "situation": "weekly chores", "hurts": "the list is wrong",
+        "success": "it is right", "out_of_scope": "reminders"}   # SR-630
+RECUR = {"intent": {"problem": SAID, "quote": "tasks can recur every 3 days",
+                    "title": "Recurring tasks",
                     "readback": "A task can recur: it comes back every N days."},
          "requirements": [{"title": "A recurring task comes back after N days",
                            "statement": "A recurring task is created again N days after it "
                                         "is done."}]}
-NO_RECUR = {"intent": {"quote": "recurring tasks should be removed",
+NO_RECUR = {"intent": {"quote": "recurring tasks should be removed", "problem": SAID,
                        "title": "Remove recurring tasks",
                        "readback": "Recurring tasks are removed: no task comes back."},
             "requirements": [{"title": "No task recurs",

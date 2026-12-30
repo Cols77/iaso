@@ -58,6 +58,15 @@ def _write(root: Path | str, intent: str, stage: str) -> None:
     tmp.replace(path)
 
 
+def rename(root: Path | str, old: str, new: str) -> None:
+    """The loop goes on under ``new``, the intent that replaces ``old``; nothing else moves."""
+    path, held = _file(root), _state(root, "")
+    if held.get("intent") == old:
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({**held, "intent": new}), encoding="utf-8")
+        tmp.replace(path)
+
+
 def is_work_copy(root: Path | str) -> bool:
     """A linked work copy (its ``.git`` is a file), not main's checkout."""
     return (Path(root) / ".git").is_file()

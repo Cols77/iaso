@@ -160,6 +160,10 @@ def test_sr397_ex8_case_folder_loads_and_iaso_evaluate_case_runs_it(tmp_path, mo
     task = tasks.load_case(folder)
     assert (task.name, task.requests, task.agent_brief, task.owner_brief) == \
         ("mycase", ["hello"], "", "")
+    assert not task.design and "empty file named design" in proofcheck.BRIEF
+    (folder / "design").touch()
+    task = tasks.load_case(folder)
+    assert task.design
     seen = []
     monkeypatch.setattr("iaso.evaluate.run.run_task", lambda root, t, **kw: seen.append(t))
     assert cli.main(["evaluate", "case", str(folder), "--root", str(tmp_path)]) == 0

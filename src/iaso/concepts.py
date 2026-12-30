@@ -53,6 +53,20 @@ def _save(root: Path, slug: str, head: dict, body: str) -> Path:
     return path
 
 
+def pin(root: Path) -> None:
+    """Pin the records of the notes an agent wrote by hand (it lists their ids, no hash): without
+    it such a note was out of date from its first day."""
+    for slug in slugs(root):
+        note = read(root, slug)
+        if "" in note["explains"].values():
+            now = _hashes(root, list(note["explains"]))
+            _save(root, slug, {"title": note["title"], "summary": note["summary"],
+                               "explains": {i: h or now[i] for i, h in note["explains"].items()
+                                            if h or i in now},
+                               **{k: note[k] for k in ("names", "relations") if note[k]}},
+                  note["body"])
+
+
 def correct(root: Path, slug: str, summary: object, body: object) -> None:
     """The owner's correction of a note's meaning and text (SR-636). The pinned record hashes
     stay, so a note that is out of date still says so."""

@@ -36,7 +36,9 @@ write a case folder (requests.json, owner.md, agent.md, checks/test_*.py) and ru
 iaso set up, sends each request as a headless turn, lets the scripted owner answer the \
 questions, runs the checks and leaves transcript.jsonl (every question put through the \
 question tool and its answer included), score.json and the scratch \
-repository's .iaso/ in the run folder. Otherwise run the proof's command yourself.
+repository's .iaso/ in the run folder. A case draws no design sketch, page or notice unless an \
+empty file named design is in its folder: add it when the proof is about them or about the \
+project's word notes. Otherwise run the proof's command yourself.
 
 Your case must reach what each example's "given" states before it can judge the "then": read \
 the tree's own documentation to learn how that state is reached (the commands its owner types, \
