@@ -128,6 +128,13 @@ def judge_items(core: Any, session: str) -> list[dict[str, Any]]:
             for q in judge.open_questions(core, session)]
 
 
+def _open_items(core: Any, session: str) -> list[dict[str, Any]]:
+    """What the owner may answer in a typed message: the judge's questions and the sketch."""
+    from iaso.understand import sketch
+
+    return [*judge_items(core, session), *sketch.open_item(core, session)]
+
+
 def _label(option: Mapping[str, Any]) -> str:
     return str(option.get("label") or "").replace("(Recommended)", "").strip()
 
@@ -215,7 +222,7 @@ def build(core: Any, session: str, **context: Any) -> Job | None:
         return None
     shown = shown_items(core, str(logged.get("at") or ""))
     questions = [*conflict_items.items(core, str(logged.get("at") or "")),
-                 *judge_items(core, session)]
+                 *_open_items(core, session)]
     from_reply = reply_part(core, str(logged.get("at") or ""))
     if not shown and not questions and not from_reply:
         return None
@@ -238,7 +245,7 @@ def recompute(core: Any, job: Job) -> Mapping[str, Any] | None:
     if logged is None:
         return {"message": {"digest": digest, "text": ""}, "shown": [], "questions": []}
     if job.inputs.get("elsewhere"):     # no reply of that checkout is the one answered
-        open_ = judge_items(core, job.session)
+        open_ = _open_items(core, job.session)
         return {"message": {"digest": logged["digest"], "text": logged["text"]}, "shown": [],
                 "questions": open_, **_reply_to(core, str(logged["digest"]), open_)} \
             if open_ else None
@@ -260,7 +267,7 @@ def recompute(core: Any, job: Job) -> Mapping[str, Any] | None:
                   and index[str(i.get("id"))].hash == i.get("hash")]
         from_reply = {"reply": str(job.inputs["reply"]), "stated": stated} if stated else {}
     questions = [*conflict_items.items(core, str(logged.get("at") or "")),
-                 *judge_items(core, job.session)]
+                 *_open_items(core, job.session)]
     return {"message": {"digest": logged["digest"], "text": logged["text"]},
             "shown": shown, "questions": questions,
             **_reply_to(core, str(logged["digest"]), questions), **from_reply}
@@ -440,7 +447,7 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
         if said == "open":
             asked_item = by_id.get(raw_id) or by_id.get(name) or by_record.get(name)
             if asked_item is not None and raw.get("asks_back") \
-                    and asked_item.get("kind") in ("judge", "conflict"):
+                    and asked_item.get("kind") in ("judge", "conflict", "sketch"):
                 work.notes.append(owner_text.NOT_AN_ANSWER.format(
                     question=asked_item.get("text") or asked_item.get("question"),
                     said=evidence or work.message))
@@ -456,6 +463,10 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
                 conflict_items.apply_choice(
                     work.core, item, _picked(item, raw) or Choice(
                         answer=said, change=raw.get("change")), evidence, digest)
+            continue
+        if item is not None and item.get("kind") == "sketch":
+            if passes and not raw.get("delegated"):     # no choice is recommended to them
+                _answer_sketch(work, job, item, raw, said, str(logged.get("at") or ""))
             continue
         if item is not None:
             if passes and raw.get("delegated"):
@@ -549,6 +560,21 @@ def _answer_judge_question(work: Any, job: Job, item: Mapping[str, Any],
             {"records": list(dict.fromkeys(r["id"] for r in records)),
              # the round reads this message's answer: it does not ask the point right back
              "answered": [work.digest]}, needs=job.id))
+
+
+def _answer_sketch(work: Any, job: Job, item: Mapping[str, Any], raw: Mapping[str, Any],
+                   said: str, at: str) -> None:
+    """The owner answered the design sketch in a typed message: kept as their words, with the
+    choice they made; without one it is a correction. ``said_at`` is when they typed it."""
+    from iaso.understand import judge, sketch
+
+    option = raw.get("option") if raw.get("option") in item["resolutions"] else {
+        "accepted": sketch.MATCHES, "rejected": sketch.REJECTED}.get(said)
+    work.entries.append({"kind": "pre-intent", "payload": {
+        "source": work.digest, "session": job.session, "text": work.message, "said_at": at,
+        "question": item["question"], "options": [], "option": option,
+        "context": judge.context_of(work.core, work.digest), "via": "read",
+        "asked": {"job": job.id, "sketch": item["question"], "records": []}}})
 
 
 def _switch_lines(core: Any, payload: Mapping[str, Any]) -> list[str]:

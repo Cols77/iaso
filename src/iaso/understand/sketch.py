@@ -1,8 +1,9 @@
 """SR-631: the design sketch the owner reacts to before the clarify gate.
 
-The sketch is the first stage of the loop's one design page (SR-632). The owner answers it
-through the question tool; their answer is read back from the log by the question's own words,
-which name the sketch's number, so an answer to an earlier drawing never counts for a later one."""
+The sketch is the first stage of the loop's one design page (SR-632). The owner is asked through
+the question tool; their answer is read back from the log by the question's own words, which name
+the sketch's number, so an answer to an earlier drawing never counts for a later one. An answer
+they type in a message instead counts too, once the reader finds it plain (SR-335)."""
 
 from __future__ import annotations
 
@@ -45,6 +46,37 @@ def due(core: Any, data: Mapping[str, Any], intent: str) -> str:
     return ""
 
 
+def open_item(core: Any, session: str) -> list[dict[str, Any]]:
+    """The drawn sketch the owner has not agreed to, as a question for the reader of a typed
+    message (``read``); none where the owner is not asked."""
+    from iaso import levels
+    from iaso.contracts import Choice
+    from iaso.understand import cmd_intent as loop
+    from iaso.understand import files
+
+    root = Path(core.root)
+    if off(core) or levels.level("gate.sketch", root) != levels.BLOCK:
+        return []
+    asked = [d["sketch"]["question"] for _, d in loop.loops(root, session)
+             if d.get("sketch") and d["sketch"].get("answer") != "matches"
+             and not d.get("handed_to") and not loop._passed(d, "clarify")]
+    return [{"id": f"design-sketch:{n}", "question": q, "kind": "sketch", "text": q,
+             "resolutions": [MATCHES, REJECTED], "record": "", "hash": "",
+             "choices": [files.choice_to_json(Choice(o, "change", o))
+                         for o in (MATCHES, REJECTED)]} for n, q in enumerate(asked, 1)]
+
+
+def _typed(core: Any, held: Mapping[str, Any]) -> tuple[str, str] | None:
+    """When and what the owner last typed about the sketch ``held``, as the reader found it."""
+    from iaso.words import events_of
+
+    found = [(str(e.payload.get("said_at")), str(e.payload.get("option") or e.payload["text"]))
+             for e in events_of(core, ("pre-intent",)) if e.payload.get("via") == "read"
+             and (e.payload.get("asked") or {}).get("sketch") == held["question"]
+             and str(e.payload.get("said_at")) >= held["at"]]
+    return max(found, default=None)
+
+
 def take_answer(core: Any, data: dict[str, Any]) -> None:
     """Keep the owner's latest answer to the current sketch, in the loop and on its design page
     (EX-8). Anything but the two fixed options is a correction."""
@@ -52,9 +84,13 @@ def take_answer(core: Any, data: dict[str, Any]) -> None:
     from iaso.understand import verification
 
     held = data.get("sketch")
-    said = verification.answer(core, held["question"], since=held["at"]) if held else None
-    if said is None:
+    if not held:
         return
+    picked = verification.answered(core, held["question"], since=held["at"])
+    latest = max(filter(None, (picked, _typed(core, held))), key=lambda a: a[0], default=None)
+    if latest is None:
+        return
+    said = latest[1]
     answer = {MATCHES: "matches", REJECTED: "rejected"}.get(said.strip(), "corrected")
     held.update(answer=answer, said=said)
     living.keep_answer(Path(core.root), data["preview_loop"],
@@ -135,6 +171,12 @@ def holds(core: Any, args: argparse.Namespace, path: Path, data: dict[str, Any])
     if off(core) or levels.off("gate.sketch", core.root):
         return False
     take_answer(core, data)
+    if data.get("sketch") and data["sketch"].get("answer") != "matches" \
+            and loop._read_first(core, path.parent.parent.name):
+        from iaso.api import open_core
+
+        core = open_core(core.root)
+        take_answer(core, data)
     held, why = data.get("sketch") or {}, due(core, data, args.intent)
     if held.get("answer") == "matches":
         return False

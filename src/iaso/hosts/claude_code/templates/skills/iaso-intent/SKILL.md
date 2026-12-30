@@ -58,7 +58,9 @@ Stage A, clarify and integrate, until `{iaso} intent gate clarify` passes:
 - The problem comes first, one question per question-tool call, even when the request repeats
   an earlier record (ask that after): who it is for, the situation, what hurts, what success
   looks like, what is out of scope, all five before any detail. Write down only what the owner
-  said; the gate names a topic left out or filled in by you.
+  said; the gate names a topic left out or filled in by you. Where `{iaso} intent open` says
+  the owner is not asked, work them out from their words instead and write down what you
+  assumed.
 - The project's words: read the titles in `.iaso/concepts/`. A project word of the request that
   has no note there, or is meant otherwise than its note says: ask which meaning holds, and
   right after the answer write or correct `.iaso/concepts/<word>.md` (the format is under
