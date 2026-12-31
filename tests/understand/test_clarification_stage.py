@@ -423,6 +423,7 @@ def test_sr570_ex1_the_critic_suggests_at_the_clarify_gate_and_never_blocks(
     text = out.out + out.err
     assert "Let the owner end the stage with go?" in text
     assert "keep my choice" in text.lower()               # the way out of every suggestion
+    assert "ask nothing and go on" in text                # listed, so the passed step stays passed
     assert _loop(intent)["stages"]["clarify"]["state"] == "passed"
     assert WORDS in json.dumps(models.ran("critic")[0].inputs)
 
