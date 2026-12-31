@@ -867,6 +867,7 @@ def _coverage(core: Any, args: argparse.Namespace, path: Path, data: dict[str, A
     left become labelled assumptions in the stage's summary."""
 
     from iaso import levels
+    from iaso.understand import verification
 
     if levels.off("gate.coverage", core.root):
         return False
@@ -883,16 +884,32 @@ def _coverage(core: Any, args: argparse.Namespace, path: Path, data: dict[str, A
         if found is None:
             return False
         found = (_unanswered(core, args.intent) if asked else []) + found
+    raised += [{"what": f.get("what"), "question": f.get("question")} for f in found if not go]
+    details = [f for f in found if f.get("kind") == "detail"]
+    if details:     # the owner, 2026-12-31: "Yes, settle and list them"
+        found = [f for f in found if f not in details]
+        data.setdefault("details", []).extend(
+            {"what": str(f.get("question") or f.get("what")),
+             "choice": str((f.get("options") or ["the usual way"])[0])} for f in details)
+        print("iaso: small edge cases settled the usual way: ask the owner nothing about them, "
+              "leave the records as they are and build them so; the plan's checks list them for "
+              "the owner: " + "; ".join(verification.details(data)[-len(details):]))
     if found and not go:
         data["stages"]["clarify"] = {**data["stages"]["clarify"], "coverage": found}
-        raised += [{"what": f.get("what"), "question": f.get("question")} for f in found]
+        settled = [f for f in found if f.get("kind") == "settle"]
+        ask = [f for f in found if f not in settled]
         if _holds(core, path, data, "gate.coverage",
-                  f"the clarify gate: {len(found)} question(s) for the owner", [
-                f"iaso: the clarify gate does not pass: the records leave {len(found)} part(s) "
-                "uncovered, under-specified or beyond the owner's words. Ask the owner these in "
-                "ONE question-tool call (recommendation first), update the records and judge "
-                "again; when the owner says go, run the gate with --go:",
-                *map(_as_question, found)],
+                  f"the clarify gate: {len(ask)} question(s) for the owner", [
+                *([f"iaso: the clarify gate does not pass: the records leave {len(ask)} part(s) "
+                   "uncovered, under-specified or beyond the owner's words. Ask the owner these "
+                   "in ONE question-tool call (recommendation first), update the records and "
+                   "judge again; when the owner says go, run the gate with --go:",
+                   *map(_as_question, ask)] if ask else []),
+                *(["iaso: the clarify gate does not pass yet: the owner already settled these. "
+                   "Write them down, ask the owner nothing about them, list them in one line of "
+                   "your reply and judge again:",
+                   *(f"  {f.get('what')}: {f.get('question')}" for f in settled)]
+                  if settled else [])],
                 f"the records may leave out or add {len(found)} part(s) of the owner's words; "
                 "decide each and note it: " + "; ".join(str(f.get("what")) for f in found)):
             return True
@@ -964,12 +981,14 @@ def _plan_checks(core: Any, args: argparse.Namespace, path: Path, data: dict[str
 
 
 def _critic(core: Any, args: argparse.Namespace, path: Path, data: dict[str, Any]) -> None:
-    """SR-570: the critic's suggestions are printed as questions; they never hold the gate and a
-    point already raised in this loop is not raised again."""
+    """SR-570: the critic's important suggestions are asked, the others listed for the owner to
+    take or leave; none holds the gate. It speaks once at each gate: an answer changed the
+    records, the gate ran again, and new points at every pass kept a loop from ending."""
     from iaso import levels
     from iaso.understand import critic
 
-    if levels.off("gate.critic", core.root):
+    spoke = data.setdefault("critic_spoke", [])
+    if args.stage in spoke or levels.off("gate.critic", core.root):
         return
     plan = None
     if args.stage == "plan":
@@ -981,11 +1000,16 @@ def _critic(core: Any, args: argparse.Namespace, path: Path, data: dict[str, Any
     fresh = critic.suggest(core, path.parent.parent.name, args.intent,
                            requirements_of(core, args.intent), _since(core, data),
                            plan, raised)
+    if fresh:
+        spoke.append(args.stage)
     for s in fresh:
         raised.append(s.get("point"))
         options = [*map(str, s.get("options") or []), critic.KEEP]
-        said = ("iaso: suggestion: ask the owner this now through the question tool, before you "
-                "go on; the gate does not wait for it, and keeping their choice is an option: "
+        do = ("important suggestion: ask the owner this now through the question tool, before you "
+              "go on; the gate does not wait for it" if s["important"] else
+              "suggestion: list it in your reply for the owner to take or leave, ask nothing and "
+              "go on")
+        said = (f"iaso: {do}; the step stays passed unless they take it: "
                 f"{s.get('question')} options: {' | '.join(options)}")
         if levels.stop("gate.critic", said, core.root, hint=(
                 f"a second model would weigh this; take it or leave it: {s.get('question')}")):

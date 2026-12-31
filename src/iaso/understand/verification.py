@@ -66,10 +66,22 @@ def lines(core: Any, intent: str, data: Mapping[str, Any]) -> list[str]:
         if row.get("summary"):
             line += f" | saw: {row['summary']} (output: {row.get('output') or 'none'})"
         out.append(line)
-    return out
+    return out + details(data)
+
+
+def details(data: Mapping[str, Any]) -> list[str]:
+    """SR-568: the small edge cases settled without the owner, for the list they see."""
+    return [f"D-{n}: {d['what']} -> {d['choice']}"
+            for n, d in enumerate(data.get("details") or (), start=1)]
 
 
 def change(core: Any, intent: str, data: dict[str, Any], rid: str, **fields: Any) -> None:
+    settled = {f"D-{n}": d for n, d in enumerate(data.get("details") or (), start=1)}
+    if rid in settled:
+        if not fields.get("check"):
+            raise ValueError(f"say what the owner wants for {rid} with --check")
+        settled[rid]["choice"] = fields["check"]
+        return
     if rid not in _rows(core, intent):
         raise ValueError(f"{rid} is no requirement or assumption of {intent}")
     if fields.get("by") and fields["by"] not in BY:
@@ -124,6 +136,9 @@ def question(core: Any, intent: str, data: Mapping[str, Any]) -> dict[str, Any]:
         if row.get("summary"):
             text += f" - seen: {row['summary']}"
         rows.append(f"- {text}")
+    if data.get("details"):
+        rows.append("Small details settled the usual way; say which you want otherwise:")
+        rows += [f"- {d['what']} -> {d['choice']}" for d in data["details"]]
     return {"questions": [{
         "question": "Is this how each thing should be checked?\n" + "\n".join(rows),
         "header": "Checks", "multiSelect": False,
