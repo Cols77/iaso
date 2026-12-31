@@ -981,9 +981,9 @@ def _plan_checks(core: Any, args: argparse.Namespace, path: Path, data: dict[str
 
 
 def _critic(core: Any, args: argparse.Namespace, path: Path, data: dict[str, Any]) -> None:
-    """SR-570: the critic's suggestions are listed for the owner to take or leave; they never hold
-    the gate. It speaks once at each gate and asks nothing: an answer changed the records, the
-    gate ran again, and new points at every pass kept a loop from ending."""
+    """SR-570: the critic's important suggestions are asked, the others listed for the owner to
+    take or leave; none holds the gate. It speaks once at each gate: an answer changed the
+    records, the gate ran again, and new points at every pass kept a loop from ending."""
     from iaso import levels
     from iaso.understand import critic
 
@@ -1005,8 +1005,11 @@ def _critic(core: Any, args: argparse.Namespace, path: Path, data: dict[str, Any
     for s in fresh:
         raised.append(s.get("point"))
         options = [*map(str, s.get("options") or []), critic.KEEP]
-        said = ("iaso: suggestion: list it in your reply for the owner to take or leave, ask "
-                "nothing and go on; the step stays passed unless they take it: "
+        do = ("important suggestion: ask the owner this now through the question tool, before you "
+              "go on; the gate does not wait for it" if s["important"] else
+              "suggestion: list it in your reply for the owner to take or leave, ask nothing and "
+              "go on")
+        said = (f"iaso: {do}; the step stays passed unless they take it: "
                 f"{s.get('question')} options: {' | '.join(options)}")
         if levels.stop("gate.critic", said, core.root, hint=(
                 f"a second model would weigh this; take it or leave it: {s.get('question')}")):

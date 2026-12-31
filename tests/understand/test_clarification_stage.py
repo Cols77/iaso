@@ -6,7 +6,7 @@ The model seam is ``iaso.understand.dispatch.configured`` (the one the other jud
 answered by a ``FakeDispatcher`` scripted by job kind: ``coverage`` (clarify gate),
 ``critic`` (both gates), ``planscope`` (plan gate). The answers:
 ``{"findings": [{"kind", "what", "question", "options"}]}`` for coverage and planscope,
-``{"suggestions": [{"point", "question", "options"}]}`` for the critic."""
+``{"suggestions": [{"point", "important", "question", "options"}]}`` for the critic."""
 
 from __future__ import annotations
 
@@ -408,7 +408,8 @@ def test_sr569_ex3_no_overlap_no_fit_question(
 
 # SR-570: the critic ------------------------------------------------------------------------
 
-SUGGEST = {"point": "end the stage with go", "question": "Let the owner end the stage with go?",
+SUGGEST = {"point": "end the stage with go", "important": False,
+           "question": "Let the owner end the stage with go?",
            "options": ["Yes, let them"]}
 
 
@@ -426,6 +427,22 @@ def test_sr570_ex1_the_critic_suggests_at_the_clarify_gate_and_never_blocks(
     assert "ask nothing and go on" in text                # listed, so the passed step stays passed
     assert _loop(intent)["stages"]["clarify"]["state"] == "passed"
     assert WORDS in json.dumps(models.ran("critic")[0].inputs)
+
+
+@pytest.mark.sr("SR-570")
+def test_sr570_an_important_suggestion_is_asked_and_the_others_are_listed(
+        intent: Path, models: FakeDispatcher, tmp_path: Path,
+        capsys: pytest.CaptureFixture) -> None:
+    others = [{**SUGGEST, "point": f"p{n}", "question": f"Suggestion {n}?"} for n in range(3)]
+    models.script = {"coverage": {"findings": []}, "critic": {"suggestions": [
+        *others, {**SUGGEST, "important": True}]}}        # last of four: never the one cut off
+    capsys.readouterr()
+    assert _clarify(intent, tmp_path) == 0                # asked, and still holds nothing
+    out = capsys.readouterr()
+    said = [line for line in (out.out + out.err).splitlines() if "suggestion: " in line]
+    asked = [line for line in said if "through the question tool" in line]
+    assert len(said) == 3 and len(asked) == 1
+    assert "Let the owner end the stage with go?" in asked[0] and "Keep my choice" in asked[0]
 
 
 @pytest.mark.sr("SR-570")
@@ -534,7 +551,8 @@ def test_sr570_ex2_the_critic_suggests_at_the_plan_gate_and_never_blocks(
         capsys: pytest.CaptureFixture) -> None:
     gate = _plan(intent, tmp_path, monkeypatch, BOTH + " A new Selector component.", capsys)
     models.script = {"planscope": {"findings": []},
-                     "critic": {"suggestions": [{"point": "reuse", "options": [],
+                     "critic": {"suggestions": [{"point": "reuse", "important": False,
+                                                 "options": [],
                                                  "question": "Reuse the existing Picker?"}]}}
     capsys.readouterr()
     assert _run(intent, *gate) == 0

@@ -109,7 +109,8 @@ def test_the_problem_topics_are_asked_one_per_question_tool_call():
 
 
 @pytest.mark.sr("SR-570")
-def test_a_suggestion_is_listed_and_the_passed_step_stays_passed():
+def test_only_an_important_suggestion_is_asked_and_the_passed_step_stays_passed():
     skill = " ".join((TEMPLATES / "skills/iaso-intent/SKILL.md").read_text("utf-8").split())
-    assert "A suggestion it prints is listed in your reply and not asked" in skill
+    assert ("An important suggestion it prints is asked before you go on, any other is listed in "
+            "your reply and not asked") in skill
     assert "you go back to it only when the owner takes the suggestion" in skill
