@@ -53,7 +53,7 @@ def test_the_loop_asks_once_with_the_recommended_one_first(
     (question,) = asked["questions"]
     assert WORDS[:40] in question["question"]
     assert [o["label"] for o in question["options"]] == [
-        "Stop only at the merge (Recommended)", "Hints only", "Every check stops"]
+        "Stop only at the merge (Recommended)", "Every check stops", "Hints only"]
     assert "Recommended: Opus builds it." in question["options"][0]["description"]
     assert incomplete_question(asked) == ""
     worker.run_once(open_core(repo), SESSION)

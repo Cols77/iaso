@@ -148,7 +148,7 @@ def read(core: Any, session: str, reader: Callable[..., dict[str, Any]] | None =
         agent="issuereader", schema=READ_SCHEMA, mode="default", tools=selfdebug.READ_ONLY,
         session=session, root=root)
     new = unread(root, guard)
-    _, model = selfdebug._first_model(core.config, None)
+    _, model = selfdebug._first_model(core.config, None, core.root)
     whole = timebox.left()
     for n, issue in enumerate(new):
         if n and whole and (timebox.left() or 0) < whole / 2:

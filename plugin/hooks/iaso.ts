@@ -210,6 +210,11 @@ export function openOverview(io: Io, link: IasoLink): Promise<Ran> {
   return iasoMod(io, link, 'room', { key: link.key }, ['--overview'])
 }
 
+/** The owner pressed the band's loop map button (SR-715): the browser room opens on the loop's page. */
+export function openLoopMap(io: Io, link: IasoLink): Promise<Ran> {
+  return iasoMod(io, link, 'room', { key: link.key }, ['--loop-map'])
+}
+
 /** What iaso said when it refused a pane press (`iaso mod <action>: <reason>` on stderr), '' when
  * it said nothing. */
 export function refusal(ran: Ran): string {

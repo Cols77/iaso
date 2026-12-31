@@ -26,6 +26,29 @@ class BrowserService:
 
         return overview.read(self.root)
 
+    def loop_map(self):
+        """The loop's steps, checks and recipes (SR-715)."""
+        from iaso import looppage
+
+        return looppage.read(self.root)
+
+    def loop(self, which):
+        from iaso import looppage
+
+        return looppage.loop(self.root, which)
+
+    def save_recipe(self, payload):
+        from iaso import looppage
+
+        with self.lock:
+            return looppage.save(self.root, payload)
+
+    def change_loop(self, which, payload):
+        from iaso import looppage
+
+        with self.lock:
+            return looppage.change(self.root, which, payload)
+
     # Studies and the understanding picture (DEC-151): the room's one section. Its
     # buttons correct the picture only; nothing reaches a session as an answer (DEC-152).
     def studies(self):

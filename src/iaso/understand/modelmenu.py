@@ -11,11 +11,16 @@ from typing import Any
 from iaso.contracts import NoModel
 
 
-def pick(part: str | None) -> tuple[str, str] | None:
-    """The owner's (provider, model) for ``part``, else None."""
+def pick(part: str | None, root: Any = None) -> tuple[str, str] | None:
+    """The owner's (provider, model) for ``part``, else None: that of the recipe they picked for
+    the loop open in ``root`` first (SR-713), then the one for this machine."""
+    from iaso import levels
     from iaso.understand.dispatch import providers
 
     part = {"self-fix": "fixer"}.get(part or "", part or "")   # dispatch's role name
+    if root is not None and (own := (levels.loop_recipe(root).get("models") or {}).get(part)):
+        provider, _, model = str(own).partition(":")
+        return provider, model
     named = (providers.owner_settings().get("parts") or {}).get(part)
     if isinstance(named, dict) and named.get("provider") and named.get("model"):
         return str(named["provider"]), str(named["model"])
