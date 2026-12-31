@@ -39,7 +39,7 @@ def intent_line(core: Any, ctx: Mapping[str, Any]) -> Line | None:
     session = ctx.get("session")
     if not session:
         return None
-    from iaso.understand.cmd_intent import STAGES, _passed, loops
+    from iaso.understand.cmd_intent import STAGES, _over, _passed, loops
 
     found = [d for _, d in loops(Path(core.root), str(session))
              if not _passed(d, "build") and not d.get("handed_to")]
@@ -56,7 +56,7 @@ def intent_line(core: Any, ctx: Mapping[str, Any]) -> Line | None:
     tasks = data.get("tasks") if isinstance(data.get("tasks"), Mapping) else {}
     step = str(data.get("step") or "")
     left = [str(x) for x in tasks.get("left") or ()] or [
-        s for s in STAGES if not _passed(data, s) and s != step]
+        s for s in STAGES if not _over(data, s) and s != step]
     now = ""
     if tasks.get("label"):
         total = f"/{tasks['total']}" if tasks.get("total") else ""

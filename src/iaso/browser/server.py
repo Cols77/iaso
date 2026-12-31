@@ -123,6 +123,17 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/overview" and self.command == "GET":
                 self._send(200, service.overview())
                 return
+            if path == "/api/loop" and self.command == "GET":
+                self._send(200, service.loop_map())
+                return
+            if path == "/api/recipes" and self.command == "POST":
+                self._send(200, service.save_recipe(payload))
+                return
+            match = re.fullmatch(r"/api/loop/([0-9a-f]{12})", path)
+            if match:
+                self._send(200, service.loop(match.group(1)) if self.command == "GET"
+                           else service.change_loop(match.group(1), payload))
+                return
             if path == "/api/studies" and self.command == "GET":
                 self._send(200, service.studies())
                 return
@@ -154,7 +165,7 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 return
             self._error(404, "Unknown route")
-        except PermissionError as exc:
+        except (PermissionError, FileExistsError) as exc:
             self._error(409, str(exc))
         except LookupError as exc:
             self._error(404, str(exc))

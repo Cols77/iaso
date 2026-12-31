@@ -22,7 +22,8 @@ for (const surface of SURFACES) {
       expect(await ui.find({ key: 'hide' })).toBeDefined()
       expect(await ui.find({ key: 'chip:settings' })).toBeDefined() // SR-543: the way into the settings pane
       expect(await ui.find({ key: 'chip:overview' })).toBeDefined() // SR-665: the overview page, always one press away
-      expect(await ui.findAll({ type: 'Button' })).toHaveLength(3)
+      expect(await ui.find({ key: 'chip:loopmap' })).toBeDefined() // SR-715: the loop map, one press away
+      expect(await ui.findAll({ type: 'Button' })).toHaveLength(4)
       await ui.unmount()
     })
 
@@ -108,6 +109,28 @@ for (const surface of SURFACES) {
       const ui = await $.ui.mount({ plugin: 'iaso', surface, ...BAND })
       await ui.press({ key: 'chip:overview' })
       expect(w.toasts).toEqual(['iaso could not open the overview in the browser. Try again.'])
+      await ui.unmount()
+    })
+
+    test('SR-715: the loop map button opens the page with the key on stdin, and says so when it cannot', async ($, on) => {
+      let opens = true
+      const w = world({ answer: action => action === 'hello'
+        ? { exitCode: 0, data: { active: true, since: '2026-10-11T12:00:00Z', session: SESSION } }
+        : { exitCode: opens ? 0 : 1, data: opens ? { origin: 'http://127.0.0.1:1', page: 'loop' } : null } })
+      install(on, w)
+      await $.session.start(START)
+      const ui = await $.ui.mount({ plugin: 'iaso', surface, ...BAND })
+      expect(w.runs.filter(r => r.argv.includes('--loop-map'))).toHaveLength(0) // never without the press
+      await ui.press({ key: 'chip:loopmap' })
+      const [ran, ...more] = w.runs.filter(r => r.argv.includes('--loop-map'))
+      expect(more).toHaveLength(0)
+      const key = JSON.parse(ran!.stdin).key
+      expect(key).toMatch(/^[0-9a-f]{64}$/)
+      expect(ran!.argv.join(' ')).not.toContain(key)
+      expect(w.toasts).toEqual([])
+      opens = false
+      await ui.press({ key: 'chip:loopmap' })
+      expect(w.toasts).toEqual(['iaso could not open the loop map in the browser. Try again.'])
       await ui.unmount()
     })
 

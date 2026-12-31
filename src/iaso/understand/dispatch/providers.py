@@ -96,7 +96,8 @@ def resolve(core: Any, session: str | None = None,
     from iaso.understand import modelmenu
 
     named = _named(core, role)
-    if (named_pick := modelmenu.pick(role)):   # SR-481: a named model names its provider
+    # SR-481: a named model names its provider
+    if (named_pick := modelmenu.pick(role, getattr(core, "root", None))):
         # SR-465: a pick lives only in the owner's own settings, so it is as strong as any
         # provider setting: it leads, and the ordered list the settings name stays its fallback
         first = _checked([named_pick[0]], f"understand.parts.{role}")[0]

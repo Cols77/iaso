@@ -21,8 +21,8 @@ import json
 import os
 import re
 import time
-from collections.abc import Iterable, Iterator
-from contextlib import contextmanager
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 BLOCK, WARN, SILENT, OFF = LEVELS = ("block", "warn", "silent", "off")
@@ -90,12 +90,15 @@ PRESETS: dict[str, dict[str, str]] = {
     "trial": {**_HINTS_ONLY, "merge.contradiction": OFF},
     "off": {"*": OFF},
 }
-# what one loop's levels never change: a merge concerns every session, and the owner's word is
+# the names of a settings text that are no check: how it is made, not how one bites
+SETTINGS = ("preset", "models", "snapshot", "recipe")
+# what one loop's levels never relax: a merge concerns every session, and the owner's word is
 # the owner's; the machine's own file can, and so can a profile the owner picked for the loop
 # (``understand.profile``), save for the entries in their name
 MACHINE_ONLY = ("merge.*", "guard.owner-words")
-# in main's checkout, which every session uses, a loop's levels never reach the edit guards either
+# in main's checkout, which every session uses, a loop's levels never relax the edit guards either
 MAIN_TOO = (*MACHINE_ONLY, "guard.*")
+FIXED = ("guard.owner-words", "merge.owner-words")  # the entries in the owner's name
 # a question nobody asks holds nothing: the check on the left is never harder than the one right
 FOLLOWS = {"gate.questions": "ask.judge", "merge.questions": "ask.judge"}
 
@@ -103,7 +106,7 @@ HOST = ""       # who runs iaso now, for the journal; the hook runner sets both
 SESSION = ""
 LOOP_SESSION = ""   # the session a loop command names with --session: that loop's levels count
 MERGING = ""        # the branch whose merge is checked
-_PICKED: dict[tuple[str, str], list[str]] = {}  # the picks for a branch's loops, read once
+_PICKED: dict[tuple[str, str], list[dict[str, str]]] = {}  # a branch's loops' picks
 OPENING: dict[str, str] = {}    # the levels of the loop this very command opens
 HINT_WIDTH = 300
 HINTS_A_CALL = 3
@@ -141,9 +144,7 @@ def _open_loop(root: Path | str) -> tuple[Path, dict] | None:
     loop of the work copy it runs in; in main's checkout, none."""
     from iaso.paths import state_dir
 
-    session = LOOP_SESSION or SESSION or next(
-        filter(None, (os.environ.get(n, "").strip() for n in _SESSION_ENV)), "")
-    session = re.sub(r"[^A-Za-z0-9_-]+", "-", session).strip("-")[:80]
+    session = _session()
     if not session and not _work_copy(root):
         return None
     found = []
@@ -162,20 +163,67 @@ _SESSION_ENV = ("IASO_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID"
                 "CODEX_THREAD_ID")      # ``stale.SESSION_ENV``, without its imports
 
 
+def _session() -> str:
+    session = LOOP_SESSION or SESSION or next(
+        filter(None, (os.environ.get(n, "").strip() for n in _SESSION_ENV)), "")
+    return re.sub(r"[^A-Za-z0-9_-]+", "-", session).strip("-")[:80]
+
+
+def _ended(root: Path | str, session: str) -> Path:
+    from iaso.paths import state_dir
+
+    return state_dir(Path(root)) / "session" / session / "ended-levels.json"
+
+
+def loop_ended(root: Path | str, session: str, held: Mapping[str, str]) -> None:
+    """The loop is done in the middle of a turn: its ``turn.*`` levels hold until that turn is
+    over, else a loop done in one turn never had them. The owner's next message ends it."""
+    if held:
+        path = _ended(root, session)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(dict(held)), encoding="utf-8")
+
+
+def new_turn(root: Path | str, session: str) -> None:
+    if session:
+        _ended(root, session).unlink(missing_ok=True)
+
+
+def _last_turn(root: Path | str) -> dict[str, str]:
+    if not (session := _session()):
+        return {}
+    try:
+        return trusted(json.loads(_ended(root, session).read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return {}
+
+
 def _work_copy(root: Path | str) -> bool:
     return (Path(root) / ".git").is_file()
 
 
 def _loop(root: Path | str) -> dict[str, str]:
     """What this checkout's loop sets. A setting iaso cannot read relaxes nothing: all blocks."""
-    held = OPENING or ((got := _open_loop(root)) and got[1].get("levels")) or {}
+    return trusted(OPENING or ((got := _open_loop(root)) and got[1].get("levels")) or {})
+
+
+def trusted(held: Mapping[str, str]) -> dict[str, str]:
+    """Kept levels read again; what iaso cannot read any more relaxes nothing: all blocks."""
     try:
         return parse(_text(held))
     except (ValueError, AttributeError):
         return {"preset": "full"}
 
 
-def _text(held: dict[str, str]) -> str:
+def loop_recipe(root: Path | str) -> dict:
+    """What the recipe the owner picked for this checkout's loop sets beside its levels:
+    ``models`` by part and the steps to ``skip`` (``iaso.recipes``)."""
+    got = _open_loop(root)
+    held = got[1].get("recipe") if got else None
+    return held if isinstance(held, dict) else {}
+
+
+def _text(held: Mapping[str, str]) -> str:
     return "".join(f"{k}: {v}\n" for k, v in held.items())
 
 
@@ -195,14 +243,15 @@ def _covers(pattern: str, name: str) -> bool:
 
 def parse(text: str) -> dict[str, str]:
     """``{name, family or *: level}`` of a settings text, one ``name: level`` a line; ``preset``
-    takes a preset's name, ``models`` says what the loop runs on, and ``snapshot: on`` keeps the
+    takes a preset's name, ``models`` says what the loop runs on, ``recipe`` names the one the owner
+    picked for it (``iaso.recipes``), and ``snapshot: on`` keeps the
     exact files of each stop (``_files``)."""
     out: dict[str, str] = {}
     for line in text.splitlines():
         key, colon, value = (part.strip() for part in line.split("#")[0].partition(":"))
         if not (key or colon):
             continue
-        if not (key == "models" or (key == "preset" and value in PRESETS)
+        if not (key in ("models", "recipe") or (key == "preset" and value in PRESETS)
                 or (key == "snapshot" and value in ("on", "off"))
                 or (_known(key) and value in LEVELS)):
             raise Unreadable(f"iaso can't read this line, so nothing is relaxed: {line.strip()}")
@@ -240,13 +289,28 @@ def level(name: str, root: Path | str) -> str:
     if name not in CHECKS:
         raise KeyError(name)
     machines = any(_covers(p, name) for p in (MACHINE_ONLY if _work_copy(root) else MAIN_TOO))
-    loop, machine = {} if machines else _loop(root), _safe(machine_file())
-    loops = [loop]
+    loop, machine = _loop(root), _safe(machine_file())
+    if not loop and name.startswith("turn."):
+        loop, machines = _last_turn(root), True
+    # where the machine decides, a loop's own level still counts when it is the harder one
+    loops = [{}, loop] if machines else [loop]
     if name.startswith("merge.") and name != "merge.owner-words":
         # each loop's work keeps the owner's pick for it; one without a pick, the machine's
-        loops = [{"preset": p} if p else {} for p in _picks(root)] or loops
+        # a named branch no loop is known of is not this session's loop's work either
+        loops = _picks(root) or ([{}] if MERGING else loops)
+    return _hardest(name, loops, machine)
+
+
+def _hardest(name: str, loops: Iterable[Mapping[str, str]], machine: Mapping[str, str]) -> str:
+    loops = list(loops)
     return max((min((_of(held, n) or _of(machine, n) or BLOCK for held in loops),
                     key=LEVELS.index) for n in (name, FOLLOWS.get(name)) if n), key=LEVELS.index)
+
+
+def under(held: Mapping[str, str]) -> dict[str, str]:
+    """Every check's level for a loop set to ``held`` on this machine."""
+    machine = _safe(machine_file())
+    return {n: _hardest(n, [{}, held] if n in FIXED else [held], machine) for n in CHECKS}
 
 
 @contextmanager
@@ -261,7 +325,7 @@ def merging(branch: str) -> Iterator[None]:
         MERGING = before
 
 
-def _picks(root: Path | str) -> list[str]:
+def _picks(root: Path | str) -> list[dict[str, str]]:
     key = (str(root), MERGING)
     if key not in _PICKED:
         from iaso.understand import profile
@@ -281,7 +345,7 @@ def machine() -> tuple[str, int]:
     or families have a level of their own. ``Unreadable`` when a line makes no sense."""
     held = settings(machine_file())
     return ("" if "*" in held else held.get("preset", "full"),
-            len(held.keys() - {"preset", "*", "models", "snapshot"}))
+            len(held.keys() - {"*", *SETTINGS}))
 
 
 def set_machine(preset: str) -> None:
@@ -379,7 +443,7 @@ def _note(name: str, at: str, reason: str, root: Path | str, about: str = "") ->
     shortcut: the file only grows, one short line a stop; cut it when a machine's passes 50 MB."""
     loop = _loop(root)
     row = {"check": name, "level": at, "models": loop.get("models", ""),
-           "profile": loop.get("preset") or machine_preset(),
+           "profile": loop.get("recipe") or loop.get("preset") or machine_preset(),
            "copy": Path(root).name, "about": about, "why": reason[:2000], "same": _same(reason)}
     if _safe(machine_file()).get("snapshot") == "on":
         row["files"] = _files(root)
@@ -455,6 +519,9 @@ def asked(lines: Iterable[str], models: str = "") -> dict[str, str]:
     rows = [f"preset: {line}" if line in PRESETS else line.replace("=", ": ", 1)
             for line in lines]
     held = parse("\n".join([*rows, *([f"models: {models}"] if models else [])]))
+    if "recipe" in held:
+        raise ValueError("a recipe is the owner's pick for a loop: recommend it with "
+                         "iaso intent open --profile <its name>")
     fixed = [k for k in held if k in CHECKS and any(_covers(p, k) for p in MACHINE_ONLY)
              or k in MACHINE_ONLY]
     if fixed:
@@ -510,6 +577,27 @@ def clear_loop(root: Path | str) -> None:
                 write_json_atomic(path, data)
         except (OSError, ValueError, AttributeError):
             continue
+
+
+def happened(root: Path | str, session: str, since: str) -> list[dict]:
+    """What the checks did in ``session`` from ``since`` on, oldest first.
+    shortcut: the last 4 MB of the journal; a loop with more shows its latest only."""
+    path, rows = journal(root), []
+    try:
+        with path.open("rb") as handle:
+            handle.seek(max(0, path.stat().st_size - 4_000_000))
+            lines = handle.read().decode("utf-8", "replace").splitlines()
+    except (OSError, AttributeError):
+        return []
+    for line in lines:
+        if f'"{session}"' not in line or '"check"' not in line:
+            continue
+        with suppress(ValueError):      # a line cut by the 4 MB, or by a killed process
+            row = json.loads(line)
+            if row.get("session") == session and str(row.get("at")) >= since \
+                    and row.get("check") in CHECKS:
+                rows.append(row)
+    return rows
 
 
 def _rows(root: Path | str) -> Iterator[dict]:
