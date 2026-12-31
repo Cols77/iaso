@@ -120,8 +120,8 @@ Stage A, clarify and integrate, until `{iaso} intent gate clarify` passes:
   (high), "may change" flags with no decision and no supersedes link (medium), weak edges from
   `{iaso} align` (low). Fix and judge again until only low remain, then `{iaso} intent gate
   clarify --findings <file>`. An important suggestion it prints is asked before you go on, any
-  other is listed in your reply and not asked: the step stays passed, and you go back to it only
-  when the owner takes the suggestion.
+  other is listed in your reply and not asked: the step stays passed, and you go back to it
+  only when the owner takes the suggestion.
 
 Stage B, update records and plans, only once `{iaso} intent status` shows clarify passed,
 until `{iaso} intent gate plan` passes: apply the record updates (`{iaso} relink` moves
