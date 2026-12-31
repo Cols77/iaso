@@ -40,9 +40,10 @@ def proof_lists(rows: Sequence[Mapping[str, Any]],
     ``unchecked_line(row)`` each)."""
     failed = [r for r in rows if r.get("reason")]
     unchecked = [r for r in rows if not r.get("reason")]
-    return [owner_text.PREMERGE_PROOFS_FAILED.format(n=len(failed)),
+    return [*([owner_text.PREMERGE_PROOFS_FAILED.format(n=len(failed))] if failed else []),
             *(owner_text.PREMERGE_PROOF_FAILED.format(**r) for r in failed),
-            owner_text.PREMERGE_PROOFS_UNCHECKED.format(n=len(unchecked)),
+            *([owner_text.PREMERGE_PROOFS_UNCHECKED.format(n=len(unchecked))]
+              if unchecked else []),
             *("  " + unchecked_line(r) for r in unchecked),
             owner_text.PREMERGE_PROOFS_ASK.format(failed=len(failed), unchecked=len(unchecked))]
 
