@@ -114,6 +114,18 @@ environment (HERMES_HOME). Never read, print or copy any key.
 """
 
 
+# report-3f272f4d: a case for a plain check verifies code the evaluator never saw
+CASE_ONLY = ("starts a fresh agent in a new, empty scratch repository, and its checks see only "
+             "what that agent builds there. So run a case only when the proof is about how an "
+             "agent works with iaso. ")
+CODEX_BRIEF = f"""
+A case (`iaso evaluate case`) never tests the built tree by itself: it {CASE_ONLY}For any other \
+proof (a command, the project's tests, what its functions return), run the check yourself on a \
+copy of the built tree in your working folder. Add --built-tree to the case command only when \
+the proof is about the built code itself, so the case's agent must work on it.
+"""
+
+
 def hermes_brief(workspace: Path, root: Path, model: str, host: str = "hermes") -> str:
     """report-122cf13b: the Hermes evaluator has no sandbox and no ``--add-dir``, so the brief
     names its workspace and gives case folders and ``--runs-dir`` as absolute paths under it;
@@ -134,9 +146,7 @@ def hermes_brief(workspace: Path, root: Path, model: str, host: str = "hermes") 
             f"Your own copy of the built tree is already at {workspace}/tree. ")
     copy = (made + f"That copy is what you judge. A case "
             f"(`iaso evaluate case`) never tests the built tree or your copy by itself: it "
-            f"starts a fresh agent in a new, empty scratch repository, and its checks see only "
-            f"what that agent builds there. So run a case only when the proof is about how an "
-            f"agent works with iaso. For any other proof (a command, the project's tests, what "
+            f"{CASE_ONLY}For any other proof (a command, the project's tests, what "
             f"its functions return), run the check yourself on your copy, with python, python3 "
             f"or pytest and paths into {workspace}/tree. Add --built-tree to the case command only "
             f"when the proof is about the built code itself, so the case's agent must work on "
@@ -426,7 +436,7 @@ def _evaluate(root: Path, name: str, subject: str, model: str, minutes: int, cla
             if uncopied := _uncopied(root):
                 message += f" Not in your copy, because they are not committed: {uncopied}."
         else:
-            system = BRIEF + live(root, binary, env, "codex" if codex else "claude")
+            system = BRIEF + CODEX_BRIEF + live(root, binary, env, "codex")
             message = f"{subject}\nThe built tree is at {root}."
         from iaso.config import load_config, model_of
         from iaso.judgment.decider import credential_env

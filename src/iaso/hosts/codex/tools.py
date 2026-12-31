@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import contextlib
-import io
 import json
 from pathlib import Path
 from typing import Any
 
 from iaso.hosts import neutral
-from iaso.hosts.claude_code import ask_gate, question_answer
 
 
 def _answers(data: dict[str, Any]) -> dict[str, str]:
@@ -69,10 +67,8 @@ def run(event: str, data: dict[str, Any], *, root: str | None, start: float) -> 
         return code
     if data.get("hook_event_name") != "PostToolUse":
         return 0
-    if tool == ask_gate.STAND_IN_TOOL:   # DEC-407: a headless run's scripted owner answered
-        # question_answer ignores it outside the stand-in session (SR-210)
-        return question_answer.main(stdin=io.StringIO(json.dumps(data)), root=root,
-                                    watchdog=True, start=start)
+    if tool == neutral.STAND_IN_TOOL:
+        return neutral.run_stand_in_answer(data, root=root, start=start)
     if tool != "request_user_input":
         return 0
     selected = _answers(data)

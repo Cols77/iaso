@@ -132,6 +132,8 @@ def test_ex1_proof_evaluator_gives_its_verdict_on_a_fresh_codex_session(
     assert Path(rows[0]["report"]).is_file()           # the report is recorded
     starts = codex_starts(codex_session)
     assert len(starts) == 1 and "resume" not in starts[0]["argv"]    # one fresh session
+    # report-3f272f4d on Codex: a plain check runs on a copy, not in a case's empty repository
+    assert "run a case only when the proof is about how an agent" in starts[0]["stdin"]
     assert claude_starts(codex_session) == 0
 
 

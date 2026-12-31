@@ -25,7 +25,6 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from iaso.hosts.claude_code import ask_gate
 from iaso.hosts.common import (
     MARKER_NAME,
     InstallError,
@@ -48,13 +47,14 @@ from iaso.hosts.common import (
     upsert_block,
     write_file,
 )
+from iaso.hosts.neutral import STAND_IN_TOOL
 
 HOST = "codex"
 EVENTS = (("SessionStart", "session-start"), ("UserPromptSubmit", "prompt"),
           ("PreToolUse", "pre-tool"), ("PostToolUse", "question-answer"),
           ("Stop", "stop"))
 MATCHERS = {"PreToolUse": "^(Bash|apply_patch)$", "PostToolUse": "^request_user_input$"}
-STAND_IN_MATCHER = f"^{ask_gate.STAND_IN_TOOL}$"
+STAND_IN_MATCHER = f"^{STAND_IN_TOOL}$"
 TOML_BEGIN = "# >>> iaso (iaso hosts install codex) >>>"
 TOML_END = "# <<< iaso <<<"
 # SR-310: above the watchdog's hard limit (90 s) plus the stop grace, as the Claude plugin's hooks;
