@@ -325,3 +325,13 @@ def test_ex2_the_stand_in_owner_reaches_its_model_from_behind_a_proxy(
     passed = flags.split(".env_vars=")[1]
     assert '"HTTPS_PROXY"' in passed and '"https_proxy"' in passed
     assert "secret" not in flags                       # by name: never on the command line
+
+
+@pytest.mark.sr("SR-466")
+def test_a_verdict_followed_by_a_stray_newline_mark_still_counts(tmp_path) -> None:
+    file = tmp_path / "verdict.json"
+    good = json.dumps({"verdict": "verified", "checked": "make check", "summary": "11 passed"})
+    file.write_text(good + "\\n", encoding="utf-8")        # backslash and n, not a line break
+    assert proofcheck._read_verdict(tmp_path) == ("verified", "11 passed", "make check", False)
+    file.write_text(good[:-5], encoding="utf-8")            # cut short: no verdict
+    assert proofcheck._read_verdict(tmp_path)[0] == "could not check"

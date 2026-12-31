@@ -229,7 +229,9 @@ def _read_verdict(workspace: Path) -> tuple[str, str, str, bool]:
     """The verdict, what the evaluator saw, what its case checked, and whether it could not
     check from its own sandbox limit (DEC-620)."""
     try:
-        data = json.loads((workspace / "verdict.json").read_text(encoding="utf-8"))
+        # only the object counts: a small model leaves an escaped newline after a good verdict
+        data, _ = json.JSONDecoder().raw_decode(
+            (workspace / "verdict.json").read_text(encoding="utf-8").strip())
         verdict, summary = data["verdict"], str(data["summary"]).strip()
         checked = str(data.get("checked") or "").strip()
         limit = data.get("limit") is True
