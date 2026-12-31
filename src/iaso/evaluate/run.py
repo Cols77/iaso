@@ -153,6 +153,7 @@ def scratch_repo(parent: Path, host: Path | None = None, *, agent: str = "claude
         from iaso.hosts.codex import install as codex_install
 
         codex_install.install(root)
+        codex_install.hear_stand_in(root)
         return root
     if agent == "hermes":   # SR-477: iaso installed for Hermes; the judge answers through it too
         from iaso.hosts.hermes import install as hermes_install
@@ -263,9 +264,13 @@ def codex_turn(binary: str, scratch: Path, message: str, *, model: str, session_
     leads the first message (Codex has no system-prompt flag); ``ask`` gives the agent the
     stand-in question tool as an MCP server. ``max_turns`` has no Codex counterpart."""
     with tempfile.TemporaryDirectory(prefix="iaso-ask-") as folder:
-        config, extra = Path(folder), []
+        # Codex runs a folder's hooks only when the folder is trusted, and skips them with a
+        # warning otherwise: the scratch repository, whose hooks iaso just wrote, is, for this call
+        config = Path(folder)
+        extra = ["-c", f"projects={{{_toml(str(scratch.resolve()))}={{trust_level=\"trusted\"}}}}"]
         if ask:
-            extra = _codex_stand_in(config, ask)
+            extra += _codex_stand_in(config, ask)
+            env = {**(os.environ if env is None else env), ask_gate.STAND_IN_ENV: "1"}
             system += (f"\n\nTo ask the owner a question, call the {ask_gate.STAND_IN_NAME} tool "
                        "of the iaso_ask server; the owner answers at once. Never write a "
                        "question for the owner into your reply.")
@@ -277,6 +282,12 @@ def codex_turn(binary: str, scratch: Path, message: str, *, model: str, session_
 
 def _toml(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False)   # a JSON string, list or number is TOML too
+
+
+# Codex gives a tool server few of its variables: without these the stand-in owner, a model call of
+# its own, never answers on a machine behind a proxy. Passed by name: a value may hold a password
+PROXY_VARS = [n for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY")
+              for n in (name, name.lower())]
 
 
 def _codex_stand_in(folder: Path, ask: dict[str, str]) -> list[str]:
@@ -296,6 +307,7 @@ def _codex_stand_in(folder: Path, ask: dict[str, str]) -> list[str]:
     return ["-c", f"{name}.command={_toml(sys.executable)}",
             "-c", f'{name}.args=["-m", "iaso.evaluate.ask_server"]',
             "-c", f"{name}.env={inline}",
+            "-c", f"{name}.env_vars={_toml(PROXY_VARS)}",
             # a headless call has nobody to approve the tool: this one tool server is allowed
             "-c", f'{name}.default_tools_approval_mode="approve"']
 

@@ -65,7 +65,11 @@ def run(event: str, data: dict[str, Any], *, root: str | None, start: float) -> 
         if tool == "Bash" and "iaso" in command:
             _reserve_ids(root)
         return code
-    if data.get("hook_event_name") != "PostToolUse" or tool != "request_user_input":
+    if data.get("hook_event_name") != "PostToolUse":
+        return 0
+    if tool == neutral.STAND_IN_TOOL:
+        return neutral.run_stand_in_answer(data, root=root, start=start)
+    if tool != "request_user_input":
         return 0
     selected = _answers(data)
     if not selected:

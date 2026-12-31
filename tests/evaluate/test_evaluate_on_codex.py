@@ -132,6 +132,8 @@ def test_ex1_proof_evaluator_gives_its_verdict_on_a_fresh_codex_session(
     assert Path(rows[0]["report"]).is_file()           # the report is recorded
     starts = codex_starts(codex_session)
     assert len(starts) == 1 and "resume" not in starts[0]["argv"]    # one fresh session
+    # report-3f272f4d on Codex: a plain check runs on a copy, not in a case's empty repository
+    assert "run a case only when the proof is about how an agent" in starts[0]["stdin"]
     assert claude_starts(codex_session) == 0
 
 
@@ -242,6 +244,9 @@ def test_ex2_the_scratch_repository_is_set_up_for_codex(built, codex_session, tm
                  runs_dir=tmp_path / "runs", limits={"exchanges": 3})
     (start,) = codex_starts(codex_session)
     assert ".codex" in start["files"] and "AGENTS.md" in start["files"]
+    # Codex runs no hook of a folder it does not trust
+    trusted = next(a for a in start["argv"] if a.startswith("projects="))
+    assert trusted.endswith('={trust_level="trusted"}}') and "scratch" in trusted
 
 
 @pytest.mark.sr("SR-463")
@@ -312,3 +317,23 @@ def test_only_new_empty_sandbox_folders_are_removed_from_the_temporary_folder(tm
     (tmp_path / ".agents" / "kept").write_text("x", encoding="utf-8")
     run.remove_leftovers(absent)
     assert sorted(p.name for p in tmp_path.iterdir()) == [".agents", ".codex"]
+
+
+@pytest.mark.sr("SR-466")
+def test_ex2_the_stand_in_owner_reaches_its_model_from_behind_a_proxy(
+        monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("HTTPS_PROXY", "http://user:secret@proxy:3128")
+    flags = " ".join(run._codex_stand_in(tmp_path, {}))
+    passed = flags.split(".env_vars=")[1]
+    assert '"HTTPS_PROXY"' in passed and '"https_proxy"' in passed
+    assert "secret" not in flags                       # by name: never on the command line
+
+
+@pytest.mark.sr("SR-466")
+def test_a_verdict_followed_by_a_stray_newline_mark_still_counts(tmp_path) -> None:
+    file = tmp_path / "verdict.json"
+    good = json.dumps({"verdict": "verified", "checked": "make check", "summary": "11 passed"})
+    file.write_text(good + "\\n", encoding="utf-8")        # backslash and n, not a line break
+    assert proofcheck._read_verdict(tmp_path) == ("verified", "11 passed", "make check", False)
+    file.write_text(good[:-5], encoding="utf-8")            # cut short: no verdict
+    assert proofcheck._read_verdict(tmp_path)[0] == "could not check"
