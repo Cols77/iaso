@@ -50,6 +50,14 @@ def checked_links(core: Any, raw: Any, plan: Any, request: str | None) -> list[t
         if (known_request and known_request != request
                 or not known_request and payload.get("session") != session):
             raise CaptureError("answer link must belong to this request")
+        if payload.get("non_answer") and isinstance(payload.get("reading"), dict):
+            # an unsure reading is nobody's answer (SR-468), and where the owner is not asked to
+            # confirm it the agent was told to decide: say how to go on
+            raise CaptureError(
+                f"this reply cannot support a record: link {n} names a reply iaso's reader was "
+                "not sure of. Drop that answer link and capture without it, and note in one "
+                "line of your reply how you took the owner's words"
+            )
         if (
             payload.get("non_answer")
             or payload.get("proof")
