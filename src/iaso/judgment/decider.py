@@ -685,7 +685,7 @@ def open_decider(core: Any, config: Any, *, hook: bool, thresholds: Thresholds) 
     validated = decider.get("validated_against")
     from iaso.understand import modelmenu
 
-    if (owned := modelmenu.pick("judge")) and owned[0] == "openrouter":
+    if (owned := modelmenu.pick("judge", getattr(core, "root", None))) and owned[0] == "openrouter":
         decider["model"] = owned[1]     # SR-481: the owner's pick in the model menu
     return DeciderBackend(core, client, model=str(decider.get("model") or DEFAULT_MODEL_ALIAS),
                       validated_against=str(validated) if validated else None,

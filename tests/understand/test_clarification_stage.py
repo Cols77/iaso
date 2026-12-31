@@ -6,7 +6,7 @@ The model seam is ``iaso.understand.dispatch.configured`` (the one the other jud
 answered by a ``FakeDispatcher`` scripted by job kind: ``coverage`` (clarify gate),
 ``critic`` (both gates), ``planscope`` (plan gate). The answers:
 ``{"findings": [{"kind", "what", "question", "options"}]}`` for coverage and planscope,
-``{"suggestions": [{"point", "question", "options"}]}`` for the critic."""
+``{"suggestions": [{"point", "important", "question", "options"}]}`` for the critic."""
 
 from __future__ import annotations
 
@@ -155,6 +155,56 @@ def test_sr568_ex3_the_findings_of_a_round_reach_the_owner_at_once(
     out = capsys.readouterr()
     assert all(f"Q: gap {n}?" in out.err + out.out for n in ("one", "two", "three"))
     assert len(models.ran("coverage")) == 1
+
+
+@pytest.mark.sr("SR-568")
+def test_sr568_what_the_owner_already_settled_goes_to_the_agent_not_to_them(
+        intent: Path, models: FakeDispatcher, tmp_path: Path,
+        capsys: pytest.CaptureFixture) -> None:
+    note = _gaps("same tag has no note", kind="settle")
+    models.script = {"coverage": {"findings": [*_gaps("gap one")["findings"], *note["findings"]]}}
+    capsys.readouterr()
+    assert _clarify(intent, tmp_path) == 1
+    said = capsys.readouterr()
+    owners, agents = (said.err + said.out).split("the owner already settled these")
+    assert "gap one" in owners and "same tag" not in owners
+    assert "same tag has no note" in agents and "gap one" not in agents
+    models.script = {"coverage": note}      # only that is left: no question for the owner at all
+    assert _clarify(intent, tmp_path) == 1
+    said = capsys.readouterr()
+    assert "Ask the owner" not in said.err + said.out
+    assert "ask the owner nothing about them" in said.err + said.out
+
+
+@pytest.mark.sr("SR-568")
+def test_sr568_a_small_edge_case_is_settled_and_in_the_plan_the_owner_sees(
+        intent: Path, models: FakeDispatcher, tmp_path: Path,
+        capsys: pytest.CaptureFixture) -> None:
+    detail = {"kind": "detail", "what": "spaces", "question": "Spaces around a searched word",
+              "options": ["Ignored"]}
+    models.script = {"coverage": {"findings": [detail]}}
+    capsys.readouterr()
+    assert _clarify(intent, tmp_path) == 0                  # it holds nothing, asks nothing
+    said = "".join(capsys.readouterr())
+    assert "Spaces around a searched word -> Ignored" in said and "Ask the owner" not in said
+    assert _run(intent, "verify", "--intent", "INT-001", "--show") == 0
+    shown = capsys.readouterr().out
+    asked = json.loads(shown.splitlines()[-1])["questions"][0]["question"]
+    assert "- Spaces around a searched word -> Ignored" in asked
+    assert _run(intent, "verify", "--intent", "INT-001", "--line", "D-1",
+                "--check", "They count") == 0
+    capsys.readouterr()
+    assert _run(intent, "verify", "--intent", "INT-001", "--show") == 0
+    assert "-> They count" in capsys.readouterr().out       # the owner's correction
+
+
+@pytest.mark.sr("SR-568")
+def test_sr568_what_a_small_edge_case_may_never_be_is_said_to_the_judge_and_the_agent() -> None:
+    skills = REPO_SRC / "hosts/claude_code/templates/skills/iaso-records/references/exploring.md"
+    for told in (REPO_SRC / "understand/agents/coverage.md", skills):
+        text = " ".join(told.read_text("utf-8").split())
+        assert "one usual answer" in text and "easy to change later" in text
+        assert all(w in text for w in ("lose data", "cost money", "touch security"))
 
 
 @pytest.mark.sr("SR-568")
@@ -358,7 +408,8 @@ def test_sr569_ex3_no_overlap_no_fit_question(
 
 # SR-570: the critic ------------------------------------------------------------------------
 
-SUGGEST = {"point": "end the stage with go", "question": "Let the owner end the stage with go?",
+SUGGEST = {"point": "end the stage with go", "important": False,
+           "question": "Let the owner end the stage with go?",
            "options": ["Yes, let them"]}
 
 
@@ -373,8 +424,25 @@ def test_sr570_ex1_the_critic_suggests_at_the_clarify_gate_and_never_blocks(
     text = out.out + out.err
     assert "Let the owner end the stage with go?" in text
     assert "keep my choice" in text.lower()               # the way out of every suggestion
+    assert "ask nothing and go on" in text                # listed, so the passed step stays passed
     assert _loop(intent)["stages"]["clarify"]["state"] == "passed"
     assert WORDS in json.dumps(models.ran("critic")[0].inputs)
+
+
+@pytest.mark.sr("SR-570")
+def test_sr570_an_important_suggestion_is_asked_and_the_others_are_listed(
+        intent: Path, models: FakeDispatcher, tmp_path: Path,
+        capsys: pytest.CaptureFixture) -> None:
+    others = [{**SUGGEST, "point": f"p{n}", "question": f"Suggestion {n}?"} for n in range(3)]
+    models.script = {"coverage": {"findings": []}, "critic": {"suggestions": [
+        *others, {**SUGGEST, "important": True}]}}        # last of four: never the one cut off
+    capsys.readouterr()
+    assert _clarify(intent, tmp_path) == 0                # asked, and still holds nothing
+    out = capsys.readouterr()
+    said = [line for line in (out.out + out.err).splitlines() if "suggestion: " in line]
+    asked = [line for line in said if "through the question tool" in line]
+    assert len(said) == 3 and len(asked) == 1
+    assert "Let the owner end the stage with go?" in asked[0] and "Keep my choice" in asked[0]
 
 
 @pytest.mark.sr("SR-570")
@@ -383,11 +451,13 @@ def test_sr570_ex3_a_kept_choice_is_not_raised_again_in_the_loop(
         capsys: pytest.CaptureFixture) -> None:
     models.script = {"coverage": {"findings": []}, "critic": {"suggestions": [SUGGEST]}}
     assert _clarify(intent, tmp_path) == 0
+    models.script["critic"] = {"suggestions": [
+        SUGGEST, {**SUGGEST, "point": "another", "question": "And one more thing?"}]}
     capsys.readouterr()
     assert _clarify(intent, tmp_path) == 0
     out = capsys.readouterr()
     assert "Let the owner end the stage with go?" not in out.out + out.err
-    assert len(models.ran("critic")) == 2                 # it ran again; it stayed quiet
+    assert "And one more thing?" not in out.out + out.err  # it spoke at this gate already
 
 
 @pytest.mark.sr("SR-570")
@@ -481,7 +551,8 @@ def test_sr570_ex2_the_critic_suggests_at_the_plan_gate_and_never_blocks(
         capsys: pytest.CaptureFixture) -> None:
     gate = _plan(intent, tmp_path, monkeypatch, BOTH + " A new Selector component.", capsys)
     models.script = {"planscope": {"findings": []},
-                     "critic": {"suggestions": [{"point": "reuse", "options": [],
+                     "critic": {"suggestions": [{"point": "reuse", "important": False,
+                                                 "options": [],
                                                  "question": "Reuse the existing Picker?"}]}}
     capsys.readouterr()
     assert _run(intent, *gate) == 0
@@ -542,6 +613,9 @@ def test_sr634_ex2_ex3_the_judge_reads_the_design_and_its_finding_reaches_the_ow
     assert "The pane folds." in given["design"]
     assert given["vocabulary"] == [
         {"term": "Pane", "also": ["panel"], "meaning": "One part of the screen."}]
+    # the evaluator, 2026-12-31: a word nobody had explained went by unnamed
+    prompt = " ".join((REPO_SRC / "understand/agents/coverage.md").read_text("utf-8").split())
+    assert "also when nobody said what it means" in prompt
 
 
 @pytest.mark.sr("SR-630")

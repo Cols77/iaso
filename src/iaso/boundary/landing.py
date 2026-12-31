@@ -976,7 +976,7 @@ def _level_models(root: Path) -> dict[str, str]:
     from iaso.understand import modelmenu
 
     out = {k: v for k, v in load_config(root).understand.levels.items() if k != v}
-    if (owned := modelmenu.pick("workflow")):     # SR-481: the menu's pick runs the stages
+    if (owned := modelmenu.pick("workflow", root)):     # SR-481: the menu's pick runs the stages
         out["sonnet"] = owned[1]
     return out
 

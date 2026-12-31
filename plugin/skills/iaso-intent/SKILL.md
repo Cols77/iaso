@@ -30,7 +30,9 @@ that it proves; never a bare `python app.py`.
 
 Open: `iaso intent open --wait` on the owner's words. It first gives one question, how
 strictly iaso checks this loop; recommend an answer from the models you plan to use, with
-`--profile <trial|landing|full> --why <reason>`, ask it alone and as printed, then open again.
+`--profile <trial|landing|full, or a recipe of theirs> --why <reason>`, ask it alone and as
+printed, then open again. A step their recipe skips is not done, and is reported as skipped,
+never as passed.
 It drafts the candidates (what will be done, what won't, assumptions labelled) and says which
 check it ran; act on that answer as iaso-clarify does (ready, ask, a choice question, couldn't
 check, waiting).
@@ -117,8 +119,9 @@ Stage A, clarify and integrate, until `iaso intent gate clarify` passes:
 - Findings for the gate, in a file: open conflicts (high), unanswered blocking questions
   (high), "may change" flags with no decision and no supersedes link (medium), weak edges from
   `iaso align` (low). Fix and judge again until only low remain, then `iaso intent gate
-  clarify --findings <file>`. A suggestion it prints is asked before you go on, even though the
-  gate passed.
+  clarify --findings <file>`. An important suggestion it prints is asked before you go on, any
+  other is listed in your reply and not asked: the step stays passed, and you go back to it
+  only when the owner takes the suggestion.
 
 Stage B, update records and plans, only once `iaso intent status` shows clarify passed,
 until `iaso intent gate plan` passes: apply the record updates (`iaso relink` moves

@@ -114,6 +114,18 @@ environment (HERMES_HOME). Never read, print or copy any key.
 """
 
 
+# report-3f272f4d: a case for a plain check verifies code the evaluator never saw
+CASE_ONLY = ("starts a fresh agent in a new, empty scratch repository, and its checks see only "
+             "what that agent builds there. So run a case only when the proof is about how an "
+             "agent works with iaso. ")
+CODEX_BRIEF = f"""
+A case (`iaso evaluate case`) never tests the built tree by itself: it {CASE_ONLY}For any other \
+proof (a command, the project's tests, what its functions return), run the check yourself on a \
+copy of the built tree in your working folder. Add --built-tree to the case command only when \
+the proof is about the built code itself, so the case's agent must work on it.
+"""
+
+
 def hermes_brief(workspace: Path, root: Path, model: str, host: str = "hermes") -> str:
     """report-122cf13b: the Hermes evaluator has no sandbox and no ``--add-dir``, so the brief
     names its workspace and gives case folders and ``--runs-dir`` as absolute paths under it;
@@ -134,9 +146,7 @@ def hermes_brief(workspace: Path, root: Path, model: str, host: str = "hermes") 
             f"Your own copy of the built tree is already at {workspace}/tree. ")
     copy = (made + f"That copy is what you judge. A case "
             f"(`iaso evaluate case`) never tests the built tree or your copy by itself: it "
-            f"starts a fresh agent in a new, empty scratch repository, and its checks see only "
-            f"what that agent builds there. So run a case only when the proof is about how an "
-            f"agent works with iaso. For any other proof (a command, the project's tests, what "
+            f"{CASE_ONLY}For any other proof (a command, the project's tests, what "
             f"its functions return), run the check yourself on your copy, with python, python3 "
             f"or pytest and paths into {workspace}/tree. Add --built-tree to the case command only "
             f"when the proof is about the built code itself, so the case's agent must work on "
@@ -229,7 +239,9 @@ def _read_verdict(workspace: Path) -> tuple[str, str, str, bool]:
     """The verdict, what the evaluator saw, what its case checked, and whether it could not
     check from its own sandbox limit (DEC-620)."""
     try:
-        data = json.loads((workspace / "verdict.json").read_text(encoding="utf-8"))
+        # only the object counts: a small model leaves an escaped newline after a good verdict
+        data, _ = json.JSONDecoder().raw_decode(
+            (workspace / "verdict.json").read_text(encoding="utf-8").strip())
         verdict, summary = data["verdict"], str(data["summary"]).strip()
         checked = str(data.get("checked") or "").strip()
         limit = data.get("limit") is True
@@ -276,12 +288,12 @@ def _runs_on(root: Path) -> str:
         return ""
 
 
-def owner_model(provider: str) -> str | None:
+def owner_model(provider: str, root: Path | None = None) -> str | None:
     """SR-481: the model the owner picked for the evaluator (iaso models set evaluator), when
     the provider it names is ``provider``, the one that runs; else None."""
     from iaso.understand import modelmenu
 
-    picked = modelmenu.pick("evaluator")
+    picked = modelmenu.pick("evaluator", root)
     return picked[1] if picked and picked[0] == provider else None
 
 
@@ -295,7 +307,7 @@ def evaluate(root: Path, name: str, subject: str, *, model: str | None = None, m
     if host is None:
         host = "hermes" if _project_hermes(root) else "claude-code"
     runs = "hermes" if host == "hermes" else _runs_on(root)
-    model = model or owner_model(runs) or "sonnet"     # an explicit model wins
+    model = model or owner_model(runs, root) or "sonnet"     # an explicit model wins
     if host == "hermes":
         import functools
 
@@ -424,7 +436,7 @@ def _evaluate(root: Path, name: str, subject: str, model: str, minutes: int, cla
             if uncopied := _uncopied(root):
                 message += f" Not in your copy, because they are not committed: {uncopied}."
         else:
-            system = BRIEF + live(root, binary, env, "codex" if codex else "claude")
+            system = BRIEF + CODEX_BRIEF + live(root, binary, env, "codex")
             message = f"{subject}\nThe built tree is at {root}."
         from iaso.config import load_config, model_of
         from iaso.judgment.decider import credential_env
@@ -542,7 +554,7 @@ def _log_run(core: Any, name: str, got: Verdict, level: str | None) -> None:
 
     try:
         provider = _runs_on(Path(core.root))     # the provider evaluate() ran on
-        level = level or owner_model(provider) or "sonnet"
+        level = level or owner_model(provider, Path(core.root)) or "sonnet"
         if provider == "hermes":   # as evaluate(): a Claude level is no OpenRouter id
             model = level if "/" in level else hermes_models.DEFAULT_MODEL
         else:
