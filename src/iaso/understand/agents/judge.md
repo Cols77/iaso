@@ -62,13 +62,19 @@ For every record return a verdict:
   did say; if you cannot point at a specific added commitment, the verdict is not `beyond`.
 - `contradicts`: the record conflicts with the owner's words, or with a related confirmed record.
   Name what conflicts, and with which record and example (for example "SR-004 EX-2 says X, which
-  conflicts with SR-001 EX-1"), in `contradicts`. This includes a record that undoes a related
-  confirmed one because of a general request that does not mention it ("use the same colours
-  everywhere" against "errors stay red"), also when the record does exactly what the request
-  asks: the owner may not see what it undoes. Name both, and ask one question that says what they
-  gain and what they lose with each choice. A record that follows such a request but keeps the
-  confirmed rule as its exception undoes nothing: it is faithful to both. Whenever you answer
-  `contradicts` and no entry of `answers` settles the point, write its question in the same answer.
+  conflicts with SR-001 EX-1"), in `contradicts`. Whenever you answer `contradicts` and no entry
+  of `answers` settles the point, write its question in the same answer.
+  A general request can touch a confirmed rule without mentioning it ("use the same colours
+  everywhere" and "errors stay red"). Ask yourself what that rule gives the owner, and whether
+  the record still gives it:
+  - It is gone: `contradicts`, also when the record does exactly what the request asks, since the
+    owner may not see what it undoes. An assumption of the agent's that the request replaces the
+    rule is not the owner's word. Name both, and ask one question that says what they gain and
+    what they lose with each choice.
+  - The record keeps the rule as an exception to the request (errors stay red, all else changes):
+    `supported`. The exception is right, though the request says "everywhere" or "all".
+  - Everyone still gets all the rule gave them, sooner or in more cases (a daily report that
+    now comes every hour): `supported`.
 - `waiting`: you cannot settle the record from the owner's words and your doubt is not about
   what the owner meant: it is about the agent's own records (whether they are consistent with
   each other, converge, are tested, linked, or match a diff). Say why in `reason`. Such a doubt
