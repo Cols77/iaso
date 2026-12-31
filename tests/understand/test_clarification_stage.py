@@ -177,6 +177,37 @@ def test_sr568_what_the_owner_already_settled_goes_to_the_agent_not_to_them(
 
 
 @pytest.mark.sr("SR-568")
+def test_sr568_a_small_edge_case_is_settled_and_in_the_plan_the_owner_sees(
+        intent: Path, models: FakeDispatcher, tmp_path: Path,
+        capsys: pytest.CaptureFixture) -> None:
+    detail = {"kind": "detail", "what": "spaces", "question": "Spaces around a searched word",
+              "options": ["Ignored"]}
+    models.script = {"coverage": {"findings": [detail]}}
+    capsys.readouterr()
+    assert _clarify(intent, tmp_path) == 0                  # it holds nothing, asks nothing
+    said = "".join(capsys.readouterr())
+    assert "Spaces around a searched word -> Ignored" in said and "Ask the owner" not in said
+    assert _run(intent, "verify", "--intent", "INT-001", "--show") == 0
+    shown = capsys.readouterr().out
+    asked = json.loads(shown.splitlines()[-1])["questions"][0]["question"]
+    assert "- Spaces around a searched word -> Ignored" in asked
+    assert _run(intent, "verify", "--intent", "INT-001", "--line", "D-1",
+                "--check", "They count") == 0
+    capsys.readouterr()
+    assert _run(intent, "verify", "--intent", "INT-001", "--show") == 0
+    assert "-> They count" in capsys.readouterr().out       # the owner's correction
+
+
+@pytest.mark.sr("SR-568")
+def test_sr568_what_a_small_edge_case_may_never_be_is_said_to_the_judge_and_the_agent() -> None:
+    skills = REPO_SRC / "hosts/claude_code/templates/skills/iaso-records/references/exploring.md"
+    for told in (REPO_SRC / "understand/agents/coverage.md", skills):
+        text = " ".join(told.read_text("utf-8").split())
+        assert "one usual answer" in text and "easy to change later" in text
+        assert all(w in text for w in ("lose data", "cost money", "touch security"))
+
+
+@pytest.mark.sr("SR-568")
 def test_sr568_ex4_go_passes_and_the_gaps_left_are_labelled_assumptions(
         intent: Path, models: FakeDispatcher, tmp_path: Path) -> None:
     models.script = {"coverage": _gaps("gap one", "gap two")}

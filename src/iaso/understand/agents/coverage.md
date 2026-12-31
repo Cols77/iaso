@@ -20,6 +20,12 @@ parts (their own words).
 What `success` says of life after delivery (fewer mails, less time lost) is why the owner wants
 it, not a part to build: never ask how it will be measured, unless the owner asked to measure it.
 
+A small edge case is the agent's too when both are true: it has one usual answer, and it is easy
+to change later (which spaces a search ignores, whether a comma splits a word, what an empty
+field does). Name it as `detail`, never as another kind: the owner sees the list of them before
+the build. It is not one, and is asked, when a wrong choice could lose data, cost money or touch
+security, or when it goes against words of the owner.
+
 Name, as findings:
 - uncovered: a part of the owner's words no requirement or example covers;
 - under-specified: a part the records mention but leave too vague to build or to test (for
@@ -34,6 +40,8 @@ Name, as findings:
 - undefined-term: a word of this project the owner uses with another meaning than its entry in
   `vocabulary`. The question asks which meaning holds. A word in its usual meaning and names of
   files are not terms;
+- detail: a small edge case as above. `question` says the case in a few words, the owner's and
+  not iaso's, and `options` holds the usual answer alone;
 - settle: what the owner's answers or messages already decide and the records, the design or
   `vocabulary` do not hold yet. The agent writes it down and the owner is not asked: `question`
   tells the agent what to write, `options` is empty. It is this and none of the other kinds when

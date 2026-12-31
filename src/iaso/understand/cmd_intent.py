@@ -804,6 +804,7 @@ def _coverage(core: Any, args: argparse.Namespace, path: Path, data: dict[str, A
     left become labelled assumptions in the stage's summary."""
 
     from iaso import levels
+    from iaso.understand import verification
 
     if levels.off("gate.coverage", core.root):
         return False
@@ -820,9 +821,18 @@ def _coverage(core: Any, args: argparse.Namespace, path: Path, data: dict[str, A
         if found is None:
             return False
         found = (_unanswered(core, args.intent) if asked else []) + found
+    raised += [{"what": f.get("what"), "question": f.get("question")} for f in found if not go]
+    details = [f for f in found if f.get("kind") == "detail"]
+    if details:     # the owner, 2026-12-31: "Yes, settle and list them"
+        found = [f for f in found if f not in details]
+        data.setdefault("details", []).extend(
+            {"what": str(f.get("question") or f.get("what")),
+             "choice": str((f.get("options") or ["the usual way"])[0])} for f in details)
+        print("iaso: small edge cases settled the usual way: ask the owner nothing about them, "
+              "leave the records as they are and build them so; the plan's checks list them for "
+              "the owner: " + "; ".join(verification.details(data)[-len(details):]))
     if found and not go:
         data["stages"]["clarify"] = {**data["stages"]["clarify"], "coverage": found}
-        raised += [{"what": f.get("what"), "question": f.get("question")} for f in found]
         settled = [f for f in found if f.get("kind") == "settle"]
         ask = [f for f in found if f not in settled]
         if _holds(core, path, data, "gate.coverage",
