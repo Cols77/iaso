@@ -72,6 +72,7 @@ With a `design`, also:
 names only: an earlier point the owner's answer or the records still leave open; what the records
 changed since bring in; and a gap that would have the wrong thing built. A point the owner
 answered, or one you could have named before and that changes nothing built, is not a finding.
+A `detail` already among them, in these words or others, is settled and listed: never name it again.
 
 Each finding has a short "what" in the owner's terms, a plain "question" for the owner, and
 two or three "options" (the recommended one first). Name only what is really missing or extra,
