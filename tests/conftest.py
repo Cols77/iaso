@@ -109,6 +109,10 @@ def isolated_environment(request: pytest.FixtureRequest, tmp_path_factory: pytes
     for name in list(os.environ):
         if name.upper().startswith(prefixes):
             monkeypatch.delenv(name)
+    # a test starts as a new call of iaso does: the loop an earlier one named is not its own
+    from iaso import levels
+
+    levels.forget()
     # report-dadc31d7: the heavy-job space floor is tested on its own, not on this disk
     monkeypatch.setenv("IASO_SKIP_SPACE_CHECK", "1")
     # report-1619d3a3: a detached worker a test starts waits for its session's next work; no

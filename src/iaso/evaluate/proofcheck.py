@@ -288,12 +288,12 @@ def _runs_on(root: Path) -> str:
         return ""
 
 
-def owner_model(provider: str) -> str | None:
+def owner_model(provider: str, root: Path | None = None) -> str | None:
     """SR-481: the model the owner picked for the evaluator (iaso models set evaluator), when
     the provider it names is ``provider``, the one that runs; else None."""
     from iaso.understand import modelmenu
 
-    picked = modelmenu.pick("evaluator")
+    picked = modelmenu.pick("evaluator", root)
     return picked[1] if picked and picked[0] == provider else None
 
 
@@ -307,7 +307,7 @@ def evaluate(root: Path, name: str, subject: str, *, model: str | None = None, m
     if host is None:
         host = "hermes" if _project_hermes(root) else "claude-code"
     runs = "hermes" if host == "hermes" else _runs_on(root)
-    model = model or owner_model(runs) or "sonnet"     # an explicit model wins
+    model = model or owner_model(runs, root) or "sonnet"     # an explicit model wins
     if host == "hermes":
         import functools
 
@@ -554,7 +554,7 @@ def _log_run(core: Any, name: str, got: Verdict, level: str | None) -> None:
 
     try:
         provider = _runs_on(Path(core.root))     # the provider evaluate() ran on
-        level = level or owner_model(provider) or "sonnet"
+        level = level or owner_model(provider, Path(core.root)) or "sonnet"
         if provider == "hermes":   # as evaluate(): a Claude level is no OpenRouter id
             model = level if "/" in level else hermes_models.DEFAULT_MODEL
         else:

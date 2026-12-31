@@ -186,8 +186,8 @@ def _step(data: Mapping[str, Any], name: str, current: str, i: int) -> dict[str,
     stage = stage if isinstance(stage, Mapping) else {}
     mark = "done" if i < at else ("stopped" if data.get("stopped")
                                   else "current") if i == at else "todo"
-    gate = ("passed" if i < at else "refused" if data.get("stopped")
-            else "open") if i <= at else "to come"
+    gate = ("skipped" if stage.get("state") == "skipped" else "passed" if i < at
+            else "refused" if data.get("stopped") else "open") if i <= at else "to come"
     return {"name": name, "mark": mark, "gate": gate, "findings": int(stage.get("findings") or 0),
             "left": [str(x) for x in stage.get("left") or ()]}
 
@@ -204,7 +204,7 @@ def intent_rows(root: Path, agents: Mapping[str, Any] | None, now: datetime,
     kept: dict[str, tuple[Any, str, Mapping[str, Any], str, str]] = {}
     for tree in found:
         for path, data in cmd_intent.loops(tree.path):
-            step = next((s for s in cmd_intent.STAGES if not cmd_intent._passed(data, s)),
+            step = next((s for s in cmd_intent.STAGES if not cmd_intent._over(data, s)),
                         "proven")
             digest, last = str(data["digest"]), _last(data)
             if data.get("handed_to") or step == "proven" \
@@ -243,12 +243,14 @@ def intent_rows(root: Path, agents: Mapping[str, Any] | None, now: datetime,
         total = tasks.get("total")
         steps = [_step(data, name, step, i) for i,
                  name in enumerate((*cmd_intent.STAGES, "proven"))]
+        held = data.get("levels") or {}
         rows[digest] = {
             "kind": "intent", "id": digest.removeprefix("sha256:")[:12], "intent": intent,
             "goal": _one_line(goal), "goal_full": goal,
             "progress": step + (f" · {tasks.get('done') or 0}/{total}" if total else "")
-            + (f" · {PROFILES[chosen][0].lower()}" if (chosen := (
-                data.get("levels") or {}).get("preset")) in PROFILES else ""),
+            + (f" · {chosen}" if (chosen := held.get("recipe") or (
+                PROFILES[held["preset"]][0].lower() if held.get("preset") in PROFILES else ""))
+               else ""),
             "done": [s for s in cmd_intent.STAGES if cmd_intent._passed(data, s)],
             "left": left, "waits": waits, "live": live,
             "state": ("waiting" if (running or {}).get("status") == "idle" else "working")

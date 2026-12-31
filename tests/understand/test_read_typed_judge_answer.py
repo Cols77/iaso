@@ -11,6 +11,7 @@ import pytest
 
 from iaso.api import open_core
 from iaso.understand import jobs, judge, read
+from iaso.understand.verdict import _premise_text
 from understand.fakes import as_worker
 from understand.test_read_apply import write_applied
 from understand.test_read_job import SESSION, log_prompt, make_core, record_text
@@ -62,6 +63,14 @@ def test_a_typed_answer_to_a_judge_question_closes_it_and_rejudges_its_record(co
 
     (said,) = premise.answer_entries(after, after.index()["SR-002"])
     assert said.payload["text"] == SAID and said.payload["question"] == ASKED
+    # the judge is told which option those words picked, and earlier verdicts keep their digest
+    given = premise.premise_of(after, after.index()["SR-002"]).as_input()
+    assert given["answers"][0]["picked"] == "Print draw and start a new game"
+    assert "Option they picked: Print draw and start a new game" in _premise_text(
+        {"premise": {**given, "messages": [{"text": "Build the board."}]}})
+    without = {**given, "answers": [{k: v for k, v in given["answers"][0].items()
+                                     if k != "picked"}]}
+    assert premise.input_digest(given) == premise.input_digest(without)
     # an answer to the question only: nothing approved or rejected on its words
     assert not [e for e in after.events() if e.kind in ("approval", "rejection")]
 

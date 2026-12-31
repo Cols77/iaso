@@ -542,6 +542,9 @@ def test_sr634_ex2_ex3_the_judge_reads_the_design_and_its_finding_reaches_the_ow
     assert "The pane folds." in given["design"]
     assert given["vocabulary"] == [
         {"term": "Pane", "also": ["panel"], "meaning": "One part of the screen."}]
+    # the evaluator, 2026-12-31: a word nobody had explained went by unnamed
+    prompt = " ".join((REPO_SRC / "understand/agents/coverage.md").read_text("utf-8").split())
+    assert "whether or not the owner said what it means" in prompt
 
 
 @pytest.mark.sr("SR-630")
