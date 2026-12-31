@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from iaso.api import open_core
@@ -372,3 +374,21 @@ def test_typed_clarification_before_capture_uses_the_original_prompt(world):  # 
     record = core.index()[outcome.written[0]]
     [answer] = premise.answers_of(core, record, verified_only=True)
     assert answer["answer"] == "Keep drafts private too"
+
+
+def test_a_refused_link_is_named_with_what_is_wrong(world):  # noqa: F811
+    from types import SimpleNamespace
+
+    from iaso.capture.records import CaptureError
+    from iaso.understand.lineage import checked_links
+
+    source = _plain_answer(world, "other")
+    core = open_core(world)
+    prompt = next(e["digest"] for e in map(json.loads, core.paths.prompt_lines()))
+    plan = SimpleNamespace(updates=[("SR-001", {})], requirements=[], decisions=[],
+                           intent=None, intent_ref=None)
+    good = {"source": source, "target": "SR-001", "point": "p"}
+    for bad, said in (({**good, "target": "SR-009"}, "link 1: .*the target SR-009"),
+                      ({**good, "source": "sha256:none"}, "link 1: no reply .*sha256:none")):
+        with pytest.raises(CaptureError, match=said):
+            checked_links(core, [bad], plan, prompt)
