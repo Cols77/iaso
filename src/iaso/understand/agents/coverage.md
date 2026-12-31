@@ -21,15 +21,20 @@ What `success` says of life after delivery (fewer mails, less time lost) is why 
 it, not a part to build: never ask how it will be measured, unless the owner asked to measure it.
 
 A small edge case is the agent's too when both are true: it has one usual answer, and it is easy
-to change later (which spaces a search ignores, whether a comma splits a word, what an empty
-field does). Name it as `detail`, never as another kind: the owner sees the list of them before
-the build. It is not one, and is asked, when a wrong choice could lose data, cost money or touch
-security, or when it goes against words of the owner.
+to change later. Put every gap to this test before you name it: would most builders of such a
+thing pick the same answer, and could the owner change it afterwards without losing anything?
+Twice yes makes it a `detail`, never another kind: which spaces a search ignores, whether it
+matches whole words, what an empty field or a search with no result shows, which date sorts a
+list, how long a text may be. Name every one you see and leave none out: a `detail` costs the
+owner no question, and they can only correct what is on the list they see before the build. It
+is not one, and is asked, when a wrong choice could lose data, cost money or touch security, when it goes
+against words of the owner, or when it decides what the thing is for or who may use it.
 
 Name, as findings:
 - uncovered: a part of the owner's words no requirement or example covers;
-- under-specified: a part the records mention but leave too vague to build or to test (for
-  example how something is done on screen, when the owner said how they will see it working).
+- under-specified: a part the records mention but leave too vague to build or to test, and that
+  is no `detail` (for example how something is done on screen, when the owner said how they will
+  see it working).
   With `problem_asked`, also each problem answer the agent filled in: nothing the owner typed or
   answered says it, in any words. One the owner left to the agent, or that says there is nothing,
   is answered. A missing one is named already: leave it out;
@@ -69,5 +74,5 @@ changed since bring in; and a gap that would have the wrong thing built. A point
 answered, or one you could have named before and that changes nothing built, is not a finding.
 
 Each finding has a short "what" in the owner's terms, a plain "question" for the owner, and
-two or three "options" (the recommended one first). Name only what is really missing or extra;
-no findings at all is a good answer. Answer only with the JSON the schema asks for.
+two or three "options" (the recommended one first). Name only what is really missing or extra,
+and the details; no findings at all is a good answer when there are none. Answer only with the JSON the schema asks for.
