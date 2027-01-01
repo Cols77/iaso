@@ -100,10 +100,13 @@ class ModelMeaningJudge:
         return self._ask("reword", {"requirement": record, "decisions": decisions,
                                     "diff": change})
 
-    def within_requirement(self, *, requirement: str, path: str, added: str) -> Meaning:
+    def within_requirement(self, *, requirement: str, path: str, added: str,
+                           fault: str = "") -> Meaning:
         """SR-499: is the code a self-fix added to ``path`` inside ``requirement``? Its own
-        question (``agents/within.md``); ``unchanged`` True means it is."""
-        return self._ask("within", {"requirement": requirement, "path": path, "diff": added})
+        question (``agents/within.md``); ``unchanged`` True means it is. ``fault``: what the fix
+        repairs, given for lines added inside old code, where the repair itself is fine."""
+        return self._ask("within", {"requirement": requirement, "path": path, "diff": added,
+                                    **({"fault": fault} if fault else {})})
 
     def _ask(self, prompt: str, inputs: Mapping[str, Any]) -> Meaning:
         from iaso.understand import agents
