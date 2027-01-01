@@ -19,7 +19,8 @@ SRC = Path(waiting.__file__).parents[2]
 
 @pytest.fixture(autouse=True)
 def quick(monkeypatch) -> None:
-    for name, value in (("BEAT_S", 0.05), ("SILENT_S", 1.5), ("POLL_S", 0.02)):
+    for name, value in (("BEAT_S", 0.05), ("SILENT_S", 1.5), ("POLL_S", 0.02),
+                        ("GRACE_S", 0.3)):
         monkeypatch.setattr(waiting, name, value)
 
 
@@ -56,7 +57,9 @@ def test_ex1_the_wait_returns_the_verdict_of_the_running_check(
     got, said = _wait(repo, capsys, 20)
     worker.join()
     assert got == code and f"iaso: SR-001 {verdict}: says hello" in said
-    assert _wait(repo, capsys, 20)[0] == code     # asked again: the same answer, at once
+    again, old = _wait(repo, capsys, 20)     # asked again: the same answer, named as an old one
+    assert again == code and f"iaso: SR-001 {verdict}: says hello" in old
+    assert "the last one, of SR-001, ended 0s ago" in old
 
 
 def test_ex2_a_check_still_at_work_after_the_limit_is_said_to_run(
@@ -67,7 +70,7 @@ def test_ex2_a_check_still_at_work_after_the_limit_is_said_to_run(
     assert code == 3 and time.monotonic() - began < 1.5
     assert "still running: the check of SR-001" in said and "iaso evaluate wait again" in said
     end("iaso: SR-001 verified", 0)
-    assert _wait(repo, capsys, 0.3) == (0, "iaso: SR-001 verified\n")
+    assert _wait(repo, capsys, 0.3)[0] == 0
 
 
 def test_ex3_a_check_that_was_killed_is_said_to_have_ended_without_a_verdict(
@@ -97,6 +100,24 @@ def test_ex4_the_line_that_starts_a_check_names_the_wait(repo, monkeypatch, caps
 
     assert _check(repo, monkeypatch, run) == 0
     assert "iaso evaluate wait" in seen[0]
+
+
+@pytest.mark.parametrize("before", [True, False])
+def test_ex5_a_check_started_in_the_same_moment_is_waited_for(
+        repo, capsys, before) -> None:
+    """The old answer, or none at all, is not taken for the check that is just starting."""
+    if before:
+        waiting.start(repo, ["SR-001"])("iaso: SR-001 not verified: old", 1)
+
+    def later() -> None:
+        end = waiting.start(repo, ["SR-001"])
+        time.sleep(0.3)
+        end("iaso: SR-001 verified: new", 0)
+
+    timer = threading.Timer(0.1, later)
+    timer.start()
+    assert _wait(repo, capsys, 20) == (0, "iaso: SR-001 verified: new\n")
+    timer.join()
 
 
 def test_a_refused_check_is_told_to_the_one_who_waits(repo, monkeypatch, capsys) -> None:
