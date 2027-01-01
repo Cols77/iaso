@@ -40,6 +40,28 @@ def test_589_ex1_plan_stage_refuses_source_and_test_edits_naming_stage_and_reope
 
 
 @pytest.mark.sr("SR-589")
+@pytest.mark.parametrize("settings", ["", "source_dirs: [lib]\ntest_dirs: [spec]\n"])
+def test_589_the_lock_finds_code_wherever_the_project_keeps_it(repo: Path, settings: str) -> None:
+    """Benchmark numer-n, 2027-01-01: nlsolve.c at the root was written at clarify."""
+    from iaso import stages
+
+    if settings:
+        (repo / ".iaso/config.yaml").write_text(settings, encoding="utf-8")
+    code = ("lib/a.py", "spec/a.rb") if settings else ("nlsolve.c", "app/main.go", "tests/a.py")
+    _commit(repo, *code)
+    for stage in ("clarify", "plan"):
+        _at(repo, stage)
+        for path in code:
+            assert "is frozen" in _denied(_edit(repo, path)), (path, stage)
+            assert path in stages._state(repo, INTENT)["fingerprint"]
+        for path in ("notes/idea.md", ".plan-INT-170-r3.md", "data.csv"):
+            assert _edit(repo, path) == {}, (path, stage)
+    _at(repo, "build")
+    for path in code:
+        assert _edit(repo, path) == {}
+
+
+@pytest.mark.sr("SR-589")
 def test_589_ex2_build_stage_refuses_record_edits_but_allows_code(repo: Path) -> None:
     _at(repo, "build")
     assert _denied(_edit(repo, ".iaso/requirements/SR-001.md"))
