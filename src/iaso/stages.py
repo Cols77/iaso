@@ -9,6 +9,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import os
 import re
 import subprocess
 from collections.abc import Iterable
@@ -19,6 +20,10 @@ from iaso import access
 from iaso.config import load_config
 
 STAGES = ("clarify", "plan", "build", "proven")
+# they decide what gets built; kept here and not in trace.is_code_path, which would have a merge
+# held on each one no requirement names
+BUILD_FILES = frozenset({"Makefile", "Dockerfile", "CMakeLists.txt", "package.json",
+                         "requirements.txt"})
 
 
 def _file(root: Path | str, intent: str = "") -> Path:
@@ -242,6 +247,8 @@ def active(root: Path | str) -> tuple[str, str] | None:
 
 
 def _own_code(config: Any, rel: str) -> bool:
+    if rel.rsplit("/", 1)[-1] in BUILD_FILES:
+        return True
     from iaso.trace import is_code_path  # slow to load: the edit hook needs it here alone
 
     return is_code_path(config, rel) or any(
@@ -280,7 +287,9 @@ def _frozen_files(root: Path | str, stage: str) -> dict[str, str]:
     for rel in filter(None, out.split("\0")):
         if _kind(root, rel, stage, config):
             try:
-                found[rel] = hashlib.sha1((Path(root) / rel).read_bytes()).hexdigest()
+                path = Path(root) / rel     # a link is where it points, not what is there
+                found[rel] = hashlib.sha1(os.readlink(path).encode() if path.is_symlink()
+                                          else path.read_bytes()).hexdigest()
             except OSError:
                 pass   # a tracked file deleted in the work tree: the fingerprint names it later
     return found
@@ -303,6 +312,8 @@ def check_fingerprint(root: Path | str, intent: str) -> list[str]:
 def _chmod(root: Path | str, rels: Iterable[str], writable: bool) -> None:
     for rel in rels:
         path = Path(root) / rel
+        if path.is_symlink():   # chmod follows it: a file outside the checkout became read-only
+            continue
         try:
             mode = path.stat().st_mode
             path.chmod(mode | 0o200 if writable else mode & ~0o222)
@@ -346,6 +357,8 @@ def frozen(root: Path | str, rel: str) -> str:
     what = "code and tests" if kind == "code" else "intent records"
     head = (f"iaso: {rel} is frozen: {intent or 'the loop'} is at {stage}, which freezes the "
             f"{what}. ")
+    if access.row_for(rel) is None:     # the table names no such path: say which row it took
+        head += "(access row: code, owner: agent) "
     if stage == "clarify":   # SR-592: nothing is earlier, so the gate is the one step on
         return head + "Pass the gate (iaso intent gate clarify) to move on to the stage that " \
                       "allows it."

@@ -47,18 +47,51 @@ def test_589_the_lock_finds_code_wherever_the_project_keeps_it(repo: Path, setti
 
     if settings:
         (repo / ".iaso/config.yaml").write_text(settings, encoding="utf-8")
-    code = ("lib/a.py", "spec/a.rb") if settings else ("nlsolve.c", "app/main.go", "tests/a.py")
+    code = ("lib/a.py", "spec/a.rb") if settings else (
+        "nlsolve.c", "app/main.go", "tests/a.py", "Makefile", "web/package.json")
     _commit(repo, *code)
     for stage in ("clarify", "plan"):
         _at(repo, stage)
         for path in code:
-            assert "is frozen" in _denied(_edit(repo, path)), (path, stage)
+            said = _denied(_edit(repo, path))
+            assert "is frozen" in said and "access row: " in said, (path, stage)
             assert path in stages._state(repo, INTENT)["fingerprint"]
         for path in ("notes/idea.md", ".plan-INT-170-r3.md", "data.csv"):
             assert _edit(repo, path) == {}, (path, stage)
     _at(repo, "build")
     for path in code:
         assert _edit(repo, path) == {}
+
+
+@pytest.mark.sr("SR-589")
+def test_589_a_link_out_of_the_checkout_leaves_its_target_alone(repo: Path, tmp_path: Path) -> None:
+    from iaso import stages
+
+    outside = tmp_path / "shared.c"
+    outside.write_text("int a;\n", encoding="utf-8")
+    (repo / "shared.c").symlink_to(outside)
+    _at(repo, "clarify")
+    assert outside.stat().st_mode & 0o200
+    outside.write_text("int b;\n", encoding="utf-8")     # not the loop's file, so no change of it
+    assert stages.check_fingerprint(repo, INTENT) == []
+    (repo / "shared.c").unlink()
+    (repo / "shared.c").symlink_to(tmp_path / "other.c")
+    assert stages.check_fingerprint(repo, INTENT) == ["shared.c"]
+
+
+@pytest.mark.sr("SR-706")
+def test_706_where_the_lock_only_warns_a_build_file_brings_a_hint(repo: Path) -> None:
+    from core.test_levels import machine
+
+    from iaso import levels
+
+    _commit(repo, "Makefile")
+    machine("guard.stage: warn")
+    levels.forget()
+    _at(repo, "clarify")
+    got = _edit(repo, "Makefile")
+    assert not _denied(got) and "Makefile is locked at this stage" in str(got)
+    assert (repo / "Makefile").stat().st_mode & 0o200
 
 
 @pytest.mark.sr("SR-589")
