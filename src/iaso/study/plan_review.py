@@ -226,7 +226,8 @@ def _required(records: Iterable[Mapping[str, Any]]) -> set[str]:
 
 def spent(loop_path: Path, records: Sequence[Mapping[str, Any]]) -> bool:
     """The plan had its reviews. What is reworded after them, in it or in a requirement, is checked
-    quickly; a requirement added or dropped makes it another plan."""
+    quickly; a requirement added or dropped makes it another plan. A reviewer's finding in the
+    owner's own words still brings a review: cmd_intent asks _still_against beside this."""
     held = given(loop_path)
     return (rounds(loop_path) >= ROUNDS and "findings" in held
             and _required(held["records"]) == _required(records))
