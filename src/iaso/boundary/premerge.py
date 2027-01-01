@@ -1597,17 +1597,19 @@ def _contradictions(core: Any, base: str, paths: Sequence[str], index: Mapping[s
         _reworded(core, base, paths, index)
     if not ids:
         return [], [], ""
-    rows = check_live_rows(core, ids)
+    rows = check_live_rows(core, ids, keep=True)
     said = [(line, sure) for line, sure in rows if " contradicts " in line]
     out = [f"  {line}" for line, sure in said if sure][:5]
     notes = [f"  {line}" for line, sure in said if not sure][:5]
-    if not said and any(k in line for line, _ in rows
-                        for k in ("judging unavailable", "no judgment", "not checked")):
-        return [], [], owner_text.PREMERGE_NOT_JUDGED
+    unjudged = owner_text.PREMERGE_NOT_JUDGED if any(
+        k in line for line, _ in rows
+        for k in ("judging unavailable", "no judgment", "not checked")) else ""
+    if unjudged and not said:
+        return [], [], unjudged
     findings = validate(core) if findings is None else findings
     out += [f"  {f.subject}: {f.message}" for f in findings
             if f.code == "supersedes" and f.subject.split("#")[0] in ids]
-    return out, notes, ""
+    return out, notes, unjudged
 
 
 def owner_lines(report: Any) -> list[str]:
@@ -1658,10 +1660,12 @@ def hold_lines(report: Any, into: str) -> list[str]:
     if proofs:   # not held: a branch's preview of what its landing will hold (report-683650f8)
         out.append((owner_text.PREMERGE_PROOFS_HEADER if held else
                     owner_text.PREMERGE_PROOFS_PREVIEW_HEADER).format(into=into))
-        out.extend(_capped([(owner_text.PREMERGE_PROOF_NOT_SHOWN if r["why"] ==
-                             "not shown working" else owner_text.PREMERGE_PROOF_EVALUATOR
-                             if r.get("evaluate") else owner_text.PREMERGE_PROOF_NOT_CONFIRMED)
-                            .format(**r) for r in proofs]))
+        from iaso.let_through import proof_lists
+
+        out.extend(proof_lists(proofs, lambda r: (
+            owner_text.PREMERGE_PROOF_NOT_SHOWN if r["why"] == "not shown working"
+            else owner_text.PREMERGE_PROOF_EVALUATOR if r.get("evaluate")
+            else owner_text.PREMERGE_PROOF_NOT_CONFIRMED).format(**r)))
     loose = getattr(report, "landing_untraced", ())
     if loose:
         out.append(owner_text.PREMERGE_UNTRACED_PREVIEW_HEADER)

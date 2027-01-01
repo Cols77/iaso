@@ -135,6 +135,22 @@ def test_ex4_added_code_within_the_requirement_passes(iaso_repo: Path) -> None:
     assert out.state == "fixed" and judge.within_asked
 
 
+def test_ex4_added_code_is_read_against_every_requirement_of_the_file(iaso_repo: Path) -> None:
+    """report-dd8ffe9b: only the last record linked to the file was read, so a fix the other
+    one asked for was refused."""
+    record = iaso_repo / ".iaso/requirements/SR-001.md"
+    for n, word in (("0", "ROUNDS"), ("2", "PRINTS")):      # one read before it, one after
+        (record.parent / f"SR-00{n}.md").write_text(record.read_text("utf-8").replace(
+            "SR-001", f"SR-00{n}").replace("statement:", f"statement: {word} and", 1), "utf-8")
+    _git(iaso_repo, "add", "-A")
+    _git(iaso_repo, "commit", "-q", "--no-verify", "-m", "three requirements of one file")
+    judge = GuardJudge(within=True)
+    out, _, _ = _gfix(iaso_repo, Fixer(adds_inside_linked_file), judge)
+    assert out.state == "fixed", out.detail
+    [asked] = judge.within_asked
+    assert "ROUNDS" in asked["requirement"] and "PRINTS" in asked["requirement"]
+
+
 def test_the_merge_into_main_still_waits_for_the_owner(iaso_repo: Path) -> None:
     head = _git(iaso_repo, "rev-parse", "main")
     out, _, _ = _gfix(iaso_repo, Fixer(adds_helper), GuardJudge())
@@ -219,3 +235,18 @@ def test_ex1_no_reachable_judge_holds_the_case_and_commits_nothing(
                       rounds=1)
     assert out.state != "fixed" and "no judge" in out.detail
     assert _fix_commits(iaso_repo) == "0"
+
+
+def test_a_fix_to_a_file_no_record_links_names_the_requirement_of_its_test(
+        iaso_repo: Path) -> None:
+    """report-01921ec5: the commit named no requirement and was refused, twice."""
+    from iaso import selfdebug
+
+    core = open_core(iaso_repo)
+    known = next(i for i in core.index() if i.startswith("SR-"))
+    (iaso_repo / "src" / "iaso" / "loose.py").write_text("X = 1\n", "utf-8")
+    (iaso_repo / "tests").mkdir(exist_ok=True)
+    (iaso_repo / "tests" / "test_loose.py").write_text(
+        f'import pytest\n\n\n@pytest.mark.sr("{known}")\ndef test_x():\n    pass\n', "utf-8")
+    selfdebug._commit(iaso_repo, core, {"id": "c", "detail": "d"}, "sonnet")
+    assert f"SR: {known}" in _git(iaso_repo, "log", "-1", "--format=%B")

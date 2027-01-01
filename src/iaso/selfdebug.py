@@ -577,17 +577,22 @@ def _trace_new_code(core: Any, wt_core: Any, wt: Path, case: dict[str, Any],
                     judge: Any) -> str:
     """SR-499: the guards of a normal session before the commit. Each source file the fix adds
     that no record links gets a proposed requirement linked to it, read by the judge before the
-    commit; code added to a linked file, tests apart, is read by the judge against the
-    requirement it is linked to. Returns why the round fails, or ``""``."""
+    commit; code added to a linked file, tests apart, is read by the judge against every
+    requirement it is linked to, at once. Returns why the round fails, or ``""``."""
     from iaso import levels
     from iaso.capture.records import new_record
     from iaso.contracts import Target
+    from iaso.query import superseded_ids
 
     base = _base(wt)
     changed = set(_changed(wt, base))       # the whole fix, the rounds kept before this one too
     index = wt_core.index()
-    linked = {link.target.path: r for r in index.values() for link in r.links
-              if link.target.path}
+    linked: dict[str, dict[str, Any]] = {}      # a file's records by id: often more than one
+    gone = superseded_ids(index)
+    for r in index.values():
+        for link in r.links:
+            if link.target.path and r.id not in gone:
+                linked.setdefault(link.target.path, {})[r.id] = r
     new = _git(wt, "diff", "--cached", "--diff-filter=A", "--name-only", base).split()
     untraced = [p for p in new if p.startswith("src/") and p not in linked]
     made = []
@@ -615,16 +620,20 @@ def _trace_new_code(core: Any, wt_core: Any, wt: Path, case: dict[str, Any],
         core.log_append("events", "selfdebug-guard", {"case": case["id"], "untraced": untraced,
                                                       "records": made})
     beyond: list[str] = []
-    for path, record in linked.items():
+    for path, records in linked.items():
         if path in changed and asker and not path.startswith("tests/") \
                 and not levels.off("gate.fix-scope", core.root):
             added = [ln for ln in _git(wt, "diff", "--cached", "-U0", base, "--", path)
                      .splitlines() if ln.startswith("+") and not ln.startswith("+++")]
             if any(re.match(r"\+\s*(def|class) ", ln) for ln in added):   # new behaviour
-                meaning = asker(requirement=_requirement_text(record), path=path,
+                meaning = asker(requirement="\n\n".join(
+                                    f"{i}:\n{_requirement_text(r)}" for i, r in records.items()),
+                                path=path,
                                 added="\n".join(added))
                 if not meaning.unchanged:
-                    said = f"{path}: the added code is not within {record.id}: {meaning.reason}"
+                    ids = ", ".join(records) if len(records) < 4 else \
+                        f"any of its {len(records)} requirements"
+                    said = f"{path}: the added code is not within {ids}: {meaning.reason}"
                     if levels.stop("gate.fix-scope", said, core.root):
                         return said
                     beyond.append(said)     # named when the fix lands
@@ -870,6 +879,14 @@ def _commit(wt: Path, wt_core: Any, case: dict[str, Any], model: str) -> None:
     changed = set(_changed(wt, _base(wt)))
     srs = sorted({r.id for r in wt_core.index().values() if r.id.startswith("SR-")
                   for link in r.links if (link.target.path or "") in changed})
+    if not srs:     # report-01921ec5: no record links the file; its tests name the requirement
+        from iaso.verify import markers
+
+        known = wt_core.index()
+        srs = sorted({i for rel in changed if rel.endswith(".py") and (wt / rel).is_file()
+                      and (tree := markers.parse((wt / rel).read_text(encoding="utf-8")))
+                      for _, _, marks in markers.walk_tests(tree, rel) for i in marks
+                      if i in known})
     text = f"Fix iaso for debug case {case['id']}: {case.get('detail', '')}"[:200]
     text += (f"\n\nSR: {', '.join(srs)}" if srs else "") + _coauthor(model)
     with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as f:

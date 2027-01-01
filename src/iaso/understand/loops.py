@@ -265,14 +265,10 @@ def intent_rows(root: Path, agents: Mapping[str, Any] | None, now: datetime,
     return list(rows.values())
 
 
-def closed_rows(root: Path) -> list[dict[str, Any]]:
-    """SR-222 EX-8..EX-10: an intent whose loop closed stays open until its branch has landed and
-    its after-merge proofs are shown; the row names what it waits for."""
+def closed_loops(root: Path) -> tuple[Any, dict[str, Any]]:
+    """The main checkout's core and each closed intent's latest ``intent-closed`` event."""
     from iaso.api import open_core
-    from iaso.awareness.publish import default_branch
-    from iaso.capture import proof
     from iaso.log import kinds_of_other_checkouts
-    from iaso.merge import GitError, _git
     from iaso.paths import IasoPaths
     from iaso.understand import cmd_intent
 
@@ -284,22 +280,49 @@ def closed_rows(root: Path) -> list[dict[str, Any]]:
     own = paths.log_kind_dir("intent-closed").is_dir()  # a listing only reads
     others = kinds_of_other_checkouts(paths, ("intent-closed",))
     if not own and not others:
-        return []
+        return None, {}
     core = open_core(main)
     events = [*(core.events_of(["intent-closed"]) if own else ()), *others]
-    latest = {str(e.payload.get("intent")): e for e in sorted(events, key=lambda e: str(e.at))
-              if e.payload.get("intent")}
+    # in one second, the owner's word on where it landed follows the close it answers
+    events.sort(key=lambda e: (str(e.at), "landed_with" in e.payload))
+    return core, {str(e.payload.get("intent")): e for e in events if e.payload.get("intent")}
+
+
+def closed_rows(root: Path) -> list[dict[str, Any]]:
+    """SR-222 EX-8..EX-10: an intent whose loop closed stays open until its branch has landed and
+    its after-merge proofs are shown; the row names what it waits for."""
+    from iaso.awareness.publish import default_branch
+    from iaso.capture import proof
+    from iaso.merge import GitError, _git
+    from iaso.understand import cmd_intent
+
+    core, latest = closed_loops(root)
     if not latest:
         return []
     base = default_branch(core)
     index = core.index()
+
+    def holds_work(head: str, work: Mapping[str, str]) -> bool:
+        """Whether commits of ``base`` since ``head`` left every path as the close saw it."""
+        log = _git(core, "-c", "core.quotepath=off", "log", "-m", "--raw", "--no-abbrev",
+                   "--no-renames", "--format=", f"{head}..{base}", "--",
+                   *(f":(top,literal){path}" for path in work))
+        seen = {(line.split("\t", 1)[1], line.split()[3])
+                for line in log.splitlines() if line.startswith(":")}
+        return all(item in seen for item in work.items())
 
     def landed_by(payload: Mapping[str, Any]) -> bool:
         # shortcut: work landed through a rebuilt branch (squash, rebase) stays listed; its record
         # in main proves nothing, since records can be carried there before the work
         head, branch = str(payload.get("head")), str(payload.get("branch") or "")
         try:
-            if payload.get("uncommitted"):  # the head logged at the close is not the work
+            if payload.get("landed_with"):  # the owner named the commit it landed with
+                head = str(payload["landed_with"])
+            elif payload.get("uncommitted"):  # the head logged at the close is not the work
+                work = payload.get("work")
+                if work and holds_work(head, work):
+                    _git(core, "merge-base", "--is-ancestor", head, base)
+                    return True
                 tip = _git(core, "rev-parse", "--verify", f"refs/heads/{branch}").strip()
                 if tip == head:
                     return False
