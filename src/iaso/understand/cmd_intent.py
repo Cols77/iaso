@@ -255,7 +255,9 @@ def _find(root: Path, session: str | None, intent: str) -> tuple[Path, dict[str,
     # 2026-12-30, live: an intent captured anew left the loop on the one it replaces, for good
     held = [(p, d) for p, d in reversed(found if session else []) if not _passed(d, "build")]
     for path, data in held:
-        if data["intent"] in _replaced_by(root, intent):
+        # 2027-01-01, live: a loop taken over under a guessed id that no record has was stuck
+        if data["intent"] in _replaced_by(root, intent) or (
+                _recorded([root], intent) and not _recorded(_checkouts(root), data["intent"])):
             _follow(root, data, intent)
             return path, data
     elsewhere = [r for r in _checkouts(root)[1:] for _p, d in loops(r)
@@ -271,6 +273,12 @@ def _find(root: Path, session: str | None, intent: str) -> tuple[Path, dict[str,
             if elsewhere else "")
     raise LookupError(f"no open loop for {intent}: iaso intent open comes first{hint}"
                       + ("" if session else " (or name the session with --session)"))
+
+
+def _recorded(roots: list[Path], intent: str) -> bool:
+    from iaso.api import open_core
+
+    return any(open_core(r).index().get(intent) is not None for r in roots)
 
 
 def _replaced_by(root: Path, intent: str) -> set[str]:
@@ -290,13 +298,14 @@ def _replaced_by(root: Path, intent: str) -> set[str]:
 
 
 def _follow(root: Path, data: dict[str, Any], intent: str) -> None:
-    """The loop goes on with the intent that replaces its own; its work copy's stage keeps."""
+    """The loop goes on with the intent that replaces its own, or with the captured one when no
+    record has the loop's; its work copy's stage keeps."""
     from iaso import stages
 
     old, data["intent"] = data["intent"], intent
     if stages.is_work_copy(root):
         stages.rename(root, old, intent)
-    print(f"iaso: the loop goes on with {intent}, which replaces {old}", file=sys.stderr)
+    print(f"iaso: the loop goes on with {intent}, in place of {old}", file=sys.stderr)
 
 
 def _passed(data: Mapping[str, Any], stage: str) -> bool:
@@ -1661,6 +1670,10 @@ def cmd_adopt(core: Any, args: argparse.Namespace) -> int:
         return EXIT_FINDINGS
     old_root, path, data = found[0]
     old_session = path.parent.parent.name
+    if args.intent and not data.get("intent") and not _recorded([root, old_root], args.intent):
+        print(f"iaso: there is no record {args.intent}; nothing taken over. This loop has no "
+              "intent yet: leave --intent out, it takes the one you capture", file=sys.stderr)
+        return EXIT_FINDINGS
     if elsewhere and old_session != session and (held_by := _holder(root, old_session)):
         print(f"iaso: {held_by} (its loop is in {old_root}); nothing taken over",
               file=sys.stderr)
