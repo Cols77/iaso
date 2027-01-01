@@ -11,8 +11,8 @@ from pathlib import Path
 import pytest
 from conftest import git
 from understand import test_judge_cascade
-from understand.test_cascade_fast_track import judged, write
-from understand.test_judge_cascade import StubJev, configure
+from understand.test_cascade_fast_track import decision_model_approval, judged, write
+from understand.test_judge_cascade import configure
 from understand.test_round_approval import model_says, owner_answers, state
 
 from iaso import cli, levels, log
@@ -49,10 +49,11 @@ def owners(world: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,  # noqa
     git(world, "remote", "add", "origin", str(tmp_path / "shared.git"))
     git(world, "push", "-q", "--no-verify", "origin", "main")
     git(world, "checkout", "-qb", "work")
-    owner_answers(world, ["SR-001"])
-    score = 0.92 if request.param == "auto-judge" else 0.85
-    _, _, applied = judged(open_core(world), ["SR-001"], StubJev(score),
-                           model_says(("SR-001", 0.8, True)))
+    digest = owner_answers(world, ["SR-001"])
+    applied = decision_model_approval(
+        open_core(world), "SR-001", "example-restatement", digest,
+    ) if request.param == "auto-judge" else judged(
+        open_core(world), ["SR-001"], model_says(("SR-001", 0.8, True)))[2]
     write(world, applied)
     assert state(world, "SR-001") == ("confirmed", request.param)
     save(world, "approval")

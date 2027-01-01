@@ -20,7 +20,6 @@ from understand.test_judge_job import (
 )
 
 from iaso.api import open_core
-from iaso.contracts import Judgment
 from iaso.hosts.claude_code import question_answer
 from iaso.understand import cmd_clarify, files, jobs, judge, premise, queue, read, verdict, worker
 
@@ -72,23 +71,6 @@ def logged(repo: Path) -> list[dict[str, Any]]:
 
 def judge_jobs(repo: Path) -> list[Any]:
     return [j for j in jobs.queued(repo, SESSION) if j.kind == "judge"]
-
-
-class RecordingJev:
-    """A JEV backend that records the premise each claim is judged against."""
-
-    name = "judge"
-    version = "jev-1"
-
-    def __init__(self) -> None:
-        self.premises: list[str] = []
-
-    def approval(self, premise: str, hypothesis: str, *, subject: str,
-                 claim_kind: str) -> Judgment:
-        self.premises.append(premise)
-        return Judgment(action="faithfulness", subject=subject, verdict="benign",
-                        confidence=0.9, tier="accept", backend="judge:jev-1", fingerprint="f",
-                        reasons=(), probability=0.9, confidence_label="high")
 
 
 # ---- SR-212 ---------------------------------------------------------------------------------
@@ -191,10 +173,10 @@ def test_ex7_a_dismissed_question_logs_nothing_and_queues_nothing(
 
 
 @pytest.mark.sr("SR-212")
-def test_ex8_jevs_claim_holds_the_question_and_the_answer_not_a_alone(
+def test_ex8_the_premise_holds_the_question_and_the_answer_not_a_alone(
         repo: Path, write_record, hook_input) -> None:
     """SR-212 EX-8: an intent quoting "A", the question offering A. Mostly in the background and
-    B. A checkpoint every turn: the premise JEV receives holds the question and the answer."""
+    B. A checkpoint every turn: the premise holds the question and the answer."""
     digest = log_prompt(repo, "A")
     write_record(repo, intent_text(1, "A", "Checks run in the background", prompt=digest))
     question = "How should the checks run?"
@@ -203,21 +185,18 @@ def test_ex8_jevs_claim_holds_the_question_and_the_answer_not_a_alone(
         {"label": "A", "description": "Mostly in the background"},
         {"label": "B", "description": "A checkpoint every turn"}])
     core = open_core(repo)
-    jev = RecordingJev()
     (entry,) = judge.entries_for(core, ["INT-001"])
-    assert verdict.decider_verdict(core, entry, jev, None) is not None
-    assert jev.premises == ["A\n\nQuestion: How should the checks run?\nOptions: A (Mostly in "
-                            "the background); B (A checkpoint every turn)\nAnswer: A"]
+    assert verdict._premise_text(entry) == (
+        "A\n\nQuestion: How should the checks run?\nOptions: A (Mostly in "
+        "the background); B (A checkpoint every turn)\nAnswer: A")
 
 
 @pytest.mark.sr("SR-212")
 def test_ex10_a_full_sentence_is_passed_unchanged(world: Path) -> None:
-    """SR-212 EX-10: a quote of a full sentence, no answer: JEV receives it as it is."""
+    """SR-212 EX-10: a quote of a full sentence, no answer: the premise is it as it is."""
     core = open_core(world)
-    jev = RecordingJev()
     (entry,) = judge.entries_for(core, ["INT-001"])
-    verdict.decider_verdict(core, entry, jev, None)
-    assert jev.premises == [MESSAGE]
+    assert verdict._premise_text(entry) == MESSAGE
 
 
 # ---- SR-209, SR-208 -------------------------------------------------------------------------

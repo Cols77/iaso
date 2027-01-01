@@ -145,7 +145,7 @@ def _approved(core: Any, at: str) -> list[str]:
                                                                            "auto-model"):
             continue
         auto = p.get("auto") if isinstance(p.get("auto"), Mapping) else {}
-        score = auto.get("score", auto.get("confidence"))
+        score = auto.get("score", auto.get("confidence", "it repeats you"))
         for item in p.get("records") or ():
             record = index.get(str(item.get("id"))) if isinstance(item, Mapping) else None
             if record is not None:

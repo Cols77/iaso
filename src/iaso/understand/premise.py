@@ -407,34 +407,6 @@ class EvidenceHistory:
         return carries(origin[1], version, confirmed)
 
 
-def only_attached(core: Any, record: Any) -> bool:
-    """Whether every answer ``record`` rests on was tied to it by a capture (``answer_links``),
-    none given to a question about it."""
-    if decided_by(core, record):
-        return False
-    attached: set[str] = set()      # by a capture: a wording registered later names a key
-    asked: set[str] = set()
-    events = core.events()
-    history = _answer_data(events)[3]
-    ids = {record.id, *(old for (new, _), (old, _) in history.aliases.items()
-                        if new == record.id)}      # a merge may have renumbered the record
-    for e in events:
-        if e.kind not in ("answer-bound", *ANSWER_VIA) \
-                or not isinstance(e.payload.get("asked"), Mapping):
-            continue
-        about = any(isinstance(r, Mapping) and r.get("id") in ids
-                    for r in e.payload["asked"].get("records") or ())
-        if about and e.kind == "answer-bound" and not e.payload["asked"].get("key"):
-            attached.add(str(e.payload.get("answer")))
-        elif about:
-            digest = str(e.payload.get("answer")) if e.kind == "answer-bound" else e.digest
-            # used by an approval of another wording: only a capture's later link carries it here
-            if all(history.cutoffs.get((digest, i), record.hash) == record.hash for i in ids):
-                asked.add(digest)
-    cited = {e.digest for e in answer_entries(core, record, verified_only=True)}
-    return bool(cited) and cited <= attached - asked
-
-
 def merge_asked(earlier: Any, latest: Mapping[str, Any]) -> dict[str, Any]:
     earlier = earlier or {}
     records = [*(earlier.get("records") or ()), *(latest.get("records") or ())]
