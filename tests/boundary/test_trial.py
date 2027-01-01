@@ -821,6 +821,30 @@ def test_a_no_a_reworded_member_or_the_agents_own_question_approves_nothing(
     assert not list(open_core(root).log_read("events", ["approval"])) and _held(root) == ids
 
 
+@pytest.mark.parametrize("titles", [("Totals", "Names", "Dates"),
+                                    ("Totals", "Names", "Dates", "Colours")])
+def test_the_one_question_shows_the_texts_of_up_to_three(
+        base, running, hook_input, titles) -> None:  # noqa: F811
+    """SR-707 EX-8: a longer list shows titles and how to read one; a changed text approves
+    nothing."""
+    root, _ = base
+    ids = _waiting(root, *titles)
+    for i in ids:
+        _judged(root, i)
+    asked, _said = _ask(root)
+    text = asked["questions"][0]["question"]
+    shown = [open_core(root).index()[i].fields["statement"] for i in ids]
+    assert [f"\n  {s}\n" in text for s in shown] == [len(titles) <= 3] * len(titles)
+    assert not pretool.incomplete_question(asked) and "/iaso explain" in text
+    if len(titles) <= 3:
+        import copy
+
+        own = copy.deepcopy(asked)
+        own["questions"][0]["question"] = text.replace(shown[0], "Something milder.")
+        assert "approved nothing" in _reply(root, hook_input, own) and _held(root) == ids
+    assert ids[0] in _reply(root, hook_input, asked) and _held(root) == []
+
+
 def test_an_answer_never_approves_more_than_its_question_listed() -> None:
     """EX-21, at the check every reader of approvals makes."""
     codes = {i: one_question._code(i, "h") for i in ("SR-010", "SR-011")}
