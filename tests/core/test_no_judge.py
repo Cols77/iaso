@@ -12,7 +12,6 @@ from core.stale_asked import asked
 
 from iaso import links, stale
 from iaso.api import open_core
-from iaso.capture import autoapprove
 from iaso.contracts import Target
 from iaso.understand import repin
 
@@ -36,26 +35,24 @@ def _vcs(root: Path, *args: str) -> None:
     subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
 
 
-def test_ex1_auto_approval_without_a_key_says_so_once_and_approves_nothing(
-        repo: Path, write_record, monkeypatch) -> None:
+def test_ex3_with_the_judge_unreachable_nothing_is_approved_and_one_line_says_so(
+        repo: Path, write_record) -> None:
     from understand.fakes import FakeDispatcher
-    from understand.test_judge_job import build_job, make_world, verdict_answer
+    from understand.test_judge_job import build_job, make_world
 
-    from iaso.understand import judge, verdict
+    from iaso.understand import verdict
 
     ids = make_world(repo, write_record, 1)
     core = open_core(repo)
-    on = SimpleNamespace(configured=True, effective=False, reason="the JEV credential is absent")
-    monkeypatch.setattr(autoapprove, "auto_approve_state", lambda core: on)
-    monkeypatch.setattr(autoapprove, "decider_ready", lambda core: (False, "no key"))
-    model = FakeDispatcher({"judge": verdict_answer(("SR-001", "supported", 0.9))})
-    job = build_job(core, ids)
-    done = verdict.cascade(core, job, system="judge", schema={}, decider=None, dispatcher=model)
-    assert "auto-approval is waiting" in done.line and "no key" in done.line
-    applied = judge.apply(core, job, done.answer)
-    assert [e for e in applied.entries if e["payload"].get("by") == "auto-judge"] == []
-    again = verdict.cascade(core, job, system="judge", schema={}, decider=None, dispatcher=model)
-    assert again.line == ""   # once per session
+    core.log_append("events", "config", {"by": "owner", "auto_approve": {"enabled": True}})
+    model, job = FakeDispatcher(reason="no key"), build_job(core, ids)
+    lines = []
+    for _ in range(2):
+        with pytest.raises(verdict.Waiting) as waits:
+            verdict.cascade(core, job, system="judge", schema={}, dispatcher=model)
+        lines.append(waits.value.line)
+    assert "is waiting" in lines[0] and "no key" in lines[0] and lines[1] == ""   # said once
+    assert {s.confirmation for s in open_core(repo).status(ids).values()} == {"proposed"}
 
 
 @pytest.fixture

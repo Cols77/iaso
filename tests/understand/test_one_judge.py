@@ -91,14 +91,14 @@ def judge_confirmed(repo: Path, write_record, monkeypatch) -> list[str]:
 
 
 def run_judge_job(repo: Path, ids: list[str]) -> None:
-    """The judge job over ``ids`` as the worker runs it: JEV first, the fast track, the
+    """The judge job over ``ids`` as the worker runs it, the judge finding each clear, the
     entries written with the worker's token."""
     from iaso.understand import verdict
-    from understand.fakes import FakeDispatcher
+    from understand.test_judge_cascade import clear
 
     core = open_core(repo)
     job = judge.build(core, SESSION, records=ids)
-    done = verdict.cascade(core, job, system="judge", schema={}, dispatcher=FakeDispatcher())
+    done = verdict.cascade(core, job, system="judge", schema={}, dispatcher=clear(*ids))
     write_applied(repo, judge.apply(core, job, done.answer))
 
 
@@ -108,9 +108,9 @@ def test_ex3_auto_approve_on_and_calibrated_confirms_with_the_judges_verdict(
     core = open_core(repo)
     assert all(core.status([i])[i].confirmation == "confirmed" for i in judge_confirmed)
     approvals = [e.payload for e in core.log_read("events", ["approval"])
-                 if e.payload.get("by") == "auto-judge"]
+                 if e.payload.get("by") == "auto-model"]
     assert len(approvals) == 2
-    assert approvals[0]["auto"]["score"] >= 0.9 and approvals[0]["auto"]["model_version"]
+    assert approvals[0]["auto"]["confidence"] >= 0.9 and approvals[0]["auto"]["model_version"]
 
 
 @pytest.mark.sr("SR-248")

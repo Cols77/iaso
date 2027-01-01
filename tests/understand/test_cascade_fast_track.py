@@ -1,13 +1,13 @@
-"""One cascade (task 1 of the judge-approval plan): capture only queues the judge job, JEV scores
-every record there, calibrated or not, and a record JEV clears strictly above max(0.9, the
-calibrated threshold) is approved ``by: auto-judge`` in the judge job when the owner's fast track
-is in effect; every other record goes to the judge model. JEV and the model are stubs."""
+"""SR-248, SR-250: with the owner's switch on, a proposed record that only repeats their words is
+approved on the judge model's clear verdict, without a question (``by: auto-model``; owner,
+2027-01-01: "Haiku alone"). The model is a stub. What the decision model approved before stands."""
 
 from __future__ import annotations
 
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -18,8 +18,8 @@ from iaso.understand import judge, verdict  # noqa: E402
 from understand import test_judge_cascade  # noqa: E402
 from understand.fakes import FakeDispatcher, as_worker  # noqa: E402
 from understand.test_judge_cascade import (  # noqa: E402
-    StubJev,
     calibrate_to,
+    clear,
     configure,
     fast_track_on,
 )
@@ -28,7 +28,6 @@ from understand.test_judge_job import (  # noqa: E402
     approve,
     build_job,
     intent_text,
-    log_prompt,
     requirement_text,
     verdict_answer,
 )
@@ -36,28 +35,23 @@ from understand.test_judge_job import (  # noqa: E402
 world = test_judge_cascade.world   # the shared fixture
 
 
-class Versioned(StubJev):
-    """A JEV stub resolving ``version`` and answering ``scores[subject]`` (else ``default``)."""
-
-    def __init__(self, default: float, scores: dict[str, float] | None = None,
-                 version: str = "jev-1") -> None:
-        super().__init__(default)
-        self.default, self.scores, self.version = default, scores or {}, version
-
-    def approval(self, premise: str, hypothesis: str, *, subject: str, claim_kind: str) -> Any:
-        self.probability = self.scores.get(subject, self.default)
-        judgment = super().approval(premise, hypothesis, subject=subject,
-                                    claim_kind=claim_kind)
-        from dataclasses import replace
-
-        return replace(judgment, backend=f"judge:{self.version}")
+def decision_model_approval(core: Any, record_id: str, kind: str, *answers: str) -> Any:
+    """An approval as the decision model gave them until 2027-01-01; those still count."""
+    job = build_job(core, [record_id])
+    return SimpleNamespace(entries=judge._approve(
+        core, job, [record_id], job.inputs["records"][0], "auto-judge", {
+            "score": 0.99, "verdict": "benign", "confidence": 0.99, "confidence_label": "high",
+            "backend": "judge:jev-1", "model_version": "jev-1", "calibration": None,
+            "claim_kind": kind, "judge": "judge", "threshold": 0.9,
+            "min_probability": 0.9, "min_confidence": "high", "parts": 1, "fingerprints": [],
+            "prompt_via": "hook"}, set(), answers))
 
 
-def judged(core: Any, ids: list[str], jev: Any, model: FakeDispatcher | None = None
+def judged(core: Any, ids: list[str], model: FakeDispatcher | None = None
            ) -> tuple[Any, Any, Any]:
-    """``(job, cascaded, applied)`` of one judge job over ``ids``."""
+    """``(job, answered, applied)`` of one judge job over ``ids``."""
     job = build_job(core, ids)
-    done = verdict.cascade(core, job, system="judge", schema={}, decider=jev,
+    done = verdict.cascade(core, job, system="judge", schema={},
                            dispatcher=model or FakeDispatcher())
     return job, done, judge.apply(core, job, done.answer)
 
@@ -89,39 +83,105 @@ def asked(model: FakeDispatcher) -> list[str]:
 # ---- SR-248 -------------------------------------------------------------------------------
 
 
+def confirmation(repo: Path, record_id: str) -> tuple[str, str | None]:
+    status = open_core(repo).status([record_id])[record_id]
+    return status.confirmation, status.approved_by
+
+
 @pytest.mark.sr("SR-248")
-def test_ex1_an_intent_decider_scores_above_the_threshold_is_approved_without_a_question(
-        world: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """SR-248 EX-1: fast track on, threshold 0.93, JEV 0.96: approved by auto-judge, no question."""
+@pytest.mark.parametrize("record_id", ["INT-001", "SR-001"])
+def test_ex1_a_record_that_repeats_the_owner_is_approved_without_a_question(
+        world: Path, monkeypatch: pytest.MonkeyPatch, record_id: str) -> None:
     core = configure(world)
-    fast_track_on(core, monkeypatch, 0.93)
-    model = FakeDispatcher()
-    _, _, applied = judged(core, ["INT-001"], StubJev(0.96), model)
+    fast_track_on(core, monkeypatch)
+    _, _, applied = judged(core, [record_id], clear(record_id, confidence=0.9))   # at the bar
     [approval] = approvals(applied)
-    assert approval["by"] == "auto-judge" and approval["auto"]["score"] == 0.96
-    assert approval["session"] == SESSION and model.jobs == []          # no question asked
+    assert approval["by"] == "auto-model" and approval["session"] == SESSION
+    assert approval["auto"] == {"model": "haiku", "model_version": "fake:haiku",
+                                "confidence": 0.9, "clear": True, "prompt_via": "hook"}
+    assert judge.open_questions(open_core(world), SESSION) == []
     write(world, applied)
-    status = open_core(world).status(["INT-001"])["INT-001"]
-    assert (status.confirmation, status.approved_by) == ("confirmed", "auto-judge")
+    assert confirmation(world, record_id) == ("confirmed", "auto-model")
 
 
 @pytest.mark.sr("SR-248")
-def test_ex3_a_score_above_0_9_but_below_the_threshold_goes_to_the_judge_model(
-        world: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """SR-248 EX-3: threshold 0.93, JEV 0.92: not fast-tracked, the judge model is asked."""
+@pytest.mark.parametrize("change", [
+    {"confidence": 0.89}, {"clear": False}, {"beyond": ["a dashboard"]},
+    {"contradicts": ["every page"]}, {"verdict": "beyond"}, {"assumptions": [
+        {"text": "only public pages", "reading": "narrows"}]}])
+def test_ex3_a_verdict_short_of_clear_at_the_bar_approves_nothing(
+        world: Path, monkeypatch: pytest.MonkeyPatch, change: dict[str, Any]) -> None:
     core = configure(world)
-    fast_track_on(core, monkeypatch, 0.93)
-    model = model_for("SR-001")
-    _, _, applied = judged(core, ["SR-001"], StubJev(0.92), model)
-    assert approvals(applied) == [] and asked(model) == ["SR-001"]
-    assert verdict_of(applied, "SR-001")["decider_score"] == 0.92
+    fast_track_on(core, monkeypatch)
+    model = clear("SR-001")
+    model.script["judge"]["verdicts"][0].update(change)
+    _, _, applied = judged(core, ["SR-001"], model)
+    assert approvals(applied) == []
+
+
+@pytest.mark.sr("SR-248")
+def test_the_owners_own_minimum_raises_the_bar(
+        world: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    core = configure(world)
+    fast_track_on(core, monkeypatch)
+    core.log_append("events", "config", {"by": "owner", "auto_approve": {
+        "enabled": True, "min_probability": 0.97}})
+    assert approvals(judged(core, ["SR-001"], clear("SR-001", confidence=0.95))[2]) == []
+    assert approvals(judged(core, ["SR-001"], clear("SR-001", confidence=0.97))[2])
+
+
+@pytest.mark.sr("SR-251")
+@pytest.mark.parametrize(("case", "why"), [
+    ("no verdict", "without a question round"), ("unclear verdict", "without a question round"),
+    ("rejected since", "without a question round"), ("another version", "without a question round"),
+    ("quote only", "without a question round"), ("switch off", "without the owner's config"),
+    ("no prompt", "no earlier prompt"), ("its own message", "recorded itself"),
+    ("approved before", "had an approval before")])
+def test_an_approval_from_the_owners_words_is_checked_again_when_it_is_read(
+        world: Path, monkeypatch: pytest.MonkeyPatch, case: str, why: str) -> None:
+    """A worker's entry counts only with the logged verdict, the switch and the prompt behind it."""
+    from iaso.confirm import checked
+
+    core = configure(world)
+    fast_track_on(core, monkeypatch)
+    _, _, applied = judged(core, ["SR-001"], clear("SR-001"))
+    entries = [(e["kind"], json.loads(json.dumps(e["payload"]))) for e in applied.entries]
+    given = next(p for k, p in entries if k == "verdict")
+    approval = next(p for k, p in entries if k == "approval")
+    item = {"id": "SR-001", "hash": given["hash"]}
+    if case == "no verdict":
+        entries = [e for e in entries if e[0] != "verdict"]
+    elif case == "unclear verdict":
+        given["clear"] = False
+    elif case == "another version":
+        given["hash"] = "sha256:0"
+    elif case == "quote only":
+        given["premise"] = "quote-only"
+    elif case == "no prompt":
+        approval["prompt_digest"] = "sha256:0"
+    elif case == "its own message":
+        del approval["auto"]["prompt_via"]
+    elif case == "switch off":
+        core.log_append("events", "config", {"by": "owner", "auto_approve": {"enabled": False}})
+    elif case == "approved before":
+        approve(core, "SR-001")
+    with as_worker(world, SESSION):
+        for kind, payload in entries:
+            if kind == "approval" and case == "rejected since":
+                core.log_append("events", "rejection", {"records": [item], "by": "owner",
+                                                        "reason": "capture-error"})
+            core.log_append("events", kind, payload)
+    found = [w for e, w in checked(open_core(world))
+             if e.kind == "approval" and e.payload.get("by") == "auto-model"]
+    assert len(found) == 1 and why in (found[0] or "")
+    if case != "approved before":
+        assert confirmation(world, "SR-001")[0] == "proposed"
 
 
 @pytest.mark.sr("SR-248")
 def test_ex6_a_quote_only_premise_is_never_fast_tracked(
         repo: Path, write_record, monkeypatch: pytest.MonkeyPatch) -> None:
-    """SR-248 EX-6: the premise is a message the agent recorded itself, JEV 0.97: logged
-    quote-only, the judge model is asked."""
+    """SR-248 EX-6: the premise is a message the agent recorded itself: logged quote-only."""
     said = "Keep the checkout plain, the shop is small."
     digest = "sha256:" + __import__("hashlib").sha256(said.encode("utf-8")).hexdigest()
     path = repo / ".iaso" / "session" / "prompts.jsonl"
@@ -133,18 +193,16 @@ def test_ex6_a_quote_only_premise_is_never_fast_tracked(
                                    prompt=digest))
     core = configure(repo)
     fast_track_on(core, monkeypatch)
-    model = model_for("INT-001")
-    _, _, applied = judged(core, ["INT-001"], StubJev(0.97), model)
-    logged = verdict_of(applied, "INT-001")
-    assert logged["premise"] == "quote-only" and logged["decider_score"] == 0.97
-    assert approvals(applied) == [] and asked(model) == ["INT-001"]
+    _, _, applied = judged(core, ["INT-001"], clear("INT-001"))
+    assert verdict_of(applied, "INT-001")["premise"] == "quote-only"
+    assert approvals(applied) == []
 
 
 @pytest.mark.sr("SR-248")
 def test_ex9_an_edit_of_a_record_the_owner_confirmed_is_never_fast_tracked(
         world: Path, write_record, monkeypatch: pytest.MonkeyPatch) -> None:
-    """SR-248 EX-9: the agent edits a requirement the owner confirmed, JEV 0.97: it stays an
-    unconfirmed edit and goes to the judge model."""
+    """SR-248 EX-9: the agent edits a requirement the owner confirmed: it stays an
+    unconfirmed edit, however clear the verdict."""
     core = configure(world)
     approve(core, "SR-001")
     write_record(world, requirement_text(
@@ -153,9 +211,8 @@ def test_ex9_an_edit_of_a_record_the_owner_confirmed_is_never_fast_tracked(
     core = open_core(world)
     assert core.status(["SR-001"])["SR-001"].confirmation == "unconfirmed-edit"
     fast_track_on(core, monkeypatch)
-    model = model_for("SR-001")
-    _, _, applied = judged(core, ["SR-001"], StubJev(0.97), model)
-    assert approvals(applied) == [] and asked(model) == ["SR-001"]
+    _, _, applied = judged(core, ["SR-001"], clear("SR-001"))
+    assert approvals(applied) == []
     write(world, applied)
     assert open_core(world).status(["SR-001"])["SR-001"].confirmation == "unconfirmed-edit"
 
@@ -164,44 +221,11 @@ def test_ex9_an_edit_of_a_record_the_owner_confirmed_is_never_fast_tracked(
 
 
 @pytest.mark.sr("SR-461")
-def test_ex1_jev_above_its_threshold_stands_and_the_model_is_not_called(
+def test_ex5_an_old_approval_at_its_threshold_still_fails_its_recheck(
         world: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """SR-242 EX-1: JEV 0.95, threshold 0.43: supported on JEV, the model is not called, the
-    fast track uses it."""
-    core = configure(world)
-    fast_track_on(core, monkeypatch, 0.43)
-    model = FakeDispatcher()
-    _, done, applied = judged(core, ["INT-001"], StubJev(0.95), model)
-    [v] = done.answer["verdicts"]
-    assert (v["verdict"], v["by"]) == ("supported", "judge") and model.jobs == []
-    assert [a["by"] for a in approvals(applied)] == ["auto-judge"]
-
-
-@pytest.mark.sr("SR-461")
-def test_ex2_jev_low_on_a_requirement_the_model_judges_with_its_name(
-        world: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """SR-242 EX-2: JEV 0.3 on a requirement's examples: the judge model judges it, logged
-    with its name; no fast track on JEV."""
-    core = configure(world)
-    fast_track_on(core, monkeypatch)
-    model = FakeDispatcher({"judge": verdict_answer(("SR-001", "beyond", 0.8))})
-    _, _, applied = judged(core, ["SR-001"], StubJev(0.3), model)
-    logged = verdict_of(applied, "SR-001")
-    assert (logged["by"], logged["model"]) == ("model", "haiku")
-    assert logged["judge"].endswith(":haiku") and logged["decider_score"] == 0.3
-    assert approvals(applied) == []
-
-
-@pytest.mark.sr("SR-461")
-def test_ex5_a_probability_equal_to_the_threshold_goes_to_the_model(
-        world: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """SR-242 EX-5: JEV equals the calibrated 0.93 exactly: the judge model judges it, and an
-    auto-judge approval at that score fails its re-check."""
+    """An auto-judge approval whose score equals its calibrated 0.93 never stood."""
     core = configure(world)
     fast_track_on(core, monkeypatch, 0.93)
-    model = model_for("INT-001")
-    _, _, applied = judged(core, ["INT-001"], StubJev(0.93), model)
-    assert approvals(applied) == [] and asked(model) == ["INT-001"]
     from iaso.capture.autoapprove import recheck
 
     calibration = [e for e in core.events() if e.kind == "calibration"][-1]
@@ -221,14 +245,13 @@ def test_ex5_a_probability_equal_to_the_threshold_goes_to_the_model(
 @pytest.mark.sr("SR-250")
 def test_ex4_config_yaml_on_without_the_owners_event_is_not_the_fast_track(
         world: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """SR-250 EX-4: config.yaml says enabled, no owner switch event, JEV 0.97: not fast-tracked,
-    the judge model is asked, validate warns about the mismatch."""
+    """SR-250 EX-4: config.yaml says enabled, no owner switch event: not fast-tracked,
+    validate warns about the mismatch."""
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
     core = configure(world, "auto_approve: {enabled: true}\n")
     calibrate_to(core, 0.5)
-    model = model_for("INT-001")
-    _, _, applied = judged(core, ["INT-001"], StubJev(0.97), model)
-    assert approvals(applied) == [] and asked(model) == ["INT-001"]
+    _, _, applied = judged(core, ["INT-001"], clear("INT-001"))
+    assert approvals(applied) == []
     from iaso.validate import validate
 
     assert any(f.code == "auto-approve-mirror" and f.severity == "warning"
@@ -247,133 +270,11 @@ def test_ex7_the_agent_editing_config_yaml_never_switches_the_fast_track_on(
     config.write_text(config.read_text(encoding="utf-8") + "auto_approve: {enabled: true}\n",
                       encoding="utf-8")
     core = open_core(world)
-    model = model_for("INT-001")
-    _, _, applied = judged(core, ["INT-001"], StubJev(0.97), model)
-    assert approvals(applied) == [] and asked(model) == ["INT-001"]
-
-
-@pytest.fixture
-def owner_on(repo: Path, write_record, monkeypatch: pytest.MonkeyPatch):
-    """The real JEV client against a local stub, calibrated, the owner's switch on, and one
-    intent from a message the prompt hook logged."""
-    from capture_helpers import run
-    from jev_fixtures import calibrated
-
-    stub = calibrated(repo, write_record, monkeypatch)
-    assert run(repo, "config", "auto-approve", "on") == 0   # the owner's terminal (test)
-    said = "I want pages to load faster."
-    write_record(repo, intent_text(1, "I want pages to load faster", "Make pages load faster",
-                                   prompt=log_prompt(repo, said)))
-    yield repo, stub
-    stub.close()
-
-
-@pytest.mark.sr("SR-250")
-def test_ex5_a_new_decider_version_keeps_the_fast_track_on_the_floor(owner_on: Any) -> None:
-    """SR-250 EX-5 (DEC-143): JEV now resolves jev-1.14: the calibrated threshold no longer
-    applies, the intent is approved on the 0.9 floor and the status still says on."""
-    from iaso.capture.autoapprove import auto_approve_state, state_line
-
-    repo, stub = owner_on
-    stub.model = "jev-1.14.0"
-    core = open_core(repo)
-    model = model_for("INT-001")
-    _, _, applied = judged(core, ["INT-001"], verdict.open_decider(core), model)
-    [approval] = approvals(applied)
-    assert approval["by"] == "auto-judge" and model.jobs == []
-    assert approval["auto"]["threshold"] == 0.9 and approval["auto"]["calibration"] is None
-    state = auto_approve_state(open_core(repo))
-    assert state.effective and "on" in state_line(state)
-
-
-@pytest.mark.sr("SR-250")
-def test_ex6_a_dated_name_of_the_same_version_keeps_the_fast_track(owner_on: Any) -> None:
-    """SR-250 EX-6: calibrated on heygen-decision-1-turbo, the judge resolves a dated name: the
-    fast track stays on and the intent is approved."""
-    repo, stub = owner_on
-    stub.model = "heygen/heygen-decision-1-turbo-20261101"
-    core = open_core(repo)
-    model = FakeDispatcher()
-    _, _, applied = judged(core, ["INT-001"], verdict.open_decider(core), model)
-    assert [a["by"] for a in approvals(applied)] == ["auto-judge"] and model.jobs == []
-
-
-# ---- SR-245 -------------------------------------------------------------------------------
-
-
-@pytest.mark.sr("SR-245")
-def test_ex3_the_judges_key_missing_holds_the_approval_with_one_line(
-        world: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """SR-245 EX-3: the switch on, JEV's key missing: one line says the judge is unreachable,
-    nothing is approved by rule; said once."""
-    from iaso.judgment import decider as jev_mod
-
-    core = configure(world)
-    fast_track_on(core, monkeypatch)
-    monkeypatch.delenv("OPENROUTER_API_KEY")
-    monkeypatch.setattr(jev_mod, "user_config_path", lambda: tmp_path / "none.json")
-    monkeypatch.setattr(jev_mod, "user_store_path", lambda: tmp_path / "none")
-    core = open_core(world)
-    job = build_job(core, ["INT-001"])
-    model = model_for("INT-001")
-    done = verdict.cascade(core, job, system="judge", schema={}, dispatcher=model)
-    lines = done.line.splitlines()
-    assert len(lines) == 1 and "auto-approval is waiting" in lines[0]
-    assert "OPENROUTER_API_KEY" in lines[0]
-    assert approvals(judge.apply(core, job, done.answer)) == []
-    again = verdict.cascade(core, job, system="judge", schema={}, dispatcher=model)
-    assert again.line == ""
-
-
-@pytest.mark.sr("SR-245")
-def test_ex6_two_cleared_by_jev_are_applied_and_three_wait_for_the_model(
-        repo: Path, write_record, monkeypatch: pytest.MonkeyPatch) -> None:
-    """SR-245 EX-6: a job of five records, JEV clears two, the judge model is unreachable: the
-    two are applied as JEV's, the three others wait, one line says so."""
-    said = "I want pages to load faster and a dashboard of the load times."
-    write_record(repo, intent_text(1, "I want pages to load faster", "Make pages load faster",
-                                   prompt=log_prompt(repo, said)))
-    for n in range(1, 5):
-        write_record(repo, requirement_text(n, f"Load rule {n}", f"Pages follow rule {n}",
-                                            intent=1))
-    core = configure(repo)
-    fast_track_on(core, monkeypatch)
-    ids = ["INT-001", "SR-001", "SR-002", "SR-003", "SR-004"]
-    jev = Versioned(0.2, {"INT-001": 0.97, "SR-001": 0.97})
-    job, done, applied = judged(core, ids, jev, FakeDispatcher(reason="no model answered"))
-    assert sorted(v["id"] for v in done.answer["verdicts"]) == ["INT-001", "SR-001"]
-    assert all(v["by"] == "judge" for v in done.answer["verdicts"])
-    assert [e["id"] for e in done.left] == ["SR-002", "SR-003", "SR-004"]
-    assert len(done.line.splitlines()) == 1 and "no model answered" in done.line
-    assert sorted(a["records"][0]["id"] for a in approvals(applied)) == ["INT-001", "SR-001"]
+    _, _, applied = judged(core, ["INT-001"], clear("INT-001"))
+    assert approvals(applied) == []
 
 
 # ---- the rest of the task ------------------------------------------------------------------
-
-
-@pytest.mark.sr("SR-461")
-@pytest.mark.parametrize(("score", "fast_tracked"), [(0.9, False), (0.99, True)])
-def test_without_calibration_the_enabled_switch_uses_the_base_threshold(
-        world: Path, monkeypatch: pytest.MonkeyPatch, score: float, fast_tracked: bool) -> None:
-    """SR-461 EX-3: without calibration, fast-track approval requires a score above 0.9."""
-    from iaso.capture.autoapprove import auto_approve_state
-
-    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
-    core = configure(world)
-    core.log_append("events", "config", {"by": "owner", "auto_approve": {"enabled": True}})
-    state = auto_approve_state(core)
-    assert state.effective and state.min_probability == 0.9
-    decision_judge, model = StubJev(score), model_for("INT-001")
-    _, _, applied = judged(core, ["INT-001"], decision_judge, model)
-    assert decision_judge.calls == [("INT-001", "intent-readback")]
-    logged = verdict_of(applied, "INT-001")
-    assert logged["decider_score"] == score and logged["decider_clears"] is fast_tracked
-    if fast_tracked:
-        [approval] = approvals(applied)
-        assert approval["by"] == "auto-judge" and approval["auto"]["score"] == score
-        assert asked(model) == []
-    else:
-        assert approvals(applied) == [] and asked(model) == ["INT-001"]
 
 
 @pytest.mark.sr("SR-461")
@@ -387,8 +288,7 @@ def test_old_automatic_approval_still_confirms_the_record(world: Path, monkeypat
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
     core = configure(world)
     core.log_append("events", "config", {"by": "owner", "auto_approve": {"enabled": True}})
-    _, _, applied = judged(core, ["INT-001"], StubJev(0.99))
-    write(world, applied)
+    write(world, decision_model_approval(core, "INT-001", "intent-readback"))
     core = open_core(world)
     [entry] = core.log_read("events", kinds=["approval"])
     path = core.paths.log_dir / entry.name

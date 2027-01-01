@@ -36,16 +36,6 @@ def cascade(core: Any, dispatcher: Any = None, **kw: Any) -> Any:
         return None
 
 
-def test_ex1_no_jev_key_the_band_names_the_judge_and_the_key(
-        world: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
-    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-    core = configure(world, "  jev:\n    credential_env: OPENROUTER_API_KEY\n")
-    cascade(core)
-    down = judges(world)["down"]
-    assert down["decision"]["code"] == "no-key"
-    assert down["decision"]["line"] == "decision judge, no key (OPENROUTER_API_KEY not found)"
-
-
 def test_ex1_each_cause_has_its_code() -> None:
     assert [cause_code(c) for c in (
         "judgment.backend is not set in .iaso/config.yaml", "no JEV key (X is not in the env",
@@ -58,7 +48,7 @@ def test_ex1_each_cause_has_its_code() -> None:
 
 def test_ex1_the_model_judge_cannot_be_reached_its_line_names_it_and_why(
         world: Path) -> None:  # noqa: F811
-    cascade(configure(world), FakeDispatcher().failing(), decider=None)
+    cascade(configure(world), FakeDispatcher().failing())
     line = judges(world)["down"]["model"]["line"]
     assert line.startswith("fake:") and line.endswith(
         " judge, network down (the model could not be reached)")
@@ -69,7 +59,7 @@ def test_ex1_records_too_large_are_not_an_unreachable_judge(
     from iaso.understand import verdict
 
     monkeypatch.setattr(verdict, "INPUT_MAX", 10)
-    cascade(configure(world), FakeDispatcher(), decider=None)
+    cascade(configure(world), FakeDispatcher())
     assert "model" not in judges(world).get("down", {})
 
 
@@ -87,22 +77,12 @@ def test_ex2_a_question_set_aside_is_shown_apart_and_never_unreachable(
     assert "no judge can be reached" not in line and "two to four options" in line
 
 
-def test_ex3_the_judge_answers_again_the_red_line_is_gone(
-        world: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
-    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-    core = configure(world, "  jev:\n    credential_env: OPENROUTER_API_KEY\n")
-    cascade(core)
-    assert "decision" in judges(world)["down"]
-    cascade(core, decider=StubJev(0.95))
-    assert "decision" not in judges(world)["down"]
-
-
 def test_ex3_the_model_judge_answers_again_its_line_is_gone(
         world: Path) -> None:  # noqa: F811
     core = configure(world)
-    cascade(core, FakeDispatcher().failing(), decider=None)
+    cascade(core, FakeDispatcher().failing())
     assert "model" in judges(world)["down"]
-    cascade(core, FakeDispatcher(script=lambda job: {"verdicts": []}), decider=None)
+    cascade(core, FakeDispatcher(script=lambda job: {"verdicts": []}))
     assert "model" not in judges(world)["down"]
 
 

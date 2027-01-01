@@ -16,7 +16,6 @@ import pytest
 from host.test_answer_rejudge import ASK, answer, judge_jobs
 from understand.fakes import FakeDispatcher
 from understand.test_cascade_fast_track import approvals, judged, write
-from understand.test_judge_cascade import StubJev
 from understand.test_judge_job import MESSAGE, SESSION, log_prompt, requirement_text
 
 from iaso.api import open_core
@@ -80,7 +79,7 @@ def _says(clear: bool = False, reason: str = DOUBT) -> FakeDispatcher:
 
 
 def _round(root: Path, **said: Any) -> Any:
-    _, _, applied = judged(open_core(root), ["SR-001"], None, _says(**said))
+    _, _, applied = judged(open_core(root), ["SR-001"], _says(**said))
     write(root, applied)
     return applied
 
@@ -304,7 +303,7 @@ def test_one_yes_is_about_one_record_only(
     source, ids = _plain(world), ["SR-001", "SR-002"]
     for i in ids:
         _attach(world, source, i)
-    _, _, applied = judged(open_core(world), ids, None, FakeDispatcher({"judge": {"verdicts": [
+    _, _, applied = judged(open_core(world), ids, FakeDispatcher({"judge": {"verdicts": [
         {"id": i, "verdict": "supported", "confidence": 0.6, "beyond": [], "contradicts": [],
          "clear": False, "reason": DOUBT} for i in ids]}}))
     write(world, applied)
@@ -347,18 +346,18 @@ def test_each_reworded_version_still_not_clear_is_asked_about(
 
 def test_an_answer_that_corrects_an_agreed_record_goes_back_to_the_agent(world: Path) -> None:
     _attach(world, _plain(world))
-    _, _, applied = judged(open_core(world), ["SR-001"], None, FakeDispatcher({"judge": {
+    _, _, applied = judged(open_core(world), ["SR-001"], FakeDispatcher({"judge": {
         "verdicts": [{"id": "SR-001", "verdict": "supported", "confidence": 0.6, "beyond": [],
                       "contradicts": [], "clear": False, "answer_corrects": True}]}}))
     assert approvals(applied) == [] and "SR-001" in _notes(world)
 
 
 def test_an_attached_answer_alone_opens_no_shortcut_past_the_judge_model(world: Path) -> None:
-    """The decision model's score approves by itself only after a question iaso asked, or with
-    the owner's switch on: an answer an agent attached, here about something else, is neither."""
+    """An answer an agent attached, here about something else, approves nothing by itself: the
+    judge model still reads the record, and here it is not sure."""
     _attach(world, _plain(world, "later"))
     model = _says()
-    _, _, applied = judged(open_core(world), ["SR-001"], StubJev(0.96), model)
+    _, _, applied = judged(open_core(world), ["SR-001"], model)
     assert approvals(applied) == [] and len(model.jobs) == 1
 
 
@@ -379,7 +378,7 @@ def test_an_answer_bound_to_another_record_by_its_wording_opens_no_shortcut(
         "key": "backups", "records": [{"id": "SR-002", "hash": core.index()["SR-002"].hash}]}})
     _attach(world, source)
     model = _says()
-    _, _, applied = judged(open_core(world), ["SR-001"], StubJev(0.96), model)
+    _, _, applied = judged(open_core(world), ["SR-001"], model)
     assert approvals(applied) == [] and len(model.jobs) == 1
 
 
@@ -395,8 +394,7 @@ def test_an_attached_answer_opens_no_shortcut_once_its_record_is_renumbered(worl
         "from": "SR-001", "to": "SR-009", "old_hash": old.hash,
         "new_hash": core.index()["SR-009"].hash})
     core, model = open_core(world), _says()
-    assert premise.only_attached(core, core.index()["SR-009"])
-    _, _, applied = judged(core, ["SR-009"], StubJev(0.96), model)
+    _, _, applied = judged(core, ["SR-009"], model)
     assert approvals(applied) == [] and len(model.jobs) == 1
 
 
@@ -528,5 +526,5 @@ def test_an_answer_linked_again_after_its_approval_opens_no_shortcut(world: Path
     }, prompt_digest=log_prompt(world, MESSAGE))
     core, model = open_core(world), _says()
     assert [e.digest for e in premise.answer_entries(core, core.index()["SR-001"])] == [source]
-    _, _, applied = judged(core, ["SR-001"], StubJev(0.96), model)
+    _, _, applied = judged(core, ["SR-001"], model)
     assert approvals(applied) == [] and len(model.jobs) == 1

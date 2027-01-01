@@ -1,31 +1,22 @@
 """Narrow auto-approval, opt-in and off by default (R8 B, R12.1, R13 Q3; sp2 8.2, SR-041).
 
-Effective only when all of these hold:
+On while the latest ``config`` event says on, written by the owner: with no session marker through
+``approvals.require_owner`` (``iaso config auto-approve on``), or from their typed
+``/iaso auto-approve on`` the prompt hook saw (``ownerconfig``, SR-115). ``config.yaml``'s
+``auto_approve`` is a mirror: on without that event is off, and ``iaso validate`` warns.
 
-- the latest ``config`` event says on, written by the owner: with no session marker through
-  ``approvals.require_owner`` (``iaso config auto-approve on``), or from their typed
-  ``/iaso auto-approve on`` the prompt hook saw (``ownerconfig``, SR-115). ``config.yaml``'s
-  ``auto_approve`` is a mirror: on without that event is off, and ``iaso validate`` warns;
-- judge is configured and its credential is present (nothing else auto-approves).
+The judge model alone reads every record (owner, 2027-01-01); ``fast_track`` says whether a record
+it finds clear is approved there without a question (SR-248): a proposed INT or requirement whose
+every quote is verbatim in a prompt the prompt hook logged, when the verdict is ``supported``, says
+the intent is clear, finds nothing beyond or against the owner's words and is scored at or above
+the accept bar (0.9) and the owner's own minimum. Never: a record that ever had an approval, an
+edit of a confirmed record, a member of an escalated set or a prompt the prompt hook did not log
+(a message the agent recorded itself, R13 Q4). Such an approval is ``by: auto-model``, written by
+the worker only, hash-pinned like any approval, and re-checked against the logged verdict
+(``understand.recheck_model.from_words``).
 
-No calibration is needed (DEC-143, SR-461): a passing one of the resolved model version and question
-form only raises the floor to its threshold; any other is ignored and nothing is suspended.
-
-The judge job asks judge for every record (one cascade, SR-242); ``fast_track`` says whether a
-record judge clears is approved there without a question (SR-248): a proposed INT or requirement
-whose every quote is verbatim in a prompt the prompt hook logged, when judge finds its wording AND
-every one of its examples ``benign`` (SR-372: it neither contradicts the owner's words nor adds
-intent they did not give) with the probability of ``benign`` strictly above max(0.9, the
-calibrated threshold). Never: a
-record that ever had an approval, an edit of a confirmed record, a member of an escalated set,
-a prompt the prompt hook did not log (a message the agent recorded itself, R13 Q4), or when
-judge is unavailable. Each approval is ``by: auto-judge``, written by the worker only, with its
-score, confidence, prompt digest, backend, model version and the calibration it rests on,
-hash-pinned like any approval.
-
-After a question round (``after_round``) judge approves a record the owner answered about without
-the switch, which governs approval without a question (SR-248): the approval cites the
-owner's answers, and the strict floor and the minimum confidence label still apply (SR-251).
+``recheck`` reads the ``by: auto-judge`` approvals the decision model gave until 2027-01-01: they
+stand as they were given, and no new one is written.
 """
 
 from __future__ import annotations
@@ -68,19 +59,6 @@ def _last_model_version(core: Core) -> str | None:
     return (str(last.payload["backend"]).split(":", 1)[1] or None) if last else None
 
 
-def decider_ready(core: Core) -> tuple[bool, str]:
-    """Whether judge is configured with its credential present (never reads the value
-    beyond presence)."""
-    if str(core.config.judgment.backend).strip().lower() != "judge":
-        return False, f"The judge is not set up ({SETUP_HINT})"
-    from iaso.judgment.decider import credential_env, key_source
-
-    name = credential_env(core.config)
-    if key_source(core.root, name=name) is None:
-        return False, f"the judge credential is absent ({name} is not set)"
-    return True, "ok"
-
-
 def auto_approve_state(core: Core, *, with_model: bool = False) -> AutoApproveState:
     """``with_model``: also find the last judge model seen, a walk back through the judgments
     that only ``config show`` prints (the status line never pays it, report-30e224a3)."""
@@ -96,13 +74,7 @@ def auto_approve_state(core: Core, *, with_model: bool = False) -> AutoApproveSt
     calibration = next(reversed(calibrations.values()), None)
     calibrated = str(calibration.payload.get("model_version")) if calibration else None
     seen = _last_model_version(core) if with_model else None
-    ready, why = decider_ready(core)
-    if not configured:
-        reason = "off"
-    elif not ready:
-        reason = why
-    else:
-        reason = "on"              # DEC-143: no calibration is needed
+    reason = "on" if configured else "off"
     settings = settings or {}
     return AutoApproveState(
         configured=configured, effective=reason == "on", reason=reason,
@@ -139,81 +111,25 @@ def _kind_threshold(calibration: LogEntry, kind: str) -> float | None:
     return float(threshold) if threshold is not None else None
 
 
-def verdict_refusal(verdict: Mapping[str, Any]) -> str | None:
-    """SR-182: why a logged verdict may not feed auto-approval, or None. Only a supported
-    verdict marked as the judge's does; the judge model's never takes the fast track (it approves
-    only after a question round, ``by: auto-model``), and one that says nobody never does."""
-    from iaso.judgment.verdict import refusal
-
-    return refusal(verdict.get("by"), verdict.get("verdict"))
+DECIDER_FLOOR = 0.9   # the old decision-model approvals' floor; nothing lowers it
 
 
-DECIDER_FLOOR = 0.9   # SR-248: the judge's floor; no threshold or owner setting lowers it
-
-
-def _decider_auto(record: Any, decider: Mapping[str, Any],
-                  state: AutoApproveState) -> dict[str, Any] | None:
-    """The ``auto`` payload of the judge's scores ``decider`` on ``record``, or None unless judge
-    clears it: every part ``benign`` (SR-372: a restatement or a benign extension, no part
-    ``contradicts`` or ``extends``) with its probability strictly above max(0.9, the owner's
-    minimum, the threshold), and the owner's minimum confidence label. The payload names the
-    verdict."""
-    if (not decider.get("clears") or decider.get("threshold") is None
-            or decider.get("verdict") != "benign"):
-        return None
-    if CLAIM_KIND.get(record.kind) != decider.get("claim_kind"):
-        return None
-    floor = max(DECIDER_FLOOR, state.min_probability, float(decider["threshold"]))
-    if float(decider.get("score") or 0.0) <= floor:
-        return None
-    if CONFIDENCE_RANK.get(str(decider.get("confidence_label")), -1) < CONFIDENCE_RANK.get(
-            state.min_confidence, 2):
-        return None
-    return {"score": decider["score"], "verdict": "benign",
-            "confidence": decider.get("confidence"),
-            "confidence_label": decider.get("confidence_label"), "backend": decider.get("judge"),
-            "model_version": decider.get("model_version"),
-            "calibration": decider.get("calibration"), "claim_kind": decider["claim_kind"],
-            "judge": "judge", "threshold": decider["threshold"],
-            "min_probability": state.min_probability, "min_confidence": state.min_confidence,
-            "parts": decider.get("parts"),
-            "fingerprints": list(decider.get("fingerprints") or ())}
-
-
-def fast_track(core: Core, record: Any, decider: Mapping[str, Any]) -> dict[str, Any] | None:
-    """The ``auto`` payload of a ``by: auto-judge`` approval of ``record`` on the judge's scores
-    ``decider`` (``understand.verdict.decider_verdict``), or None when it may not take the fast
-    track (SR-248, SR-250): the owner's switch in effect, judge clearing every part strictly above
-    its floor (DEC-143: calibrated or not), the premise the owner's verified words, the owner's
-    minimum confidence label, and a proposed record never approved before and in no escalated
-    set."""
-    state = auto_approve_state(core)
-    if not state.effective:
-        return None
-    auto = _decider_auto(record, decider, state)
-    if auto is None:
-        return None
+def fast_track(core: Core, record: Any, verdict: Mapping[str, Any]) -> bool:
+    """Whether the judge model's logged ``verdict`` (its payload) approves ``record`` without a
+    question (SR-248, SR-250): the owner's switch on, the verdict clear at or above the bar, the
+    premise the owner's verified words, and a proposed record never approved before and in no
+    escalated set."""
     from iaso.capture.spec import escalated_ids
-    from iaso.understand.claim import _Prompts, approved_before, premise_problem
+    from iaso.understand.claim import approved_before
+    from iaso.understand.recheck_model import accept_bar, request_clear
 
-    if premise_problem(_Prompts(core), core.index(), record) is not None:
-        return None   # quote-only: the verdict is logged so, the judge model asks
-    if core.status([record.id])[record.id].confirmation != "proposed":
-        return None   # an edit of a confirmed record goes to the judge model's questions
-    if record.id in approved_before(core) or record.id in escalated_ids(core):
-        return None   # never fast-tracked: its set's own judge round
-    return {**auto, "prompt_via": "hook"}
-
-
-def after_round(core: Core, record: Any, decider: Mapping[str, Any]) -> dict[str, Any] | None:
-    """The ``auto`` payload of an answer-cited ``by: auto-judge`` approval of ``record`` after a
-    question round (SR-248 EX-4), or None: judge clears it as for the fast track, without the
-    switch (SR-251). Answers an agent attached are no round: the fast track's own rules hold."""
-    from iaso.understand.premise import only_attached
-
-    if only_attached(core, record):
-        return fast_track(core, record, decider)
-    return _decider_auto(record, decider, auto_approve_state(core))
+    state = auto_approve_state(core)
+    return (state.effective and record.kind in CLAIM_KIND
+            and request_clear(verdict, max(accept_bar(core), state.min_probability))
+            and core.status([record.id])[record.id].confirmation == "proposed"
+            and record.id not in escalated_ids(core)
+            and verdict.get("premise") != "quote-only"
+            and record.id not in approved_before(core))
 
 
 # the one refusal that rests on ``escalated`` (``confirm.checked`` looks for it)

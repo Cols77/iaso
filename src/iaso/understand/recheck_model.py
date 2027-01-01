@@ -1,8 +1,10 @@
-"""Re-check of the judge's approvals after a question round (SR-248, SR-251, DEC-141).
+"""Re-check of the judge's approvals (SR-248, SR-251, DEC-141).
 
-``by: auto-model``: the judge model said the intent is clear (``clear: true``) after the
-owner answered its questions; its confidence is logged and never compared to a bar. Written
-by the worker only, for any judged kind. ``cited_answers_problem`` is the answer check both
+``by: auto-model``: the judge model said the intent is clear (``clear: true``), after the
+owner answered its questions (its confidence is then logged and never compared to a bar), from
+the text of a large request (``from_request``) or because the record only repeats the owner's
+words (``from_words``). Written by the worker only. ``cited_answers_problem`` is the answer check
+both
 ``auto-model`` and an answer-cited ``auto-judge`` pass, in log order (``confirm.checked_entries``):
 each cited answer is a question-tool answer logged before the approval, naming each record
 it approves at that version."""
@@ -32,7 +34,8 @@ def problem(entry: LogEntry, core: Any) -> str | None:
         return "auto-model approval carries no model or confidence"
     if auto.get("clear") is not True:
         return "auto-model approval without the judge model saying the intent is clear"
-    if not payload.get("answers") and not from_request(entry, core):
+    if not payload.get("answers") and not from_request(entry, core) \
+            and not from_words(entry, core):
         return "auto-model approval without a question round (it cites no answer)"
     return None
 
@@ -77,10 +80,52 @@ def from_request(entry: LogEntry, core: Any) -> bool:
         whole = set_ids(core, anchor)
     except SpecError:
         return False
-    named = {(str(r.get("id")), str(r.get("hash"))) for r in payload.get("records") or ()
+    return {str(r.get("id")) for r in payload.get("records") or () if isinstance(r, Mapping)} \
+        <= set(whole) and _verdicts_clear(entry, core, anchor)
+
+
+def from_words(entry: LogEntry, core: Any) -> bool:
+    """Owner, 2027-01-01 ("Haiku alone"): an auto-model approval that cites no answer and no set
+    rests on the owner's own logged words when the latest verdict logged before it on each record,
+    at the hash it names, says so (``_verdicts_clear``). ``words_problem`` checks the rest."""
+    payload = entry.payload
+    return core is not None and not payload.get("answers") and not payload.get("set") \
+        and _verdicts_clear(entry, core, None)
+
+
+def words_problem(payload: Mapping[str, Any], config: Mapping[str, Any] | None,
+                  prompts: Collection[str], approved: Collection[str],
+                  escalated: Collection[str]) -> str | None:
+    """Why a ``from_words`` approval may not stand, or None: the owner's switch on before it, a
+    prompt the prompt hook logged before it, and INTs or requirements with no earlier approval and
+    in no escalated set."""
+    from iaso.capture.autoapprove import SET_ONLY
+
+    if not config or not config.get("enabled"):
+        return "auto-model approval without the owner's config auto-approve on before it"
+    if payload.get("prompt_digest") not in prompts:
+        return "auto-model approval cites no earlier prompt event"
+    if (payload.get("auto") or {}).get("prompt_via") != "hook" or payload.get("self_recorded"):
+        return "auto-model approval rests on a message the agent recorded itself"
+    for item in payload.get("records") or ():
+        rid = str(item.get("id"))
+        if not rid.startswith(("INT-", "SR-")):
+            return f"auto-model approval of {rid}, which is not an eligible record"
+        if rid in approved:
+            return f"auto-model approval of {rid}, which had an approval before"
+        if rid in escalated:
+            return f"auto-model approval of {rid}, which {SET_ONLY}"
+    return None
+
+
+def _verdicts_clear(entry: LogEntry, core: Any, anchor: str | None) -> bool:
+    """Whether the latest verdict logged before ``entry`` on each record it names, at that hash,
+    was given in the set ``anchor`` (None: in no set, on the owner's verified words) and is
+    ``request_clear``, with no owner answer, rejection or take-back since."""
+    named = {(str(r.get("id")), str(r.get("hash"))) for r in entry.payload.get("records") or ()
              if isinstance(r, Mapping)}
     ids = {i for i, _ in named}
-    if not ids or not ids <= set(whole) or len(named) != len(ids):
+    if not ids or len(named) != len(ids):
         return False
     latest: dict[str, Mapping[str, Any]] = {}
     answered: set[str] = set()   # the owner answered about it after its verdict
@@ -102,6 +147,7 @@ def from_request(entry: LogEntry, core: Any) -> bool:
                        and (str(r.get("id")), str(r.get("hash"))) in named}
     bar = accept_bar(core)
     return all(i in latest and i not in answered | undone and latest[i].get("set") == anchor
+               and (anchor is not None or latest[i].get("premise") != "quote-only")
                and request_clear(latest[i], bar) for i in ids)
 
 

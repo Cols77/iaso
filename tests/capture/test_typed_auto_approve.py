@@ -139,16 +139,6 @@ def test_ex1_typed_off_turns_it_off(jev) -> None:
     assert "enabled: false" in (repo / ".iaso" / "config.yaml").read_text(encoding="utf-8")
 
 
-def test_ex1_typed_on_without_jev_is_logged_and_says_why_not_in_effect(repo: Path) -> None:
-    digest = hook_reads(repo, "/iaso auto-approve on")
-    state = auto_approve_state(open_core(repo))
-    assert state.configured and not state.effective
-    from iaso.understand.read import confirmation_lines
-
-    (line,) = confirmation_lines(open_core(repo), digest)
-    assert line.startswith("Automatic confirmation is switched on, but not in effect yet: ")
-
-
 def test_ex2_agent_running_config_auto_approve_is_refused_and_logs_nothing(
         jev, capsys) -> None:
     repo = jev                                     # IASO_AGENT_SESSION is set
