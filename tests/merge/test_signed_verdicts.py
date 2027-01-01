@@ -218,3 +218,23 @@ def test_without_ssh_keygen_the_verdict_stands_here_unsigned(
 
 
 _RUN = signing.subprocess.run
+
+
+def test_an_old_yes_copied_behind_a_later_no_does_not_undo_it(owed: Path, other) -> None:
+    path = owed / _signed(owed, other)
+    _register(other)
+    assert _owes(owed) == []
+    later = path.with_name(path.name.replace("20271231T", "20281231T"))
+    no = json.loads(path.read_text())
+    no.update(kind=proof.NOT_VERIFIED, at="2028-06-01T00:00:00Z")
+    no["digest"] = log.entry_digest({k: v for k, v in no.items() if k != "digest"})
+    write(owed, f".iaso/log/{proof.NOT_VERIFIED}/20280601T000000.000001Z-{no['digest'][7:15]}.json",
+          json.dumps(no) + "\n")
+    _commit(owed)
+    core = open_core(owed)
+    assert proof.evaluator_said_no(core, core.index()["SR-001"])
+    shutil.copy(path, later)
+    shutil.copy(f"{path}.sig", f"{later}.sig")
+    _commit(owed)
+    core = open_core(owed)
+    assert proof.evaluator_said_no(core, core.index()["SR-001"])
