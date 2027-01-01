@@ -126,10 +126,10 @@ first. Then run
 with the same session and baseline flags as the gate. The result contains the exact inputs,
 their revision and three more things:
 
-- `first`: links and notes that are wrong. Settle all of them and run it again; until then there
-  is no review.
-- `terms`: words that look like the project's own, with neither a note nor a link. Link each one,
-  or leave it when any reader knows it. Settle these too before you start the reviewer.
+- `first`: links and notes that are wrong. Settle all of them and run it again; until then
+  there is no review.
+- `terms`: words that look like the project's own, with neither a note nor a link. Link each
+  one, or leave it when any reader knows it. Settle these too before you start the reviewer.
 - `review`: the file the reviewer starts from. Start `design-brief-reviewer` with that path and
   nothing else: it leads to all the reviewer needs, the brief alone first and then the plan.
 
