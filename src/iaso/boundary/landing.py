@@ -287,7 +287,7 @@ def _in_use(path: Path) -> bool:
 
 
 SCRATCH = ("iaso-eval-*", "iaso-proof-*", "iaso-cov-*", "iaso-pytest-*",
-           "pytest-of-*/pytest-[0-9]*")
+           "iaso-job-*", "pytest-of-*/pytest-[0-9]*")
 
 
 def sweep_eval_scratch(root: Path, older_than_s: float = 86400,

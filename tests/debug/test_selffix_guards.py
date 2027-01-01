@@ -235,3 +235,18 @@ def test_ex1_no_reachable_judge_holds_the_case_and_commits_nothing(
                       rounds=1)
     assert out.state != "fixed" and "no judge" in out.detail
     assert _fix_commits(iaso_repo) == "0"
+
+
+def test_a_fix_to_a_file_no_record_links_names_the_requirement_of_its_test(
+        iaso_repo: Path) -> None:
+    """report-01921ec5: the commit named no requirement and was refused, twice."""
+    from iaso import selfdebug
+
+    core = open_core(iaso_repo)
+    known = next(i for i in core.index() if i.startswith("SR-"))
+    (iaso_repo / "src" / "iaso" / "loose.py").write_text("X = 1\n", "utf-8")
+    (iaso_repo / "tests").mkdir(exist_ok=True)
+    (iaso_repo / "tests" / "test_loose.py").write_text(
+        f'import pytest\n\n\n@pytest.mark.sr("{known}")\ndef test_x():\n    pass\n', "utf-8")
+    selfdebug._commit(iaso_repo, core, {"id": "c", "detail": "d"}, "sonnet")
+    assert f"SR: {known}" in _git(iaso_repo, "log", "-1", "--format=%B")

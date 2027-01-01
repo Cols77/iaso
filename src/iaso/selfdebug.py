@@ -879,6 +879,14 @@ def _commit(wt: Path, wt_core: Any, case: dict[str, Any], model: str) -> None:
     changed = set(_changed(wt, _base(wt)))
     srs = sorted({r.id for r in wt_core.index().values() if r.id.startswith("SR-")
                   for link in r.links if (link.target.path or "") in changed})
+    if not srs:     # report-01921ec5: no record links the file; its tests name the requirement
+        from iaso.verify import markers
+
+        known = wt_core.index()
+        srs = sorted({i for rel in changed if rel.endswith(".py") and (wt / rel).is_file()
+                      and (tree := markers.parse((wt / rel).read_text(encoding="utf-8")))
+                      for _, _, marks in markers.walk_tests(tree, rel) for i in marks
+                      if i in known})
     text = f"Fix iaso for debug case {case['id']}: {case.get('detail', '')}"[:200]
     text += (f"\n\nSR: {', '.join(srs)}" if srs else "") + _coauthor(model)
     with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as f:

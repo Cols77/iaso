@@ -1597,17 +1597,19 @@ def _contradictions(core: Any, base: str, paths: Sequence[str], index: Mapping[s
         _reworded(core, base, paths, index)
     if not ids:
         return [], [], ""
-    rows = check_live_rows(core, ids)
+    rows = check_live_rows(core, ids, keep=True)
     said = [(line, sure) for line, sure in rows if " contradicts " in line]
     out = [f"  {line}" for line, sure in said if sure][:5]
     notes = [f"  {line}" for line, sure in said if not sure][:5]
-    if not said and any(k in line for line, _ in rows
-                        for k in ("judging unavailable", "no judgment", "not checked")):
-        return [], [], owner_text.PREMERGE_NOT_JUDGED
+    unjudged = owner_text.PREMERGE_NOT_JUDGED if any(
+        k in line for line, _ in rows
+        for k in ("judging unavailable", "no judgment", "not checked")) else ""
+    if unjudged and not said:
+        return [], [], unjudged
     findings = validate(core) if findings is None else findings
     out += [f"  {f.subject}: {f.message}" for f in findings
             if f.code == "supersedes" and f.subject.split("#")[0] in ids]
-    return out, notes, ""
+    return out, notes, unjudged
 
 
 def owner_lines(report: Any) -> list[str]:

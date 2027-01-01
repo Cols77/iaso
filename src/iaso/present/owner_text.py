@@ -220,7 +220,8 @@ PREMERGE_UNTESTED_HEADER = "links this merge adds to files no test covers:"
 PREMERGE_CONTRADICTIONS_HEADER = "requirements that contradict each other:"
 PREMERGE_CONTRADICTIONS_NOTE = ("requirements that may contradict each other (the judge was not "
                                 "sure, so this does not hold the merge):")
-PREMERGE_NOT_JUDGED = "iaso: could not judge whether the new requirements contradict live ones"
+PREMERGE_NOT_JUDGED = ("iaso: could not judge whether every new requirement agrees with the live "
+                       "ones; the pairs left are kept and judged later (/iaso conflicts)")
 PREMERGE_COLLISION = ("  {record}: two different records hold this ID; /iaso merge-fix fixes "
                       "it")
 PREMERGE_OK = "iaso: merge check: nothing holds this merge"
@@ -362,6 +363,7 @@ EARLY_THEIRS = "{branch}'s version"          # every option names its branch: th
 EARLY_RELATIVE = ("this request's version", "this request", "this work's version", "this work",
                   "this one", "keep this one", "this version", "ours", "mine")
 EARLY_BOTH = "both, combined"
+EARLY_OPEN = "nobody chose yet; on file until then: "
 EARLY_KNOWN = ('iaso: {id} "{title}": the owner is asked on branch {branch} whether this work '
                "or that branch's holds; build on the answer")
 EARLY_SETTLED = ('iaso: {id} "{title}": the owner settled it on branch {branch}: "{chosen}"; '

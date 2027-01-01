@@ -10,7 +10,14 @@ from verify_helpers import commit_all, make_project, write
 
 from iaso.api import open_core
 from iaso.verify import envid, open_verify
-from iaso.verify.evidence import apply_entry, load_index, payload_checksum, single_evidence
+from iaso.verify.evidence import (
+    BROKEN_RUN,
+    _empty_index,
+    apply_entry,
+    load_index,
+    payload_checksum,
+    single_evidence,
+)
 
 
 @pytest.fixture
@@ -254,3 +261,15 @@ def test_batch_evidence_hashes_each_requested_file_once(project: Path, monkeypat
     evidence = verify.evidence(refs)
     assert list(evidence) == refs
     assert calls == [root, "tests/test_helper.py"]
+
+
+@pytest.mark.parametrize("size, opens", [(BROKEN_RUN, False), (BROKEN_RUN - 1, True)])
+def test_a_broken_run_marks_no_test_as_a_regression(size: int, opens: bool) -> None:
+    """report-0a26c432: 781 tests failed with the machine, and each one whose file changed
+    later read as a hidden regression. The failure itself is still the last outcome."""
+    index = _empty_index()
+    for run, outcome in (("r1", "passed"), ("r2", "failed")):
+        apply_entry(index, {"run_id": run, "nodes": [
+            {"id": f"t.py::t{i}", "outcome": outcome, "test_hash": "h"} for i in range(size)]})
+    node = index["nodes"]["t.py::t0"]
+    assert node["last"]["outcome"] == "failed" and ("regressed" in node) is opens

@@ -158,7 +158,12 @@ def record_chain(core: Any, record_id: str, statuses: Mapping[str, Any]) -> list
         lines.append("  " + came)
     if record.kind == "decision":
         if fields.get("chosen"):
-            lines.append("  chosen: " + _clip(fields["chosen"]))
+            from iaso.awareness.answer import early_of
+            from iaso.present.owner_text import EARLY_OPEN
+
+            status = statuses.get(record_id)    # report-f5491971: a version on file is no choice
+            is_open = early_of(record) and (status is None or status.confirmation != "confirmed")
+            lines.append("  chosen: " + (EARLY_OPEN if is_open else "") + _clip(fields["chosen"]))
         alternatives = fields.get("alternatives") or []
         if alternatives:
             alternatives = [alternatives] if isinstance(alternatives, str) else alternatives

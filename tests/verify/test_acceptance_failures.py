@@ -181,3 +181,12 @@ def test_a_counted_full_run_lists_no_unverified_test_but_failures_still_hold(
     code, out = _merge(root, base, capsys)
     assert code == 5, out
     assert "failing acceptance tests: SR-001 EX-1 tests/test_mod.py (regression)" in out
+
+
+def test_a_regression_is_named_beside_a_stale_link(confirmed, capsys) -> None:
+    """report-572e7585: the stale link alone was shown, and the broken test went unsaid."""
+    root, base = confirmed
+    _regress(root)
+    capsys.readouterr()
+    assert cli.main(["merge-check", "--root", str(root), base]) == 1
+    assert "tests/test_mod.py" in capsys.readouterr().out
