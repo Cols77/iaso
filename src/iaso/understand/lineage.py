@@ -15,6 +15,7 @@ def checked_links(core: Any, raw: Any, plan: Any, request: str | None) -> list[t
     if not isinstance(raw, list) or not request:
         raise CaptureError("answer_links requires a list and the original request")
     from iaso.approvals import find_prompt
+    from iaso.understand import premise
     from iaso.understand.premise import answer_source, reply_text
 
     session = find_prompt(core, request).get("session")
@@ -50,16 +51,8 @@ def checked_links(core: Any, raw: Any, plan: Any, request: str | None) -> list[t
         if (known_request and known_request != request
                 or not known_request and payload.get("session") != session):
             raise CaptureError("answer link must belong to this request")
-        if payload.get("non_answer") and isinstance(payload.get("reading"), dict):
-            # an unsure reading is nobody's answer (SR-468), and where the owner is not asked to
-            # confirm it the agent was told to decide: say how to go on
-            raise CaptureError(
-                f"this reply cannot support a record: link {n} names a reply iaso's reader was "
-                "not sure of. Drop that answer link and capture without it, and note in one "
-                "line of your reply how you took the owner's words"
-            )
         if (
-            payload.get("non_answer")
+            payload.get("non_answer") and not premise.unclear(entry)
             or payload.get("proof")
             or payload.get("study")
             or payload.get("purpose") == "workflow"
@@ -88,11 +81,13 @@ def bind_links(core: Any, links: list[tuple], intent: str | None, requirements: 
     """Tie earlier answers of the owner to the records they inform; the ids of those records."""
     if not links:
         return []
+    from iaso.understand import premise
     from iaso.understand.judge import _branch_of
 
     index = core.index()
     branch = _branch_of(core.root)
     entries = []
+    context: dict[str, list[dict[str, str]]] = {}   # an unclear reply's digest -> records
     for entry, target, passage, prior, point, request in links:
         if target == "intent":
             rid = intent
@@ -102,6 +97,13 @@ def bind_links(core: Any, links: list[tuple], intent: str | None, requirements: 
             rid = decisions[int(target.split(":", 1)[1]) - 1]
         else:
             rid = target
+        if premise.unclear(entry):
+            # the intent says what its requirements say: judged without the reply it would be
+            # found against the owner's first words, as they were before the reply
+            held = context.setdefault(entry.digest, [])
+            held += [pin for i in (rid, intent) if i
+                     and (pin := {"id": i, "hash": index[i].hash}) not in held]
+            continue
         pin = {
             "id": rid,
             "hash": index[rid].hash,
@@ -121,8 +123,10 @@ def bind_links(core: Any, links: list[tuple], intent: str | None, requirements: 
                 },
             )
         )
-    core.log_append_many("events", entries)
-    return [str(payload["asked"]["records"][0]["id"]) for _, payload in entries]
+    bound = [str(payload["asked"]["records"][0]["id"]) for _, payload in entries]
+    core.log_append_many("events", entries + [
+        (premise.CONTEXT, {"reply": digest, "records": held}) for digest, held in context.items()])
+    return [*bound, *(pin["id"] for held in context.values() for pin in held)]
 
 
 def evidence_for(core: Any, record: Any) -> list[dict[str, Any]]:

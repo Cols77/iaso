@@ -54,6 +54,8 @@ KINDS_JUDGED = ("intent", "requirement", "decision")
 RELATED_MAX = 12
 TEXT_WIDTH = 1200
 VERDICTS = ("supported", "beyond", "contradicts", "waiting")
+UNCLEAR = ("it agrees with what the owner typed, but iaso could not read that reply as a clear "
+           "answer, so nothing is approved on it")
 QUESTIONS_FILE = "judge_questions.json"
 REWORDED_FILE = "reworded.json"     # SR-362: the agent's wording of the judge's questions
 HEADER_MAX = 12          # the question tool's chip
@@ -169,6 +171,8 @@ def entry_for(core: Any, record: Any, statuses: Mapping[str, Any],
         linked = sources.linked(record)
         if linked:
             given["answers"] = linked
+    if unclear := premise.unclear_on(core, record, given.get("answers") or ()):
+        given["unclear"] = unclear
     return {"id": record.id, "hash": record.hash, "kind": record.kind,
             "text": text,
             "assumptions": _items(record.fields.get("assumptions")),
@@ -1907,6 +1911,8 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
                 asks += [_narrowing_question(item["id"], t) for t in narrowing]
         confidence = _confidence(raw.get("confidence"))
         digest = premise.input_digest(item.get("premise") or {})
+        if verdict == "supported" and (item.get("premise") or {}).get("unclear"):
+            verdict, raw = "waiting", {**raw, "reason": UNCLEAR}    # SR-468: approves nothing
         record = index.get(item["id"])
         payload = {"job": job.id, "id": item["id"], "hash": item["hash"], "verdict": verdict,
                    "beyond": beyond, "contradicts": contradicts,

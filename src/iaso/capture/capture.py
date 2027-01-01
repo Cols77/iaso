@@ -387,6 +387,8 @@ def turning(text: str) -> tuple[str, ...]:
 
 COVER_MIN = 0.8  # shortcut: word overlap, not meaning; upgrade to the judge's verdict
 
+READ_AS_UNCLEAR = ("iaso: the judge reads the reply the owner typed with these records, marked "
+                   "as not clear: nothing is approved on it")
 UNCHECKED_NOTE = ("quote not checked (no --prompt): it is kept as the agent's quote, not as "
                   "the owner's words, and triage never rates it faithful; give --prompt "
                   "<digest> of the owner's logged prompt")
@@ -588,12 +590,15 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
                 rewritten.hash != record.hash:
             again.append(record_id)
     # one cascade (SR-242): the judge job queued below asks judge and takes the fast track
+    from iaso.understand import premise
     from iaso.understand.lineage import bind_links
 
     answered = bind_links(core, evidence, intent_id, sr_ids, decision_ids)
     statuses = core.status(written + updated)
     lines = [f"{rid} {statuses[rid].confirmation}" for rid in written + updated]
     lines += [f"iaso: {m}" for m in plan.merged]
+    if any(premise.unclear(entry) for entry, *_ in evidence):
+        lines.append(READ_AS_UNCLEAR)
     lines += [OWNER_AGAIN.format(id=rid) + owner_next(core.root, rid) for rid in again]
     if updated:  # SR-111 EX-2: the records that derive from a reworded one may disagree now
         from iaso.stale import derived_lines
