@@ -252,8 +252,7 @@ def check_quickly(core: Any, loop_path: Path, data: Mapping[str, Any],
     held = given(loop_path)
     found = quick_check.check(core, held, data, said)
     files.write_json_atomic(quick(loop_path), {
-        "revision": data["revision"], "findings": [*held["findings"], *found["findings"]],
-        "of": digest([data["plan"], data["body"], list(said)]), "lines": found["findings"]})
+        "revision": data["revision"], "findings": [*held["findings"], *found["findings"]]})
     return found
 
 
@@ -269,44 +268,6 @@ def changed(loop_path: Path) -> bool:
     held = given(loop_path)
     return any(_before(Path(held["files"][name])) != held[key]
                for name, key in (("plan", "plan"), ("brief", "body")))
-
-
-def put_back(core: Any, loop_path: Path, said: Sequence[Mapping[str, str]]) -> None:
-    """The plan and brief reviewed last, in their files again: they are what gets built. What stood
-    there is kept with what the quick check says of it, for the builder."""
-    from iaso.study import quick_check
-
-    if not changed(loop_path):
-        return
-    held = given(loop_path)
-    now = {key: _before(Path(held["files"][name]))
-           for name, key in (("plan", "plan"), ("brief", "body"))}
-    last = files.read_json(quick(loop_path))    # a second answer could miss what the first held
-    lines = last["lines"] if isinstance(last, Mapping) and last.get("of") == digest(
-        [now["plan"], now["body"], list(said)]) else quick_check.check(
-            core, held, {**now, "records": []}, said)["findings"]
-    held.update(changed={}, lines=[f for f in lines if f["where"] in ("the plan", "the brief")])
-    for name, key in (("plan", "plan"), ("brief", "body")):
-        if now[key] != held[key]:
-            other = _kept(loop_path).with_suffix(f".changed-{name}.md")
-            other.write_text(now[key], encoding="utf-8")
-            held["changed"][name] = str(other)
-    files.write_json_atomic(_kept(loop_path), held)
-    for name, key in (("plan", "plan"), ("brief", "body")):
-        if name in held["changed"]:
-            Path(held["files"][name]).write_text(held[key], encoding="utf-8")
-
-
-def left_out(loop_path: Path) -> list[dict[str, str]]:
-    """The builder's lines on the version that was put away, with the quick check's result."""
-    held = given(loop_path)
-    if not (other := held.get("changed")) or changed(loop_path):
-        return []
-    return [{"level": "medium", "what": what} for what in (
-        "build the reviewed plan. A version changed after it was checked quickly, not reviewed: "
-        "take from it only what settles the findings above (" + ", ".join(other.values()) + ")",
-        *(("leave this out of it: " if f.get("owner") else "") + f["what"]
-          for f in held["lines"]))]
 
 
 def anew(loop_path: Path, records: Sequence[Mapping[str, Any]]) -> None:
@@ -325,8 +286,7 @@ def untested(index: Mapping[str, Any], ids: Iterable[str], plan: str) -> list[st
 
 def forget(loop_path: Path) -> None:
     """SR-308: the ended loop leaves no working file."""
-    for end in (".json", ".md", ".plan.md", ".answer.json", ".quick.json", ".changed-plan.md",
-                ".changed-brief.md"):
+    for end in (".json", ".md", ".plan.md", ".answer.json", ".quick.json"):
         _kept(loop_path).with_suffix(end).unlink(missing_ok=True)
 
 

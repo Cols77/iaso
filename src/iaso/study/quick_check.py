@@ -173,12 +173,11 @@ def check(core: Any, held: Mapping[str, Any], data: Mapping[str, Any],
     for item, (number, clear) in zip(items, read or [(0, False)] * len(items), strict=True):
         line = item["now"] or f"taken out: {item['was']}"
         if number:
-            out.append({"where": item["where"], "level": "high",
-                        "owner": said[number - 1]["words"], "what":
+            out.append({"level": "high", "owner": said[number - 1]["words"], "what":
                         f"{item['where']} was changed after the last review, against the owner's "
                         f"answer \"{said[number - 1]['words'][:160]}\": {line}"})
         elif not clear:
-            out.append({"where": item["where"], "level": "medium", "what":
+            out.append({"level": "medium", "what":
                         f"{item['where']} was changed after the last review, "
                         f"and {'a quick check is not sure of' if read else 'nobody read'} "
                         f"this line: {line}"})

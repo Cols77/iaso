@@ -782,8 +782,7 @@ def _checked_quickly(core: Any, args: argparse.Namespace, path: Path, data: dict
     against = [f["what"] for f in quick["findings"] if f.get("owner")]
     if against:
         step = ("these go against the owner's own words: " + "; ".join(against) + ". Change them "
-                "to what the owner chose and run this again, or put the reviewed plan back with "
-                f"iaso intent review-plan --intent {args.intent} --put-back")
+                "to what the owner chose and run this again")
     else:
         unsure = len(quick["findings"])
         step = (f"{f'{unsure} go to the builder as open' if unsure else 'all clear'}. Change "
@@ -794,10 +793,9 @@ def _checked_quickly(core: Any, args: argparse.Namespace, path: Path, data: dict
 
 
 def cmd_review_plan(core: Any, args: argparse.Namespace) -> int:
-    asked = not (args.plan_file or args.preview_file or args.put_back)
+    asked = not (args.plan_file or args.preview_file)
     if not asked and not (args.plan_file and args.preview_file):
-        if not args.put_back:
-            raise ValueError("review-plan takes --plan-file and --preview-file together")
+        raise ValueError("review-plan takes --plan-file and --preview-file together")
     if asked:
         core = _reviewer_asks(core, args)
     root = Path(core.root)
@@ -806,12 +804,6 @@ def cmd_review_plan(core: Any, args: argparse.Namespace) -> int:
     if not _passed(data, "clarify"):
         raise ValueError("the clarify gate has not passed")
     _read_answer(path, args.findings)
-    if args.put_back:
-        if not plan_review.spent(path, design.records(core, args.intent)):
-            raise ValueError("the plan is still to be reviewed: only after its last review is the "
-                             "reviewed plan put back")
-        plan_review.put_back(core, path, _owner_said(core, path, data))
-        _take_prepared(args, path)
     found = design.candidate(core, path, data, args)
     plan_review.anew(path, found["records"])
     if plan_review.spent(path, found["records"]) and not _still_against(core, path, data):
@@ -967,7 +959,6 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
     enough = bool(candidate) and plan_review.rounds(path) >= plan_review.ROUNDS
     if enough:
         blocking, still_open = _against_their_words(core, path, data, blocking)
-        still_open += plan_review.left_out(path)
     high = [f["what"] for f in blocking if f["level"] == "high"]
     if blocking and _holds(
             core, path, data, "gate.findings",
@@ -2199,9 +2190,6 @@ def run(command: str, argv: list[str]) -> int:
     review.add_argument("--intent", required=True)
     review.add_argument("--preview-file", type=Path,
                         help="with --plan-file; the reviewer names neither: the last ones count")
-    review.add_argument("--put-back", action="store_true",
-                        help="after the last review: the plan and brief it read, in their files "
-                             "again; what you changed since is kept for the builder")
     review.add_argument("--findings", metavar="FILE",
                         help="the last review's answer, when the reviewer did not save it: the "
                              "next one checks it and reads only what changed since")
