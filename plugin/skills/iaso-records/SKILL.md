@@ -18,11 +18,11 @@ Run iaso as `iaso`. The owner's intent lives in files; read it before acting.
   intent: `iaso capture --prompt <digest> --file <doc.json>` (references/capture-doc.md);
   `answer_links` name the owner's answers it rests on. No read-back. `<digest>` (sha256) is
   `message_digest` of `iaso clarify --wait --json`. Two readings: `iaso decide --question Q
-  --chosen A --alt B` (`--answer <source>`: the owner's answer that settled it). A requirement
-  is one durable, observable behaviour with examples and a proof, naming what it supersedes; a
-  fix of what one states is a commit claiming it (or an NC), never a new requirement; an intent
-  is one per principle. Show the proof before done: `iaso proof SR-### --plan ... --kind
-  live-session|hook|command|other`, then `--evidence`.
+  --chosen A --alt B [--answer <source>]`. A requirement is one durable, observable behaviour
+  with examples and a proof, naming what it supersedes; a fix of what one states is a commit
+  claiming it (or an NC), never a new requirement; an intent is one per principle. Show the
+  proof before done: `iaso proof SR-### --plan ... --kind live-session|hook|command|other`,
+  then `--evidence`.
 - Never run `iaso approve` or `revoke` (both gone), `tests waive`, `ui`,
   `config auto-approve`, `config show`, `workcopy migrate`, `loops repair --apply`,
   `conflict choose`, `computers`, `turn start`, `hook prompt`, `owner` or `mod`; `undo`, `go`
