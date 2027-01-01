@@ -14,6 +14,7 @@ from iaso.api import open_core
 from iaso.understand import judge, read, verdict
 from understand import test_judge_cascade
 from understand.fakes import FakeDispatcher, as_worker
+from understand.test_cascade_fast_track import decision_model_approval
 from understand.test_judge_cascade import (
     clear,
     configure,
@@ -133,15 +134,17 @@ def test_a_record_that_contradicts_nothing_is_never_asked_about(
     assert any("contradicts nothing" in n for n in applied.notes)
 
 
+@pytest.mark.parametrize("by", ["auto-model", "auto-judge"])
 def test_ex6_the_owner_saying_an_approved_record_is_wrong_reverses_it(
-        world: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        world: Path, monkeypatch: pytest.MonkeyPatch, by: str) -> None:
     from understand.test_read_job import log_prompt, state
 
     core = configure(world)
     fast_track_on(core, monkeypatch)
-    write(world, judged(core, ["SR-001"], clear("SR-001")))
+    write(world, judged(core, ["SR-001"], clear("SR-001")) if by == "auto-model"
+          else decision_model_approval(core, "SR-001", "example-restatement"))
     core = open_core(world)
-    assert core.status(["SR-001"])["SR-001"].approved_by == "auto-model"
+    assert core.status(["SR-001"])["SR-001"].approved_by == by
     state(core, ["SR-001"])
     said = "No, the two-second rule is wrong, I never wanted a fixed limit."
     digest = log_prompt(core, said)

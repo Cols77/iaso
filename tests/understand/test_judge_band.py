@@ -54,6 +54,16 @@ def test_ex1_the_model_judge_cannot_be_reached_its_line_names_it_and_why(
         " judge, network down (the model could not be reached)")
 
 
+@pytest.mark.sr("SR-413")
+def test_ex4_the_judges_command_is_missing_its_line_names_the_command(
+        world: Path) -> None:  # noqa: F811
+    missing = "the claude command was not found on this machine"
+    cascade(configure(world), FakeDispatcher(reason=missing))
+    down = judges(world)["down"]
+    assert list(down) == ["model"]
+    assert down["model"]["line"].startswith("fake:") and missing in down["model"]["line"]
+
+
 def test_ex1_records_too_large_are_not_an_unreachable_judge(
         world: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     from iaso.understand import verdict
