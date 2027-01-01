@@ -229,16 +229,22 @@ def verdicts(core: Any) -> dict[tuple[str, ...], dict[str, Any]]:
     on a confident "real, needed"; ``final`` when the cascade ended on the reading (one logged
     before the cascade and unsure is not: ``again``); a final reading that is not ``real``
     carries the ``work`` the flag holds on."""
+    from iaso import ownerstore
     from iaso.words import events_of
 
     found = {}
-    for entry in events_of(core, (VERDICT_KIND,)):
+    entries = events_of(core, (VERDICT_KIND,))
+    own = {e.name for e in ownerstore.counted(
+        core.root, [e for e in entries if e.payload.get("verdict") == "real"])}
+    for entry in entries:
         payload = entry.payload
         key = payload.get("key") or ()
         if not isinstance(key, (list, tuple)) or not all(isinstance(part, str) for part in key):
             continue
         probability = float(payload.get("probability") or 0.0)
         real = payload.get("verdict") == "real" and probability >= CONFIDENT
+        if real and entry.name not in own:
+            continue        # nothing shows the judge wrote it: the change is read again
         final = bool(payload.get("final")) or probability >= CONFIDENT
         found[tuple(key)] = {"real": real, "verdict": payload.get("verdict"),
                              "probability": probability, "final": final,
